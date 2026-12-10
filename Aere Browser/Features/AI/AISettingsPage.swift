@@ -26,14 +26,26 @@ final class AISettingsPageView: NSView, AereSettingsPage, NSTextFieldDelegate {
                                         size: 12, swatch: .inkSecondary)
     let statusLabel = ScribbleLabels.body("", size: 12, swatch: .inkSecondary)
     private(set) var systemSettingsButton: ScribbleNSButton!
-    private let featuresLabel = ScribbleLabels.body("Features", size: 13, swatch: .inkSecondary, weight: .semibold)
+    /// (#1407) Features in groups, two tiles per row (they were one long column taller than a laptop screen).
+    static let featureGroups: [(title: String, features: [AIFeature])] = {
+        var groups: [(title: String, features: [AIFeature])] = [
+            ("When you ask", [.tidyTabs, .tidyTitles, .summarise, .askPage, .linkPreview, .askTabsHistory]),
+            ("History", [.historySearch, .historyPageText]),
+            ("On their own · on power or battery ≥ 50 %", [.tidyTitlesAutomatic, .tidyDownloads, .spaceSuggest]),
+        ]
+        let placed = Set(groups.flatMap(\.features))
+        let rest = AIFeature.allCases.filter { !placed.contains($0) }
+        if !rest.isEmpty { groups[groups.count - 1].features += rest }
+        return groups
+    }()
+    private var groupLabels: [NSTextField] = []
     private(set) var featureToggles: [AIFeature: ScribbleToggle] = [:]
     private var featureLabels: [AIFeature: NSTextField] = [:]
     private var featureDetails: [AIFeature: NSTextField] = [:]
     // (M16d) "Ask AI with": a website of the user's choice, not on-device AI.
     private let askLabel = ScribbleLabels.body("Ask AI with", size: 13, swatch: .inkSecondary, weight: .semibold)
-    let askNoteLabel = ScribbleLabels.body("Not on-device AI: picking an “Ask” row in the Command Bar opens this website in a new tab with your question filled in, in the current profile. Only the question you typed is sent, only when you pick the row. It works even when on-device AI is off.",
-                                           size: 12, swatch: .inkSecondary)
+    let askNoteLabel = ScribbleLabels.body("Not on-device AI: an “Ask” row in the Command Bar opens this site in a new tab with only the question you typed, when you pick it. Works even when on-device AI is off.",
+                                           size: 11.5, swatch: .inkSecondary)
     let askProviderPicker = ScribbleMenuButton(identifier: "aere.settings.ai.askProvider", title: "")
     let askTemplateBox = ScribbleFieldBox(identifier: "aere.settings.ai.askCustomTemplate",
                                           placeholder: "https://example.com/chat?q=%s")
@@ -61,25 +73,29 @@ final class AISettingsPageView: NSView, AereSettingsPage, NSTextFieldDelegate {
         askTemplateBox.field.delegate = self
         [askLabel, askNoteLabel, askProviderPicker, askTemplateBox, askProblemLabel].forEach(addSubview)
         addSubview(titleLabel)
-        for view in [enabledToggle!, enabledLabel, noteLabel, statusLabel, systemSettingsButton!, featuresLabel] as [NSView] {
+        for view in [enabledToggle!, enabledLabel, noteLabel, statusLabel, systemSettingsButton!] as [NSView] {
             addSubview(view)
+        }
+        for group in Self.featureGroups {
+            let label = ScribbleLabels.body(group.title, size: 13, swatch: .inkSecondary, weight: .semibold)
+            groupLabels.append(label)
+            addSubview(label)
         }
         for feature in AIFeature.allCases {
             let toggle = ScribbleToggle(identifier: "aere.settings.ai.feature.\(feature.id)", label: feature.title, target: self,
                                         action: #selector(featureToggled(_:)))
             toggle.tag = AIFeature.allCases.firstIndex(of: feature) ?? 0
-            let label = ScribbleLabels.body(feature.title, size: 13, swatch: .ink, weight: .medium)
+            let tile = Self.tileText(feature)
+            let label = ScribbleLabels.body(tile.title, size: 13, swatch: .ink, weight: .medium)
             wrap(label)
             featureToggles[feature] = toggle
             featureLabels[feature] = label
             addSubview(toggle)
             addSubview(label)
-            if let detail = feature.detail {
-                let note = ScribbleLabels.body(detail, size: 12, swatch: .inkSecondary)
-                wrap(note)
-                featureDetails[feature] = note
-                addSubview(note)
-            }
+            let note = ScribbleLabels.body(tile.detail, size: 11.5, swatch: .inkSecondary)
+            wrap(note)
+            featureDetails[feature] = note
+            addSubview(note)
         }
         observers.append(NotificationCenter.default.addObserver(forName: AereSettings.didChangeNotification, object: nil,
                                                                 queue: .main) { [weak self] _ in
@@ -104,6 +120,23 @@ final class AISettingsPageView: NSView, AereSettingsPage, NSTextFieldDelegate {
     }
 
     override var isFlipped: Bool { true }
+
+    /// A feature's tile: a short name and one or two lines (the toggle keeps the feature's full title for VoiceOver).
+    static func tileText(_ feature: AIFeature) -> (title: String, detail: String) {
+        switch feature {
+        case .tidyTabs: ("Tidy Tabs", "Groups Today's tabs into folders when you ask.")
+        case .tidyTitles: ("Tidy tab titles", "Shortens tab titles when you ask; Undo brings them back.")
+        case .summarise: ("Summarise pages", "Summarises the page you're on (⌥⌘S).")
+        case .askPage: ("Ask about a page", "Answers questions about a page from the find bar.")
+        case .linkPreview: ("Link previews", "Previews a link while you hold ⇧ over it.")
+        case .askTabsHistory: ("Find tabs and History", "Finds open tabs and History pages by topic in the Command Bar.")
+        case .historySearch: ("Search by meaning", "Remembers page titles on this Mac so History finds pages by topic.")
+        case .historyPageText: ("Index page text", "Also reads pages open 20 s or more. Cleared with History.")
+        case .tidyTitlesAutomatic: ("Tidy new titles", "Shortens the titles of new pages as they load.")
+        case .tidyDownloads: ("Name downloads", "Renames finished downloads readably; Undo keeps the original.")
+        case .spaceSuggest: ("Suggest a Space", "Offers to move a new tab to a Space it fits better.")
+        }
+    }
 
     // MARK: State
 
@@ -201,63 +234,84 @@ final class AISettingsPageView: NSView, AereSettingsPage, NSTextFieldDelegate {
 
     private func plan(applying: Bool) -> CGFloat {
         let x: CGFloat = 28
-        let textWidth = bounds.width - x - 56
+        let width = bounds.width - 2 * x
         var y: CGFloat = 24
         func put(_ view: NSView, _ frame: NSRect) { if applying { view.frame = frame } }
+        func fit(_ label: NSTextField, _ maxWidth: CGFloat) -> CGFloat {
+            label.preferredMaxLayoutWidth = maxWidth
+            return ceil(label.sizeThatFits(NSSize(width: maxWidth, height: .greatestFiniteMagnitude)).height)
+        }
         let titleSize = titleLabel.fittingSize
-        put(titleLabel, NSRect(x: x, y: y, width: bounds.width - 2 * x, height: titleSize.height))
-        y += titleSize.height + 20
+        put(titleLabel, NSRect(x: x, y: y, width: width, height: titleSize.height))
+        y += titleSize.height + 16
 
-        func toggleRow(_ toggle: NSView, _ label: NSTextField, indent: CGFloat = 0) {
-            put(toggle, NSRect(x: x - 3 + indent, y: y, width: 24, height: 24))
-            let height = label.fittingSize.height
-            put(label, NSRect(x: x + 28 + indent, y: y + (24 - height) / 2, width: textWidth - indent, height: height))
-            y += 24 + 6
-        }
-        func note(_ label: NSTextField, indent: CGFloat) {
-            label.preferredMaxLayoutWidth = textWidth - indent
-            let size = label.sizeThatFits(NSSize(width: textWidth - indent, height: .greatestFiniteMagnitude))
-            put(label, NSRect(x: x + 28 + indent, y: y, width: textWidth - indent, height: size.height))
-            y += size.height + 8
-        }
-
-        toggleRow(enabledToggle, enabledLabel)
-        note(noteLabel, indent: 0)
-        y += 4
+        // Master switch, with the status on the same row at the right.
+        let statusWidth = min(ceil(statusLabel.fittingSize.width) + 2, width / 2)
         let statusHeight = statusLabel.fittingSize.height
-        put(statusLabel, NSRect(x: x + 28, y: y, width: textWidth, height: statusHeight))
-        y += statusHeight + 10
+        put(statusLabel, NSRect(x: x + width - statusWidth, y: y + (24 - statusHeight) / 2, width: statusWidth, height: statusHeight))
+        put(enabledToggle, NSRect(x: x - 3, y: y, width: 24, height: 24))
+        let enabledHeight = enabledLabel.fittingSize.height
+        put(enabledLabel, NSRect(x: x + 28, y: y + (24 - enabledHeight) / 2, width: width - 28 - statusWidth - 12, height: enabledHeight))
+        y += 24 + 4
+        let noteHeight = fit(noteLabel, width - 28)
+        put(noteLabel, NSRect(x: x + 28, y: y, width: width - 28, height: noteHeight))
+        y += noteHeight + 10
         if !systemSettingsButton.isHidden || !applying {
-            put(systemSettingsButton, NSRect(x: x, y: y, width: systemSettingsButton.intrinsicContentSize.width + 6, height: 34))
-            y += 34 + 14
+            put(systemSettingsButton, NSRect(x: x + 25, y: y, width: systemSettingsButton.intrinsicContentSize.width + 6, height: 34))
+            y += 34 + 10
         }
-        y += 6
-        let featuresHeight = featuresLabel.fittingSize.height
-        put(featuresLabel, NSRect(x: x, y: y, width: textWidth, height: featuresHeight))
-        y += featuresHeight + 10
-        for feature in AIFeature.allCases {
-            let label = featureLabels[feature]!
-            label.preferredMaxLayoutWidth = textWidth
-            let labelSize = label.sizeThatFits(NSSize(width: textWidth, height: .greatestFiniteMagnitude))
-            put(featureToggles[feature]!, NSRect(x: x - 3, y: y, width: 24, height: 24))
-            put(label, NSRect(x: x + 28, y: y, width: textWidth, height: labelSize.height))
-            y += max(24, labelSize.height) + 4
-            if let detail = featureDetails[feature] { note(detail, indent: 0) }
-            y += 6
+
+        // Feature groups: two tiles per row.
+        let gap: CGFloat = 16
+        let column = floor((width - gap) / 2)
+        for (index, group) in Self.featureGroups.enumerated() {
+            y += 12
+            let label = groupLabels[index]
+            let labelHeight = label.fittingSize.height
+            put(label, NSRect(x: x, y: y, width: width, height: labelHeight))
+            y += labelHeight + 8
+            var rowStart = 0
+            while rowStart < group.features.count {
+                let row = Array(group.features[rowStart..<min(rowStart + 2, group.features.count)])
+                var rowHeight: CGFloat = 24
+                for (slot, feature) in row.enumerated() {
+                    let cx = x + CGFloat(slot) * (column + gap)
+                    let textWidth = column - 28
+                    let name = featureLabels[feature]!, detail = featureDetails[feature]!
+                    let nameHeight = fit(name, textWidth)
+                    let detailHeight = fit(detail, textWidth)
+                    put(featureToggles[feature]!, NSRect(x: cx - 3, y: y, width: 24, height: 24))
+                    let nameTop = y + max(0, (24 - min(nameHeight, 24)) / 2)
+                    put(name, NSRect(x: cx + 28, y: nameTop, width: textWidth, height: nameHeight))
+                    let detailTop = nameTop + nameHeight + 2
+                    put(detail, NSRect(x: cx + 28, y: detailTop, width: textWidth, height: detailHeight))
+                    rowHeight = max(rowHeight, detailTop + detailHeight - y)
+                }
+                y += rowHeight + 12
+                rowStart += 2
+            }
         }
-        y += 10
-        let askHeight = askLabel.fittingSize.height
-        put(askLabel, NSRect(x: x, y: y, width: textWidth, height: askHeight))
-        y += askHeight + 6
-        note(askNoteLabel, indent: -28)
+
+        // Ask AI with: label and picker on one row, the note below.
+        y += 12
         let picker = askProviderPicker.button.intrinsicContentSize
-        put(askProviderPicker, NSRect(x: x, y: y, width: max(picker.width, 200), height: 34))
-        y += 34 + 8
+        let askWidth = ceil(askLabel.fittingSize.width) + 2
+        let askHeight = askLabel.fittingSize.height
+        put(askLabel, NSRect(x: x, y: y + (34 - askHeight) / 2, width: askWidth, height: askHeight))
+        put(askProviderPicker, NSRect(x: x + askWidth + 12, y: y, width: max(picker.width, 200), height: 34))
+        y += 34 + 6
+        let askNoteHeight = fit(askNoteLabel, width)
+        put(askNoteLabel, NSRect(x: x, y: y, width: width, height: askNoteHeight))
+        y += askNoteHeight + 8
         if !askTemplateBox.isHidden || !applying {
-            put(askTemplateBox, NSRect(x: x, y: y, width: textWidth, height: 38))
+            put(askTemplateBox, NSRect(x: x, y: y, width: width, height: 38))
             y += 38 + 6
         }
-        if !askProblemLabel.stringValue.isEmpty { note(askProblemLabel, indent: -28) }
+        if !askProblemLabel.stringValue.isEmpty {
+            let problemHeight = fit(askProblemLabel, width)
+            put(askProblemLabel, NSRect(x: x, y: y, width: width, height: problemHeight))
+            y += problemHeight + 8
+        }
         return y
     }
 

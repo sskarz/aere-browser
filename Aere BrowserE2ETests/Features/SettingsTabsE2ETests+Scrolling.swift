@@ -23,6 +23,16 @@ extension SettingsTabsE2ETests {
         XCTAssertTrue(driver.pressElement(identifier: "aere.settings.tab.ai", in: window))
         view.finishTransition()
         view.layoutSubtreeIfNeeded()
+        // (#1407) The AI page, in groups of two tiles per row, fits a 14-inch MacBook Pro's default display
+        // (1,117 pt tall, 1,084 pt below the menu bar) without scrolling.
+        XCTAssertLessThanOrEqual(AereSettingsTabsView.size(for: "ai").height + 28 + 2 * AereSettingsTabsView.screenMargin, 1084,
+                                 "AI page height \(AereSettingsTabsView.size(for: "ai").height)")
+        print("SETTINGS-AI-HEIGHT \(AereSettingsTabsView.size(for: "ai").height)")
+        saveSnapshot(window: window, "settings-ai-light")
+        window.appearance = NSAppearance(named: .darkAqua)
+        view.layoutSubtreeIfNeeded()
+        saveSnapshot(window: window, "settings-ai-dark")
+        window.appearance = nil
 
         // The window is on the screen, whatever the page's height.
         XCTAssertLessThanOrEqual(window.frame.height, visible.height + 0.5, "Never taller than the screen")

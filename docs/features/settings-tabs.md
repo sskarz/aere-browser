@@ -79,6 +79,10 @@ The owner could not see the bottom of the AI tab: the window took each page's fu
 
 Test: `SettingsTabsE2ETests.testATallPageFitsTheScreenScrollsAndTheWindowResizesInHeight` (AI tab stays on the screen, a short window keeps the page's height, trackpad scroll events reach "Ask AI with", switching back to General fits again and opens at the top). The older Settings tests now expect `fittedSize` instead of the page's full height and a `.resizable` window.
 
+## AI page layout (2026-12-10, #1407)
+
+Features in three groups, two tiles per row: "When you ask" (Tidy Tabs, Tidy tab titles, Summarise pages, Ask about a page, Link previews, Find tabs and History), "History" (Search by meaning, Index page text), "On their own · on power or battery ≥ 50 %" (Tidy new titles, Name downloads, Suggest a Space). Status on the master switch's row; "Ask AI with" label and picker on one row. Ids and keys unchanged. Fits a 1,084 pt-tall visible screen without scrolling.
+
 ## Untested (after QA)
 
 Real on-screen animation smoothness, the real ⌘, menu item and menu bar (the app calls `showSettings()` directly in tests), VoiceOver speech, hover states, real Sparkle and default-browser calls.
