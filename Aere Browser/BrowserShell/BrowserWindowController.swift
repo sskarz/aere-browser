@@ -202,6 +202,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             return self.workspace.engine.favicon(for: url, profile: profile)
         }
         commandBar.spaceIconProvider = { [weak self] id in self?.workspace.space(id)?.icon }
+        commandBar.spaceLookProvider = { [weak self] id in
+            self?.workspace.space(id).map { SpaceIcon.Look(color: $0.color, theme: $0.theme) }
+        }
         commandBar.spacesProvider = { [weak self] in
             guard let self else { return [] }
             return self.workspace.spaces.filter { $0.id != self.currentSpaceID }.map { ($0.id, $0.name) }

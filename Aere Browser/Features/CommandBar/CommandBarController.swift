@@ -573,6 +573,11 @@ final class CommandBarController: NSObject {
         get { card.spaceIconProvider }
         set { card.spaceIconProvider = newValue }
     }
+    /// (#1408) The Space's look, so a symbol icon is filled with its colour.
+    var spaceLookProvider: ((UUID) -> SpaceIcon.Look?)? {
+        get { card.spaceLookProvider }
+        set { card.spaceLookProvider = newValue }
+    }
 
     private(set) var mode: Mode = .newTab
     private(set) var suggestions: [CommandBarSuggestion] = []
@@ -1006,6 +1011,7 @@ final class CommandBarCardView: ScribbleDrawnView {
     /// (M9) Site icons for rows that stand for a page.
     var faviconProvider: ((URL) -> NSImage?)?
     var spaceIconProvider: ((UUID) -> String?)?
+    var spaceLookProvider: ((UUID) -> SpaceIcon.Look?)?
 
     /// (M13b) "Search <site>" mode: the site's name in a chip before the field (nil: no chip).
     var siteChipTitle: String? {
@@ -1086,7 +1092,8 @@ final class CommandBarCardView: ScribbleDrawnView {
             }
             rows[index].configure(suggestion, selected: index == selected,
                                   favicon: suggestion.pageURL.flatMap { faviconProvider?($0) },
-                                  spaceIcon: { if case .switchSpace(let id) = suggestion.action { spaceIconProvider?(id) } else { nil } }())
+                                  spaceIcon: { if case .switchSpace(let id) = suggestion.action { spaceIconProvider?(id) } else { nil } }(),
+                                  spaceLook: { if case .switchSpace(let id) = suggestion.action { spaceLookProvider?(id) } else { nil } }())
         }
         needsLayout = true
         needsDisplay = true
@@ -1190,13 +1197,16 @@ final class CommandBarRowView: NSView {
     private(set) var favicon: NSImage?
     /// (2026-12-10) The icon of the Space this row switches to, drawn instead of the disc.
     private(set) var spaceIcon: String?
+    private(set) var spaceLook: SpaceIcon.Look?
     /// (Apps 2026-12-10) The row's number among the search-suggestion rows (nil: not one).
     var suggestionOrdinal: Int?
 
-    func configure(_ suggestion: CommandBarSuggestion, selected: Bool, favicon: NSImage? = nil, spaceIcon: String? = nil) {
+    func configure(_ suggestion: CommandBarSuggestion, selected: Bool, favicon: NSImage? = nil, spaceIcon: String? = nil,
+                   spaceLook: SpaceIcon.Look? = nil) {
         self.suggestion = suggestion
         self.favicon = favicon
         self.spaceIcon = spaceIcon
+        self.spaceLook = spaceLook
         isSelected = selected
         titleLabel.stringValue = suggestion.title
         subtitleLabel.stringValue = suggestion.subtitle
@@ -1262,7 +1272,7 @@ final class CommandBarRowView: NSView {
             return
         }
         if suggestion.kind == .space, let spaceIcon {
-            SpaceIcon.draw(spaceIcon, in: glyphRect, dark: dark)
+            SpaceIcon.draw(spaceIcon, in: glyphRect, dark: dark, look: spaceLook)
             return
         }
         if suggestion.kind == .space {

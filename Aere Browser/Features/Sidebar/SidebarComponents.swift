@@ -890,7 +890,8 @@ final class SpaceDotButton: ScribbleDrawnButton {
         let disc = bounds.insetBy(dx: inset, dy: inset).offsetBy(dx: sink, dy: sink)
         if let icon = entry.icon {
             // (2026-12-10) The chosen icon stands in for the dot (the red loop still marks the current Space).
-            SpaceIcon.draw(icon, in: bounds.insetBy(dx: 5, dy: 5).offsetBy(dx: sink, dy: sink), dark: dark)
+            SpaceIcon.draw(icon, in: bounds.insetBy(dx: 5, dy: 5).offsetBy(dx: sink, dy: sink), dark: dark,
+                           look: .init(color: entry.color, theme: entry.theme))
         } else {
             SpaceBackdrop.drawSpaceDisc(ctx, in: disc, color: entry.color, theme: entry.theme, seed: seed, dark: dark,
                                         lineWidth: 1.3)

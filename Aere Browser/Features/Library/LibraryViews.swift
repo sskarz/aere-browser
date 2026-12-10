@@ -343,7 +343,7 @@ final class LibrarySpaceDot: ScribbleDrawnView {
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         let circle = bounds.insetBy(dx: 5, dy: 5)
         if let icon {
-            SpaceIcon.draw(icon, in: bounds.insetBy(dx: 4, dy: 4), dark: dark)
+            SpaceIcon.draw(icon, in: bounds.insetBy(dx: 4, dy: 4), dark: dark, look: .init(color: color, theme: theme))
             return
         }
         let fill: CGColor
