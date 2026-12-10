@@ -121,7 +121,7 @@ final class AppIdentityE2ETests: AereE2ETestCase {
     /// it holds, the Release decision matches (so a key can't be committed without the updater turning on knowingly).
     private func upd_InfoPlistFeedAndKey() throws {
         let info = try XCTUnwrap(Bundle.main.infoDictionary)
-        XCTAssertEqual(info["SUFeedURL"] as? String, "https://github.com/sskarz/browser/releases/latest/download/appcast.xml")
+        XCTAssertEqual(info["SUFeedURL"] as? String, "https://github.com/sskarz/aere-browser/releases/latest/download/appcast.xml")
         XCTAssertEqual(info["SUEnableAutomaticChecks"] as? Bool, true)
         XCTAssertEqual(info["SUScheduledCheckInterval"] as? Int, 86400)
         let key = (info["SUPublicEDKey"] as? String) ?? "<missing>"

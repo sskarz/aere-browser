@@ -19,7 +19,7 @@
 
 Aere is a native macOS browser that takes the workspace ideas people liked in Arc and Zen (Spaces, a vertical sidebar, a Command Bar, Split View, Peek) and builds them on Apple's own WebKit, so it stays light on memory and battery. Everything is drawn in Aere's **Scribble** style: ink outlines, hard checker shadows, dot-grid paper and one red accent used like a text cursor.
 
-> **Beta.** Aere is used every day by its author, but it is young. Expect rough edges, and please [report them](https://github.com/sskarz/browser/issues).
+> **Beta.** Aere is used every day by its author, but it is young. Expect rough edges, and please [report them](https://github.com/sskarz/aere-browser/issues).
 
 ---
 
@@ -86,11 +86,11 @@ A canvas for each project: clip a live page onto it, draw around it, leave yours
 
 ## Get it
 
-Signed and notarized beta builds will be on the [Releases](https://github.com/sskarz/browser/releases) page. Until then, build it yourself:
+Signed and notarized beta builds will be on the [Releases](https://github.com/sskarz/aere-browser/releases) page. Until then, build it yourself:
 
 ```bash
-git clone https://github.com/sskarz/browser.git
-cd browser
+git clone https://github.com/sskarz/aere-browser.git
+cd aere-browser
 xcodebuild -project "Aere Browser.xcodeproj" -scheme "Aere Browser" -configuration Debug \
   -derivedDataPath /tmp/aere-dd -skipPackagePluginValidation build
 open "/tmp/aere-dd/Build/Products/Debug/Aere Browser Dev.app"

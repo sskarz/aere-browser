@@ -18,7 +18,7 @@ is open, and where the details live. It does not repeat the details: follow the 
 | | |
 |---|---|
 | Product | Aere Browser: a native macOS 26+ browser on system WebKit (`WKWebView`). Arc-style workspace (Spaces, Profiles, vertical sidebar, Command Bar, Split View, Peek, Little Arc, Boosts, Easels, Notes) with Safari-class efficiency, drawn in Aere's hand-drawn "Scribble" style. |
-| Repo | GitHub `sskarz/browser`, branch `main`. |
+| Repo | GitHub `sskarz/aere-browser` (public; one squashed root commit, see `tools/make-aere-browser-dmg.sh` SQUASHED_ROOT), branch `main`. The old private `sskarz/browser` keeps the full pre-release history. |
 | Head | `main` at 77e541a plus the docs commit of the 2026-12-08/09 overnight optimization round (core, shell, features areas, section 4a); before it, the 2026-12-08 fix round (run `fixround-2026-12-08`: sidebar, ad block, miniplayer, extensions, each with a follow-up where the full suite found something). The working tree is clean; the run's worktrees and branches are removed. |
 | Version | `VERSION` = 1.0.0. The build number is the git commit count. |
 | Installed | Release build **575** (2026-12-09: miniplayer gesture mode / pinch / Minimize, removing extensions, quieter address pill, Scribble "Add to Aere" store button with live install state) in `/Applications/Aere Browser.app` (`com.sanskarthapa.Aere-Browser`), signed with an Apple Development identity, so it opens on this Mac only. Previous build 572 is in the Trash. |

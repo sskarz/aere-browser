@@ -20,7 +20,7 @@ Version numbers, Sparkle 2 auto-update, and the owner's steps to publish a relea
   2. not the XCTest host / `--ui-testing`;
   3. Info.plist has an `https` `SUFeedURL` and a non-empty `SUPublicEDKey`.
   Otherwise there is no Sparkle object at all (no network, timers, alerts) and `AereUpdater.status` is `.disabledDevBuild`, `.disabledUnderTests` or `.notConfigured`, with a one-line `reason`. The decision is the pure `AereUpdater.status(identity:isTesting:info:)`.
-- Info.plist: `SUFeedURL` = `https://github.com/sskarz/browser/releases/latest/download/appcast.xml`, `SUPublicEDKey` empty (**the updater stays off in Release until the owner puts the key there**), `SUEnableAutomaticChecks` true, `SUScheduledCheckInterval` 86400.
+- Info.plist: `SUFeedURL` = `https://github.com/sskarz/aere-browser/releases/latest/download/appcast.xml`, `SUPublicEDKey` empty (**the updater stays off in Release until the owner puts the key there**), `SUEnableAutomaticChecks` true, `SUScheduledCheckInterval` 86400.
 - UI: "Check for Updates…" after About in the app menu (disabled with the reason as its tooltip while inert; Sparkle's `canCheckForUpdates` otherwise), an `AppCommand.checkForUpdates` in the Command Bar (also in incognito windows; not in the Tools menu); Settings ▸ General "Check for updates automatically" (`aere.settings.autoUpdateToggle`, bound to `automaticallyChecksForUpdates`; disabled and off with `aere.settings.autoUpdateNote` saying why while inert).
 - Tests: `UpdatesSmokeE2ETests` (5): inert in the Dev host with no Sparkle calls, the decision table (Release active only with feed + key), Info.plist feed / schedule / key-matches-decision, menu item disabled + Command Bar finds it, Settings switch disabled with the reason and the version label. The active path (a real update) is not tested; it needs the key and a published release.
 
@@ -40,7 +40,7 @@ Each release:
 3. Make the appcast: `generate_appcast dist/` (signs each archive with your Keychain key and writes `dist/appcast.xml`; keep older dmgs in `dist/` if you want deltas). For a single file: `sign_update dist/Aere-Browser-<v>-<b>.dmg` and paste the `sparkle:edSignature` and `length` into an `<item>`.
 4. Create the GitHub release with both files, so `releases/latest/download/appcast.xml` resolves:
    `gh release create v<version> dist/Aere-Browser-<version>-<build>.dmg dist/appcast.xml --title "Aere Browser <version>" --notes "…"`
-   Mark it as the latest release (it is by default); the appcast's enclosure URL must point at the dmg's release download URL (`generate_appcast --download-url-prefix https://github.com/sskarz/browser/releases/download/v<version>/` does that).
+   Mark it as the latest release (it is by default); the appcast's enclosure URL must point at the dmg's release download URL (`generate_appcast --download-url-prefix https://github.com/sskarz/aere-browser/releases/download/v<version>/` does that).
 5. Install the previous build, open it and choose Check for Updates… to see the round trip once.
 
 ## Not verified
