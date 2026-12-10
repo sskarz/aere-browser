@@ -53,7 +53,7 @@ Every Release build is pushed and published; releases are **pre-releases (beta)*
 4. `git push aere public:main`.
 5. `gh release create v<version>-beta.<n> dist/Aere-Browser-<version>-<build>.dmg -R sskarz/aere-browser --target main --prerelease --title "Aere Browser <version> beta <n> (build <build>)" --notes-file …` (notes: what's new, Open Anyway steps, known limits, SHA-256).
 
-Published: beta 1 (build 579, 2026-12-09), beta 2 (build 581, 2026-12-10: both gap rounds and the Settings window fix), beta 3 (build 583, 2026-12-10: Settings ▸ AI in grouped tiles).
+Published: beta 1 (build 579, 2026-12-09), beta 2 (build 581, 2026-12-10: both gap rounds and the Settings window fix), beta 3 (build 583, 2026-12-10: Settings ▸ AI in grouped tiles), beta 4 (build 585, 2026-12-10: Space icons in colour).
 
 ## Not verified
 
