@@ -48,7 +48,7 @@ enum OnboardingArt {
         case .littleArc: littleArc(p, t)
         case .importData:
             header(p, t, title: "Bring your bookmarks along.",
-                   body: "Bookmarks and history from browsers on this Mac, in a few seconds.")
+                   body: "Bookmarks and history from this Mac's browsers, plus Spaces and open tabs from Arc, Zen and Dia.")
         case .customize:
             header(p, t, title: "Make it yours.", body: "All optional. You can change every choice later in Settings.")
         case .done: done(p, t, state: state)
@@ -560,7 +560,9 @@ enum OnboardingArt {
         p.burst(at: CGPoint(x: circle.maxX - 6, y: circle.minY + 22), reach: 56, progress: E.lin(t, 1.1, 0.6), width: 3.2)
 
         caption(p, t, title: "You're all set.",
-                body: ["Press ⌘T any time to open a site, search, or run a command."], start: 1.0, titleTop: 352)
+                body: ["Press ⌘T any time to open a site, search, or run a command.",
+                       "⌃Tab flips to recent tabs; ⇧⌘L opens the Library with your Notes, Easels and Reading List."],
+                start: 1.0, titleTop: 352)
         // What was set up, as small inked tags.
         let tags = [state.spaceName.isEmpty ? nil : "Space: \(state.spaceName)", "Search: \(state.searchEngine.displayName)"]
             .compactMap { $0 } + state.summary

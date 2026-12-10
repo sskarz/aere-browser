@@ -39,7 +39,8 @@ final class OnboardingImportPanel: NSView {
     private let searchingNote = ScribbleLabels.body("Looking for other browsers on this Mac…", size: 14,
                                                     swatch: .inkSecondary, weight: .medium)
     private let privacyNote = ScribbleLabels.body(
-        "Passwords, cookies and credit cards are never imported: they stay in your password manager and Keychain.",
+        "Passwords, cookies and credit cards are never imported here. You can bring passwords in later from a CSV file "
+            + "(Tools ▸ Import Passwords…).",
         size: 12, swatch: .inkSecondary)
     private var hasDetected = false
 
@@ -260,7 +261,9 @@ final class OnboardingCustomizePanel: NSView, NSTextFieldDelegate {
     var onContentBlocking: ((Bool) -> Void)?
     /// (M9) "Also use EasyList & EasyPrivacy" (only while blocking is on).
     var onFilterLists: ((Bool) -> Void)?
-    var onReduceMotion: ((Bool) -> Void)?
+    /// "Show search suggestions as you type" (off unless chosen here or in Settings ▸ Privacy). "Always reduce
+    /// motion" left onboarding (Aere follows the macOS setting; the switch stays in Settings ▸ Appearance).
+    var onSearchSuggestions: ((Bool) -> Void)?
     /// (M16a) "Use on-device AI" (off unless chosen here or in Settings ▸ AI).
     var onAIEnabled: ((Bool) -> Void)?
     var onDefaultBrowser: (() -> Void)?
@@ -271,7 +274,7 @@ final class OnboardingCustomizePanel: NSView, NSTextFieldDelegate {
     private(set) var engineChips: [OnboardingButton] = []
     private(set) var contentBlockingToggle: ScribbleToggle!
     private(set) var filterListsToggle: ScribbleToggle!
-    private(set) var reduceMotionToggle: ScribbleToggle!
+    private(set) var searchSuggestionsToggle: ScribbleToggle!
     private(set) var aiToggle: ScribbleToggle!
     private(set) var defaultBrowserButton: OnboardingButton!
     let defaultBrowserNote = ScribbleLabels.body("macOS asks you to confirm. Nothing changes until you do.", size: 12)
@@ -283,9 +286,15 @@ final class OnboardingCustomizePanel: NSView, NSTextFieldDelegate {
     private let blockingLabel = ScribbleLabels.body("Block ads and trackers", size: 13, swatch: .ink, weight: .medium)
     private let filterListsLabel = ScribbleLabels.body("Also download EasyList & EasyPrivacy",
                                                        size: 12, swatch: .inkSecondary, weight: .medium)
-    private let motionLabel = ScribbleLabels.body("Always reduce motion", size: 13, swatch: .ink, weight: .medium)
+    /// What is already on without asking (Settings ▸ Privacy has each switch).
+    let privacyDefaultsNote = ScribbleLabels.body(
+        "Always on: cookie banners rejected, tracking stripped from links, HTTPS first.", size: 12)
+    private let suggestionsLabel = ScribbleLabels.body("Show search suggestions as you type", size: 13, swatch: .ink,
+                                                       weight: .medium)
+    /// What is sent, and to whom (follows the chosen search engine).
+    let suggestionsNote = ScribbleLabels.body("", size: 12)
     private let aiLabel = ScribbleLabels.body("Use on-device AI", size: 13, swatch: .ink, weight: .medium)
-    let aiNote = ScribbleLabels.body("Summaries and tidying run on this Mac only; nothing is sent to Apple.", size: 12)
+    let aiNote = ScribbleLabels.body("Runs on this Mac only; nothing is sent to Apple.", size: 12)
 
     private static func label(_ text: String) -> NSTextField {
         ScribbleLabels.body(text, size: 13, swatch: .inkSecondary, weight: .semibold)
@@ -303,8 +312,15 @@ final class OnboardingCustomizePanel: NSView, NSTextFieldDelegate {
         }
         contentBlockingToggle = ScribbleToggle(identifier: "aere.onboarding.contentBlockingToggle",
                                                label: "Block ads and trackers", target: self, action: #selector(blockingToggled))
-        reduceMotionToggle = ScribbleToggle(identifier: "aere.onboarding.reduceMotionToggle", label: "Always reduce motion",
-                                            target: self, action: #selector(motionToggled))
+        searchSuggestionsToggle = ScribbleToggle(identifier: "aere.onboarding.searchSuggestionsToggle",
+                                                 label: "Show search suggestions as you type", target: self,
+                                                 action: #selector(suggestionsToggled))
+        ScribbleLabels.identify(privacyDefaultsNote, "aere.onboarding.privacyDefaultsNote")
+        ScribbleLabels.identify(suggestionsNote, "aere.onboarding.searchSuggestionsNote")
+        for note in [privacyDefaultsNote, suggestionsNote] {
+            note.lineBreakMode = .byWordWrapping
+            note.maximumNumberOfLines = 2
+        }
         aiToggle = ScribbleToggle(identifier: "aere.onboarding.aiToggle", label: "Use on-device AI", target: self,
                                   action: #selector(aiToggled))
         ScribbleLabels.identify(aiNote, "aere.onboarding.aiNote")
@@ -321,7 +337,7 @@ final class OnboardingCustomizePanel: NSView, NSTextFieldDelegate {
         spaceField.field.delegate = self
         profileField.field.delegate = self
         let views: [NSView] = [spaceLabel, spaceField, profileLabel, profileField, engineLabel, contentBlockingToggle,
-                               blockingLabel, filterListsToggle, filterListsLabel, reduceMotionToggle, motionLabel, aiToggle, aiLabel, aiNote, defaultBrowserButton, defaultBrowserNote, preview]
+                               blockingLabel, filterListsToggle, filterListsLabel, privacyDefaultsNote, searchSuggestionsToggle, suggestionsLabel, suggestionsNote, aiToggle, aiLabel, aiNote, defaultBrowserButton, defaultBrowserNote, preview]
             + swatches + engineChips
         for view in views { addSubview(view) }
     }
@@ -332,8 +348,8 @@ final class OnboardingCustomizePanel: NSView, NSTextFieldDelegate {
 
     // MARK: State
 
-    func configure(state: OnboardingArtState, contentBlocking: Bool, filterLists: Bool = false, reduceMotion: Bool,
-                   aiEnabled: Bool = false) {
+    func configure(state: OnboardingArtState, contentBlocking: Bool, filterLists: Bool = false,
+                   searchSuggestions: Bool = false, aiEnabled: Bool = false) {
         if spaceField.field.currentEditor() == nil { spaceField.field.stringValue = state.spaceName }
         if profileField.field.currentEditor() == nil { profileField.field.stringValue = state.profileName }
         for swatch in swatches { swatch.isChosen = swatch.theme == state.spaceTheme }
@@ -346,7 +362,12 @@ final class OnboardingCustomizePanel: NSView, NSTextFieldDelegate {
         filterListsToggle.isOn = contentBlocking && filterLists
         filterListsToggle.isEnabled = contentBlocking
         filterListsLabel.alphaValue = contentBlocking ? 1 : 0.45
-        reduceMotionToggle.isOn = reduceMotion
+        searchSuggestionsToggle.isOn = searchSuggestions
+        let note = AereSettings.shared.searchSuggestionsExplanation
+        if suggestionsNote.stringValue != note {
+            suggestionsNote.stringValue = note
+            needsLayout = true
+        }
         aiToggle.isOn = aiEnabled
         preview.state = state
     }
@@ -361,7 +382,7 @@ final class OnboardingCustomizePanel: NSView, NSTextFieldDelegate {
     }
 
     @objc private func blockingToggled() { onContentBlocking?(contentBlockingToggle.isOn) }
-    @objc private func motionToggled() { onReduceMotion?(reduceMotionToggle.isOn) }
+    @objc private func suggestionsToggled() { onSearchSuggestions?(searchSuggestionsToggle.isOn) }
     @objc private func aiToggled() { onAIEnabled?(aiToggle.isOn) }
     @objc private func filterListsToggled() { onFilterLists?(filterListsToggle.isOn) }
     @objc private func defaultBrowserClicked() { onDefaultBrowser?() }
@@ -412,27 +433,35 @@ final class OnboardingCustomizePanel: NSView, NSTextFieldDelegate {
         }
         y += 34 + 20
 
-        for (toggle, text, indent) in [(contentBlockingToggle!, blockingLabel, CGFloat(0)),
-                                       (filterListsToggle!, filterListsLabel, CGFloat(28)),
-                                       (reduceMotionToggle!, motionLabel, CGFloat(0))] {
+        func toggleRow(_ toggle: ScribbleToggle, _ text: NSTextField, indent: CGFloat = 0) {
             toggle.frame = NSRect(x: x1 - 3 + indent, y: y, width: 24, height: 24)
             let height = text.fittingSize.height
             text.frame = NSRect(x: x1 + 28 + indent, y: y + (24 - height) / 2, width: formWidth - x1 - 28 - indent,
                                 height: height)
-            y += 24 + 12
+            y += 24
         }
-        aiToggle.frame = NSRect(x: x1 - 3, y: y, width: 24, height: 24)
-        let aiHeight = aiLabel.fittingSize.height
-        aiLabel.frame = NSRect(x: x1 + 28, y: y + (24 - aiHeight) / 2, width: formWidth - x1 - 28, height: aiHeight)
-        y += 24 + 2
-        aiNote.preferredMaxLayoutWidth = formWidth - x1 - 28
-        aiNote.frame = NSRect(x: x1 + 28, y: y, width: formWidth - x1 - 28, height: aiNote.fittingSize.height)
-        y += aiNote.frame.height + 14
+        func noteRow(_ note: NSTextField, after gap: CGFloat = 2) {
+            y += gap
+            note.preferredMaxLayoutWidth = formWidth - x1 - 28
+            note.frame = NSRect(x: x1 + 28, y: y, width: formWidth - x1 - 28, height: note.fittingSize.height)
+            y += note.frame.height
+        }
+        // Tight: the form must fit the panel's 540 stage points with two rows of search chips (#1410).
+        toggleRow(contentBlockingToggle, blockingLabel)
         y += 8
+        toggleRow(filterListsToggle, filterListsLabel, indent: 28)
+        noteRow(privacyDefaultsNote, after: 6)
+        y += 10
+        toggleRow(searchSuggestionsToggle, suggestionsLabel)
+        noteRow(suggestionsNote)
+        y += 10
+        toggleRow(aiToggle, aiLabel)
+        noteRow(aiNote)
+        y += 12
 
         let buttonWidth = defaultBrowserButton.intrinsicContentSize.width + 6
         defaultBrowserButton.frame = NSRect(x: x1, y: y, width: buttonWidth, height: 34)
-        y += 34 + 6
+        y += 34 + 4
         defaultBrowserNote.preferredMaxLayoutWidth = formWidth - x1
         defaultBrowserNote.frame = NSRect(x: x1 + 2, y: y, width: formWidth - x1, height: defaultBrowserNote.fittingSize.height)
 

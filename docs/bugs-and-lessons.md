@@ -4494,3 +4494,8 @@ Three areas (security, reading, apps) plus the Lead's wiring. Details: `docs/fea
 ### Updates never reached beta users (#1409, owner's question 2026-12-10)
 
 - **#1409** Betas 1–4 could never update themselves: `SUPublicEDKey` was empty (so `AereUpdater` never created Sparkle), and even with a key the feed `releases/latest/download/appcast.xml` would have found nothing, because GitHub's "latest release" never includes pre-releases and every release is a pre-release. The feed is now `appcast.xml` on the public repository's `main` (raw.githubusercontent.com), written by `tools/update-appcast.sh` and pushed with each release; the key is set and `SUAutomaticallyUpdate` is on. An update feed must not depend on GitHub's "latest" while releases are pre-releases; and a release that turns updates on can't reach copies already installed, so their users install it by hand once.
+
+### Onboarding refresh (#1410, owner 2026-12-10)
+
+- **#1410** Onboarding still described the M8 browser: Import said "bookmarks and history" although Arc / Zen / Dia bring Spaces and tabs, Customize offered "Always reduce motion" (Aere already follows macOS) but not the one new privacy choice (search suggestions, off), and Done named only ⌘T. Fixed in text and controls (docs/features/onboarding.md "Refresh"). Lesson: adding two notes overflowed the Customize panel by 13 pt with no visible error (the default-browser note just ran under the bottom bar); the test now checks every form control lies inside the panel. A change to an onboarding panel needs that check and a look at the snapshot.
+

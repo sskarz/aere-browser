@@ -1523,7 +1523,7 @@ One line per test of the base (main `b76938f`, 1,391 tests in 151 classes), grou
 - `testImportNetscapeBookmarksFile` → merged `OnboardingE2ETests.testImportersSafariArcBookmarksFileAndMalformedProfiles`
 - `testMalformedAndEmptyProfilesFailGracefully` → merged `OnboardingE2ETests.testImportersSafariArcBookmarksFileAndMalformedProfiles`
 - `testCustomizeAppliesLiveAndPersists` → merged `OnboardingE2ETests.testCustomizeAlwaysReduceMotionLaunchURLAndReplay`
-- `testAlwaysReduceMotionToggleTakesEffectAndPersists` → merged `OnboardingE2ETests.testCustomizeAlwaysReduceMotionLaunchURLAndReplay`
+- `testAlwaysReduceMotionToggleTakesEffectAndPersists` → merged `OnboardingE2ETests.testCustomizeAlwaysReduceMotionLaunchURLAndReplay` (2026-12-10: replaced by the scenario `Onboarding.searchSuggestionsSwitchAndPrivacyNotes (#1410)`; the switch left onboarding)
 - `testLaunchURLOpensAfterFinishing` → merged `OnboardingE2ETests.testCustomizeAlwaysReduceMotionLaunchURLAndReplay`
 - `testReplayFromCommandBarAndSettings` → merged `OnboardingE2ETests.testCustomizeAlwaysReduceMotionLaunchURLAndReplay`
 

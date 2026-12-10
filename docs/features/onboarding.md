@@ -169,9 +169,12 @@ All choices apply live (the preview, `aere.onboarding.customizePreview`, follows
 | Profile name | `aere.onboarding.profileNameField` | the target Space's profile (`Workspace.renameProfile`) | `profiles` table |
 | Search engine: Google, DuckDuckGo, Bing, Kagi, Ecosia, Brave Search | `aere.onboarding.searchEngine.<raw>` | Command Bar and Little Arc searches | `aere.searchEngine` default |
 | Block ads and trackers | `aere.onboarding.contentBlockingToggle` | every Space (M6 content blocking) | the M6 per-Space setting |
-| Always reduce motion | `aere.onboarding.reduceMotionToggle` | `AereTheme.reduceMotion` app-wide, live | `aere.reduceMotion.always` |
+| (note) What is always on | `aere.onboarding.privacyDefaultsNote` | — ("cookie banners rejected, tracking stripped from links, HTTPS first"; each has a switch in Settings ▸ Privacy) | — |
+| Show search suggestions as you type (off) | `aere.onboarding.searchSuggestionsToggle` + note `aere.onboarding.searchSuggestionsNote` (what is sent and to which engine; follows the engine chips) | Command Bar suggestions | `aere.searchSuggestions.enabled` |
+| Use on-device AI (off) | `aere.onboarding.aiToggle` + `aere.onboarding.aiNote` | Settings ▸ AI master switch | `aere.ai.enabled` |
 | Make Aere your default browser | `aere.onboarding.defaultBrowserButton` | `NSWorkspace.shared.setDefaultApplication(at:toOpenURLsWithScheme:)` for http and https; macOS asks the user to confirm | — |
 
+- **Removed (2026-12-10, #1410):** "Always reduce motion" (`aere.onboarding.reduceMotionToggle`). Aere already follows the macOS Reduce Motion setting; the switch stays in Settings ▸ Appearance. The form's gaps were tightened so it fits the panel with two rows of search chips (the test checks every control lies inside the panel).
 - **Search template:** `AERE_SEARCH_URL_TEMPLATE` (the tests' fixture search) still wins over the chosen engine.
 - **Default browser:** it is never set automatically, only from this button or the Settings button. Under tests the request is counted (`defaultBrowserRequests`, `AereAppController.defaultBrowserRequestCount`) and the system call is skipped.
 
@@ -268,7 +271,7 @@ The test also checks the result by reading the file back with `AVURLAsset`: trac
 - **Bottom bar:** `aere.onboarding.skipButton`, `aere.onboarding.backButton`, `aere.onboarding.nextButton`, `aere.onboarding.progress`.
 - **Import panel:** `aere.onboarding.importPanel`, `aere.onboarding.browser.<kind>`, `aere.onboarding.importButton`, `aere.onboarding.importProfilePicker` (items `aere.onboarding.importProfile.<n>`), `aere.onboarding.importFileButton`, `aere.onboarding.importStatus`, `aere.onboarding.noBrowsersNote`, `aere.onboarding.privacyNote`.
 - **Full Disk Access card:** `aere.onboarding.fullDiskAccessCard`, `aere.onboarding.openPrivacySettingsButton`, `aere.onboarding.retryImportButton`.
-- **Customize panel:** `aere.onboarding.customizePanel`, `aere.onboarding.spaceNameField`, `aere.onboarding.spaceColor.<theme>`, `aere.onboarding.profileNameField`, `aere.onboarding.searchEngine.<raw>`, `aere.onboarding.contentBlockingToggle`, `aere.onboarding.reduceMotionToggle`, `aere.onboarding.defaultBrowserButton`, `aere.onboarding.defaultBrowserNote`, `aere.onboarding.customizePreview`.
+- **Customize panel:** `aere.onboarding.customizePanel`, `aere.onboarding.spaceNameField`, `aere.onboarding.spaceColor.<theme>`, `aere.onboarding.profileNameField`, `aere.onboarding.searchEngine.<raw>`, `aere.onboarding.contentBlockingToggle`, `aere.onboarding.privacyDefaultsNote`, `aere.onboarding.searchSuggestionsToggle`, `aere.onboarding.searchSuggestionsNote`, `aere.onboarding.aiToggle`, `aere.onboarding.defaultBrowserButton`, `aere.onboarding.defaultBrowserNote`, `aere.onboarding.customizePreview`.
 - **Pending link card:** `aere.onboarding.pendingLinkBanner`, `aere.onboarding.openPendingLinkButton`.
 - **Settings:** `aere.settingsPane`, `aere.settings.*`.
 
@@ -292,7 +295,7 @@ The test also checks the result by reading the file back with `AVURLAsset`: trac
 | `testImportNetscapeBookmarksFile` | Responder hook, entities decoded, `file://` dropped |
 | `testMalformedAndEmptyProfilesFailGracefully` | Malformed Brave and empty Edge fail with messages; nothing half-imported; onboarding continues |
 | `testCustomizeAppliesLiveAndPersists` | Space name and colour, profile name, engine, blocking, default-browser request; the preview follows; values survive a relaunch |
-| `testAlwaysReduceMotionToggleTakesEffectAndPersists` | The toggle switches the timeline live and persists |
+| `Onboarding.searchSuggestionsSwitchAndPrivacyNotes (#1410)` (replaced `testAlwaysReduceMotionToggleTakesEffectAndPersists`) | No reduce-motion switch; the always-on note shows; suggestions start off, the switch turns them on, its note follows the engine, every control fits the panel, the choice survives a relaunch (snapshot `onboarding-customize-1410`) |
 | `testLaunchURLOpensAfterFinishing` | A URL arriving during onboarding is queued, the card shows, Open It Now skips and the tab opens |
 | `testReplayFromCommandBarAndSettings` | Both commands, replay keeps one browser window; Settings changes engine and blocking and requests default browser; Settings replay |
 | `OnboardingDemoVideoE2ETests.testRecordOnboardingDemoVideo` | (opt-in) Records and verifies the demo video |
@@ -312,3 +315,11 @@ The test also checks the result by reading the file back with `AVURLAsset`: trac
 - **Not imported:** passwords, cookies, cards and autofill (by design), plus favicons, open tabs and sessions, Firefox containers, Safari tab groups and profiles, Arc Easels and Boosts, and Edge collections.
 - **Existing users** don't see onboarding automatically (only a fresh database or an interrupted first run does).
 - **Demo video caret:** the typing caret is drawn by the recorder, not by AppKit. In the app the field shows the system caret as usual.
+
+## Refresh (2026-12-10, #1410)
+
+Owner: "is the onboarding flow still up to date with all the new features?" Text and Customize brought up to date; no scene added (each drawn scene is a lot of drawing for a tour that is already eight scenes).
+- **Import header:** "Bookmarks and history from this Mac's browsers, plus Spaces and open tabs from Arc, Zen and Dia." (was "Bookmarks and history from browsers on this Mac, in a few seconds."). The import privacy note adds that passwords can come later from a CSV file (Tools ▸ Import Passwords…).
+- **Customize:** see §6 (always-on note, search suggestions switch, shorter AI note "Runs on this Mac only; nothing is sent to Apple.", reduce motion removed).
+- **Done:** a second line, "⌃Tab flips to recent tabs; ⇧⌘L opens the Library with your Notes, Easels and Reading List."
+

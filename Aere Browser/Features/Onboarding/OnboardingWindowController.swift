@@ -509,7 +509,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
             self?.workspace.contentBlocking?.setFilterListsEnabled(on)
             self?.refreshCustomize()
         }
-        customizePanel.onReduceMotion = { on in AereSettings.shared.setAlwaysReduceMotion(on) }
+        customizePanel.onSearchSuggestions = { on in AereSettings.shared.setSearchSuggestionsEnabled(on) }
         customizePanel.onAIEnabled = { on in AereSettings.shared.setAIEnabled(on) }
         customizePanel.onDefaultBrowser = { [weak self] in self?.requestDefaultBrowser() }
     }
@@ -652,7 +652,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         customizePanel.configure(state: artState,
                                  contentBlocking: workspace.contentBlocking?.isEnabled(inSpace: targetSpaceID) ?? true,
                                  filterLists: workspace.contentBlocking?.filterListsEnabled ?? false,
-                                 reduceMotion: AereSettings.shared.alwaysReduceMotion,
+                                 searchSuggestions: AereSettings.shared.searchSuggestionsEnabled,
                                  aiEnabled: AereSettings.shared.aiEnabled)
     }
 
