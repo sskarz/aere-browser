@@ -37,7 +37,7 @@ signature="$("$bin/sign_update" "${key_args[@]}" -p "$dmg")"
 length="$(stat -f %z "$dmg")"
 "$bin/sign_update" "${key_args[@]}" --verify "$dmg" "$signature" >/dev/null
 
-mount="$(hdiutil attach -nobrowse -readonly -mountrandom /tmp "$dmg" | awk -F'\t' '/\/tmp\//{print $NF}')"
+mount="$(hdiutil attach -nobrowse -readonly -mountrandom /tmp "$dmg" 2>/dev/null | awk -F'\t' '/\/tmp\//{print $NF}')"
 plist="$mount/Aere Browser.app/Contents/Info.plist"
 minimum="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$plist" 2>/dev/null || echo 26.0)"
 built="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")"

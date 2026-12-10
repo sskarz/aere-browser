@@ -55,7 +55,7 @@ Every Release build is pushed and published; releases are **pre-releases (beta)*
 
 Installed copies then update themselves: Sparkle checks the feed at launch and once a day, downloads the newer build in the background, verifies its EdDSA signature against `SUPublicEDKey` and installs it when Aere quits. The build number (`sparkle:version` = `CFBundleVersion`) decides what is newer.
 
-Published: beta 1 (build 579, 2026-12-09), beta 2 (build 581, 2026-12-10: both gap rounds and the Settings window fix), beta 3 (build 583, 2026-12-10: Settings ▸ AI in grouped tiles), beta 4 (build 585, 2026-12-10: Space icons in colour).
+Published: beta 1 (build 579, 2026-12-09), beta 2 (build 581, 2026-12-10: both gap rounds and the Settings window fix), beta 3 (build 583, 2026-12-10: Settings ▸ AI in grouped tiles), beta 4 (build 585, 2026-12-10: Space icons in colour), beta 5 (build 587, 2026-12-10: the first build that updates itself; first item in `appcast.xml`).
 
 ## Not verified
 
