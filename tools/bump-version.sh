@@ -6,7 +6,7 @@
 #   tools/bump-version.sh major     1.1.0 -> 2.0.0
 #   tools/bump-version.sh 1.4.2     sets it exactly
 #
-# The build number needs no bump: tools/make-aere-browser-dmg.sh uses `git rev-list --count HEAD`.
+# The build number needs no bump: tools/make-aere-browser-dmg.sh uses `git rev-list --count HEAD` (+ 576 on the squashed public history).
 set -euo pipefail
 
 ROOT="${0:A:h:h}"

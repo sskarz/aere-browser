@@ -95,7 +95,7 @@ browser/
 │       ├── overnight-perf-features.md # (2026-12-08/09) Features area: notification shim template cut once, shared extension loader, shared UndoToastView, measured-and-left-alone table, proposals, lessons #1040–#1052
 │       ├── miniplayer-extensions-pill-2026-12-09.md # (2026-12-09) Miniplayer gesture mode (hidden pointer carried with the panel), pinch after a touch, Minimize keeps playing / × pauses, bigger buttons; removing extensions (toolbar right-click, confirm card, two-press Remove, Settings button); address pill trimmed (Easel / Boost moved to right-click menus)
 │       └── qa-coverage.md           # M10: real-site results + M10-METRIC numbers, bugs found, Light/Dark layout audit, coverage map of every aere.* id / shortcut / command / menu item
-├── VERSION                          # Marketing version (x.y.z) of the Release build; the build number is `git rev-list --count HEAD`
+├── VERSION                          # Marketing version (x.y.z) of the Release build; the build number is `git rev-list --count HEAD` (plus 576 when the history starts at the squashed public root commit, so public builds continue past build 575)
 ├── brand/                           # GENERATED logo masters (logo.svg/-1024.png, logo-dev-1024.png, logo-mark*.svg/png)
 ├── tools/
 │   ├── ai-guard.sh                  # (M16) Fails if the server model, `/usr/bin/fm`, `model-provider` or a `LanguageModel` conformance is named under "Aere Browser/" (first app build phase; also e2e.sh, dmg script)
@@ -566,7 +566,7 @@ Target settings in `project.xcproj`:
    - Box outlines (#410–#411): `ScribblePen.roughRoundedRect` always closes inside its rect (the old closing drift was clipped on the left) and varies per seed (start, direction, overlap, tail, corner radii, side bows, second pass); cached paths.
 
 23. **Versions and auto-update (2026-12-04 — see `docs/features/updates-and-releases.md`, architecture section 27):**
-   - `VERSION` = `CFBundleShortVersionString`, `git rev-list --count HEAD` = `CFBundleVersion`, both passed by `tools/make-aere-browser-dmg.sh` (and checked in the built Info.plist); Dev/Debug keep `1.0` / `1`. Settings ▸ General shows them (`aere.settings.versionLabel`).
+   - `VERSION` = `CFBundleShortVersionString`, `git rev-list --count HEAD` = `CFBundleVersion` (plus 576 when the history starts at the squashed public root commit, so public builds continue past build 575), both passed by `tools/make-aere-browser-dmg.sh` (and checked in the built Info.plist); Dev/Debug keep `1.0` / `1`. Settings ▸ General shows them (`aere.settings.versionLabel`).
    - Sparkle 2.10.1 (Swift package, app target only, `Package.resolved` tracked). `AereUpdater` creates `SPUStandardUpdaterController` only for the Release flavor, outside the XCTest host / `--ui-testing`, with an https `SUFeedURL` and a non-empty `SUPublicEDKey`; otherwise no Sparkle object exists (no network, timers or alerts). `SUPublicEDKey` is empty until the owner creates the signing key, so today the updater is off everywhere. Feed: `https://github.com/sskarz/browser/releases/latest/download/appcast.xml`, daily checks.
    - "Check for Updates…" after About (disabled with the reason as tooltip while inert), `AppCommand.checkForUpdates`, Settings "Check for updates automatically" (`aere.settings.autoUpdateToggle`, disabled with `aere.settings.autoUpdateNote` while inert). Tests: `UpdatesSmokeE2ETests` (5); a real update round trip is untested.
 

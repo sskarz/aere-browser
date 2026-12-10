@@ -7,8 +7,8 @@
 # distribution). Does not launch, install or notarize anything.
 #
 # Versions: the marketing version (CFBundleShortVersionString) is the first line of the VERSION file (x.y.z, see
-# tools/bump-version.sh); the build number (CFBundleVersion) is `git rev-list --count HEAD`, which only goes up while
-# releases are cut from main's history. A build number must map to one commit, so the script refuses to build with
+# tools/bump-version.sh); the build number (CFBundleVersion) is `git rev-list --count HEAD` (+ 576 on the squashed public
+# history, see SQUASHED_ROOT), which only goes up while releases are cut from one history. A build number must map to one commit, so the script refuses to build with
 # uncommitted changes to tracked files unless --allow-dirty is given (local experiments only; never publish those).
 set -euo pipefail
 
@@ -28,7 +28,12 @@ MARKETING="$(head -n1 VERSION | tr -d '[:space:]')"
 if [[ ! "$MARKETING" =~ '^[0-9]+\.[0-9]+\.[0-9]+$' ]]; then
   echo "error: VERSION must look like 1.2.3 (got '$MARKETING')" >&2; exit 1
 fi
-BUILD_NUMBER="$(git rev-list --count HEAD)"
+# The public history was squashed into one root commit after build 575 had shipped from the old history.
+# Builds from that history add 576, so their numbers keep rising past every build made before it.
+SQUASHED_ROOT="0619078e01d9213e305ef219fbb258fa192f16ad"
+BUILD_OFFSET=0
+if git rev-list --max-parents=0 HEAD | grep -qx "$SQUASHED_ROOT"; then BUILD_OFFSET=576; fi
+BUILD_NUMBER="$(( $(git rev-list --count HEAD) + BUILD_OFFSET ))"
 if (( ALLOW_DIRTY == 0 )) && ! git diff --quiet HEAD --; then
   echo "error: uncommitted changes to tracked files; commit them (build $BUILD_NUMBER must map to a commit) or pass --allow-dirty" >&2
   git status --short -uno >&2

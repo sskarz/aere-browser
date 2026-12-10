@@ -5,7 +5,7 @@ Version numbers, Sparkle 2 auto-update, and the owner's steps to publish a relea
 ## Version numbers
 
 - `VERSION` (repo root, one line `x.y.z`, starts at `1.0.0`) is the marketing version: the Release build's `CFBundleShortVersionString`.
-- The build number (`CFBundleVersion`) is `git rev-list --count HEAD`: a plain integer that only goes up as long as releases are cut from `main`'s history (never from a branch that is shorter than the last release, and never after rewriting history).
+- The build number (`CFBundleVersion`) is `git rev-list --count HEAD` (plus 576 when the history starts at the squashed public root commit, so public builds continue past build 575): a plain integer that only goes up as long as releases are cut from `main`'s history (never from a branch that is shorter than the last release, and never after rewriting history).
 - `tools/make-aere-browser-dmg.sh` reads both and passes them as `MARKETING_VERSION=` / `CURRENT_PROJECT_VERSION=`; it then checks that the built app's Info.plist says the same. Dev / Debug builds keep the project defaults (`1.0` / `1`).
 - The script refuses to build when tracked files have uncommitted changes (`git diff --quiet HEAD`), so a build number always maps to one commit. `--allow-dirty` overrides it for local experiments (it warns; never publish such a build).
 - Output: `dist/Aere-Browser-<version>-<build>.dmg` (gitignored).
