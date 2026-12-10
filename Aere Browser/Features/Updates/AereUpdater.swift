@@ -85,4 +85,12 @@ final class AereUpdater {
         get { controller?.updater.automaticallyChecksForUpdates ?? false }
         set { controller?.updater.automaticallyChecksForUpdates = newValue }
     }
+
+    /// Sparkle's saved choice "Download and install updates automatically" (initial value from Info.plist's
+    /// `SUAutomaticallyUpdate`, on): downloaded in the background, installed when the app quits (or offered after
+    /// a week without quitting). False and ignored when inert.
+    var automaticallyDownloadsUpdates: Bool {
+        get { controller?.updater.automaticallyDownloadsUpdates ?? false }
+        set { controller?.updater.automaticallyDownloadsUpdates = newValue }
+    }
 }

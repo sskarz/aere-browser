@@ -92,6 +92,8 @@ final class AppIdentityE2ETests: AereE2ETestCase {
         XCTAssertEqual(updater.checkRequestCount, 0, "An inert updater never reaches Sparkle")
         updater.automaticallyChecksForUpdates = true
         XCTAssertFalse(updater.automaticallyChecksForUpdates, "An inert updater keeps no automatic-check choice")
+        updater.automaticallyDownloadsUpdates = true
+        XCTAssertFalse(updater.automaticallyDownloadsUpdates, "An inert updater keeps no automatic-install choice")
         // Sparkle writes this key on its first check; the host never made one.
         XCTAssertNil(UserDefaults.standard.object(forKey: "SULastCheckTime"))
         XCTAssertNil(UserDefaults.standard.object(forKey: "SUHasLaunchedBefore"))
@@ -117,18 +119,18 @@ final class AppIdentityE2ETests: AereE2ETestCase {
                        .notConfigured, "A plain-http feed is refused")
     }
 
-    /// Info.plist carries the feed and the schedule. The public key is empty until the owner generates one; whatever
-    /// it holds, the Release decision matches (so a key can't be committed without the updater turning on knowingly).
+    /// Info.plist carries the feed (on the public repository's `main`, not a release: GitHub's "latest" skips
+    /// pre-releases), the schedule, automatic install and the owner's public key, so Release builds are active.
     private func upd_InfoPlistFeedAndKey() throws {
         let info = try XCTUnwrap(Bundle.main.infoDictionary)
-        XCTAssertEqual(info["SUFeedURL"] as? String, "https://github.com/sskarz/aere-browser/releases/latest/download/appcast.xml")
+        XCTAssertEqual(info["SUFeedURL"] as? String, "https://raw.githubusercontent.com/sskarz/aere-browser/main/appcast.xml")
+        XCTAssertEqual(info["SUAutomaticallyUpdate"] as? Bool, true)
         XCTAssertEqual(info["SUEnableAutomaticChecks"] as? Bool, true)
         XCTAssertEqual(info["SUScheduledCheckInterval"] as? Int, 86400)
         let key = (info["SUPublicEDKey"] as? String) ?? "<missing>"
-        XCTAssertNotEqual(key, "<missing>", "SUPublicEDKey is present (empty until the owner's key exists)")
+        XCTAssertEqual(Data(base64Encoded: key)?.count, 32, "SUPublicEDKey is a 32-byte Ed25519 public key")
         let release = AereBuildIdentity(flavor: .release, bundleIdentifier: AereBuildIdentity.releaseBundleIdentifier)
-        let expected: AereUpdater.Status = key.trimmingCharacters(in: .whitespaces).isEmpty ? .notConfigured : .active
-        XCTAssertEqual(AereUpdater.status(identity: release, isTesting: false, info: info), expected)
+        XCTAssertEqual(AereUpdater.status(identity: release, isTesting: false, info: info), .active)
     }
 
     /// "Check for Updates…" is in the app menu, disabled, and the Command Bar finds it.
@@ -166,6 +168,10 @@ final class AppIdentityE2ETests: AereE2ETestCase {
         XCTAssertFalse(toggle.isEnabled)
         XCTAssertFalse(toggle.isOn)
         XCTAssertTrue(pane.autoUpdateToggle === toggle)
+        let install = try XCTUnwrap(driver.findView(identifier: "aere.settings.autoInstallToggle", in: window) as? ScribbleToggle)
+        XCTAssertTrue(pane.autoInstallToggle === install)
+        XCTAssertFalse(install.isEnabled, "Automatic install is disabled while the updater is inert")
+        XCTAssertFalse(install.isOn)
         let note = try label("aere.settings.autoUpdateNote", in: window)
         XCTAssertFalse(note.isHidden)
         XCTAssertEqual(note.stringValue, AereAppController.shared.updater.status.reason)

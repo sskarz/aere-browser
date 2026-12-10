@@ -30,14 +30,6 @@
 			</array>
 		</dict>
 	</array>
-	<key>SUEnableAutomaticChecks</key>
-	<true/>
-	<key>SUFeedURL</key>
-	<string>https://github.com/sskarz/aere-browser/releases/latest/download/appcast.xml</string>
-	<key>SUPublicEDKey</key>
-	<string></string>
-	<key>SUScheduledCheckInterval</key>
-	<integer>86400</integer>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoadsInWebContent</key>
@@ -51,5 +43,15 @@
 	<string>$(AERE_APP_NAME) allows websites you grant permission to access your location.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>$(AERE_APP_NAME) allows websites you grant permission to access your microphone.</string>
+	<key>SUAutomaticallyUpdate</key>
+	<true/>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUFeedURL</key>
+	<string>https://raw.githubusercontent.com/sskarz/aere-browser/main/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>TYqi+JyRwLFfFjnX47fQVeNKpnU3wVFDST7m8pF/i/s=</string>
+	<key>SUScheduledCheckInterval</key>
+	<integer>86400</integer>
 </dict>
 </plist>

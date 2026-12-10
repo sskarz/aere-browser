@@ -19,6 +19,7 @@ extension SettingsTabsE2ETests {
         "aere.settings.searchEngine": "general", "aere.settings.defaultBrowserButton": "general",
         "aere.settings.defaultBrowserNote": "general", "aere.settings.importButton": "general",
         "aere.settings.replayOnboardingButton": "general", "aere.settings.autoUpdateToggle": "general",
+        "aere.settings.autoInstallToggle": "general",
         "aere.settings.autoUpdateNote": "general", "aere.settings.versionLabel": "general",
         "aere.settings.buildLabel": "general",
         "aere.settings.sidebarOnRightToggle": "appearance", "aere.settings.showEaselButtonToggle": "appearance",
@@ -126,11 +127,16 @@ extension SettingsTabsE2ETests {
         defer { window.orderOut(nil) }
         AereSettingsTabsView.transitionDuration = 0.5
         let startFrame = window.frame
-        let target = view.fittedSize(for: "shortcuts").height
-        XCTAssertTrue(driver.pressElement(identifier: "aere.settings.tab.shortcuts", in: window))
-        XCTAssertTrue(view.isTransitioning)
-        XCTAssertEqual(view.selectedPageID, "shortcuts")
         let startHeight = contentHeight(window)
+        // The tab whose height differs most from the open page (General's height changes as rows are added, #1409).
+        let tabID = try XCTUnwrap(["appearance", "browsing", "privacy", "shortcuts", "siteSearch"].max {
+            abs(view.fittedSize(for: $0).height - startHeight) < abs(view.fittedSize(for: $1).height - startHeight)
+        })
+        let target = view.fittedSize(for: tabID).height
+        XCTAssertGreaterThan(abs(target - startHeight), 24, "The two pages really differ in height")
+        XCTAssertTrue(driver.pressElement(identifier: "aere.settings.tab.\(tabID)", in: window))
+        XCTAssertTrue(view.isTransitioning)
+        XCTAssertEqual(view.selectedPageID, tabID)
         let low = min(startHeight, target) + 6, high = max(startHeight, target) - 6
         var sawMiddle = false
         let finished = await driver.waitForCondition(timeout: 20, description: "animated switch ends") {

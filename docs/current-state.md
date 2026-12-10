@@ -71,7 +71,7 @@ All done and merged on `main`. docs/development.md "Roadmap & Status" has the co
 | M17 + perf rounds | Benchmark harness (`tools/bench/`), 120 Hz pages, memory-pressure unloading, edge strips, stripped Release, gapped sidebar order; (2026-12-07) background-tab budget and glanced-tab sleep | `m17-performance.md`, `perf-and-dead-code-2026-12-06.md`, `many-tab-idle.md` |
 | Owner-report rounds (UI fixes, Smoothness 1–2, Easels + importers, Rounds 2–3) | Arc-style collapse, resizable sidebar, motion tokens, live-resize collapse, continuous Easel canvas and zoom, Zen importer, Zen-style swipe with wrap-around and full-width push, instant Space switch, outline corners, separate profiles | `ui-fixes-*.md`, `smooth-sidebar-collapse.md`, `faster-motion.md`, `page-edge-collapse.md`, `easel-canvas.md`, `importers-real-data.md`, `zen-space-swipe.md`, `instant-space-switch.md`, `outline-corners.md`, `separate-profiles.md` |
 | Tests consolidation (2026-12-06) | Suite cut from 1,391 to ~520 tests in 54 classes; every behaviour and lesson kept, with an old-to-new test map | `test-consolidation.md` |
-| Infra | Dev / Release identities, parallel test slots, Sparkle 2 (built in but switched off) | `build-flavors-and-parallel-testing.md`, `updates-and-releases.md` |
+| Infra | Dev / Release identities, parallel test slots, Sparkle 2 (on from beta 5: feed on the public main, automatic install) | `build-flavors-and-parallel-testing.md`, `updates-and-releases.md` |
 
 ## 4w. Gap round 2 (2026-12-10: security, reading, apps)
 
@@ -217,7 +217,7 @@ The owner asked for "3 and 4": performance and the smaller leftovers. Two areas 
 3. **Release items, all needing the owner's paid Apple Developer account:**
    - Developer ID plus notarization, so the `.dmg` opens on other Macs;
    - the passkey entitlement;
-   - the Sparkle EdDSA key. **Never create that key without asking.** The updater stays off until `SUPublicEDKey` is set.
+   - (done 2026-12-10, owner's go) the Sparkle EdDSA key is in the owner's Keychain with a backup at `~/aere-sparkle-private-key`; updates are on from beta 5.
 4. **Defaults picked in the 2026-12-07 round, to confirm:**
    - **Sleeping tabs:** sessionStorage is lost when a tab sleeps (now more often).
    - **Settings:** no switch for the 10-tab budget.
@@ -270,7 +270,7 @@ The owner asked for "3 and 4": performance and the smaller leftovers. Two areas 
 - **`Workspace.historyIndex`:** it builds itself on first touch. The ai area guarded the one caller it found, but a broader guard belongs in `Workspace.swift`.
 - **Typed-text check:** a field inside a cross-origin frame can't be read, so its text can be lost when the tab sleeps. A page that fills its own fields by script counts as typed and never sleeps.
 - **Not built from M16:** tidy downloads by content, a local MLX model (deferred).
-- **Public repo (2026-12-09):** GPLv3 + notices, CONTRIBUTING / SECURITY / TRADEMARKS, README with GIFs, `docs/README.md` index are in. Still the owner's: making the GitHub repo public and pushing, a Developer ID + notarization for beta builds, Sparkle's signing key, the passkey entitlement request (`docs/roadmap.md`). Old commits still mention the local agent-instructions file by name (no co-author trailers anywhere); a squashed fresh history for the public repo is an open choice.
+- **Public repo (2026-12-09):** GPLv3 + notices, CONTRIBUTING / SECURITY / TRADEMARKS, README with GIFs, `docs/README.md` index are in. Still the owner's: making the GitHub repo public and pushing, a Developer ID + notarization for beta builds, the passkey entitlement request (`docs/roadmap.md`). Old commits still mention the local agent-instructions file by name (no co-author trailers anywhere); a squashed fresh history for the public repo is an open choice.
 
 - (Gap round 2 review) Compromised-password marks (`PasswordHealth.healthMark`): an unsalted truncated SHA-256 of the login id in UserDefaults; make it an HMAC with a per-install key in the Keychain.
 - (Gap round 2 review) `WebAppCenter.iconImage(of:)` (each Manage Web Apps reload) and `chooseIconFile()` read and decode icons (up to 4 / 8 MB) on the main thread; load them off the main actor like `discover`.
@@ -284,7 +284,7 @@ The owner asked for "3 and 4": performance and the smaller leftovers. Two areas 
 - **Network:** real feeds and TLS, real Chrome Web Store downloads, EasyList downloads (never done in development).
 - **Gap round 2026-12-10:** real keyboard ⌃ hold timing and a real pointer resting on a Favorite tile; a real Handoff reaching a phone; real save / open panels, Finder drags and the Character Viewer for Space sharing and icons; the real Web Inspector window; real captive portals and HSTS-preloaded hosts against Aere's HTTPS attempt; cookie banners on the other platforms' real sites (TrustArc, Usercentrics, Funding Choices, Osano, Complianz, CookieYes, Quantcast, Cookiebot: fixtures only) and EU-region variants; forced dark in iframes and on very large pages, real Light/Dark switching while a forced page is open; real Keychain (GitHub token, saved strong passwords); real `CSSearchableIndex` results in ⌘Space, Shortcuts.app listing the intents, a real Focus filter; backups over days, large Captures, a crash in the middle of a launch-time restore (data stays in `Replaced-*`, nothing moves it back); Dia's real bundle id and bookmarks, GitHub Enterprise and real 403 / 301 behaviour; Space suggestions on real tab titles; the real app's asynchronous `launch()` path for the system hooks; the Release build.
 - **Gap round 2026-12-10, round 2:** pop-ups on real sites and WebKit builds without `_isUserInitiated`; real `NSOpenPanel` / Trash / Keychain writes of a large CSV import and real exports from each password manager; the real HIBP service beyond the opt-in run, rate limiting (429), the background check's AC power source and hourly timer on a real Mac, real `/.well-known/change-password` redirects; days across DST in the Privacy Report; real speech through the speakers (`SystemListenSynthesizer`, `pauseSpeaking`, the real voice list), a real right-click menu; the Reading List copy with the network really off, pages that never finish loading, a tab moved to another window or profile with Remove-after-reading; highlights with a real right mouse button, trackpad / keyboard selection, shadow DOM, iframes and a real second window; running a real web-app launcher (`open -b`) and clicking it in the Dock, Gatekeeper on another Mac (ad-hoc signature), Spotlight / Launchpad finding the launcher; more than one query per real engine and non-English suggestions, captive portals and proxies; the real LocalAuthentication prompt, the real distributed screen-lock / screen-saver notifications and sleep, what Mission Control or screen sharing capture of a locked window, a window minimised before it locked keeps its old Dock picture; the Release build.
-- **Release builds:** the stripped Release app under the suite; a real Sparkle update round trip.
+- **Release builds:** the stripped Release app under the suite; a real Sparkle update round trip (first possible: beta 5 → beta 6).
 
 ## 8. Commands you will need
 

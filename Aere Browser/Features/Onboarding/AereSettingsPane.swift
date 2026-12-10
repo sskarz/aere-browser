@@ -90,6 +90,11 @@ final class AereSettingsPaneView: NSView {
     private(set) var autoUpdateToggle: ScribbleToggle!
     private let autoUpdateLabel = AereSettingsPaneView.rowLabel("Check for updates automatically")
     let autoUpdateNote = ScribbleLabels.body("", size: 12)
+    /// "Download and install updates automatically" (Sparkle's `automaticallyDownloadsUpdates`; default from
+    /// `SUAutomaticallyUpdate`, on): the update downloads in the background and installs when Aere quits.
+    /// Enabled only while the updater is active and checks automatically.
+    private(set) var autoInstallToggle: ScribbleToggle!
+    private let autoInstallLabel = AereSettingsPaneView.rowLabel("Download and install updates automatically")
     /// "Version 1.0.0 (412)": CFBundleShortVersionString and CFBundleVersion of the running app (both flavors).
     let versionLabel = ScribbleLabels.body(AereSettingsPaneView.versionText(), size: 12, swatch: .inkSecondary)
     private(set) var defaultBrowserButton: ScribbleNSButton!
@@ -155,6 +160,9 @@ final class AereSettingsPaneView: NSView {
         autoUpdateToggle = ScribbleToggle(identifier: "aere.settings.autoUpdateToggle",
                                           label: "Check for updates automatically", target: self,
                                           action: #selector(autoUpdateToggled))
+        autoInstallToggle = ScribbleToggle(identifier: "aere.settings.autoInstallToggle",
+                                           label: "Download and install updates automatically", target: self,
+                                           action: #selector(autoInstallToggled))
         ScribbleLabels.identify(autoUpdateNote, "aere.settings.autoUpdateNote")
         ScribbleLabels.identify(versionLabel, "aere.settings.versionLabel")
         defaultBrowserButton = ScribbleNSButton.make("Make \(AereBuildIdentity.current.shortName) Your Default Browser",
@@ -232,7 +240,7 @@ final class AereSettingsPaneView: NSView {
     override var isFlipped: Bool { true }
     override var intrinsicContentSize: NSSize { NSSize(width: 480, height: Self.height) }
     /// The height of the one-page pane (`.all`); a tab's page is `height(for:)`.
-    static let height: CGFloat = 474 + 36 + 36 + 36 + 36 + 36 + 22 + 30 + 46  // rows of toggles, the notes, the buttons
+    static let height: CGFloat = 474 + 36 + 36 + 36 + 36 + 36 + 36 + 22 + 30 + 46  // rows of toggles, the notes, the buttons
 
     /// The rows of this pane's group, top to bottom. `.all` keeps the original order.
     private var rows: [Row] {
@@ -243,18 +251,20 @@ final class AereSettingsPaneView: NSView {
         let pip = Row.toggle(autoPiPToggle, autoPiPLabel), rate = Row.toggle(refreshRateToggle, refreshRateLabel)
         let easel = Row.toggle(showEaselButtonToggle, showEaselButtonLabel)
         let update = Row.toggle(autoUpdateToggle, autoUpdateLabel)
+        let install = Row.toggle(autoInstallToggle, autoInstallLabel)
         let extras: [Row] = extraViews.isEmpty ? [] : [.gap(8)] + extraViews.indices.map { Row.extra($0) }
         return baseRows(blocking: blocking, filters: filters, motion: motion, ask: ask, notifications: notifications,
-                        addresses: addresses, side: side, pip: pip, rate: rate, easel: easel, update: update) + extras
+                        addresses: addresses, side: side, pip: pip, rate: rate, easel: easel, update: update,
+                        install: install) + extras
     }
 
     private func baseRows(blocking: Row, filters: Row, motion: Row, ask: Row, notifications: Row, addresses: Row,
-                          side: Row, pip: Row, rate: Row, easel: Row, update: Row) -> [Row] {
+                          side: Row, pip: Row, rate: Row, easel: Row, update: Row, install: Row) -> [Row] {
         switch group {
         case .all:
             return [.search, blocking, filters, motion, ask, notifications, addresses, side, pip, rate, easel, update,
-                    .updateNote, .gap(8), .defaultBrowser, .importReplay, .resetSidebarWidth, .version]
-        case .general: return [.search, .gap(4), .defaultBrowser, .importReplay, update, .updateNote, .gap(4), .version]
+                    install, .updateNote, .gap(8), .defaultBrowser, .importReplay, .resetSidebarWidth, .version]
+        case .general: return [.search, .gap(4), .defaultBrowser, .importReplay, update, install, .updateNote, .gap(4), .version]
         case .appearance: return [side, easel, motion, .gap(8), .resetSidebarWidth]
         case .browsing: return [rate, pip, ask, .gap(8), .manageExtensions]
         case .privacy: return [blocking, filters, notifications, addresses]
@@ -296,6 +306,8 @@ final class AereSettingsPaneView: NSView {
         let updater = AereAppController.shared.updater
         autoUpdateToggle.isEnabled = updater.isActive
         autoUpdateToggle.isOn = updater.automaticallyChecksForUpdates
+        autoInstallToggle.isEnabled = updater.isActive && updater.automaticallyChecksForUpdates
+        autoInstallToggle.isOn = updater.automaticallyDownloadsUpdates
         autoUpdateNote.stringValue = updater.status.reason ?? ""
         autoUpdateNote.isHidden = updater.isActive
         if let workspace = AereAppController.shared.workspace, let blocking = workspace.contentBlocking {
@@ -369,6 +381,11 @@ final class AereSettingsPaneView: NSView {
 
     @objc private func autoUpdateToggled() {
         AereAppController.shared.updater.automaticallyChecksForUpdates = autoUpdateToggle.isOn
+        refresh()
+    }
+
+    @objc private func autoInstallToggled() {
+        AereAppController.shared.updater.automaticallyDownloadsUpdates = autoInstallToggle.isOn
         refresh()
     }
 
