@@ -1,0 +1,96 @@
+//
+//  VectorMath.swift
+//  Aere Browser
+//
+//  (M16d) The history index's vectors: unit-length Float vectors stored as half-precision (IEEE 754 binary16 bit patterns,
+//  little endian, 2 bytes per value; ≈ 1 KB per page at 512 dimensions). The conversion is done by hand rather than with
+//  `Float16` so the universal build also compiles for Intel. Cosine similarity of unit vectors is their dot product
+//  (Accelerate).
+//
+
+import Accelerate
+import Foundation
+
+nonisolated enum VectorMath {
+    /// `values` scaled to unit length (a zero vector stays zero).
+    static func normalized(_ values: [Float]) -> [Float] {
+        var sum: Float = 0
+        vDSP_svesq(values, 1, &sum, vDSP_Length(values.count))
+        guard sum > 0 else { return values }
+        var scale = 1 / sum.squareRoot()
+        var result = [Float](repeating: 0, count: values.count)
+        vDSP_vsmul(values, 1, &scale, &result, 1, vDSP_Length(values.count))
+        return result
+    }
+
+    static func half(from value: Float) -> UInt16 {
+        let bits = value.bitPattern
+        let sign = UInt16((bits >> 16) & 0x8000)
+        let exponent = Int((bits >> 23) & 0xFF) - 127 + 15
+        var mantissa = bits & 0x7FFFFF
+        if value.isNaN { return sign | 0x7E00 }
+        if exponent >= 0x1F { return sign | 0x7C00 }  // overflow (and infinity) → infinity
+        if exponent <= 0 {
+            if exponent < -10 { return sign }  // underflow → zero
+            mantissa |= 0x800000
+            let shift = UInt32(14 - exponent)
+            var half = UInt16(mantissa >> shift)
+            if (mantissa >> (shift - 1)) & 1 == 1 { half &+= 1 }
+            return sign | half
+        }
+        var half = sign | UInt16(exponent << 10) | UInt16(mantissa >> 13)
+        if mantissa & 0x1000 != 0 { half &+= 1 }  // round to nearest
+        return half
+    }
+
+    static func float(fromHalf half: UInt16) -> Float {
+        let sign = UInt32(half & 0x8000) << 16
+        let exponent = UInt32((half >> 10) & 0x1F)
+        let mantissa = UInt32(half & 0x3FF)
+        if exponent == 0 {
+            if mantissa == 0 { return Float(bitPattern: sign) }
+            // Subnormal: normalise.
+            var e: UInt32 = 127 - 15 + 1
+            var m = mantissa
+            while m & 0x400 == 0 { m <<= 1; e -= 1 }
+            m &= 0x3FF
+            return Float(bitPattern: sign | (e << 23) | (m << 13))
+        }
+        if exponent == 0x1F { return Float(bitPattern: sign | 0x7F80_0000 | (mantissa << 13)) }
+        return Float(bitPattern: sign | ((exponent + 127 - 15) << 23) | (mantissa << 13))
+    }
+
+    static func encode(_ values: [Float]) -> Data {
+        var data = Data(count: values.count * 2)
+        data.withUnsafeMutableBytes { raw in
+            let out = raw.bindMemory(to: UInt16.self)
+            for (index, value) in values.enumerated() { out[index] = half(from: value).littleEndian }
+        }
+        return data
+    }
+
+    /// Decodes `data` into `buffer` (reused between rows); false when its length isn't `count` values.
+    static func decode(_ data: Data, count: Int, into buffer: inout [Float]) -> Bool {
+        guard data.count == count * 2 else { return false }
+        if buffer.count != count { buffer = [Float](repeating: 0, count: count) }
+        data.withUnsafeBytes { raw in
+            let input = raw.bindMemory(to: UInt16.self)
+            for index in 0..<count { buffer[index] = float(fromHalf: UInt16(littleEndian: input[index])) }
+        }
+        return true
+    }
+
+    static func dot(_ a: [Float], _ b: [Float]) -> Float {
+        guard a.count == b.count, !a.isEmpty else { return 0 }
+        var result: Float = 0
+        vDSP_dotpr(a, 1, b, 1, &result, vDSP_Length(a.count))
+        return result
+    }
+
+    /// FNV-1a of the text (a stable change detector for titles).
+    static func hash(_ text: String) -> Int64 {
+        var value: UInt64 = 0xcbf29ce484222325
+        for byte in text.utf8 { value = (value ^ UInt64(byte)) &* 0x100000001b3 }
+        return Int64(bitPattern: value)
+    }
+}

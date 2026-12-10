@@ -1,0 +1,1150 @@
+//
+//  CommandBarController.swift
+//  Aere Browser
+//
+//  Command Bar (⌘T / ⌘L): a floating Scribble card in a non-activating NSPanel, attached to the browser
+//  window as a child window (it moves with it and never floats over other apps). Typing produces
+//  suggestions — open the address, search the web, switch to an open tab, a pinned item, a favorite or a
+//  Space, or reopen a page from history (FTS5, ranked by frecency); ↑/↓ move the red cursor, Return opens,
+//  Esc or clicking away dismisses without navigating.
+//
+//  v2: the synchronous rows (address, search, tabs, pinned, Spaces) appear on every keystroke; history is
+//  queried off the main thread and merged in when it arrives. Each query carries a generation number, so a
+//  slow answer for an older string is dropped instead of overwriting newer results.
+//
+
+import AppKit
+import QuartzCore
+import SwiftUI
+
+struct CommandBarSuggestion: Equatable {
+    enum Kind: String { case address, search, tab, pinned, favorite, space, history, command, note, askAI
+        /// (AI extras) Answers about the user's own tabs and History ("which tab had the flight booking"); the raw value is
+        /// the row's accessibility help.
+        case tabAnswer = "answer.tab", historyAnswer = "answer.history"
+    }
+    enum Action: Equatable {
+        case open(URL)
+        /// Select a sidebar item (Today tab, pinned tab or favorite) — waking it if it is unloaded.
+        case switchTab(UUID)
+        case switchSpace(UUID)
+        /// (M6) Open one of the app's editors.
+        case command(AppCommand)
+        /// (M13b) Turn the bar into "Search <site>" (the "Press Tab" row for a typed site-search keyword).
+        case siteSearch(UUID)
+        /// (M16d) "Ask <provider>": open the provider's page in a new tab with the question (never the first row).
+        case askAI(AskAIDestination)
+    }
+
+    let kind: Kind
+    let title: String
+    let subtitle: String
+    let action: Action
+    /// (M9) The page the row stands for (its site icon is shown when known).
+    var pageURL: URL? = nil
+    /// (M16d) A history row found by meaning (the history index), not by the FTS text match.
+    var isMeaningMatch = false
+
+    /// A sidebar item the bar can switch to.
+    struct Entry {
+        enum Kind { case tab, pinned, favorite }
+        let id: UUID
+        let kind: Kind
+        let title: String
+        let url: URL?
+        /// The Space a tab or pinned item lives in when it isn't the window's current one (choosing it switches
+        /// Space first). Nil for the current Space and for favorites.
+        var spaceName: String? = nil
+    }
+
+    static let maxRows = 9
+
+    /// Suggestions for `text`, in this order: matching app commands (M6), open the address, search the web, open tabs, pinned items and
+    /// favorites, Spaces, then history ranked by frecency (history the bar already offers as a tab or pinned
+    /// item is dropped). Empty input lists the open tabs.
+    static func suggestions(for text: String, entries: [Entry], spaces: [(id: UUID, name: String)],
+                            history: [HistoryHit], searchTemplate: String,
+                            commands: [AppCommand] = [], siteSearches: [SiteSearchEngine] = [],
+                            notes: [NoteHit] = [], askDestination: AskAIDestination? = nil,
+                            meaning: [HistoryHit] = [], answers: TabsHistoryAnswers? = nil) -> [CommandBarSuggestion] {
+        let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if query.isEmpty {
+            return entries.filter { $0.kind == .tab && $0.spaceName == nil }.prefix(6).map {
+                CommandBarSuggestion(kind: .tab, title: $0.title, subtitle: "Switch to Tab", action: .switchTab($0.id),
+                                     pageURL: $0.url)
+            }
+        }
+        var results: [CommandBarSuggestion] = []
+        // App commands come first when the text starts one of their keywords ("air", "atc", "boo…"), or is one
+        // followed by more words ("air traffic control rules"). (M12d) Only whole words count there: "printables.com"
+        // or "languagetool.org" is an address, not Print or Translate Page (#139).
+        let lowered = query.lowercased()
+        func startsWith(_ keyword: String) -> Bool {
+            guard lowered.hasPrefix(keyword) else { return false }
+            // (M12d QA, #150) A plain plural is still the word: "boosts", "translations", "easels" found their
+            // commands before #139 and must keep doing so.
+            var rest = lowered.dropFirst(keyword.count)
+            if rest.first == "s" { rest = rest.dropFirst() }
+            return rest.isEmpty || rest.first?.isWhitespace == true
+        }
+        for command in commands where command.keywords.contains(where: { $0.hasPrefix(lowered) || startsWith($0) }) {
+            results.append(CommandBarSuggestion(kind: .command, title: command.title, subtitle: "Open",
+                                                action: .command(command)))
+        }
+        if let url = AddressResolver.url(from: query) {
+            results.append(CommandBarSuggestion(kind: .address, title: url.absoluteString, subtitle: "Open",
+                                                action: .open(url)))
+        }
+        if let searchURL = AddressResolver.searchURL(for: query, template: searchTemplate) {
+            let engine = searchURL.host()?.replacingOccurrences(of: "www.", with: "") ?? "the web"
+            results.append(CommandBarSuggestion(kind: .search, title: query, subtitle: "Search \(engine)",
+                                                action: .open(searchURL)))
+        }
+        // (M13b) The text is exactly a site-search keyword: a row that says Tab searches that site (below the web
+        // search, so Return still does what it did; Tab or choosing the row enters the mode).
+        if let site = siteSearches.first(where: { $0.keyword == lowered }) {
+            results.append(CommandBarSuggestion(kind: .search, title: "Search \(site.name)", subtitle: "Press Tab",
+                                                action: .siteSearch(site.id)))
+        }
+        // (M16d) "Ask <provider>: <question>" for text that isn't an address, after the rows above it, so Return keeps doing
+        // the first row's normal action. Only the typed question is ever used.
+        if let ask = askDestination, !results.isEmpty, AddressResolver.url(from: query) == nil {
+            results.append(CommandBarSuggestion(kind: .askAI, title: ask.question, subtitle: "Ask \(ask.providerName)",
+                                                action: .askAI(ask)))
+        }
+        let words = query.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+        func matches(_ title: String, _ url: URL?) -> Bool {
+            let haystack = (title + " " + (url?.absoluteString ?? "")).lowercased()
+            return words.allSatisfy { haystack.contains($0) }
+        }
+
+        var offered = Set<String>()
+        let matching = entries.filter { matches($0.title, $0.url) }
+        for entry in matching.filter({ $0.kind == .tab }).prefix(3) {
+            results.append(CommandBarSuggestion(kind: .tab, title: entry.title,
+                                                subtitle: entry.spaceName.map { "Switch to Tab in \($0)" } ?? "Switch to Tab",
+                                                action: .switchTab(entry.id), pageURL: entry.url))
+            if let url = entry.url { offered.insert(Self.key(url)) }
+        }
+        for entry in matching.filter({ $0.kind != .tab }).prefix(3) {
+            let favorite = entry.kind == .favorite
+            let label = favorite ? "Favorite" : entry.spaceName.map { "Pinned in \($0)" } ?? "Pinned"
+            results.append(CommandBarSuggestion(kind: favorite ? .favorite : .pinned, title: entry.title,
+                                                subtitle: label, action: .switchTab(entry.id), pageURL: entry.url))
+            if let url = entry.url { offered.insert(Self.key(url)) }
+        }
+        for space in spaces.filter({ matches($0.name, nil) }).prefix(2) {
+            results.append(CommandBarSuggestion(kind: .space, title: space.name, subtitle: "Switch to Space",
+                                                action: .switchSpace(space.id)))
+        }
+        // (M14) Notes whose title or text matches (full-text, best match first): choosing one opens it.
+        for hit in notes.prefix(3) {
+            results.append(CommandBarSuggestion(kind: .note, title: hit.title.isEmpty ? NoteDocument.untitled : hit.title,
+                                                subtitle: hit.snippet.isEmpty ? "Note" : "Note · \(hit.snippet)",
+                                                action: .switchTab(hit.id)))
+        }
+        for hit in history where !offered.contains(Self.key(hit.url)) {
+            guard results.count < maxRows else { break }
+            offered.insert(Self.key(hit.url))
+            let title = hit.title.isEmpty ? (hit.url.host() ?? hit.url.absoluteString) : hit.title
+            results.append(CommandBarSuggestion(kind: .history, title: title,
+                                                subtitle: hit.url.host() ?? "History", action: .open(hit.url),
+                                                pageURL: hit.url))
+        }
+        // (M16d) Up to 3 pages found by meaning, under the text matches (only when text matching found fewer than 3).
+        if history.count < 3 {
+            for hit in meaning.prefix(3) where !offered.contains(Self.key(hit.url)) {
+                guard results.count < maxRows else { break }
+                offered.insert(Self.key(hit.url))
+                let title = hit.title.isEmpty ? (hit.url.host() ?? hit.url.absoluteString) : hit.title
+                var row = CommandBarSuggestion(kind: .history, title: title,
+                                               subtitle: (hit.url.host() ?? "History") + " · by meaning",
+                                               action: .open(hit.url), pageURL: hit.url)
+                row.isMeaningMatch = true
+                results.append(row)
+            }
+        }
+        // (AI extras) Answers about the user's own tabs / History: above everything for a clear question with a confident
+        // answer, else just above the history rows. A row the bar already shows (same tab, same page) is not shown twice.
+        if let answers, !answers.rows.isEmpty, siteSearches.allSatisfy({ $0.keyword != lowered }) {
+            let ids = Set(answers.rows.compactMap { row -> UUID? in
+                if case .switchTab(let id) = row.action { return id }
+                return nil
+            })
+            let urls = Set(answers.rows.compactMap { $0.pageURL.map(Self.key) })
+            func same(_ row: CommandBarSuggestion) -> Bool {
+                if case .switchTab(let id) = row.action, ids.contains(id) { return true }
+                return row.pageURL.map { urls.contains(Self.key($0)) } ?? false
+            }
+            let shown: Set<String> = Set(results.compactMap { $0.pageURL.map(Self.key) })
+            if answers.leads {
+                results.removeAll { [.tab, .pinned, .favorite, .history].contains($0.kind) && same($0) }
+                results.insert(contentsOf: answers.rows, at: 0)
+            } else {
+                let shownIDs = Set(results.compactMap { row -> UUID? in
+                    if case .switchTab(let id) = row.action { return id }
+                    return nil
+                })
+                // A page already offered as a tab / pinned item / favorite is not offered again; a page that is only a plain
+                // history row is replaced by the answer (which knows the visit time the question asked for).
+                let historyKeys = Set(results.filter { $0.kind == .history }.compactMap { $0.pageURL.map(Self.key) })
+                let fresh = answers.rows.filter { row in
+                    if case .switchTab(let id) = row.action, shownIDs.contains(id) { return false }
+                    guard let url = row.pageURL.map(Self.key) else { return true }
+                    return !shown.contains(url) || historyKeys.contains(url)
+                }
+                let replaced = Set(fresh.compactMap { $0.pageURL.map(Self.key) })
+                results.removeAll { $0.kind == .history && ($0.pageURL.map { replaced.contains(Self.key($0)) } ?? false) }
+                let at = results.firstIndex { $0.kind == .history } ?? results.count
+                results.insert(contentsOf: fresh, at: at)
+            }
+        }
+        return Array(results.prefix(maxRows))
+    }
+
+    /// URLs compared without fragment / trailing slash.
+    private static func key(_ url: URL) -> String {
+        var string = url.absoluteString
+        if let hash = string.firstIndex(of: "#") { string = String(string[..<hash]) }
+        if string.hasSuffix("/") { string.removeLast() }
+        return string.lowercased()
+    }
+}
+
+/// (M6) Editors the Command Bar can open by name.
+enum AppCommand: String, CaseIterable, Equatable {
+    case airTraffic
+    case contentBlocking
+    case boosts
+    case extensions
+    case newEasel
+    /// (M14) A new Note in this Space (not offered in incognito windows).
+    case newNote
+    /// (M16b) Groups the Today tabs into folders with the on-device model.
+    case tidyTabs
+    /// (AI extras) Shortens the titles of this Space's tabs with rules and the on-device model.
+    case tidyTabTitles
+    case clipToEasel
+    case importBrowserData
+    case replayOnboarding
+    case spaceColor
+    /// (M12a)
+    case showHistory
+    case clearBrowsingData
+    /// (M12b)
+    case printPage
+    case exportPDF
+    case savePageAs
+    /// (M12c)
+    case passwords
+    /// (M12d) Translates the page, or shows the original when it is translated.
+    case translatePage
+    /// (M12f) Saved addresses (add, edit, delete).
+    case addresses
+    /// (M13a) The selected pinned tab goes back to its pinned URL.
+    case backToPinnedURL
+    /// (M13a) Mutes or unmutes the selected tab.
+    case muteTab
+    /// Puts the sidebar back to its default width.
+    case resetSidebarWidth
+    /// (M13a) Moves the sidebar to the other side of the window.
+    case sidebarSide
+    /// (M13b) Copies the page's URL (⇧⌘C).
+    case copyURL
+    /// (M14 Capture) A picture of a region of the page (⇧⌘2), of the whole page, and a region sent straight to the
+    /// clipboard / an Easel.
+    case captureRegion
+    case captureWholePage
+    case captureToClipboard
+    case captureToEasel
+    /// (M15a) The Split View's layout: side by side, stacked, grid.
+    case splitSideBySide
+    case splitStacked
+    case splitGrid
+    /// (M16c) A short summary of the page, on this Mac (⌥⌘S; needs Settings ▸ AI).
+    case summarisePage
+    /// Release updates (Sparkle); disabled while the updater is inert.
+    case checkForUpdates
+    /// (M14) Live Folders: a pinned folder filled from an RSS / Atom feed.
+    case newLiveFolder
+    /// (M14) A Live Folder from the feed the selected page advertises (offered only when it advertises one).
+    case makeLiveFolder
+    case refreshLiveFolders
+    case markLiveFoldersRead
+    /// (M14 Library) Downloads, Easels, Notes, Captures and Spaces in one card (⇧⌘L).
+    case showLibrary
+    /// (Separate profiles) A new profile with its own first Space (not offered in incognito windows).
+    case newProfile
+
+    /// (M12b) Commands about the page itself (File and View menus; also offered in incognito windows). (M12d)
+    /// Translate Page translates on this Mac and records nothing, so incognito windows offer it too.
+    static let pageCommands: [AppCommand] = [.printPage, .exportPDF, .savePageAs, .translatePage, .copyURL, .summarisePage, .captureRegion,
+                                             .captureWholePage, .captureToClipboard]
+
+    /// (M13a) Commands about the window and its tabs (View menu; also offered in incognito windows, as they record
+    /// no browsing).
+    static let windowCommands: [AppCommand] = [.backToPinnedURL, .muteTab, .sidebarSide, .resetSidebarWidth, .splitSideBySide,
+                                               .splitStacked, .splitGrid]
+
+    /// (Easel canvas round) Commands that act on the page of the selected tab: with an Easel or a note (M14) selected
+    /// they are not offered, and running one does nothing.
+    static let selectedPageCommands: [AppCommand] = [.clipToEasel, .boosts, .printPage, .exportPDF, .savePageAs, .translatePage, .copyURL, .summarisePage,
+                                                    .captureRegion, .captureWholePage, .captureToClipboard, .captureToEasel,
+                                                    .backToPinnedURL, .muteTab, .splitSideBySide, .splitStacked, .splitGrid]
+
+    /// The commands the Tools menu lists (History and the page commands have their own menus).
+    static var toolsMenuCommands: [AppCommand] {
+        allCases.filter {
+            ![.showHistory, .clearBrowsingData, .checkForUpdates, .showLibrary, .tidyTabs].contains($0) && !pageCommands.contains($0) && !windowCommands.contains($0)
+                && !captureMenuCommands.contains($0)
+        }
+    }
+
+    /// (M14 Capture) The File menu's capture group.
+    static let captureMenuCommands: [AppCommand] = [.captureRegion, .captureWholePage, .captureToClipboard, .captureToEasel]
+
+    /// The Tools menu title. (M12c) Passwords is "Saved Passwords…": macOS adds its own Edit ▸ AutoFill ▸
+    /// Passwords… (which opens the system Passwords app), and two "Passwords…" items would be ambiguous.
+    var menuTitle: String {
+        if Self.captureMenuCommands.contains(self) { return title }  // (M14) not dialogs: no ellipsis
+        switch self {
+        case .passwords: return "Saved Passwords…"
+        case .showLibrary: return "Library"
+        case .tidyTabs: return title
+        case .tidyTabTitles: return title
+        case .makeLiveFolder, .refreshLiveFolders, .markLiveFoldersRead: return title
+        default: return "\(title)…"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .airTraffic: "Air Traffic Control"
+        case .contentBlocking: "Content Blocking"
+        case .boosts: "Boost This Site"
+        case .extensions: "Extensions"
+        case .newEasel: "New Easel"
+        case .newNote: "New Note"
+        case .tidyTabs: "Tidy Today Tabs"
+        case .tidyTabTitles: "Tidy Tab Titles"
+        case .clipToEasel: "Clip to Easel"
+        case .importBrowserData: "Import from Another Browser"
+        case .replayOnboarding: "Replay Onboarding"
+        case .spaceColor: "Edit Space Colour"
+        case .showHistory: "Show History"
+        case .clearBrowsingData: "Clear Browsing Data"
+        case .printPage: "Print"
+        case .exportPDF: "Export as PDF"
+        case .savePageAs: "Save Page As"
+        case .passwords: "Passwords"
+        case .translatePage: "Translate Page"
+        case .addresses: "Addresses"
+        case .backToPinnedURL: "Back to Pinned URL"
+        case .muteTab: "Mute or Unmute Tab"
+        case .resetSidebarWidth: "Reset Sidebar Width"
+        case .sidebarSide: "Move Sidebar to the Other Side"
+        case .copyURL: "Copy URL"
+        case .summarisePage: "Summarise Page"
+        case .captureRegion: "Capture Region"
+        case .captureWholePage: "Capture Whole Page"
+        case .captureToClipboard: "Capture Region to Clipboard"
+        case .captureToEasel: "Capture Region to Easel"
+        case .splitSideBySide: "Split Side by Side"
+        case .splitStacked: "Split Stacked"
+        case .splitGrid: "Split Grid"
+        case .checkForUpdates: "Check for Updates"
+        case .newLiveFolder: "New Live Folder"
+        case .makeLiveFolder: "Make Live Folder from This Page"
+        case .refreshLiveFolders: "Refresh Live Folders"
+        case .markLiveFoldersRead: "Mark All Live Folder Items Read"
+        case .showLibrary: "Library"
+        case .newProfile: "New Profile"
+        }
+    }
+
+    /// Lower-case words a query may start (a query that starts with one also matches: "air traffic").
+    var keywords: [String] {
+        switch self {
+        case .airTraffic: ["air traffic control", "atc", "traffic", "routing rules", "links from other apps"]
+        case .contentBlocking: ["content blocking", "blocker", "block ads", "ad blocker", "trackers"]
+        case .boosts: ["boost", "boost this site", "zap", "custom css"]
+        case .extensions: ["extensions", "add-ons", "addons", "plugins", "load extension"]
+        case .newEasel: ["new easel", "easel", "canvas", "whiteboard"]
+        case .newNote: ["new note", "note", "notes", "write", "notepad", "jot"]
+        case .tidyTabs: ["tidy today tabs", "tidy tabs", "tidy", "sort tabs", "group tabs", "organize tabs", "organise tabs", "clean up tabs", "declutter"]
+        case .tidyTabTitles: ["tidy tab titles", "tidy titles", "shorten titles", "clean tab titles", "shorten tab titles", "clean titles"]
+        case .clipToEasel: ["clip to easel", "clip", "easel clip"]
+        case .importBrowserData: ["import from another browser", "import bookmarks", "import history", "import"]
+        case .replayOnboarding: ["replay onboarding", "onboarding", "getting started"]
+        case .spaceColor: ["edit space colour", "edit space color", "space colour", "space color", "theme colour",
+                           "theme color", "colour wheel", "color wheel", "edit theme"]
+        case .showHistory: ["show history", "history", "browsing history", "recently visited", "show all history"]
+        case .clearBrowsingData: ["clear browsing data", "clear history", "clear data", "clear cookies", "clear cache",
+                                  "delete history", "erase history", "forget history"]
+        case .printPage: ["print", "print page", "print this page", "printer"]
+        case .exportPDF: ["export as pdf", "save as pdf", "pdf", "export pdf", "export page", "make pdf"]
+        case .savePageAs: ["save page as", "save page", "save as", "web archive", "webarchive", "download page",
+                           "save this page"]
+        case .passwords: ["passwords", "logins", "saved passwords", "keychain", "password manager", "show passwords"]
+        case .translatePage: ["translate page", "translate", "translation", "translate this page", "language",
+                              "show original"]
+        case .addresses: ["addresses", "saved addresses", "address book", "shipping address", "billing address",
+                          "autofill", "edit addresses"]
+        case .backToPinnedURL: ["back to pinned url", "pinned url", "reset pinned tab", "pinned home", "go to pinned url"]
+        case .muteTab: ["mute or unmute tab", "mute tab", "unmute tab", "mute", "unmute", "silence tab", "mute this tab"]
+        case .resetSidebarWidth: ["reset sidebar width", "sidebar width", "default sidebar width", "reset sidebar size",
+                                  "sidebar size", "resize sidebar"]
+        case .sidebarSide: ["move sidebar to the other side", "sidebar on the right", "sidebar on the left", "right sidebar", "left sidebar",
+                            "move sidebar", "switch sidebar side"]
+        case .copyURL: ["copy url", "copy link", "copy address", "copy page url", "copy page link"]
+        case .summarisePage: ["summarise page", "summarize page", "summarise", "summarize", "summary", "tl;dr", "tldr",
+                              "summarise this page", "summarize this page", "sum up"]
+        case .captureRegion: ["capture region", "capture", "screenshot", "screen shot", "snip", "capture area", "capture selection"]
+        case .captureWholePage: ["capture whole page", "capture page", "full page screenshot", "whole page screenshot",
+                                 "capture full page", "screenshot page"]
+        case .captureToClipboard: ["capture region to clipboard", "capture to clipboard", "screenshot to clipboard",
+                                   "copy screenshot"]
+        case .captureToEasel: ["capture region to easel", "capture to easel", "screenshot to easel"]
+        case .splitSideBySide: ["split side by side", "side by side", "split horizontally", "horizontal split",
+                                "split layout", "split columns"]
+        case .splitStacked: ["split stacked", "stacked split", "split vertically", "vertical split", "stack panes",
+                             "split layout", "split rows"]
+        case .checkForUpdates: ["check for updates", "updates", "update", "software update", "new version", "update aere"]
+        case .newLiveFolder: ["new live folder", "live folder", "rss", "atom", "feed", "subscribe", "rss feed"]
+        case .makeLiveFolder: ["make live folder from this page", "live folder from page", "subscribe to this page", "follow this site",
+                               "rss", "feed"]
+        case .refreshLiveFolders: ["refresh live folders", "refresh feeds", "update feeds", "refresh rss", "reload feeds"]
+        case .markLiveFoldersRead: ["mark all live folder items read", "mark feeds read", "mark all read", "read all feeds"]
+        case .showLibrary: ["library", "show library", "open library", "downloads", "captures", "screenshots", "my easels", "my notes"]
+        case .newProfile: ["new profile", "add profile", "create profile", "profile", "profiles", "separate profile"]
+        case .splitGrid: ["split grid", "grid split", "grid layout", "split layout", "split in four", "four panes"]
+        }
+    }
+}
+
+/// The panel: borderless, non-activating (taking keyboard focus never activates/raises the app on its own),
+/// transparent so the card can draw its own checker shadow.
+final class CommandBarPanel: NSPanel {
+    /// Under tests AppKit's "no responder for this key" beep is counted by AereSound instead of played.
+    override func noResponder(for eventSelector: Selector) {
+        if AereSound.isSilenced, eventSelector == #selector(NSResponder.keyDown(with:)) {
+            AereSound.beep()
+            return
+        }
+        super.noResponder(for: eventSelector)
+    }
+
+    var onCancel: (() -> Void)?
+
+    init() {
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 600, height: 64),
+                   styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        isFloatingPanel = false
+        becomesKeyOnlyIfNeeded = false
+        hidesOnDeactivate = true
+        isReleasedWhenClosed = false
+        backgroundColor = .clear
+        isOpaque = false
+        hasShadow = false
+        animationBehavior = .none
+        identifier = NSUserInterfaceItemIdentifier("aere.commandBarPanel")
+        setAccessibilityIdentifier("aere.commandBarPanel")
+        setAccessibilityLabel("Command Bar")
+    }
+
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+
+    override func cancelOperation(_ sender: Any?) { onCancel?() }
+}
+
+@MainActor
+final class CommandBarController: NSObject {
+    enum Mode { case newTab, currentTab, splitPane }
+
+    let panel = CommandBarPanel()
+    private let card = CommandBarCardView()
+    var input: NSTextField { card.input }
+    /// (M9) Site icons for rows (the window's profile).
+    var faviconProvider: ((URL) -> NSImage?)? {
+        get { card.faviconProvider }
+        set { card.faviconProvider = newValue }
+    }
+
+    private(set) var mode: Mode = .newTab
+    private(set) var suggestions: [CommandBarSuggestion] = []
+    private(set) var selectedIndex = 0
+    private weak var parentWindow: NSWindow?
+    private var anchorRect: NSRect = .zero
+
+    /// (M8) The chosen search engine (Settings / onboarding), or the `AERE_SEARCH_URL_TEMPLATE` test override.
+    var searchTemplate: String { AereSettings.shared.searchTemplate }
+    var isTesting = false
+    /// Sidebar items of the window's current Space (Today tabs, pinned items, favorites).
+    var entriesProvider: () -> [CommandBarSuggestion.Entry] = { [] }
+    /// Spaces the window can switch to (not the current one).
+    var spacesProvider: () -> [(id: UUID, name: String)] = { [] }
+    /// (M6) App commands the window offers (Air Traffic Control, content blocking, …).
+    var commandsProvider: () -> [AppCommand] = { [] }
+    /// (M13b) Site-search keywords (Settings ▸ Site Search).
+    var siteSearchProvider: () -> [SiteSearchEngine] = { AereSettings.shared.siteSearch.engines }
+    /// (M13b) The site the bar searches while in "Search <site>" mode (nil: the normal bar).
+    private(set) var siteSearch: SiteSearchEngine?
+    /// History search (off the main actor). Nil for incognito windows.
+    var historyProvider: ((String) async -> [HistoryHit])?
+    /// (M16d) Pages found by meaning (off the main actor; nil: no history index, or an incognito window).
+    var meaningProvider: ((String) async -> [HistoryHit])?
+    private var meaningHits: [HistoryHit] = []
+    /// (M16d) The "Ask <provider>" row for the typed text (Settings ▸ AI ▸ Ask AI with); nil: no row.
+    var askProvider: (String) -> AskAIDestination? = { AereSettings.shared.askDestination(for: $0) }
+    /// (M14) Notes whose title or text matches (off the main actor). Nil for incognito windows.
+    var noteProvider: ((String) async -> [NoteHit])?
+    private var noteHits: [NoteHit] = []
+    /// (AI extras) Answers about the user's own tabs and History (off the main actor where it embeds or reads; nil in
+    /// incognito windows). The first rows never wait for it.
+    var answerProvider: ((String) async -> TabsHistoryAnswers?)?
+    /// (QA) Cheap switch check before any answer task exists: with AI off nothing is started per keystroke.
+    var answersEnabled: () -> Bool = { true }
+    private var answers: TabsHistoryAnswers?
+    private var answerTask: Task<Void, Never>?
+    /// Answers must arrive within this long of the last keystroke, or they are skipped (the rows are already on screen).
+    var answerBudget: TimeInterval = 0.15
+    /// Typing within this long of the previous key starts no answer work at all.
+    var answerDebounce: TimeInterval = 0.04
+    /// Test hook: extra delay inside the answer work (to exercise the budget and stale answers).
+    var answerDelayForTesting: TimeInterval = 0
+    /// Answer passes dropped because the text changed / because they ran past the budget (tests).
+    private(set) var discardedAnswerResults = 0
+    private(set) var skippedAnswerResults = 0
+    /// Test hook: extra delay before history results are merged, to exercise stale-result dropping.
+    var historyDelayForTesting: TimeInterval = 0
+    private var history: [HistoryHit] = []
+    private var historyQuery = ""
+    private var generation = 0
+    private var historyTask: Task<Void, Never>?
+    /// Number of history answers dropped because the text had changed (tests).
+    private(set) var discardedHistoryResults = 0
+    var onCommit: ((CommandBarSuggestion, Mode) -> Void)?
+    var onDismiss: (() -> Void)?
+
+    /// (#486) The bar is up and not on its way out (a dismissed bar fades for 0.1 s, takes no clicks and counts as gone).
+    var isVisible: Bool { panel.isVisible && !isDismissing }
+    private(set) var isDismissing = false
+    private var blendRun: AereMotion.Run?
+    /// Command Bar blends started / finished (tests).
+    private(set) var blendsStarted = 0
+    private(set) var blendsFinished = 0
+
+    override init() {
+        super.init()
+        panel.contentView = card
+        panel.delegate = self
+        panel.onCancel = { [weak self] in self?.dismiss() }
+        card.input.delegate = self
+        card.onRowClicked = { [weak self] index in
+            self?.selectedIndex = index
+            self?.commitSelection()
+        }
+    }
+
+    /// Shows the bar over `window`, centred over `anchor` (window coordinates, typically the page card).
+    func show(mode: Mode, prefill: String?, over window: NSWindow, anchor: NSRect) {
+        // (#486) A bar still fading out goes at once; the new one starts from scratch.
+        blendRun?.finish()
+        self.mode = mode
+        parentWindow = window
+        anchorRect = anchor
+        siteSearch = nil
+        card.siteChipTitle = nil
+        applyPlaceholder()
+        input.stringValue = prefill ?? ""
+        updateSuggestions()
+
+        if panel.parent !== window {
+            panel.parent?.removeChildWindow(panel)
+            window.addChildWindow(panel, ordered: .above)
+        }
+        reposition()
+        if isTesting {
+            // Under the test host stay behind the user's apps: order relative to our own window only.
+            panel.order(.above, relativeTo: window.windowNumber)
+            panel.makeKey()
+        } else {
+            panel.makeKeyAndOrderFront(nil)
+        }
+        panel.makeFirstResponder(input)
+        input.currentEditor()?.selectAll(nil)
+        blendIn(over: window)
+    }
+
+    private func blendIn(over window: NSWindow) {
+        guard let plan = AereMotion.plan(.commandBarIn, window: window) else { return }
+        card.wantsLayer = true
+        guard let layer = card.layer else { return }
+        var steps = [AereMotion.Step(layer: layer, keyPath: "opacity", from: Float(0), to: Float(1))]
+        if !plan.reduced {
+            steps.append(.init(layer: layer, keyPath: "transform", from: AereMotion.scaleAboutCenter(0.97, size: card.bounds.size),
+                               to: AereMotion.identityTransform))
+        }
+        blendsStarted += 1
+        blendRun = AereMotion.start(.commandBarIn, plan: plan, steps: steps) { [weak self] in
+            self?.blendRun = nil
+            self?.blendsFinished += 1
+        }
+    }
+
+    /// The fade-out ended (or was cut short): the panel really goes now.
+    private func endDismissal() {
+        isDismissing = false
+        panel.ignoresMouseEvents = false
+        panel.parent?.removeChildWindow(panel)
+        panel.orderOut(nil)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        card.layer?.opacity = 1
+        card.layer?.transform = CATransform3DIdentity
+        CATransaction.commit()
+    }
+
+    private func applyPlaceholder() {
+        if let siteSearch {
+            card.placeholder = "Search \(siteSearch.name)"
+            return
+        }
+        switch mode {
+        case .newTab: card.placeholder = "Search or enter address"
+        case .currentTab: card.placeholder = "Search or enter address — opens here"
+        case .splitPane: card.placeholder = "Open beside this tab — address or tab"
+        }
+    }
+
+    /// (M13b) Turns the bar into "Search <site>": a chip before the field, the field emptied, one row per query.
+    func enterSiteSearch(_ engine: SiteSearchEngine) {
+        siteSearch = engine
+        card.siteChipTitle = engine.name
+        applyPlaceholder()
+        input.stringValue = ""
+        updateSuggestions()
+    }
+
+    /// (M13b) Back to the normal bar (Backspace in an empty field), keeping the keyword typed so far.
+    func leaveSiteSearch() {
+        guard let engine = siteSearch else { return }
+        siteSearch = nil
+        card.siteChipTitle = nil
+        applyPlaceholder()
+        input.stringValue = engine.keyword
+        input.currentEditor()?.selectedRange = NSRange(location: (engine.keyword as NSString).length, length: 0)
+        updateSuggestions()
+    }
+
+    func dismiss() {
+        historyTask?.cancel()
+        historyTask = nil
+        answerTask?.cancel()
+        answerTask = nil
+        answers = nil
+        generation += 1
+        guard !isDismissing, panel.isVisible || panel.parent != nil else { return }
+        // The picture on screen now is where the fade starts (the bar may still be coming in).
+        let fromOpacity = card.layer?.presentation()?.opacity ?? 1
+        let fromTransform = card.layer?.presentation()?.transform
+        blendRun?.finish()
+        if panel.isVisible, let plan = AereMotion.plan(.commandBarOut, window: parentWindow) {
+            card.wantsLayer = true
+            if let layer = card.layer {
+                isDismissing = true
+                panel.ignoresMouseEvents = true
+                var steps = [AereMotion.Step(layer: layer, keyPath: "opacity", from: fromOpacity, to: Float(0))]
+                if !plan.reduced {
+                    steps.append(.init(layer: layer, keyPath: "transform",
+                                       from: fromTransform.map { NSValue(caTransform3D: $0) } ?? AereMotion.identityTransform,
+                                       to: AereMotion.scaleAboutCenter(0.98, size: card.bounds.size)))
+                }
+                blendsStarted += 1
+                blendRun = AereMotion.start(.commandBarOut, plan: plan, steps: steps) { [weak self] in
+                    self?.blendRun = nil
+                    self?.blendsFinished += 1
+                    self?.endDismissal()
+                }
+                // (#489) The window behind takes the keyboard back now, not when the fade ends: keys typed in the
+                // next 0.1 s would otherwise go to the bar's own field, which nobody can see any more.
+                panel.makeFirstResponder(nil)
+                if let parentWindow, panel.isKeyWindow { parentWindow.makeKey() }
+                onDismiss?()
+                return
+            }
+        }
+        panel.parent?.removeChildWindow(panel)
+        panel.orderOut(nil)
+        onDismiss?()
+    }
+
+    /// True while a history query for the current text is outstanding.
+    private(set) var isQueryingHistory = false
+
+    func updateSuggestions() {
+        let text = input.stringValue
+        let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Keep the previous history rows only while they still answer a prefix of what is typed, so rows
+        // don't flicker away on every keystroke; anything else is stale.
+        if historyQuery.isEmpty || !query.lowercased().hasPrefix(historyQuery.lowercased()) {
+            history = []
+            noteHits = []
+            meaningHits = []
+        }
+        // (AI extras) An answer belongs to the exact text it was made for.
+        answers = nil
+        answerTask?.cancel()
+        answerTask = nil
+        render(text)
+
+        generation += 1
+        historyTask?.cancel()
+        historyTask = nil
+        startAnswers(for: query)
+        guard historyProvider != nil || noteProvider != nil, !query.isEmpty, siteSearch == nil else {
+            isQueryingHistory = false
+            history = []
+            noteHits = []
+            meaningHits = []
+            historyQuery = ""
+            return
+        }
+        let historyProvider = self.historyProvider
+        let noteProvider = self.noteProvider
+        let ticket = generation
+        let delay = historyDelayForTesting
+        isQueryingHistory = true
+        historyTask = Task { [weak self] in
+            async let historyAnswer = historyProvider?(query) ?? []
+            async let noteAnswer = noteProvider?(query) ?? []
+            let (hits, notes) = await (historyAnswer, noteAnswer)
+            if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+            guard let self else { return }
+            guard ticket == self.generation, !Task.isCancelled else {
+                self.discardedHistoryResults += 1
+                return
+            }
+            self.isQueryingHistory = false
+            self.history = hits
+            self.noteHits = notes
+            self.historyQuery = query
+            self.render(self.input.stringValue, keepingSelection: true)
+            // (M16d) Fewer than 3 text matches: the history index adds pages by meaning below them.
+            if hits.count < 3, query.count >= 3, let meaningProvider = self.meaningProvider {
+                let found = await meaningProvider(query)
+                guard ticket == self.generation, !Task.isCancelled else { return }
+                self.meaningHits = found
+                self.render(self.input.stringValue, keepingSelection: true)
+            }
+        }
+    }
+
+    /// (AI extras) Looks for answers about the user's own tabs / History after a short pause in typing, within a time budget,
+    /// and merges them in when they arrive; a text that changed meanwhile drops them.
+    private func startAnswers(for query: String) {
+        guard let provider = answerProvider, !query.isEmpty, siteSearch == nil, answersEnabled() else { return }
+        let ticket = generation
+        let started = ContinuousClock.now
+        let budget = answerBudget
+        let delay = answerDelayForTesting
+        let debounce = answerDebounce
+        answerTask = Task { [weak self] in
+            if debounce > 0 { try? await Task.sleep(for: .seconds(debounce)) }
+            guard let self, ticket == self.generation, !Task.isCancelled else { self?.discardedAnswerResults += 1; return }
+            let elapsed = ContinuousClock.now - started
+            let remaining = max(0.02, budget - Double(elapsed.components.seconds) - Double(elapsed.components.attoseconds) / 1e18)
+            let found: TabsHistoryAnswers?? = await withTaskGroup(of: TabsHistoryAnswers??.self) { group in
+                group.addTask {
+                    if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+                    return .some(await provider(query))
+                }
+                group.addTask {
+                    try? await Task.sleep(for: .seconds(remaining))
+                    return nil
+                }
+                let first = await group.next() ?? nil
+                group.cancelAll()
+                return first
+            }
+            guard ticket == self.generation, !Task.isCancelled else { self.discardedAnswerResults += 1; return }
+            guard let found else { self.skippedAnswerResults += 1; return }
+            guard let answers = found else { return }
+            let moved = self.selectedIndex > 0
+            self.answers = answers
+            self.render(self.input.stringValue, keepingSelection: moved)
+        }
+    }
+
+    private func render(_ text: String, keepingSelection: Bool = false) {
+        let previous = suggestions.indices.contains(selectedIndex) ? suggestions[selectedIndex] : nil
+        if let siteSearch {
+            // (M13b) One row: this site's search for what is typed (nothing while the field is empty).
+            suggestions = siteSearch.url(for: text).map {
+                [CommandBarSuggestion(kind: .search, title: text.trimmingCharacters(in: .whitespacesAndNewlines),
+                                      subtitle: "Search \(siteSearch.name)", action: .open($0))]
+            } ?? []
+        } else {
+            suggestions = CommandBarSuggestion.suggestions(for: text, entries: entriesProvider(), spaces: spacesProvider(),
+                                                           history: history, searchTemplate: searchTemplate,
+                                                           commands: commandsProvider(),
+                                                           siteSearches: siteSearchProvider(), notes: noteHits,
+                                                           askDestination: askProvider(text), meaning: meaningHits,
+                                                           answers: answers)
+        }
+        // Late history rows append below; keep the cursor on the row the user had. New text starts at the top.
+        if keepingSelection, let previous, let index = suggestions.firstIndex(of: previous) {
+            selectedIndex = index
+        } else if keepingSelection, let previous, let url = previous.pageURL,
+                  let index = suggestions.firstIndex(where: { $0.pageURL == url }) {
+            // (QA) The chosen row was replaced by an answer for the same page: the cursor follows it.
+            selectedIndex = index
+        } else {
+            selectedIndex = suggestions.isEmpty ? -1 : 0
+        }
+        card.setRows(suggestions, selected: selectedIndex)
+        reposition()
+    }
+
+    func moveSelection(_ delta: Int) {
+        guard !suggestions.isEmpty else { return }
+        selectedIndex = (max(0, selectedIndex) + delta + suggestions.count) % suggestions.count
+        card.setRows(suggestions, selected: selectedIndex)
+    }
+
+    func commitSelection() {
+        guard suggestions.indices.contains(selectedIndex) else { return }
+        let suggestion = suggestions[selectedIndex]
+        if case .siteSearch(let id) = suggestion.action {
+            if let engine = siteSearchProvider().first(where: { $0.id == id }) { enterSiteSearch(engine) }
+            return
+        }
+        let mode = self.mode
+        dismiss()
+        onCommit?(suggestion, mode)
+    }
+
+    private func reposition() {
+        guard let window = parentWindow else { return }
+        let width = min(640, max(360, anchorRect.width - 80))
+        let height = card.preferredHeight
+        let anchorInScreen = window.convertToScreen(anchorRect)
+        let x = anchorInScreen.midX - width / 2
+        let top = anchorInScreen.maxY - min(140, anchorRect.height * 0.18)
+        panel.setFrame(NSRect(x: x, y: top - height, width: width, height: height), display: true)
+    }
+}
+
+extension CommandBarController: NSTextFieldDelegate, NSWindowDelegate {
+    func controlTextDidChange(_ obj: Notification) {
+        updateSuggestions()
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        switch commandSelector {
+        case #selector(NSResponder.insertTab(_:)):
+            // (M13b) Tab after a site-search keyword enters "Search <site>"; otherwise it moves down, as before.
+            if siteSearch == nil, let engine = siteSearchProvider().first(where: {
+                $0.keyword == input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            }) {
+                enterSiteSearch(engine)
+            } else {
+                moveSelection(1)
+            }
+            return true
+        case #selector(NSResponder.deleteBackward(_:)) where siteSearch != nil && input.stringValue.isEmpty:
+            leaveSiteSearch()
+            return true
+        case #selector(NSResponder.moveDown(_:)):
+            moveSelection(1)
+            return true
+        case #selector(NSResponder.moveUp(_:)), #selector(NSResponder.insertBacktab(_:)):
+            moveSelection(-1)
+            return true
+        case #selector(NSResponder.insertNewline(_:)):
+            commitSelection()
+            return true
+        case #selector(NSResponder.cancelOperation(_:)):
+            dismiss()
+            return true
+        default:
+            return false
+        }
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        // Clicking anywhere else dismisses (only meaningful while the app is frontmost).
+        if NSApp.isActive, panel.isVisible { dismiss() }
+    }
+}
+
+// MARK: - Views
+
+/// The card: input row with a red cursor bar, then the suggestion rows.
+final class CommandBarCardView: ScribbleDrawnView {
+    let input = NSTextField(string: "")
+    private let results = FlippedView()
+    private var rows: [CommandBarRowView] = []
+    var onRowClicked: ((Int) -> Void)?
+    /// (M9) Site icons for rows that stand for a page.
+    var faviconProvider: ((URL) -> NSImage?)?
+
+    /// (M13b) "Search <site>" mode: the site's name in a chip before the field (nil: no chip).
+    var siteChipTitle: String? {
+        didSet {
+            guard siteChipTitle != oldValue else { return }
+            siteChip.stringValue = siteChipTitle ?? ""
+            siteChip.isHidden = siteChipTitle == nil
+            siteChip.setAccessibilityValue(siteChipTitle)
+            needsLayout = true
+            needsDisplay = true
+        }
+    }
+    private let siteChip = NSTextField(labelWithString: "")
+
+    var placeholder = "" {
+        didSet {
+            input.placeholderAttributedString = NSAttributedString(string: placeholder, attributes: [
+                .font: AereTheme.nsBodyFont(size: 19),
+                .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor,
+            ])
+        }
+    }
+
+    static let inputHeight: CGFloat = 58
+    static let rowHeight: CGFloat = 42
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        identifier = NSUserInterfaceItemIdentifier("aere.commandBarCard")
+        ScribbleLabels.identify(input, "aere.commandBarInput", label: "Search or enter address")
+        ScribbleLabels.makePlain(input, font: AereTheme.nsBodyFont(size: 19), multiline: false)
+        ScribbleLabels.identify(results, "aere.commandBarResults")
+        results.setAccessibilityElement(true)
+        results.setAccessibilityRole(.list)
+        results.setAccessibilityLabel("Suggestions")
+        addSubview(input)
+        addSubview(results)
+        siteChip.font = AereTheme.nsBodyFont(size: 14, weight: .semibold)
+        siteChip.textColor = AereTheme.Swatch.ink.nsColor
+        siteChip.isHidden = true
+        ScribbleLabels.identify(siteChip, "aere.commandBarSiteChip", label: "Searching site")
+        addSubview(siteChip)
+    }
+
+    /// (M13b) The chip's face (paper box, ink outline) in card coordinates.
+    private var siteChipRect: NSRect {
+        let card = cardRect
+        let width = siteChip.isHidden ? 0 : ceil(siteChip.fittingSize.width) + 28
+        return NSRect(x: card.minX + 40, y: card.minY + (Self.inputHeight - 30) / 2, width: width, height: 30)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+
+    var preferredHeight: CGFloat {
+        let rowsHeight = rows.isEmpty ? 0 : CGFloat(rows.count) * Self.rowHeight + 14
+        return Self.inputHeight + rowsHeight + AereTheme.shadowOffset + 2
+    }
+
+    func setRows(_ suggestions: [CommandBarSuggestion], selected: Int) {
+        while rows.count > suggestions.count { rows.removeLast().removeFromSuperview() }
+        while rows.count < suggestions.count {
+            let index = rows.count
+            let row = CommandBarRowView(index: index)
+            row.onClick = { [weak self] in self?.onRowClicked?(index) }
+            results.addSubview(row)
+            rows.append(row)
+        }
+        for (index, suggestion) in suggestions.enumerated() {
+            rows[index].configure(suggestion, selected: index == selected,
+                                  favicon: suggestion.pageURL.flatMap { faviconProvider?($0) })
+        }
+        needsLayout = true
+        needsDisplay = true
+    }
+
+    private var cardRect: NSRect {
+        NSRect(x: 1, y: 1, width: bounds.width - AereTheme.shadowOffset - 2, height: bounds.height - AereTheme.shadowOffset - 2)
+    }
+
+    override func layout() {
+        super.layout()
+        let card = cardRect
+        let inputHeight = input.fittingSize.height
+        let chip = siteChipRect
+        let inputX = siteChip.isHidden ? card.minX + 44 : chip.maxX + 10
+        input.frame = NSRect(x: inputX, y: card.minY + (Self.inputHeight - inputHeight) / 2 - 1,
+                             width: card.maxX - 16 - inputX, height: inputHeight)
+        if !siteChip.isHidden {
+            let height = siteChip.fittingSize.height
+            siteChip.frame = NSRect(x: chip.minX + 14, y: chip.midY - height / 2 - 1, width: chip.width - 26, height: height)
+        }
+        results.frame = NSRect(x: card.minX + 8, y: card.minY + Self.inputHeight + 6, width: card.width - 16,
+                               height: CGFloat(rows.count) * Self.rowHeight)
+        for (index, row) in rows.enumerated() {
+            row.frame = NSRect(x: 0, y: CGFloat(index) * Self.rowHeight, width: results.bounds.width, height: Self.rowHeight)
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let seed = AereTheme.seed(for: "commandBar")
+        let card = cardRect
+        let off = AereTheme.shadowOffset
+        ScribbleTexture.fillChecker(ctx, area: ScribblePen.roughRoundedRect(card.offsetBy(dx: off, dy: off), radius: 14,
+                                                                            seed: seed, wobble: 0.6, outline: false).cgPath,
+                                    color: AereTheme.Swatch.ink.cgColor(dark: dark), cell: AereTheme.checkerCell)
+        ctx.addPath(ScribblePen.roughRoundedRect(card, radius: 14, seed: seed, wobble: 0.6, outline: false).cgPath)
+        ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark))
+        ctx.fillPath()
+        ctx.addPath(ScribblePen.roughRoundedRect(card, radius: 14, seed: seed, wobble: 0.6, outline: true).cgPath)
+        ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
+        ctx.setLineWidth(AereTheme.line)
+        ctx.setLineCap(.round)
+        ctx.strokePath()
+
+        // The red text cursor from the mark, standing at the start of the input.
+        let cursor = CGRect(x: card.minX + 20, y: card.minY + (Self.inputHeight - 26) / 2, width: 6, height: 26)
+        ctx.setFillColor(AereTheme.Swatch.accent.cgColor(dark: dark))
+        ctx.fill(cursor)
+
+        // (M13b) "Search <site>": the site's name in a small hand-drawn paper chip (ink outline, checker shadow).
+        if !siteChip.isHidden {
+            ScribbleCardPainter.drawCard(ctx, rect: siteChipRect.insetBy(dx: 1, dy: 1),
+                                         seed: AereTheme.seed(for: "commandBarSiteChip"), dark: dark, radius: 9,
+                                         offset: AereTheme.compactShadowOffset, face: .paper, lineWidth: AereTheme.hairline + 0.4,
+                                         wobble: 0.4)
+        }
+
+        if !rows.isEmpty {
+            let y = card.minY + Self.inputHeight
+            ctx.addPath(ScribblePen.curve(through: ScribblePen.linePoints(
+                from: CGPoint(x: card.minX + 14, y: y), to: CGPoint(x: card.maxX - 14, y: y), seed: seed, wobble: 0.5)).cgPath)
+            ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
+            ctx.setLineWidth(AereTheme.hairline)
+            ctx.strokePath()
+        }
+    }
+}
+
+final class CommandBarRowView: NSView {
+    let index: Int
+    var onClick: (() -> Void)?
+    private(set) var suggestion: CommandBarSuggestion?
+    private(set) var isSelected = false
+    private let titleLabel = NSTextField(labelWithString: "")
+    private let subtitleLabel = NSTextField(labelWithString: "")
+
+    init(index: Int) {
+        self.index = index
+        super.init(frame: .zero)
+        let id = "aere.commandBarResult.\(index)"
+        ScribbleLabels.identify(self, id)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        titleLabel.font = AereTheme.nsBodyFont(size: 14, weight: .medium)
+        titleLabel.textColor = AereTheme.Swatch.ink.nsColor
+        titleLabel.lineBreakMode = .byTruncatingMiddle
+        subtitleLabel.font = AereTheme.nsBodyFont(size: 12)
+        subtitleLabel.textColor = AereTheme.Swatch.inkSecondary.nsColor
+        subtitleLabel.alignment = .right
+        addSubview(titleLabel)
+        addSubview(subtitleLabel)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+
+    /// (M9) The row's site icon (tabs, pinned items, favorites, history), drawn instead of its glyph.
+    private(set) var favicon: NSImage?
+
+    func configure(_ suggestion: CommandBarSuggestion, selected: Bool, favicon: NSImage? = nil) {
+        self.suggestion = suggestion
+        self.favicon = favicon
+        isSelected = selected
+        titleLabel.stringValue = suggestion.title
+        subtitleLabel.stringValue = suggestion.subtitle
+        setAccessibilityLabel("\(suggestion.subtitle): \(suggestion.title)")
+        setAccessibilityValue(selected ? "selected" : "")
+        setAccessibilityHelp(suggestion.isMeaningMatch ? "history.meaning" : suggestion.kind.rawValue)
+        // (M16d) The Ask row has its own id.
+        let id = suggestion.kind == .askAI ? "aere.commandBarAskAIRow" : "aere.commandBarResult.\(index)"
+        ScribbleLabels.identify(self, id)
+        needsLayout = true
+        needsDisplay = true
+    }
+
+    override func layout() {
+        super.layout()
+        let h = bounds.height
+        let isAnswer = suggestion?.kind == .tabAnswer || suggestion?.kind == .historyAnswer
+        let subtitleWidth = min(isAnswer ? 240 : 150, subtitleLabel.fittingSize.width)
+        subtitleLabel.frame = NSRect(x: bounds.width - subtitleWidth - 14, y: (h - subtitleLabel.fittingSize.height) / 2,
+                                     width: subtitleWidth, height: subtitleLabel.fittingSize.height)
+        titleLabel.frame = NSRect(x: 40, y: (h - titleLabel.fittingSize.height) / 2,
+                                  width: subtitleLabel.frame.minX - 50, height: titleLabel.fittingSize.height)
+    }
+
+    override func mouseDown(with event: NSEvent) { onClick?() }
+
+    override func accessibilityPerformPress() -> Bool {
+        onClick?()
+        return true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext, let suggestion else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let seed = AereTheme.seed(for: "row\(index)")
+        if isSelected {
+            ctx.addPath(ScribblePen.roughRoundedRect(bounds.insetBy(dx: 2, dy: 2), radius: 9, seed: seed, wobble: 0.5,
+                                                     outline: false).cgPath)
+            ctx.setFillColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark).copy(alpha: 0.35)!)
+            ctx.fillPath()
+            ctx.setFillColor(AereTheme.Swatch.accent.cgColor(dark: dark))
+            ctx.fill(CGRect(x: 8, y: bounds.midY - 9, width: 3.5, height: 18))
+        }
+        let glyph: ScribbleGlyph = switch suggestion.kind {
+        case .address: .forward
+        case .search: .reload
+        case .tab: .sidebar
+        case .pinned, .favorite: .folder
+        case .space: .plus
+        case .note: .note
+        case .history: .back
+        case .command: .sliders
+        case .askAI: .forward
+        case .tabAnswer: .sidebar
+        case .historyAnswer: .back
+        }
+        let glyphRect = CGRect(x: 16, y: bounds.midY - 9, width: 18, height: 18)
+        if let favicon {
+            favicon.draw(in: glyphRect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true,
+                         hints: [.interpolation: NSImageInterpolation.high.rawValue])
+            return
+        }
+        if suggestion.kind == .space {
+            // A Space: a small hand-drawn disc.
+            ctx.addPath(ScribblePen.loop(in: glyphRect.insetBy(dx: 3, dy: 3), seed: seed, extraTurn: 0.08, tilt: 0,
+                                         drift: 0.02, wobble: 0.03).cgPath)
+        } else if suggestion.kind == .search {
+            // A hand-drawn magnifier: loop + handle.
+            let lens = CGRect(x: glyphRect.minX + 1, y: glyphRect.minY + 1, width: 11, height: 11)
+            ctx.addPath(ScribblePen.loop(in: lens, seed: seed, extraTurn: 0.08, tilt: 0, drift: 0.02, wobble: 0.03).cgPath)
+            ctx.move(to: CGPoint(x: lens.maxX - 1, y: lens.maxY - 1))
+            ctx.addLine(to: CGPoint(x: glyphRect.maxX - 1, y: glyphRect.maxY - 1))
+        } else {
+            ctx.addPath(glyph.path(in: glyphRect, seed: seed))
+        }
+        ctx.setStrokeColor(AereTheme.Swatch.inkSecondary.cgColor(dark: dark))
+        ctx.setLineWidth(1.5)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        ctx.strokePath()
+    }
+}

@@ -1,0 +1,928 @@
+//
+//  SidebarView.swift
+//  Aere Browser
+//
+//  The vertical sidebar (AppKit): address pill, Favorites grid, Pinned section (tabs and nested folders),
+//  Today list with the New Tab row, and a footer with the profile selector, the archive button, the Aere
+//  mark and the Space switcher. It sits directly on the window's paper; the web page is the card.
+//  The window header (traffic lights, toggle, back/forward/reload) is laid over its top by BrowserRootView.
+//
+
+import AppKit
+import SwiftUI
+
+/// What one window's sidebar shows (built by BrowserWindowController from the Workspace).
+struct SidebarContent {
+    struct PinnedRow {
+        enum Kind {
+            case tab(BrowserTabHandle)
+            case folder(name: String, isExpanded: Bool)
+            /// (M6) An Easel.
+            case easel(name: String)
+            /// (M14) A Note (its name is the first line of its text).
+            case note(name: String)
+        }
+        let id: UUID
+        let kind: Kind
+        let depth: Int
+        /// (M13a) A pinned tab's home URL (the row shows "/" once the tab has left it).
+        var homeURL: URL? = nil
+        /// (M14) A feed item of a Live Folder that hasn't been opened yet (the row shows an unread dot).
+        var liveUnread = false
+        /// (M14) A Live Folder's status (the folder row shows the feed glyph, its status and its unread count).
+        var live: LiveFolderStatus? = nil
+    }
+
+    struct SpaceEntry: Equatable {
+        let id: UUID
+        let name: String
+        let theme: SpaceTheme
+        /// The custom colour blend, if the Space has one.
+        var color: SpaceColor? = nil
+    }
+
+    var favorites: [BrowserTabHandle] = []
+    var pinned: [PinnedRow] = []
+    /// Today's rows: tabs, Easels, Notes and (Tidy Tabs) folders with their children one level in.
+    var today: [PinnedRow] = []
+    var spaces: [SpaceEntry] = []
+    var currentSpaceID: UUID?
+    var profileName = ""
+    var isIncognito = false
+    var selectedID: UUID?
+    /// Tabs shown with the selected one in its Split View.
+    var splitIDs: Set<UUID> = []
+}
+
+/// Something in the sidebar that has a context menu.
+enum SidebarMenuTarget: Equatable {
+    case item(UUID)
+    case space(UUID)
+    /// (2026-12-09) An extension's toolbar button (its record id).
+    case extensionAction(UUID)
+}
+
+final class SidebarView: FlippedDrawnView {
+    var onSelectTab: ((UUID) -> Void)?
+    var onCloseTab: ((UUID) -> Void)?
+    /// (M13a) A pinned row's icon was clicked while the tab is away from its pinned URL.
+    var onGoHome: ((UUID) -> Void)?
+    /// (M13a) A row's speaker was clicked.
+    var onToggleMute: ((UUID) -> Void)?
+    var onNewTab: (() -> Void)?
+    var onActivateAddress: (() -> Void)? {
+        didSet { addressPill.onActivate = onActivateAddress }
+    }
+    var onSelectSpace: ((UUID) -> Void)?
+    var onNewSpace: (() -> Void)?
+    var onToggleFolder: ((UUID) -> Void)?
+    var onNewFolder: (() -> Void)?
+    var onNewEasel: (() -> Void)?
+    /// (M16b) The broom was pressed / the cancel button while the model works.
+    var onTidyTabs: (() -> Void)?
+    var onCancelTidy: (() -> Void)?
+    var onShowArchive: (() -> Void)?
+    var onShowProfiles: (() -> Void)?
+    var onShowDownloads: (() -> Void)?
+    var onReader: (() -> Void)?
+    var onSiteSettings: (() -> Void)?
+    /// (M12d) The translate button over the address pill.
+    var onTranslate: (() -> Void)?
+    /// (M16c) The AI glyph over the address pill (Summarise Page).
+    var onAI: (() -> Void)?
+    /// Context menus for rows, tiles and Space dots.
+    var menuProvider: ((SidebarMenuTarget) -> NSMenu?)?
+
+    /// Height reserved at the top for the window header row.
+    var headerInset: CGFloat = 46 { didSet { needsLayout = true } }
+
+    let addressPill = AddressPillView()
+    let logoMark = AereBrowserMarkView()
+    let favoritesGrid = FavoritesGridView()
+    /// (M6) One button per enabled extension of the window's profile; hidden when there are none.
+    let extensionsToolbar = ExtensionsToolbarView()
+    let pinnedSection = FlippedView()
+    private let pinnedHeader = SectionHeaderView(title: "Pinned")
+    let newFolderButton = ScribbleIconButton(glyph: .folder, identifier: "aere.newFolderButton", label: "New Folder")
+    /// (M6) A new Easel in this Space.
+    let newEaselButton = ScribbleIconButton(glyph: .easel, identifier: "aere.newEaselButton", label: "New Easel")
+    /// (M16b) Tidy Tabs: a broom beside the Today header (shown when AI is on and enough tabs are there). While the model
+    /// works it is replaced by a cancel button and the header says "Tidying…".
+    let tidyTabsButton = ScribbleIconButton(glyph: .broom, identifier: "aere.tidyTabsButton", label: "Tidy Today Tabs")
+    let tidyCancelButton = ScribbleIconButton(glyph: .close, identifier: "aere.tidyTabsCancel", label: "Stop Tidying")
+    let tidyStatusLabel = ScribbleLabels.body("Tidying…", size: 12, swatch: .inkSecondary)
+    let pinnedPlaceholder = ScribbleLabels.body("Pin tabs to keep them here.", size: 11.5)
+    let todaySection = FlippedView()
+    private let todayHeader = SectionHeaderView(title: "Today")
+    let newTabButton = NewTabRowButton()
+    let scrollView = NSScrollView()
+    let listView = FlippedView()
+    private let spaceSwitcher = NSView()
+    let newSpaceButton = ScribbleIconButton(glyph: .plus, identifier: "aere.newSpaceButton", label: "New Space")
+    let archiveButton = ScribbleIconButton(glyph: .archive, identifier: "aere.archivedTabsButton", label: "Archived Tabs")
+    let downloadsButton = ScribbleIconButton(glyph: .download, identifier: "aere.downloadsButton", label: "Downloads")
+    /// Page tools over the right end of the address pill.
+    let readerModeButton = ScribbleIconButton(glyph: .reader, identifier: "aere.readerModeButton", label: "Reader")
+    let sitePermissionsButton = ScribbleIconButton(glyph: .sliders, identifier: "aere.sitePermissionsButton",
+                                                   label: "Site Settings")
+    // (2026-12-09, owner: "far too many buttons") Clip to Easel and Boost This Site left the pill: they are in the
+    // page's and the tab row's right-click menus and the Command Bar. Reader shows only when the page has one.
+    private var readerAvailable = false
+    /// (M12d) Shown only when the page is in another language than yours (or is translated).
+    let translateButton = ScribbleIconButton(glyph: .translate, identifier: "aere.translateButton", label: "Translate Page")
+    /// (M16c) Summarise Page. Shown only while AI and the Summarise switch are on, never in a private window.
+    let aiButton = ScribbleIconButton(glyph: .sparkle, identifier: "aere.aiButton", label: "Summarise Page")
+    private var translateOffered = false
+    private var aiOffered = false
+    let profileSelector = ProfileSelectorButton()
+    /// The mini-player (M5); hidden unless a tab you aren't looking at has media.
+    let mediaControls = MediaControlsView()
+    private(set) var spaceDots: [SpaceDotButton] = []
+    private(set) var rows: [TabRowView] = []
+    /// (#1023) The tab rows of the Space just left, out of the window but still bound to their tabs, so switching
+    /// back reuses them instead of building every row again. Only until the next `apply`: one that doesn't switch
+    /// Spaces (any change to the sidebar) drops them, so a closed tab's handle is never kept.
+    private var parkedRows: [ObjectIdentifier: TabRowView] = [:]
+    private(set) var pinnedRows: [NSView] = []
+    /// Today's rows in order: tab rows and Easel rows.
+    private(set) var todayRows: [NSView] = []
+    /// (Settings) Whether the New Easel glyph shows beside Today ("Show New Easel button in the sidebar").
+    var showsEaselButton = true {
+        didSet {
+            guard showsEaselButton != oldValue else { return }
+            newEaselButton.isHidden = content.isIncognito || !showsEaselButton
+            needsLayout = true
+        }
+    }
+    private(set) var content = SidebarContent()
+
+    // (M9) Drag and drop (SidebarDragAndDrop.swift).
+    /// Whether an item may be dropped on a target (Workspace rules); set by the window.
+    var canDrop: ((UUID, SidebarDropTarget) -> Bool)?
+    /// Performs a drop; returns false if it was refused.
+    var onDrop: ((UUID, SidebarDropTarget) -> Bool)?
+    let dropIndicator = SidebarDropIndicatorView()
+    /// (#470) The next Space's look, laid over this sidebar's background while it slides in (its opacity is the blend).
+    private(set) var lookOverlay: SpaceLookOverlayView?
+    /// (#470) False for the preview of the next Space during a swipe: only its rows and controls draw, over the
+    /// real sidebar's background (which the colour blend is painting).
+    var drawsBackdrop = true {
+        didSet { if drawsBackdrop != oldValue { needsDisplay = true } }
+    }
+    var press: SidebarPress?
+    var dragState: SidebarDragState?
+    /// (M15a) A drag of this sidebar's item that leaves it, tracked in-process (the XCTest host): the window routes
+    /// the point to the page card (Split View drop zones) or another window's sidebar, and drops there when `drop`
+    /// is true. A nil point clears whatever it showed. Returns whether a drop there is (or was) accepted.
+    var dragElsewhere: ((_ itemID: UUID, _ windowPoint: NSPoint?, _ drop: Bool) -> Bool)?
+    /// (M15a) A drag from this sidebar started (the item) or ended (nil): the window arms its page card's drop zone.
+    var onDragActivity: ((UUID?) -> Void)?
+    /// (M15a) What a dragged item carries to other apps: its page's URL and title (nil = only the item id).
+    var dragPayload: ((UUID) -> (url: URL, title: String)?)?
+
+    static let defaultWidth: CGFloat = SidebarWidth.default
+    static let footerHeight: CGFloat = 84
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        identifier = NSUserInterfaceItemIdentifier("aere.sidebar")
+        setAccessibilityIdentifier("aere.sidebar")
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel("Sidebar")
+
+        for (section, id, label) in [(pinnedSection, "aere.pinnedSection", "Pinned"), (todaySection, "aere.todaySection", "Today")] {
+            ScribbleLabels.identify(section, id, label: label)
+            section.setAccessibilityElement(true)
+            section.setAccessibilityRole(.group)
+        }
+
+        newTabButton.target = self
+        newTabButton.action = #selector(newTabClicked)
+        newFolderButton.target = self
+        newFolderButton.action = #selector(newFolderClicked)
+        newFolderButton.toolTip = "New Folder"
+        newEaselButton.target = self
+        newEaselButton.action = #selector(newEaselClicked)
+        tidyTabsButton.target = self
+        tidyTabsButton.action = #selector(tidyClicked)
+        tidyTabsButton.toolTip = "Tidy Today Tabs into folders"
+        tidyTabsButton.isHidden = true
+        tidyCancelButton.target = self
+        tidyCancelButton.action = #selector(tidyCancelClicked)
+        tidyCancelButton.toolTip = "Stop tidying"
+        tidyCancelButton.isHidden = true
+        ScribbleLabels.identify(tidyStatusLabel, "aere.tidyTabsStatus", label: "Tidy Tabs status")
+        tidyStatusLabel.isHidden = true
+        newSpaceButton.target = self
+        newSpaceButton.action = #selector(newSpaceClicked)
+        newSpaceButton.toolTip = "New Space or Profile"
+        archiveButton.target = self
+        archiveButton.action = #selector(archiveClicked)
+        archiveButton.toolTip = "Archived Tabs"
+        archiveButton.glyphColor = .inkSecondary
+        downloadsButton.target = self
+        downloadsButton.action = #selector(downloadsClicked)
+        downloadsButton.glyphColor = .inkSecondary
+        readerModeButton.target = self
+        readerModeButton.action = #selector(readerClicked)
+        readerModeButton.toolTip = "Reader (⇧⌘R)"
+        readerModeButton.isEnabled = false
+        readerModeButton.isHidden = true
+        sitePermissionsButton.target = self
+        sitePermissionsButton.action = #selector(siteSettingsClicked)
+        sitePermissionsButton.isEnabled = false
+        translateButton.target = self
+        translateButton.action = #selector(translateClicked)
+        translateButton.isHidden = true
+        translateButton.setAccessibilityValue("hidden")
+        aiButton.target = self
+        aiButton.action = #selector(aiClicked)
+        aiButton.isHidden = true
+        aiButton.toolTip = "Summarise Page (⌥⌘S)"
+        aiButton.setAccessibilityValue("hidden")
+        addressPill.trailingInset = 25
+        addressPill.onToolsVisibilityChange = { [weak self] mode in self?.setPageToolsVisible(mode) }
+        profileSelector.target = self
+        profileSelector.action = #selector(profileClicked)
+        favoritesGrid.onSelect = { [weak self] id in self?.onSelectTab?(id) }
+        favoritesGrid.menuProvider = { [weak self] id in self?.menuProvider?(.item(id)) }
+        extensionsToolbar.menuProvider = { [weak self] id in self?.menuProvider?(.extensionAction(id)) }
+
+        scrollView.drawsBackground = false
+        scrollView.hasVerticalScroller = true
+        scrollView.autohidesScrollers = true
+        scrollView.scrollerStyle = .overlay
+        scrollView.borderType = .noBorder
+        scrollView.horizontalScrollElasticity = .none
+        scrollView.documentView = listView
+        scrollView.contentView.drawsBackground = false
+
+        logoMark.mode = .still
+        logoMark.showsShadow = false
+        logoMark.identifier = NSUserInterfaceItemIdentifier("aere.logoMark")
+        logoMark.setAccessibilityIdentifier("aere.logoMark")
+
+        ScribbleLabels.identify(spaceSwitcher, "aere.spaceSwitcher", label: "Spaces")
+        spaceSwitcher.setAccessibilityElement(true)
+        spaceSwitcher.setAccessibilityRole(.group)
+
+        [pinnedHeader, newFolderButton, pinnedPlaceholder].forEach(pinnedSection.addSubview)
+        [todayHeader, newEaselButton, tidyTabsButton, tidyCancelButton, tidyStatusLabel, newTabButton].forEach(todaySection.addSubview)
+        [pinnedSection, todaySection].forEach(listView.addSubview)
+        extensionsToolbar.isHidden = true
+        [addressPill, readerModeButton, sitePermissionsButton, translateButton, aiButton, extensionsToolbar, favoritesGrid, scrollView, profileSelector, archiveButton,
+         downloadsButton, logoMark, spaceSwitcher, newSpaceButton, mediaControls]
+            .forEach(addSubview)
+        mediaControls.isHidden = true
+        addSubview(dropIndicator)
+        registerForDraggedTypes([.aereSidebarItem])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isOpaque: Bool { !isFloating && drawsBackdrop }
+
+    /// (M13a) The collapsed sidebar: it floats over the page card as a card of its own (rounded, ink outline; the
+    /// root view draws its checker shadow).
+    var isFloating = false {
+        didSet { if isFloating != oldValue { needsDisplay = true } }
+    }
+
+    static let floatingRadius: CGFloat = 14
+
+    /// The floating card's outline (sidebar coordinates).
+    var floatingFace: CGRect { bounds.insetBy(dx: 1, dy: 1) }
+
+    /// Paints its own paper (phase-matched to the window's) so it is opaque on its own — snapshots and
+    /// accessibility captures of just the sidebar show the real background.
+    override func draw(_ dirtyRect: NSRect) {
+        guard drawsBackdrop, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let scale = window?.backingScaleFactor ?? 2
+        let seed = AereTheme.seed(for: "floatingSidebar")
+        if isFloating {
+            ctx.saveGState()
+            ctx.addPath(ScribblePen.roughRoundedRect(floatingFace, radius: Self.floatingRadius, seed: seed, wobble: 0.5,
+                                                     outline: false, anchored: true).cgPath)
+            ctx.clip()
+        }
+        if let spaceColor {
+            // The window's blend, laid out over the root view so it joins the frame around the sidebar. The
+            // sidebar's own appearance already follows the colour's mode.
+            let canvas = superview.map { convert($0.bounds, from: $0) } ?? bounds
+            SpaceBackdrop.fill(ctx, rect: dirtyRect, canvas: canvas, color: spaceColor, dark: dark, scale: scale)
+        } else {
+            let phase = superview.map { convert(NSPoint.zero, to: $0) } ?? frame.origin
+            ScribbleTexture.fillPaper(ctx, rect: dirtyRect, dark: dark, scale: scale, phase: phase)
+        }
+        if let fade = colorFade, fade.alpha > 0 {
+            let canvas = superview.map { convert($0.bounds, from: $0) } ?? bounds
+            let phase = superview.map { convert(NSPoint.zero, to: $0) } ?? frame.origin
+            let systemDark = AereTheme.Swatch.isDark(superview?.effectiveAppearance ?? effectiveAppearance)
+            SpaceBackdrop.fade(ctx, alpha: fade.alpha) {
+                SpaceBackdrop.paint(ctx, look: fade.look, rect: dirtyRect, canvas: canvas, systemDark: systemDark,
+                                    scale: scale, phase: phase)
+            }
+        }
+        if isFloating {
+            ctx.restoreGState()
+            ctx.addPath(ScribblePen.roughRoundedRect(floatingFace, radius: Self.floatingRadius, seed: seed, wobble: 0.5,
+                                                     outline: true, anchored: true).cgPath)
+            ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
+            ctx.setLineWidth(AereTheme.line * 0.85)
+            ctx.strokePath()
+        }
+    }
+
+    // MARK: Swipe between Spaces (M13a)
+
+    /// How far the sidebar's contents follow a two-finger swipe or a slide (points; negative = left). The background
+    /// stays put. (#470) Moving the contents shifts the frames of the direct subviews by the change; nothing is
+    /// laid out (the whole sidebar's layout per scroll event was the old cost).
+    var swipeOffset: CGFloat = 0 {
+        didSet {
+            guard swipeOffset != oldValue else { return }
+            let delta = swipeOffset - oldValue
+            for view in shiftedSubviews { view.frame.origin.x += delta }
+        }
+    }
+
+    /// The subviews that follow `swipeOffset` (everything but the drop indicator and the look overlay).
+    private var shiftedSubviews: [NSView] { subviews.filter { $0 !== dropIndicator && $0 !== lookOverlay } }
+
+    /// (#470) Puts `overlay` (or nothing) under every other subview.
+    func setLookOverlay(_ overlay: SpaceLookOverlayView?) {
+        lookOverlay?.removeFromSuperview()
+        lookOverlay = overlay
+        guard let overlay else { return }
+        overlay.frame = bounds
+        addSubview(overlay, positioned: .below, relativeTo: subviews.first)
+    }
+
+    /// (#470) Ends this view as the next Space's preview: its rows stop observing their tabs.
+    func tearDownPreview() {
+        rows.forEach { $0.invalidate() }
+        addressPill.bind(to: nil)
+    }
+
+    /// Whether `scrollView` can scroll vertically in the direction of `deltaY` (> 0 = up toward top, < 0 = down toward
+    /// bottom). Returns false when the document does not vertically overflow (`docHeight <= visibleHeight + 1`) or is
+    /// already pinned at the vertical boundary in `deltaY`'s direction.
+    func canScrollVertically(deltaY: CGFloat) -> Bool {
+        guard let doc = scrollView.documentView else { return false }
+        let visible = scrollView.contentView.bounds
+        let maxY = max(0, doc.frame.height - visible.height)
+        guard maxY > 1 else { return false }
+        if deltaY > 0 { return visible.origin.y > 0.5 }
+        if deltaY < 0 { return visible.origin.y < maxY - 0.5 }
+        return false
+    }
+
+    /// Clamps `scrollView`'s clip origin cleanly within valid vertical bounds (and `x = 0`) when a Space swipe claims
+    /// after undecided events may have nudged it.
+    func clampScrollPositionIfNeeded() {
+        guard let doc = scrollView.documentView else { return }
+        let clip = scrollView.contentView
+        let maxY = max(0, doc.frame.height - clip.bounds.height)
+        var origin = clip.bounds.origin
+        let clampedY = min(max(0, origin.y), maxY)
+        if origin.x != 0 || origin.y != clampedY {
+            origin.x = 0
+            origin.y = clampedY
+            clip.scroll(to: origin)
+            scrollView.reflectScrolledClipView(clip)
+        }
+    }
+
+    /// (Space colour) The current Space's custom colour blend; nil = paper.
+    var spaceColor: SpaceColor? {
+        didSet { if spaceColor != oldValue { needsDisplay = true } }
+    }
+
+    /// (M15a) The previous Space look fading out over this one (BrowserRootView.showSpaceLook).
+    var colorFade: (look: SpaceLook, alpha: CGFloat)? {
+        didSet {
+            // (#1021) Paper fading over paper (two looks without a colour, no colour of its own) paints the same
+            // pixels: no repaint.
+            func paintsColor(_ fade: (look: SpaceLook, alpha: CGFloat)?) -> Bool { fade.map { $0.look.color != nil && $0.alpha > 0 } ?? false }
+            if spaceColor != nil || paintsColor(colorFade) || paintsColor(oldValue) { needsDisplay = true }
+        }
+    }
+
+    // MARK: Content
+
+    func apply(_ content: SidebarContent) {
+        // (#487) Where every row is now, to slide the survivors from there once the list is laid out again.
+        let before = rowPositions()
+        let sameSpace = !before.isEmpty && self.content.currentSpaceID == content.currentSpaceID
+        // (#1023) A Space switch keeps the rows it takes away (see `parkedRows`); any other change drops them.
+        // Not when the Space left is gone (deleted with its tabs).
+        let leavesSpace = self.content.currentSpaceID.map { old in
+            old != content.currentSpaceID && content.spaces.contains { $0.id == old }
+        } ?? false
+        self.content = content
+        favoritesGrid.setTiles(content.favorites, selectedID: content.selectedID)
+
+        // Rows are reused by tab identity, so their ObservationLoops survive unrelated changes.
+        var existingTabs: [ObjectIdentifier: TabRowView] = [:]
+        for row in rows { existingTabs[ObjectIdentifier(row.tab)] = row }
+        let parked = parkedRows
+        parkedRows = [:]
+        var existingFolders: [UUID: FolderRowView] = [:]
+        for case let folder as FolderRowView in pinnedRows + todayRows { existingFolders[folder.itemID] = folder }
+        var existingEasels: [UUID: EaselRowView] = [:]
+        for case let easel as EaselRowView in pinnedRows + todayRows { existingEasels[easel.itemID] = easel }
+        var existingNotes: [UUID: NoteRowView] = [:]
+        for case let note as NoteRowView in pinnedRows + todayRows { existingNotes[note.itemID] = note }
+        var used = Set<ObjectIdentifier>()
+
+        func tabRow(_ tab: BrowserTabHandle, depth: Int, homeURL: URL? = nil, liveUnread: Bool = false) -> TabRowView {
+            let key = ObjectIdentifier(tab)
+            let row = existingTabs[key] ?? parked[key].map { row in row.refreshForReuse(); return row } ?? makeRow(for: tab)
+            used.insert(ObjectIdentifier(row))
+            row.depth = depth
+            row.homeURL = homeURL
+            row.isLiveUnread = liveUnread
+            row.isSelected = tab.id == content.selectedID
+            row.isInSplit = content.splitIDs.contains(tab.id) && tab.id != content.selectedID
+            return row
+        }
+
+        var newPinned: [NSView] = []
+        for entry in content.pinned {
+            switch entry.kind {
+            case .tab(let tab):
+                newPinned.append(tabRow(tab, depth: entry.depth, homeURL: entry.homeURL, liveUnread: entry.liveUnread))
+            case .folder(let name, let isExpanded):
+                let folder = existingFolders.removeValue(forKey: entry.id) ?? makeFolderRow(entry.id)
+                folder.configure(name: name, isExpanded: isExpanded, depth: entry.depth, live: entry.live)
+                used.insert(ObjectIdentifier(folder))
+                newPinned.append(folder)
+            case .easel(let name):
+                let easel = existingEasels.removeValue(forKey: entry.id) ?? makeEaselRow(entry.id)
+                easel.configure(name: name, depth: entry.depth, isSelected: entry.id == content.selectedID, isPinned: true)
+                used.insert(ObjectIdentifier(easel))
+                newPinned.append(easel)
+            case .note(let name):
+                let note = existingNotes.removeValue(forKey: entry.id) ?? makeNoteRow(entry.id)
+                note.configure(name: name, depth: entry.depth, isSelected: entry.id == content.selectedID, isPinned: true)
+                used.insert(ObjectIdentifier(note))
+                newPinned.append(note)
+            }
+        }
+        var newToday: [NSView] = []
+        for entry in content.today {
+            switch entry.kind {
+            case .tab(let tab):
+                newToday.append(tabRow(tab, depth: entry.depth))
+            case .easel(let name):
+                let easel = existingEasels.removeValue(forKey: entry.id) ?? makeEaselRow(entry.id)
+                easel.configure(name: name, depth: entry.depth, isSelected: entry.id == content.selectedID, isPinned: false)
+                used.insert(ObjectIdentifier(easel))
+                newToday.append(easel)
+            case .note(let name):
+                let note = existingNotes.removeValue(forKey: entry.id) ?? makeNoteRow(entry.id)
+                note.configure(name: name, depth: entry.depth, isSelected: entry.id == content.selectedID, isPinned: false)
+                used.insert(ObjectIdentifier(note))
+                newToday.append(note)
+            case .folder(let name, let isExpanded):
+                let folder = existingFolders.removeValue(forKey: entry.id) ?? makeFolderRow(entry.id)
+                folder.configure(name: name, isExpanded: isExpanded, depth: entry.depth)
+                used.insert(ObjectIdentifier(folder))
+                newToday.append(folder)
+            }
+        }
+
+        let pointer = window?.mouseLocationOutsideOfEventStream
+        for row in rows where !used.contains(ObjectIdentifier(row)) {
+            // (#1023) Parked: still bound to its tab, out of the window. Never the row under the pointer (its hover
+            // and its close button's would be stale when it comes back).
+            let underPointer = pointer.map { row.window != nil && row.bounds.contains(row.convert($0, from: nil)) } ?? false
+            if leavesSpace && !underPointer {
+                parkedRows[ObjectIdentifier(row.tab)] = row
+            } else {
+                row.invalidate()
+            }
+            row.removeFromSuperview()
+        }
+        for row in parked.values where !used.contains(ObjectIdentifier(row)) { row.invalidate() }
+        for view in pinnedRows + todayRows where !used.contains(ObjectIdentifier(view)) { view.removeFromSuperview() }
+        pinnedRows = newPinned
+        todayRows = newToday
+        rows = (newPinned + newToday).compactMap { $0 as? TabRowView }
+        for view in newPinned where view.superview !== pinnedSection { pinnedSection.addSubview(view) }
+        for row in newToday where row.superview !== todaySection { todaySection.addSubview(row) }
+        pinnedPlaceholder.isHidden = !content.pinned.isEmpty
+
+        setSpaces(content.spaces, current: content.currentSpaceID)
+        profileSelector.configure(name: content.profileName, isIncognito: content.isIncognito)
+        archiveButton.isHidden = content.isIncognito
+        newSpaceButton.isHidden = content.isIncognito
+        newFolderButton.isEnabled = true
+        newEaselButton.isHidden = content.isIncognito || !showsEaselButton
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+        if sameSpace { blendRows(from: before) }
+        let selectedEasel = (pinnedRows + todayRows).first {
+            ($0 as? EaselRowView)?.isSelected == true || ($0 as? NoteRowView)?.isSelected == true
+        }
+        if let selected = rows.first(where: \.isSelected) ?? selectedEasel {
+            listView.scrollToVisible(selected.convert(selected.bounds, to: listView))
+        }
+    }
+
+    private func setSpaces(_ spaces: [SidebarContent.SpaceEntry], current: UUID?) {
+        if spaceDots.map(\.entry) != spaces {
+            spaceDots.forEach { $0.removeFromSuperview() }
+            spaceDots = spaces.map { entry in
+                let dot = SpaceDotButton(entry: entry)
+                dot.target = self
+                dot.action = #selector(spaceClicked(_:))
+                dot.menuProvider = { [weak self] in self?.menuProvider?(.space(entry.id)) }
+                spaceSwitcher.addSubview(dot)
+                return dot
+            }
+        }
+        for dot in spaceDots { dot.isCurrent = dot.entry.id == current }
+    }
+
+    private func makeRow(for tab: BrowserTabHandle) -> TabRowView {
+        let row = TabRowView(tab: tab)
+        let id = tab.id
+        row.onSelect = { [weak self] in self?.onSelectTab?(id) }
+        row.onClose = { [weak self] in self?.onCloseTab?(id) }
+        row.onGoHome = { [weak self] in self?.onGoHome?(id) }
+        row.onToggleMute = { [weak self] in self?.onToggleMute?(id) }
+        row.menuProvider = { [weak self] in self?.menuProvider?(.item(id)) }
+        return row
+    }
+
+    private func makeFolderRow(_ id: UUID) -> FolderRowView {
+        let row = FolderRowView(itemID: id)
+        row.onToggle = { [weak self] in self?.onToggleFolder?(id) }
+        row.menuProvider = { [weak self] in self?.menuProvider?(.item(id)) }
+        return row
+    }
+
+    @objc private func newTabClicked() { onNewTab?() }
+    @objc private func newFolderClicked() { onNewFolder?() }
+    @objc private func newEaselClicked() { onNewEasel?() }
+    @objc private func tidyClicked() { onTidyTabs?() }
+    @objc private func tidyCancelClicked() { onCancelTidy?() }
+
+    /// (M16b) What the Today header shows for Tidy Tabs: nothing, the broom, or (while the model works) "Tidying…" with a
+    /// cancel button. The status label shows "Tidying…".
+    private(set) var tidyIsWorking = false
+    private(set) var tidyIsAvailable = false
+    func setTidy(available: Bool, working: Bool) {
+        guard available != tidyIsAvailable || working != tidyIsWorking else { return }
+        tidyIsAvailable = available
+        tidyIsWorking = working
+        tidyTabsButton.isHidden = !available || working
+        tidyCancelButton.isHidden = !working
+        tidyStatusLabel.isHidden = !working
+        todayHeader.alphaValue = working ? 0 : 1
+        needsLayout = true
+    }
+    /// (M10) Fades the page tools over the address pill in or out (`AddressPillView.onToolsVisibilityChange`).
+    /// Hidden tools keep their place, accessibility and shortcuts; only their ink goes. (M12d QA, #144) While the
+    /// tools are in their compact form the translate glyph (when offered) stays at the pill's end while the others fade.
+    private func setPageToolsVisible(_ mode: AddressPillView.ToolsMode) {
+        for tool in [translateButton, aiButton, readerModeButton, sitePermissionsButton] as [NSView] {
+            let visible = mode == .all || (mode == .compact && tool === translateButton)
+            let alpha: CGFloat = visible ? 1 : 0
+            if AereTheme.reduceMotion || AereLaunchOptions.current.isUITesting {
+                tool.alphaValue = alpha
+            } else {
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = AereMotion.Timing.pageTools
+                    context.timingFunction = AereMotion.Curve.fastStart.timingFunction
+                    tool.animator().alphaValue = alpha
+                }
+            }
+        }
+    }
+
+    private func makeEaselRow(_ id: UUID) -> EaselRowView {
+        let row = EaselRowView(itemID: id)
+        row.onSelect = { [weak self] in self?.onSelectTab?(id) }
+        row.onClose = { [weak self] in self?.onCloseTab?(id) }
+        row.menuProvider = { [weak self] in self?.menuProvider?(.item(id)) }
+        return row
+    }
+
+    private func makeNoteRow(_ id: UUID) -> NoteRowView {
+        let row = NoteRowView(itemID: id)
+        row.onSelect = { [weak self] in self?.onSelectTab?(id) }
+        row.onClose = { [weak self] in self?.onCloseTab?(id) }
+        row.menuProvider = { [weak self] in self?.menuProvider?(.item(id)) }
+        return row
+    }
+
+    /// (M14) A note's row follows its first line while it is typed (no rebuild of the list).
+    func setNoteTitle(_ name: String, for id: UUID) {
+        for case let row as NoteRowView in pinnedRows + todayRows where row.itemID == id {
+            row.configure(name: name, depth: row.depth, isSelected: row.isSelected, isPinned: row.isPinned)
+        }
+        for index in content.pinned.indices where content.pinned[index].id == id { content.pinned[index] = .init(id: id, kind: .note(name: name), depth: content.pinned[index].depth) }
+        for index in content.today.indices where content.today[index].id == id { content.today[index] = .init(id: id, kind: .note(name: name), depth: 0) }
+    }
+
+    @objc private func newSpaceClicked() { onNewSpace?() }
+    @objc private func archiveClicked() { onShowArchive?() }
+    @objc private func profileClicked() { onShowProfiles?() }
+    @objc private func downloadsClicked() { onShowDownloads?() }
+    @objc private func readerClicked() { onReader?() }
+    @objc private func siteSettingsClicked() { onSiteSettings?() }
+    @objc private func translateClicked() { onTranslate?() }
+    @objc private func aiClicked() { onAI?() }
+
+    /// (M16c) Shows the AI glyph (`offered`); the pill keeps room for it only while it shows. Its accessibility value
+    /// is "hidden" or "offered".
+    func setAIButton(offered: Bool) {
+        guard offered != aiOffered else { return }
+        aiOffered = offered
+        aiButton.isHidden = !offered
+        aiButton.setAccessibilityValue(offered ? "offered" : "hidden")
+        updateToolInsets()
+        needsLayout = true
+    }
+
+    /// (2026-12-09) The Reader glyph shows only while the page has a readable article (it used to sit there greyed).
+    func setReaderAvailable(_ available: Bool) {
+        readerModeButton.isEnabled = available
+        guard available != readerAvailable else { return }
+        readerAvailable = available
+        readerModeButton.isHidden = !available
+        updateToolInsets()
+        needsLayout = true
+    }
+
+    /// Room the pill keeps for the glyphs laid over its end: Site Settings, plus Reader, translate and AI when shown.
+    private func updateToolInsets() {
+        addressPill.trailingInset = 25 + (readerAvailable ? 25 : 0) + (translateOffered ? 25 : 0) + (aiOffered ? 25 : 0)
+        // When the host doesn't fit beside all the tools, the translate glyph alone stays at the pill's end.
+        addressPill.compactInset = translateOffered ? 25 : 0
+    }
+
+    /// (M12d) Shows the translate button when the page can be translated (`offered`), tinted while the page is
+    /// translated. The pill keeps room for it only while it shows. Its accessibility value is "hidden",
+    /// "offered", "translating" or "translated".
+    func setTranslation(offered: Bool, phase: PageTranslationState.Phase) {
+        let value = !offered ? "hidden" : phase == .translated ? "translated" : phase == .translating ? "translating" : "offered"
+        guard translateButton.accessibilityValue() as? String != value else { return }
+        translateButton.isHidden = !offered
+        translateButton.glyphColor = phase == .translated || phase == .translating ? .accent : .ink
+        translateButton.toolTip = phase == .translated ? "Translated — Show Original" : "Translate Page"
+        translateButton.setAccessibilityValue(value)
+        translateOffered = offered
+        updateToolInsets()
+        needsLayout = true
+    }
+
+    @objc private func spaceClicked(_ sender: SpaceDotButton) { onSelectSpace?(sender.entry.id) }
+
+    // MARK: Layout
+
+    override func layout() {
+        super.layout()
+        let w = bounds.width, h = bounds.height
+        let inset: CGFloat = 12
+        let innerWidth = w - inset * 2
+        addressPill.frame = NSRect(x: inset, y: headerInset, width: innerWidth, height: 38)
+        let toolSize: CGFloat = 24
+        // (M12d QA, #144) The translate glyph, when offered, takes the end slot: it is the one tool that stays when
+        // the others fade, and it doesn't jump when pointing at the pill brings the others back beside it.
+        let endSlot = NSRect(x: addressPill.frame.maxX - 8 - toolSize, y: addressPill.frame.midY - toolSize / 2,
+                             width: toolSize, height: toolSize)
+        translateButton.frame = endSlot
+        // (M16c) The AI glyph sits next to the translate glyph (or at the end when there is none).
+        let afterTranslate = translateButton.isHidden ? endSlot : endSlot.offsetBy(dx: -(toolSize + 1), dy: 0)
+        aiButton.frame = afterTranslate
+        sitePermissionsButton.frame = aiButton.isHidden ? afterTranslate : afterTranslate.offsetBy(dx: -(toolSize + 1), dy: 0)
+        readerModeButton.frame = sitePermissionsButton.frame.offsetBy(dx: -(toolSize + 1), dy: 0)
+
+        let toolbarHeight = extensionsToolbar.height(forWidth: innerWidth - 8)
+        extensionsToolbar.frame = NSRect(x: inset + 4, y: addressPill.frame.maxY + (toolbarHeight > 0 ? 8 : 0),
+                                         width: innerWidth - 8, height: toolbarHeight)
+        let gridHeight = favoritesGrid.height(forWidth: innerWidth)
+        favoritesGrid.frame = NSRect(x: inset, y: extensionsToolbar.frame.maxY + (gridHeight > 0 ? 12 : 0), width: innerWidth,
+                                     height: gridHeight)
+
+        // Footer: profile selector + archive above; logo, Space dots and "+" below.
+        let footerY = h - Self.footerHeight - 4
+        profileSelector.frame = NSRect(x: inset, y: footerY + 4, width: min(150, innerWidth - 72), height: 28)
+        archiveButton.frame = NSRect(x: w - inset - 28, y: footerY + 4, width: 28, height: 28)
+        downloadsButton.frame = archiveButton.frame.offsetBy(dx: -32, dy: 0)
+        let bottomRowY = footerY + 44
+        logoMark.frame = NSRect(x: inset + 2, y: bottomRowY + 1, width: 38, height: 28)
+        let plusSize: CGFloat = 28
+        newSpaceButton.frame = NSRect(x: w - inset - plusSize, y: bottomRowY + 1, width: plusSize, height: plusSize)
+        let available = newSpaceButton.frame.minX - logoMark.frame.maxX - 8
+        let count = CGFloat(max(1, spaceDots.count))
+        let dotSize = min(30, max(10, floor(available / count)))
+        let dotsWidth = CGFloat(spaceDots.count) * dotSize
+        spaceSwitcher.frame = NSRect(x: newSpaceButton.frame.minX - 2 - dotsWidth, y: bottomRowY, width: dotsWidth, height: 30)
+        for (index, dot) in spaceDots.enumerated() {
+            dot.frame = NSRect(x: CGFloat(index) * dotSize, y: (30 - dotSize) / 2, width: dotSize, height: dotSize)
+        }
+
+        let listTop = favoritesGrid.frame.maxY + 14
+        var listBottom = footerY - 4
+        if !mediaControls.isHidden {
+            mediaControls.frame = NSRect(x: inset, y: footerY - 6 - MediaControlsView.height, width: innerWidth,
+                                         height: MediaControlsView.height)
+            listBottom = mediaControls.frame.minY - 6
+        }
+        scrollView.frame = NSRect(x: inset, y: listTop, width: innerWidth, height: max(0, listBottom - listTop))
+        layoutList()
+        dropIndicator.frame = bounds
+        lookOverlay?.frame = bounds
+        if swipeOffset != 0 {
+            for view in shiftedSubviews { view.frame.origin.x += swipeOffset }
+        }
+    }
+
+    // MARK: Row blends (#487)
+
+    private struct RowPositions {
+        /// A row's y inside its section as drawn now, and its opacity as drawn now.
+        var rows: [ObjectIdentifier: (y: CGFloat, opacity: Float)] = [:]
+        /// (#489) Strong, so a row removed by this change cannot free its address for a new row to be mistaken for it.
+        var views: [NSView] = []
+        var todaySectionY: CGFloat = 0
+        var isEmpty: Bool { rows.isEmpty }
+    }
+    private var rowRun: AereMotion.Run?
+    /// Row blends started / finished (tests).
+    private(set) var rowBlendsStarted = 0
+    private(set) var rowBlendsFinished = 0
+
+    private func rowPositions() -> RowPositions {
+        var result = RowPositions()
+        // (#489) Where a row IS on screen differs from its frame while it is still sliding from a previous change:
+        // the next slide starts from the picture, not from the place the row is about to reach.
+        func drawn(_ view: NSView) -> (dy: CGFloat, opacity: Float) {
+            guard let layer = view.layer, layer.animationKeys()?.isEmpty == false, let presentation = layer.presentation() else { return (0, 1) }
+            return (presentation.transform.m42, presentation.opacity)
+        }
+        for view in pinnedRows + todayRows {
+            let state = drawn(view)
+            result.rows[ObjectIdentifier(view)] = (view.frame.minY + state.dy, state.opacity)
+            result.views.append(view)
+        }
+        result.todaySectionY = todaySection.frame.minY + drawn(todaySection).dy
+        return result
+    }
+
+    /// Rows that stayed slide from where they were to where they are; rows that came in fade in. The model frames
+    /// are already final (hit testing, layout and drag and drop never see the animation).
+    private func blendRows(from before: RowPositions) {
+        guard swipeOffset == 0, let plan = AereMotion.plan(.sidebarRows, window: window) else { return }
+        var steps: [AereMotion.Step] = []
+        func translation(_ dy: CGFloat) -> NSValue { NSValue(caTransform3D: CATransform3DMakeTranslation(0, dy, 0)) }
+        if !plan.reduced {
+            let sectionDelta = before.todaySectionY - todaySection.frame.minY
+            if abs(sectionDelta) > 0.5 {
+                todaySection.wantsLayer = true
+                if let layer = todaySection.layer {
+                    steps.append(.init(layer: layer, keyPath: "transform", from: translation(sectionDelta), to: AereMotion.identityTransform))
+                }
+            }
+        }
+        for view in pinnedRows + todayRows {
+            if let old = before.rows[ObjectIdentifier(view)] {
+                view.wantsLayer = true
+                guard let layer = view.layer else { continue }
+                // A row still fading in from the change before keeps fading from where it is.
+                if old.opacity < 0.99 {
+                    steps.append(.init(layer: layer, keyPath: "opacity", from: old.opacity, to: Float(1)))
+                }
+                let delta = old.y - view.frame.minY
+                guard !plan.reduced, abs(delta) > 0.5 else { continue }
+                steps.append(.init(layer: layer, keyPath: "transform", from: translation(delta), to: AereMotion.identityTransform))
+            } else {
+                view.wantsLayer = true
+                if let layer = view.layer {
+                    steps.append(.init(layer: layer, keyPath: "opacity", from: Float(0), to: Float(1)))
+                }
+            }
+        }
+        guard !steps.isEmpty else { return }
+        // A change that moves rows lands the one still going (the same layers carry both animations).
+        rowRun?.finish()
+        rowBlendsStarted += 1
+        rowRun = AereMotion.start(.sidebarRows, plan: plan, steps: steps) { [weak self] in
+            self?.rowRun = nil
+            self?.rowBlendsFinished += 1
+        }
+    }
+
+    private func layoutList() {
+        let width = scrollView.contentSize.width
+        let spacing: CGFloat = 3
+        // Pinned
+        var y: CGFloat = 0
+        pinnedHeader.frame = NSRect(x: 2, y: 0, width: width - 32, height: 24)
+        newFolderButton.frame = NSRect(x: width - 28, y: -2, width: 26, height: 26)
+        y = 28
+        if pinnedRows.isEmpty {
+            pinnedPlaceholder.frame = NSRect(x: 4, y: y, width: width - 8, height: 18)
+            y += 22
+        }
+        for view in pinnedRows {
+            view.frame = NSRect(x: 0, y: y, width: width, height: TabRowView.height)
+            y += TabRowView.height + spacing
+        }
+        pinnedSection.frame = NSRect(x: 0, y: 0, width: width, height: y)
+
+        // Today
+        let todayTop = pinnedSection.frame.maxY + 14
+        let easelRoom: CGFloat = newEaselButton.isHidden ? 0 : 32
+        let tidyRoom: CGFloat = tidyTabsButton.isHidden && tidyCancelButton.isHidden ? 0 : 30
+        todayHeader.frame = NSRect(x: 2, y: 0, width: width - easelRoom - tidyRoom, height: 24)
+        newEaselButton.frame = NSRect(x: width - 28, y: -2, width: 26, height: 26)
+        let tidyX = width - easelRoom - 26 - (easelRoom == 0 ? 2 : 4)
+        tidyTabsButton.frame = NSRect(x: tidyX, y: -2, width: 26, height: 26)
+        tidyCancelButton.frame = tidyTabsButton.frame
+        tidyStatusLabel.frame = NSRect(x: 4, y: 3, width: max(0, tidyX - 8), height: 18)
+        newTabButton.frame = NSRect(x: 0, y: 30, width: width - AereTheme.compactShadowOffset, height: 32)
+        var ty: CGFloat = 66
+        for row in todayRows {
+            row.frame = NSRect(x: 0, y: ty, width: width, height: TabRowView.height)
+            ty += TabRowView.height + spacing + 1
+        }
+        todaySection.frame = NSRect(x: 0, y: todayTop, width: width, height: ty)
+        let contentHeight = todaySection.frame.maxY + 8
+        listView.frame = NSRect(x: 0, y: 0, width: width, height: max(contentHeight, scrollView.contentSize.height))
+        scrollView.verticalScrollElasticity = contentHeight > scrollView.contentSize.height + 1 ? .allowed : .none
+    }
+}
+
+/// A plain flipped container (top-down layout).
+class FlippedView: NSView {
+    override var isFlipped: Bool { true }
+}
+
+// MARK: - Window header
+
+/// Traffic lights, sidebar toggle and back / forward / reload-stop. Lives over the sidebar's top when it is
+/// open, and in a slim strip above the page when the sidebar is collapsed.
+final class ChromeHeaderView: NSView {
+    let trafficLights = TrafficLightsView()
+    let sidebarToggle = ScribbleIconButton(glyph: .sidebar, identifier: "aere.sidebarToggleButton", label: "Toggle Sidebar")
+    let backButton = ScribbleIconButton(glyph: .back, identifier: "aere.navBackButton", label: "Back")
+    let forwardButton = ScribbleIconButton(glyph: .forward, identifier: "aere.navForwardButton", label: "Forward")
+    let reloadStopButton = ScribbleIconButton(glyph: .reload, identifier: "aere.navReloadStopButton", label: "Reload")
+    private var binding: ObservationLoop?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        [trafficLights, sidebarToggle, backButton, forwardButton, reloadStopButton].forEach(addSubview)
+        bind(to: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+
+    func bind(to tab: BrowserTabHandle?) {
+        binding?.cancel()
+        guard let tab else {
+            binding = nil
+            apply(canGoBack: false, canGoForward: false, loading: false, hasPage: false)
+            return
+        }
+        binding = ObservationLoop { [weak self] in
+            let state = tab.state
+            self?.apply(canGoBack: state.canGoBack, canGoForward: state.canGoForward, loading: state.isLoading,
+                        hasPage: state.url != nil || state.isCrashed || state.navigationFailure != nil)
+        }
+    }
+
+    private func apply(canGoBack: Bool, canGoForward: Bool, loading: Bool, hasPage: Bool) {
+        backButton.isEnabled = canGoBack
+        forwardButton.isEnabled = canGoForward
+        reloadStopButton.isEnabled = hasPage || loading
+        reloadStopButton.glyph = loading ? .stop : .reload
+        reloadStopButton.setAccessibilityLabel(loading ? "Stop" : "Reload")
+        reloadStopButton.setAccessibilityValue(loading ? "stop" : "reload")
+        reloadStopButton.toolTip = loading ? "Stop" : "Reload (⌘R)"
+    }
+
+    override func layout() {
+        super.layout()
+        let h = bounds.height
+        trafficLights.frame = NSRect(x: 0, y: (h - 16) / 2, width: TrafficLightsView.fittingWidth, height: 16)
+        // (ui-fixes) A narrow sidebar (the resizable minimum) tightens the buttons so they still fit side by side.
+        let tight = bounds.width < 200
+        let size: CGFloat = tight ? 24 : 28
+        let gap: CGFloat = tight ? 0 : 2
+        let y = (h - size) / 2
+        sidebarToggle.frame = NSRect(x: trafficLights.frame.maxX + (tight ? 6 : 12), y: y, width: size, height: size)
+        reloadStopButton.frame = NSRect(x: bounds.width - size, y: y, width: size, height: size)
+        forwardButton.frame = NSRect(x: reloadStopButton.frame.minX - size - gap, y: y, width: size, height: size)
+        backButton.frame = NSRect(x: forwardButton.frame.minX - size - gap, y: y, width: size, height: size)
+    }
+}

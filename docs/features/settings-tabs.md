@@ -1,0 +1,73 @@
+# Settings tabs
+
+The Settings window (⌘,) used to be one long General page plus Shortcuts and Site Search. It is now six tabs of related settings, drawn in Scribble, with the window sized to the selected tab and a crossfade between pages.
+
+## Grouping
+
+Approved by the owner on 2026-12-05 as listed below, including refresh rate under Browsing, the Reset Sidebar Width button under Appearance, and no buttons that open Clear Browsing Data, Passwords or Addresses from Settings.
+
+| Tab (`aere.settings.tab.<id>`) | Page id | Setting | Control id | Key / store |
+|---|---|---|---|---|
+| General (`general`) | `aere.settings.page.general` | Search engine | `aere.settings.searchEngine` | `aere.searchEngine` |
+| | | Make default browser (+ note) | `aere.settings.defaultBrowserButton`, `…defaultBrowserNote` | none (system call) |
+| | | Import from another browser | `aere.settings.importButton` | none |
+| | | Replay onboarding | `aere.settings.replayOnboardingButton` | none |
+| | | Check for updates automatically (+ note) | `aere.settings.autoUpdateToggle`, `…autoUpdateNote` | Sparkle |
+| | | Version | `aere.settings.versionLabel` | Info.plist |
+| | | Build label (Dev only) | `aere.settings.buildLabel` | none |
+| Appearance (`appearance`) | `aere.settings.page.appearance` | Sidebar on the right | `aere.settings.sidebarOnRightToggle` | `aere.layout.sidebarOnRight` |
+| | | Show New Easel button | `aere.settings.showEaselButtonToggle` | `aere.sidebar.showEaselButton` |
+| | | Always reduce motion | `aere.settings.reduceMotionToggle` | `aere.reduceMotion.always` |
+| | | Reset Sidebar Width (new) | `aere.settings.resetSidebarWidthButton` | `aere.layout.sidebarWidth` (removed at default) |
+| Browsing (`browsing`) | `aere.settings.page.browsing` | Match display refresh rate | `aere.settings.refreshRateToggle` | `aere.rendering.matchDisplayRefreshRate` |
+| | | Picture in picture when leaving a video | `aere.settings.autoPiPToggle` | `aere.media.autoPictureInPicture` |
+| | | Ask where to save each download | `aere.settings.askDownloadLocationToggle` | `aere.downloads.askWhereToSave` |
+| Privacy (`privacy`, page title "Privacy & Security") | `aere.settings.page.privacy` | Block ads and trackers | `aere.settings.contentBlockingToggle` | per-Space, `Workspace.contentBlocking` |
+| | | EasyList & EasyPrivacy | `aere.settings.filterListsToggle` | `ContentBlockingSettings` |
+| | | Websites may ask for notifications | `aere.settings.notificationRequestsToggle` | `aere.notifications.allowRequests` |
+| | | Offer to save and fill addresses | `aere.settings.addressesToggle` | `aere.addresses.offer` |
+| Shortcuts (`shortcuts`) | (editor) | Key bindings | `ShortcutsEditorView` ids | `aere.shortcuts.custom` |
+| Site Search (`siteSearch`) | (editor) | Keywords | `SiteSearchEditorView` ids | `aere.siteSearch.engines` |
+
+Why: General is "the app" (default browser, search, import, updates, version); Appearance is how the window looks and moves (sidebar side, Easel button, motion, sidebar width); Browsing is how pages behave (rendering rate, PiP, downloads); Privacy is what sites and filter lists may do. Refresh rate is Browsing, not Appearance, because it changes how pages render, not the shell. The shared tabs avoid a lonely single-toggle page: the smallest has three rows. Shortcuts and Site Search keep their editors unchanged.
+
+Not added: buttons that open Clear Browsing Data, Saved Passwords, Addresses, Content Blocking or Air Traffic Control. Those are in-window cards of a browser window; Settings has no window to host them, and opening one would need new routing. No setting was removed or changed in meaning; no defaults key changed. One new key, `aere.settings.selectedTab`. The one new control, Reset Sidebar Width, calls `AereSettings.setSidebarWidth(SidebarWidth.default)`, exactly what View ▸ Reset Sidebar Width does (disabled while at the default).
+
+## Mechanism
+
+- `AereSettingsPaneView(frame:group:)` (Features/Onboarding/AereSettingsPane.swift): one class, `Group` = `.all | .general | .appearance | .browsing | .privacy`. All controls exist in every group; a group adds only its rows (`rows`). `.all` is the original one-page pane (plus Reset Sidebar Width); tests host it directly and it is no longer shown in the app. `height(for:)` measures a throwaway pane via `plan(applying:reservingNote:)`.
+- `AereSettingsTabsView` (AereSettingsTabs.swift): `pages` (id, short title, glyph, height, factory), `SettingsTabButton` per page (hand-drawn glyph over title; the chosen tab is a card with a checker shadow and a short red bar under its label; radio-button role, value "selected"). Pages hang from the 76 pt strip at their own height; the view clips.
+- `select(_:animated:)`: stores the tab, adds the new page (alpha 0), then `NSAnimationContext.runAnimationGroup` (0.25 s, ease-out) fades old out and new in and animates `window.animator().setFrame` to the target (top-left fixed: `origin.y -= delta`). Completion removes the old page and sets the final frame. Instant when the view isn't in a visible window, Reduce Motion is on, or under the XCTest host. Render-server driven, so the display's rate; nothing runs when idle.
+- Hook: `AereSettingsTabsView.transitionDuration` (seconds; nil = default). `isTransitioning` and `finishTransition()` are for tests and for a second press.
+- Glyphs (Design/ScribbleIcons.swift): `.gear`, `.keyboard`, `.magnifier`, `.tabs` added; Appearance uses `.sidebar`, Privacy `.lock`.
+- Memory: `AereSettings.selectedSettingsTab` / `setSelectedSettingsTab` (`aere.settings.selectedTab`, validated against `pages`; unknown = General). (Superseded by QA: the window is AppKit-owned, see the QA section; no SwiftUI scene sizes it, so there is no `preferredSize` workaround.)
+
+## Tests
+
+`SettingsTabsSmokeE2ETests` (10): `testEveryTabHasItsIdPageAndSelectedValue` (tab ids, radio role, "selected" value, page ids); `testEveryExistingSettingIsOnExactlyOneTab` (placement table, `.all` has nothing unplaced); `testSwitchingTabsResizesTheWindowKeepingTheTopLeft`; `testAnimatedSwitchPassesThroughInBetweenSizes` (0.8 s hook, an in-between height seen, top constant, final size, old page gone); `testReduceMotionSwitchesInstantlyEvenWithALongHook`; `testSelectedTabSurvivesReopeningAndRelaunch`; `testUnknownStoredTabOpensGeneral`; `testToggleOnAnotherTabPersistsAndBehavesAsBefore` (Appearance and Browsing toggles, relaunch with the same storage); `testResetSidebarWidthButtonOnAppearance`; `testEveryTabFitsInLightAndDarkAndSnapshots` (label walk on every tab in both appearances, snapshots `settings-tabs-<tab>-<light|dark>.png`).
+
+Edits to existing tests: `ShortcutsSearchPiPSmokeE2ETests.testAutoPictureInPictureOnTabAndSpaceSwitches` opens the Browsing tab instead of General (the switch moved). Everything that hosts `AereSettingsPaneView` runs unchanged against `.all`.
+
+Known failure not from this work: `PrintSaveSmokeE2ETests.testIncognitoPrintsAndSavesWithoutRecordingHistory` also fails on main f2a6c4b (`.checkForUpdates` in the incognito Command Bar list).
+
+## Results (slot 2)
+
+`SettingsTabsSmokeE2ETests` 10/10. Together, 72 tests across SettingsAuditE2ETests, ControlsAuditE2ETests, OnboardingSmokeE2ETests, UpdatesSmokeE2ETests, BuildIdentitySmokeE2ETests, ShortcutsSearchPiPSmokeE2ETests, SidebarLayoutSmokeE2ETests, EaselSidebarSmokeE2ETests, PerformanceBudgetE2ETests, PrintSaveSmokeE2ETests: 71 pass, 1 fails (the known PrintSave incognito failure above, which also fails in this worktree). Data stores left: 0. Snapshots `settings-tabs-<tab>-<light|dark>.png` reviewed: no clipping, strip aligned.
+
+## Untested
+
+Real on-screen animation smoothness and 120 Hz, hover states, VoiceOver, real Sparkle and default-browser calls (unchanged).
+
+## QA
+
+**The real scene.** The Settings window was a SwiftUI `Settings` scene hosting the tabs view through an `NSViewRepresentable`; a scene sizes its window from the content, which competes with the tabs view setting the window frame itself (animated or not). It could not be opened or verified in the test host, and `invalidateIntrinsicContentSize()` is no promise the scene asks again. Decision: replace it (lesson #497). `AereSettingsWindowController` (Features/Onboarding/AereSettingsWindow.swift) owns a titled, closable, non-resizable `NSWindow` with `AereSettingsTabsView` as content view; `AereAppController.showSettings()` opens it (the same window every time, re-selecting the stored tab, ending any animation first); `windowWillClose` ends a running switch. The App menu item "Settings…" (⌘,) is `CommandGroup(replacing: .appSettings)`; nothing else in the code opened Settings. Under the XCTest host / `--ui-testing` the window is ordered back, `NSApp.deactivate()` if needed, no `animationBehavior`, not restorable; a test session's teardown closes it. `Settings { EmptyView() }` remains only because `App` needs a scene. The window is not user-resizable (as Settings windows aren't); a window made smaller by code still ends at the selected tab's size.
+
+**Bugs found:** #498 (stale animation completion ended the newer switch: window left at the wrong size, clipped page), #499 (tab buttons had no working accessibility press or Space/Return key). Not bugs (assumptions the tests dropped): a garbage stored tab is not rewritten on open (read is validated); a defaults key written `false` can read back "0" where it was absent.
+
+**Tests** (`AdversarialSettingsTabsE2ETests`, 15, on the real window): window is AppKit-owned, non-activating, follows every tab with the top-left fixed and doesn't re-snap afterwards; animated switch on the real window is monotonic through in-between sizes; six tabs within one animation plus back mid-animation ends with one page at alpha 1, one "selected" value, right size; closing mid-animation then reopening; reopening follows a tab stored meanwhile; Reduce Motion toggled on Appearance makes the next switch instant (and off restores the animation); garbage stored tabs (empty, `../x`, 140 KB string, other case, whitespace/NUL/emoji, non-string values) open General; every toggle on every tab writes exactly the keys the one-page pane writes, and survives a relaunch (with Block ads per Space); search engine and default-browser buttons; Light and Dark layout walk per tab (page below the strip, strip inside the window; snapshots `adv-settings-tabs-<tab>-<mode>.png` reviewed); accessibility press and radio values; Space on a focused tab; window shrunk by code; Settings over an open History card, then Import and Replay Onboarding from General.
+
+**Results (slot 2):** SettingsTabsSmoke 10, AdversarialSettingsTabs 15, SettingsAudit, ControlsAudit, OnboardingSmoke, UpdatesSmoke, BuildIdentitySmoke, ShortcutsSearchPiPSmoke, PerformanceBudget: 74 of 74 pass together; 0 data stores left.
+
+## Untested (after QA)
+
+Real on-screen animation smoothness, the real ⌘, menu item and menu bar (the app calls `showSettings()` directly in tests), VoiceOver speech, hover states, real Sparkle and default-browser calls.

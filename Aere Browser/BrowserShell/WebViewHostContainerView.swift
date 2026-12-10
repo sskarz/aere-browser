@@ -1,0 +1,1042 @@
+//
+//  WebViewHostContainerView.swift
+//  Aere Browser
+//
+//  The page card. It hosts either one tab (a `TabPaneView` filling the card) or a Split View
+//  (`SplitContainerView`: 2–4 panes side by side). Either way it *reparents* the tabs' live WKWebViews:
+//  switching tabs or entering/leaving a split moves web views between panes — none is recreated, reloaded
+//  or loses form state, scroll position or media. With no tab selected it shows the start page.
+//
+
+import AppKit
+import ObjectiveC
+import QuartzCore
+import SwiftUI
+import WebKit
+
+final class WebViewHostContainerView: NSView {
+    var onReloadAfterCrash: ((BrowserTabHandle) -> Void)? {
+        didSet { primaryPane.onReloadAfterCrash = onReloadAfterCrash; splitView.paneReload = onReloadAfterCrash }
+    }
+    var onRetryNavigation: ((BrowserTabHandle) -> Void)? {
+        didSet { primaryPane.onRetryNavigation = onRetryNavigation; splitView.paneRetry = onRetryNavigation }
+    }
+
+    private let clipView = CardClipView()
+    private let outlineView = CardOutlineView()
+    /// (M17 pass 2) The checker shadow and the card face along the edges (the face inside them is `clipView`'s layer
+    /// colour), so the card has no bitmap the size of the page.
+    /// (#641) No `cornerExtent`: this artwork is a hard 1.5 pt checker, and a nine-slice would stretch the checker's
+    /// squares along the bottom / right shadow for the whole move. Its shape has no pen noise, so a redraw at every
+    /// size is the same drawing (and cheap); only the rough outline is sliced.
+    private lazy var cardEdges = EdgeStripsView(depth: AereTheme.cornerRadius + AereTheme.shadowOffset + 8) { [weak self] ctx, _, _ in
+        self?.drawCard(ctx)
+    }
+    /// Hosts the selected tab (or the start page) when no Split View is shown.
+    let primaryPane = TabPaneView()
+    /// Shown instead of `primaryPane` while the selected tab is in a Split View.
+    let splitView = SplitContainerView()
+
+    /// The tab shown full-card (nil while a split or the start page is shown).
+    var hostedTab: BrowserTabHandle? { isShowingSplit ? nil : primaryPane.hostedTab }
+    private(set) var isShowingSplit = false
+    /// (M15a) Where a sidebar tab dragged over the card would open as a Split View pane (SplitDropZone.swift).
+    let dropZone = SplitDropZoneView()
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        ScribbleLabels.identify(self, "aere.webContentContainer")
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel("Web content")
+
+        splitView.isHidden = true
+        blendGhost.isHidden = true
+        blendGhost.setAccessibilityHidden(true)
+        clipView.addSubview(blendGhost)
+        clipView.addSubview(primaryPane)
+        clipView.addSubview(splitView)
+        previewPane.isHidden = true
+        previewPane.wantsLayer = true
+        // (#668) The incoming page is a picture of what is coming: no clicks, and VoiceOver reads one page, not two.
+        previewPane.isPassive = true
+        previewPane.setAccessibilityHidden(true)
+        clipView.addSubview(previewPane)
+        addSubview(cardEdges)
+        addSubview(clipView)
+        addSubview(outlineView)
+        addSubview(dropZone)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    /// The rect of the card itself (without its checker shadow).
+    var cardRect: NSRect {
+        let off = AereTheme.shadowOffset
+        return NSRect(x: 0, y: 0, width: max(0, bounds.width - off), height: max(0, bounds.height - off))
+    }
+
+    func setStartPage(_ view: NSView) {
+        primaryPane.placeholder = view
+    }
+
+    /// (M6) The Easel canvas shown full-card instead of a tab, if any.
+    private(set) var hostedEasel: NSView?
+
+    /// Shows `tab`'s live content view full-card (or the start page for nil). The previous tab's web view is
+    /// only detached — the tab keeps it alive.
+    func show(tab: BrowserTabHandle?) {
+        // The same tab again (a refresh for any model change): nothing moves, a blend in flight keeps going.
+        if let tab, tab === primaryPane.hostedTab, !isShowingSplit, hostedEasel == nil { return }
+        // (#484) The page that is leaving stays in a ghost view under the incoming one while it fades in.
+        finishTabBlend()
+        // (#660) A Space switch whose target page was already shown sliding in has nothing left to fade.
+        let outgoing = suppressNextTabBlend ? nil : outgoingPageForBlend(to: tab)
+        removeEasel()
+        showPrimary(tab)
+        if isTransitioning { paintBackdrop() }
+        if let outgoing, let tab { beginTabBlend(from: outgoing, to: tab) }
+    }
+
+    /// (M6) Shows an Easel canvas full-card (the selected tab's web view is detached, like a tab switch).
+    func show(easel view: NSView) {
+        finishTabBlend()
+        showPrimary(nil)
+        guard hostedEasel !== view else { return }
+        removeEasel()
+        hostedEasel = view
+        clipView.addSubview(view)
+        view.frame = clipView.bounds
+    }
+
+    private func removeEasel() {
+        hostedEasel?.removeFromSuperview()
+        hostedEasel = nil
+    }
+
+    private func showPrimary(_ tab: BrowserTabHandle?) {
+        if isShowingSplit {
+            // Release the panes first so the selected tab's web view is free to move into the primary pane.
+            splitView.clear()
+            splitView.isHidden = true
+            primaryPane.isHidden = false
+            isShowingSplit = false
+        }
+        primaryPane.show(tab: tab)
+    }
+
+    /// Shows a Split View: `layout.tabs` side by side, `layout.focusedIndex` marked as the focused pane.
+    func showSplit(_ layout: SplitContainerView.Layout) {
+        finishTabBlend()
+        removeEasel()
+        if !isShowingSplit {
+            primaryPane.detachAll()
+            primaryPane.isHidden = true
+            splitView.isHidden = false
+            isShowingSplit = true
+        }
+        splitView.apply(layout)
+        if isTransitioning { paintBackdrop() }
+    }
+
+    /// The pane showing `tab` (full-card or split), for notices and reader overlays.
+    func pane(for tab: BrowserTabHandle) -> TabPaneView? {
+        if isShowingSplit { return splitView.panes.first { $0.content.hostedTab === tab }?.content }
+        return primaryPane.hostedTab === tab ? primaryPane : nil
+    }
+
+    override func layout() {
+        super.layout()
+        layoutCard()
+    }
+
+    /// The card follows its own size at once, not whenever AppKit gets to its deferred layout pass: the sidebar
+    /// collapse runs `layoutSubtreeIfNeeded` inside an animation group, and a card that kept its old content size
+    /// left the page laid out for the wrong width (lesson #380).
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        layoutCard()
+    }
+
+    private func layoutCard() {
+        // Every inner frame goes straight to its final value, never through an implicit animation: the collapse
+        // runs this inside `allowsImplicitAnimation`, where a frame set on a layer-backed child is an animation
+        // whose model value isn't visible until it ends (and never ends in an occluded window). The page then
+        // stayed laid out for the old width (lesson #380).
+        NSAnimationContext.runAnimationGroup { context in
+            context.allowsImplicitAnimation = false
+            context.duration = 0
+            cardEdges.frame = bounds
+            clipView.frame = cardRect.insetBy(dx: 1, dy: 1)
+            outlineView.frame = bounds
+            dropZone.frame = clipView.frame
+            // The page panes always fill the card, also on every frame of a sidebar collapse: the page's moving edge
+            // is the card's moving edge (page-edge-collapse.md).
+            let content = clipView.bounds
+            let pushed = content.offsetBy(dx: spaceOutgoingOffset, dy: 0)
+            setContentFrame(primaryPane, pushed)
+            setContentFrame(splitView, pushed)
+            if !previewPane.isHidden { previewPane.frame = content.offsetBy(dx: spacePreviewOffset, dy: 0) }
+            if !blendGhost.isHidden { blendGhost.frame = primaryPane.frame }
+            hostedEasel?.frame = clipView.bounds.offsetBy(dx: spaceOutgoingOffset, dy: 0)
+        }
+    }
+
+    private func setContentFrame(_ view: NSView, _ frame: NSRect) {
+        guard view.frame != frame else { return }
+        // Only a new size makes WebKit lay the page out again; a pane sliding along the card does not.
+        if !view.isHidden, view.frame.size != frame.size { contentFrameChangeCount += 1 }
+        view.frame = frame
+    }
+
+    // MARK: Full-width push to the Space being switched to (#660, round 3)
+
+    /// The incoming side of a Space push: a card-face pane above everything, holding the target's live page when it
+    /// has one (woken, painting), else nothing (the paper face: Easel, Note, Split View, start page, a tab that is
+    /// not loaded or shown elsewhere). It sits one card width beside the page that is leaving, and both move
+    /// together (frame origins only: no web view is ever resized or reloaded by the push).
+    let previewPane = TabPaneView()
+    private(set) var spacePreviewTab: BrowserTabHandle?
+    private weak var spacePreviewWebView: WKWebView?
+    private var spacePreviewDirection = 0
+    /// The incoming pane's x offset from the card (+- one card width at progress 0, 0 when it has arrived).
+    private(set) var spacePreviewOffset: CGFloat = 0
+    /// The leaving content's x offset (0 at rest, -+ one card width when it has gone).
+    private(set) var spaceOutgoingOffset: CGFloat = 0
+    /// How far the push has gone (0 = not started, 1 = the target fills the card).
+    private(set) var spacePushProgress: CGFloat = 0
+    /// A push is under way (a face, with or without a live page).
+    private(set) var hasSpacePush = false
+    /// The previews that had a live page to show / that were ended (tests).
+    private(set) var spacePreviewsBegun = 0
+    private(set) var spacePreviewsEnded = 0
+    private(set) var spacePushesBegun = 0
+    /// Set around the switch a preview already blended: the card changes pages without a second fade.
+    var suppressNextTabBlend = false
+    /// The target's live page is in the push.
+    var hasSpacePreview: Bool { spacePreviewTab != nil }
+    /// 0 (not there) ... 1 (covers the page that is leaving), as shown now.
+    var spacePreviewOpacity: CGFloat { previewPane.isHidden ? 0 : spacePushProgress }
+
+    /// The leaving content's offset and the incoming one's at `progress` (0...1): always one card width apart, on
+    /// whole backing pixels so the two never show a seam or overlap.
+    static func pushOffsets(progress: CGFloat, direction: Int, width: CGFloat, scale: CGFloat = 2) -> (outgoing: CGFloat, incoming: CGFloat) {
+        let p = min(1, max(0, progress.isFinite ? progress : 0))
+        let out = (-CGFloat(direction) * width * p * scale).rounded() / scale
+        return (out, out + CGFloat(direction) * width)
+    }
+
+    /// Starts a push towards the Space whose selected tab is `tab` (nil = no live page: the paper face only). True when
+    /// the live page went in. Nothing is moved from another window's card or a Peek.
+    @discardableResult
+    func beginSpacePush(tab: BrowserTabHandle?, direction: Int, face: AereTheme.Swatch = AereTheme.Swatch.card) -> Bool {
+        endSpacePreview()
+        finishTabBlend()
+        hasSpacePush = true
+        spacePushesBegun += 1
+        spacePreviewDirection = direction == 0 ? 1 : direction
+        spacePushProgress = 0
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        // (Round 3 QA) The face is what the target shows at rest: paper for an Easel and the start page, the card for the rest.
+        previewPane.layer?.backgroundColor = face.cgColor(dark: dark)
+        previewPane.isHidden = false
+        previewPane.alphaValue = 1
+        clipView.addSubview(previewPane, positioned: .above, relativeTo: nil)
+        var live = false
+        if let tab, let web = tab.contentView as? WKWebView, web.window == nil {
+            spacePreviewTab = tab
+            spacePreviewWebView = web
+            spacePreviewsBegun += 1
+            previewPane.show(tab: tab)
+            // Where WebKit hasn't painted yet the page's own colour shows, never the white of an empty view. A page that
+            // is still loading (woken by this very push) has no colour of its own yet: WebKit's default for that is a
+            // dark grey whatever the appearance, so the card's face stands behind it instead.
+            let cold = web.isLoading || web.url == nil
+            web.beginBackdrop(fallback: cold ? face.resolved(dark: dark) : nil)
+            live = true
+        }
+        applyPush(0)
+        return live
+    }
+
+    /// (Round 3) The card's width in points: what a push crosses.
+    var spacePushWidth: CGFloat { clipView.bounds.width }
+
+    /// The push's progress (0...1 of the way to the target).
+    func setSpacePush(progress: CGFloat) {
+        guard hasSpacePush else { return }
+        applyPush(progress)
+    }
+
+    /// The fingers crossed back through zero with only one other Space (it is the same one, from the other side).
+    func flipSpacePush(direction: Int) {
+        guard hasSpacePush, direction != 0, direction != spacePreviewDirection else { return }
+        spacePreviewDirection = direction
+        applyPush(spacePushProgress)
+    }
+
+    private func applyPush(_ progress: CGFloat) {
+        let width = clipView.bounds.width
+        let scale = window?.backingScaleFactor ?? 2
+        let offsets = Self.pushOffsets(progress: progress, direction: spacePreviewDirection, width: width, scale: scale)
+        spacePushProgress = min(1, max(0, progress.isFinite ? progress : 0))
+        spaceOutgoingOffset = offsets.outgoing
+        spacePreviewOffset = offsets.incoming
+        placePushedViews()
+    }
+
+    /// Puts the leaving content and the incoming pane at the current offsets (origins only, sizes never change).
+    private func placePushedViews() {
+        let content = clipView.bounds
+        let out = spaceOutgoingOffset
+        if !primaryPane.isHidden, primaryPane.frame.origin.x != content.minX + out { primaryPane.frame.origin.x = content.minX + out }
+        if !splitView.isHidden, splitView.frame.origin.x != content.minX + out { splitView.frame.origin.x = content.minX + out }
+        if let easel = hostedEasel, easel.frame.origin.x != content.minX + out { easel.frame.origin.x = content.minX + out }
+        let incoming = content.offsetBy(dx: spacePreviewOffset, dy: 0)
+        if previewPane.frame != incoming { previewPane.frame = incoming }
+    }
+
+    /// The push is over and the switch is about to happen: the target covers the card and what left is back in place
+    /// behind it, so the switch moves the page in without a frame of anything else.
+    func coverCardForLanding() {
+        guard hasSpacePush else { return }
+        spacePushProgress = 1
+        spaceOutgoingOffset = 0
+        spacePreviewOffset = 0
+        let content = clipView.bounds
+        setContentFrame(primaryPane, content)
+        setContentFrame(splitView, content)
+        hostedEasel?.frame = content
+        previewPane.frame = content
+    }
+
+    /// Takes the push away (the slide was cancelled, or has landed and the page is in the card now): the content that
+    /// left is back at rest, the pane is empty and hidden, the page colour given back.
+    func endSpacePreview() {
+        guard hasSpacePush else { return }
+        let web = spacePreviewWebView
+        hasSpacePush = false
+        spaceOutgoingOffset = 0
+        spacePreviewOffset = 0
+        spacePushProgress = 0
+        let content = clipView.bounds
+        setContentFrame(primaryPane, content)
+        setContentFrame(splitView, content)
+        hostedEasel?.frame = content
+        previewPane.detachAll()
+        previewPane.isHidden = true
+        previewPane.alphaValue = 1
+        spacePreviewTab = nil
+        spacePreviewWebView = nil
+        if web != nil { spacePreviewsEnded += 1 }
+        web?.endBackdrop()
+    }
+
+    // MARK: Tab switch blend (#484-#485)
+
+    /// Holds the web view of the page that just left while the new page fades in over it (never takes clicks, is
+    /// hidden from accessibility and the test driver).
+    private let blendGhost = PassthroughView()
+    private struct TabBlend {
+        var outgoing: WKWebView
+        var outgoingMask: NSView.AutoresizingMask
+        /// The old page is already leaving the ghost for another host: the blend must not touch it any more.
+        var outgoingIsLeaving = false
+        weak var incoming: BrowserTabHandle?
+        var run: AereMotion.Run?
+        var plan: AereMotion.Plan
+        var waiting: ObservationLoop?
+        var timeout: DispatchWorkItem?
+    }
+    private var tabBlend: TabBlend?
+    /// Tab-switch blends started / finished (tests).
+    private(set) var tabBlendsStarted = 0
+    private(set) var tabBlendsFinished = 0
+    /// Longest a new page that has not painted yet stays covered by the old one before fading in anyway.
+    static let blendPaintGrace: TimeInterval = AereMotion.Timing.tabPaintGrace
+    var hasTabBlend: Bool { tabBlend != nil }
+    /// The old page's web view while it is shown under the new one (tests).
+    var blendGhostWebView: WKWebView? { tabBlend?.outgoing }
+    /// Whether the fade has started (false while the new page is still painting).
+    var tabBlendIsFading: Bool { tabBlend?.run != nil }
+    /// The new page's opacity as set (tests: 0 while covered, 1 after).
+    var incomingPageOpacity: Float { primaryPane.layer?.opacity ?? 1 }
+    /// Tests: the fade's layer, to read its presentation value.
+    var incomingPageLayer: CALayer? { primaryPane.layer }
+
+    /// The web view that will fade out when the card switches from its page to `tab`'s: only for a tab-to-tab
+    /// switch in the full card, with a plan that animates and no sidebar change in flight.
+    private func outgoingPageForBlend(to tab: BrowserTabHandle?) -> WKWebView? {
+        guard tab != nil, !isShowingSplit, hostedEasel == nil, !isTransitioning,
+              let old = primaryPane.hostedWebView, old.window != nil, old.bounds.width > 1,
+              AereMotion.plan(.tabSwitch, window: window) != nil else { return nil }
+        return old
+    }
+
+    private func beginTabBlend(from old: WKWebView, to tab: BrowserTabHandle) {
+        guard let plan = AereMotion.plan(.tabSwitch, window: window) else { return }
+        primaryPane.wantsLayer = true
+        guard let layer = primaryPane.layer else { return }
+        blendGhost.frame = primaryPane.frame
+        blendGhost.isHidden = false
+        let oldMask = old.autoresizingMask
+        blendGhost.onSubviewRemoved = { [weak self] view in self?.ghostLostSubview(view) }
+        old.frame = blendGhost.bounds
+        old.autoresizingMask = [.width, .height]
+        blendGhost.addSubview(old)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.opacity = 0
+        CATransaction.commit()
+        tabBlend = TabBlend(outgoing: old, outgoingMask: oldMask, incoming: tab, run: nil, plan: plan)
+        tabBlendsStarted += 1
+        if pageIsPainted(tab) {
+            startFade()
+            return
+        }
+        // The new page has nothing on screen yet (an unloaded tab waking, a page still loading): the old page stays
+        // up until the new one paints, but not longer than the grace period.
+        let waiting = ObservationLoop { [weak self] in
+            guard let self, let incoming = self.tabBlend?.incoming, self.tabBlend?.run == nil else { return }
+            if self.pageIsPainted(incoming) { DispatchQueue.main.async { self.startFade() } }
+        }
+        tabBlend?.waiting = waiting
+        let timeout = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.startFade() } }
+        tabBlend?.timeout = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.blendPaintGrace, execute: timeout)
+    }
+
+    private func pageIsPainted(_ tab: BrowserTabHandle) -> Bool {
+        let state = tab.state
+        guard !state.isHibernated, tab.contentView is WKWebView else { return false }
+        return !state.isLoading || state.estimatedProgress >= 0.5
+    }
+
+    private func startFade() {
+        guard var blend = tabBlend, blend.run == nil, let layer = primaryPane.layer else { return }
+        blend.waiting?.cancel()
+        blend.waiting = nil
+        blend.timeout?.cancel()
+        blend.timeout = nil
+        tabBlend = blend
+        let run = AereMotion.start(.tabSwitch, plan: blend.plan,
+                                   steps: [.init(layer: layer, keyPath: "opacity", from: Float(0), to: Float(1))]) { [weak self] in
+            self?.endTabBlend()
+        }
+        // `start` can finish at once (a held clock the test already moved); the blend may already be gone.
+        if tabBlend != nil { tabBlend?.run = run }
+    }
+
+    /// Lands a blend in flight: the new page fully shown, the old page's ghost gone.
+    func finishTabBlend() {
+        guard let blend = tabBlend else { return }
+        if let run = blend.run { run.finish() } else { endTabBlend() }
+    }
+
+    /// (#489) The old page's web view left the ghost without the blend's say-so (its tab was closed or unloaded, it
+    /// was dragged to another window, a Split View took it): nothing is left to fade over, so the new page lands.
+    private func ghostLostSubview(_ view: NSView) {
+        guard let blend = tabBlend, blend.outgoing === view, !blend.outgoingIsLeaving else { return }
+        tabBlend?.outgoingIsLeaving = true
+        finishTabBlend()
+    }
+
+    private func endTabBlend() {
+        guard let blend = tabBlend else { return }
+        tabBlend = nil
+        blend.waiting?.cancel()
+        blend.timeout?.cancel()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        primaryPane.layer?.opacity = 1
+        CATransaction.commit()
+        if !blend.outgoingIsLeaving, blend.outgoing.superview === blendGhost {
+            blend.outgoing.autoresizingMask = blend.outgoingMask
+            blend.outgoing.removeFromSuperview()
+        }
+        if blend.outgoingIsLeaving {
+            // (#923) We are inside AppKit's removal of the leaving web view (`willRemoveSubview`): hiding the ghost now
+            // leaves that view's `isHiddenOrHasHiddenAncestor` stale (true with no hidden ancestor), and WebKit keeps the
+            // page's visibilityState "hidden" wherever it lands (closed mid-blend, other window, Split View, miniplayer).
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    if self?.tabBlend == nil { self?.blendGhost.isHidden = true }
+                }
+            }
+        } else {
+            blendGhost.isHidden = true
+        }
+        tabBlendsFinished += 1
+    }
+
+    // MARK: Sidebar transition (smooth sidebar collapse #460-#469, page edge #500-#509)
+
+    /// How many times a shown page pane (full card or Split View) changed its size (tests: one per animation frame).
+    private(set) var contentFrameChangeCount = 0
+    /// A collapse / expand is moving the card: the panes follow it every frame, the card's edge artwork waits.
+    private(set) var isTransitioning = false
+    /// Web views whose page background was set to the page's own colour for the move (and what it was before).
+    private var backdropped: [WeakWebView] = []
+    private struct WeakWebView { weak var web: WKWebView? }
+    /// Tests: how many web views are painted over their page colour right now.
+    var backdropCount: Int { backdropped.count }
+
+    private func shownWebViews() -> [WKWebView] {
+        if isShowingSplit { return splitView.panes.compactMap { $0.content.hostedWebView } }
+        return primaryPane.hostedWebView.map { [$0] } ?? []
+    }
+
+    /// The card starts to move. The pages are NOT held, stretched or pictured: each frame the card's frame changes,
+    /// the web view is resized with it (WebKit lays the page out for the new width as fast as it can). While it
+    /// does, anything WebKit has not painted yet shows the page's own background colour, not the white of an empty
+    /// view.
+    func beginTransition() {
+        finishTabBlend()
+        isTransitioning = true
+        // (#466, #635) The card's edge artwork is not redrawn on every frame of the movement: its strips keep their
+        // pictures (corners at their drawn size, only the straight middles stretch) and are drawn once at the end.
+        paintBackdrop()
+    }
+
+    private func paintBackdrop() {
+        for web in shownWebViews() where !backdropped.contains(where: { $0.web === web }) {
+            guard web.supportsPrivateBackground else { continue }
+            // The true original is kept on the web view itself (#503): a second collapse starting before the
+            // first one's restore ran must not take the page colour for the original.
+            web.beginBackdrop()
+            backdropped.append(WeakWebView(web: web))
+        }
+    }
+
+    /// Ends a transition: the card is at its final frame, the panes follow it, the artwork is drawn again.
+    func endTransition() {
+        isTransitioning = false
+        layoutCard()
+        cardEdges.settle()
+        outlineView.settle()
+        // The page's own colour stays behind the view until WebKit has shown the final size.
+        let held = backdropped
+        backdropped = []
+        for entry in held { entry.web?.endBackdrop() }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        cardEdges.redraw()
+    }
+
+    /// The checker shadow and the card face (drawn by `cardEdges` along the edges).
+    private func drawCard(_ ctx: CGContext) {
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let off = AereTheme.shadowOffset
+        let shadow = CGPath(roundedRect: cardRect.offsetBy(dx: off, dy: off), cornerWidth: AereTheme.cornerRadius,
+                            cornerHeight: AereTheme.cornerRadius, transform: nil)
+        ScribbleTexture.fillChecker(ctx, area: shadow, color: AereTheme.Swatch.ink.cgColor(dark: dark),
+                                    cell: AereTheme.checkerCell)
+        let card = CGPath(roundedRect: cardRect, cornerWidth: AereTheme.cornerRadius,
+                          cornerHeight: AereTheme.cornerRadius, transform: nil)
+        ctx.addPath(card)
+        ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark))
+        ctx.fillPath()
+    }
+}
+
+// MARK: - One tab's page
+
+/// Hosts one tab's live content view plus that tab's notices (crash card, navigation error, JS dialog,
+/// permission prompt). Used full-card and for each Split View pane, so a dialog in one pane stays in it.
+final class TabPaneView: FlippedView {
+    var onReloadAfterCrash: ((BrowserTabHandle) -> Void)?
+    var onRetryNavigation: ((BrowserTabHandle) -> Void)?
+    /// Shown when no tab is hosted (the start page; full-card pane only).
+    var placeholder: NSView? {
+        didSet {
+            oldValue?.removeFromSuperview()
+            if hostedTab == nil, isActive { syncContent() }
+        }
+    }
+
+    /// (#668) A pane that only shows its page (the Space slide's incoming page): clicks pass through it.
+    var isPassive = false
+    override func hitTest(_ point: NSPoint) -> NSView? { isPassive ? nil : super.hitTest(point) }
+
+    private(set) weak var hostedTab: BrowserTabHandle?
+    /// The content view currently attached for `hostedTab` (a tab gets a new one after hibernation).
+    private weak var hostedContent: NSView?
+    private var noticeView: TabNoticeView?
+    private var noticeKey: String?
+    /// (M12c) "Save password?" banner of the hosted tab (above the page, below any notice).
+    private(set) var passwordBanner: TabNoticeView?
+    private var passwordBannerOfferID: UUID?
+    /// (M12c) Saved logins under the focused login field.
+    private(set) var suggestionsLayer: PasswordSuggestionsLayer?
+    /// (M12f) "Save this address?" banner of the hosted tab (shown when no password banner is).
+    private(set) var addressBanner: TabNoticeView?
+    private var addressBannerOfferID: UUID?
+    /// (M12f) Saved addresses under the focused address field.
+    private(set) var addressSuggestionsLayer: AddressSuggestionsLayer?
+    /// (M15a) "Reloaded in <profile>" banner of the hosted tab (shown when no save banner is).
+    private(set) var profileBanner: TabNoticeView?
+    private var profileBannerNoticeID: UUID?
+    private var binding: ObservationLoop?
+    /// The hosted tab's web view, when it has one (not the start page, not an unloaded tab).
+    var hostedWebView: WKWebView? { hostedContent as? WKWebView }
+    /// False after `detachAll()` until the next `show(tab:)`: an inactive pane never grabs a web view back.
+    private var isActive = true
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        autoresizesSubviews = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    func show(tab: BrowserTabHandle?) {
+        isActive = true
+        if let tab, tab === hostedTab, tab.contentView === hostedContent, hostedContent?.superview === self { return }
+        let sameTab = tab != nil && tab === hostedTab
+        hostedTab = tab
+        syncContent()
+        if !sameTab { bindNotices(to: tab) }
+    }
+
+    /// Releases the hosted web view / start page and stops watching the tab.
+    func detachAll() {
+        isActive = false
+        binding?.cancel()
+        binding = nil
+        clearNotices()
+        if let hostedContent, hostedContent.superview === self { hostedContent.removeFromSuperview() }
+        placeholder?.removeFromSuperview()
+        hostedContent = nil
+        hostedTab = nil
+    }
+
+    /// Attaches the hosted tab's current content view (or the placeholder). An unloaded tab shows the plain
+    /// card until `wake()` gives it a web view — the notices binding watches `isHibernated` and calls back.
+    private func syncContent() {
+        guard isActive else { return }
+        let content = hostedTab.map { $0.contentView } ?? placeholder
+        guard content !== hostedContent || content?.superview !== self else { return }
+        if let hostedContent, hostedContent.superview === self { hostedContent.removeFromSuperview() }
+        if hostedTab != nil { placeholder?.removeFromSuperview() }
+        hostedContent = content
+        if let content { attach(content) }
+    }
+
+    private func attach(_ view: NSView) {
+        view.layer?.transform = CATransform3DIdentity
+        view.frame = bounds
+        view.autoresizingMask = [.width, .height]
+        addSubview(view, positioned: .below, relativeTo: noticeView)
+    }
+
+    override func layout() {
+        super.layout()
+        for view in subviews { view.frame = bounds }
+    }
+
+    // MARK: Notices
+
+    private func clearNotices() {
+        setNotice(nil, key: nil)
+        setPasswordOffer(nil)
+        setPasswordSuggestions(nil)
+        setAddressOffer(nil)
+        setAddressSuggestions(nil)
+        setProfileNotice(nil, of: nil)
+    }
+
+    private func bindNotices(to tab: BrowserTabHandle?) {
+        binding?.cancel()
+        binding = nil
+        guard let tab else { return clearNotices() }
+        binding = ObservationLoop { [weak self, weak tab] in
+            guard let self, let tab else { return }
+            let state = tab.state
+            _ = state.isHibernated
+            if tab === self.hostedTab { self.syncContent() }
+            self.setPasswordOffer(state.passwordOffer)
+            self.setPasswordSuggestions(state.passwordSuggestions)
+            // (M12f) One banner at a time: an address offer waits while a password offer shows.
+            self.setAddressOffer(state.passwordOffer == nil ? state.addressOffer : nil)
+            // (M12f) A field both scripts claim (an e-mail field on a site with saved logins): the login card wins.
+            self.setAddressSuggestions(state.passwordSuggestions == nil ? state.addressSuggestions : nil)
+            // (M15a) The profile banner waits behind either save banner.
+            self.setProfileNotice(state.passwordOffer == nil && state.addressOffer == nil ? state.profileMoveNotice : nil,
+                                  of: tab)
+            if let prompt = state.pendingPrompt {
+                self.setNotice(.prompt(prompt), key: "prompt-\(prompt.id)")
+            } else if state.isCrashed {
+                self.setNotice(.crash, key: "crash")
+            } else if let failure = state.navigationFailure {
+                self.setNotice(.failure(failure), key: "failure-\(failure.code)-\(failure.failingURL?.absoluteString ?? "")")
+            } else {
+                self.setNotice(nil, key: nil)
+            }
+        }
+    }
+
+    // MARK: Passwords (M12c)
+
+    /// Adds a password view above the page but below a covering notice (dialogs and crash cards stay on top).
+    private func addAbovePage(_ view: NSView) {
+        view.frame = bounds
+        view.autoresizingMask = [.width, .height]
+        if let noticeView, noticeView.superview === self {
+            addSubview(view, positioned: .below, relativeTo: noticeView)
+        } else {
+            addSubview(view)
+        }
+    }
+
+    /// Replaces `banner` (shown for `shownID`) with `make(item)` when the item's id changed; nil removes it.
+    private func swapBanner<Item>(_ item: Item?, id: UUID?, in banner: inout TabNoticeView?, shown shownID: inout UUID?,
+                                  make: (Item) -> TabNoticeView) {
+        if id == shownID, (item == nil) == (banner == nil) { return }
+        banner?.removeFromSuperview()
+        banner = nil
+        shownID = id
+        guard let item else { return }
+        let view = make(item)
+        addAbovePage(view)
+        banner = view
+    }
+
+    private func setPasswordOffer(_ offer: PasswordSaveOffer?) {
+        swapBanner(offer, id: offer?.id, in: &passwordBanner, shown: &passwordBannerOfferID) { offer in
+            let view = TabNoticeView(content: .init(
+                identifier: "aere.passwordSavePrompt", title: offer.title, message: offer.message,
+                messageIdentifier: "aere.passwordSaveMessage",
+                primary: .init(title: offer.kind == .save ? "Save" : "Update", identifier: "aere.passwordSaveButton"),
+                secondary: .init(title: "Not Now", identifier: "aere.passwordNotNowButton"),
+                tertiary: .init(title: "Never for This Site", identifier: "aere.passwordNeverButton"),
+                // (#186) A page can replace the offer (another submit) right under the pointer: presses in the banner's
+                // first moments are ignored, as for the address banner (#176).
+                coversPage: false, isBanner: true, guardsAnswers: true))
+            view.setAccessibilityValue(offer.kind.rawValue)
+            view.onPrimary = { [weak offer] _ in offer?.respond(.save) }
+            view.onSecondary = { [weak offer] in offer?.respond(.notNow) }
+            view.onTertiary = { [weak offer] in offer?.respond(.never) }
+            return view
+        }
+    }
+
+    private func setPasswordSuggestions(_ suggestions: PasswordSuggestions?) {
+        place(suggestions, in: &suggestionsLayer) { layer, tab in
+            layer.onChoose = { [weak tab] login, _ in tab?.choosePasswordSuggestion(login) }
+            layer.onDismiss = { [weak tab] in tab?.dismissPasswordSuggestions() }
+        }
+    }
+
+    /// Shows `suggestions` in `layer` (reused while it is over the same web view), or removes it for nil.
+    private func place<Kind>(_ suggestions: Kind.Suggestions?, in layer: inout SuggestionsLayer<Kind>?,
+                             configure: (SuggestionsLayer<Kind>, WebKitTab) -> Void) {
+        guard let suggestions, let tab = hostedTab as? WebKitTab else {
+            layer?.removeFromSuperview()
+            layer = nil
+            return
+        }
+        if let layer, layer.webView === tab.contentView {
+            layer.update(suggestions)
+            return
+        }
+        layer?.removeFromSuperview()
+        let created = SuggestionsLayer<Kind>(suggestions: suggestions, webView: tab.contentView)
+        configure(created, tab)
+        addAbovePage(created)
+        layer = created
+    }
+
+    // MARK: Reloaded in another profile (M15a)
+
+    private func setProfileNotice(_ notice: ProfileMoveNotice?, of tab: BrowserTabHandle?) {
+        swapBanner(notice, id: notice?.id, in: &profileBanner, shown: &profileBannerNoticeID) { notice in
+            let view = TabNoticeView(content: .init(
+                identifier: "aere.profileReloadNotice", title: notice.title, message: notice.message,
+                messageIdentifier: "aere.profileReloadMessage",
+                primary: .init(title: "OK", identifier: "aere.profileReloadNoticeDismiss"),
+                coversPage: false, isBanner: true))
+            view.setAccessibilityValue(notice.toProfile)
+            view.onPrimary = { [weak tab] _ in tab?.state.profileMoveNotice = nil }
+            return view
+        }
+    }
+
+    // MARK: Addresses (M12f)
+
+    private func setAddressOffer(_ offer: AddressSaveOffer?) {
+        swapBanner(offer, id: offer?.id, in: &addressBanner, shown: &addressBannerOfferID) { offer in
+            let view = TabNoticeView(content: .init(
+                identifier: "aere.addressSavePrompt", title: offer.title, message: offer.message,
+                messageIdentifier: "aere.addressSaveMessage",
+                primary: .init(title: offer.kind == .save ? "Save" : "Update", identifier: "aere.addressSaveButton"),
+                secondary: .init(title: "Not Now", identifier: "aere.addressNotNowButton"),
+                // (M12f QA, #176) A page can replace the offer (a new submit) right under the pointer: presses in the
+                // banner's first moments are ignored.
+                coversPage: false, isBanner: true, guardsAnswers: true))
+            view.setAccessibilityValue(offer.kind.rawValue)
+            view.onPrimary = { [weak offer] _ in offer?.respond(.save) }
+            view.onSecondary = { [weak offer] in offer?.respond(.notNow) }
+            return view
+        }
+    }
+
+    private func setAddressSuggestions(_ suggestions: AddressSuggestions?) {
+        place(suggestions, in: &addressSuggestionsLayer) { layer, tab in
+            layer.onChoose = { [weak tab] address, suggestions in tab?.chooseAddressSuggestion(address, from: suggestions) }
+            layer.onDismiss = { [weak tab] in tab?.dismissAddressSuggestions() }
+        }
+    }
+
+    private enum Notice {
+        case prompt(TabPrompt)
+        case crash
+        case failure(NavigationFailure)
+    }
+
+    private func setNotice(_ notice: Notice?, key: String?) {
+        guard key != noticeKey else { return }
+        noticeKey = key
+        noticeView?.removeFromSuperview()
+        noticeView = nil
+        guard let notice else { return }
+
+        let view: TabNoticeView
+        switch notice {
+        case .crash:
+            view = TabNoticeView(content: .init(
+                identifier: "aere.crashBanner", title: "This page crashed",
+                message: "Its web process stopped — maybe it ran out of memory. Your other tabs are fine.",
+                primary: .init(title: "Reload Page", identifier: "aere.crashReloadButton"),
+                coversPage: true))
+            view.onPrimary = { [weak self] _ in
+                guard let self, let tab = self.hostedTab else { return }
+                self.onReloadAfterCrash?(tab)
+            }
+        case .failure(let failure):
+            view = TabNoticeView(content: .init(
+                identifier: "aere.navigationErrorBanner", title: failure.title, message: failure.message,
+                detail: failure.failingURL?.absoluteString,
+                primary: .init(title: "Try Again", identifier: "aere.navigationErrorRetryButton"),
+                coversPage: true))
+            view.onPrimary = { [weak self] _ in
+                guard let self, let tab = self.hostedTab else { return }
+                self.onRetryNavigation?(tab)
+            }
+        case .prompt(let prompt):
+            view = TabNoticeView(content: Self.content(for: prompt))
+            view.onPrimary = { text in prompt.resolve(accepted: true, text: text, answered: true) }
+            view.onSecondary = { prompt.resolve(accepted: false, answered: true) }
+            view.onTertiary = { prompt.blockFurtherDialogs() }
+        }
+        view.frame = bounds
+        view.autoresizingMask = [.width, .height]
+        addSubview(view)
+        noticeView = view
+        view.focusDefaultControl()
+    }
+
+    private static func content(for prompt: TabPrompt) -> TabNoticeView.Content {
+        let block: TabNoticeView.ButtonSpec? = prompt.offersBlock
+            ? .init(title: "Block Dialogs", identifier: "aere.jsDialogBlockButton") : nil
+        switch prompt.kind {
+        case .alert:
+            return .init(identifier: "aere.jsDialogSheet", title: prompt.title, message: prompt.message,
+                         messageIdentifier: "aere.jsDialogMessage",
+                         primary: .init(title: "OK", identifier: "aere.jsDialogConfirmButton"), tertiary: block,
+                         coversPage: false)
+        case .confirm:
+            return .init(identifier: "aere.jsDialogSheet", title: prompt.title, message: prompt.message,
+                         messageIdentifier: "aere.jsDialogMessage",
+                         primary: .init(title: "OK", identifier: "aere.jsDialogConfirmButton"),
+                         secondary: .init(title: "Cancel", identifier: "aere.jsDialogCancelButton"), tertiary: block,
+                         coversPage: false)
+        case .textInput(let defaultText):
+            return .init(identifier: "aere.jsDialogSheet", title: prompt.title, message: prompt.message,
+                         messageIdentifier: "aere.jsDialogMessage", inputDefault: defaultText,
+                         inputIdentifier: "aere.jsDialogPromptInput",
+                         primary: .init(title: "OK", identifier: "aere.jsDialogConfirmButton"),
+                         secondary: .init(title: "Cancel", identifier: "aere.jsDialogCancelButton"), tertiary: block,
+                         coversPage: false)
+        case .permission:
+            return .init(identifier: "aere.permissionPrompt", title: prompt.title, message: prompt.message,
+                         primary: .init(title: "Allow", identifier: "aere.permissionAllowButton"),
+                         secondary: .init(title: "Don't Allow", identifier: "aere.permissionDenyButton"),
+                         coversPage: false)
+        case .notificationPermission:
+            // (M12e) No Return / Esc answers and no focus taken, and clicks in the first moment are ignored: the page
+            // asked during a click or key press, and the next press must not answer for the user.
+            return .init(identifier: "aere.notificationPrompt", title: prompt.title, message: prompt.message,
+                         messageIdentifier: "aere.notificationPromptMessage",
+                         primary: .init(title: "Allow", identifier: "aere.notificationAllowButton"),
+                         secondary: .init(title: "Don't Allow", identifier: "aere.notificationDenyButton"),
+                         coversPage: false, guardsAnswers: true)
+        case .formResubmission:
+            // (#364) Guarded like the notification prompt: the Back / Reload press that caused it must not answer it.
+            return .init(identifier: "aere.formResubmitPrompt", title: prompt.title, message: prompt.message,
+                         messageIdentifier: "aere.formResubmitMessage",
+                         primary: .init(title: "Resend", identifier: "aere.formResubmitResendButton"),
+                         secondary: .init(title: "Cancel", identifier: "aere.formResubmitCancelButton"),
+                         coversPage: false, guardsAnswers: true)
+        }
+    }
+}
+
+/// The card's hand-drawn ink outline, drawn above the page so it can wobble over the web view's edge.
+/// (M17 pass 2) The page card's inside: the card face as the layer's colour (no bitmap), clipping the page to the
+/// card's rounded corners. `draw(_:)` paints the same face for `cacheDisplay` (snapshots); on screen `updateLayer` is
+/// used instead.
+private final class CardClipView: ScribbleDrawnView {
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.cornerRadius = AereTheme.cornerRadius
+        layer?.cornerCurve = .continuous
+        layer?.masksToBounds = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+    override var wantsUpdateLayer: Bool { true }
+
+    private var face: NSColor { AereTheme.Swatch.card.resolved(dark: AereTheme.Swatch.isDark(effectiveAppearance)) }
+
+    override func updateLayer() {
+        layer?.backgroundColor = face.cgColor
+    }
+
+    /// Only `cacheDisplay` (snapshots) gets here; it ignores the layer's rounded mask, so the face is rounded here.
+    override func draw(_ dirtyRect: NSRect) {
+        face.setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: AereTheme.cornerRadius, yRadius: AereTheme.cornerRadius).fill()
+    }
+}
+
+/// The page card's rough outline, drawn in strips along the edges (M17 pass 2: no page-sized bitmap).
+private final class CardOutlineView: NSView {
+    private var strips: EdgeStripsView?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        // The rough outline wobbles and overshoots a few points past the bounds (up to ~5 pt at the closing stroke).
+        let strips = EdgeStripsView(depth: AereTheme.cornerRadius + AereTheme.shadowOffset + 8, outset: 8,
+                                       cornerExtent: Self.cornerExtent) { [weak self] ctx, _, _ in
+            self?.drawOutline(ctx)
+        }
+        strips.frame = bounds
+        addSubview(strips)
+        self.strips = strips
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    /// Everything size-dependent in the (anchored) outline, as measured from a corner: the radius, the closing
+    /// overlap (at most ~28 pt) and the second pass (at most ~116 pt along its side, where it ends).
+    static let cornerExtent: CGFloat = 120
+
+    /// Draws a size change that is waiting (a transition or live resize ended).
+    func settle() { strips?.settle() }
+
+    private func drawOutline(_ ctx: CGContext) {
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let off = AereTheme.shadowOffset
+        let card = NSRect(x: 0, y: 0, width: bounds.width - off, height: bounds.height - off).insetBy(dx: 0.8, dy: 0.8)
+        ctx.addPath(ScribblePen.roughRoundedRect(card, radius: AereTheme.cornerRadius, seed: AereTheme.seed(for: "page"),
+                                                 wobble: 0.6, outline: true, anchored: true).cgPath)
+        ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
+        ctx.setLineWidth(AereTheme.line)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        ctx.strokePath()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        strips?.redraw()
+    }
+}
+
+/// A plain view that takes no clicks (the tab-switch ghost).
+final class PassthroughView: FlippedView {
+    /// Called as a subview is about to leave (the tab-switch ghost watches for its old page leaving).
+    var onSubviewRemoved: ((NSView) -> Void)?
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func willRemoveSubview(_ subview: NSView) {
+        super.willRemoveSubview(subview)
+        onSubviewRemoved?(subview)
+    }
+}
+
+
+extension WKWebView {
+    private static let backgroundSetter = Selector(("_setBackgroundColor:"))
+    private static let presentationSelector = Selector(("_doAfterNextPresentationUpdate:"))
+
+    /// Private API (guarded): the colour WebKit shows behind a page where nothing is painted yet.
+    var supportsPrivateBackground: Bool { responds(to: Selector(("_backgroundColor"))) && responds(to: Self.backgroundSetter) }
+    var privateBackground: NSColor? { value(forKey: "_backgroundColor") as? NSColor }
+    func setPrivateBackground(_ color: NSColor?) {
+        guard supportsPrivateBackground else { return }
+        perform(Self.backgroundSetter, with: color)
+    }
+
+    private static var backdropKey = 0
+    private final class Backdrop {
+        var original: NSColor?
+        /// Bumped by every begin / end: a restore only runs for the end that scheduled it.
+        var token = 0
+        var holds = 0
+    }
+    private var backdrop: Backdrop? { objc_getAssociatedObject(self, &Self.backdropKey) as? Backdrop }
+
+    /// True while a page colour is set for a move or a restore is still pending (tests).
+    var hasBackdrop: Bool { backdrop != nil }
+
+    /// Paints the page's own colour behind the view. The colour that was there before is kept once: overlapping
+    /// begin / end pairs (a second collapse before the first restore ran) never take the page colour for it.
+    func beginBackdrop(fallback: NSColor? = nil) {
+        guard supportsPrivateBackground else { return }
+        let record: Backdrop
+        if let existing = backdrop { record = existing } else {
+            record = Backdrop()
+            record.original = privateBackground
+            objc_setAssociatedObject(self, &Self.backdropKey, record, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        }
+        record.holds += 1
+        record.token += 1
+        setPrivateBackground(fallback ?? underPageBackgroundColor)
+    }
+
+    /// Gives the original colour back after the next presentation update, or after 0.5 s at the latest (a web view
+    /// that left its window or whose process died never reports one).
+    func endBackdrop() {
+        guard let record = backdrop else { return }
+        record.holds = max(0, record.holds - 1)
+        record.token += 1
+        let token = record.token
+        let restore: @MainActor () -> Void = { [weak self] in
+            guard let self, let record = self.backdrop, record.token == token, record.holds == 0 else { return }
+            self.setPrivateBackground(record.original)
+            objc_setAssociatedObject(self, &Self.backdropKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        }
+        afterNextPresentationUpdate(restore)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { MainActor.assumeIsolated { restore() } }
+    }
+
+    /// Runs `block` once the web process's next commit is on screen; at once when WebKit has no such hook.
+    func afterNextPresentationUpdate(_ block: @escaping @MainActor () -> Void) {
+        guard responds(to: Self.presentationSelector) else { block(); return }
+        let wrapped: @convention(block) () -> Void = { MainActor.assumeIsolated { block() } }
+        perform(Self.presentationSelector, with: wrapped)
+    }
+}

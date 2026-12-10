@@ -1,0 +1,94 @@
+# Aere Browser documentation
+
+Start with these:
+
+| Document | What it covers |
+|---|---|
+| [`development.md`](development.md) | Rules for every change, repository layout, build and test commands, test conventions, architecture milestone by milestone |
+| [`current-state.md`](current-state.md) | Where the project stands: what is built and verified, benchmarks, settled decisions, open items |
+| [`architecture.md`](architecture.md) | Why system WebKit, the AppKit / SwiftUI seam, the engine seam, the E2E harness |
+| [`roadmap.md`](roadmap.md) | Milestones M12 onwards and what is still open (passkeys, sync, sharing) |
+| [`bugs-and-lessons.md`](bugs-and-lessons.md) | Numbered root causes of real bugs, WebKit / SDK quirks and test lessons (code comments cite them as `#123`) |
+
+## Feature notes (`features/`)
+
+Each note says what was built, how it works in concrete terms, how it is tested and what was found in review.
+
+**Shell and design**
+[logo and design system](features/logo-and-design-system.md) ·
+[browser shell](features/browser-shell.md) ·
+[sidebar layout](features/ui-fixes-sidebar-layout.md) ·
+[page fit](features/ui-fixes-page-fit.md) ·
+[settings tabs](features/settings-tabs.md) ·
+[outline corners](features/outline-corners.md)
+
+**Spaces, profiles and the sidebar**
+[persistence, profiles, Spaces](features/persistence-profiles-spaces.md) ·
+[separate profiles](features/separate-profiles.md) ·
+[Space colour](features/space-colour.md) ·
+[Space colour fixes](features/ui-fixes-space-colour.md) ·
+[sidebar and layout (M13a)](features/m13a-sidebar-and-layout.md) ·
+[Space swipe](features/interactive-space-swipe.md) ·
+[Zen-style swipe](features/zen-space-swipe.md) ·
+[instant Space switch](features/instant-space-switch.md)
+
+**Browsing features**
+[Split View, Peek, Little Arc, page tools, media](features/split-peek-littlearc-chrome-media.md) ·
+[Split View layouts, drag and drop (M15a)](features/m15a-split-dnd-colour-littlearc.md) ·
+[ATC, blocking, Boosts, extensions, Easels](features/atc-blocking-boosts-extensions-easels.md) ·
+[extensions, Easels, ATC (M15b)](features/m15b-extensions-easels-atc.md) ·
+[Easel canvas](features/easel-canvas.md) ·
+[Easels in the sidebar](features/ui-fixes-easels-sidebar.md) ·
+[deferred features (M9)](features/deferred-features.md) ·
+[daily-driver basics (M12)](features/daily-driver-basics.md) ·
+[shortcuts, site search, PiP (M13b)](features/m13b-shortcuts-search-pip.md) ·
+[Notes](features/m14-notes.md) ·
+[Live Folders](features/m14-live-folders.md) ·
+[Capture](features/m14-capture.md) ·
+[Library](features/m14-library.md) ·
+[onboarding and import](features/onboarding.md) ·
+[importers on real data](features/importers-real-data.md)
+
+**Ad blocking, media, extensions**
+[2026-12-08 round](features/adblock-miniplayer-extensions.md) ·
+[ad block fixes](features/fixround-2026-12-08-adblock.md) ·
+[miniplayer fixes](features/fixround-2026-12-08-miniplayer.md) ·
+[extension fixes](features/fixround-2026-12-08-extensions.md) ·
+[floating sidebar hide](features/fixround-2026-12-08-sidebar.md) ·
+[Zen-style PiP](features/pip-zen-2026-12-08.md) ·
+[miniplayer gestures, removing extensions, address pill](features/miniplayer-extensions-pill-2026-12-09.md)
+
+**On-device AI**
+[design](features/m16-ai-draft.md) ·
+[foundation](features/m16-ai-foundation.md) ·
+[Tidy Tabs](features/m16-tidy-tabs.md) ·
+[Summarise and Ask](features/m16-summarise-ask.md) ·
+[previews, Ask rows, History search](features/m16-previews-ask-history.md) ·
+[AI extras](features/m16-ai-extras.md)
+
+**Motion**
+[smooth sidebar collapse](features/smooth-sidebar-collapse.md) ·
+[page edge on collapse](features/page-edge-collapse.md) ·
+[state blending](features/state-blending-transitions.md) ·
+[faster motion](features/faster-motion.md) ·
+[smoothness demo video](features/smoothness-demo-video.md)
+
+**Performance**
+[benchmarks vs Safari / Chrome / Zen](features/m17-performance.md) ·
+[many-tab idle](features/many-tab-idle.md) ·
+[perf and dead code](features/perf-and-dead-code-2026-12-06.md) ·
+[core](features/overnight-perf-core.md) ·
+[shell](features/overnight-perf-shell.md) ·
+[features](features/overnight-perf-features.md)
+
+**Building, testing, releasing**
+[build flavors and parallel tests](features/build-flavors-and-parallel-testing.md) ·
+[updates and releases](features/updates-and-releases.md) ·
+[E2E suite and hardening](features/e2e-suite-and-hardening.md) ·
+[test consolidation](features/test-consolidation.md) ·
+[QA coverage](features/qa-coverage.md) ·
+[README media](features/readme-media.md)
+
+## Media (`media/`)
+
+The README's banner, stills and GIFs. The banner comes from `tools/make-readme-banner.py`; the stills and GIFs from the opt-in `ReadmeMediaE2ETests` and `tools/make-readme-media.sh` (see [README media](features/readme-media.md)).

@@ -1,0 +1,426 @@
+//
+//  PageToolCards.swift
+//  Aere Browser
+//
+//  M5 daily-driver cards: the downloads "popover" (an anchored overlay card over DownloadCenter), the site
+//  settings card (zoom and remembered camera / microphone / location decisions for the page's origin), and
+//  the transient zoom indicator.
+//
+
+import AppKit
+import Foundation
+import SwiftUI
+
+// MARK: - Downloads
+
+/// One download: name, status / progress, and Cancel (running) or Show in Finder (finished). (AI extras) A finished
+/// file that Tidy Downloads renamed also offers "Keep Original Name" (`aere.downloadKeepOriginal.<name>`).
+final class DownloadRowView: FlippedView {
+    let item: DownloadItem
+    let nameLabel: NSTextField
+    let statusLabel = ScribbleLabels.body("", size: 11)
+    let actionButton: ScribbleIconButton
+    let keepOriginalButton: ScribbleIconButton
+    private var binding: ObservationLoop?
+    var onCancel: ((DownloadItem) -> Void)?
+    var onReveal: ((DownloadItem) -> Void)?
+    var onKeepOriginal: ((DownloadItem) -> Void)?
+
+    static let height: CGFloat = 48
+
+    init(item: DownloadItem) {
+        self.item = item
+        nameLabel = ScribbleLabels.body(item.displayName, size: 13, swatch: .ink, weight: .medium)
+        actionButton = ScribbleIconButton(glyph: .close, identifier: "aere.downloadCancelButton.\(item.displayName)",
+                                          label: "Cancel Download")
+        keepOriginalButton = ScribbleIconButton(glyph: .undo, identifier: "aere.downloadKeepOriginal.\(item.displayName)",
+                                                label: "Keep Original Name")
+        super.init(frame: .zero)
+        nameLabel.lineBreakMode = .byTruncatingMiddle
+        actionButton.target = self
+        actionButton.action = #selector(actionClicked)
+        keepOriginalButton.target = self
+        keepOriginalButton.action = #selector(keepOriginalClicked)
+        [nameLabel, statusLabel, actionButton, keepOriginalButton].forEach(addSubview)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        binding = ObservationLoop { [weak self] in self?.update() }
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    private func update() {
+        let name = item.displayName
+        ScribbleLabels.identify(self, "aere.downloadRow.\(name)", label: name)
+        nameLabel.stringValue = name
+        let status: String
+        switch item.status {
+        case .inProgress:
+            status = item.progress < 0 ? "Downloading…" : "\(Int((item.progress * 100).rounded())) %"
+            actionButton.glyph = .close
+            ScribbleLabels.identify(actionButton, "aere.downloadCancelButton.\(name)", label: "Cancel Download")
+        case .finished:
+            status = "Done"
+            actionButton.glyph = .folder
+            ScribbleLabels.identify(actionButton, "aere.downloadRevealButton.\(name)", label: "Show in Finder")
+        case .cancelled:
+            status = "Cancelled"
+        case .failed(let message):
+            status = "Failed — \(message)"
+        }
+        actionButton.isHidden = !(item.status == .inProgress || item.status == .finished)
+        let offersOriginal = item.status == .finished && item.originalFilename != nil
+        keepOriginalButton.isHidden = !offersOriginal
+        if offersOriginal {
+            ScribbleLabels.identify(keepOriginalButton, "aere.downloadKeepOriginal.\(name)", label: "Keep Original Name")
+        }
+        needsLayout = true
+        statusLabel.stringValue = status
+        setAccessibilityValue(status)
+        needsDisplay = true
+    }
+
+    @objc private func actionClicked() {
+        if item.status == .inProgress { onCancel?(item) } else if item.status == .finished { onReveal?(item) }
+    }
+
+    @objc private func keepOriginalClicked() {
+        if item.status == .finished, item.originalFilename != nil { onKeepOriginal?(item) }
+    }
+
+    override func layout() {
+        super.layout()
+        actionButton.frame = NSRect(x: bounds.width - 28, y: 8, width: 28, height: 28)
+        keepOriginalButton.frame = NSRect(x: actionButton.frame.minX - 32, y: 8, width: 28, height: 28)
+        let width = (keepOriginalButton.isHidden ? actionButton.frame.minX : keepOriginalButton.frame.minX) - 8
+        nameLabel.frame = NSRect(x: 0, y: 4, width: width, height: nameLabel.fittingSize.height)
+        statusLabel.frame = NSRect(x: 0, y: nameLabel.frame.maxY + 1, width: width, height: statusLabel.fittingSize.height)
+    }
+
+    /// The progress line: the red cursor ink, like the address pill's loading line.
+    override func draw(_ dirtyRect: NSRect) {
+        guard item.status == .inProgress, item.progress > 0, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let width = (actionButton.frame.minX - 8) * CGFloat(min(1, item.progress))
+        let y = bounds.height - 4
+        let points = ScribblePen.linePoints(from: CGPoint(x: 0, y: y), to: CGPoint(x: max(4, width), y: y),
+                                            seed: AereTheme.seed(for: item.displayName), wobble: 0.4, step: 6)
+        ctx.addPath(ScribblePen.curve(through: points).cgPath)
+        ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
+        ctx.setLineWidth(2)
+        ctx.setLineCap(.round)
+        ctx.strokePath()
+    }
+}
+
+final class DownloadsCard: OverlayCardView {
+    let center: DownloadCenter
+    /// Which items this window lists: a normal window never shows incognito downloads; an incognito window shows
+    /// only its own.
+    let includes: @MainActor (DownloadItem) -> Bool
+    private let list = FlippedView()
+    private let emptyLabel = ScribbleLabels.body("Nothing downloaded yet.", size: 12)
+    private(set) var clearButton: ScribbleNSButton!
+    private(set) var rows: [DownloadRowView] = []
+    private var binding: ObservationLoop?
+
+    static let maxRows = 8
+
+    init(center: DownloadCenter, includes: @escaping @MainActor (DownloadItem) -> Bool = { @MainActor in !$0.isPrivate }) {
+        self.center = center
+        self.includes = includes
+        super.init(identifier: "aere.downloadsPopover", title: "Downloads")
+        clearButton = .make("Clear", identifier: "aere.downloadsClearButton", target: self, action: #selector(clearClicked))
+        [list, emptyLabel, clearButton].forEach(addSubview)
+        binding = ObservationLoop { [weak self] in self?.reload() }
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    /// Rebuilds rows when the list changes (rows update their own progress).
+    private func reload() {
+        let items = Array(center.items.filter(includes).suffix(Self.maxRows).reversed())
+        guard items.map(\.id) != rows.map(\.item.id) else { return }
+        rows.forEach { $0.removeFromSuperview() }
+        rows = items.map { item in
+            let row = DownloadRowView(item: item)
+            row.onCancel = { [weak self] item in self?.center.cancel(item) }
+            row.onReveal = { [weak self] item in self?.center.reveal(item) }
+            row.onKeepOriginal = { [weak self] item in self?.center.restoreOriginalName(item) }
+            list.addSubview(row)
+            return row
+        }
+        emptyLabel.isHidden = !rows.isEmpty
+        clearButton.isHidden = rows.isEmpty
+        superview?.needsLayout = true
+        needsLayout = true
+    }
+
+    override func overlayDidDismiss() {
+        binding?.cancel()
+        binding = nil
+    }
+
+    @objc private func clearClicked() {
+        let listed = Set(center.items.filter(includes).map(\.id))
+        center.clearInactive { listed.contains($0.id) }
+    }
+
+    override func preferredSize(maxWidth: CGFloat) -> NSSize {
+        var h = 16 + titleLabel.fittingSize.height + 14
+        h += rows.isEmpty ? 30 : CGFloat(rows.count) * DownloadRowView.height + 44
+        h += Self.padding + AereTheme.shadowOffset + 2
+        return NSSize(width: min(320, maxWidth), height: h)
+    }
+
+    override func layout() {
+        super.layout()
+        let rect = contentRect
+        emptyLabel.frame = NSRect(x: rect.minX, y: rect.minY, width: rect.width, height: emptyLabel.fittingSize.height)
+        list.frame = NSRect(x: rect.minX, y: rect.minY, width: rect.width, height: CGFloat(rows.count) * DownloadRowView.height)
+        for (index, row) in rows.enumerated() {
+            row.frame = NSRect(x: 0, y: CGFloat(index) * DownloadRowView.height, width: rect.width,
+                               height: DownloadRowView.height)
+        }
+        let size = clearButton.intrinsicContentSize
+        clearButton.frame = NSRect(x: rect.maxX - size.width, y: list.frame.maxY + 8, width: size.width, height: size.height)
+    }
+}
+
+// MARK: - Site settings
+
+/// Zoom and remembered permissions for one origin, each with a reset / revoke button.
+final class SitePermissionsCard: OverlayCardView {
+    struct Row {
+        var key: String
+        var label: String
+        var value: String
+        var actionTitle: String
+        var actionIdentifier: String
+        /// (M12e) A second button left of the first ("Reset" beside "Block" / "Allow"); its key is "<key>.reset".
+        var secondaryTitle: String? = nil
+        var secondaryIdentifier: String? = nil
+    }
+
+    private var rows: [Row] = []
+    private var rowViews: [(label: NSTextField, value: NSTextField, button: ScribbleNSButton, secondary: ScribbleNSButton?)] = []
+    private let emptyLabel = ScribbleLabels.body("Nothing remembered for this site.", size: 12)
+    var onAction: ((String) -> Void)?
+    /// (M6) Content blocking for this site.
+    let blockerToggle = ScribbleToggle(identifier: "aere.contentBlockerToggle", label: "Block ads and trackers on this site")
+    private let blockerLabel = ScribbleLabels.body("Block ads and trackers", size: 13, swatch: .ink, weight: .medium)
+    var onToggleBlocking: ((Bool) -> Void)?
+    /// (M12a) "Forget This Site": the site's history and website data. The first press arms it ("Forget
+    /// history and data?", value "armed"); the second forgets. Hidden in incognito windows.
+    private(set) var forgetButton: ScribbleNSButton!
+    var onForget: (() -> Void)?
+    private var isForgetArmed = false
+
+    init(host: String) {
+        super.init(identifier: "aere.sitePermissionsCard", title: host.isEmpty ? "This Site" : host)
+        blockerToggle.target = self
+        blockerToggle.action = #selector(blockerToggled)
+        forgetButton = .make("Forget This Site", identifier: "aere.siteForgetButton", target: self,
+                             action: #selector(forgetClicked))
+        forgetButton.setAccessibilityValue("")
+        forgetButton.isHidden = true
+        [emptyLabel, blockerToggle, blockerLabel, forgetButton].forEach(addSubview)
+        setBlocking(isOn: nil)
+    }
+
+    /// Shows "Forget This Site" (persistent profiles only).
+    func setForgetAvailable(_ available: Bool) {
+        forgetButton.isHidden = !available
+        needsLayout = true
+    }
+
+    @objc private func forgetClicked() {
+        if isForgetArmed {
+            onForget?()
+            return
+        }
+        isForgetArmed = true
+        forgetButton.title = "Forget history and data?"
+        forgetButton.setAccessibilityValue("armed")
+        superview?.needsLayout = true
+        needsLayout = true
+    }
+
+    /// Shows the content-blocking switch (nil hides it).
+    func setBlocking(isOn: Bool?) {
+        blockerToggle.isHidden = isOn == nil
+        blockerLabel.isHidden = isOn == nil
+        if let isOn { blockerToggle.isOn = isOn }
+        needsLayout = true
+    }
+
+    @objc private func blockerToggled() { onToggleBlocking?(blockerToggle.isOn) }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func setRows(_ rows: [Row]) {
+        self.rows = rows
+        rowViews.forEach {
+            $0.label.removeFromSuperview(); $0.value.removeFromSuperview(); $0.button.removeFromSuperview()
+            $0.secondary?.removeFromSuperview()
+        }
+        rowViews = rows.enumerated().map { index, row in
+            let label = ScribbleLabels.body(row.label, size: 13, swatch: .ink, weight: .medium)
+            let value = ScribbleLabels.body(row.value, size: 12)
+            ScribbleLabels.identify(value, "aere.sitePermissionValue.\(row.key)", label: row.label)
+            value.setAccessibilityValue(row.value)
+            let button = ScribbleNSButton.make(row.actionTitle, identifier: row.actionIdentifier, target: self,
+                                               action: #selector(rowAction(_:)))
+            button.tag = index
+            [label, value, button].forEach(addSubview)
+            var secondary: ScribbleNSButton?
+            if let title = row.secondaryTitle, let identifier = row.secondaryIdentifier {
+                let extra = ScribbleNSButton.make(title, identifier: identifier, target: self,
+                                                  action: #selector(rowSecondaryAction(_:)))
+                extra.tag = index
+                addSubview(extra)
+                secondary = extra
+            }
+            return (label, value, button, secondary)
+        }
+        emptyLabel.isHidden = !rows.isEmpty
+        superview?.needsLayout = true
+        needsLayout = true
+    }
+
+    @objc private func rowAction(_ sender: NSButton) {
+        guard rows.indices.contains(sender.tag) else { return }
+        onAction?(rows[sender.tag].key)
+    }
+
+    @objc private func rowSecondaryAction(_ sender: NSButton) {
+        guard rows.indices.contains(sender.tag) else { return }
+        onAction?(rows[sender.tag].key + ".reset")
+    }
+
+    private let rowHeight: CGFloat = 40
+
+    private var blockerHeight: CGFloat { blockerToggle.isHidden ? 0 : 36 }
+    private var forgetHeight: CGFloat { forgetButton.isHidden ? 0 : forgetButton.intrinsicContentSize.height + 12 }
+
+    override func preferredSize(maxWidth: CGFloat) -> NSSize {
+        var h = 16 + titleLabel.fittingSize.height + 14 + blockerHeight
+        h += rows.isEmpty ? 30 : CGFloat(rows.count) * rowHeight
+        h += forgetHeight
+        h += Self.padding + AereTheme.shadowOffset + 2
+        return NSSize(width: min(320, maxWidth), height: h)
+    }
+
+    override func layout() {
+        super.layout()
+        var rect = contentRect
+        if !blockerToggle.isHidden {
+            blockerToggle.frame = NSRect(x: rect.minX - 3, y: rect.minY, width: 24, height: 24)
+            let height = blockerLabel.fittingSize.height
+            blockerLabel.frame = NSRect(x: rect.minX + 28, y: rect.minY + (24 - height) / 2, width: rect.width - 28,
+                                        height: height)
+            rect.origin.y += blockerHeight
+        }
+        emptyLabel.frame = NSRect(x: rect.minX, y: rect.minY, width: rect.width, height: emptyLabel.fittingSize.height)
+        for (index, views) in rowViews.enumerated() {
+            let y = rect.minY + CGFloat(index) * rowHeight
+            let size = views.button.intrinsicContentSize
+            views.button.frame = NSRect(x: rect.maxX - size.width, y: y, width: size.width, height: size.height)
+            var leftmost = views.button.frame.minX
+            if let secondary = views.secondary {
+                let extra = secondary.intrinsicContentSize
+                secondary.frame = NSRect(x: leftmost - 6 - extra.width, y: y, width: extra.width, height: extra.height)
+                leftmost = secondary.frame.minX
+            }
+            let width = leftmost - 8 - rect.minX
+            views.label.frame = NSRect(x: rect.minX, y: y + 2, width: width, height: views.label.fittingSize.height)
+            views.value.frame = NSRect(x: rect.minX, y: views.label.frame.maxY, width: width,
+                                       height: views.value.fittingSize.height)
+        }
+        if !forgetButton.isHidden {
+            let size = forgetButton.intrinsicContentSize
+            let top = rect.minY + (rows.isEmpty ? 30 : CGFloat(rows.count) * rowHeight) + 6
+            forgetButton.frame = NSRect(x: rect.minX, y: top, width: min(rect.width, size.width), height: size.height)
+        }
+    }
+}
+
+// MARK: - Transient cards
+
+/// A short-lived card over the page (the zoom indicator, the page notice, the Copied toast): flipped, never takes a
+/// click, read by VoiceOver as text (its message is its value), hidden until shown, and hidden again after a delay.
+class TransientCardView: ScribbleDrawnView {
+    private var hideWork: DispatchWorkItem?
+
+    init(identifier: String, label: String) {
+        super.init(frame: .zero)
+        ScribbleLabels.identify(self, identifier, label: label)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.staticText)
+        isHidden = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    /// Hides the card (or runs `hide`) after `delay`, replacing a pending one.
+    func scheduleHide(after delay: TimeInterval, _ hide: (() -> Void)? = nil) {
+        hideWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            if let hide { hide() } else { self.isHidden = true }
+        }
+        hideWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    /// Draws the card inside its checker offset; returns the context, the face and the appearance for a mark on it.
+    @discardableResult
+    func drawCardFace(seed: String, radius: CGFloat = AereTheme.compactCornerRadius) -> (CGContext, NSRect, Bool)? {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return nil }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let off = AereTheme.compactShadowOffset
+        let face = NSRect(x: 1, y: 1, width: bounds.width - off - 2, height: bounds.height - off - 2)
+        ScribbleCardPainter.drawCard(ctx, rect: face, seed: AereTheme.seed(for: seed), dark: dark, radius: radius, offset: off)
+        return (ctx, face, dark)
+    }
+}
+
+// MARK: - Zoom indicator
+
+/// "125 %" in a small card at the top of the page for a moment after ⌘+ / ⌘− / ⌘0.
+final class ZoomIndicatorView: TransientCardView {
+    private let label = ScribbleLabels.body("", size: 14, swatch: .ink, weight: .semibold)
+
+    init() {
+        super.init(identifier: "aere.zoomIndicator", label: "Zoom")
+        label.alignment = .center
+        addSubview(label)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    static let size = NSSize(width: 96, height: 40)
+
+    func show(zoom: Double) {
+        let text = "\(Int((zoom * 100).rounded())) %"
+        label.stringValue = text
+        setAccessibilityValue(text)
+        isHidden = false
+        needsLayout = true
+        scheduleHide(after: 1.5)
+    }
+
+    override func layout() {
+        super.layout()
+        let height = label.fittingSize.height
+        let off = AereTheme.compactShadowOffset
+        label.frame = NSRect(x: 0, y: (bounds.height - off - height) / 2, width: bounds.width - off, height: height)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        drawCardFace(seed: "zoomIndicator", radius: AereTheme.cornerRadius)
+    }
+}

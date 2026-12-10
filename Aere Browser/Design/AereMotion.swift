@@ -1,0 +1,327 @@
+//
+//  AereMotion.swift
+//  Aere Browser
+//
+//  (State-blending transitions, #480-#489) The one place that decides whether a state change animates, for how
+//  long, and runs it with Core Animation. Overlay cards, the Command Bar, Peek, the tab-switch crossfade,
+//  sidebar row moves and the find bar all go through it, so they share the gates (Reduce Motion, window not on
+//  screen, the XCTest host) and the test hooks.
+//
+//  The animations are plain CABasicAnimations on layers (the render server runs them at the display's rate, 120 Hz
+//  included). The layer's model value is set to the END value first, so a run that is cut short, never ticks
+//  (occluded window) or is cancelled leaves the final state, never a half state. A run is finished exactly once:
+//  by Core Animation's completion block, by a safety timer, or by an interrupting caller.
+//
+
+import AppKit
+import QuartzCore
+
+@MainActor
+enum AereMotion {
+    // MARK: Tokens (faster motion, #510-#519)
+
+    /// Every UI transition's length, in seconds, in one place. Nothing else in the app hard-codes a duration: the
+    /// sidebar, Space slides, blends, Settings tabs, colour fades and the copied toast all read these. Real-app
+    /// values; the test hooks (`durationOverride`, `sidebarAnimationOverride`, `SpaceSlideController.animationOverride`,
+    /// `AereSettingsTabsView.transitionDuration`) replace them.
+    enum Timing {
+        // Sidebar
+        /// Collapse / expand (⌘S, header button, fold-away).
+        static let sidebarCollapse: TimeInterval = 0.19
+        /// The collapsed sidebar sliding in from the window's edge / back out.
+        static let floatingReveal: TimeInterval = 0.15
+        static let floatingHide: TimeInterval = 0.15
+        /// Sidebar rows moving to their new places.
+        static let sidebarRows: TimeInterval = 0.15
+        /// The page tools fading over the address pill.
+        static let pageTools: TimeInterval = 0.10
+        // Spaces
+        /// A click / Command Bar Space switch (the whole slide).
+        static let spaceSlide: TimeInterval = 0.18
+        /// After a swipe is released: `settleBase + settleRange × distance left` (0.12 ... 0.25 s), shortened by the
+        /// release speed down to `settleFloor`.
+        static let spaceSettleBase: TimeInterval = 0.12
+        static let spaceSettleRange: TimeInterval = 0.13
+        static let spaceSettleFloor: TimeInterval = 0.10
+        /// The old Space look fading out after a colour change (preset, hex, eyedropper, Esc).
+        static let spaceColorFade: TimeInterval = 0.20
+        // Blends
+        static let tabSwitch: TimeInterval = 0.10
+        /// Longest an unpainted new page stays covered by the old one.
+        static let tabPaintGrace: TimeInterval = 0.08
+        static let overlayIn: TimeInterval = 0.14
+        static let overlayOut: TimeInterval = 0.10
+        static let commandBarIn: TimeInterval = 0.12
+        static let commandBarOut: TimeInterval = 0.08
+        static let peekIn: TimeInterval = 0.16
+        static let peekOut: TimeInterval = 0.10
+        static let findBarIn: TimeInterval = 0.12
+        static let findBarOut: TimeInterval = 0.08
+        /// (M14 Capture) The capture overlay's veil fading in / out over the page.
+        static let captureIn: TimeInterval = 0.12
+        static let captureOut: TimeInterval = 0.08
+        // Windows and toasts
+        /// Settings tab switch (crossfade + window resize).
+        static let settingsTab: TimeInterval = 0.18
+        /// An Easel's zoom step (⌘+ / ⌘− / ⌘0). A pinch follows the fingers and has no length.
+        static let easelZoom: TimeInterval = 0.12
+        /// The "copied" toast's fade (it stays 1.6 s; that is reading time, not a transition).
+        static let toastFade: TimeInterval = 0.20
+        // Safety nets (not visible lengths)
+        /// How long after its length a run that never ticks (occluded window) is forced to land.
+        static let safetyMargin: TimeInterval = 0.1
+
+        /// Every visible transition length (tests: all ≤ `cap`).
+        static let all: [(name: String, seconds: TimeInterval)] = [
+            ("sidebarCollapse", sidebarCollapse),
+            ("floatingReveal", floatingReveal), ("floatingHide", floatingHide), ("sidebarRows", sidebarRows),
+            ("pageTools", pageTools), ("spaceSlide", spaceSlide),
+            ("spaceSettleMax", spaceSettleBase + spaceSettleRange), ("spaceColorFade", spaceColorFade),
+            ("tabSwitch", tabSwitch), ("overlayIn", overlayIn), ("overlayOut", overlayOut),
+            ("commandBarIn", commandBarIn), ("commandBarOut", commandBarOut), ("peekIn", peekIn),
+            ("peekOut", peekOut), ("findBarIn", findBarIn), ("findBarOut", findBarOut),
+            ("captureIn", captureIn), ("captureOut", captureOut),
+            ("settingsTab", settingsTab), ("toastFade", toastFade), ("easelZoom", easelZoom),
+        ]
+        /// No transition is longer than this.
+        static let cap: TimeInterval = 0.25
+    }
+
+    /// A cubic Bézier easing (CSS style: control points (x1, y1), (x2, y2) between (0, 0) and (1, 1)). Core
+    /// Animation layers use `timingFunction`; hand-driven animations (display links) use `value(at:)`, so both
+    /// move the same way.
+    struct Curve {
+        let x1, y1, x2, y2: Double
+        var timingFunction: CAMediaTimingFunction {
+            CAMediaTimingFunction(controlPoints: Float(x1), Float(y1), Float(x2), Float(y2))
+        }
+        /// Slope at the start (progress per unit of time fraction): how hard the motion kicks off.
+        var initialSlope: Double { x1 > 0 ? y1 / x1 : .infinity }
+
+        /// Eased progress for a time fraction `t` in 0...1.
+        func value(at t: Double) -> Double {
+            if !(t > 0) { return 0 }
+            if t >= 1 { return 1 }
+            // Solve x(s) = t for the curve parameter s (bisection: monotone x for our control points), then y(s).
+            var lo = 0.0, hi = 1.0, s = t
+            for _ in 0..<32 {
+                s = (lo + hi) / 2
+                let x = Self.bezier(s, x1, x2)
+                if x < t { lo = s } else { hi = s }
+            }
+            return Self.bezier(s, y1, y2)
+        }
+
+        private static func bezier(_ s: Double, _ p1: Double, _ p2: Double) -> Double {
+            let u = 1 - s
+            return 3 * u * u * s * p1 + 3 * u * s * s * p2 + s * s * s
+        }
+
+        /// Fast start, long soft landing: moves and appearances. No slow ease-in anywhere.
+        static let fastStart = Curve(x1: 0.2, y1: 0.9, x2: 0.25, y2: 1)
+        /// For fades drawn by hand at 30 fps (the Space colour fade, 6 frames): a gentler start, so a frame or two
+        /// lands in the middle instead of the first tick already being most of the way.
+        static let softStart = Curve(x1: 0.25, y1: 0.46, x2: 0.45, y2: 0.94)
+        /// Leaving: a short fade / shrink that starts at once and speeds up a little.
+        static let exit = Curve(x1: 0.3, y1: 0, x2: 0.9, y2: 0.6)
+    }
+
+    /// Every kind of change that blends. Durations are the real-app values (seconds).
+    enum Kind: String, CaseIterable {
+        case tabSwitch, overlayIn, overlayOut, commandBarIn, commandBarOut, peekIn, peekOut, sidebarRows, findBarIn, findBarOut
+        case captureIn, captureOut
+
+        var duration: TimeInterval {
+            switch self {
+            case .tabSwitch: return Timing.tabSwitch
+            case .overlayIn: return Timing.overlayIn
+            case .overlayOut: return Timing.overlayOut
+            case .commandBarIn: return Timing.commandBarIn
+            case .commandBarOut: return Timing.commandBarOut
+            case .peekIn: return Timing.peekIn
+            case .peekOut: return Timing.peekOut
+            case .sidebarRows: return Timing.sidebarRows
+            case .findBarIn: return Timing.findBarIn
+            case .findBarOut: return Timing.findBarOut
+            case .captureIn: return Timing.captureIn
+            case .captureOut: return Timing.captureOut
+            }
+        }
+
+        /// Leaving kinds use the exit curve, everything else the fast start.
+        var curve: Curve {
+            switch self {
+            case .overlayOut, .commandBarOut, .peekOut, .findBarOut, .captureOut: return .exit
+            default: return .fastStart
+            }
+        }
+    }
+
+    /// What an animated change looks like: `reduced` (Reduce Motion) means a quick fade only: no scaling, no sliding.
+    struct Plan {
+        let duration: TimeInterval
+        let reduced: Bool
+    }
+
+    /// Reduce Motion never takes longer than this.
+    static let reducedMaximum: TimeInterval = 0.1
+
+    /// Tests: every animated change takes this long (> 0 runs the animated path under the XCTest host, <= 0 forces
+    /// instant). Nil = the real rules.
+    static var durationOverride: TimeInterval?
+    /// Tests: runs only move when `advanceAll(toFraction:)` is called (their layers are paused).
+    static var holdsClock = false
+
+    /// nil = change at once: window not on screen, minimised or occluded, or the XCTest host without an override.
+    static func plan(_ kind: Kind, window: NSWindow?) -> Plan? {
+        guard let window, window.isVisible, !window.isMiniaturized else { return nil }
+        var duration = kind.duration
+        if let override = durationOverride {
+            guard override > 0 else { return nil }
+            duration = override
+        } else {
+            if AereLaunchOptions.current.isXCTestHost { return nil }
+            guard window.occlusionState.contains(.visible) else { return nil }
+        }
+        if AereTheme.reduceMotion { return Plan(duration: min(duration, reducedMaximum), reduced: true) }
+        return Plan(duration: duration, reduced: false)
+    }
+
+    // MARK: Counters (tests)
+
+    private(set) static var startedCount = 0
+    private(set) static var finishedCount = 0
+    private(set) static var startedByKind: [Kind: Int] = [:]
+    /// Runs still going (tests: zero after every interruption / when idle).
+    static var activeCount: Int { active.count }
+    private(set) static var active: [Run] = []
+
+    /// Tests: moves every held run to `fraction` of its duration (1 finishes it).
+    static func advanceAll(toFraction fraction: CGFloat) {
+        for run in active { run.advance(toFraction: fraction) }
+    }
+
+    /// Tests: ends every run at once.
+    static func finishAll() {
+        for run in active { run.finish() }
+    }
+
+    // MARK: Runs
+
+    /// One animated property of one layer. `to` is also written to the layer's model.
+    struct Step {
+        let layer: CALayer
+        let keyPath: String
+        let from: Any
+        let to: Any
+    }
+
+    @MainActor
+    final class Run {
+        let kind: Kind
+        let duration: TimeInterval
+        private let steps: [Step]
+        private var onFinish: (() -> Void)?
+        private(set) var isFinished = false
+        private(set) var fraction: CGFloat = 0
+        private let held: Bool
+
+        fileprivate init(kind: Kind, duration: TimeInterval, steps: [Step], held: Bool, onFinish: (() -> Void)?) {
+            self.kind = kind
+            self.duration = duration
+            self.steps = steps
+            self.held = held
+            self.onFinish = onFinish
+        }
+
+        private static func key(_ step: Step) -> String { "aere.motion." + step.keyPath }
+
+        fileprivate func begin(timing: Curve) {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            for step in steps {
+                step.layer.setValue(step.to, forKeyPath: step.keyPath)
+                if held {
+                    step.layer.speed = 0
+                    step.layer.timeOffset = 0
+                }
+            }
+            CATransaction.commit()
+            CATransaction.begin()
+            if !held {
+                CATransaction.setCompletionBlock { [weak self] in
+                    MainActor.assumeIsolated { self?.finish() }
+                }
+            }
+            for step in steps {
+                let animation = CABasicAnimation(keyPath: step.keyPath)
+                animation.fromValue = step.from
+                animation.toValue = step.to
+                animation.duration = duration
+                animation.timingFunction = timing.timingFunction
+                step.layer.add(animation, forKey: Self.key(step))
+            }
+            CATransaction.commit()
+            // A held run is paused at 0 now: the animation's start is anchored at this commit, before any test
+            // moves the clock.
+            if held { CATransaction.flush() }
+            if !held {
+                // Safety: a window that never composites (occluded) still lands.
+                DispatchQueue.main.asyncAfter(deadline: .now() + duration + Timing.safetyMargin) { [weak self] in
+                    MainActor.assumeIsolated { self?.finish() }
+                }
+            }
+        }
+
+        /// Held runs only: shows the run `fraction` (0...1) of the way; 1 finishes it.
+        func advance(toFraction fraction: CGFloat) {
+            guard !isFinished, held else { return }
+            let f = min(1, max(0, fraction))
+            self.fraction = f
+            for step in steps { step.layer.timeOffset = f * duration }
+            if f >= 1 { finish() }
+        }
+
+        /// Lands at the end state (the model values are already there). Safe to call any number of times.
+        func finish() {
+            guard !isFinished else { return }
+            isFinished = true
+            for step in steps {
+                step.layer.removeAnimation(forKey: Self.key(step))
+                if held {
+                    step.layer.speed = 1
+                    step.layer.timeOffset = 0
+                }
+            }
+            AereMotion.active.removeAll { $0 === self }
+            AereMotion.finishedCount += 1
+            let done = onFinish
+            onFinish = nil
+            done?()
+        }
+    }
+
+    /// Starts one run. `from` values are the layers' visual state now (or the state the change starts from).
+    @discardableResult
+    static func start(_ kind: Kind, plan: Plan, steps: [Step], onFinish: (() -> Void)? = nil) -> Run {
+        let run = Run(kind: kind, duration: plan.duration, steps: steps, held: holdsClock, onFinish: onFinish)
+        startedCount += 1
+        startedByKind[kind, default: 0] += 1
+        active.append(run)
+        run.begin(timing: kind.curve)
+        return run
+    }
+
+    // MARK: Helpers
+
+    /// A scale about the middle of a layer whose anchor point is its origin (a view's own layer).
+    static func scaleAboutCenter(_ scale: CGFloat, size: CGSize) -> NSValue {
+        let cx = size.width / 2, cy = size.height / 2
+        var t = CATransform3DMakeTranslation(cx, cy, 0)
+        t = CATransform3DScale(t, scale, scale, 1)
+        t = CATransform3DTranslate(t, -cx, -cy, 0)
+        return NSValue(caTransform3D: t)
+    }
+
+    static var identityTransform: NSValue { NSValue(caTransform3D: CATransform3DIdentity) }
+}

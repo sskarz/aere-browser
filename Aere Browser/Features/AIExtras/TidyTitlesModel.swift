@@ -1,0 +1,399 @@
+//
+//  TidyTitlesModel.swift
+//  Aere Browser
+//
+//  (AI extras, Tidy Tab Titles) `TabTitleCenter`: one per Workspace (shared by its windows). It owns
+//    • the saved short titles (loaded per profile off the main actor, written debounced off the main actor),
+//    • applying them to tab handles as tabs appear (never waking a tab: only `TabWebState.titleOverride` is set; a
+//      tab with no handle yet gets an UNLOADED one from `Workspace.tab(for:)`, which is what the sidebar does anyway),
+//    • pruning (items that are gone, a title the page has replaced, files of deleted profiles),
+//    • the model call both the on-demand run and the automatic mode share, and
+//    • the automatic mode (`.tidyTitlesAutomatic`): rules at once when a loaded tab's page title changes, the model
+//      ~1 s later (debounced, kind `.automatic`, so the battery rule applies to the model and not to the rules).
+//  An incognito workspace gets a centre that does nothing and stores nothing.
+//
+
+import Foundation
+import FoundationModels
+import Observation
+
+/// One tab the model may be asked about.
+struct TitleJob {
+    var id: UUID
+    var source: String
+    var host: String?
+    var afterRules: String
+}
+
+@MainActor
+final class TabTitleCenter {
+    struct Stored: Equatable {
+        var profileID: UUID
+        var override: TabTitleOverride
+    }
+
+    private static let centers = NSMapTable<Workspace, TabTitleCenter>.weakToStrongObjects()
+
+    static func center(for workspace: Workspace) -> TabTitleCenter {
+        if let existing = centers.object(forKey: workspace) { return existing }
+        let center = TabTitleCenter(workspace: workspace)
+        centers.setObject(center, forKey: workspace)
+        return center
+    }
+
+    private(set) weak var workspace: Workspace?
+    private(set) var stored: [UUID: Stored] = [:]
+    private(set) var loadedProfiles: Set<UUID> = []
+    private var loadingProfiles: Set<UUID> = []
+    private var dirtyProfiles: Set<UUID> = []
+    private var saveWork: DispatchWorkItem?
+    private var prunedFiles = false
+    private var settingsObserver: NSObjectProtocol?
+
+    // Counters and hooks (tests).
+    private(set) var filesWritten = 0
+    private(set) var staleDiscards = 0
+    private(set) var rejectedAnswers = 0
+    private(set) var acceptedAnswers = 0
+    private(set) var modelCalls = 0
+    private(set) var automaticRuleApplications = 0
+    private(set) var automaticModelRuns = 0
+    private(set) var automaticModelSkips = 0
+    /// How long the automatic mode waits for titles to settle before asking the model.
+    var automaticDebounce: TimeInterval = 1.0
+
+    // Automatic mode.
+    private struct AutoLoop {
+        weak var tab: AnyObject?
+        var loop: ObservationLoop
+    }
+    private var autoLoops: [UUID: AutoLoop] = [:]
+    /// Tests: tabs the automatic mode watches (0 while it is off).
+    var autoLoopCount: Int { autoLoops.count }
+    private var lastTitle: [UUID: String] = [:]
+    private var autoQueue: [UUID: String] = [:]
+    private var autoTask: Task<Void, Never>?
+
+    private init(workspace: Workspace) {
+        self.workspace = workspace
+        guard !workspace.isIncognito else { return }
+        settingsObserver = NotificationCenter.default.addObserver(
+            forName: AereSettings.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.syncAutomatic() }
+        }
+    }
+
+    deinit {
+        if let settingsObserver { NotificationCenter.default.removeObserver(settingsObserver) }
+    }
+
+    var storageRoot: URL? {
+        guard let workspace, !workspace.isIncognito, workspace.store != nil else { return nil }
+        return AereAppController.shared.launchOptions.isolatedStorageRoot
+    }
+
+    // MARK: Reading and writing one tab's title
+
+    /// The saved override of an item (shown or not).
+    func savedOverride(of id: UUID) -> TabTitleOverride? { stored[id]?.override }
+
+    /// Sets (or, with nil, clears) the short title of a tab item: on its handle, in memory, and (debounced) on disk.
+    @discardableResult
+    func set(_ id: UUID, to override: TabTitleOverride?) -> Bool {
+        guard let workspace, !workspace.isIncognito, let item = workspace.items[id], item.kind == .tab,
+              let tab = workspace.tab(for: item) else { return false }
+        if let override {
+            guard !override.title.isEmpty, override.title != override.source else { return set(id, to: nil) }
+            tab.state.titleOverride = override
+            if stored[id]?.override != override {
+                stored[id] = Stored(profileID: item.profileID, override: override)
+                markDirty(item.profileID)
+            }
+        } else {
+            tab.state.titleOverride = nil
+            if let old = stored.removeValue(forKey: id) { markDirty(old.profileID) }
+        }
+        return true
+    }
+
+    /// What a tab shows now when its override is in effect (the page's title is still the one it was made from).
+    func isShowingOverride(_ tab: BrowserTabHandle) -> Bool {
+        guard let override = tab.state.titleOverride else { return false }
+        return override.source == tab.state.title && !override.title.isEmpty
+    }
+
+    // MARK: Sync (load, apply, prune)
+
+    /// Called when a window opens and on every workspace change; cheap when nothing is saved.
+    func sync() {
+        guard let workspace, !workspace.isIncognito else { return }
+        loadMissingProfiles(workspace)
+        if !workspace.items.isEmpty {
+            var removed = false
+            for (id, entry) in stored {
+                guard let item = workspace.items[id], item.kind == .tab, let tab = workspace.tab(for: item) else {
+                    stored[id] = nil
+                    markDirty(entry.profileID)
+                    removed = true
+                    continue
+                }
+                var entry = entry
+                if item.profileID != entry.profileID {
+                    // The tab moved to another profile: its short title goes with it (and out of the old profile's file).
+                    markDirty(entry.profileID)
+                    entry.profileID = item.profileID
+                    stored[id] = entry
+                    markDirty(item.profileID)
+                }
+                let title = tab.state.title
+                if tab.state.titleOverride == nil {
+                    tab.state.titleOverride = entry.override
+                } else if let current = tab.state.titleOverride, current != entry.override {
+                    // Another writer changed it (a run in progress); `set` keeps the mirror, nothing to do here.
+                    continue
+                }
+                // The page replaced its title for good (not mid-load, not asleep): the saved short title is obsolete.
+                if !title.isEmpty, title != entry.override.source, !tab.state.isHibernated, !tab.state.isLoading {
+                    tab.state.titleOverride = nil
+                    stored[id] = nil
+                    markDirty(entry.profileID)
+                    removed = true
+                }
+            }
+            _ = removed
+        }
+        syncAutomatic()
+    }
+
+    private func loadMissingProfiles(_ workspace: Workspace) {
+        guard let root = storageRoot else { return }
+        let known = Set(workspace.profiles.map(\.id))
+        for profile in known where !loadedProfiles.contains(profile) && !loadingProfiles.contains(profile) {
+            loadingProfiles.insert(profile)
+            TabTitleIO.queue.async { [weak self] in
+                let entries = TabTitleFile.read(root: root, profile: profile)
+                Task { @MainActor in self?.finishLoad(profile: profile, entries: entries) }
+            }
+        }
+        // Files of profiles that no longer exist go away (there is no delete-profile hook here: pruned once per launch).
+        if !prunedFiles, !known.isEmpty {
+            prunedFiles = true
+            TabTitleIO.queue.async {
+                for profile in TabTitleFile.profilesWithFiles(root: root) where !known.contains(profile) {
+                    TabTitleFile.remove(root: root, profile: profile)
+                }
+            }
+        }
+    }
+
+    private func finishLoad(profile: UUID, entries: [UUID: TabTitleFile.Entry]) {
+        loadingProfiles.remove(profile)
+        loadedProfiles.insert(profile)
+        for (id, entry) in entries where stored[id] == nil {
+            // Another profile's tab id in this profile's file (damaged or edited): not ours to apply.
+            if let item = workspace?.items[id], item.profileID != profile { continue }
+            stored[id] = Stored(profileID: profile, override: TabTitleOverride(title: entry.title, source: entry.source))
+        }
+        sync()
+        // Titles set before the file was read are written now that they can be merged with it.
+        if dirtyProfiles.contains(profile) { markDirty(profile) }
+    }
+
+    // MARK: Saving
+
+    private func markDirty(_ profile: UUID) {
+        dirtyProfiles.insert(profile)
+        guard storageRoot != nil else { return }
+        saveWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.writeDirty() } }
+        saveWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
+    }
+
+    private func writeDirty() {
+        saveWork = nil
+        guard let root = storageRoot else { return }
+        for profile in dirtyProfiles where loadedProfiles.contains(profile) {
+            var entries: [UUID: TabTitleFile.Entry] = [:]
+            for (id, entry) in stored where entry.profileID == profile {
+                entries[id] = TabTitleFile.Entry(title: entry.override.title, source: entry.override.source)
+            }
+            filesWritten += 1
+            TabTitleIO.queue.async { TabTitleFile.write(root: root, profile: profile, entries: entries) }
+            dirtyProfiles.remove(profile)
+        }
+    }
+
+    /// Writes what is pending now and waits for the queue (a window closing, a session ending).
+    func flush() {
+        saveWork?.cancel()
+        // A profile whose file hasn't been read yet is read now (waiting for the queue), so nothing is overwritten.
+        if let root = storageRoot {
+            for profile in dirtyProfiles where !loadedProfiles.contains(profile) {
+                let entries = TabTitleIO.queue.sync { TabTitleFile.read(root: root, profile: profile) }
+                finishLoad(profile: profile, entries: entries)
+            }
+        }
+        saveWork?.cancel()
+        writeDirty()
+        TabTitleIO.queue.sync {}
+    }
+
+    /// Tests: forget everything held in memory for this workspace (the next `sync` reloads from disk).
+    func teardown() {
+        flush()
+        cancelAutomatic()
+        autoLoops.removeAll()
+    }
+
+    // MARK: The model
+
+    /// Asks the model about `jobs` in batches of `TabTitleTidier.maxTabsPerCall` and calls `apply` for every VALID answer
+    /// (see `TabTitleTidier.accepts`). Returns the failure that ended the run early (nil when every batch was answered).
+    func runModel(jobs: [TitleJob], feature: AIFeature, kind: AIWorkKind, priority: AIPriority, deadline: Date?,
+                  apply: (TitleJob, String) -> Void) async -> AIFailure? {
+        let service = AereAppController.shared.aiService
+        let isIncognito = workspace?.isIncognito ?? true
+        var start = 0
+        while start < jobs.count {
+            if Task.isCancelled { return .cancelled }
+            let batch = Array(jobs[start..<min(jobs.count, start + TabTitleTidier.maxTabsPerCall)])
+            start += batch.count
+            let tokens = batch.indices.map { "t\($0)" }
+            let lines = batch.indices.map { TabTitlePrompt.line(id: tokens[$0], title: batch[$0].afterRules, host: batch[$0].host) }
+            let schema: GenerationSchema
+            do { schema = try TabTitlePrompt.schema(ids: tokens) } catch { return .failed("schema") }
+            let request = AIRequest(feature: feature, task: .tidyTitles,
+                                    prompt: AIPrompt(TabTitlePrompt.trusted,
+                                                     untrusted: [AIUntrustedBlock(label: "tabs", text: lines.joined(separator: "\n"))]),
+                                    priority: priority, kind: kind, isIncognito: isIncognito, deadline: deadline)
+            modelCalls += 1
+            let content: GeneratedContent
+            do {
+                content = try await service.generate(request, schema: schema)
+            } catch let failure as AIFailure {
+                return failure
+            } catch is CancellationError {
+                return .cancelled
+            } catch {
+                return .failed("error")
+            }
+            guard let answers = TabTitlePrompt.decode(json: content.jsonString, ids: Set(tokens)) else {
+                rejectedAnswers += batch.count
+                return .malformedOutput
+            }
+            for (index, job) in batch.enumerated() {
+                guard let answer = answers[tokens[index]],
+                      let title = TabTitleTidier.accepts(answer, original: job.source, afterRules: job.afterRules, host: job.host) else {
+                    rejectedAnswers += 1
+                    continue
+                }
+                acceptedAnswers += 1
+                apply(job, title)
+            }
+        }
+        return nil
+    }
+
+    /// Sets a model answer unless the tab changed meanwhile (closed, or its page title is no longer `job.source`).
+    @discardableResult
+    func applyModelAnswer(_ job: TitleJob, title: String) -> Bool {
+        guard let workspace, let item = workspace.items[job.id], item.kind == .tab, let tab = item.tab,
+              tab.state.title == job.source else {
+            staleDiscards += 1
+            return false
+        }
+        return set(job.id, to: TabTitleOverride(title: title, source: job.source))
+    }
+
+    // MARK: Automatic mode
+
+    var automaticIsOn: Bool {
+        guard let workspace, !workspace.isIncognito else { return false }
+        let settings = AereSettings.shared
+        return settings.aiFeatureEnabled(.tidyTitles) && settings.aiFeatureSwitch(.tidyTitlesAutomatic)
+    }
+
+    /// Wires one observation per tab while the automatic mode is on; drops them when it is off.
+    func syncAutomatic() {
+        guard let workspace else { return }
+        guard automaticIsOn else {
+            if !autoLoops.isEmpty { cancelAutomatic() }
+            return
+        }
+        // Identity, not an address: a handle made after the old one was freed can share its address.
+        for (id, entry) in autoLoops where entry.tab == nil || workspace.items[id]?.tab.map({ $0 as AnyObject }) !== entry.tab {
+            entry.loop.cancel()
+            autoLoops[id] = nil
+            lastTitle[id] = nil
+        }
+        for item in workspace.items.values where item.kind == .tab {
+            guard let tab = item.tab, autoLoops[item.id] == nil else { continue }
+            let id = item.id
+            lastTitle[id] = tab.state.title
+            let loop = ObservationLoop { [weak self, weak tab] in
+                guard let self, let tab else { return }
+                let title = tab.state.title
+                let hibernated = tab.state.isHibernated
+                self.automaticTitleObserved(id, title: title, hibernated: hibernated)
+            }
+            autoLoops[id] = AutoLoop(tab: tab as AnyObject, loop: loop)
+        }
+    }
+
+    private func cancelAutomatic() {
+        for entry in autoLoops.values { entry.loop.cancel() }
+        autoLoops.removeAll()
+        lastTitle.removeAll()
+        autoQueue.removeAll()
+        autoTask?.cancel()
+        autoTask = nil
+    }
+
+    private func automaticTitleObserved(_ id: UUID, title: String, hibernated: Bool) {
+        guard lastTitle[id] != title else { return }
+        lastTitle[id] = title
+        guard automaticIsOn, !title.isEmpty, !hibernated, let workspace, let item = workspace.items[id], item.kind == .tab,
+              let tab = item.tab else { return }
+        guard let scheme = (tab.state.url ?? item.url)?.scheme?.lowercased(), scheme != "about" else { return }
+        let host = (tab.state.url ?? item.url)?.host()
+        let afterRules = TabTitleTidier.rules(title: title, host: host)
+        if afterRules != title, afterRules != tab.state.titleOverride?.title {
+            if set(id, to: TabTitleOverride(title: afterRules, source: title)) { automaticRuleApplications += 1 }
+        }
+        if TabTitleTidier.needsModel(afterRules) {
+            autoQueue[id] = title
+            autoTask?.cancel()
+            autoTask = Task { [weak self] in
+                guard let seconds = self?.automaticDebounce else { return }
+                try? await Task.sleep(for: .seconds(seconds))
+                guard !Task.isCancelled else { return }
+                await self?.runAutomaticModel()
+            }
+        }
+    }
+
+    private func runAutomaticModel() async {
+        guard let workspace else { return }
+        let queued = autoQueue
+        autoQueue.removeAll()
+        var jobs: [TitleJob] = []
+        for (id, source) in queued {
+            guard let item = workspace.items[id], let tab = item.tab, tab.state.title == source else { continue }
+            let host = (tab.state.url ?? item.url)?.host()
+            jobs.append(TitleJob(id: id, source: source, host: host, afterRules: TabTitleTidier.rules(title: source, host: host)))
+        }
+        guard !jobs.isEmpty else { return }
+        let service = AereAppController.shared.aiService
+        // The battery rule, Low Power Mode, thermal state, availability, the switches: any refusal means rules only.
+        if service.refusal(for: .tidyTitlesAutomatic, kind: .automatic, isIncognito: workspace.isIncognito) != nil {
+            automaticModelSkips += 1
+            return
+        }
+        automaticModelRuns += 1
+        _ = await runModel(jobs: jobs, feature: .tidyTitlesAutomatic, kind: .automatic, priority: .automatic,
+                           deadline: Date().addingTimeInterval(60)) { job, title in
+            self.applyModelAnswer(job, title: title)
+        }
+    }
+}

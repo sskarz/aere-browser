@@ -1,0 +1,309 @@
+//
+//  TidyTabsCommands.swift
+//  Aere Browser
+//
+//  (M16b) Tidy Tabs in a browser window: the broom on the Today header, the command, the working state, cancelling, the
+//  notices and the undo.
+//
+//    aere.tidyTabsButton   the broom on the Today header (hidden in a private window and when Settings ▸ AI turns the
+//                          feature's switch off)
+//    aere.tidyTabsStatus   "Tidying…" while the model works (its text, "Tidying…", is its accessibility value)
+//    aere.tidyTabsCancel   the × that stops it (so do Esc and pressing the broom's key again)
+//    aere.tidyUndoNotice   "Tidied 9 tabs into 3 folders" for ~10 s, with
+//    aere.tidyUndo         Undo (also Edit ▸ Undo / ⌘Z through the window's undo manager)
+//    aere.aiNotice         when AI can't run (off, no Apple Intelligence, private window, …)
+//
+//  The run: candidates (Today tabs only) → plan (model, off the main actor) → check nothing moved meanwhile → apply (one
+//  Workspace change, exact rollback when it fails) → undo notice. Anything that goes wrong leaves the sidebar as it was.
+//
+
+import AppKit
+import Foundation
+import WebKit
+
+/// Per-window Tidy Tabs state. Also the test hooks.
+@MainActor
+final class TidyTabsWindowState {
+    enum Result: Equatable {
+        case none
+        case applied(groups: Int, grouped: Int)
+        case refused(String)
+        case nothingToTidy
+        case changedMeanwhile
+        case cancelled
+        case timedOut
+        case failed(String)
+    }
+
+    var task: Task<Void, Never>?
+    private(set) var isRunning = false
+    var token = 0
+    var undoRecord: TidyUndoRecord?
+    /// The number of Today tabs when a run covered only the first part of them (nil otherwise).
+    var truncatedFrom: Int?
+    /// What a new window uses (tests pin it).
+    static var defaultStrategy: TidyStrategy = .auto
+    let undoManager = UndoManager()
+    var settingsObserver: NSObjectProtocol?
+
+    // Test hooks (reset per window).
+    /// Overall time one run may take.
+    var deadlineSeconds: TimeInterval = 90
+    var undoNoticeSeconds: TimeInterval = 10
+    /// `.groups` won the real-model comparison (docs/features/m16-tidy-tabs.md).
+    var strategy: TidyStrategy = TidyTabsWindowState.defaultStrategy
+
+    // Counters (tests).
+    private(set) var runs = 0
+    private(set) var applied = 0
+    private(set) var lastResult = Result.none
+    private(set) var lastCalls = 0
+    private(set) var lastBatches = 0
+
+    init() {}
+
+    func begin() {
+        isRunning = true
+        runs += 1
+        lastResult = .none
+    }
+
+    func finish(_ result: Result, calls: Int = 0, batches: Int = 0) {
+        isRunning = false
+        lastResult = result
+        lastCalls = calls
+        lastBatches = batches
+        if case .applied = result { applied += 1 }
+    }
+}
+
+extension BrowserWindowController {
+    // MARK: Button state
+
+    /// The broom shows when Tidy Tabs is switched on and the window isn't private; it turns into "Tidying…" + × while a
+    /// run is going.
+    func refreshTidyButton() {
+        let available = !isIncognito && AereSettings.shared.aiFeatureSwitch(.tidyTabs)
+        rootView.sidebar.setTidy(available: available, working: tidy.isRunning)
+    }
+
+    /// Re-reads the button when Settings ▸ AI changes.
+    func observeTidySettings() {
+        guard tidy.settingsObserver == nil else { return }
+        tidy.settingsObserver = NotificationCenter.default.addObserver(
+            forName: AereSettings.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshTidyButton() }
+        }
+    }
+
+    func endTidy() {
+        cancelTidy()
+        if let observer = tidy.settingsObserver { NotificationCenter.default.removeObserver(observer) }
+        tidy.settingsObserver = nil
+    }
+
+    // MARK: Command
+
+    /// The broom, ⌃⌘T, Tools ▸ Tidy Today Tabs and the Command Bar. Pressing it again while a run is going cancels it.
+    func tidyToday() {
+        commandBar.dismiss()
+        if tidy.isRunning {
+            cancelTidy()
+            return
+        }
+        hideTidyNotices()
+        let service = AereAppController.shared.aiService
+        if let failure = service.refusal(for: .tidyTabs, isIncognito: isIncognito) {
+            tidy.finish(.refused(AIService.code(failure)))
+            showAINotice(failure)
+            return
+        }
+        let space = currentSpace
+        // More tabs than the calls can cover (10 calls of 40): the first (newest) ones are tidied, and the notice says so;
+        // before, the run failed whole with "Couldn't tidy these tabs" (QA finding).
+        let everyCandidate = workspace.tidyCandidates(in: space)
+        let limit = TidyTabsPlanner.maxTabsPerCall * TidyTabsPlanner.maxCalls
+        let candidates = Array(everyCandidate.prefix(limit))
+        tidy.truncatedFrom = everyCandidate.count > limit ? everyCandidate.count : nil
+        guard candidates.count >= 2 else {
+            tidy.finish(.nothingToTidy)
+            rootView.pageNotice.show("Nothing to tidy. Open at least two tabs in Today.", kind: .problem)
+            return
+        }
+        let stamp = workspace.tidyStamp(for: space)
+        let tabs = candidates.map(\.tab)
+        let hadGroups = tabs.contains { $0.group != nil }
+        let deadline = Date().addingTimeInterval(tidy.deadlineSeconds)
+        let planner = TidyTabsPlanner(service: service, isIncognito: isIncognito, deadline: deadline, strategy: tidy.strategy)
+        // The shared embedder of the history index (fake under the XCTest host); nothing is downloaded here.
+        planner.embedder = workspace.historyIndex?.embedder
+        tidy.token += 1
+        let token = tidy.token
+        tidy.begin()
+        refreshTidyButton()
+        tidy.task = Task { [weak self] in
+            var outcome: TidyTabsPlanner.Outcome?
+            var failure: Error?
+            do { outcome = try await planner.plan(for: tabs, hadExistingGroups: hadGroups) } catch { failure = error }
+            guard let self, self.tidy.token == token else { return }
+            self.finishTidy(outcome: outcome, failure: failure, candidates: candidates, stamp: stamp, space: space,
+                            calls: planner.calls)
+        }
+    }
+
+    /// Esc, × or the broom's key while a run is going.
+    func cancelTidy() {
+        guard tidy.isRunning else { return }
+        tidy.token += 1
+        tidy.task?.cancel()
+        tidy.task = nil
+        tidy.finish(.cancelled)
+        refreshTidyButton()
+    }
+
+    private func finishTidy(outcome: TidyTabsPlanner.Outcome?, failure: Error?, candidates: [TidyCandidate],
+                            stamp: TidyStamp, space: Space, calls: Int) {
+        tidy.task = nil
+        func end(_ result: TidyTabsWindowState.Result, batches: Int = 0) {
+            tidy.finish(result, calls: calls, batches: batches)
+            refreshTidyButton()
+        }
+        guard let outcome else {
+            switch failure {
+            case let failure as AIFailure:
+                switch failure {
+                case .cancelled:
+                    end(.cancelled)
+                case .timedOut:
+                    end(.timedOut)
+                    rootView.pageNotice.show("Tidy Tabs took too long. Nothing moved.", kind: .problem)
+                case .unavailable, .unsupportedLanguage:
+                    end(.refused(AIService.code(failure)))
+                    showAINotice(failure)
+                case .malformedOutput:
+                    end(.failed("malformedOutput"))
+                    rootView.pageNotice.show("The model's answer didn't make sense. Nothing moved.", kind: .problem)
+                default:
+                    end(.failed(AIService.code(failure)))
+                    rootView.pageNotice.show("Couldn't tidy these tabs. Nothing moved.", kind: .problem)
+                }
+            case is CancellationError:
+                end(.cancelled)
+            default:
+                end(.failed("error"))
+                rootView.pageNotice.show("Couldn't tidy these tabs. Nothing moved.", kind: .problem)
+            }
+            return
+        }
+        // Tabs opened, closed, moved or excluded while the model worked: the plan is for a sidebar that is gone. A title or
+        // host that changed (a page finished loading) is not a structure change: the ids are the stamp (#710).
+        guard workspace.tidyStampIsCurrent(stamp), currentSpaceID == space.id,
+              workspace.tidyCandidates(in: space).prefix(candidates.count).map(\.item.id) == candidates.map(\.item.id) else {
+            end(.changedMeanwhile, batches: outcome.batches)
+            rootView.pageNotice.show("Your tabs changed while tidying. Nothing moved.", kind: .problem)
+            return
+        }
+        let byID = Dictionary(uniqueKeysWithValues: candidates.map { ($0.tab.id, $0.item.id) })
+        let groups = outcome.plan.groups.map { group in (name: group.name, itemIDs: group.ids.compactMap { byID[$0] }) }
+        let ungrouped = outcome.plan.ungrouped.compactMap { byID[$0] }
+        do {
+            let record = try workspace.applyTidy(groups: groups, ungrouped: ungrouped,
+                                                 candidateIDs: Set(candidates.map(\.item.id)), in: space)
+            tidy.undoRecord = record
+            registerTidyUndo()
+            end(.applied(groups: record.groupCount, grouped: record.groupedCount), batches: outcome.batches)
+            showUndoNotice(record, of: candidates.count)
+        } catch {
+            end(.failed("apply"))
+            rootView.pageNotice.show("Couldn't move the tabs. Nothing changed.", kind: .problem)
+        }
+    }
+
+    // MARK: Undo
+
+    private func registerTidyUndo() {
+        let manager = tidy.undoManager
+        manager.removeAllActions()
+        manager.beginUndoGrouping()
+        manager.registerUndo(withTarget: self) { target in
+            MainActor.assumeIsolated { target.undoTidy() }
+        }
+        manager.setActionName("Tidy Tabs")
+        manager.endUndoGrouping()
+    }
+
+    /// Undo notice button, Edit ▸ Undo, ⌘Z.
+    func undoTidy() {
+        guard let record = tidy.undoRecord else { return }
+        tidy.undoRecord = nil
+        hideTidyNotices()
+        if workspace.undoTidy(record) {
+            rootView.pageNotice.show("Tidy undone.", kind: .saved)
+        } else {
+            rootView.pageNotice.show("Your tabs changed since. Couldn't undo the tidy.", kind: .problem)
+        }
+        // The action is spent either way. From the notice's button it is still on the manager's stack (Edit ▸ Undo would
+        // stay on for nothing); from the manager's own undo it is already off, and removing actions while undoing raises
+        // "endUndoGrouping called with no matching begin" (#729).
+        if !tidy.undoManager.isUndoing, !tidy.undoManager.isRedoing { tidy.undoManager.removeAllActions() }
+    }
+
+    /// The undo manager Edit ▸ Undo / ⌘Z reach through the window while a tidy can be undone / redone, and only when the
+    /// first responder is neither a text editor nor a web page: those register their own edits with the window's
+    /// manager and must never put them on the tidy's stack (#715, #728).
+    func tidyUndoManager(forResponder responder: NSResponder?) -> UndoManager? {
+        let manager = tidy.undoManager
+        guard manager.canUndo || manager.canRedo || manager.isUndoing || manager.isRedoing else { return nil }
+        var cursor: NSResponder? = responder
+        while let current = cursor {
+            if current is NSText || current is WKWebView { return nil }
+            cursor = current.nextResponder
+        }
+        return manager
+    }
+
+    /// (Kept for the window delegate protocol; NSWindow does not consult it once it has its own manager, see
+    /// `BrowserWindow.undoManager`.)
+    func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? {
+        tidyUndoManager(forResponder: window.firstResponder)
+    }
+
+    // MARK: Notices
+
+    var tidyUndoNotice: TidyUndoNoticeView? { rootView.subviews.compactMap { $0 as? TidyUndoNoticeView }.first }
+    var aiNoticeView: AINoticeView? { rootView.subviews.compactMap { $0 as? AINoticeView }.first }
+
+    func hideTidyNotices() {
+        tidyUndoNotice?.removeFromSuperview()
+        aiNoticeView?.removeFromSuperview()
+    }
+
+    private func cardRectInRoot() -> NSRect {
+        rootView.container.convert(rootView.container.cardRect, to: rootView)
+    }
+
+    private func showUndoNotice(_ record: TidyUndoRecord, of covered: Int) {
+        let notice = TidyUndoNoticeView()
+        let folders = record.groupCount == 1 ? "1 folder" : "\(record.groupCount) folders"
+        let tabs = record.groupedCount == 1 ? "1 tab" : "\(record.groupedCount) tabs"
+        var text = "Tidied \(tabs) into \(folders)"
+        if let total = tidy.truncatedFrom { text += " (newest \(covered) of \(total))" }
+        notice.present(text, seconds: tidy.undoNoticeSeconds, in: rootView, anchor: cardRectInRoot())
+        notice.onUndo = { [weak self] in self?.undoTidy() }
+    }
+
+    private func showAINotice(_ failure: AIFailure) {
+        presentAINotice(for: failure, fallback: "Tidy Tabs isn't available right now.", anchor: cardRectInRoot())
+    }
+}
+
+// MARK: - The undo notice
+
+/// "Tidied 9 tabs into 3 folders" with an Undo button, at the bottom of the page card. It goes after `seconds` (a fade
+/// under normal motion), when Undo is pressed, or when another notice replaces it.
+final class TidyUndoNoticeView: UndoToastView {
+    convenience init() {
+        self.init(identifier: "aere.tidyUndoNotice", label: "Tidy Tabs", undoIdentifier: "aere.tidyUndo",
+                  seedName: "tidyUndoNotice")
+    }
+}

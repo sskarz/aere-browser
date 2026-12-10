@@ -1,0 +1,1147 @@
+//
+//  SidebarComponents.swift
+//  Aere Browser
+//
+//  AppKit building blocks of the sidebar: the address pill (with the untangling loading mark, security
+//  glyph and red progress line), section headers, the New Tab row, tab rows, folder rows, Favorites tiles,
+//  the profile selector and Space dots.
+//  Everything is an NSView so E2E tests can find, press and capture it in-process.
+//
+
+import AppKit
+import SwiftUI
+
+// MARK: - Address pill
+
+/// Arc-style URL pill. Shows the current host; clicking it opens the Command Bar on the current address.
+final class AddressPillView: ScribbleDrawnView {
+    var onActivate: (() -> Void)?
+
+    let indicator = AereBrowserMarkView()
+    private let label = NSTextField(labelWithString: "")
+    private let securityGlyph = GlyphView(glyph: .lock)
+    private var progress: Double = 0
+    private var isLoading = false
+    private var binding: ObservationLoop?
+    /// The host as `URLDisplay` gives it; the label shows it shortened to fit (`URLDisplay.shortened`).
+    private var fullHost = ""
+    /// Whether the label is in its placeholder colour (nil until the first `apply`).
+    private var showsPlaceholder: Bool?
+    private var isPressed = false { didSet { needsDisplay = true } }
+    /// Room kept free at the right end for buttons laid over the pill (Reader, Site Settings).
+    var trailingInset: CGFloat = 0 { didSet { needsLayout = true } }
+    /// (M10) The page tools laid over the pill's right end take ~100 pt of a 228 pt pill, which left the host
+    /// ~50 pt ("…lla.org" for MDN). When the host doesn't fit beside them, they fade out and the host gets the
+    /// room; pointing at the pill brings them back (like Arc). Called with whether the tools should show.
+    var onToolsVisibilityChange: ((ToolsMode) -> Void)?
+    /// (M12d QA) Room for the one tool that stays when the others fade: the translate glyph, an offer that only
+    /// shows on pages in another language. With all five tools the host had ~29 pt, so the glyph was faded on
+    /// every real host ("127.0.0.1" included) and only appeared while pointing at the pill (#144). 0 = no such tool.
+    var compactInset: CGFloat = 0 { didSet { if compactInset != oldValue { needsLayout = true } } }
+    /// All tools; only the compact one (the translate glyph) at the pill's end; none.
+    enum ToolsMode { case all, compact, none }
+    private(set) var toolsMode: ToolsMode = .all
+    /// Whether all the page tools show (they always do when the host fits beside them).
+    var showsTools: Bool { toolsMode == .all }
+    private var isHovering = false { didSet { if isHovering != oldValue { needsLayout = true } } }
+    private var hoverArea: NSTrackingArea?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        identifier = NSUserInterfaceItemIdentifier("aere.addressDisplay")
+        setAccessibilityIdentifier("aere.addressDisplay")
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel("Address")
+
+        indicator.showsShadow = false
+        indicator.identifier = NSUserInterfaceItemIdentifier("aere.loadingIndicator")
+        indicator.setAccessibilityIdentifier("aere.loadingIndicator")
+        securityGlyph.identifier = NSUserInterfaceItemIdentifier("aere.securityIndicator")
+        securityGlyph.setAccessibilityIdentifier("aere.securityIndicator")
+        securityGlyph.setAccessibilityElement(true)
+        securityGlyph.setAccessibilityRole(.image)
+
+        label.font = AereTheme.nsBodyFont(size: 13, weight: .medium)
+        label.textColor = AereTheme.Swatch.ink.nsColor
+        // Head truncation keeps the end of the host (the registrable domain) visible if even that doesn't fit.
+        label.lineBreakMode = .byTruncatingHead
+        label.cell?.usesSingleLineMode = true
+        [indicator, label, securityGlyph].forEach(addSubview)
+        bind(to: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    /// What the pill shows (the host, punycode for IDNs), for tests.
+    var shownText: String { label.stringValue }
+    /// Whether the label's text fits its width (false = AppKit truncates it on screen), for tests.
+    var shownTextFits: Bool {
+        let font = label.font ?? AereTheme.nsBodyFont(size: 13, weight: .medium)
+        return (label.stringValue as NSString).size(withAttributes: [.font: font]).width + 5 <= label.frame.width
+    }
+
+    func bind(to tab: BrowserTabHandle?) {
+        binding?.cancel()
+        guard let tab else {
+            binding = nil
+            apply(host: "", url: nil, loading: false, progress: 0, security: .none)
+            return
+        }
+        binding = ObservationLoop { [weak self] in
+            let state = tab.state
+            self?.apply(host: state.displayHost, url: state.url, loading: state.isLoading,
+                        progress: state.estimatedProgress, security: state.security)
+        }
+    }
+
+    private func apply(host: String, url: URL?, loading: Bool, progress: Double, security: TabWebState.Security) {
+        if fullHost != host { needsLayout = true }
+        fullHost = host
+        fitLabel()
+        if showsPlaceholder != host.isEmpty {
+            showsPlaceholder = host.isEmpty
+            label.textColor = (host.isEmpty ? AereTheme.Swatch.inkSecondary : AereTheme.Swatch.ink).nsColor
+        }
+        // (M7) Never expose a URL's user:password, even to accessibility clients.
+        setAccessibilityValue(url.map(URLDisplay.withoutCredentials)?.absoluteString ?? "")
+        indicator.mode = loading ? .working : .still
+        indicator.setAccessibilityValue(loading ? "loading" : "idle")
+        securityGlyph.glyph = security == .secure ? .lock : .openLock
+        securityGlyph.isHidden = security == .none
+        securityGlyph.tint = security == .notSecure ? .warningText : .inkSecondary
+        securityGlyph.setAccessibilityValue(security.rawValue)
+        securityGlyph.setAccessibilityLabel(security == .secure ? "Secure connection" : "Not secure")
+        // (#1033) The pill draws only its face and, while loading, the progress line: a tab switch between two
+        // idle pages changes neither.
+        if loading != isLoading || (loading && progress != self.progress) { needsDisplay = true }
+        self.isLoading = loading
+        self.progress = progress
+    }
+
+    override func layout() {
+        super.layout()
+        let h = bounds.height
+        indicator.frame = NSRect(x: 10, y: (h - 16) / 2, width: 24, height: 16)
+        let font = label.font ?? AereTheme.nsBodyFont(size: 13, weight: .medium)
+        let hostWidth = (fullHost as NSString).size(withAttributes: [.font: font]).width + 5
+        // With no page the tools have nothing to act on, so they give the placeholder their room (#106).
+        let room = bounds.width - 42 - 32
+        var mode = ToolsMode.none
+        if !fullHost.isEmpty {
+            if isHovering || hostWidth <= room - trailingInset {
+                mode = .all
+            } else if compactInset > 0 {
+                // The compact tool may shorten the host by whole leading labels, never past its registrable domain
+                // (M10): it shows only when what `URLDisplay.shortened` keeps fits beside it.
+                let width = room - compactInset
+                let measure = { (text: String) in (text as NSString).size(withAttributes: [.font: font]).width + 5 }
+                let shortened = URLDisplay.shortened(host: fullHost) { measure($0) <= width }
+                if measure(shortened) <= width { mode = .compact }
+            }
+        }
+        let inset: CGFloat = switch mode {
+        case .all: trailingInset
+        case .compact: compactInset
+        case .none: 0
+        }
+        securityGlyph.frame = NSRect(x: bounds.width - 28 - inset, y: (h - 18) / 2, width: 18, height: 18)
+        let labelHeight = label.fittingSize.height
+        // The hidden security glyph's slot goes to the label too (it is hidden whenever there is no page).
+        let trailing: CGFloat = securityGlyph.isHidden ? 10 : 32
+        label.frame = NSRect(x: 42, y: (h - labelHeight) / 2, width: bounds.width - 42 - trailing - inset,
+                             height: labelHeight)
+        fitLabel()
+        if mode != toolsMode {
+            toolsMode = mode
+            onToolsVisibilityChange?(mode)
+        }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        refreshHoverArea(&hoverArea, active: .activeInActiveApp)
+    }
+
+    override func mouseEntered(with event: NSEvent) { isHovering = true }
+    override func mouseExited(with event: NSEvent) { isHovering = false }
+
+    /// Puts the host in the label, dropping leading labels until it fits the label's width.
+    private func fitLabel() {
+        guard !fullHost.isEmpty else {
+            label.stringValue = "Search or enter address"
+            toolTip = nil
+            return
+        }
+        let width = label.frame.width
+        let font = label.font ?? AereTheme.nsBodyFont(size: 13, weight: .medium)
+        let text = width < 1 ? fullHost : URLDisplay.shortened(host: fullHost) { candidate in
+            (candidate as NSString).size(withAttributes: [.font: font]).width + 5 <= width
+        }
+        if label.stringValue != text { label.stringValue = text }
+        toolTip = fullHost
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let seed = AereTheme.seed(for: "address")
+        let sink: CGFloat = isPressed ? 1 : 0
+        let face = bounds.insetBy(dx: 1, dy: 1).offsetBy(dx: sink, dy: sink)
+        let body = ScribblePen.roughRoundedRect(face, radius: 10, seed: seed, wobble: 0.5, outline: false).cgPath
+        ctx.addPath(body)
+        ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark))
+        ctx.fillPath()
+        ctx.addPath(ScribblePen.roughRoundedRect(face, radius: 10, seed: seed, wobble: 0.5, outline: true).cgPath)
+        ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark).copy(alpha: 0.75)!)
+        ctx.setLineWidth(AereTheme.hairline)
+        ctx.strokePath()
+
+        // Progress: the cursor-red line inks itself along the bottom edge while the page loads.
+        if isLoading {
+            let width = max(6, (face.width - 20) * CGFloat(max(0.05, progress)))
+            let y = face.maxY - 4
+            let points = ScribblePen.linePoints(from: CGPoint(x: face.minX + 10, y: y),
+                                                to: CGPoint(x: face.minX + 10 + width, y: y), seed: seed, wobble: 0.4,
+                                                step: 6)
+            ctx.addPath(ScribblePen.curve(through: points).cgPath)
+            ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
+            ctx.setLineWidth(2.2)
+            ctx.setLineCap(.round)
+            ctx.strokePath()
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) { isPressed = true }
+
+    override func mouseUp(with event: NSEvent) {
+        isPressed = false
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { onActivate?() }
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        onActivate?()
+        return true
+    }
+}
+
+/// Draws one ScribbleGlyph.
+final class GlyphView: NSView {
+    var glyph: ScribbleGlyph { didSet { if glyph != oldValue { needsDisplay = true } } }
+    var tint: AereTheme.Swatch = .inkSecondary { didSet { if tint != oldValue { needsDisplay = true } } }
+
+    init(glyph: ScribbleGlyph) {
+        self.glyph = glyph
+        super.init(frame: .zero)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        ctx.addPath(glyph.path(in: bounds, seed: 5))
+        ctx.setStrokeColor(tint.cgColor(dark: dark))
+        ctx.setLineWidth(1.4)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        ctx.strokePath()
+    }
+}
+
+// MARK: - Section header
+
+/// Serif-italic section title with a red marker underline (AppKit twin of ScribbleSectionHeader).
+final class SectionHeaderView: NSView {
+    let title: String
+
+    init(title: String) {
+        self.title = title
+        super.init(frame: .zero)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.staticText)
+        setAccessibilityLabel(title)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+
+    private var attributes: [NSAttributedString.Key: Any] {
+        [.font: AereTheme.nsTitleFont(size: 15, weight: .semibold), .foregroundColor: AereTheme.Swatch.ink.nsColor]
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let size = (title as NSString).size(withAttributes: attributes)
+        (title as NSString).draw(at: CGPoint(x: 2, y: 0), withAttributes: attributes)
+        let underline = CGRect(x: 0, y: size.height - 1, width: size.width + 8, height: 6)
+        ctx.addPath(ScribblePen.underline(in: underline, seed: AereTheme.seed(for: title)).cgPath)
+        ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
+        ctx.setLineWidth(AereTheme.marker * 0.8)
+        ctx.setLineCap(.round)
+        ctx.strokePath()
+    }
+}
+
+// MARK: - New Tab row
+
+final class NewTabRowButton: NSButton {
+    private var isHovering = false { didSet { needsDisplay = true } }
+    private var trackingArea: NSTrackingArea?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        isBordered = false
+        title = "New Tab"
+        setButtonType(.momentaryChange)
+        focusRingType = .none
+        identifier = NSUserInterfaceItemIdentifier("aere.newTabButton")
+        setAccessibilityIdentifier("aere.newTabButton")
+        setAccessibilityLabel("New Tab")
+        toolTip = "New Tab (⌘T)"
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        refreshHoverArea(&trackingArea)
+    }
+
+    override func mouseEntered(with event: NSEvent) { isHovering = true }
+    override func mouseExited(with event: NSEvent) { isHovering = false }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let seed = AereTheme.seed(for: "newTab")
+        if isHovering || isHighlighted {
+            ctx.addPath(ScribblePen.roughRoundedRect(bounds.insetBy(dx: 1, dy: 1), radius: 8, seed: seed, wobble: 0.5,
+                                                     outline: false).cgPath)
+            ctx.setFillColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark).copy(alpha: 0.35)!)
+            ctx.fillPath()
+        }
+        ctx.addPath(ScribbleGlyph.plus.path(in: CGRect(x: 8, y: (bounds.height - 18) / 2, width: 18, height: 18), seed: seed))
+        ctx.setStrokeColor(AereTheme.Swatch.inkSecondary.cgColor(dark: dark))
+        ctx.setLineWidth(1.6)
+        ctx.setLineCap(.round)
+        ctx.strokePath()
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: AereTheme.nsBodyFont(size: 13, weight: .medium),
+            .foregroundColor: AereTheme.Swatch.inkSecondary.resolved(dark: dark),
+        ]
+        let size = (title as NSString).size(withAttributes: attributes)
+        (title as NSString).draw(at: CGPoint(x: 34, y: (bounds.height - size.height) / 2), withAttributes: attributes)
+    }
+}
+
+// MARK: - Tab row
+
+/// One tab in the Today list. Selected = a raised card with checker shadow; hover = faint ink wash.
+/// The row binds to its own tab's state only.
+final class TabRowView: ScribbleDrawnView, SidebarDraggable {
+    let tab: BrowserTabHandle
+    var dragItemID: UUID { tab.id }
+    var onSelect: (() -> Void)?
+    var onClose: (() -> Void)?
+    var menuProvider: (() -> NSMenu?)?
+    /// (M13a) The icon of a pinned tab that left its home URL was clicked.
+    var onGoHome: (() -> Void)?
+    /// (M13a) The speaker was clicked.
+    var onToggleMute: (() -> Void)?
+    /// (M13a) A pinned tab's home URL (`SidebarItem.url`); nil for Today tabs. The row shows "/" when the tab has
+    /// navigated away from it (`PinnedHome`).
+    var homeURL: URL? {
+        didSet { if homeURL != oldValue { updateHomeMarker() } }
+    }
+    /// Nesting level inside Pinned folders (indents the row).
+    var depth = 0 { didSet { if depth != oldValue { needsLayout = true; needsDisplay = true } } }
+
+    var isSelected = false {
+        didSet {
+            guard isSelected != oldValue else { return }
+            updateAccessibilityValue()
+            updateCloseVisibility()
+            needsDisplay = true
+        }
+    }
+
+    /// VoiceOver reads the row, not its children: "selected" and (Live Folder items) "unread" go in its value.
+    private func updateAccessibilityValue() {
+        setAccessibilityValue([isSelected ? "selected" : nil, isLiveUnread ? "unread" : nil].compactMap { $0 }.joined(separator: ", "))
+    }
+
+    /// Shown beside the selected tab in a Split View: drawn as an outlined (unshadowed) card.
+    var isInSplit = false {
+        didSet {
+            guard isInSplit != oldValue else { return }
+            setAccessibilityHelp(isInSplit ? "split" : nil)
+            needsDisplay = true
+        }
+    }
+
+    private let titleLabel = NSTextField(labelWithString: "")
+    private let closeButton: ScribbleIconButton
+    /// (M13a) Shown while the tab makes sound or is muted. Value "playing" / "muted".
+    let muteButton: ScribbleIconButton
+    /// (M14) The row is an unopened item of a Live Folder: the dot shows until it is opened.
+    var isLiveUnread = false {
+        didSet {
+            guard isLiveUnread != oldValue else { return }
+            unreadDot.isHidden = !isLiveUnread
+            updateAccessibilityValue()
+            needsLayout = true
+        }
+    }
+
+    /// (M13a) "/" after the icon while a pinned tab is away from its home URL.
+    let homeButton: PinnedHomeButton
+    private let loadingMark = AereBrowserMarkView()
+    /// (M14) The unread dot of a Live Folder's feed item (`aere.liveFolderUnreadDot.<id>`).
+    let unreadDot: LiveUnreadDotView
+    private var badgeLetter = ""
+    private var isLoading = false
+    private var isHovering = false {
+        didSet {
+            guard isHovering != oldValue else { return }
+            updateCloseVisibility()
+            needsDisplay = true
+        }
+    }
+    private var trackingArea: NSTrackingArea?
+    private var binding: ObservationLoop?
+
+    static let height: CGFloat = 34
+
+    init(tab: BrowserTabHandle) {
+        self.tab = tab
+        let id = tab.id.uuidString
+        closeButton = ScribbleIconButton(glyph: .close, identifier: "aere.tabCloseButton.\(id)", label: "Close Tab")
+        muteButton = ScribbleIconButton(glyph: .speaker, identifier: "aere.tabMuteButton.\(id)", label: "Mute Tab")
+        homeButton = PinnedHomeButton(tabID: tab.id)
+        unreadDot = LiveUnreadDotView(itemID: tab.id)
+        super.init(frame: NSRect(x: 0, y: 0, width: 200, height: Self.height))
+        identifier = NSUserInterfaceItemIdentifier("aere.tabRow.\(id)")
+        setAccessibilityIdentifier("aere.tabRow.\(id)")
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+
+        titleLabel.font = AereTheme.nsBodyFont(size: 13)
+        titleLabel.textColor = AereTheme.Swatch.ink.nsColor
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.cell?.usesSingleLineMode = true
+        closeButton.lineWidth = 1.4
+        closeButton.target = self
+        closeButton.action = #selector(closeClicked)
+        loadingMark.showsShadow = false
+        loadingMark.mode = .still
+        loadingMark.isHidden = true
+        muteButton.lineWidth = 1.4
+        muteButton.glyphColor = .inkSecondary
+        muteButton.target = self
+        muteButton.action = #selector(muteClicked)
+        muteButton.isHidden = true
+        homeButton.target = self
+        homeButton.action = #selector(homeClicked)
+        homeButton.isHidden = true
+        [titleLabel, loadingMark, homeButton, muteButton, unreadDot, closeButton].forEach(addSubview)
+        unreadDot.isHidden = true
+        updateCloseVisibility()
+
+        binding = ObservationLoop { [weak self] in self?.applyTabState() }
+    }
+
+    /// Shows the tab's current state (the binding's body).
+    private func applyTabState() {
+        let state = tab.state
+        apply(title: state.displayTitle, host: state.displayHost, loading: state.isLoading,
+              crashed: state.isCrashed, hibernated: state.isHibernated)
+        favicon = state.favicon
+        applySound(audible: state.isAudible, muted: state.isAudioMuted)
+        currentURL = state.url
+        currentInitialURL = state.currentItemInitialURL
+        updateHomeMarker()
+    }
+
+    /// (#1023) A row kept out of the window across a Space switch comes back showing its tab as it is now, as a new
+    /// row would (its binding catches up one main-actor turn after a change, which may be after the switch).
+    func refreshForReuse() { applyTabState() }
+
+    private var currentURL: URL?
+    private var currentInitialURL: URL?
+
+    /// (M13a) Whether the "/" shows (a pinned tab away from its home URL).
+    var isAwayFromHome: Bool { !homeButton.isHidden }
+
+    private func updateHomeMarker() {
+        let away = PinnedHome.isAway(current: currentURL, initial: currentInitialURL, home: homeURL)
+        guard away == homeButton.isHidden else { return }
+        homeButton.isHidden = !away
+        needsLayout = true
+    }
+
+    /// (M13a) The speaker shows while the tab makes sound, and stays (crossed out) while it is muted.
+    private func applySound(audible: Bool, muted: Bool) {
+        let visible = audible || muted
+        if muteButton.isHidden == visible {
+            muteButton.isHidden = !visible
+            needsLayout = true
+        }
+        let glyph: ScribbleGlyph = muted ? .speakerMuted : .speaker
+        if muteButton.glyph != glyph { muteButton.glyph = glyph }
+        let value = muted ? "muted" : (audible ? "playing" : "")
+        if muteButton.accessibilityValue() as? String != value {
+            muteButton.setAccessibilityValue(value)
+            muteButton.setAccessibilityLabel(muted ? "Unmute Tab" : "Mute Tab")
+            muteButton.toolTip = muted ? "Unmute Tab" : "Mute Tab"
+        }
+    }
+
+    @objc private func muteClicked() { onToggleMute?() }
+    @objc private func homeClicked() { onGoHome?() }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func invalidate() { binding?.cancel() }
+
+    override func menu(for event: NSEvent) -> NSMenu? { menuProvider?() }
+
+    private var indent: CGFloat { CGFloat(depth) * 14 }
+    private var isHibernated = false
+    /// (M9) The site's icon, drawn instead of the letter badge when known.
+    private(set) var favicon: NSImage? {
+        didSet { if favicon !== oldValue { needsDisplay = true } }
+    }
+
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    /// (#1033) Redraws (row and title) only for what they show: a load's title / address changes left the letter,
+    /// the quiet colour and the loading state as they were.
+    private func apply(title: String, host: String, loading: Bool, crashed: Bool, hibernated: Bool) {
+        let text = crashed ? "\(title) — crashed" : title
+        if titleLabel.stringValue != text { titleLabel.stringValue = text }
+        let letter = String((host.isEmpty ? title : host).prefix(1)).uppercased()
+        if hibernated != isHibernated || letter != badgeLetter || loading != isLoading { needsDisplay = true }
+        // Unloaded / hibernated tabs read a little quieter, like Arc's sleeping tabs (the label starts in ink).
+        if hibernated != isHibernated {
+            titleLabel.textColor = (hibernated ? AereTheme.Swatch.inkSecondary : AereTheme.Swatch.ink).nsColor
+        }
+        isHibernated = hibernated
+        setAccessibilityLabel(title)
+        badgeLetter = letter
+        isLoading = loading
+        loadingMark.isHidden = !loading
+        // (M17) Only a loading row's mark animates: a hidden `.working` mark still held a display link (#260).
+        let mode: AereBrowserMarkView.Mode = loading ? .working : .still
+        if loadingMark.mode != mode { loadingMark.mode = mode }
+        toolTip = tab.state.url.map(URLDisplay.withoutCredentials)?.absoluteString
+    }
+
+    private func updateCloseVisibility() {
+        closeButton.isHidden = !(isSelected || isHovering)
+    }
+
+    override func layout() {
+        super.layout()
+        let h = bounds.height
+        loadingMark.frame = NSRect(x: 9 + indent, y: (h - 14) / 2, width: 20, height: 14)
+        closeButton.frame = NSRect(x: bounds.width - 30, y: (h - 24) / 2 - 1, width: 24, height: 24)
+        // (M13a) The speaker sits just before the close button's slot (it doesn't move when × appears on hover).
+        muteButton.frame = closeButton.frame.offsetBy(dx: -24, dy: 0)
+        // (M13a) The home button covers the icon and the "/" after it.
+        let face = faceRect
+        homeButton.frame = NSRect(x: 4 + indent, y: 0, width: 40, height: h)
+        homeButton.iconRect = homeButton.convert(badgeRect(in: face), from: self)
+        let titleX: CGFloat = (homeButton.isHidden ? 36 : 46) + indent
+        let trailing: CGFloat = (muteButton.isHidden ? 34 : 58) + (isLiveUnread ? 14 : 0)
+        unreadDot.frame = NSRect(x: bounds.width - 46, y: (h - 10) / 2 - 1, width: 10, height: 10)
+        let labelHeight = titleHeight()
+        titleLabel.frame = NSRect(x: titleX, y: (h - labelHeight) / 2 - 1, width: bounds.width - titleX - trailing,
+                                  height: labelHeight)
+    }
+
+    /// (#1036) The title label's `fittingSize.height`, measured once per text (and scale and appearance) instead of on
+    /// every layout: a launch with 100 tabs measured every title twice (rows laid out in the sidebar's first apply and
+    /// again in the window's first layout), about a quarter of the window's setup. Plain ASCII text in the row's font
+    /// lays out on one line of the font's own height whatever the letters, so it is measured once for all rows; any
+    /// other text (accents, emoji, other scripts can bring in taller fallback fonts) is measured for itself. Text with a
+    /// line break is measured on every layout as before: its height follows the label's width.
+    private func titleHeight() -> CGFloat {
+        let text = titleLabel.stringValue
+        if text.unicodeScalars.contains(where: CharacterSet.newlines.contains) {
+            measuredTitle = nil
+            return titleLabel.fittingSize.height
+        }
+        let key = LabelHeightKey(text: text, font: titleLabel.font, scale: window?.backingScaleFactor ?? 0,
+                                 appearance: effectiveAppearance.name)
+        if let measuredTitle, measuredTitle.key == key { return measuredTitle.height }
+        let plain = !key.text.isEmpty && key.text.unicodeScalars.allSatisfy { (0x20...0x7E).contains($0.value) }
+        let plainKey = LabelHeightKey(text: "", font: key.font, scale: key.scale, appearance: key.appearance)
+        let height = (plain ? Self.plainTextHeights[plainKey] : nil) ?? titleLabel.fittingSize.height
+        if plain { Self.plainTextHeights[plainKey] = height }
+        measuredTitle = (key, height)
+        return height
+    }
+
+    private struct LabelHeightKey: Hashable {
+        let text: String
+        let font: NSFont?
+        let scale: CGFloat
+        let appearance: NSAppearance.Name
+    }
+
+    private var measuredTitle: (key: LabelHeightKey, height: CGFloat)?
+    /// (#1036) One height per font, scale and appearance for plain ASCII titles.
+    private static var plainTextHeights: [LabelHeightKey: CGFloat] = [:]
+
+    private var faceRect: CGRect {
+        let off = AereTheme.compactShadowOffset
+        return CGRect(x: 1 + indent, y: 1, width: bounds.width - off - 2 - indent, height: bounds.height - off - 2)
+    }
+
+    private func badgeRect(in face: CGRect) -> CGRect {
+        CGRect(x: 10 + indent, y: (face.height - 18) / 2 + face.minY, width: 18, height: 18)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        refreshHoverArea(&trackingArea)
+    }
+
+    override func mouseEntered(with event: NSEvent) { isHovering = true }
+    override func mouseExited(with event: NSEvent) { isHovering = false }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    /// The row takes its own clicks (not its title label), so presses and drags start here; only the close
+    /// and mute buttons keep their own. (M13a QA, #200) Not the home button: it covers the icon, where rows are
+    /// grabbed to drag them, so the row takes that press too and only a click (no drag) goes home.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else { return nil }
+        for button in [closeButton, muteButton] as [NSView] where !button.isHidden && hit.isDescendant(of: button) {
+            return hit
+        }
+        return self
+    }
+
+    /// (M13a QA, #200) The press began on the visible home button (the icon of a pinned tab away from home).
+    private var pressBeganOnHome = false
+
+    // (M9) Press, then select on release unless the press became a drag (SidebarDragAndDrop.swift).
+    override func mouseDown(with event: NSEvent) {
+        if event.buttonNumber == 2 { return }
+        pressBeganOnHome = !homeButton.isHidden && homeButton.frame.contains(convert(event.locationInWindow, from: nil))
+        if let sidebar = enclosingSidebar { sidebar.beginPress(self, event: event) } else { clicked() }
+    }
+
+    override func mouseDragged(with event: NSEvent) { enclosingSidebar?.continuePress(event) }
+
+    override func mouseUp(with event: NSEvent) {
+        guard let sidebar = enclosingSidebar, sidebar.press != nil else { return }
+        if !sidebar.endPress(event) { clicked() }
+    }
+
+    /// A click (not a drag): home from the icon of a pinned tab away from home, else select.
+    private func clicked() {
+        let home = pressBeganOnHome
+        pressBeganOnHome = false
+        if home { onGoHome?() } else { onSelect?() }
+    }
+
+    override func otherMouseUp(with event: NSEvent) {
+        if event.buttonNumber == 2 { onClose?() }
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        onSelect?()
+        return true
+    }
+
+    @objc private func closeClicked() { onClose?() }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let seed = AereTheme.seed(for: tab.id.uuidString)
+        let off = AereTheme.compactShadowOffset
+        let face = faceRect
+
+        if isSelected {
+            let shadow = ScribblePen.roughRoundedRect(face.offsetBy(dx: off, dy: off), radius: 9, seed: seed, wobble: 0.5,
+                                                      outline: false).cgPath
+            ScribbleTexture.fillChecker(ctx, area: shadow, color: AereTheme.Swatch.ink.cgColor(dark: dark),
+                                        cell: AereTheme.checkerCell)
+            ctx.addPath(ScribblePen.roughRoundedRect(face, radius: 9, seed: seed, wobble: 0.5, outline: false).cgPath)
+            ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark))
+            ctx.fillPath()
+            ctx.addPath(ScribblePen.roughRoundedRect(face, radius: 9, seed: seed, wobble: 0.5, outline: true).cgPath)
+            ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
+            ctx.setLineWidth(AereTheme.line * 0.85)
+            ctx.strokePath()
+        } else if isInSplit {
+            ctx.addPath(ScribblePen.roughRoundedRect(face, radius: 9, seed: seed, wobble: 0.5, outline: false).cgPath)
+            ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark))
+            ctx.fillPath()
+            ctx.addPath(ScribblePen.roughRoundedRect(face, radius: 9, seed: seed, wobble: 0.5, outline: true).cgPath)
+            ctx.setStrokeColor(AereTheme.Swatch.inkSecondary.cgColor(dark: dark))
+            ctx.setLineWidth(AereTheme.hairline)
+            ctx.strokePath()
+        } else if isHovering {
+            ctx.addPath(ScribblePen.roughRoundedRect(face, radius: 9, seed: seed, wobble: 0.5, outline: false).cgPath)
+            ctx.setFillColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark).copy(alpha: 0.35)!)
+            ctx.fillPath()
+        }
+
+        guard !isLoading else { return }
+        let badge = badgeRect(in: face)
+        if let favicon {
+            // (M9) The site's icon; a sleeping tab's reads quieter, like its title.
+            favicon.draw(in: badge.insetBy(dx: 1, dy: 1), from: .zero, operation: .sourceOver,
+                         fraction: isHibernated ? 0.55 : 1, respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
+            return
+        }
+        // Letter badge: a small inked circle with the site's initial (no icon known yet).
+        ctx.addPath(ScribblePen.loop(in: badge, seed: seed, extraTurn: 0.1, tilt: 0, drift: 0.02, wobble: 0.03).cgPath)
+        ctx.setStrokeColor((isHibernated ? AereTheme.Swatch.inkSecondary : AereTheme.Swatch.ink).cgColor(dark: dark))
+        ctx.setLineWidth(1.2)
+        ctx.strokePath()
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: AereTheme.nsBodyFont(size: 10, weight: .bold),
+            .foregroundColor: AereTheme.Swatch.ink.resolved(dark: dark),
+        ]
+        let size = (badgeLetter as NSString).size(withAttributes: attributes)
+        (badgeLetter as NSString).draw(at: CGPoint(x: badge.midX - size.width / 2, y: badge.midY - size.height / 2),
+                                       withAttributes: attributes)
+    }
+}
+
+// MARK: - Space dot
+
+/// A Space in the footer switcher: a hand-drawn disc in the Space's face colour; the current one is circled
+/// in red. Identified by the Space's (unique) name: `aere.spaceButton.<name>`.
+final class SpaceDotButton: ScribbleDrawnButton {
+    let entry: SidebarContent.SpaceEntry
+    var menuProvider: (() -> NSMenu?)?
+    var isCurrent = false {
+        didSet {
+            guard isCurrent != oldValue else { return }
+            setAccessibilityValue(isCurrent ? "selected" : "")
+            needsDisplay = true
+        }
+    }
+
+    init(entry: SidebarContent.SpaceEntry) {
+        self.entry = entry
+        super.init(frame: NSRect(x: 0, y: 0, width: 30, height: 30))
+        isBordered = false
+        title = ""
+        setButtonType(.momentaryChange)
+        focusRingType = .none
+        let id = "aere.spaceButton.\(entry.name)"
+        identifier = NSUserInterfaceItemIdentifier(id)
+        setAccessibilityIdentifier(id)
+        setAccessibilityLabel(entry.name)
+        setAccessibilityValue("")
+        setAccessibilityHelp(entry.color == nil ? entry.theme.rawValue : "custom")
+        toolTip = entry.name
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func menu(for event: NSEvent) -> NSMenu? { menuProvider?() }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let seed = AereTheme.seed(for: entry.id.uuidString)
+        let sink: CGFloat = isHighlighted ? 1 : 0
+        let inset = max(4, bounds.width * 0.27)
+        let disc = bounds.insetBy(dx: inset, dy: inset).offsetBy(dx: sink, dy: sink)
+        SpaceBackdrop.drawSpaceDisc(ctx, in: disc, color: entry.color, theme: entry.theme, seed: seed, dark: dark,
+                                    lineWidth: 1.3)
+        if isCurrent {
+            ctx.addPath(ScribblePen.loop(in: bounds.insetBy(dx: 2.5, dy: 2.5), seed: seed &+ 11).cgPath)
+            ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
+            ctx.setLineWidth(AereTheme.marker * 0.8)
+            ctx.setLineCap(.round)
+            ctx.strokePath()
+        }
+    }
+}
+
+// MARK: - Folder row
+
+/// A folder in the Pinned section: disclosure chevron + folder glyph + name. Value "expanded"/"collapsed".
+final class FolderRowView: ScribbleDrawnView, SidebarDraggable {
+    let itemID: UUID
+    var dragItemID: UUID { itemID }
+    var onToggle: (() -> Void)?
+    var menuProvider: (() -> NSMenu?)?
+    private(set) var name = ""
+    private(set) var isExpanded = true
+    private var depth = 0
+    /// (M14) Set for a Live Folder: its feed glyph, status line and unread count.
+    private(set) var live: LiveFolderStatus?
+    private let titleLabel = NSTextField(labelWithString: "")
+
+    init(itemID: UUID) {
+        self.itemID = itemID
+        super.init(frame: NSRect(x: 0, y: 0, width: 200, height: TabRowView.height))
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        titleLabel.font = AereTheme.nsBodyFont(size: 13, weight: .medium)
+        titleLabel.textColor = AereTheme.Swatch.ink.nsColor
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.cell?.usesSingleLineMode = true
+        addSubview(titleLabel)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    func configure(name: String, isExpanded: Bool, depth: Int, live: LiveFolderStatus? = nil) {
+        if name != self.name {
+            self.name = name
+            ScribbleLabels.identify(self, "aere.folderRow.\(name)", label: name)
+            titleLabel.stringValue = name
+        }
+        self.isExpanded = isExpanded
+        self.depth = depth
+        self.live = live
+        var value = isExpanded ? "expanded" : "collapsed"
+        if let live {
+            if live.unread > 0 { value += ", \(live.unread) unread" }
+            value += ", " + live.summary
+            toolTip = "\(live.feedURL.absoluteString)\n\(live.summary)"
+        } else {
+            toolTip = nil
+        }
+        setAccessibilityValue(value)
+        needsLayout = true
+        needsDisplay = true
+    }
+
+    private var indent: CGFloat { CGFloat(depth) * 14 }
+
+    override func layout() {
+        super.layout()
+        let labelHeight = titleLabel.fittingSize.height
+        titleLabel.frame = NSRect(x: 50 + indent, y: (bounds.height - labelHeight) / 2 - 1,
+                                  width: bounds.width - 56 - indent, height: labelHeight)
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
+    // (M9) Toggle on release unless the press became a drag.
+    override func mouseDown(with event: NSEvent) {
+        if let sidebar = enclosingSidebar { sidebar.beginPress(self, event: event) } else { onToggle?() }
+    }
+    override func mouseDragged(with event: NSEvent) { enclosingSidebar?.continuePress(event) }
+    override func mouseUp(with event: NSEvent) {
+        guard let sidebar = enclosingSidebar, sidebar.press != nil else { return }
+        if !sidebar.endPress(event) { onToggle?() }
+    }
+    override func menu(for event: NSEvent) -> NSMenu? { menuProvider?() }
+
+    override func accessibilityPerformPress() -> Bool {
+        onToggle?()
+        return true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let seed = AereTheme.seed(for: itemID.uuidString)
+        let midY = (bounds.height - AereTheme.compactShadowOffset) / 2
+        let chevron = isExpanded ? ScribbleGlyph.disclosureDown : .disclosureRight
+        ctx.addPath(chevron.path(in: CGRect(x: 6 + indent, y: midY - 8, width: 16, height: 16), seed: seed))
+        ctx.addPath((live == nil ? ScribbleGlyph.folder : .feed).path(in: CGRect(x: 24 + indent, y: midY - 10, width: 20, height: 20), seed: seed))
+        ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
+        ctx.setLineWidth(1.4)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        ctx.strokePath()
+    }
+}
+
+// MARK: - Favorites grid
+
+/// Favorites: a grid of square tiles (letter badges) above Pinned, shared by every Space of a profile.
+final class FavoritesGridView: NSView {
+    var onSelect: ((UUID) -> Void)?
+    var menuProvider: ((UUID) -> NSMenu?)?
+    private(set) var tiles: [FavoriteTileView] = []
+
+    static let columns = 4
+    static let tileHeight: CGFloat = 44
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        ScribbleLabels.identify(self, "aere.favoritesGrid", label: "Favorites")
+        setAccessibilityElement(true)
+        setAccessibilityValue("")
+        setAccessibilityRole(.group)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+
+    /// (M9) While a tab is dragged and there are no favorites yet: an empty slot to drop it in.
+    var showsDropSlot = false {
+        didSet {
+            guard showsDropSlot != oldValue else { return }
+            setAccessibilityValue(showsDropSlot ? "drop-slot" : "")
+            needsDisplay = true
+        }
+    }
+
+    func height(forWidth width: CGFloat) -> CGFloat {
+        if tiles.isEmpty && showsDropSlot { return Self.tileHeight }
+        guard !tiles.isEmpty else { return 0 }
+        let rows = (tiles.count + Self.columns - 1) / Self.columns
+        return CGFloat(rows) * (Self.tileHeight + 8) - 8
+    }
+
+    func setTiles(_ tabs: [BrowserTabHandle], selectedID: UUID?) {
+        if tiles.map({ ObjectIdentifier($0.tab) }) != tabs.map({ ObjectIdentifier($0) }) {
+            tiles.forEach { $0.invalidate(); $0.removeFromSuperview() }
+            tiles = tabs.enumerated().map { index, tab in
+                let tile = FavoriteTileView(tab: tab, index: index)
+                let id = tab.id
+                tile.onSelect = { [weak self] in self?.onSelect?(id) }
+                tile.menuProvider = { [weak self] in self?.menuProvider?(id) }
+                addSubview(tile)
+                return tile
+            }
+            needsLayout = true
+        }
+        for tile in tiles { tile.isSelected = tile.tab.id == selectedID }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard tiles.isEmpty, showsDropSlot, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let slot = bounds.insetBy(dx: 2, dy: 2)
+        ctx.addPath(ScribblePen.roughRoundedRect(slot, radius: 9, seed: AereTheme.seed(for: "favoritesSlot"), wobble: 0.5,
+                                                 outline: true).cgPath)
+        ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
+        ctx.setLineWidth(AereTheme.hairline)
+        ctx.setLineDash(phase: 0, lengths: [4, 4])
+        ctx.strokePath()
+        let text = "Drop here to add to Favorites"
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: AereTheme.nsBodyFont(size: 11.5, weight: .medium),
+            .foregroundColor: AereTheme.Swatch.inkSecondary.resolved(dark: dark),
+        ]
+        let size = (text as NSString).size(withAttributes: attributes)
+        (text as NSString).draw(at: CGPoint(x: slot.midX - size.width / 2, y: slot.midY - size.height / 2),
+                                withAttributes: attributes)
+    }
+
+    override func layout() {
+        super.layout()
+        let gap: CGFloat = 8
+        let width = (bounds.width - gap * CGFloat(Self.columns - 1)) / CGFloat(Self.columns)
+        for (index, tile) in tiles.enumerated() {
+            let column = index % Self.columns, row = index / Self.columns
+            tile.frame = NSRect(x: CGFloat(column) * (width + gap), y: CGFloat(row) * (Self.tileHeight + gap),
+                                width: width, height: Self.tileHeight)
+        }
+    }
+}
+
+final class FavoriteTileView: ScribbleDrawnView, SidebarDraggable {
+    let tab: BrowserTabHandle
+    var dragItemID: UUID { tab.id }
+    var onSelect: (() -> Void)?
+    var menuProvider: (() -> NSMenu?)?
+    var isSelected = false {
+        didSet {
+            guard isSelected != oldValue else { return }
+            setAccessibilityValue(isSelected ? "selected" : "")
+            needsDisplay = true
+        }
+    }
+    private var letter = ""
+    /// (M9) The site's icon (drawn instead of the letter when known).
+    private(set) var favicon: NSImage?
+    private var binding: ObservationLoop?
+
+    init(tab: BrowserTabHandle, index: Int) {
+        self.tab = tab
+        super.init(frame: .zero)
+        ScribbleLabels.identify(self, "aere.favoriteTile.\(index)")
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityValue("")
+        binding = ObservationLoop { [weak self] in
+            guard let self else { return }
+            let state = self.tab.state
+            let host = state.displayHost, title = state.displayTitle
+            self.letter = String((host.isEmpty ? title : host).prefix(1)).uppercased()
+            self.favicon = state.favicon
+            self.setAccessibilityLabel(title)
+            self.toolTip = title
+            self.needsDisplay = true
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func invalidate() { binding?.cancel() }
+
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
+    // (M9) Select on release unless the press became a drag (reorders Favorites).
+    override func mouseDown(with event: NSEvent) {
+        if let sidebar = enclosingSidebar { sidebar.beginPress(self, event: event) } else { onSelect?() }
+    }
+    override func mouseDragged(with event: NSEvent) { enclosingSidebar?.continuePress(event) }
+    override func mouseUp(with event: NSEvent) {
+        guard let sidebar = enclosingSidebar, sidebar.press != nil else { return }
+        if !sidebar.endPress(event) { onSelect?() }
+    }
+    override func menu(for event: NSEvent) -> NSMenu? { menuProvider?() }
+
+    override func accessibilityPerformPress() -> Bool {
+        onSelect?()
+        return true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let off = AereTheme.compactShadowOffset
+        let face = CGRect(x: 1, y: 1, width: bounds.width - off - 2, height: bounds.height - off - 2)
+        ScribbleCardPainter.drawCard(ctx, rect: face, seed: AereTheme.seed(for: tab.id.uuidString), dark: dark, radius: 9,
+                                     offset: isSelected ? off : 0, face: .card,
+                                     lineWidth: isSelected ? AereTheme.line * 0.85 : AereTheme.hairline, wobble: 0.5,
+                                     anchored: true)
+        if let favicon {
+            let side = min(22, face.height - 12)
+            favicon.draw(in: CGRect(x: face.midX - side / 2, y: face.midY - side / 2, width: side, height: side),
+                         from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true,
+                         hints: [.interpolation: NSImageInterpolation.high.rawValue])
+            return
+        }
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: AereTheme.nsBodyFont(size: 15, weight: .bold),
+            .foregroundColor: AereTheme.Swatch.ink.resolved(dark: dark),
+        ]
+        let size = (letter as NSString).size(withAttributes: attributes)
+        (letter as NSString).draw(at: CGPoint(x: face.midX - size.width / 2, y: face.midY - size.height / 2),
+                                  withAttributes: attributes)
+    }
+}
+
+// MARK: - Profile selector
+
+/// Footer pill naming the window's profile. Opens the profile switcher card.
+final class ProfileSelectorButton: ScribbleDrawnButton {
+    private(set) var profileName = ""
+    private(set) var isIncognito = false
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        isBordered = false
+        title = ""
+        setButtonType(.momentaryChange)
+        focusRingType = .none
+        ScribbleLabels.identify(self, "aere.profileSelector", label: "Profile")
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    func configure(name: String, isIncognito: Bool) {
+        guard name != profileName || isIncognito != self.isIncognito else { return }
+        profileName = name
+        self.isIncognito = isIncognito
+        setAccessibilityValue(name)
+        toolTip = isIncognito ? "Incognito window" : "Profile: \(name)"
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let seed = AereTheme.seed(for: "profileSelector")
+        let sink: CGFloat = isHighlighted ? 1 : 0
+        let face = bounds.insetBy(dx: 1, dy: 1).offsetBy(dx: sink, dy: sink)
+        let fill: AereTheme.Swatch = isIncognito ? .ink : .card
+        ScribbleCardPainter.drawCard(ctx, rect: face, seed: seed, dark: dark, radius: face.height / 2, offset: 0,
+                                     face: fill, lineWidth: AereTheme.hairline, wobble: 0.4)
+        let text = profileName.isEmpty ? "Profile" : profileName
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: AereTheme.nsBodyFont(size: 12, weight: .semibold),
+            .foregroundColor: (isIncognito ? AereTheme.Swatch.onInk : AereTheme.Swatch.ink).resolved(dark: dark),
+        ]
+        let initial = String(text.prefix(1)).uppercased()
+        let badge = CGRect(x: face.minX + 6, y: face.midY - 8, width: 16, height: 16)
+        ctx.addPath(ScribblePen.loop(in: badge, seed: seed, extraTurn: 0.1, tilt: 0, drift: 0.02, wobble: 0.03).cgPath)
+        ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
+        ctx.setLineWidth(1.3)
+        ctx.strokePath()
+        let small: [NSAttributedString.Key: Any] = [
+            .font: AereTheme.nsBodyFont(size: 9, weight: .bold),
+            .foregroundColor: attributes[.foregroundColor]!,
+        ]
+        let initialSize = (initial as NSString).size(withAttributes: small)
+        (initial as NSString).draw(at: CGPoint(x: badge.midX - initialSize.width / 2, y: badge.midY - initialSize.height / 2),
+                                   withAttributes: small)
+        let size = (text as NSString).size(withAttributes: attributes)
+        let rect = CGRect(x: badge.maxX + 6, y: face.midY - size.height / 2, width: face.maxX - badge.maxX - 12,
+                          height: size.height)
+        (text as NSString).draw(with: rect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                                attributes: attributes)
+    }
+}
+
+// MARK: - Live Folder unread dot (M14)
+
+/// A small inked dot: the feed item of a Live Folder hasn't been opened yet. Never takes the mouse.
+final class LiveUnreadDotView: ScribbleDrawnView {
+    let itemID: UUID
+
+    init(itemID: UUID) {
+        self.itemID = itemID
+        super.init(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
+        ScribbleLabels.identify(self, "aere.liveFolderUnreadDot.\(itemID.uuidString)", label: "Unread")
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let disc = bounds.insetBy(dx: 1.5, dy: 1.5)
+        ctx.addPath(ScribblePen.loop(in: disc, seed: AereTheme.seed(for: itemID.uuidString), extraTurn: 0.05, tilt: 0,
+                                     drift: 0.02, wobble: 0.03).cgPath)
+        ctx.setFillColor(AereTheme.Swatch.ink.cgColor(dark: dark))
+        ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
+        ctx.setLineWidth(1.2)
+        ctx.drawPath(using: .fillStroke)
+    }
+}

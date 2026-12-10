@@ -1,0 +1,280 @@
+//
+//  AereBrowserMark.swift
+//  Aere Browser
+//
+//  The live in-app logo. An AppKit NSView that draws AereBrowserMarkGeometry with CoreGraphics, so it is
+//  crisp at any size, follows light/dark appearance, renders off-screen for E2E bitmap checks, and is
+//  discoverable by identifier in the view tree (pure SwiftUI views inside NSHostingView are not, in-process).
+//
+//  Modes:
+//    .still    the icon pose (About, sidebar footer). Never animates.
+//    .working  loading indicator (24 fps): the three traffic-light loops blink smaller in turn like a typing
+//              indicator, and the cursor glides across the blank page and back.
+//    .hero     start page loop (8.4 s): the pen draws the traffic lights, then the window; the cursor appears,
+//              the line boils for a beat, the cursor "types" across the page, the lights ripple once, it
+//              holds, fades, and starts again.
+//  Below 40 pt it switches to the small cut (no shadow, heavier line). Under Reduce Motion (system setting or
+//  `--reduce-motion`) every mode draws the still pose.
+//
+//  Animation is driven by an NSView display link capped at the mode's frame rate, and only runs while the
+//  view is in a window that is on screen (occlusion-aware). Each frame's time is read in draw(_:), so
+//  cacheDisplay(in:to:) at two moments captures two different frames.
+//
+
+import AppKit
+import QuartzCore
+import SwiftUI
+
+final class AereBrowserMarkView: ScribbleDrawnView {
+    enum Mode: String {
+        case still, working, hero
+    }
+
+    var mode: Mode = .still {
+        didSet {
+            guard mode != oldValue else { return }
+            startTime = CACurrentMediaTime()
+            updateAnimationState()
+            needsDisplay = true
+        }
+    }
+
+    /// Draw the checkerboard shadow (display cut only).
+    var showsShadow = true { didSet { needsDisplay = true } }
+
+    /// Overrides the system/launch-flag Reduce Motion check (tests and previews).
+    var reduceMotionOverride: Bool? {
+        didSet {
+            updateAnimationState()
+            needsDisplay = true
+        }
+    }
+
+    private var startTime = CACurrentMediaTime()
+    private var displayLink: CADisplayLink?
+    private var occlusionObserver: NSObjectProtocol?
+
+    /// Whether frames are currently changing over time.
+    var isAnimating: Bool { mode != .still && !reduceMotion }
+    /// Whether a display link is currently scheduled (M7: tests check nothing ticks while idle).
+    var hasDisplayLink: Bool { displayLink != nil }
+
+    private var reduceMotion: Bool { reduceMotionOverride ?? AereTheme.reduceMotion }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        commonInit()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        commonInit()
+    }
+
+    private func commonInit() {
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+        setAccessibilityElement(true)
+        setAccessibilityRole(.image)
+        setAccessibilityLabel("Aere Browser")
+    }
+
+    deinit {
+        MainActor.assumeIsolated {
+            displayLink?.invalidate()
+            if let occlusionObserver { NotificationCenter.default.removeObserver(occlusionObserver) }
+        }
+    }
+
+    override var isFlipped: Bool { true }
+    override var isOpaque: Bool { false }
+    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric) }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let occlusionObserver {
+            NotificationCenter.default.removeObserver(occlusionObserver)
+            self.occlusionObserver = nil
+        }
+        if let window {
+            occlusionObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.updateAnimationState() }
+            }
+        }
+        updateAnimationState()
+    }
+
+    private func updateAnimationState() {
+        let onScreen = window.map { $0.occlusionState.contains(.visible) || !$0.isVisible || isTestHost } ?? false
+        let shouldRun = isAnimating && window != nil && onScreen
+        if shouldRun {
+            if displayLink == nil {
+                let link = displayLink(target: self, selector: #selector(tick))
+                let fps = Float(mode == .hero ? 30 : 24)
+                link.preferredFrameRateRange = CAFrameRateRange(minimum: 8, maximum: fps, preferred: fps)
+                link.add(to: .main, forMode: .common)
+                displayLink = link
+            }
+            displayLink?.isPaused = false
+        } else {
+            displayLink?.invalidate()
+            displayLink = nil
+        }
+        setAccessibilityLabel(mode == .working ? "Loading" : "Aere Browser")
+    }
+
+    /// Under the E2E test host, windows sit behind the user's apps (fully occluded) by design; keep animating
+    /// there so motion can be verified.
+    private var isTestHost: Bool { AereLaunchOptions.current.isXCTestHost }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        needsDisplay = true
+    }
+
+    // MARK: Drawing
+
+    struct Frame {
+        /// Fraction of the line drawn so far (pen order).
+        var drawn: CGFloat = 1
+        var opacity: CGFloat = 1
+        var cursorOn = true
+        /// 0 = cursor at its home position on the left of the page, 1 = at the right.
+        var cursorTravel: CGFloat = 0
+        /// Radius multipliers for the three traffic-light loops.
+        var loopScale: [CGFloat] = [1, 1, 1]
+        var boil: Int?
+    }
+
+    /// One ripple through the three loops at phase `p` (radians): each loop shrinks by up to `amount` in turn,
+    /// like lights blinking. (Shrinking, not swelling, so the first loop can never touch the window's top edge.)
+    static func ripple(_ p: Double, amount: Double) -> [CGFloat] {
+        (0..<3).map { i in CGFloat(1 - amount * max(0, sin(p - Double(i) * 0.9))) }
+    }
+
+    /// The frame to draw at `time` seconds since the mode started.
+    static func frame(mode: Mode, time t: Double, reduceMotion: Bool) -> Frame {
+        var f = Frame()
+        guard !reduceMotion else { return f }
+        switch mode {
+        case .still:
+            break
+        case .working:
+            f.loopScale = ripple(t * 2 * .pi / 1.1, amount: 0.45)
+            f.cursorTravel = CGFloat(0.5 - 0.5 * cos(t * 2 * .pi / 2.2))
+        case .hero:
+            // Start 6.5 s into the loop: a new window opens on the finished mark (cursor home, blinking),
+            // which fades and redraws a moment later, instead of an empty card waiting for the pen.
+            let cycle = 8.4
+            let local = (t + 6.5).truncatingRemainder(dividingBy: cycle)
+            f.drawn = CGFloat(ScribbleEase.easeOut(ScribbleEase.linear(local, 0.3, 1.9)))
+            if local > 2.3 && local < 2.9 { f.boil = Int(local * 8) % 3 }
+            // Types across the page, then returns home.
+            let typed = ScribbleEase.linear(local, 3.0, 1.6) * 0.62
+            let back = ScribbleEase.segment(local, 5.8, 0.7) * 0.62
+            f.cursorTravel = CGFloat(typed - back)
+            if local > 4.6 && local < 5.8 {
+                f.loopScale = ripple((local - 4.6) / 1.2 * 2 * .pi, amount: 0.4)
+            }
+            f.opacity = CGFloat(1 - ScribbleEase.segment(local, 7.1, 0.6))
+            let typing = local > 2.2 && local < 4.6
+            f.cursorOn = local > 2.2 && (typing || Int(t / 0.53) % 2 == 0)
+        }
+        return f
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let time = CACurrentMediaTime() - startTime
+        let frame = Self.frame(mode: mode, time: time, reduceMotion: reduceMotion)
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        Self.draw(frame: frame, in: ctx, rect: bounds, dark: dark, showsShadow: showsShadow)
+    }
+
+    /// Draws one frame of the mark aspect-fit into `rect` (y-down context).
+    static func draw(frame: Frame, in ctx: CGContext, rect: CGRect, dark: Bool, showsShadow: Bool) {
+        typealias Geo = AereBrowserMarkGeometry
+        let small = rect.height < 40 || rect.width < 40
+        let bounds = Geo.drawingBounds(small: small)
+        let scale = min(rect.width / bounds.width, rect.height / bounds.height)
+        guard scale > 0 else { return }
+
+        let ink = AereTheme.Swatch.ink.cgColor(dark: dark)
+        let accent = AereTheme.Swatch.accent.cgColor(dark: dark)
+
+        var points = Geo.linePoints(loopScale: frame.loopScale, jitter: frame.boil.map { boil in
+            { s in
+                CGPoint(x: 4 * ScribbleNoise.value(Double(s) * 140, seed: boil &* 31 &+ 5),
+                        y: 4 * ScribbleNoise.value(Double(s) * 170, seed: boil &* 37 &+ 9))
+            }
+        })
+        if frame.drawn < 1 {
+            points = Array(points.prefix(max(0, Int(CGFloat(points.count) * frame.drawn))))
+        }
+
+        ctx.saveGState()
+        ctx.translateBy(x: rect.midX - bounds.midX * scale, y: rect.midY - bounds.midY * scale)
+        ctx.scaleBy(x: scale, y: scale)
+        ctx.setAlpha(frame.opacity)
+
+        let lineWidth = small ? Geo.smallStroke : Geo.stroke
+        let shadow = showsShadow && !small
+        let off = Geo.shadowOffset
+        let cellInCanvas = AereTheme.checkerCell / scale
+
+        if points.count > 1 {
+            let line = CGMutablePath()
+            line.addLines(between: points)
+            if shadow {
+                let outline = line.copy(strokingWithWidth: lineWidth, lineCap: .round, lineJoin: .round, miterLimit: 2)
+                var t = CGAffineTransform(translationX: off, y: off)
+                if let shifted = outline.copy(using: &t) {
+                    ScribbleTexture.fillChecker(ctx, area: shifted, color: ink, cell: cellInCanvas)
+                }
+            }
+            ctx.setStrokeColor(ink)
+            ctx.setLineWidth(lineWidth)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+            ctx.addPath(line)
+            ctx.strokePath()
+        }
+
+        if frame.cursorOn {
+            let cursor = Geo.cursorRect(small: small, atX: frame.cursorTravel)
+            if shadow {
+                ScribbleTexture.fillChecker(ctx, area: CGPath(rect: cursor.offsetBy(dx: off, dy: off), transform: nil),
+                                            color: ink, cell: cellInCanvas)
+            }
+            ctx.setFillColor(accent)
+            ctx.fill(cursor)
+        }
+        ctx.restoreGState()
+    }
+}
+
+// MARK: - SwiftUI
+
+/// The Aere Browser mark for SwiftUI layouts (backed by AereBrowserMarkView).
+struct AereBrowserMark: NSViewRepresentable {
+    var mode: AereBrowserMarkView.Mode = .still
+    var showsShadow = true
+    var identifier = "aere.logoMark"
+
+    func makeNSView(context: Context) -> AereBrowserMarkView {
+        let view = AereBrowserMarkView()
+        update(view)
+        return view
+    }
+
+    func updateNSView(_ view: AereBrowserMarkView, context: Context) {
+        update(view)
+    }
+
+    private func update(_ view: AereBrowserMarkView) {
+        view.mode = mode
+        view.showsShadow = showsShadow
+        ScribbleLabels.identify(view, identifier)
+    }
+}

@@ -1,0 +1,570 @@
+//
+//  BrowserImporter.swift
+//  Aere Browser
+//
+//  (M8) Finds other browsers' data on this Mac and reads their bookmarks, history, Arc sidebar and default
+//  search engine. Everything here is `nonisolated` and runs in a detached task: browsers keep their SQLite
+//  files locked, so databases are copied to a private temporary folder first and read from the copy.
+//
+//  What is read, per family (paths are relative to `ImportSources.home`, the user's home by default):
+//    • Chromium (Chrome, Brave, Edge, Vivaldi, Opera, Chromium, Arc's "User Data"): `Local State` (profiles),
+//      `<profile>/Bookmarks` (JSON), `<profile>/History` (SQLite `urls`), `<profile>/Preferences` (search).
+//    • Firefox: `profiles.ini`, `<profile>/places.sqlite` (`moz_bookmarks` + `moz_places`).
+//    • Zen (Firefox-based): the same, plus `<profile>/zen-sessions.jsonlz4` (mozLz4 JSON) for its workspaces
+//      (Spaces) and pinned tabs / pinned folders / essentials.
+//    • Safari: `Library/Safari/Bookmarks.plist`, `Library/Safari/History.db` (Full Disk Access required).
+//    • Arc: `Library/Application Support/Arc/StorableSidebar.json` (Spaces + pinned tabs) and its Chromium
+//      history.
+//  Never read: passwords, cookies, credit cards, autofill, sessions. Those files are not opened at all.
+//
+
+import Foundation
+
+// MARK: - Sources
+
+/// Where the importer looks. Tests point `home` at a temporary folder of generated browser profiles; the app
+/// uses the real home folder. `appLocator` finds an installed app for its icon (NSWorkspace in the app).
+nonisolated struct ImportSources: Sendable {
+    var home: URL
+    var appLocator: @Sendable (String) -> URL?
+
+    static func live(home: URL? = nil, appLocator: @escaping @Sendable (String) -> URL?) -> ImportSources {
+        ImportSources(home: home ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true), appLocator: appLocator)
+    }
+}
+
+nonisolated enum BrowserFamily: Sendable {
+    case chromium, firefox, safari, arc, zen
+}
+
+/// The browsers Aere can import from.
+nonisolated enum BrowserKind: String, CaseIterable, Sendable, Identifiable {
+    case safari, chrome, arc, brave, edge, firefox, zen, vivaldi, opera, chromium
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .safari: "Safari"
+        case .chrome: "Chrome"
+        case .arc: "Arc"
+        case .brave: "Brave"
+        case .edge: "Edge"
+        case .firefox: "Firefox"
+        case .zen: "Zen"
+        case .vivaldi: "Vivaldi"
+        case .opera: "Opera"
+        case .chromium: "Chromium"
+        }
+    }
+
+    /// The main bundle identifier (the stable channel).
+    var bundleIdentifier: String { bundleIdentifiers[0] }
+
+    /// Every bundle identifier an installed copy of this browser may have: the stable app first, then its
+    /// other channels (Beta, Dev, Canary, Nightly, Developer Edition, GX). The app's icon is looked up under
+    /// each in turn (`BrowserImporter.locateApp`).
+    var bundleIdentifiers: [String] {
+        switch self {
+        case .safari: ["com.apple.Safari", "com.apple.SafariTechnologyPreview"]
+        case .chrome: ["com.google.Chrome", "com.google.Chrome.beta", "com.google.Chrome.dev", "com.google.Chrome.canary"]
+        case .arc: ["company.thebrowser.Browser"]
+        case .brave: ["com.brave.Browser", "com.brave.Browser.beta", "com.brave.Browser.dev", "com.brave.Browser.nightly"]
+        case .edge: ["com.microsoft.edgemac", "com.microsoft.edgemac.Beta", "com.microsoft.edgemac.Dev",
+                     "com.microsoft.edgemac.Canary"]
+        case .firefox: ["org.mozilla.firefox", "org.mozilla.firefoxdeveloperedition", "org.mozilla.nightly"]
+        case .zen: ["app.zen-browser.zen", "app.zen-browser.twilight"]
+        case .vivaldi: ["com.vivaldi.Vivaldi", "com.vivaldi.Vivaldi.snapshot"]
+        case .opera: ["com.operasoftware.Opera", "com.operasoftware.OperaNext", "com.operasoftware.OperaDeveloper",
+                      "com.operasoftware.OperaGX"]
+        case .chromium: ["org.chromium.Chromium"]
+        }
+    }
+
+    var family: BrowserFamily {
+        switch self {
+        case .safari: .safari
+        case .firefox: .firefox
+        case .zen: .zen
+        case .arc: .arc
+        default: .chromium
+        }
+    }
+
+    /// The browser's data folder, relative to the home folder.
+    var dataPath: String {
+        switch self {
+        case .safari: "Library/Safari"
+        case .chrome: "Library/Application Support/Google/Chrome"
+        case .arc: "Library/Application Support/Arc"
+        case .brave: "Library/Application Support/BraveSoftware/Brave-Browser"
+        case .edge: "Library/Application Support/Microsoft Edge"
+        case .firefox: "Library/Application Support/Firefox"
+        case .zen: "Library/Application Support/zen"
+        case .vivaldi: "Library/Application Support/Vivaldi"
+        case .opera: "Library/Application Support/com.operasoftware.Opera"
+        case .chromium: "Library/Application Support/Chromium"
+        }
+    }
+}
+
+// MARK: - Results
+
+/// A bookmark or a bookmark folder.
+nonisolated struct ImportedBookmark: Sendable, Equatable {
+    var title: String
+    var url: URL?
+    var children: [ImportedBookmark] = []
+
+    var isFolder: Bool { url == nil }
+
+    static func folder(_ title: String, _ children: [ImportedBookmark]) -> ImportedBookmark {
+        ImportedBookmark(title: title, url: nil, children: children)
+    }
+
+    /// Number of links (not folders) in this subtree.
+    var linkCount: Int { (url == nil ? 0 : 1) + children.reduce(0) { $0 + $1.linkCount } }
+}
+
+nonisolated struct ImportedHistoryEntry: Sendable, Equatable {
+    var url: URL
+    var title: String
+    var visitCount: Int
+    var lastVisit: Date
+}
+
+/// One Arc Space and what is pinned in it.
+nonisolated struct ImportedSpace: Sendable, Equatable {
+    var name: String
+    var pinned: [ImportedBookmark]
+}
+
+/// A browser profile (Chromium browsers and Firefox can have several).
+nonisolated struct BrowserProfile: Sendable, Equatable, Identifiable {
+    /// Folder name relative to the browser's data folder (e.g. `Default`, `Profile 1`).
+    var id: String
+    var name: String
+}
+
+/// A browser found on this Mac.
+nonisolated struct DetectedBrowser: Sendable, Identifiable {
+    var kind: BrowserKind
+    var dataURL: URL
+    var appURL: URL?
+    var profiles: [BrowserProfile]
+
+    var id: String { kind.rawValue }
+}
+
+/// Everything read from one browser profile, ready to hand to the Workspace.
+nonisolated struct BrowserImportPayload: Sendable {
+    var source: String
+    /// Top-level bookmark entries (links and folders), as they should appear inside the "From <Browser>" folder.
+    var bookmarks: [ImportedBookmark] = []
+    var history: [ImportedHistoryEntry] = []
+    var spaces: [ImportedSpace] = []
+    var searchEngine: SearchEngine?
+    /// Parts that could not be read (shown in the summary, never fatal).
+    var problems: [String] = []
+
+    var bookmarkCount: Int { bookmarks.reduce(0) { $0 + $1.linkCount } }
+    var pinnedCount: Int { spaces.reduce(0) { $0 + $1.pinned.reduce(0) { $0 + $1.linkCount } } }
+    var isEmpty: Bool { bookmarks.isEmpty && history.isEmpty && spaces.isEmpty }
+}
+
+nonisolated enum BrowserImportError: Error, Equatable, LocalizedError {
+    /// macOS refused to let Aere read the files (Safari needs Full Disk Access).
+    case permissionDenied(BrowserKind)
+    /// Nothing importable was found.
+    case nothingFound(String)
+    case unreadable(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .permissionDenied(let kind): "macOS keeps \(kind.displayName)'s data private until Aere has Full Disk Access."
+        case .nothingFound(let source): "Aere found no bookmarks or history in \(source)."
+        case .unreadable(let what): "Aere couldn't read \(what)."
+        }
+    }
+}
+
+// MARK: - Importer
+
+nonisolated enum BrowserImporter {
+    /// History older than this is left behind.
+    static let historyWindow: TimeInterval = 90 * 24 * 3600
+    /// At most this many history entries (most recent first).
+    static let historyLimit = 10_000
+    /// At most this many bookmarks per import, and folders at most this deep (deeper ones are flattened).
+    static let bookmarkLimit = 5_000
+    static let maxFolderDepth = 8
+    /// Files larger than this are refused (a bookmarks JSON or plist this big is not a real one).
+    static let maxFileSize = 64 * 1024 * 1024
+
+    // MARK: Detection
+
+    /// Browsers with data under `sources.home`, in `BrowserKind` order. A browser counts as found when its data
+    /// folder exists (an installed browser that was never used has nothing to import).
+    static func detect(_ sources: ImportSources) -> [DetectedBrowser] {
+        let fm = FileManager.default
+        return BrowserKind.allCases.compactMap { kind in
+            let data = sources.home.appendingPathComponent(kind.dataPath, isDirectory: true)
+            var isDirectory: ObjCBool = false
+            guard fm.fileExists(atPath: data.path, isDirectory: &isDirectory), isDirectory.boolValue else { return nil }
+            let profiles: [BrowserProfile]
+            switch kind.family {
+            case .chromium: profiles = chromiumProfiles(at: data, flat: kind == .opera)
+            case .arc: profiles = chromiumProfiles(at: data.appendingPathComponent("User Data", isDirectory: true), flat: false)
+            case .firefox, .zen: profiles = firefoxProfiles(at: data)
+            case .safari: profiles = []
+            }
+            return DetectedBrowser(kind: kind, dataURL: data, appURL: locateApp(kind, sources.appLocator),
+                                   profiles: profiles)
+        }
+    }
+
+    /// The installed app for `kind`: the first bundle identifier (stable channel first) the locator knows.
+    static func locateApp(_ kind: BrowserKind, _ locator: @Sendable (String) -> URL?) -> URL? {
+        for identifier in kind.bundleIdentifiers {
+            if let url = locator(identifier) { return url }
+        }
+        return nil
+    }
+
+    /// Profiles listed in Chromium's `Local State` (`profile.info_cache`), else a `Default` folder. Opera keeps
+    /// one profile in the data folder itself (`flat`).
+    static func chromiumProfiles(at root: URL, flat: Bool) -> [BrowserProfile] {
+        if flat { return [BrowserProfile(id: "", name: "Default")] }
+        var profiles: [BrowserProfile] = []
+        if let data = readSmallFile(root.appendingPathComponent("Local State")),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let cache = (json["profile"] as? [String: Any])?["info_cache"] as? [String: Any] {
+            for (folder, info) in cache {
+                guard isSafePathComponent(folder) else { continue }
+                let name = ((info as? [String: Any])?["name"] as? String).map { PageText.singleLine($0, limit: 80) }
+                profiles.append(BrowserProfile(id: folder, name: name?.isEmpty == false ? name! : folder))
+            }
+        }
+        if profiles.isEmpty, FileManager.default.fileExists(atPath: root.appendingPathComponent("Default").path) {
+            profiles = [BrowserProfile(id: "Default", name: "Default")]
+        }
+        // Default first, then by name.
+        return profiles.sorted { ($0.id == "Default" ? 0 : 1, $0.name) < ($1.id == "Default" ? 0 : 1, $1.name) }
+    }
+
+    /// Profiles from Firefox's `profiles.ini` (the default one first).
+    static func firefoxProfiles(at root: URL) -> [BrowserProfile] {
+        guard let data = readSmallFile(root.appendingPathComponent("profiles.ini")),
+              let text = String(data: data, encoding: .utf8) else { return [] }
+        var profiles: [BrowserProfile] = []
+        var defaultPath: String?
+        var section: [String: String] = [:]
+        var sectionName = ""
+        func flush() {
+            if sectionName.hasPrefix("Install"), let path = section["Default"] { defaultPath = path }
+            if sectionName.hasPrefix("Profile"), let path = section["Path"] {
+                let relative = section["IsRelative"] != "0"
+                // Only profiles inside the Firefox folder are read (absolute paths elsewhere are ignored).
+                if relative, path.split(separator: "/", omittingEmptySubsequences: false).allSatisfy({ isSafePathComponent(String($0)) }),
+                   !profiles.contains(where: { $0.id == path }) {
+                    let name = section["Name"].map { PageText.singleLine($0, limit: 80) }
+                    profiles.append(BrowserProfile(id: path, name: name?.isEmpty == false ? name! : path))
+                    if section["Default"] == "1", defaultPath == nil { defaultPath = path }
+                }
+            }
+        }
+        for rawLine in text.split(whereSeparator: \.isNewline) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("[") && line.hasSuffix("]") {
+                flush()
+                sectionName = String(line.dropFirst().dropLast())
+                section = [:]
+            } else if let eq = line.firstIndex(of: "=") {
+                section[String(line[..<eq])] = String(line[line.index(after: eq)...])
+            }
+        }
+        flush()
+        return profiles.sorted { ($0.id == defaultPath ? 0 : 1, $0.name) < ($1.id == defaultPath ? 0 : 1, $1.name) }
+    }
+
+    // MARK: Loading
+
+    /// Reads everything importable from `browser` (`profileID` picks a Chromium/Firefox profile; nil = the
+    /// first). Throws `.permissionDenied` when macOS blocks the files and `.nothingFound` when there is
+    /// nothing to bring over.
+    static func load(_ browser: DetectedBrowser, profileID: String? = nil, now: Date = Date()) throws -> BrowserImportPayload {
+        let scratch = FileManager.default.temporaryDirectory
+            .appendingPathComponent("aere-import-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        try? FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+
+        // A data folder macOS keeps private (Chrome, Brave and Edge answer "Operation not permitted" to an app
+        // without Full Disk Access) looks empty from outside: say so instead of reporting "nothing found".
+        if browser.kind.family != .safari {
+            do { _ = try FileManager.default.contentsOfDirectory(atPath: browser.dataURL.path) } catch {
+                if isPermissionError(error) { throw BrowserImportError.permissionDenied(browser.kind) }
+            }
+        }
+
+        do {
+            return try loadPayload(browser, profileID: profileID, scratch: scratch, now: now)
+        } catch BrowserImportError.permissionDenied {
+            // The helpers below don't know which browser they read for (they say Safari); the answer names `browser`.
+            throw BrowserImportError.permissionDenied(browser.kind)
+        }
+    }
+
+    private static func loadPayload(_ browser: DetectedBrowser, profileID: String?, scratch: URL,
+                                    now: Date) throws -> BrowserImportPayload {
+        var payload = BrowserImportPayload(source: browser.kind.displayName)
+        let profile = profileID.flatMap { id in browser.profiles.first { $0.id == id } } ?? browser.profiles.first
+        switch browser.kind.family {
+        case .chromium:
+            let folder = profile.map { $0.id.isEmpty ? browser.dataURL : browser.dataURL.appendingPathComponent($0.id) }
+                ?? browser.dataURL.appendingPathComponent("Default")
+            try loadChromium(folder: folder, into: &payload, scratch: scratch, now: now)
+        case .arc:
+            try loadArc(browser, profile: profile, into: &payload, scratch: scratch, now: now)
+        case .firefox, .zen:
+            guard let profile else { throw BrowserImportError.nothingFound(browser.kind.displayName) }
+            let folder = browser.dataURL.appendingPathComponent(profile.id, isDirectory: true)
+            try loadFirefox(folder: folder, into: &payload, scratch: scratch, now: now)
+            if browser.kind == .zen { loadZenSessions(folder: folder, into: &payload) }
+        case .safari:
+            try loadSafari(folder: browser.dataURL, into: &payload, scratch: scratch, now: now)
+        }
+        if payload.isEmpty {
+            if let problem = payload.problems.first { throw BrowserImportError.unreadable(problem) }
+            throw BrowserImportError.nothingFound(browser.kind.displayName)
+        }
+        return payload
+    }
+
+    /// A Netscape bookmarks file (what every browser's "Export Bookmarks" writes).
+    static func loadBookmarksFile(_ url: URL) throws -> BrowserImportPayload {
+        guard let data = try? readFile(url), let html = String(data: data, encoding: .utf8)
+                ?? String(data: data, encoding: .isoLatin1) else {
+            throw BrowserImportError.unreadable(url.lastPathComponent)
+        }
+        let bookmarks = BrowserImportFormats.netscapeBookmarks(html)
+        guard !bookmarks.isEmpty else { throw BrowserImportError.nothingFound(url.lastPathComponent) }
+        return BrowserImportPayload(source: url.lastPathComponent, bookmarks: capped(bookmarks))
+    }
+
+    private static func loadChromium(folder: URL, into payload: inout BrowserImportPayload, scratch: URL,
+                                     now: Date) throws {
+        let fm = FileManager.default
+        let bookmarksURL = folder.appendingPathComponent("Bookmarks")
+        if fm.fileExists(atPath: bookmarksURL.path) {
+            do {
+                let data = try readFile(bookmarksURL)
+                payload.bookmarks = capped(try BrowserImportFormats.chromiumBookmarks(data))
+            } catch let error as BrowserImportError {
+                throw error
+            } catch {
+                payload.problems.append("bookmarks")
+            }
+        }
+        let historyURL = folder.appendingPathComponent("History")
+        if fm.fileExists(atPath: historyURL.path) {
+            do {
+                let copy = try copyDatabase(historyURL, to: scratch)
+                payload.history = try BrowserImportFormats.chromiumHistory(copy, since: now.addingTimeInterval(-historyWindow),
+                                                                         limit: historyLimit)
+            } catch let error as BrowserImportError {
+                throw error
+            } catch {
+                payload.problems.append("history")
+            }
+        }
+        if let data = readSmallFile(folder.appendingPathComponent("Preferences")) {
+            payload.searchEngine = BrowserImportFormats.chromiumSearchEngine(data)
+        }
+    }
+
+    private static func loadArc(_ browser: DetectedBrowser, profile: BrowserProfile?, into payload: inout BrowserImportPayload,
+                                scratch: URL, now: Date) throws {
+        let sidebarURL = browser.dataURL.appendingPathComponent("StorableSidebar.json")
+        if FileManager.default.fileExists(atPath: sidebarURL.path) {
+            do {
+                payload.spaces = try BrowserImportFormats.arcSpaces(try readFile(sidebarURL)).map { space in
+                    ImportedSpace(name: space.name, pinned: capped(space.pinned))
+                }
+            } catch let error as BrowserImportError {
+                throw error
+            } catch {
+                payload.problems.append("the Arc sidebar")
+            }
+        }
+        let userData = browser.dataURL.appendingPathComponent("User Data", isDirectory: true)
+        let folder = userData.appendingPathComponent(profile?.id ?? "Default", isDirectory: true)
+        if FileManager.default.fileExists(atPath: folder.path) {
+            var chromium = BrowserImportPayload(source: payload.source)
+            try loadChromium(folder: folder, into: &chromium, scratch: scratch, now: now)
+            payload.history = chromium.history
+            payload.searchEngine = chromium.searchEngine
+            payload.problems += chromium.problems
+            // Arc keeps its pinned tabs in the sidebar file; a Bookmarks file there is rarely used but kept.
+            payload.bookmarks = chromium.bookmarks
+        }
+    }
+
+    private static func loadFirefox(folder: URL, into payload: inout BrowserImportPayload, scratch: URL,
+                                    now: Date) throws {
+        let places = folder.appendingPathComponent("places.sqlite")
+        guard FileManager.default.fileExists(atPath: places.path) else {
+            throw BrowserImportError.nothingFound(payload.source)
+        }
+        let copy = try copyDatabase(places, to: scratch)
+        do {
+            payload.bookmarks = capped(try BrowserImportFormats.firefoxBookmarks(copy))
+        } catch {
+            payload.problems.append("bookmarks")
+        }
+        do {
+            payload.history = try BrowserImportFormats.firefoxHistory(copy, since: now.addingTimeInterval(-historyWindow),
+                                                                    limit: historyLimit)
+        } catch {
+            payload.problems.append("history")
+        }
+    }
+
+    /// Zen's workspaces and pinned tabs from `zen-sessions.jsonlz4`. A missing file is normal (a profile that
+    /// never ran Zen's workspaces); an unreadable one is a problem note, never fatal.
+    private static func loadZenSessions(folder: URL, into payload: inout BrowserImportPayload) {
+        let url = folder.appendingPathComponent("zen-sessions.jsonlz4")
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        do {
+            payload.spaces = try BrowserImportFormats.zenSpaces(try readFile(url)).map { space in
+                ImportedSpace(name: space.name, pinned: capped(space.pinned))
+            }
+        } catch {
+            payload.problems.append("Zen's workspaces")
+        }
+    }
+
+    private static func loadSafari(folder: URL, into payload: inout BrowserImportPayload, scratch: URL,
+                                   now: Date) throws {
+        let fm = FileManager.default
+        let bookmarksURL = folder.appendingPathComponent("Bookmarks.plist")
+        let historyURL = folder.appendingPathComponent("History.db")
+        // Without Full Disk Access even listing ~/Library/Safari fails, so probe the folder first.
+        if (try? fm.contentsOfDirectory(atPath: folder.path)) == nil, fm.fileExists(atPath: folder.path) {
+            throw BrowserImportError.permissionDenied(.safari)
+        }
+        if fm.fileExists(atPath: bookmarksURL.path) {
+            do {
+                payload.bookmarks = capped(try BrowserImportFormats.safariBookmarks(try readFile(bookmarksURL)))
+            } catch let error as BrowserImportError {
+                if case .unreadable = error { payload.problems.append("bookmarks") } else { throw mapSafari(error) }
+            } catch {
+                if isPermissionError(error) { throw BrowserImportError.permissionDenied(.safari) }
+                payload.problems.append("bookmarks")
+            }
+        }
+        if fm.fileExists(atPath: historyURL.path) {
+            do {
+                let copy = try copyDatabase(historyURL, to: scratch)
+                payload.history = try BrowserImportFormats.safariHistory(copy, since: now.addingTimeInterval(-historyWindow),
+                                                                       limit: historyLimit)
+            } catch let error as BrowserImportError {
+                throw mapSafari(error)
+            } catch {
+                payload.problems.append("history")
+            }
+        }
+    }
+
+    private static func mapSafari(_ error: BrowserImportError) -> BrowserImportError {
+        if case .permissionDenied = error { return .permissionDenied(.safari) }
+        return error
+    }
+
+    // MARK: Helpers
+
+    /// Copies a SQLite database and its `-wal` / `-shm` / `-journal` companions (the browser may hold it open
+    /// and locked) into `scratch`, and returns the copy's URL.
+    static func copyDatabase(_ url: URL, to scratch: URL) throws -> URL {
+        let fm = FileManager.default
+        let folder = scratch.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let destination = folder.appendingPathComponent(url.lastPathComponent)
+        do {
+            try fm.copyItem(at: url, to: destination)
+        } catch {
+            if isPermissionError(error) { throw BrowserImportError.permissionDenied(.safari) }
+            throw error
+        }
+        for suffix in ["-wal", "-shm", "-journal"] {
+            let companion = URL(fileURLWithPath: url.path + suffix)
+            if fm.fileExists(atPath: companion.path) {
+                try? fm.copyItem(at: companion, to: URL(fileURLWithPath: destination.path + suffix))
+            }
+        }
+        return destination
+    }
+
+    /// Reads a file of at most `maxFileSize` bytes, turning macOS privacy refusals into `.permissionDenied`.
+    static func readFile(_ url: URL) throws -> Data {
+        do {
+            // Only a regular file (after following links): a link to a device or a pipe would never end.
+            let values = try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+            guard values?.isRegularFile == true, (values?.fileSize ?? 0) <= maxFileSize else {
+                if values == nil { return try Data(contentsOf: url, options: .mappedIfSafe) }
+                throw BrowserImportError.unreadable(url.lastPathComponent)
+            }
+            return try Data(contentsOf: url, options: .mappedIfSafe)
+        } catch let error as BrowserImportError {
+            throw error
+        } catch {
+            if isPermissionError(error) { throw BrowserImportError.permissionDenied(.safari) }
+            throw error
+        }
+    }
+
+    static func readSmallFile(_ url: URL) -> Data? {
+        let values = try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+        guard values?.isRegularFile == true, (values?.fileSize ?? 0) <= 8 * 1024 * 1024 else { return nil }
+        return try? Data(contentsOf: url)
+    }
+
+    /// EPERM / EACCES, or Cocoa's "no permission" — what macOS privacy protection (TCC) returns.
+    static func isPermissionError(_ error: Error) -> Bool {
+        let ns = error as NSError
+        if ns.domain == NSCocoaErrorDomain, ns.code == NSFileReadNoPermissionError { return true }
+        if ns.domain == NSPOSIXErrorDomain, ns.code == Int(EPERM) || ns.code == Int(EACCES) { return true }
+        if let underlying = ns.userInfo[NSUnderlyingErrorKey] as? Error { return isPermissionError(underlying) }
+        return false
+    }
+
+    static func isSafePathComponent(_ name: String) -> Bool {
+        !name.isEmpty && name != "." && name != ".." && !name.contains("/") && !name.contains("\0")
+    }
+
+    /// Caps a bookmark tree at `bookmarkLimit` links and `maxFolderDepth` levels (deeper folders are flattened
+    /// into their parent at the limit), drops non-web links and empty folders.
+    static func capped(_ nodes: [ImportedBookmark]) -> [ImportedBookmark] {
+        var budget = bookmarkLimit
+        func walk(_ nodes: [ImportedBookmark], depth: Int) -> [ImportedBookmark] {
+            var result: [ImportedBookmark] = []
+            for node in nodes {
+                guard budget > 0 else { break }
+                if let url = node.url {
+                    guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { continue }
+                    budget -= 1
+                    result.append(ImportedBookmark(title: PageText.singleLine(node.title, limit: 300), url: url))
+                } else if depth >= maxFolderDepth {
+                    result += walk(node.children, depth: depth)
+                } else {
+                    let children = walk(node.children, depth: depth + 1)
+                    if !children.isEmpty {
+                        let title = PageText.singleLine(node.title, limit: 120)
+                        result.append(.folder(title.isEmpty ? "Folder" : title, children))
+                    }
+                }
+            }
+            return result
+        }
+        return walk(nodes, depth: 0)
+    }
+}

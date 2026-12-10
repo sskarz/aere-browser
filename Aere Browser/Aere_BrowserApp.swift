@@ -1,0 +1,1450 @@
+//
+//  Aere_BrowserApp.swift
+//  Aere Browser
+//
+//  Created by Sanskar Thapa on 12/2/26.
+//
+
+import AppKit
+import Foundation
+import Observation
+import os
+import SwiftUI
+import WebKit
+
+struct AereLaunchOptions: Sendable {
+    static var current = AereLaunchOptions.parse(
+        arguments: ProcessInfo.processInfo.arguments,
+        environment: ProcessInfo.processInfo.environment,
+        createDirectories: ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
+    )
+
+    let isXCTestHost: Bool
+    let isUITesting: Bool
+    let isNonIntrusiveTesting: Bool
+    let reduceMotion: Bool
+    let storageID: String
+    let explicitStorageID: Bool
+    let isolatedStorageRoot: URL
+    let downloadsDirectory: URL
+    let seedFixture: String
+    let interfaceStyle: String?
+    let fixtureBaseURL: URL?
+    let fixtureSecondaryURL: URL?
+    let extensionFixtureDir: URL?
+    /// Search URL with `%s` for the query (`AERE_SEARCH_URL_TEMPLATE`; tests point it at the fixture server).
+    let searchURLTemplate: String?
+    /// Idle time before a background tab's web view is freed (`--hibernation-threshold-seconds=N`).
+    let hibernationThreshold: TimeInterval
+    /// (Many-tab idle) The background-tab budget and the glance rule: `--background-tab-budget=N`,
+    /// `--glance-hibernate-seconds=N`, `--glance-visible-seconds=N`, `--background-tab-delay-seconds=N`. On in the real app,
+    /// off under the XCTest host unless a flag is passed.
+    let backgroundTabs: BackgroundTabBudget.Configuration
+    /// Idle time before a Today tab or Easel is archived (`--archive-threshold-seconds=N`).
+    let archiveThreshold: TimeInterval
+    /// How long archived tabs and Easels stay restorable (`--archive-retention-seconds=N`, default 30 days).
+    let archiveRetention: TimeInterval
+    /// (M14) `--live-folder-refresh-seconds=N`: between two automatic Live Folder refreshes (default 30 minutes).
+    let liveFolderRefreshInterval: TimeInterval
+    /// (M14) `--live-folder-timeout-seconds=N`: how long a feed fetch may take (default 20 seconds).
+    let liveFolderFetchTimeout: TimeInterval
+    /// (M16d) `--history-dwell-seconds=N`: how long the user must stay on a page before its text may be indexed (default 20).
+    let historyDwellSeconds: TimeInterval
+    /// (M8) `--show-onboarding` forces the onboarding window; `--skip-onboarding` suppresses it. Under the test
+    /// host onboarding only appears with `--show-onboarding`, or with `--onboarding-if-needed` (which applies
+    /// the real first-launch rule).
+    let showOnboarding: Bool
+    let skipOnboarding: Bool
+    /// (M17) `--external-links-as-tabs`: links from other apps open as tabs in the front window instead of going
+    /// through Air Traffic Control (the benchmark opens its page set this way, as `open -a` does in Safari / Chrome).
+    let externalLinksAsTabs: Bool
+    let onboardingIfNeeded: Bool
+    /// (M8) `--onboarding-scene=<id>` starts onboarding at that scene (`welcome`, `spaces`, … `import`, `done`).
+    let onboardingStartScene: String?
+    /// (M8) `--onboarding-manual-clock`: onboarding's clock only moves when a test advances it.
+    let onboardingManualClock: Bool
+    /// (M8) `--import-home=<path>`: where the importer looks for other browsers' data instead of the home folder.
+    let importHome: URL?
+    /// (Importers) `--import-installed-apps=<bundle id>,<bundle id>`: with `--import-home`, these bundle ids count
+    /// as installed apps (`<import home>/Applications/<id>.app`); every other browser is "not installed".
+    let importInstalledApps: Set<String>
+    /// (M9) `--blocklist-urls=<url>,<url>`: the filter lists to use instead of EasyList and EasyPrivacy (tests
+    /// point them at the fixture server; under the XCTest host nothing else is ever fetched).
+    let blocklistURLs: [URL]?
+    /// (M9) `--blocklist-update-interval-seconds=N`: how old a filter list gets before it's fetched again (a week).
+    let blocklistUpdateInterval: TimeInterval
+    /// (M12d) `--translation-target=<language>`: the preferred language translation compares pages with (instead
+    /// of the system's first preferred language). Under the test host without it: English.
+    let translationPreferredLanguage: String?
+    /// (M16a) The real on-device model is used only outside tests, or under the XCTest host when `AERE_REAL_AI=1` is in
+    /// the environment AND `--ai-engine=apple` is passed (the opt-in `RealAIE2ETests`). Otherwise `FakeAIEngine`.
+    let aiUsesRealEngine: Bool
+    /// (M16a) The simulated power state under tests: `--ai-battery-percent=N`, `--ai-on-battery`, `--ai-low-power`,
+    /// `--ai-thermal=nominal|fair|serious|critical`.
+    let aiPower: AIPowerSnapshot
+
+    static let defaultHibernationThreshold: TimeInterval = 30 * 60
+    static let defaultArchiveThreshold: TimeInterval = 12 * 60 * 60
+
+    /// The SQLite database: `~/Library/Application Support/Aere Browser/aere.sqlite` (Release; the Dev build uses
+    /// `Aere Browser Dev/`, see `AereBuildIdentity.storageFolderName`), or inside `/tmp/aere-uitest-<id>/` under
+    /// `--ui-testing`.
+    var databaseURL: URL { isolatedStorageRoot.appendingPathComponent(AereStore.fileName, isDirectory: false) }
+
+    var userDefaultsSuiteName: String? {
+        isUITesting ? "\(AereBuildIdentity.current.testNamePrefix).uitest.\(storageID)" : nil
+    }
+
+    var isolatedUserDefaults: UserDefaults {
+        userDefaultsSuiteName.flatMap(UserDefaults.init(suiteName:)) ?? .standard
+    }
+
+    static func isValidStorageID(_ candidate: String) -> Bool {
+        guard !candidate.isEmpty, !candidate.contains(".."), !candidate.contains("/"), !candidate.contains("\\") else {
+            return false
+        }
+        if UUID(uuidString: candidate) != nil { return true }
+        return candidate.allSatisfy { char in
+            char.isASCII && (char.isLetter || char.isNumber || char == "-" || char == "_")
+        }
+    }
+
+    static func parse(arguments: [String], environment: [String: String], createDirectories: Bool = true) -> AereLaunchOptions {
+        let isXCTestHost = (environment["XCTestConfigurationFilePath"]
+            ?? ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"]) != nil
+        let isUITesting = arguments.contains("--ui-testing") || isXCTestHost
+        let explicitID = value(forPrefix: "--ui-testing-storage-id=", in: arguments).flatMap { isValidStorageID($0) ? $0 : nil }
+        let storageID = explicitID ?? UUID().uuidString
+
+        let isolatedStorageRoot: URL
+        if isUITesting {
+            isolatedStorageRoot = URL(fileURLWithPath: "/tmp", isDirectory: true)
+                .appendingPathComponent("aere-uitest-\(storageID)", isDirectory: true)
+        } else {
+            let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            // (#179) Per build identity: Release keeps "Aere Browser", Dev gets "Aere Browser Dev" (never shared).
+            isolatedStorageRoot = appSupport.appendingPathComponent(AereBuildIdentity.current.storageFolderName,
+                                                                    isDirectory: true)
+        }
+        if createDirectories {
+            try? FileManager.default.createDirectory(at: isolatedStorageRoot, withIntermediateDirectories: true)
+        }
+
+        let downloadsDirectory: URL
+        if let customDownloads = value(forPrefix: "--ui-testing-downloads-dir=", in: arguments), !customDownloads.isEmpty {
+            downloadsDirectory = URL(fileURLWithPath: customDownloads, isDirectory: true)
+        } else if isUITesting {
+            downloadsDirectory = isolatedStorageRoot.appendingPathComponent("Downloads", isDirectory: true)
+        } else {
+            downloadsDirectory = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+                ?? isolatedStorageRoot.appendingPathComponent("Downloads", isDirectory: true)
+        }
+        if createDirectories {
+            try? FileManager.default.createDirectory(at: downloadsDirectory, withIntermediateDirectories: true)
+        }
+
+        func seconds(_ prefix: String, default fallback: TimeInterval) -> TimeInterval {
+            guard let raw = value(forPrefix: prefix, in: arguments), let value = TimeInterval(raw), value > 0,
+                  value.isFinite else { return fallback }
+            return value
+        }
+        let blocklistURLs = value(forPrefix: "--blocklist-urls=", in: arguments).map { raw in
+            raw.split(separator: ",").compactMap { URL(string: String($0)) }.filter {
+                ["http", "https"].contains($0.scheme?.lowercased() ?? "") && $0.host != nil
+            }
+        }
+        let importHome = value(forPrefix: "--import-home=", in: arguments).map {
+            URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath, isDirectory: true).standardizedFileURL
+        }
+
+        return AereLaunchOptions(
+            isXCTestHost: isXCTestHost,
+            isUITesting: isUITesting,
+            isNonIntrusiveTesting: arguments.contains("--non-intrusive-testing") || isUITesting,
+            reduceMotion: arguments.contains("--reduce-motion"),
+            storageID: storageID,
+            explicitStorageID: explicitID != nil,
+            isolatedStorageRoot: isolatedStorageRoot,
+            downloadsDirectory: downloadsDirectory,
+            seedFixture: value(forPrefix: "--seed-fixture=", in: arguments) ?? "empty",
+            interfaceStyle: value(forFlag: "-AppleInterfaceStyle", in: arguments),
+            fixtureBaseURL: environment["AERE_FIXTURE_BASE_URL"].flatMap(URL.init(string:)),
+            fixtureSecondaryURL: environment["AERE_FIXTURE_SECONDARY_URL"].flatMap(URL.init(string:)),
+            extensionFixtureDir: environment["AERE_EXTENSION_FIXTURE_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) },
+            searchURLTemplate: environment["AERE_SEARCH_URL_TEMPLATE"].flatMap { $0.contains("%s") ? $0 : nil },
+            hibernationThreshold: seconds("--hibernation-threshold-seconds=", default: defaultHibernationThreshold),
+            backgroundTabs: BackgroundTabBudget.Configuration.parse(arguments: arguments, underTests: isUITesting),
+            archiveThreshold: seconds("--archive-threshold-seconds=", default: defaultArchiveThreshold),
+            archiveRetention: seconds("--archive-retention-seconds=", default: ArchivePolicy.retention),
+            liveFolderRefreshInterval: seconds("--live-folder-refresh-seconds=", default: LiveFolderPolicy.refreshInterval),
+            liveFolderFetchTimeout: seconds("--live-folder-timeout-seconds=", default: LiveFeedLimits.defaultTimeout),
+            historyDwellSeconds: seconds("--history-dwell-seconds=", default: HistoryVectorIndex.defaultDwell),
+            showOnboarding: arguments.contains("--show-onboarding"),
+            skipOnboarding: arguments.contains("--skip-onboarding"),
+            externalLinksAsTabs: arguments.contains("--external-links-as-tabs"),
+            onboardingIfNeeded: arguments.contains("--onboarding-if-needed"),
+            onboardingStartScene: value(forPrefix: "--onboarding-scene=", in: arguments),
+            onboardingManualClock: arguments.contains("--onboarding-manual-clock"),
+            importHome: importHome,
+            importInstalledApps: Set((value(forPrefix: "--import-installed-apps=", in: arguments) ?? "")
+                .split(separator: ",").map(String.init)),
+            blocklistURLs: blocklistURLs,
+            blocklistUpdateInterval: seconds("--blocklist-update-interval-seconds=",
+                                             default: FilterListManager.defaultUpdateInterval),
+            translationPreferredLanguage: TranslationLanguage.normalized(value(forPrefix: "--translation-target=", in: arguments))
+                ?? (isUITesting ? "en" : nil),
+            aiUsesRealEngine: !isUITesting
+                || ((environment["AERE_REAL_AI"] ?? ProcessInfo.processInfo.environment["AERE_REAL_AI"]) == "1"
+                    && arguments.contains("--ai-engine=apple")),
+            aiPower: SimulatedAIPowerSource.snapshot(arguments: arguments)
+        )
+    }
+
+    private static func value(forPrefix prefix: String, in arguments: [String]) -> String? {
+        for argument in arguments where argument.hasPrefix(prefix) && argument.count > prefix.count {
+            return String(argument.dropFirst(prefix.count))
+        }
+        return nil
+    }
+
+    private static func value(forFlag flag: String, in arguments: [String]) -> String? {
+        guard let index = arguments.firstIndex(of: flag), arguments.indices.contains(index + 1) else {
+            return nil
+        }
+        return arguments[index + 1]
+    }
+}
+
+/// App-wide coordinator: launch options, the SQLite store, the Workspace (profiles, Spaces, sidebar), the web
+/// engine and the browser windows. Under the XCTest host it also runs simulated launches
+/// (`startTestSession`) inside this process.
+@MainActor
+@Observable
+final class AereAppController {
+    static let shared = AereAppController()
+
+    private(set) var sessionID = UUID()
+    private(set) var launchOptions: AereLaunchOptions
+    private(set) var receivedExternalURLs: [URL] = []
+    /// (M7) External URLs that were not http/https (or had no host) and were dropped.
+    @ObservationIgnored private(set) var refusedExternalURLs: [URL] = []
+    private(set) var activeMainWindow: NSWindow?
+    private(set) var browserControllers: [BrowserWindowController] = []
+    private(set) var engine: WebKitTabEngine
+    /// (M9) Now Playing + media keys (a recording sink under the XCTest host).
+    @ObservationIgnored private(set) var nowPlaying: NowPlayingController
+    /// (M17 pass 2) Unloads background tabs while macOS reports memory pressure (a simulated source under the
+    /// XCTest host and `--ui-testing`, driven only by tests).
+    @ObservationIgnored private(set) var memoryPressure: MemoryPressureUnloader
+    /// Sparkle auto-update; inert (no network, timers or alerts) in Dev builds, under tests and without a feed + key.
+    let updater: AereUpdater
+    @ObservationIgnored private var settingsObserver: NSObjectProtocol?
+    /// The persistent workspace; nil until the store has opened (the real app opens it asynchronously).
+    @ObservationIgnored private(set) var workspace: Workspace?
+    @ObservationIgnored private(set) var store: AereStore?
+    /// (M7) What went wrong opening the database this session (shown once, in the first window).
+    @ObservationIgnored private(set) var storeIssue: AereStore.OpenIssue?
+    @ObservationIgnored private var hasShownStoreIssue = false
+    /// (M6) Content blocking, Boosts and web extensions for every web view of this session.
+    @ObservationIgnored private(set) var contentServices: WebContentServices?
+    /// (M12c) Saved passwords: the login keychain in the app, an in-memory store under tests.
+    @ObservationIgnored private(set) var passwords: PasswordManager?
+    /// (M12f) Saved addresses (SQLite, per profile).
+    @ObservationIgnored private(set) var addresses: AddressManager?
+    /// (M16a) On-device AI for every feature: queue, policy, engine (the fake under tests), metrics.
+    private(set) var aiService: AIService
+    /// Data-store identifiers removed when the last test session tore down (and any errors).
+    @ObservationIgnored private(set) var lastTeardownDataStoreRemovals: [(id: UUID, error: Error?)] = []
+
+    /// Open Little Arc windows (M5).
+    @ObservationIgnored private(set) var littleArcControllers: [LittleArcWindowController] = []
+    /// Override for where a link from another app goes. Nil (the default) = the Workspace's Air Traffic
+    /// Control rules (M6), which send unmatched links to Little Arc unless a fallback Space is set.
+    @ObservationIgnored var externalURLRouter: ((URL) -> ExternalURLRoute)?
+    /// (M15b) Links clicked inside Aere that Air Traffic Control sent to another Space or Little Arc (tests read it).
+    @ObservationIgnored private(set) var routedInAppLinks: [URL] = []
+
+    /// (M8) The onboarding window while it is up (first run, or replayed from the Command Bar / Settings).
+    @ObservationIgnored private(set) var onboarding: OnboardingWindowController?
+    /// The Settings window (AppKit-owned; made on first use).
+    @ObservationIgnored private(set) var settingsController: AereSettingsWindowController?
+    /// (M8) "Make Aere your default browser" requests this session (recorded, not sent, under tests).
+    @ObservationIgnored private(set) var defaultBrowserRequestCount = 0
+
+    @ObservationIgnored private weak var lastActiveBrowser: BrowserWindowController?
+    @ObservationIgnored private var pendingURLs: [URL] = []
+    @ObservationIgnored private var pendingLittleArcURLs: [URL] = []
+    @ObservationIgnored private var isOpeningStore = false
+    @ObservationIgnored private var wantsWindowAfterLaunch = false
+    private static let log = Logger(subsystem: "com.sanskarthapa.Aere-Browser", category: "app")
+
+    private init() {
+        WebKitTab.pageMenuDecorator = { tab, menu in
+            // The window whose content shows this page (selected tab, Split pane).
+            guard let window = tab.webView?.window,
+                  let controller = AereAppController.shared.browserControllers.first(where: { $0.window === window })
+            else { return }
+            controller.decoratePageMenu(menu, for: tab)
+        }
+        let initialOptions = AereLaunchOptions.current
+        self.launchOptions = initialOptions
+        self.engine = Self.makeEngine(for: initialOptions)
+        self.nowPlaying = NowPlayingController(sink: initialOptions.isXCTestHost ? RecordingNowPlayingSink()
+                                                                                 : SystemNowPlayingSink())
+        let pressureSource: MemoryPressureSource = initialOptions.isUITesting
+            ? SimulatedMemoryPressureSource() : SystemMemoryPressureSource()
+        self.memoryPressure = MemoryPressureUnloader(source: pressureSource)
+        self.updater = AereUpdater(isTesting: initialOptions.isUITesting)
+        self.aiService = AIService.make(for: initialOptions)
+        connectNowPlaying()
+        memoryPressure.workspaces = { [weak self] in self?.openWorkspaces ?? [] }
+        memoryPressure.start()
+        BackgroundTabBudget.shared.configuration = initialOptions.backgroundTabs
+        // (M17 pass 2) Settings changes that open web views follow at once (the refresh rate).
+        settingsObserver = NotificationCenter.default.addObserver(forName: AereSettings.didChangeNotification, object: nil,
+                                                                  queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.engine.refreshRatePreferenceDidChange() }
+        }
+    }
+
+    /// The persistent workspace and every incognito window's (memory pressure looks at all of them).
+    var openWorkspaces: [Workspace] {
+        var list: [Workspace] = workspace.map { [$0] } ?? []
+        for controller in browserControllers where !list.contains(where: { $0 === controller.workspace }) {
+            list.append(controller.workspace)
+        }
+        return list
+    }
+
+    /// Routes every tab's media changes of the current engine to Now Playing.
+    private func connectNowPlaying() {
+        engine.onMediaChange = { [weak self] tab in self?.nowPlaying.tabMediaDidChange(tab) }
+    }
+
+    /// The browser window that menu commands and external URLs go to.
+    var currentBrowser: BrowserWindowController? {
+        if let key = browserControllers.first(where: { $0.window?.isKeyWindow == true }) { return key }
+        if let main = browserControllers.first(where: { $0.window?.isMainWindow == true }) { return main }
+        if let last = lastActiveBrowser, browserControllers.contains(where: { $0 === last }) { return last }
+        return browserControllers.last
+    }
+
+    static func makeEngine(for options: AereLaunchOptions) -> WebKitTabEngine {
+        // Each profile gets its own WKWebsiteDataStore (see WebKitTabEngine); tests use throwaway profiles
+        // whose stores are removed again in teardownTestSession.
+        let engine = WebKitTabEngine(downloadsDirectory: options.downloadsDirectory, isTesting: options.isXCTestHost,
+                                     faviconDirectory: options.isolatedStorageRoot.appendingPathComponent("Favicons", isDirectory: true))
+        // (M12b) Read at each download, so a Settings change applies to the next one.
+        engine.downloads.asksWhereToSave = { AereSettings.shared.askWhereToSaveDownloads }
+        // (M17 pass 2) Read for each new web view; open ones follow a change through `settingsObserver`.
+        engine.matchesDisplayRefreshRate = { AereSettings.shared.matchDisplayRefreshRate }
+        // (M12d) Apple's on-device Translation framework in the app; never under the test host or `--ui-testing`,
+        // where a deterministic fake stands in (no model downloads, no system sheets).
+        let translator: PageTranslator = options.isUITesting ? FakePageTranslator() : AppleTranslator()
+        engine.translation = PageTranslationManager(translator: translator,
+                                                    preferredLanguage: options.translationPreferredLanguage
+                                                        ?? TranslationLanguage.systemPreferred,
+                                                    isTesting: options.isUITesting)
+        // (M12e) Website notifications go to Notification Center in the app; under the XCTest host and `--ui-testing`
+        // a recording sink stands in and UNUserNotificationCenter is never touched (no prompt, banner or sound).
+        let sink: NotificationSink = options.isUITesting ? RecordingNotificationSink() : SystemNotificationSink.shared
+        let notifications = NotificationManager(sink: sink)
+        notifications.revealTab = { id in AereAppController.shared.revealTab(id) }
+        notifications.openURL = { url, profileID in AereAppController.shared.openTab(url, profileID: profileID) }
+        engine.notifications = notifications
+        return engine
+    }
+
+    // MARK: Website notifications (M12e)
+
+    /// A click on a notification: the window showing tab `id` (switching it to the tab's Space) selects it and, in the
+    /// app, comes forward. False when no window has that tab in its sidebar (a Peek or Little Arc page).
+    func revealTab(_ id: UUID) -> Bool {
+        let candidates = browserControllers.filter { $0.workspace.items[id] != nil }
+        let visible = candidates.first { controller in
+            guard let item = controller.workspace.items[id] else { return false }
+            return controller.workspace.isItem(item, visibleIn: controller.currentSpace)
+        }
+        guard let controller = visible ?? candidates.first, controller.reveal(itemID: id) else { return false }
+        bringForward(controller)
+        return true
+    }
+
+    /// Opens `url` in a new tab of a window on `profileID` (the current window when none is), brought forward.
+    func openTab(_ url: URL, profileID: UUID) {
+        let controller = browserControllers.first { $0.currentSpace.profileID == profileID }
+            ?? browserControllers.first { !$0.isIncognito && $0.workspace.profile(profileID) != nil }
+            ?? currentBrowser.flatMap { $0.isIncognito ? nil : $0 }
+        guard let controller else {
+            openBrowserWindow(urls: [url])
+            return
+        }
+        if controller.currentSpace.profileID != profileID,
+           let space = controller.workspace.spaces.first(where: { $0.profileID == profileID }) {
+            controller.switchToSpace(space.id)
+        }
+        controller.openTab(url: url)
+        bringForward(controller)
+    }
+
+    /// Under tests nothing is activated or ordered front (non-intrusive); in the app the window comes forward.
+    private func bringForward(_ controller: BrowserWindowController) {
+        guard !launchOptions.isNonIntrusiveTesting, let window = controller.window else { return }
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    /// (M9) EasyList and EasyPrivacy, or `--blocklist-urls=`. Never the real lists under the XCTest host.
+    static func filterListSources(for options: AereLaunchOptions) -> [FilterListManager.Source] {
+        if let urls = options.blocklistURLs {
+            return urls.map { FilterListManager.Source(name: $0.lastPathComponent.isEmpty ? ($0.host ?? "List")
+                                                       : $0.lastPathComponent, url: $0) }
+        }
+        return options.isXCTestHost ? [] : FilterListManager.defaultSources
+    }
+
+    private func makeWorkspace(store: AereStore?, snapshot: WorkspaceSnapshot) -> Workspace {
+        let workspace = Workspace(store: store, snapshot: snapshot, engine: engine,
+                                  hibernationThreshold: launchOptions.hibernationThreshold,
+                                  archiveThreshold: launchOptions.archiveThreshold,
+                                  archiveRetention: launchOptions.archiveRetention,
+                                  liveFolderRefreshInterval: launchOptions.liveFolderRefreshInterval,
+                                  liveFolderFetchTimeout: launchOptions.liveFolderFetchTimeout)
+        // (M15b) Easel clip pictures as files under the storage root.
+        workspace.easelImages = EaselImageStore(storageRoot: launchOptions.isolatedStorageRoot)
+        // (M14 Capture) Captures as files (+ a sidecar each) under the storage root.
+        workspace.captures = CaptureStore(storageRoot: launchOptions.isolatedStorageRoot)
+        // (M12c) One password manager per session, reached by tabs through the engine.
+        let manager = PasswordManager(backend: Self.makePasswordStore(for: launchOptions), store: store,
+                                      exceptions: snapshot.passwordExceptions, isTesting: launchOptions.isUITesting,
+                                      pasteboardName: "\(AereBuildIdentity.current.testNamePrefix).test-passwords.\(launchOptions.storageID)")
+        passwords?.shutDown()
+        passwords = manager
+        engine.passwords = manager
+        workspace.passwords = manager
+        // (M12f) One address manager per session, like passwords.
+        let addressManager = AddressManager(store: store, addresses: snapshot.addresses)
+        addresses = addressManager
+        engine.addresses = addressManager
+        workspace.addresses = addressManager
+        // (M12e) Notification permissions live in this workspace's site settings.
+        engine.notifications?.workspace = workspace
+        workspace.notifications = engine.notifications
+        // (M15b) Air Traffic Control for links clicked inside Aere (when switched on in the ATC card).
+        workspace.inAppLinkRouter = { [weak self] url, route in
+            guard let self else { return }
+            self.routedInAppLinks.append(url)
+            switch route {
+            case .space(let spaceID): self.openTab(url: url, inSpace: spaceID)
+            case .littleArc(let spaceID): self.openLittleArc(url: url, spaceID: spaceID)
+            case .tab: self.currentBrowser?.openTab(url: url)
+            }
+        }
+        return workspace
+    }
+
+    /// (M6) Content blocking, Boosts and extensions for the session's workspace and launch options.
+    private func makeContentServices() -> WebContentServices {
+        WebContentServices(engine: engine, workspace: workspace, storageRoot: launchOptions.isolatedStorageRoot,
+                           isTesting: launchOptions.isUITesting, filterListSources: Self.filterListSources(for: launchOptions),
+                           filterListUpdateInterval: launchOptions.blocklistUpdateInterval)
+    }
+
+    /// (M12c) The login keychain for the app; never under the XCTest host or `--ui-testing`, where an in-memory
+    /// store per test storage id stands in (it survives `relaunchSession(storageID:)` within the test process).
+    static func makePasswordStore(for options: AereLaunchOptions) -> PasswordStore {
+        if options.isUITesting { return InMemoryPasswordStore.shared(forStorageID: options.storageID) }
+        return KeychainPasswordStore()
+    }
+
+    // MARK: Launch
+
+    /// Real app launch: opens the database off the main thread, builds the Workspace, then opens a window
+    /// (and any URLs that arrived meanwhile). If the database can't be opened the browser still works, with
+    /// nothing saved.
+    func launch() {
+        guard workspace == nil, !isOpeningStore else { return }
+        isOpeningStore = true
+        wantsWindowAfterLaunch = true
+        let url = launchOptions.databaseURL
+        // (M8) No database yet = a fresh install: onboarding runs first.
+        let databaseExisted = FileManager.default.fileExists(atPath: url.path)
+        Task {
+            // Never fails: a damaged file is moved aside, a newer or unreadable one leaves this session unsaved
+            // (M7), and the first window says so.
+            let opened = await AereStore.openRecovering(at: url)
+            self.storeIssue = opened.issue
+            self.store = opened.store
+            self.workspace = self.makeWorkspace(store: opened.store, snapshot: opened.snapshot)
+            self.contentServices = self.makeContentServices()
+            self.isOpeningStore = false
+            let urls = self.pendingURLs
+            self.pendingURLs.removeAll()
+            let littleArcURLs = self.pendingLittleArcURLs
+            self.pendingLittleArcURLs.removeAll()
+            if self.wantsOnboarding(databaseExisted: databaseExisted),
+               let onboarding = self.presentOnboarding(replay: false, startAt: self.onboardingStartScene) {
+                // Links that launched the app open when onboarding ends (the window offers to skip now).
+                self.wantsWindowAfterLaunch = false
+                onboarding.queue(urls + littleArcURLs)
+                return
+            }
+            if self.wantsWindowAfterLaunch || !urls.isEmpty {
+                self.wantsWindowAfterLaunch = false
+                // (M9) The windows of the last session, else one new window; links open in the front one.
+                // (M17) With links to open, the restored windows' selected tabs load only after the links started
+                // loading: launching Aere from a link paints that link first (it was ~130 ms later before).
+                let restored = self.restoreWindows(opened.snapshot.windows, wakesSelections: urls.isEmpty)
+                if let front = restored.first {
+                    for url in urls { front.openTab(url: url) }
+                    if !urls.isEmpty {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + Self.deferredRestoreWakeDelay) {
+                            for controller in restored where controller.window != nil { controller.wakeSelection() }
+                        }
+                    }
+                } else {
+                    self.openBrowserWindow(urls: urls)
+                }
+            }
+            self.handleExternalURLs(littleArcURLs, recording: false)
+        }
+    }
+
+    /// Saves and closes everything (app quit).
+    func prepareForTermination() {
+        // (M14) Notes typed in the last half second are saved before the store closes.
+        for controller in browserControllers { controller.flushNoteEdits() }
+        saveWindowSession()
+        onboarding?.shutDown()
+        for controller in browserControllers where controller.workspace.isIncognito {
+            controller.workspace.shutdown()
+        }
+        workspace?.shutdown()
+        // (M12c) A copied password still on the clipboard doesn't outlive the app.
+        passwords?.shutDown()
+        store?.close()
+    }
+
+    // MARK: Window restore (M9)
+
+    /// Saves the open browser windows of the persistent workspace, front to back (see WindowRestore). With
+    /// `closing`: that window is about to close — it is dropped if others stay open, and kept alone if it is the
+    /// last one (Safari's rule). With nothing open (all closed, then quit) the saved set is left as it is.
+    func saveWindowSession(closing: BrowserWindowController? = nil) {
+        guard let store, let workspace else { return }
+        let open = orderedBrowserControllers.filter { !$0.isIncognito && $0.workspace === workspace }
+        let remaining = open.filter { $0 !== closing }
+        if !remaining.isEmpty {
+            store.saveWindows(remaining.compactMap { $0.windowRecord() })
+        } else if let closing, let record = closing.windowRecord() {
+            store.saveWindows([record])
+        }
+    }
+
+    /// (2026-12-09) Settings ▸ Browsing "Manage Extensions…": the Extensions card (turn on / off, remove) in the front
+    /// non-private browser window, opening one if there is none. Returns the window that shows it.
+    @discardableResult
+    func showExtensionsManager() -> BrowserWindowController? {
+        guard let controller = orderedBrowserControllers.first(where: { !$0.isIncognito }) ?? openBrowserWindow() else {
+            return nil
+        }
+        if !AereLaunchOptions.current.isUITesting {
+            NSApp.activate()
+            controller.window?.makeKeyAndOrderFront(nil)
+        }
+        controller.showExtensions()
+        return controller
+    }
+
+    /// Browser windows front to back (on-screen order first, then any others).
+    private var orderedBrowserControllers: [BrowserWindowController] {
+        let order = NSApp.orderedWindows
+        return browserControllers.enumerated().sorted { a, b in
+            let ia = a.element.window.flatMap { order.firstIndex(of: $0) } ?? Int.max
+            let ib = b.element.window.flatMap { order.firstIndex(of: $0) } ?? Int.max
+            return (ia, a.offset) < (ib, b.offset)
+        }.map(\.element)
+    }
+
+    /// Reopens saved windows (front to back in `records`); windows whose Space is gone are skipped. Returns the
+    /// controllers, front first.
+    /// `wakesSelections: false` (M17, a launch that opens links): the restored windows' selected tabs aren't loaded
+    /// yet, so the link's page gets WebKit's prewarmed web process and the CPU; the caller wakes them afterwards.
+    @discardableResult
+    func restoreWindows(_ records: [WindowRecord], wakesSelections: Bool = true) -> [BrowserWindowController] {
+        guard let workspace else { return [] }
+        let screens = WindowRestore.currentScreens
+        var restored: [BrowserWindowController] = []
+        let usable = records.prefix(Self.maxRestoredWindows).filter { workspace.space($0.spaceID) != nil }
+        // Ordering each window to the front goes back to front; ordering each to the back (tests, never in front of
+        // the user's apps) goes front to back. Either way the first record ends up in front.
+        let nonIntrusive = launchOptions.isNonIntrusiveTesting
+        for record in nonIntrusive ? Array(usable) : usable.reversed() {
+            let frame = WindowRestore.clamped(record.frame, screens: screens)
+            let controller = BrowserWindowController(workspace: workspace, options: launchOptions, spaceID: record.spaceID,
+                                                     contentRect: NSRect(origin: .zero, size: frame.size),
+                                                     wakesSelection: wakesSelections)
+            guard let window = controller.window else { continue }
+            window.setFrame(frame, display: false)
+            controller.applyRestored(record, wakesSelection: wakesSelections)
+            if nonIntrusive {
+                window.isRestorable = false
+                window.orderBack(nil)
+                restored.append(controller)
+            } else {
+                window.makeKeyAndOrderFront(nil)
+                if record.isFullScreen { window.toggleFullScreen(nil) }
+                restored.insert(controller, at: 0)
+            }
+        }
+        browserControllers.append(contentsOf: restored)
+        if let front = restored.first, let window = front.window {
+            lastActiveBrowser = front
+            activeMainWindow = window
+            configureMainWindow(window)
+            showStoreIssueOnce(in: front)
+        }
+        if launchOptions.isNonIntrusiveTesting, NSApp.isActive { NSApp.deactivate() }
+        return restored
+    }
+
+    /// (M17) How long a launch that opens links waits before loading the restored windows' selected tabs.
+    static let deferredRestoreWakeDelay: TimeInterval = 0.5
+
+    /// A damaged or edited store can't open hundreds of windows.
+    static let maxRestoredWindows = 12
+
+    /// (Tests) The next session teardown doesn't save the open windows (a test wrote its own window rows).
+    private var skipsWindowSaveAtTeardown = false
+    func discardBrowserWindowsForTesting() { skipsWindowSaveAtTeardown = true }
+
+    // MARK: Browser windows
+
+    /// Opens a browser window on the persistent workspace (real app). Cascades from the current window.
+    /// Before the store has opened the request is queued and the window appears once it has.
+    @discardableResult
+    func openBrowserWindow(urls: [URL] = []) -> BrowserWindowController? {
+        if let onboarding, !onboarding.isReplay {
+            // First-run onboarding is up: the browser window comes when it ends; these links open then.
+            onboarding.queue(urls)
+            if !launchOptions.isNonIntrusiveTesting { onboarding.window?.makeKeyAndOrderFront(nil) }
+            return nil
+        }
+        guard let workspace else {
+            pendingURLs.append(contentsOf: urls)
+            wantsWindowAfterLaunch = true
+            if !launchOptions.isXCTestHost { launch() }
+            return nil
+        }
+        // (M17) A window opened for links doesn't load the Space's previously selected tab: the first link replaces
+        // that selection at once, and loading it too would delay the link's first paint (it stays unloaded until chosen).
+        let controller = BrowserWindowController(workspace: workspace, options: launchOptions, wakesSelection: urls.isEmpty)
+        present(controller)
+        for url in urls { controller.openTab(url: url) }
+        showStoreIssueOnce(in: controller)
+        return controller
+    }
+
+    /// ⇧⌘N: a window with its own throwaway profile (non-persistent data store, no history, nothing saved).
+    @discardableResult
+    func openIncognitoWindow() -> BrowserWindowController {
+        let incognito = Workspace.incognito(engine: engine, hibernationThreshold: launchOptions.hibernationThreshold)
+        let controller = BrowserWindowController(workspace: incognito, options: launchOptions,
+                                                 contentRect: NSRect(x: 0, y: 0, width: 1100, height: 720))
+        controller.window?.identifier = NSUserInterfaceItemIdentifier("aere.incognitoWindow")
+        controller.window?.setAccessibilityIdentifier("aere.incognitoWindow")
+        present(controller, becomesMain: false)
+        return controller
+    }
+
+    /// Orders `window` in: in front in the app; behind everything, not restorable and with the app deactivated under
+    /// non-intrusive tests.
+    private func orderIn(_ window: NSWindow) {
+        if launchOptions.isNonIntrusiveTesting {
+            window.isRestorable = false
+            window.orderBack(nil)
+            if NSApp.isActive { NSApp.deactivate() }
+        } else {
+            window.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    /// (M7) The database's opening problem, said once per session in the first window that can say it.
+    private func showStoreIssueOnce(in controller: BrowserWindowController) {
+        guard let storeIssue, !hasShownStoreIssue else { return }
+        hasShownStoreIssue = true
+        controller.showStoreIssue(storeIssue)
+    }
+
+    private func present(_ controller: BrowserWindowController, becomesMain: Bool = true) {
+        browserControllers.append(controller)
+        guard let window = controller.window else { return }
+        if let current = currentBrowser?.window, current !== window {
+            window.setFrameTopLeftPoint(window.cascadeTopLeft(from: NSPoint(x: current.frame.minX, y: current.frame.maxY)))
+        } else {
+            window.center()
+        }
+        if becomesMain {
+            configureMainWindow(window)
+            activeMainWindow = window
+            lastActiveBrowser = controller
+        }
+        orderIn(window)
+    }
+
+    /// A browser window on `workspace`, preferring the one in front.
+    func browserWindow(for workspace: Workspace) -> BrowserWindowController? {
+        if let current = currentBrowser, current.workspace === workspace { return current }
+        return browserControllers.last { $0.workspace === workspace }
+    }
+
+    // MARK: Onboarding (M8)
+
+    /// Whether this launch starts with onboarding. The real app: `--show-onboarding`, or never finished and a
+    /// fresh install (or interrupted). Under the test host only `--show-onboarding`, or `--onboarding-if-needed`
+    /// with the real rule. `--skip-onboarding` always wins.
+    private func wantsOnboarding(databaseExisted: Bool) -> Bool {
+        let options = launchOptions
+        if options.skipOnboarding { return false }
+        if options.showOnboarding { return true }
+        guard !options.isXCTestHost || options.onboardingIfNeeded else { return false }
+        return AereSettings.shared.shouldShowOnboarding(databaseExisted: databaseExisted)
+    }
+
+    private var onboardingStartScene: OnboardingScene {
+        launchOptions.onboardingStartScene.flatMap(OnboardingScene.init(id:)) ?? .welcome
+    }
+
+    /// Shows onboarding: on first run before any browser window; as a replay (Command Bar "Replay Onboarding",
+    /// "Import from Another Browser", Settings) over the current browser window, applying to its Space.
+    @discardableResult
+    func presentOnboarding(replay: Bool, startAt scene: OnboardingScene = .welcome) -> OnboardingWindowController? {
+        if let onboarding {
+            if !launchOptions.isNonIntrusiveTesting { onboarding.window?.makeKeyAndOrderFront(nil) }
+            return onboarding
+        }
+        guard let workspace else { return nil }
+        let clock: OnboardingClock = launchOptions.onboardingManualClock ? ManualOnboardingClock() : SystemOnboardingClock()
+        let browser = replay ? currentBrowser : nil
+        let controller = OnboardingWindowController(workspace: workspace, store: store, options: launchOptions,
+                                                    isReplay: replay, start: scene, clock: clock,
+                                                    targetSpaceID: browser?.currentSpaceID)
+        controller.onFinish = { [weak self] finished, outcome in self?.onboardingDidFinish(finished, outcome: outcome) }
+        onboarding = controller
+        if !replay { AereSettings.shared.setOnboardingPending(true) }
+        guard let window = controller.window else { return controller }
+        if launchOptions.isXCTestHost {
+            window.setFrame(NSRect(x: 120, y: 120, width: 1100, height: 720), display: false)
+        } else if let browserWindow = browser?.window {
+            window.setFrameTopLeftPoint(NSPoint(x: browserWindow.frame.midX - window.frame.width / 2,
+                                                y: browserWindow.frame.maxY - 40))
+        } else {
+            window.center()
+        }
+        orderIn(window)
+        return controller
+    }
+
+    /// Shows the Settings window (App menu ▸ Settings…, ⌘,).
+    @discardableResult
+    func showSettings() -> AereSettingsWindowController {
+        let nonIntrusive = launchOptions.isNonIntrusiveTesting
+        let controller = settingsController ?? AereSettingsWindowController(nonIntrusive: nonIntrusive)
+        settingsController = controller
+        controller.show(nonIntrusive: nonIntrusive)
+        return controller
+    }
+
+    /// Onboarding ended (finished or skipped): on first run the browser window opens in the onboarding window's
+    /// frame, on the Space it customised, with any links that arrived meanwhile.
+    private func onboardingDidFinish(_ controller: OnboardingWindowController, outcome: OnboardingWindowController.Outcome) {
+        guard onboarding === controller else { return }
+        onboarding = nil
+        controller.shutDown()
+        let frame = controller.window?.frame
+        let urls = controller.pendingURLs
+        if controller.isReplay {
+            if let browser = currentBrowser {
+                for url in urls { browser.openTab(url: url) }
+                if !launchOptions.isNonIntrusiveTesting { browser.window?.makeKeyAndOrderFront(nil) }
+            }
+        } else {
+            AereSettings.shared.setOnboardingCompleted(true)
+            if let workspace {
+                let browser = BrowserWindowController(workspace: workspace, options: launchOptions,
+                                                      spaceID: controller.targetSpaceID,
+                                                      contentRect: NSRect(origin: .zero,
+                                                                          size: frame?.size ?? NSSize(width: 1240, height: 800)))
+                browserControllers.append(browser)
+                lastActiveBrowser = browser
+                let window = browser.browserWindow
+                if let frame { window.setFrame(frame, display: false) } else { window.center() }
+                activeMainWindow = window
+                configureMainWindow(window)
+                showStoreIssueOnce(in: browser)
+                orderIn(window)
+                for url in urls { browser.openTab(url: url) }
+            }
+        }
+        controller.window?.orderOut(nil)
+        controller.window?.close()
+        _ = outcome
+    }
+
+    /// Asks macOS to make Aere the default browser for http and https; macOS shows its own confirmation. In the
+    /// Dev build this makes "Aere Browser Dev" (this bundle) the default, and the buttons say so.
+    /// Only ever from a button the user pressed. Recorded, never sent, under tests.
+    func requestDefaultBrowser() {
+        defaultBrowserRequestCount += 1
+        guard !launchOptions.isXCTestHost else { return }
+        let app = Bundle.main.bundleURL
+        for scheme in ["http", "https"] {
+            NSWorkspace.shared.setDefaultApplication(at: app, toOpenURLsWithScheme: scheme) { _ in }
+        }
+    }
+
+    // MARK: Little Arc
+
+    /// Opens a Little Arc window for `url` (nil: empty, address field focused) on `spaceID` or the current
+    /// browser's Space. (M15 follow-up, #361) `privateWorkspace` (an incognito window's workspace) makes it a private
+    /// Little Arc: that window's non-persistent data store and private extension controller, nothing saved, and
+    /// "Open in" only into that incognito window.
+    @discardableResult
+    func openLittleArc(url: URL?, spaceID: UUID? = nil, privateWorkspace: Workspace? = nil) -> LittleArcWindowController? {
+        if let privateWorkspace, privateWorkspace.isIncognito,
+           let browser = browserControllers.last(where: { $0.workspace === privateWorkspace }) {
+            return presentLittleArc(workspace: privateWorkspace, space: browser.currentSpace, url: url,
+                                    relativeTo: browser.window)
+        }
+        guard let workspace else {
+            if let url { pendingLittleArcURLs.append(url) }
+            if !launchOptions.isXCTestHost { launch() }
+            return nil
+        }
+        let browser = browserWindow(for: workspace)
+        let space = spaceID.flatMap(workspace.space(_:)) ?? browser?.currentSpace ?? workspace.defaultSpace
+        return presentLittleArc(workspace: workspace, space: space, url: url, relativeTo: browser?.window)
+    }
+
+    private func presentLittleArc(workspace: Workspace, space: Space, url: URL?,
+                                  relativeTo window: NSWindow?) -> LittleArcWindowController {
+        let controller = LittleArcWindowController(workspace: workspace, space: space, url: url, options: launchOptions)
+        controller.onClose = { [weak self] closed in self?.littleArcControllers.removeAll { $0 === closed } }
+        littleArcControllers.append(controller)
+        controller.present(relativeTo: window)
+        return controller
+    }
+
+    func browserWindowWillClose(_ controller: BrowserWindowController) {
+        saveWindowSession(closing: controller)
+        browserControllers.removeAll { $0 === controller }
+        if activeMainWindow === controller.window {
+            activeMainWindow = browserControllers.last { !$0.isIncognito }?.window
+        }
+        if controller.workspace.isIncognito {
+            // (#361) Its private Little Arc windows go with it (they share its data store and can only open into it).
+            for littleArc in littleArcControllers where littleArc.workspace === controller.workspace {
+                littleArc.window?.close()
+            }
+            // Incognito: everything goes — tabs, the non-persistent store, the workspace, and its downloads'
+            // entries (the files stay).
+            engine.downloads.discardItems(ofProfiles: Set(controller.workspace.profiles.map(\.id)))
+            controller.workspace.shutdown()
+            // (M9) The private session ends with the last incognito window: extensions' private storage goes too.
+            if !browserControllers.contains(where: \.isIncognito) { contentServices?.extensions.endPrivateSession() }
+        } else if !browserControllers.contains(where: { $0.workspace === controller.workspace }) {
+            // Last window: keep the tabs (they come back next time) but free their web content.
+            controller.workspace.hibernateAll()
+        }
+    }
+
+    func noteActiveBrowser(_ controller: BrowserWindowController) {
+        lastActiveBrowser = controller
+        if !launchOptions.isXCTestHost, !controller.isIncognito { activeMainWindow = controller.window }
+    }
+
+    /// Menu-bar entry point for browser shortcuts (the window handles them first when it is key).
+    func perform(_ shortcut: BrowserShortcut) {
+        if let browser = currentBrowser {
+            _ = browser.perform(shortcut)
+        } else if shortcut == .newLittleArc {
+            openLittleArc(url: nil)
+        } else if shortcut == .newIncognitoWindow {
+            openIncognitoWindow()
+        } else if shortcut == .newTab || shortcut == .openLocation, !launchOptions.isXCTestHost {
+            openBrowserWindow()?.showCommandBar(.newTab)
+        }
+    }
+
+    // MARK: Test sessions
+
+    func startTestSession(arguments: [String], environment: [String: String]) -> NSWindow {
+        teardownTestSession(removeStorage: false)
+
+        func drawn(_ window: NSWindow) -> NSWindow {
+            window.layoutIfNeeded()
+            window.displayIfNeeded()
+            if NSApp.isActive { NSApp.deactivate() }
+            return window
+        }
+        return autoreleasepool {
+            let parsed = AereLaunchOptions.parse(arguments: arguments, environment: environment, createDirectories: true)
+            AereLaunchOptions.current = parsed
+            launchOptions = parsed
+            // Whatever window and controller work follows, the session ends non-intrusive: the policy is set
+            // again on the way out, not only at the start (an earlier test's work may have flipped it back).
+            defer {
+                if parsed.isNonIntrusiveTesting, NSApp.activationPolicy() != .accessory { NSApp.setActivationPolicy(.accessory) }
+            }
+            AereSettings.reload(for: parsed)
+            let databaseExisted = FileManager.default.fileExists(atPath: parsed.databaseURL.path)
+            sessionID = UUID()
+            receivedExternalURLs.removeAll()
+            routedInAppLinks.removeAll()
+            refusedExternalURLs.removeAll()
+            storeIssue = nil
+
+            Self.applyAppearance(parsed.interfaceStyle)
+            if parsed.isNonIntrusiveTesting {
+                NSApp.setActivationPolicy(.accessory)
+            }
+
+            engine.notifications?.shutDown()
+            engine = Self.makeEngine(for: parsed)
+            nowPlaying.reset()
+            connectNowPlaying()
+            memoryPressure.reset()
+            BackgroundTabBudget.shared.reset()
+            BackgroundTabBudget.shared.configuration = parsed.backgroundTabs
+            aiService.shutDown()
+            aiService = AIService.make(for: parsed)
+            // XCTest's setUp is synchronous and needs the window now, so the simulated launch waits for the
+            // store queue (the real app opens it asynchronously in `launch()`).
+            let opened = AereStore.openRecoveringWaiting(at: parsed.databaseURL)
+            storeIssue = opened.issue
+            store = opened.store
+            workspace = makeWorkspace(store: opened.store, snapshot: opened.snapshot)
+            contentServices = makeContentServices()
+
+            if wantsOnboarding(databaseExisted: databaseExisted),
+               let onboarding = presentOnboarding(replay: false, startAt: onboardingStartScene),
+               let window = onboarding.window {
+                return drawn(window)
+            }
+
+            // (M9) A session that saved windows gets them back, like a real launch.
+            if let front = restoreWindows(opened.snapshot.windows).first, let window = front.window {
+                return drawn(window)
+            }
+
+            let controller = BrowserWindowController(workspace: workspace!, options: parsed,
+                                                     contentRect: NSRect(x: 0, y: 0, width: 1100, height: 720))
+            browserControllers.append(controller)
+            lastActiveBrowser = controller
+            let window = controller.browserWindow
+            window.setFrameOrigin(NSPoint(x: 120, y: 120))
+            activeMainWindow = window
+            configureMainWindow(window)
+            if let issue = storeIssue { controller.showStoreIssue(issue) }
+
+            window.orderBack(nil)
+            return drawn(window)
+        }
+    }
+
+    func teardownTestSession(removeStorage: Bool) {
+        // (M9) Ending a session is a quit: the open windows are saved for the next relaunch.
+        if skipsWindowSaveAtTeardown {
+            skipsWindowSaveAtTeardown = false
+        } else {
+            saveWindowSession()
+        }
+        let previousRoot = launchOptions.isolatedStorageRoot
+        let previousStorageID = launchOptions.storageID
+        let previousSuite = launchOptions.userDefaultsSuiteName
+        let wasUITesting = launchOptions.isUITesting
+
+        activeMainWindow = nil
+        onboarding?.shutDown()
+        onboarding?.window?.delegate = nil
+        onboarding = nil
+        settingsController?.window?.delegate = nil
+        settingsController?.tabsView.finishTransition()
+        settingsController?.window?.orderOut(nil)
+        settingsController = nil
+        defaultBrowserRequestCount = 0
+        // (M13b) The session's private Copy URL pasteboard goes with it.
+        URLCopier.endTestSession()
+        CapturePasteboard.endTestSession()
+        AskAIPasteboard.endTestSession()
+        var workspaces: [Workspace] = workspace.map { [$0] } ?? []
+        autoreleasepool {
+            for littleArc in littleArcControllers { littleArc.window?.close() }
+            littleArcControllers.removeAll()
+            for controller in browserControllers {
+                controller.commandBar.dismiss()
+                controller.rootView.dismissOverlay()
+                controller.window?.delegate = nil
+                controller.workspace.removeObserver(controller)
+                controller.deselectAll()
+                if !workspaces.contains(where: { $0 === controller.workspace }) { workspaces.append(controller.workspace) }
+            }
+            browserControllers.removeAll()
+
+            let windowsToClose = Set(NSApp.windows)
+            for window in windowsToClose {
+                window.isReleasedWhenClosed = false
+                window.identifier = nil
+                window.setAccessibilityIdentifier(nil)
+                window.makeFirstResponder(nil)
+                window.orderOut(nil)
+                if let vc = window.contentViewController {
+                    for child in vc.children {
+                        child.view.removeFromSuperview()
+                        child.removeFromParent()
+                    }
+                }
+                window.contentView?.subviews.forEach { $0.removeFromSuperview() }
+                window.contentViewController = nil
+                window.contentView = nil
+                window.close()
+            }
+            receivedExternalURLs.removeAll()
+            routedInAppLinks.removeAll()
+        }
+
+        // Save and close the workspace(s) and the database before anything is deleted (lesson 8: unlinking
+        // an open SQLite file corrupts the next session).
+        // Only stores WebKit actually opened in this process exist on disk; the rest need no removal.
+        let dataStoreIDs = removeStorage && wasUITesting
+            ? (workspace?.dataStoreIDs ?? []).filter(WebKitTabEngine.instantiatedDataStoreIDs.contains) : []
+        autoreleasepool {
+            for workspace in workspaces { workspace.shutdown() }
+        }
+        workspace = nil
+        passwords?.shutDown()
+        passwords = nil
+        engine.passwords = nil
+        addresses = nil
+        engine.addresses = nil
+        // (M12c) Removing the session's storage removes its test password store too.
+        if removeStorage && wasUITesting { InMemoryPasswordStore.discard(storageID: previousStorageID) }
+        contentServices?.shutDown()
+        contentServices = nil
+        aiService.shutDown()
+        store?.close()
+        store = nil
+        lastTeardownDataStoreRemovals = []
+        if wasUITesting { removeTestDataStores(dataStoreIDs) }
+
+        if removeStorage && wasUITesting {
+            if let previousSuite {
+                if let keys = CFPreferencesCopyKeyList(previousSuite as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost) as? [String] {
+                    for key in keys {
+                        CFPreferencesSetValue(key as CFString, nil, previousSuite as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+                    }
+                    CFPreferencesSynchronize(previousSuite as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+                }
+                if let libraryDir = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first {
+                    let plistURL = libraryDir
+                        .appendingPathComponent("Preferences", isDirectory: true)
+                        .appendingPathComponent("\(previousSuite).plist", isDirectory: false)
+                    try? FileManager.default.removeItem(at: plistURL)
+                }
+            }
+            let standardizedPath = previousRoot.standardizedFileURL.path
+            if standardizedPath.hasPrefix("/tmp/aere-uitest-") {
+                try? FileManager.default.removeItem(at: previousRoot)
+            }
+        }
+    }
+
+    /// Test data stores whose removal WebKit refused so far ("Data store is in use": a web view of it was
+    /// still being torn down). Every later teardown retries them, and the E2E bundle drains them at the end.
+    @ObservationIgnored private(set) var pendingTestDataStoreRemovals: Set<UUID> = []
+
+    /// Deletes the website data stores a test session's profiles created, so tests leave nothing in
+    /// ~/Library/WebKit. Only identifiers from the session's own (temporary) database are touched. WebKit
+    /// refuses while a web view of the store is alive, so it retries while the run loop turns; whatever is
+    /// still refused stays pending for the next teardown.
+    func removeTestDataStores(_ identifiers: [UUID], timeout: TimeInterval = 2) {
+        let all = pendingTestDataStoreRemovals.union(identifiers)
+        guard !all.isEmpty else { return }
+        pendingTestDataStoreRemovals = []
+        var pending = all.count
+        let attempts = max(1, Int(timeout / 0.25))
+        for identifier in all {
+            WebKitTabEngine.removeDataStore(identifier, attemptsLeft: attempts) { [weak self] error in
+                pending -= 1
+                self?.lastTeardownDataStoreRemovals.append((identifier, error))
+                if let error {
+                    self?.pendingTestDataStoreRemovals.insert(identifier)
+                    Self.log.error("Test data store \(identifier, privacy: .public) not removed yet: \(error.localizedDescription, privacy: .public)")
+                }
+            }
+        }
+        let deadline = Date(timeIntervalSinceNow: timeout + 1)
+        while pending > 0 && Date() < deadline {
+            RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.02))
+        }
+        if !pendingTestDataStoreRemovals.isEmpty {
+            Self.log.error("\(self.pendingTestDataStoreRemovals.count) test data store(s) still in use; retrying later")
+        }
+    }
+
+    func configureMainWindow(_ window: NSWindow) {
+        guard !launchOptions.isXCTestHost || window === activeMainWindow else { return }
+        guard (window.windowController as? BrowserWindowController)?.isIncognito != true else { return }
+
+        window.identifier = NSUserInterfaceItemIdentifier("aere.mainWindow")
+        window.setAccessibilityIdentifier("aere.mainWindow")
+
+        guard launchOptions.isNonIntrusiveTesting else { return }
+        orderIn(window)
+    }
+
+    func enforceNonIntrusiveWindowState() {
+        guard launchOptions.isNonIntrusiveTesting else { return }
+        if NSApp.activationPolicy() != .accessory {
+            NSApp.setActivationPolicy(.accessory)
+        }
+        for window in NSApp.windows where window.isVisible && !(window is NSPanel) {
+            window.isRestorable = false
+            window.orderBack(nil)
+        }
+        if NSApp.isActive { NSApp.deactivate() }
+    }
+
+    /// URLs from Launch Services (default-browser clicks, `open`, Dock drops). Only http/https links with a
+    /// host are accepted (M7 hardening): they open in Little Arc, or wherever Air Traffic Control sends them.
+    /// Everything else — file:, javascript:, data:, blob:, custom schemes, host-less "http:foo" — is refused
+    /// and only recorded in `refusedExternalURLs`, so another app can't make Aere open a local file or run
+    /// script by handing it a URL.
+    func handleExternalURLs(_ urls: [URL], recording: Bool = true) {
+        if recording { receivedExternalURLs.append(contentsOf: urls) }
+        if let onboarding, !onboarding.isReplay {
+            // (M8) During first-run onboarding links wait for it (never lost, never blocking): they open as tabs
+            // in the first browser window, and the onboarding window offers to skip straight there.
+            let accepted = urls.filter(Self.isAcceptableExternalURL)
+            refusedExternalURLs.append(contentsOf: urls.filter { !Self.isAcceptableExternalURL($0) })
+            onboarding.queue(accepted)
+            return
+        }
+        var openable: [URL] = []
+        for url in urls {
+            guard Self.isAcceptableExternalURL(url) else {
+                refusedExternalURLs.append(url)
+                Self.log.info("Refused external URL with scheme \(url.scheme ?? "none", privacy: .public)")
+                continue
+            }
+            switch externalURLRouter?(url) ?? (launchOptions.externalLinksAsTabs ? .tab : nil)
+                ?? workspace?.airTraffic.route(url) ?? .littleArc(spaceID: nil) {
+            case .littleArc(let spaceID):
+                // (#361) A link from another app while an incognito window is in front opens a private Little Arc.
+                if let front = currentBrowser, front.isIncognito {
+                    openLittleArc(url: url, privateWorkspace: front.workspace)
+                } else {
+                    openLittleArc(url: url, spaceID: spaceID)
+                }
+            case .space(let spaceID):
+                openTab(url: url, inSpace: spaceID)
+            case .tab:
+                openable.append(url)
+            }
+        }
+        guard !openable.isEmpty else { return }
+        if let browser = currentBrowser {
+            for url in openable { browser.openTab(url: url) }
+            if !launchOptions.isNonIntrusiveTesting { browser.window?.makeKeyAndOrderFront(nil) }
+        } else if !launchOptions.isXCTestHost {
+            openBrowserWindow(urls: openable)
+        }
+    }
+
+    /// http or https with a non-empty host, at most `maxExternalURLLength` characters.
+    nonisolated static let maxExternalURLLength = 2_097_152  // Chrome's limit
+    nonisolated static func isAcceptableExternalURL(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let host = URLComponents(url: url, resolvingAgainstBaseURL: false)?.encodedHost, !host.isEmpty else {
+            return false
+        }
+        return url.absoluteString.utf8.count <= maxExternalURLLength
+    }
+
+    /// Air Traffic Control sent `url` to a Space: a new Today tab there, in the front browser window (which
+    /// switches to the Space). A Space that has gone meanwhile falls back to Little Arc.
+    func openTab(url: URL, inSpace spaceID: UUID) {
+        guard let workspace, workspace.space(spaceID) != nil else {
+            openLittleArc(url: url)
+            return
+        }
+        if let browser = browserWindow(for: workspace) {
+            if browser.currentSpaceID != spaceID { browser.switchToSpace(spaceID) }
+            browser.openTab(url: url)
+            if !launchOptions.isNonIntrusiveTesting { browser.window?.makeKeyAndOrderFront(nil) }
+        } else if !launchOptions.isXCTestHost {
+            let controller = BrowserWindowController(workspace: workspace, options: launchOptions, spaceID: spaceID)
+            present(controller)
+            controller.openTab(url: url)
+        }
+    }
+
+    static func applyAppearance(_ interfaceStyle: String?) {
+        switch interfaceStyle?.lowercased() {
+        case "dark":
+            NSApp.appearance = NSAppearance(named: .darkAqua)
+        case "light":
+            NSApp.appearance = NSAppearance(named: .aqua)
+        default:
+            NSApp.appearance = nil
+        }
+    }
+}
+
+/// Where a link from another app opens (Air Traffic Control decides in M6).
+enum ExternalURLRoute: Equatable {
+    /// A Little Arc window that promotes into `spaceID` (nil: the current Space).
+    case littleArc(spaceID: UUID?)
+    /// A new Today tab in that Space (its profile), in the front browser window.
+    case space(UUID)
+    /// A new tab in the current browser window.
+    case tab
+}
+
+@MainActor
+final class AereAppDelegate: NSObject, NSApplicationDelegate {
+    private var observers: [NSObjectProtocol] = []
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        let launchOptions = AereLaunchOptions.current
+        if !launchOptions.isUITesting { WebKitTabEngine.prewarmWebProcess() }
+        // Nothing has set an appearance yet, so "no style" leaves it as it is (nil).
+        AereAppController.applyAppearance(launchOptions.interfaceStyle)
+
+        guard launchOptions.isNonIntrusiveTesting else { return }
+
+        NSApp.setActivationPolicy(.accessory)
+
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil,
+                                            queue: .main) { _ in
+            MainActor.assumeIsolated { AereAppController.shared.enforceNonIntrusiveWindowState() }
+        })
+        observers.append(center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil,
+                                            queue: .main) { notification in
+            let window = notification.object as? NSWindow
+            MainActor.assumeIsolated {
+                // (`configureMainWindow` itself skips other windows under the XCTest host.)
+                if let window, !(window is NSPanel) { AereAppController.shared.configureMainWindow(window) }
+                AereAppController.shared.enforceNonIntrusiveWindowState()
+            }
+        })
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let controller = AereAppController.shared
+        if !controller.launchOptions.isXCTestHost && controller.browserControllers.isEmpty {
+            controller.launch()
+        }
+        controller.enforceNonIntrusiveWindowState()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        AereAppController.shared.prepareForTermination()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        let controller = AereAppController.shared
+        if !flag && !controller.launchOptions.isXCTestHost {
+            if let onboarding = controller.onboarding {
+                onboarding.window?.makeKeyAndOrderFront(nil)
+            } else if let browser = controller.browserControllers.last {
+                browser.window?.makeKeyAndOrderFront(nil)
+            } else {
+                controller.openBrowserWindow()
+            }
+        }
+        return true
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        AereAppController.shared.handleExternalURLs(urls)
+        AereAppController.shared.enforceNonIntrusiveWindowState()
+    }
+
+    func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
+        !AereAppController.shared.launchOptions.isNonIntrusiveTesting
+    }
+}
+
+/// Browser commands in the menu bar. The key BrowserWindow handles the same shortcuts first (so they work
+/// while a web page has focus); these make them discoverable and cover the Command Bar panel being key.
+struct BrowserCommands: Commands {
+    private func perform(_ shortcut: BrowserShortcut) {
+        AereAppController.shared.perform(shortcut)
+    }
+
+    /// (M13b) The menu item's key: the shortcut's current binding (Settings ▸ Shortcuts), none when unbound.
+    private func key(_ shortcut: BrowserShortcut) -> KeyboardShortcut? {
+        ShortcutMenuModel.shared.keyboardShortcut(for: shortcut)
+    }
+
+    var body: some Commands {
+        CommandGroup(after: .appInfo) {
+            let updater = AereAppController.shared.updater
+            Button("Check for Updates…") { updater.checkForUpdates() }
+                .disabled(!updater.canCheckForUpdates)
+                .help(updater.status.reason ?? "Look for a newer version of Aere Browser.")
+        }
+        CommandGroup(replacing: .appSettings) {
+            Button("Settings…") { AereAppController.shared.showSettings() }
+                .keyboardShortcut(",", modifiers: .command)
+        }
+        CommandGroup(replacing: .newItem) {
+            Button("New Tab") { perform(.newTab) }
+                .keyboardShortcut(key(.newTab))
+            // (M14) Disabled in private windows (notes are saved documents).
+            Button("New Note") { perform(.newNote) }
+                .keyboardShortcut(key(.newNote))
+                .disabled(NotesMenuModel.shared.isIncognito)
+            // (M16b) Disabled in private windows (the model never sees private tabs).
+            Button("Tidy Today Tabs") { perform(.tidyTabs) }
+                .keyboardShortcut(key(.tidyTabs))
+                .disabled(NotesMenuModel.shared.isIncognito)
+            Button("New Window") { AereAppController.shared.openBrowserWindow() }
+                .keyboardShortcut(key(.newWindow))
+            Button("New Incognito Window") { perform(.newIncognitoWindow) }
+                .keyboardShortcut(key(.newIncognitoWindow))
+            Button("New Little Arc Window") { perform(.newLittleArc) }
+                .keyboardShortcut(key(.newLittleArc))
+            Button("Open Location…") { perform(.openLocation) }
+                .keyboardShortcut(key(.openLocation))
+            Divider()
+            Button("Reopen Closed Item") { perform(.reopenClosedTab) }
+                .keyboardShortcut(key(.reopenClosedTab))
+        }
+        CommandGroup(replacing: .saveItem) {
+            Button("Close Tab") { perform(.closeTab) }
+                .keyboardShortcut(key(.closeTab))
+            Button("Close Window") { NSApp.keyWindow?.performClose(nil) }
+                .keyboardShortcut(key(.closeWindow))
+            Divider()
+            // (M12b)
+            Button("Save Page As…") { perform(.savePageAs) }
+                .keyboardShortcut(key(.savePageAs))
+                .disabled(!PageMenuModel.shared.pageActionsEnabled)
+            Button("Export as PDF…") { AereAppController.shared.currentBrowser?.exportPDF() }
+                .disabled(!PageMenuModel.shared.pageActionsEnabled)
+        }
+        CommandGroup(replacing: .printItem) {
+            Button("Print…") { perform(.print) }
+                .keyboardShortcut(key(.print))
+                .disabled(!PageMenuModel.shared.pageActionsEnabled)
+        }
+        // (M14 Capture) File ▸ Capture Region (⇧⌘2, rebindable), Capture Whole Page, and a region straight to the
+        // clipboard or an Easel (no Easels in incognito windows).
+        CommandGroup(after: .printItem) {
+            Divider()
+            Button("Capture Region") { perform(.captureRegion) }
+                .keyboardShortcut(key(.captureRegion))
+                .disabled(!PageMenuModel.shared.pageActionsEnabled)
+            Button("Capture Whole Page") { AereAppController.shared.currentBrowser?.run(.captureWholePage) }
+                .disabled(!PageMenuModel.shared.pageActionsEnabled)
+            Button("Capture Region to Clipboard") { AereAppController.shared.currentBrowser?.run(.captureToClipboard) }
+                .disabled(!PageMenuModel.shared.pageActionsEnabled)
+            Button("Capture Region to Easel") { AereAppController.shared.currentBrowser?.run(.captureToEasel) }
+                .disabled(!PageMenuModel.shared.pageActionsEnabled || NotesMenuModel.shared.isIncognito)
+        }
+        // (M13b) Edit ▸ Copy URL (a key Little Arc window copies its own page).
+        CommandGroup(after: .pasteboard) {
+            Button("Copy URL") { AereAppController.shared.copyCurrentURL() }
+                .keyboardShortcut(key(.copyURL))
+                .disabled(!PageMenuModel.shared.pageActionsEnabled)
+        }
+        CommandGroup(replacing: .sidebar) {
+            Button("Toggle Sidebar") { perform(.toggleSidebar) }
+                .keyboardShortcut(key(.toggleSidebar))
+            Button("Reload Page") { perform(.reload) }
+                .keyboardShortcut(key(.reload))
+                .disabled(!PageMenuModel.shared.pageActionsEnabled)
+            Button("Stop Loading") { perform(.stop) }
+                .keyboardShortcut(key(.stop))
+                .disabled(!PageMenuModel.shared.pageActionsEnabled)
+            Divider()
+            // (M12d) No shortcut: no browser has a conventional one. "Show Original" while the page in front is
+            // translated.
+            Button(TranslationMenuModel.shared.title) { AereAppController.shared.currentBrowser?.toggleTranslation() }
+                .disabled(!PageMenuModel.shared.pageActionsEnabled)
+            // (M16c) ⌥⌘S (rebindable). Always listed: with AI off it opens the card that says how to turn it on.
+            Button("Summarise Page") { perform(.summarisePage) }
+                .keyboardShortcut(key(.summarisePage))
+                .disabled(!PageMenuModel.shared.pageActionsEnabled)
+            // (M13a) Sidebar and layout. No shortcuts yet (the shortcut system is being rebuilt; see the M13a doc).
+            Divider()
+            Toggle("Sidebar on the Right", isOn: Binding(get: { LayoutMenuModel.shared.sidebarOnRight },
+                                                         set: { AereSettings.shared.setSidebarOnRight($0) }))
+            Button("Reset Sidebar Width") { AereSettings.shared.setSidebarWidth(SidebarWidth.default) }
+                .disabled(LayoutMenuModel.shared.sidebarWidthIsDefault)
+            Button("Back to Pinned URL") { AereAppController.shared.currentBrowser?.backToPinnedURL() }
+                .disabled(!PageMenuModel.shared.pageActionsEnabled)
+            Button("Mute or Unmute Tab") { AereAppController.shared.currentBrowser?.toggleMute() }
+                .disabled(!PageMenuModel.shared.pageActionsEnabled)
+            // (M15a) The Split View's layout.
+            Divider()
+            Button("Split Side by Side") { AereAppController.shared.currentBrowser?.setSplitLayout(.horizontal) }
+                .disabled(!PageMenuModel.shared.pageActionsEnabled)
+            Button("Split Stacked") { AereAppController.shared.currentBrowser?.setSplitLayout(.vertical) }
+                .disabled(!PageMenuModel.shared.pageActionsEnabled)
+            Button("Split Grid") { AereAppController.shared.currentBrowser?.setSplitLayout(.grid) }
+                .disabled(!PageMenuModel.shared.pageActionsEnabled)
+        }
+        CommandMenu("History") {
+            Button("Back") { perform(.back) }
+                .keyboardShortcut(key(.back))
+                .disabled(!PageMenuModel.shared.pageActionsEnabled)
+            Button("Forward") { perform(.forward) }
+                .keyboardShortcut(key(.forward))
+                .disabled(!PageMenuModel.shared.pageActionsEnabled)
+            Divider()
+            Button("Show All History") { perform(.showHistory) }
+                .keyboardShortcut(key(.showHistory))
+            Button("Clear History…") { AereAppController.shared.currentBrowser?.showClearBrowsingData() }
+        }
+        CommandMenu("Tools") {
+            ForEach(AppCommand.toolsMenuCommands, id: \.self) { command in
+                Button(command.menuTitle) { AereAppController.shared.currentBrowser?.run(command) }
+                    .disabled(!PageMenuModel.shared.pageActionsEnabled && AppCommand.selectedPageCommands.contains(command))
+            }
+        }
+        CommandGroup(before: .windowList) {
+            // (M14 Library) Window ▸ Library.
+            Button("Library") { perform(.showLibrary) }
+                .keyboardShortcut(key(.showLibrary))
+            Divider()
+            Button("Next Tab") { perform(.nextTab) }
+                .keyboardShortcut(key(.nextTab))
+            Button("Previous Tab") { perform(.previousTab) }
+                .keyboardShortcut(key(.previousTab))
+            Divider()
+        }
+    }
+}
+
+@main
+struct Aere_BrowserApp: App {
+    @NSApplicationDelegateAdaptor(AereAppDelegate.self) private var appDelegate
+
+    var body: some Scene {
+        // Browser windows are AppKit (BrowserWindowController), opened by the app delegate. SwiftUI supplies
+        // the standard menu bar (App/Edit/Window/Help — Edit is what makes ⌘C/⌘V work in pages and fields)
+        // and the Settings window.
+        // The Settings window is AppKit-owned (`AereAppController.showSettings`); this scene only satisfies `App`.
+        Settings {
+            EmptyView()
+        }
+        .commands {
+            BrowserCommands()
+        }
+    }
+}

@@ -1,0 +1,91 @@
+//
+//  AereBuildIdentity.swift
+//  Aere Browser
+//
+//  Which app this build is. Release = "Aere Browser" (`com.sanskarthapa.Aere-Browser`), built by
+//  tools/make-aere-browser-dmg.sh. Dev = "Aere Browser Dev" (`com.sanskarthapa.Aere-Browser.dev`, plus a slot
+//  suffix such as `.slot2` for parallel test runs), built by the Debug configuration (Xcode runs, the E2E test
+//  host) and by tools/install-dev.sh. macOS treats the two as different apps.
+//
+//  The build writes `AereBuildFlavor` (`dev` / `release`) and `AereBundleSuffix` into Info.plist from the
+//  AERE_FLAVOR / AERE_BUNDLE_SUFFIX build settings (see docs/features/build-flavors-and-parallel-testing.md).
+//  The bundle id already separates UserDefaults, ~/Library/WebKit/<bundle id>/, caches, saved state and
+//  notification permission. Everything else that names a place on disk or in the Keychain comes from here, so
+//  the two apps never share data. Release keeps the names it always had.
+//
+
+import Foundation
+
+nonisolated struct AereBuildIdentity: Sendable, Equatable {
+    enum Flavor: String, Sendable {
+        case release
+        case dev
+    }
+
+    static let releaseBundleIdentifier = "com.sanskarthapa.Aere-Browser"
+    static let devBundleIdentifier = "com.sanskarthapa.Aere-Browser.dev"
+
+    /// The running app (the test host under XCTest: `Bundle.main` is the app, not the test bundle).
+    static let current = AereBuildIdentity(bundle: .main)
+
+    let flavor: Flavor
+    let bundleIdentifier: String
+    /// `AERE_BUNDLE_SUFFIX`: empty, or `.slot<N>` for a parallel test slot (`tools/e2e.sh --slot N`).
+    let bundleSuffix: String
+
+    init(flavor: Flavor, bundleIdentifier: String, bundleSuffix: String = "") {
+        self.flavor = flavor
+        self.bundleIdentifier = bundleIdentifier
+        self.bundleSuffix = bundleSuffix
+    }
+
+    init(bundle: Bundle) {
+        let info = bundle.infoDictionary ?? [:]
+        let identifier = bundle.bundleIdentifier ?? Self.releaseBundleIdentifier
+        let declared = (info["AereBuildFlavor"] as? String).flatMap { Flavor(rawValue: $0.lowercased()) }
+        // Without the key (an old build), anything but the Release id is treated as Dev, so it never writes
+        // into the Release app's folders.
+        let flavor = declared ?? (identifier == Self.releaseBundleIdentifier ? .release : .dev)
+        let suffix = (info["AereBundleSuffix"] as? String) ?? ""
+        self.init(flavor: flavor, bundleIdentifier: identifier,
+                  bundleSuffix: flavor == .dev && Self.isSafeSuffix(suffix) ? suffix : "")
+    }
+
+    var isDev: Bool { flavor == .dev }
+
+    /// The app's name: "Aere Browser" or "Aere Browser Dev" (also CFBundleName / CFBundleDisplayName).
+    var appName: String { isDev ? "Aere Browser Dev" : "Aere Browser" }
+
+    /// How buttons such as "Make Aere your default browser" name the app: "Aere" in Release, the full
+    /// "Aere Browser Dev" in Dev so it's clear which app becomes the default.
+    var shortName: String { isDev ? "Aere Browser Dev" : "Aere" }
+
+    /// The slot name without the dot (`slot2`), or nil for the default slot.
+    var slot: String? {
+        guard bundleSuffix.hasPrefix("."), bundleSuffix.count > 1 else { return nil }
+        return String(bundleSuffix.dropFirst())
+    }
+
+    /// The folder under ~/Library/Application Support holding the database, extensions, content-rule lists and
+    /// favicons: "Aere Browser" (Release, unchanged), "Aere Browser Dev", or "Aere Browser Dev slot2".
+    var storageFolderName: String {
+        guard isDev else { return "Aere Browser" }
+        return slot.map { "Aere Browser Dev \($0)" } ?? "Aere Browser Dev"
+    }
+
+    /// Keychain service prefix for saved passwords (one service per profile). Release keeps
+    /// `com.sanskarthapa.Aere-Browser.passwords.`; Dev uses its own bundle id.
+    var keychainServicePrefix: String {
+        isDev ? "\(bundleIdentifier).passwords." : "com.sanskarthapa.Aere-Browser.passwords."
+    }
+
+    /// Prefix of the throwaway UserDefaults suites and named pasteboards used under `--ui-testing`.
+    var testNamePrefix: String { bundleIdentifier }
+
+    /// `.slot<N>` (letters, digits, dots, hyphens; ≤ 32 characters) or empty.
+    static func isSafeSuffix(_ suffix: String) -> Bool {
+        guard !suffix.isEmpty else { return true }
+        guard suffix.count <= 32, suffix.hasPrefix("."), !suffix.contains("..") else { return false }
+        return suffix.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-") }
+    }
+}

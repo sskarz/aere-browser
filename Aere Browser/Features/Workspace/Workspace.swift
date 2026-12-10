@@ -1,0 +1,2420 @@
+//
+//  Workspace.swift
+//  Aere Browser
+//
+//  The live model behind every browser window: Profiles, Spaces and the sidebar tree (favorites,
+//  pinned tabs and folders, Today tabs), plus the tab handles that back tab items. All mutations go
+//  through here; each one updates memory, enqueues the matching store write (AereStore, off the main
+//  actor) and tells the windows to redraw their sidebars.
+//
+//  There is one persistent Workspace for the app (backed by SQLite) and one throwaway Workspace per
+//  incognito window (no store, a non-persistent data store, no history).
+//
+//  It also runs the two periodic sweeps:
+//    • hibernation — frees the WKWebView of idle background tabs (after saving their interaction state);
+//    • auto-archive — moves Today tabs that haven't been looked at for the archive threshold to the archive.
+//
+
+import AppKit
+import Foundation
+import os
+
+@MainActor
+final class Profile {
+    let id: UUID
+    var name: String
+    let dataStoreID: UUID?
+    let isIncognito: Bool
+    var sortOrder: Int
+    let createdAt: Date
+
+    init(record: ProfileRecord, isIncognito: Bool) {
+        id = record.id
+        name = record.name
+        dataStoreID = record.dataStoreID
+        self.isIncognito = isIncognito
+        sortOrder = record.sortOrder
+        createdAt = record.createdAt
+    }
+
+    var tabProfile: TabProfile { TabProfile(id: id, dataStoreID: dataStoreID, isIncognito: isIncognito) }
+    var record: ProfileRecord {
+        ProfileRecord(id: id, name: name, dataStoreID: dataStoreID, sortOrder: sortOrder, createdAt: createdAt)
+    }
+}
+
+@MainActor
+final class Space {
+    let id: UUID
+    var name: String
+    var profileID: UUID
+    var theme: SpaceTheme
+    /// The custom colour blend, or nil for the preset `theme`.
+    var color: SpaceColor?
+    var sortOrder: Int
+    var selectedItemID: UUID?
+    let createdAt: Date
+
+    init(record: SpaceRecord) {
+        id = record.id
+        name = record.name
+        profileID = record.profileID
+        theme = SpaceTheme(rawValue: record.theme) ?? .paper
+        color = SpaceColor.decode(record.color)
+        sortOrder = record.sortOrder
+        selectedItemID = record.selectedItemID
+        createdAt = record.createdAt
+    }
+
+    var record: SpaceRecord {
+        SpaceRecord(id: id, name: name, profileID: profileID, theme: theme.rawValue, sortOrder: sortOrder,
+                    selectedItemID: selectedItemID, createdAt: createdAt, color: color?.encoded)
+    }
+}
+
+@MainActor
+final class SidebarItem {
+    let id: UUID
+    var profileID: UUID
+    var spaceID: UUID?
+    var section: SidebarSection
+    let kind: SidebarItemKind
+    var parentID: UUID?
+    var sortOrder: Int
+    /// Pinned/favorite: the item's home URL. Today: the last committed URL (what restore reopens).
+    var url: URL?
+    var title: String
+    var isExpanded: Bool
+    var lastActiveAt: Date
+    let createdAt: Date
+    /// Saved back/forward list until a tab handle takes it over.
+    var interactionState: Data?
+    /// (M15a QA) The tab moved to another profile and will load its page again there: the banner its next tab
+    /// handle shows (`aere.profileReloadNotice`). Not saved.
+    var pendingProfileNotice: ProfileMoveNotice?
+    /// The tab backing a `.tab` item (created on demand; it may itself be unloaded).
+    var tab: BrowserTabHandle?
+
+    /// (#800) Where the item sits (container + order). What was last written to the store, nil for an item never
+    /// written: a re-numbering saves only the rows whose placement differs from this.
+    struct Placement: Equatable {
+        var profileID: UUID
+        var spaceID: UUID?
+        var section: SidebarSection
+        var parentID: UUID?
+        var sortOrder: Int
+    }
+    var placement: Placement {
+        Placement(profileID: profileID, spaceID: spaceID, section: section, parentID: parentID, sortOrder: sortOrder)
+    }
+    var savedPlacement: Placement?
+
+    init(record: SidebarItemRecord) {
+        id = record.id
+        profileID = record.profileID
+        spaceID = record.spaceID
+        section = record.section
+        kind = record.kind
+        parentID = record.parentID
+        sortOrder = record.sortOrder
+        url = record.url.flatMap(URL.init(string:))
+        title = record.title
+        isExpanded = record.isExpanded
+        lastActiveAt = record.lastActiveAt
+        createdAt = record.createdAt
+        interactionState = record.interactionState
+        savedPlacement = placement
+    }
+
+    init(id: UUID = UUID(), profileID: UUID, spaceID: UUID?, section: SidebarSection, kind: SidebarItemKind,
+         parentID: UUID? = nil, url: URL? = nil, title: String = "", now: Date = Date()) {
+        self.id = id
+        self.profileID = profileID
+        self.spaceID = spaceID
+        self.section = section
+        self.kind = kind
+        self.parentID = parentID
+        sortOrder = 0
+        self.url = url
+        self.title = title
+        isExpanded = true
+        lastActiveAt = now
+        createdAt = now
+    }
+
+    var record: SidebarItemRecord {
+        SidebarItemRecord(id: id, profileID: profileID, spaceID: spaceID, section: section, kind: kind,
+                          parentID: parentID, sortOrder: sortOrder, url: url?.absoluteString, title: title,
+                          interactionState: nil, isExpanded: isExpanded, lastActiveAt: lastActiveAt, createdAt: createdAt)
+    }
+
+    /// Tabs, (M6) Easels and (M14) Notes can be selected; folders can't.
+    var isSelectable: Bool { kind == .tab || kind == .easel || kind == .note }
+
+    /// What the sidebar shows: the live page title, else the saved title, else the host.
+    var displayTitle: String {
+        if let tab { return tab.state.displayTitle }
+        if !title.isEmpty { return title }
+        return url?.host() ?? (kind == .folder ? "Folder" : "New Tab")
+    }
+}
+
+/// (M15a) How a Split View arranges its panes: side by side (M5's only layout), stacked top to bottom, or a grid of
+/// two columns (row by row: panes 0 and 1 on top, 2 and 3 below; a third pane alone in its row spans both columns).
+nonisolated enum SplitLayout: String, CaseIterable, Sendable {
+    case horizontal, vertical, grid
+
+    var title: String {
+        switch self {
+        case .horizontal: "Side by Side"
+        case .vertical: "Stacked"
+        case .grid: "Grid"
+        }
+    }
+}
+
+/// A Split View (M5): 2–4 tab items of one Space shown side by side in the page card. Pane order is
+/// `itemIDs`; `fractions` are the pane widths (summing to 1). An item is in at most one group.
+/// (M15a) `layout` arranges them side by side, stacked (`fractions` are then heights) or in a 2 × 2 grid
+/// (`gridFractions`: the left column's width and the top row's height).
+@MainActor
+final class SplitGroup {
+    let id: UUID
+    let spaceID: UUID
+    var itemIDs: [UUID]
+    var fractions: [Double]
+    let createdAt: Date
+    var layout: SplitLayout
+    var gridFractions: [Double]
+
+    nonisolated static let maxPanes = 4
+    /// (M15a) The grid's column / row split stays within this range of the card.
+    nonisolated static let gridFractionRange = 0.15...0.85
+
+    init(record: SplitGroupRecord) {
+        id = record.id
+        spaceID = record.spaceID
+        // (M15a QA, #311) A stored row can name a tab twice; one pane per tab.
+        var seen = Set<UUID>()
+        itemIDs = record.itemIDs.filter { seen.insert($0).inserted }
+        fractions = record.fractions
+        createdAt = record.createdAt
+        layout = SplitLayout(rawValue: record.layout) ?? .horizontal
+        gridFractions = record.gridFractions
+        normalizeFractions()
+    }
+
+    init(spaceID: UUID, itemIDs: [UUID], layout: SplitLayout = .horizontal) {
+        id = UUID()
+        self.spaceID = spaceID
+        self.itemIDs = itemIDs
+        fractions = Array(repeating: 1 / Double(max(1, itemIDs.count)), count: itemIDs.count)
+        createdAt = Date()
+        self.layout = layout
+        gridFractions = [0.5, 0.5]
+    }
+
+    var record: SplitGroupRecord {
+        SplitGroupRecord(id: id, spaceID: spaceID, itemIDs: itemIDs, fractions: fractions, createdAt: createdAt,
+                         layout: layout.rawValue, gridFractions: gridFractions)
+    }
+
+    /// Equal widths when the stored ones don't fit the panes (count changed, bad values).
+    func normalizeFractions() {
+        let valid = fractions.count == itemIDs.count && fractions.allSatisfy { $0 > 0 && $0.isFinite }
+        let total = fractions.reduce(0, +)
+        // (M15a QA, #310) Finite values can still overflow when summed (1e308 + 1e308) or underflow when divided
+        // (5e-324 / 3): a width of 0 or NaN means equal widths too.
+        let normalized = fractions.map { $0 / total }
+        if valid, total > 0, total.isFinite, normalized.allSatisfy({ $0 > 0 && $0.isFinite }) {
+            fractions = normalized
+        } else {
+            fractions = Array(repeating: 1 / Double(max(1, itemIDs.count)), count: itemIDs.count)
+        }
+        // (M15a) Two finite values inside the range, else halves.
+        let range = Self.gridFractionRange
+        gridFractions = gridFractions.count == 2 && gridFractions.allSatisfy({ $0.isFinite })
+            ? gridFractions.map { min(max($0, range.lowerBound), range.upperBound) } : [0.5, 0.5]
+    }
+}
+
+enum WorkspaceError: LocalizedError, Equatable {
+    case emptyName
+    case duplicateName(String)
+    case nameTooLong
+    case lastProfile
+    case lastSpace
+    case notFound
+    case splitFull
+    case alreadyInSplit
+
+    var errorDescription: String? {
+        switch self {
+        case .emptyName: "Give it a name."
+        case .duplicateName(let name): "“\(name)” is already taken."
+        case .nameTooLong: "Keep it under \(Workspace.maxNameLength) characters."
+        case .lastProfile: "Keep at least one profile."
+        case .lastSpace: "Keep at least one Space."
+        case .notFound: "That no longer exists."
+        case .splitFull: "A Split View holds at most \(SplitGroup.maxPanes) tabs."
+        case .alreadyInSplit: "That tab is already in this Split View."
+        }
+    }
+}
+
+/// A browser window as the Workspace sees it.
+@MainActor
+protocol WorkspaceObserver: AnyObject {
+    var currentSpaceID: UUID { get }
+    var selectedItemID: UUID? { get }
+    /// Every item whose page the window is showing: the selected tab, or all panes of its Split View.
+    var displayedItemIDs: [UUID] { get }
+    /// (#660) The selected tabs of the Spaces either side of the current one, kept loaded for an instant switch.
+    var neighbourWarmIDs: Set<UUID> { get }
+    /// (#667) The tab whose live page a Space slide is showing in this window right now (not displayed, not warm: neither
+    /// the idle sweep nor memory pressure may free it before the slide lands).
+    var previewedItemIDs: Set<UUID> { get }
+    func workspaceDidChange(_ workspace: Workspace)
+    /// A page opened a tab that should come to the front in this window.
+    func workspace(_ workspace: Workspace, shouldSelect itemID: UUID)
+    /// The page in `itemID` asked to close (window.close()).
+    func workspace(_ workspace: Workspace, closeRequestedFor itemID: UUID)
+    /// A page shown in this window asked to Peek a link (⇧-click / context menu).
+    func workspace(_ workspace: Workspace, peek url: URL, from itemID: UUID)
+    /// A tab's media state changed (mini-player); cheaper than a full workspaceDidChange.
+    func workspace(_ workspace: Workspace, mediaDidChangeFor itemID: UUID)
+    /// (M16d) The pointer is over a link (nil: none) in a tab this window shows, with these modifier keys.
+    func workspace(_ workspace: Workspace, linkHover url: URL?, modifiers: NSEvent.ModifierFlags, from itemID: UUID)
+    /// (M16d) "Preview Link" from a link's context menu in a tab this window shows.
+    func workspace(_ workspace: Workspace, previewLink url: URL, from itemID: UUID)
+    /// (M15b QA) An Easel's document or undo history changed (another window's canvas shows the same Easel).
+    func workspace(_ workspace: Workspace, easelDidChange id: UUID)
+    /// (M14) A note's title changed while it was edited (the sidebar row follows; nothing else is rebuilt).
+    func workspace(_ workspace: Workspace, noteTitleDidChange id: UUID)
+}
+
+extension WorkspaceObserver {
+    func workspace(_ workspace: Workspace, linkHover url: URL?, modifiers: NSEvent.ModifierFlags, from itemID: UUID) {}
+    func workspace(_ workspace: Workspace, previewLink url: URL, from itemID: UUID) {}
+    func workspace(_ workspace: Workspace, easelDidChange id: UUID) {}
+    func workspace(_ workspace: Workspace, noteTitleDidChange id: UUID) {}
+}
+
+/// How long the archive keeps things. Archived tabs and Easels expire this long after `archived_at`.
+enum ArchivePolicy {
+    static let retention: TimeInterval = 30 * 24 * 60 * 60
+    /// How often the expiry check repeats while the app runs (it also runs at launch).
+    static let sweepInterval: TimeInterval = 3 * 60 * 60
+    /// The drawer shows "expires in N days" once this little is left.
+    static let warningWindow: TimeInterval = 3 * 24 * 60 * 60
+}
+
+@MainActor
+final class Workspace {
+    let store: AereStore?
+    let engine: TabEngine
+    let isIncognito: Bool
+    let hibernationThreshold: TimeInterval
+    let archiveThreshold: TimeInterval
+    /// How long an archived tab or Easel stays restorable (`ArchivePolicy.retention`, `--archive-retention-seconds=N`).
+    let archiveRetention: TimeInterval
+
+    /// (M16d) The meaning index of history (nil for incognito and store-less workspaces).
+    private(set) lazy var historyIndex: HistoryVectorIndex? = {
+        guard !isIncognito, let store else { return nil }
+        historyIndexMade = true
+        let index = HistoryVectorIndex(store: store)
+        index.isSelected = { [weak self] id in
+            self?.selectedItemIDs.contains(id) ?? false
+        }
+        return index
+    }()
+
+    /// True once `historyIndex` has been built (selection changes only talk to an index that exists).
+    private var historyIndexMade = false
+    /// Whether `historyIndex` exists yet (tests: it is never built while AI history search is off).
+    var historyIndexIsBuilt: Bool { historyIndexMade }
+
+    /// (M16d QA) A tab that is no longer shown (another tab selected, closed) ends its page-text dwell wait: the page has to
+    /// stay on screen for the whole dwell time, not just be on screen when the wait ends.
+    func reconcileHistoryDwells() {
+        guard historyIndexMade else { return }
+        historyIndex?.reconcileDwells(shown: selectedItemIDs)
+    }
+
+    private(set) var profiles: [Profile] = []
+    private(set) var spaces: [Space] = []
+    private(set) var items: [UUID: SidebarItem] = [:]
+    private(set) var lastSpaceID: UUID?
+    /// Split View groups (M5), at most one per item.
+    private(set) var splitGroups: [SplitGroup] = []
+    /// (Tidy Tabs) Test hook: an apply fails at this step of its moves and rolls everything back.
+    var tidyFaultStep: Int?
+
+    /// (M16b) Tidy Tabs puts folders into the item table and takes them out (apply, rollback, undo).
+    func tidySetItem(_ id: UUID, _ item: SidebarItem?) { items[id] = item }
+    /// Per-origin site settings (zoom, permissions), keyed by `SiteKey`.
+    private var siteSettings: [SiteKey: SiteSettingsRecord] = [:]
+    /// Data stores deleted this session (with the error, if WebKit refused).
+    private(set) var removedDataStores: [(id: UUID, error: Error?)] = []
+    /// (M6) Air Traffic Control rules for links from other apps.
+    private(set) var airTraffic: AirTrafficControl!
+    /// (M6) Custom content-blocking rules and the Spaces blocking is off in (per-site lives in siteSettings).
+    private(set) var contentBlocking: ContentBlockingSettings!
+    /// (M6) Per-origin CSS / JS for each profile.
+    private(set) var boosts: BoostLibrary!
+    /// (M6) Web extensions installed in each profile (the WebKit side lives in ExtensionManager).
+    private(set) var extensions: ExtensionRegistry!
+    /// (M15b) Opens a link Air Traffic Control routed away from the tab that clicked it (set by the app).
+    var inAppLinkRouter: ((URL, ExternalURLRoute) -> Void)?
+    /// (M6) Easel content by easel item id.
+    private(set) var easels: [UUID: EaselRecord] = [:]
+    /// (M15 follow-up, #362) Easels whose saved document couldn't be read this session (shown as a notice on the canvas).
+    private(set) var easelDamage: [UUID: EaselDamage] = [:]
+    /// (M15b) Clip pictures as files (set by the app; nil = no picture is kept, e.g. without a store).
+    var easelImages: EaselImageStore?
+    /// (M14 Capture) Every capture made in a normal window, kept for the Library (set by the app; nil in incognito).
+    var captures: CaptureStore?
+    /// (M15b) The picture files each Easel's document + undo referred to at the last save (prune when it changes).
+    private var easelImageFiles: [UUID: Set<String>] = [:]
+    /// (M14) Notes as stored (the JSON is decoded the first time a note opens) and the documents decoded or edited
+    /// this session. An archived note is in neither: its text stays in the store until it is restored or expires.
+    private var noteStored: [UUID: NoteRecord] = [:]
+    private var noteDocuments: [UUID: NoteDocument] = [:]
+    /// (M14) Live Folders: pinned folders filled from an RSS / Atom feed.
+    private(set) var liveFolders: LiveFolderModel!
+    /// (M12c) Saved passwords (set by the app; a deleted profile's logins go with it).
+    weak var passwords: PasswordManager?
+    /// (M12f) Saved addresses (set by the app; a deleted profile's addresses go with it).
+    weak var addresses: AddressManager?
+    /// (M12e) Website notifications (set by the app): told when a notifications answer changes, so open pages see
+    /// the new `Notification.permission`, and when a profile goes, so its notifications go too.
+    weak var notifications: NotificationManager?
+
+    private var observers: [WeakObserver] = []
+    private var timers: [Timer] = []
+    private var isShutDown = false
+    private static let log = Logger(subsystem: "com.sanskarthapa.Aere-Browser", category: "workspace")
+
+    private struct SiteKey: Hashable {
+        var profileID: UUID
+        var origin: String
+    }
+
+    private struct WeakObserver {
+        weak var value: WorkspaceObserver?
+    }
+
+    init(store: AereStore?, snapshot: WorkspaceSnapshot, engine: TabEngine, isIncognito: Bool = false,
+         hibernationThreshold: TimeInterval, archiveThreshold: TimeInterval,
+         archiveRetention: TimeInterval = ArchivePolicy.retention,
+         liveFolderRefreshInterval: TimeInterval = LiveFolderPolicy.refreshInterval,
+         liveFolderFetchTimeout: TimeInterval = LiveFeedLimits.defaultTimeout) {
+        self.store = store
+        self.engine = engine
+        self.isIncognito = isIncognito
+        self.hibernationThreshold = hibernationThreshold
+        self.archiveThreshold = archiveThreshold
+        self.archiveRetention = archiveRetention
+        profiles = snapshot.profiles.map { Profile(record: $0, isIncognito: isIncognito) }
+        let profileIDs = Set(profiles.map(\.id))
+        spaces = snapshot.spaces.filter { profileIDs.contains($0.profileID) }.map(Space.init(record:))
+        let spaceIDs = Set(spaces.map(\.id))
+        for record in snapshot.items where profileIDs.contains(record.profileID)
+            && (record.spaceID.map(spaceIDs.contains) ?? (record.section == .favorite)) {
+            items[record.id] = SidebarItem(record: record)
+        }
+        // Orphans (parent folder gone) move to the top level of their section.
+        for item in items.values where item.parentID.map({ items[$0] == nil }) ?? false { item.parentID = nil }
+        lastSpaceID = snapshot.lastSpaceID.flatMap { id in spaces.contains { $0.id == id } ? id : nil }
+        splitGroups = snapshot.splitGroups.map(SplitGroup.init(record:))
+        for record in snapshot.siteSettings where profileIDs.contains(record.profileID) {
+            siteSettings[SiteKey(profileID: record.profileID, origin: record.origin)] = record
+        }
+        ensureDefaults()
+        pruneSplitGroups()
+        airTraffic = AirTrafficControl(rules: snapshot.atcRules,
+                                       fallbackSpaceID: snapshot.meta[AirTrafficControl.fallbackKey].flatMap(UUID.init(uuidString:)),
+                                       routesInAppLinks: snapshot.meta[AirTrafficControl.inAppLinksKey] == "1",
+                                       store: store) { [weak self] id in self?.space(id) != nil }
+        contentBlocking = ContentBlockingSettings(meta: snapshot.meta, store: store)
+        boosts = BoostLibrary(boosts: snapshot.boosts.filter { profileIDs.contains($0.profileID) }, store: store)
+        extensions = ExtensionRegistry(records: snapshot.extensions.filter { profileIDs.contains($0.profileID) },
+                                       store: store)
+        for record in snapshot.easels where items[record.id]?.kind == .easel {
+            easels[record.id] = record
+            if record.damagedDocument != nil { easelDamage[record.id] = EaselDamage() }
+        }
+        for record in snapshot.notes where items[record.id]?.kind == .note { noteStored[record.id] = record }
+        liveFolders = LiveFolderModel(workspace: self, folders: snapshot.liveFolders, items: snapshot.liveFolderItems,
+                                      refreshInterval: liveFolderRefreshInterval, fetchTimeout: liveFolderFetchTimeout)
+        startSweeps()
+        liveFolders.scheduleLaunchCatchUp()
+        BackgroundTabBudget.shared.register(self)
+    }
+
+    /// A throwaway workspace for one incognito window.
+    static func incognito(engine: TabEngine, hibernationThreshold: TimeInterval) -> Workspace {
+        let now = Date()
+        let profile = ProfileRecord(id: UUID(), name: "Incognito", dataStoreID: nil, sortOrder: 0, createdAt: now)
+        let space = SpaceRecord(id: UUID(), name: "Incognito", profileID: profile.id, theme: SpaceTheme.ink.rawValue,
+                                sortOrder: 0, selectedItemID: nil, createdAt: now)
+        let snapshot = WorkspaceSnapshot(profiles: [profile], spaces: [space], items: [], lastSpaceID: space.id)
+        return Workspace(store: nil, snapshot: snapshot, engine: engine, isIncognito: true,
+                         hibernationThreshold: hibernationThreshold, archiveThreshold: 0)
+    }
+
+    private func ensureDefaults() {
+        if profiles.isEmpty {
+            let record = ProfileRecord(id: UUID(), name: "Personal", dataStoreID: isIncognito ? nil : UUID(),
+                                       sortOrder: 0, createdAt: Date())
+            profiles.append(Profile(record: record, isIncognito: isIncognito))
+            store?.saveProfile(record)
+        }
+        if spaces.isEmpty {
+            let space = Space(record: SpaceRecord(id: UUID(), name: "Home", profileID: profiles[0].id,
+                                                  theme: SpaceTheme.paper.rawValue, sortOrder: 0, selectedItemID: nil,
+                                                  createdAt: Date()))
+            spaces.append(space)
+            store?.saveSpace(space.record)
+        }
+    }
+
+    // MARK: Observers
+
+    func addObserver(_ observer: WorkspaceObserver) {
+        observers.removeAll { $0.value == nil || $0.value === observer }
+        observers.append(WeakObserver(value: observer))
+    }
+
+    func removeObserver(_ observer: WorkspaceObserver) {
+        observers.removeAll { $0.value == nil || $0.value === observer }
+    }
+
+    var windows: [WorkspaceObserver] { observers.compactMap(\.value) }
+
+    func notify() {
+        if batchDepth > 0 {
+            batchDirty = true
+            return
+        }
+        liveFolders?.pruneStale()
+        pruneSplitGroups()
+        // Tabs follow their item's Space (content blocking is per Space).
+        for item in items.values where item.kind == .tab {
+            if let tab = item.tab, tab.spaceID != item.spaceID { tab.spaceID = item.spaceID }
+        }
+        for window in windows { window.workspaceDidChange(self) }
+        reconcileHistoryDwells()
+    }
+
+    private var batchDepth = 0
+    private var batchDirty = false
+
+    /// (#802) Runs `body` and tells the windows once at the end, however many changes it made. Every window rebuilds its
+    /// sidebar on a notification (a row view per item, ~10 µs per row in Debug), so N inserts cost N rebuilds; a batch
+    /// costs one. Nothing may read a window's sidebar inside `body` (the model, `items` and the store are current at
+    /// once; only the windows are told later). Batches nest: the outermost one notifies.
+    func performBatch<T>(_ body: () throws -> T) rethrows -> T {
+        batchDepth += 1
+        defer {
+            batchDepth -= 1
+            if batchDepth == 0, batchDirty {
+                batchDirty = false
+                notify()
+            }
+        }
+        return try body()
+    }
+
+    /// Items shown in any window — selected tabs and every pane of a shown Split View (never hibernated or
+    /// archived).
+    var selectedItemIDs: Set<UUID> { Set(windows.flatMap(\.displayedItemIDs)) }
+
+    /// (#660) The neighbouring Spaces' selected tabs, kept loaded so a switch shows them at once. Exempt from the idle
+    /// hibernation sweep only; memory pressure treats them like any background tab.
+    var warmItemIDs: Set<UUID> { Set(windows.flatMap { $0.neighbourWarmIDs }) }
+
+    /// (#667) Tabs a Space slide is showing in some window now.
+    var previewedItemIDs: Set<UUID> { Set(windows.flatMap { $0.previewedItemIDs }) }
+
+    // MARK: Lookup
+
+    func profile(_ id: UUID) -> Profile? { profiles.first { $0.id == id } }
+    func space(_ id: UUID) -> Space? { spaces.first { $0.id == id } }
+    func space(named name: String) -> Space? { spaces.first { $0.name.caseInsensitiveCompare(name) == .orderedSame } }
+    func profile(named name: String) -> Profile? { profiles.first { $0.name.caseInsensitiveCompare(name) == .orderedSame } }
+
+    var defaultSpace: Space { lastSpaceID.flatMap(space(_:)) ?? spaces[0] }
+
+    private func ordered(_ list: [SidebarItem]) -> [SidebarItem] {
+        list.sorted { ($0.sortOrder, $0.createdAt) < ($1.sortOrder, $1.createdAt) }
+    }
+
+    /// The direct children of a container: favorites are per profile, pinned/today per Space.
+    func children(section: SidebarSection, parentID: UUID? = nil, spaceID: UUID?, profileID: UUID) -> [SidebarItem] {
+        ordered(items.values.filter { item in
+            item.section == section && item.parentID == parentID
+                && (section == .favorite ? item.profileID == profileID : item.spaceID == spaceID)
+        })
+    }
+
+    func favorites(for profileID: UUID) -> [SidebarItem] {
+        children(section: .favorite, spaceID: nil, profileID: profileID)
+    }
+
+    /// (Tidy Tabs) Every selectable Today item (tabs, Easels, Notes) in sidebar order, folder contents in place of
+    /// their folder (collapsed ones too). Folders themselves are not listed: use `todayTree` for the rows.
+    func todayItems(in space: Space) -> [SidebarItem] {
+        todayTree(in: space, visibleOnly: false).map(\.item).filter { $0.kind != .folder }
+    }
+
+    /// The Today rows depth-first: top-level items, and (Tidy Tabs) a folder's children right after it, one level deep.
+    /// With `visibleOnly`, children of collapsed folders are skipped.
+    func todayTree(in space: Space, visibleOnly: Bool = true) -> [(item: SidebarItem, depth: Int)] {
+        var result: [(SidebarItem, Int)] = []
+        for item in children(section: .today, parentID: nil, spaceID: space.id, profileID: space.profileID) {
+            result.append((item, 0))
+            if item.kind == .folder, item.isExpanded || !visibleOnly {
+                for child in children(section: .today, parentID: item.id, spaceID: space.id, profileID: space.profileID) {
+                    result.append((child, 1))
+                }
+            }
+        }
+        return result
+    }
+
+    /// (Tidy Tabs) The Today folders of `space`, in order.
+    func todayFolders(in space: Space) -> [SidebarItem] {
+        children(section: .today, parentID: nil, spaceID: space.id, profileID: space.profileID).filter { $0.kind == .folder }
+    }
+
+    /// The pinned tree, depth-first. With `visibleOnly`, children of collapsed folders are skipped.
+    func pinnedTree(in space: Space, visibleOnly: Bool = true) -> [(item: SidebarItem, depth: Int)] {
+        var result: [(SidebarItem, Int)] = []
+        func walk(_ parent: UUID?, _ depth: Int) {
+            for item in children(section: .pinned, parentID: parent, spaceID: space.id, profileID: space.profileID) {
+                result.append((item, depth))
+                if item.kind == .folder, item.isExpanded || !visibleOnly { walk(item.id, depth + 1) }
+            }
+        }
+        walk(nil, 0)
+        return result
+    }
+
+    /// Every tab item reachable in a Space, in sidebar order: favorites, pinned (expanded), Today.
+    func visibleTabItems(in space: Space) -> [SidebarItem] {
+        favorites(for: space.profileID) + pinnedTree(in: space).map(\.item).filter { $0.kind == .tab } + todayItems(in: space)
+    }
+
+    /// True if `item` is shown in `space` (a favorite of its profile, or one of its own items).
+    func isItem(_ item: SidebarItem, visibleIn space: Space) -> Bool {
+        item.section == .favorite ? item.profileID == space.profileID : item.spaceID == space.id
+    }
+
+    /// The tab handle for a tab item, created (unloaded) on first use.
+    @discardableResult
+    func tab(for item: SidebarItem) -> BrowserTabHandle? {
+        guard item.kind == .tab else { return nil }
+        if let tab = item.tab { return tab }
+        guard let profile = profile(item.profileID) else { return nil }
+        let tab = engine.makeTab(id: item.id, profile: profile.tabProfile, spaceID: item.spaceID, url: item.url,
+                                 title: item.title,
+                                 interactionState: item.interactionState, load: false)
+        tab.host = self
+        item.tab = tab
+        item.interactionState = nil
+        // (M15a QA) Moved to another profile: say why the page loads again.
+        if let notice = item.pendingProfileNotice {
+            tab.state.profileMoveNotice = notice
+            item.pendingProfileNotice = nil
+        }
+        return tab
+    }
+
+    // MARK: Persistence helpers
+
+    /// Sidebar rows written to the store since launch (tests: a top insert writes one row, not the whole list).
+    private(set) var itemRowsSaved = 0
+
+    func save(_ list: [SidebarItem]) {
+        itemRowsSaved += list.count
+        for item in list { item.savedPlacement = item.placement }
+        store?.saveItems(list.map(\.record))
+    }
+
+    /// Re-numbers a sibling list 0…n and saves the rows that moved: those whose container or order differ from what
+    /// was last written (an item never written always does). (#800) It used to save every sibling, so filling a Space
+    /// with N items wrote N²/2 rows.
+    private func renumber(_ siblings: [SidebarItem]) {
+        for (index, item) in siblings.enumerated() { item.sortOrder = index }
+        save(siblings.filter { $0.savedPlacement != $0.placement })
+    }
+
+    private func siblings(of item: SidebarItem) -> [SidebarItem] {
+        children(section: item.section, parentID: item.parentID, spaceID: item.spaceID, profileID: item.profileID)
+    }
+
+    /// Puts `item` into a container at `index` (nil = end) and renumbers the container.
+    private func place(_ item: SidebarItem, at index: Int?) {
+        var list = siblings(of: item).filter { $0 !== item }
+        let position = min(max(0, index ?? list.count), list.count)
+        list.insert(item, at: position)
+        renumber(list)
+    }
+
+    // MARK: Tabs
+
+    /// Opens a Today tab at the top of `space` (or right after `openerID` when the opener is a Today tab).
+    @discardableResult
+    /// (M15a) `interactionState` restores a back/forward list (a page reopened in another profile).
+    func openTab(url: URL?, in space: Space, after openerID: UUID? = nil, load: Bool = true,
+                 interactionState: Data? = nil) -> SidebarItem {
+        let item = SidebarItem(profileID: space.profileID, spaceID: space.id, section: .today, kind: .tab, url: url)
+        item.interactionState = interactionState
+        items[item.id] = item
+        placeToday(item, after: openerID, in: space, isNew: true)
+        guard let profile = profile(space.profileID) else { return item }
+        let tab = engine.makeTab(id: item.id, profile: profile.tabProfile, spaceID: space.id, url: url, title: "",
+                                 interactionState: interactionState,
+                                 load: load)
+        tab.host = self
+        item.tab = tab
+        notify()
+        return item
+    }
+
+    // MARK: Site settings (M5)
+
+    /// `scheme://host[:port]` for web pages; nil for anything else (no per-site settings).
+    nonisolated static func origin(of url: URL?) -> String? {
+        guard let url, let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = url.host()?.lowercased(), !host.isEmpty else { return nil }
+        let bracketed = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
+        return url.port.map { "\(scheme)://\(bracketed):\($0)" } ?? "\(scheme)://\(bracketed)"
+    }
+
+    /// Zoom steps for ⌘+ / ⌘−, like Safari's.
+    nonisolated static let zoomSteps: [Double] = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3]
+
+    func siteSettings(profileID: UUID, origin: String) -> SiteSettingsRecord {
+        siteSettings[SiteKey(profileID: profileID, origin: origin)] ?? SiteSettingsRecord(profileID: profileID, origin: origin)
+    }
+
+    private func updateSiteSettings(profileID: UUID, origin: String, _ change: (inout SiteSettingsRecord) -> Void) {
+        var record = siteSettings(profileID: profileID, origin: origin)
+        change(&record)
+        let key = SiteKey(profileID: profileID, origin: origin)
+        siteSettings[key] = record.isEmpty ? nil : record
+        store?.saveSiteSettings(record)
+    }
+
+    func pageZoom(for url: URL?, profileID: UUID) -> Double {
+        guard let origin = Self.origin(of: url) else { return 1 }
+        return siteSettings[SiteKey(profileID: profileID, origin: origin)]?.zoom ?? 1
+    }
+
+    /// Remembers `zoom` for the page's origin and applies it to every open tab of that origin and profile.
+    func setPageZoom(_ zoom: Double, for url: URL, profileID: UUID) {
+        guard let origin = Self.origin(of: url) else { return }
+        let clamped = min(max(zoom, Self.zoomSteps.first!), Self.zoomSteps.last!)
+        updateSiteSettings(profileID: profileID, origin: origin) { $0.zoom = abs(clamped - 1) < 0.001 ? nil : clamped }
+        for item in items.values where item.profileID == profileID {
+            guard let tab = item.tab, Self.origin(of: tab.state.url) == origin else { continue }
+            tab.pageZoom = clamped
+        }
+    }
+
+    func permissionDecision(_ permission: SitePermission, origin: String, profileID: UUID) -> Bool? {
+        siteSettings[SiteKey(profileID: profileID, origin: origin)]?.permissions[permission]
+    }
+
+    /// Remembers (or with nil, forgets) a permission decision.
+    func setPermissionDecision(_ decision: Bool?, for permission: SitePermission, origin: String, profileID: UUID) {
+        guard permission == .notifications else {
+            updateSiteSettings(profileID: profileID, origin: origin) { $0.permissions[permission] = decision }
+            return
+        }
+        // (M12e) Incognito remembers nothing (its requests are refused before they get here).
+        guard !isIncognito else { return }
+        let old = permissionDecision(.notifications, origin: origin, profileID: profileID)
+        updateSiteSettings(profileID: profileID, origin: origin) {
+            $0.permissions[.notifications] = decision
+            $0.notificationsDecidedAt = decision == nil ? nil : Date()
+        }
+        if old != decision { notifications?.permissionDidChange(profileID: profileID, origin: origin, allowed: decision) }
+    }
+
+    // MARK: Website notifications (M12e)
+
+    /// Origins of the profile with a notifications answer (allowed or not), sorted.
+    func notificationDecisions(profileID: UUID) -> [(origin: String, allowed: Bool)] {
+        siteSettings.values.compactMap { record in
+            guard record.profileID == profileID, let allowed = record.permissions[.notifications] else { return nil }
+            return (record.origin, allowed)
+        }.sorted { $0.origin < $1.origin }
+    }
+
+    /// Clears the notifications answers of the profile given at or after `since` (nil: all of them). Part of
+    /// "Clear Browsing Data" with cookies and site data. Returns the origins cleared.
+    @discardableResult
+    func clearNotificationDecisions(profileID: UUID, since: Date?) -> [String] {
+        clearNotificationDecisions(profileID: profileID) { record in
+            since.map { (record.notificationsDecidedAt ?? .distantPast) >= $0 } ?? true
+        }
+    }
+
+    /// Clears the notifications answers of every origin of `site` (a registrable domain, an IP address or
+    /// "localhost") and its subdomains, any scheme and port. Part of "Forget This Site". Returns the origins cleared.
+    @discardableResult
+    func forgetNotificationDecisions(profileID: UUID, site: String) -> [String] {
+        let site = site.lowercased()
+        return clearNotificationDecisions(profileID: profileID) { record in
+            guard let host = PasswordPolicy.host(ofOrigin: record.origin) else { return false }
+            return host == site || host.hasSuffix("." + site)
+        }
+    }
+
+    /// Clears the profile's notifications answers whose record passes `matches`; the origins cleared, sorted.
+    private func clearNotificationDecisions(profileID: UUID, where matches: (SiteSettingsRecord) -> Bool) -> [String] {
+        let doomed = siteSettings.values.filter { record in
+            record.profileID == profileID && record.permissions[.notifications] != nil && matches(record)
+        }.map(\.origin)
+        for origin in doomed { setPermissionDecision(nil, for: .notifications, origin: origin, profileID: profileID) }
+        return doomed.sorted()
+    }
+
+    // MARK: Content blocking per site (M6)
+
+    func isContentBlockingEnabled(origin: String, profileID: UUID) -> Bool {
+        siteSettings[SiteKey(profileID: profileID, origin: origin)]?.contentBlockingDisabled != true
+    }
+
+    /// Origins of the profile where the user switched content blocking off.
+    func contentBlockingDisabledOrigins(profileID: UUID) -> [String] {
+        siteSettings.values.filter { $0.profileID == profileID && $0.contentBlockingDisabled }.map(\.origin).sorted()
+    }
+
+    func setContentBlocking(_ enabled: Bool, origin: String, profileID: UUID) {
+        guard isContentBlockingEnabled(origin: origin, profileID: profileID) != enabled else { return }
+        updateSiteSettings(profileID: profileID, origin: origin) { $0.contentBlockingDisabled = !enabled }
+        contentBlocking.onChange?()
+    }
+
+    /// Makes a live tab that has no sidebar item yet (Peek → "Expand to Tab", Little Arc → "Open in Space")
+    /// a Today tab of `space`, keeping its web view. The tab must use the Space's profile.
+    @discardableResult
+    func adoptTab(_ tab: BrowserTabHandle, in space: Space, after openerID: UUID? = nil) -> SidebarItem? {
+        guard items[tab.id] == nil, let profile = profile(space.profileID), tab.profile == profile.tabProfile else {
+            return nil
+        }
+        let item = SidebarItem(id: tab.id, profileID: space.profileID, spaceID: space.id, section: .today, kind: .tab,
+                               url: tab.state.url)
+        item.title = tab.state.title
+        items[item.id] = item
+        placeToday(item, after: openerID, in: space, isNew: true)
+        tab.host = self
+        item.tab = tab
+        noteActivity(item.id)
+        notify()
+        return item
+    }
+
+    /// Puts `item` into Today: right after its opener when it has one in Today, else at the top.
+    ///
+    /// (#801) `isNew` (a tab, Easel or Note that did not exist before) takes the cheap routes: at the top it gets
+    /// `first − 1` (no other row changes: Today's order is "strictly increasing", not 0…n−1), after an opener it gets
+    /// `opener + 1` when the next row is further away than that. Only when there is no room does it re-number (and then
+    /// only the rows that moved are written). A restored or unpinned item keeps the dense re-numbering.
+    private func placeToday(_ item: SidebarItem, after openerID: UUID?, in space: Space, isNew: Bool = false) {
+        // (Tidy Tabs) A tab opened from a tab inside a Today folder joins that folder, right after its opener.
+        let opener = openerID.flatMap { items[$0] }.flatMap { $0.section == .today && $0.spaceID == space.id && $0.kind != .folder ? $0 : nil }
+        item.parentID = opener?.parentID
+        if isNew, opener == nil {
+            // The top of the Space's Today list: one scan for the lowest order (no sorted copy of the list).
+            var lowest: Int?
+            for other in items.values where other !== item && other.section == .today && other.parentID == nil
+                && other.spaceID == space.id {
+                lowest = min(lowest ?? other.sortOrder, other.sortOrder)
+            }
+            item.sortOrder = (lowest ?? 1) - 1
+            save([item])
+            return
+        }
+        var list = children(section: .today, parentID: item.parentID, spaceID: space.id, profileID: space.profileID)
+            .filter { $0 !== item }
+        if let opener, let index = list.firstIndex(where: { $0 === opener }) {
+            if isNew, index + 1 >= list.count || list[index + 1].sortOrder - opener.sortOrder > 1 {
+                item.sortOrder = opener.sortOrder + 1
+                save([item])
+                return
+            }
+            list.insert(item, at: index + 1)
+        } else {
+            list.insert(item, at: 0)
+        }
+        renumber(list)
+    }
+
+    /// Closes a tab item: Today tabs are removed; pinned tabs and favorites only unload (their slot stays and
+    /// they reopen at their saved URL).
+    func closeItem(_ id: UUID) {
+        guard let item = items[id] else { return }
+        switch item.section {
+        case .today:
+            if item.kind == .folder {
+                deleteFolder(id)  // (Tidy Tabs) Closing a Today folder row never closes its tabs.
+                return
+            }
+            if item.kind == .easel || item.kind == .note {
+                // An Easel (its drawing) or (M14) a note (its text) is never lost by closing it: it goes to the archive,
+                // or, with nothing to archive into (no store), it simply stays.
+                archive(id)
+                return
+            }
+            remove([item])
+            pruneEmptyTodayFolders(spaceID: item.spaceID)
+        case .pinned, .favorite:
+            if item.kind == .easel || item.kind == .note {
+                // Like a pinned tab: the row stays pinned with its document; the windows free the canvas.
+                notify()
+                return
+            }
+            guard item.kind == .tab else {
+                deleteFolder(id)
+                return
+            }
+            item.tab?.close()
+            item.tab = nil
+            item.interactionState = nil
+            store?.saveInteractionState(nil, for: item.id)
+            notify()
+        }
+    }
+
+    /// Removes items (and folder contents) from the sidebar and the store.
+    func remove(_ list: [SidebarItem]) {
+        var doomed: [SidebarItem] = []
+        func collect(_ item: SidebarItem) {
+            doomed.append(item)
+            if item.kind == .folder {
+                for child in items.values where child.parentID == item.id { collect(child) }
+            }
+        }
+        list.forEach(collect)
+        for item in doomed {
+            item.tab?.close()
+            item.tab = nil
+            items[item.id] = nil
+        }
+        store?.deleteItems(doomed.map(\.id))
+        // (#803) The gaps they leave stay: the order of the rest is unchanged, and closing a gap re-wrote every row
+        // after it (all of them for the top row of a Today list).
+        notify()
+    }
+
+    /// Marks when a tab was last looked at (the archive and hibernation clocks).
+    func noteActivity(_ id: UUID) {
+        guard let item = items[id] else { return }
+        liveFolders.markRead(id)
+        item.lastActiveAt = Date()
+        save([item])
+        BackgroundTabBudget.shared.activityChanged()
+    }
+
+    func setSelectedItem(_ itemID: UUID?, in space: Space) {
+        guard space.selectedItemID != itemID else { return }
+        space.selectedItemID = itemID
+        store?.saveSpace(space.record)
+    }
+
+    func setLastSpace(_ id: UUID) {
+        guard lastSpaceID != id else { return }
+        lastSpaceID = id
+        store?.setLastSpace(id)
+    }
+
+    // MARK: Moving items
+
+    /// Today → Pinned (top level, at the end).
+    func pin(_ id: UUID) {
+        guard let item = items[id], item.kind == .tab || item.kind == .easel || item.kind == .note, item.section == .today,
+              let spaceID = item.spaceID else { return }
+        item.section = .pinned
+        item.parentID = nil
+        item.spaceID = spaceID
+        keepShownPage(item)
+        place(item, at: nil)
+        notify()
+    }
+
+    /// Pinned or favorite → top of Today in `space` (favorites need the target Space).
+    func unpin(_ id: UUID, to space: Space? = nil) {
+        guard let item = items[id], item.kind == .tab || item.kind == .easel || item.kind == .note, item.section != .today else { return }
+        guard let target = space ?? item.spaceID.flatMap(self.space(_:)) else { return }
+        if item.profileID != target.profileID { rebind(item, to: target.profileID) }
+        item.section = .today
+        item.parentID = nil
+        item.spaceID = target.id
+        placeToday(item, after: nil, in: target)
+        notify()
+    }
+
+    func addToFavorites(_ id: UUID) {
+        guard let item = items[id], item.kind == .tab, item.section != .favorite else { return }
+        item.section = .favorite
+        item.parentID = nil
+        item.spaceID = nil
+        keepShownPage(item)
+        place(item, at: nil)
+        notify()
+    }
+
+    func removeFromFavorites(_ id: UUID, to space: Space) {
+        unpin(id, to: space)
+    }
+
+    /// A tab that becomes pinned or a favorite (or whose session is saved) keeps the page it shows now.
+    private func keepShownPage(_ item: SidebarItem) {
+        guard let state = item.tab?.state else { return }
+        if let url = state.url { item.url = url }
+        if !state.title.isEmpty { item.title = state.title }
+    }
+
+    /// (M13a) "Set Pinned URL to This Page": a pinned tab's (or favorite's) home becomes the page it shows now.
+    /// False if it isn't pinned, or has no web page to take. (M13a QA, #199) "Now" is the committed page: while the
+    /// next one is only requested, `state.url` is already its URL but the title (and what's on screen) is the old
+    /// page's.
+    @discardableResult
+    func setPinnedURLToCurrent(_ id: UUID) -> Bool {
+        guard let item = items[id], item.kind == .tab, item.section != .today, let tab = item.tab,
+              let url = Self.pageOnScreenURL(of: tab), PinnedHome.normalized(url) != nil else { return false }
+        item.url = url
+        if !tab.state.title.isEmpty { item.title = tab.state.title }
+        save([item])
+        notify()
+        return true
+    }
+
+    /// (M13a QA, #199) The URL of the page a tab shows: its committed back/forward entry, else its URL once loaded.
+    static func pageOnScreenURL(of tab: BrowserTabHandle) -> URL? {
+        tab.state.currentItemURL ?? (tab.state.isLoading ? nil : tab.state.url)
+    }
+
+    // MARK: Notes (M14)
+
+    /// A new, empty Note at the top of the Space's Today list, like a new tab. It can be pinned afterwards.
+    @discardableResult
+    func newNote(in space: Space) -> SidebarItem? {
+        guard !isIncognito else { return nil }
+        let note = SidebarItem(profileID: space.profileID, spaceID: space.id, section: .today, kind: .note,
+                               title: NoteDocument.untitled)
+        items[note.id] = note
+        placeToday(note, after: nil, in: space, isNew: true)
+        let document = NoteDocument()
+        noteDocuments[note.id] = document
+        store?.saveNote(id: note.id, profileID: note.profileID, document: document, createdAt: note.createdAt,
+                        updatedAt: note.createdAt)
+        notify()
+        return note
+    }
+
+    /// The note's saved text (empty for an unknown note or one whose stored text can't be read).
+    func noteDocument(_ id: UUID) -> NoteDocument {
+        if let document = noteDocuments[id] { return document }
+        guard items[id]?.kind == .note else { return NoteDocument() }
+        let document = noteStored[id].flatMap { NoteDocument.decode($0.body) } ?? NoteDocument()
+        noteDocuments[id] = document
+        return document
+    }
+
+    /// (M14) Whether the note's stored text couldn't be read (the editor says so; the stored bytes stay until a change).
+    func noteIsUnreadable(_ id: UUID) -> Bool {
+        guard noteDocuments[id] == nil, let stored = noteStored[id] else { return false }
+        return !stored.body.isEmpty && NoteDocument.decode(stored.body) == nil
+    }
+
+    /// The note's row follows what is typed on its first line, at once (no save: `updateNote` saves).
+    func noteTitleChanged(_ id: UUID, to title: String) {
+        guard let item = items[id], item.kind == .note, item.title != title else { return }
+        item.title = title
+        for window in windows { window.workspace(self, noteTitleDidChange: id) }
+    }
+
+    /// Replaces a note's text (the editor calls it ~0.5 s after typing stops, and on leaving) and saves it; the JSON
+    /// and the search text are made on the store's queue.
+    func updateNote(_ id: UUID, document: NoteDocument, now: Date = Date()) {
+        guard let item = items[id], item.kind == .note else { return }
+        let changedTitle = item.title != document.title
+        item.title = document.title
+        noteDocuments[id] = document
+        noteStored[id] = nil
+        store?.saveNote(id: id, profileID: item.profileID, document: document, createdAt: item.createdAt, updatedAt: now)
+        if changedTitle {
+            save([item])
+            for window in windows { window.workspace(self, noteTitleDidChange: id) }
+        }
+    }
+
+    /// Deletes a note from the sidebar and the store for good (a Pinned note's "Delete Note").
+    func deleteNote(_ id: UUID) {
+        guard let item = items[id], item.kind == .note else { return }
+        forgetContent(id)
+        remove([item])
+    }
+
+    /// Lets go of an Easel's or Note's content in memory (the store keeps, archives or cascades its own rows).
+    private func forgetContent(_ id: UUID) {
+        easels[id] = nil
+        noteStored[id] = nil
+        noteDocuments[id] = nil
+    }
+
+    /// (M14) Brings an archived note back to the top of `space`'s Today list with its text. The shared closed-items
+    /// stack calls this (the archive drawer goes through `restoreArchived`, which lands here).
+    func restoreArchivedNote(_ id: UUID, into space: Space) async -> SidebarItem? {
+        await restoreArchived(id, into: space)
+    }
+
+    private func restoreNote(_ record: ArchivedTabRecord, into space: Space, store: AereStore) async -> SidebarItem? {
+        // (Separate profiles) Like an Easel, a note only comes back under the profile it was archived in.
+        guard record.profileID == space.profileID, let stored = await store.storedNote(record.id),
+              self.space(space.id) != nil else {
+            store.archive(record)
+            return nil
+        }
+        let item = SidebarItem(id: record.id, profileID: space.profileID, spaceID: space.id, section: .today,
+                               kind: .note, title: record.title)
+        items[item.id] = item
+        noteStored[item.id] = stored
+        placeToday(item, after: nil, in: space)
+        notify()
+        return item
+    }
+
+    // MARK: Easels (M6)
+
+    /// A new, empty Easel at the top of the Space's Today list, like a new tab ("Easel", "Easel 2", ...). It can be
+    /// pinned afterwards, as a tab can.
+    @discardableResult
+    func newEasel(in space: Space) -> SidebarItem {
+        let existing = Set(items.values.filter { $0.kind == .easel && $0.spaceID == space.id }.map(\.title))
+        let easel = SidebarItem(profileID: space.profileID, spaceID: space.id, section: .today, kind: .easel,
+                                title: Self.uniqueName("Easel", taken: existing))
+        items[easel.id] = easel
+        placeToday(easel, after: nil, in: space, isNew: true)
+        let record = EaselRecord(id: easel.id, spaceID: space.id, title: easel.title, document: EaselDocument(),
+                                 createdAt: easel.createdAt, updatedAt: easel.createdAt)
+        easels[easel.id] = record
+        store?.saveEasel(record)
+        notify()
+        return easel
+    }
+
+    func easelDocument(_ id: UUID) -> EaselDocument {
+        easels[id]?.document ?? EaselDocument()
+    }
+
+    /// (M15b) The Easel's saved undo history, oldest first.
+    func easelUndo(_ id: UUID) -> [EaselDocument] {
+        easels[id]?.undo ?? []
+    }
+
+    /// Replaces an Easel's content (every edit, drag and stroke ends here) and saves it; `undo` (nil = unchanged)
+    /// is the canvas's history, saved with it (M15b).
+    func updateEasel(_ id: UUID, document: EaselDocument, undo: [EaselDocument]? = nil) {
+        guard let item = items[id], item.kind == .easel, let spaceID = item.spaceID else { return }
+        var record = easels[id] ?? EaselRecord(id: id, spaceID: spaceID, title: item.title, document: document,
+                                               createdAt: item.createdAt, updatedAt: Date())
+        let newUndo = undo ?? record.undo
+        guard record.document != document || record.undo != newUndo else { return }
+        // (#362) The saved document couldn't be read: its bytes are copied to a file next to the Easel's pictures
+        // before this first change replaces them. If no copy can be made, nothing is saved (the change stays on the
+        // canvas only) and the notice says so.
+        record.document = document
+        record.undo = newUndo
+        if let damaged = record.damagedDocument {
+            guard let backup = keepDamagedEasel(damaged, id: id, profileID: item.profileID) else {
+                easelDamage[id, default: EaselDamage()].backupFailed = true
+                easels[id] = record
+                for window in windows { window.workspace(self, easelDidChange: id) }
+                return
+            }
+            record.damagedDocument = nil
+            easelDamage[id] = EaselDamage(backup: backup)
+        }
+        record.spaceID = spaceID
+        record.title = item.title
+        record.updatedAt = Date()
+        easels[id] = record
+        store?.saveEasel(record)
+        // (M15b QA) Every window's canvas of this Easel takes the change before pictures are pruned, so a stale
+        // canvas in another window can't save a document that drops a clip the first window just added (#349).
+        for window in windows { window.workspace(self, easelDidChange: id) }
+        pruneEaselImages(record, profileID: item.profileID)
+    }
+
+    /// (#362) A notice for the Easel's canvas when its saved document couldn't be read (nil: it could).
+    func easelDamageMessage(_ id: UUID) -> String? {
+        guard let damage = easelDamage[id] else { return nil }
+        if damage.backupFailed {
+            return "This Easel couldn't be read, and a copy of it couldn't be kept, so your changes aren't being saved. "
+                + "The damaged Easel is left as it was."
+        }
+        if let backup = damage.backup {
+            return "This Easel couldn't be read, so it started fresh. The damaged copy was kept as "
+                + "\(backup.lastPathComponent) in the Easel's folder under EaselImages."
+        }
+        return "This Easel couldn't be read, so it opened empty. The damaged copy is kept as it is; your first change "
+            + "keeps it in a file next to the Easel's pictures."
+    }
+
+    /// (#362) Writes the damaged document's bytes to `damaged-<time>.json` in the Easel's picture folder, synchronously
+    /// (so the copy exists before the store's queue overwrites the row). Nil when there's no folder or the write failed.
+    private func keepDamagedEasel(_ data: Data, id: UUID, profileID: UUID) -> URL? {
+        guard let easelImages else { return nil }
+        let folder = easelImages.folder(profileID: profileID, easelID: id)
+        let stamp = Int(Date().timeIntervalSince1970 * 1000)
+        let file = folder.appendingPathComponent("\(EaselImageStore.damagedPrefix)\(stamp).json", isDirectory: false)
+        guard !FileManager.default.fileExists(atPath: file.path), EaselImageStore.writeNow(data, to: file) else { return nil }
+        return file
+    }
+
+    /// (M15b) Deletes pictures that neither the document nor its undo history mention any more.
+    private func pruneEaselImages(_ record: EaselRecord, profileID: UUID) {
+        guard let easelImages else { return }
+        let referenced = record.undo.reduce(into: record.document.imageFiles) { $0.formUnion($1.imageFiles) }
+        guard easelImageFiles[record.id] != referenced else { return }
+        easelImageFiles[record.id] = referenced
+        easelImages.prune(profileID: profileID, easelID: record.id, keep: referenced)
+    }
+
+    /// (M15b) Stores a clip's picture as a file of the Easel; returns the name for `Clip.imageFile`.
+    func storeEaselImage(_ data: Data, easelID: UUID, clipID: UUID) -> String? {
+        guard let item = items[easelID], item.kind == .easel else { return nil }
+        return easelImages?.write(data, profileID: item.profileID, easelID: easelID, clipID: clipID)
+    }
+
+    /// (M15b) Where a clip's picture file is (nil for an unknown Easel or a name the store didn't write).
+    func easelImageURL(easelID: UUID, fileName: String) -> URL? {
+        guard let item = items[easelID], item.kind == .easel else { return nil }
+        return easelImages?.url(profileID: item.profileID, easelID: easelID, fileName: fileName)
+    }
+
+    /// (M15b) Renames an Easel (its sidebar row, canvas title and stored record).
+    func renameEasel(_ id: UUID, to name: String) throws {
+        guard let item = items[id], item.kind == .easel else { throw WorkspaceError.notFound }
+        let trimmed = PageText.singleLine(name).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw WorkspaceError.emptyName }
+        let title = String(trimmed.prefix(120))
+        guard title != item.title else { return }
+        item.title = title
+        save([item])
+        if var record = easels[id] {
+            record.title = title
+            record.updatedAt = Date()
+            easels[id] = record
+            // (#362) A damaged Easel's row keeps its bytes: only the title changes.
+            if record.damagedDocument != nil {
+                store?.renameEasel(id, title: title, updatedAt: record.updatedAt)
+            } else {
+                store?.saveEasel(record)
+            }
+        }
+        notify()
+    }
+
+    /// The Easel a web clip goes to: the Space's most recently used one.
+    func lastUsedEasel(in space: Space) -> SidebarItem? {
+        items.values.filter { $0.kind == .easel && $0.spaceID == space.id }.max { $0.lastActiveAt < $1.lastActiveAt }
+    }
+
+    func deleteEasel(_ id: UUID) {
+        guard let item = items[id], item.kind == .easel else { return }
+        easels[id] = nil
+        easelDamage[id] = nil
+        store?.deleteEasel(id)
+        easelImageFiles[id] = nil
+        easelImages?.removeEasel(profileID: item.profileID, easelID: id)
+        remove([item])
+        notify()
+    }
+
+    /// A pinned folder (unique name), optionally created around an existing tab.
+    @discardableResult
+    func newFolder(in space: Space, parentID: UUID? = nil, containing itemID: UUID? = nil, name: String? = nil) -> SidebarItem {
+        let existing = Set(items.values.filter { $0.kind == .folder && $0.spaceID == space.id }.map(\.title))
+        let folder = SidebarItem(profileID: space.profileID, spaceID: space.id, section: .pinned, kind: .folder,
+                                 parentID: parentID, title: Self.uniqueName(name ?? "Folder", taken: existing))
+        items[folder.id] = folder
+        if let itemID, let item = items[itemID], item.spaceID == space.id || item.section == .today {
+            // The folder takes the tab's place.
+            let index = item.section == .pinned && item.parentID == parentID
+                ? siblings(of: item).firstIndex { $0 === item } : nil
+            place(folder, at: index)
+            move(itemID, to: .pinned, parentID: folder.id, index: nil, in: space, notifying: false)
+        } else {
+            place(folder, at: nil)
+        }
+        notify()
+        return folder
+    }
+
+    /// (Tidy Tabs) A folder in Today (unique name among the Space's Today folders, at the top level). With `itemID`
+    /// (a Today tab, Easel or Note of this Space) the folder takes that item's place and holds it; otherwise it goes
+    /// to the top of Today.
+    @discardableResult
+    func newTodayFolder(in space: Space, containing itemID: UUID? = nil, name: String? = nil) -> SidebarItem {
+        let taken = Set(todayFolders(in: space).map(\.title))
+        let folder = SidebarItem(profileID: space.profileID, spaceID: space.id, section: .today, kind: .folder,
+                                 title: Self.uniqueName(name ?? "Folder", taken: taken))
+        items[folder.id] = folder
+        if let itemID, let item = items[itemID], item.section == .today, item.spaceID == space.id, item.kind != .folder {
+            let index = item.parentID == nil ? siblings(of: item).firstIndex { $0 === item } : nil
+            place(folder, at: index)
+            move(itemID, to: .today, parentID: folder.id, index: nil, in: space, notifying: false)
+        } else {
+            place(folder, at: 0)
+        }
+        notify()
+        return folder
+    }
+
+    /// (Tidy Tabs) Removes Today folders of the Space that hold nothing (after a close, an archive, a tidy).
+    func pruneEmptyTodayFolders(spaceID: UUID?) {
+        guard let spaceID, let space = space(spaceID) else { return }
+        let empty = todayFolders(in: space).filter { folder in !items.values.contains { $0.parentID == folder.id } }
+        guard !empty.isEmpty else { return }
+        for folder in empty { items[folder.id] = nil }
+        store?.deleteItems(empty.map(\.id))
+        notify()
+    }
+
+    func renameFolder(_ id: UUID, to name: String) throws {
+        guard let folder = items[id], folder.kind == .folder else { throw WorkspaceError.notFound }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw WorkspaceError.emptyName }
+        folder.title = trimmed
+        liveFolders.renamedByUser(id)
+        save([folder])
+        notify()
+    }
+
+    func setFolderExpanded(_ id: UUID, _ expanded: Bool) {
+        guard let folder = items[id], folder.kind == .folder, folder.isExpanded != expanded else { return }
+        folder.isExpanded = expanded
+        save([folder])
+        notify()
+    }
+
+    /// Deletes a folder; its contents move up to the folder's parent, in the folder's place.
+    func deleteFolder(_ id: UUID) {
+        guard let folder = items[id], folder.kind == .folder else { return }
+        liveFolders.willDelete(folder: id)
+        var list = siblings(of: folder)
+        let index = list.firstIndex { $0 === folder } ?? list.count
+        list.removeAll { $0 === folder }
+        let contents = ordered(items.values.filter { $0.parentID == folder.id })
+        for child in contents { child.parentID = folder.parentID }
+        list.insert(contentsOf: contents, at: min(index, list.count))
+        items[id] = nil
+        store?.deleteItems([id])
+        renumber(list)
+        notify()
+    }
+
+    /// General move (context menu and drag & drop): into `section` of `space`, under `parentID`, at `index`.
+    func move(_ id: UUID, to section: SidebarSection, parentID: UUID?, index: Int?, in space: Space,
+              notifying: Bool = true) {
+        guard let item = items[id], mayPlace(item, in: section, parentID: parentID) else { return }
+        // (Tidy Tabs) A folder takes items of its own section only (Pinned folders or, one level deep, Today folders).
+        if let parentID {
+            guard let parent = items[parentID], parent.kind == .folder, parent.section == section else { return }
+        }
+        if item.profileID != space.profileID { rebind(item, to: space.profileID) }
+        // (M9) A Today tab that becomes pinned or a favorite keeps the page it is showing now (as `pin()` does).
+        if item.section == .today, section != .today, item.kind == .tab { keepShownPage(item) }
+        item.section = section
+        item.parentID = parentID
+        item.spaceID = section == .favorite ? nil : space.id
+        if section == .favorite { item.profileID = space.profileID }
+        if item.kind == .folder { moveDescendants(of: item, to: space) }
+        // (#803) The container it left keeps its gap (the order of the rest is unchanged).
+        place(item, at: index)
+        if notifying { notify() }
+    }
+
+    // MARK: Drag and drop (M9)
+
+    /// Whether `id` may be dropped on `target` while the window shows `space` (what the drop indicator offers).
+    /// (M15a) `foreign`: the drag came from another window, so a tab of another Space (or profile) may come in.
+    func canDrop(_ id: UUID, on target: SidebarDropTarget, in space: Space, foreign: Bool = false) -> Bool {
+        resolveDrop(id, on: target, in: space, foreign: foreign) != nil
+    }
+
+    /// Moves `id` to `target` (sidebar drag and drop; tests call it directly too). Same-profile moves keep
+    /// the tab's web view, so a live tab is not reloaded. Returns false when the drop isn't allowed.
+    /// (M15a) `foreign`: dropped from another window's sidebar (see `canDrop`). A tab from another profile can't
+    /// keep its page and reopens under this one (`rebind`).
+    @discardableResult
+    func drop(_ id: UUID, on target: SidebarDropTarget, in space: Space, foreign: Bool = false) -> Bool {
+        guard let resolved = resolveDrop(id, on: target, in: space, foreign: foreign) else { return false }
+        switch resolved {
+        case .space(let other):
+            moveToSpace(id, spaceID: other)
+        case .container(let section, let parentID, let index):
+            if let item = items[id], item.section == section, item.parentID == parentID,
+               section == .favorite ? item.profileID == space.profileID : item.spaceID == space.id,
+               siblings(of: item).firstIndex(where: { $0 === item }) == index {
+                return true  // Dropped where it already is.
+            }
+            move(id, to: section, parentID: parentID, index: index, in: space)
+        }
+        return true
+    }
+
+    private enum ResolvedDrop {
+        case container(SidebarSection, parentID: UUID?, index: Int?)
+        case space(UUID)
+    }
+
+    /// Turns a drop target into a container + index (counted without the dragged item), or nil if the drop
+    /// isn't allowed: folders live only in Pinned, Easels and Notes in Pinned or Today, a folder can't go into itself, Favorites and
+    /// other Spaces take tabs only, and items must belong to the Space (or, for favorites, its profile).
+    private func resolveDrop(_ id: UUID, on target: SidebarDropTarget, in space: Space, foreign: Bool = false) -> ResolvedDrop? {
+        guard let item = items[id], isItem(item, visibleIn: space) || (foreign && item.kind == .tab) else { return nil }
+        func index(of anchorID: UUID, after: Bool) -> (SidebarItem, Int)? {
+            guard anchorID != id, let anchor = items[anchorID], isItem(anchor, visibleIn: space) else { return nil }
+            let list = siblings(of: anchor).filter { $0 !== item }
+            guard let position = list.firstIndex(where: { $0 === anchor }) else { return nil }
+            return (anchor, after ? position + 1 : position)
+        }
+        let section: SidebarSection, parentID: UUID?, position: Int?
+        switch target {
+        case .space(let spaceID):
+            guard item.kind == .tab, spaceID != space.id, item.spaceID != spaceID || item.section != .today,
+                  self.space(spaceID) != nil else { return nil }
+            return .space(spaceID)
+        case .before(let anchorID), .after(let anchorID):
+            let isAfter = if case .after = target { true } else { false }
+            guard let (anchor, at) = index(of: anchorID, after: isAfter) else { return nil }
+            (section, parentID, position) = (anchor.section, anchor.parentID, at)
+        case .intoFolder(let folderID, let at):
+            guard let folder = items[folderID], folder.kind == .folder, folder.spaceID == space.id,
+                  folder.section == .pinned || folder.section == .today else { return nil }
+            (section, parentID, position) = (folder.section, folderID, at)
+        case .section(let target, let at):
+            (section, parentID, position) = (target, nil, at)
+        }
+        guard mayPlace(item, in: section, parentID: parentID) else { return nil }
+        return .container(section, parentID: parentID, index: position)
+    }
+
+    /// Rules every move and drop share: a folder stays where folders may live, Easels and Notes are never favorites,
+    /// and no folder goes inside itself or its own descendants.
+    private func mayPlace(_ item: SidebarItem, in section: SidebarSection, parentID: UUID?) -> Bool {
+        if item.kind == .folder && !Self.folderMayLive(item, in: section, parentID: parentID) { return false }
+        if (item.kind == .easel || item.kind == .note) && section == .favorite { return false }
+        var cursor = parentID
+        while let current = cursor {
+            if current == item.id { return false }
+            cursor = items[current]?.parentID
+        }
+        return true
+    }
+
+    /// (Tidy Tabs) Where a folder may be put: Pinned folders stay in Pinned (as before), Today folders stay at the top
+    /// level of Today (one level deep). A folder never changes section.
+    private static func folderMayLive(_ folder: SidebarItem, in section: SidebarSection, parentID: UUID?) -> Bool {
+        switch section {
+        case .pinned: folder.section == .pinned
+        case .today: folder.section == .today && parentID == nil
+        case .favorite: false
+        }
+    }
+
+    private func moveDescendants(of folder: SidebarItem, to space: Space) {
+        for child in items.values where child.parentID == folder.id {
+            if child.profileID != space.profileID { rebind(child, to: space.profileID) }
+            child.spaceID = space.id
+            save([child])
+            if child.kind == .folder { moveDescendants(of: child, to: space) }
+        }
+    }
+
+    /// Moves a tab to the top of another Space's Today list.
+    func moveToSpace(_ id: UUID, spaceID: UUID) {
+        guard let item = items[id], let target = space(spaceID), item.kind == .tab else { return }
+        move(id, to: .today, parentID: nil, index: 0, in: target)
+    }
+
+    /// A tab changing profile can't keep its web view (different data store): keep its back/forward list
+    /// and reopen it under the new profile.
+    private func rebind(_ item: SidebarItem, to profileID: UUID) {
+        // (M15a QA, owner's default) The page loads again under the other profile: its next tab handle shows the
+        // same "Reloaded in <profile>" banner as Little Arc's cross-profile promotion.
+        if item.kind == .tab, item.profileID != profileID, let from = profile(item.profileID)?.name,
+           let to = profile(profileID)?.name, let url = item.tab.flatMap(Self.pageOnScreenURL(of:)) ?? item.tab?.state.url ?? item.url {
+            item.pendingProfileNotice = ProfileMoveNotice(url: url, fromProfile: from, toProfile: to)
+        }
+        if let tab = item.tab {
+            item.interactionState = tab.captureInteractionState()
+            // (#518) The committed page, not a provisional URL (a download or a load still pending).
+            if let url = Self.pageOnScreenURL(of: tab) ?? tab.state.url { item.url = url }
+            tab.close()
+            item.tab = nil
+        }
+        if item.kind == .easel { easelImages?.moveEasel(item.id, from: item.profileID, to: profileID) }  // (#657)
+        item.profileID = profileID
+        if item.kind == .tab { store?.saveInteractionState(item.interactionState, for: item.id) }
+        if item.kind == .note {
+            // (M14) The note's text follows its row to the other profile.
+            noteStored[item.id]?.profileID = profileID
+            store?.rebindNote(item.id, profileID: profileID)
+        }
+    }
+
+    // MARK: Live Folder rows (M14)
+
+    func addLiveRow(_ row: SidebarItem) { items[row.id] = row }
+    func saveLiveRows(_ rows: some Collection<SidebarItem>) { save(Array(rows)) }
+    func removeLiveRows(_ rows: [SidebarItem]) { if !rows.isEmpty { remove(rows) } }
+
+    // MARK: Split View
+
+    func splitGroup(containing itemID: UUID) -> SplitGroup? {
+        splitGroups.first { $0.itemIDs.contains(itemID) }
+    }
+
+    func splitGroup(_ id: UUID) -> SplitGroup? { splitGroups.first { $0.id == id } }
+
+    /// Adds `itemID` to the Split View of `anchorID` (creating one from the two tabs if the anchor isn't split
+    /// yet). Both must be tab items shown in `space`. A tab leaves any other split it was in. Throws
+    /// `.alreadyInSplit` for a tab already in the anchor's split and `.splitFull` at 4 panes.
+    /// (M15a) `index` places the new pane (nil = last; for a new split 0 puts it before the anchor) and `layout`
+    /// is the new split's layout (an existing split keeps its own).
+    @discardableResult
+    func addToSplit(_ itemID: UUID, joining anchorID: UUID, in space: Space, at index: Int? = nil,
+                    layout: SplitLayout = .horizontal) throws -> SplitGroup {
+        guard itemID != anchorID else { throw WorkspaceError.alreadyInSplit }
+        guard let item = items[itemID], let anchor = items[anchorID], item.kind == .tab, anchor.kind == .tab,
+              isItem(item, visibleIn: space), isItem(anchor, visibleIn: space) else { throw WorkspaceError.notFound }
+        if let group = splitGroup(containing: anchorID) {
+            guard !group.itemIDs.contains(itemID) else { throw WorkspaceError.alreadyInSplit }
+            guard group.itemIDs.count < SplitGroup.maxPanes else { throw WorkspaceError.splitFull }
+            detachFromSplit(itemID)
+            group.itemIDs.insert(itemID, at: min(max(0, index ?? group.itemIDs.count), group.itemIDs.count))
+            group.fractions = Array(repeating: 1 / Double(group.itemIDs.count), count: group.itemIDs.count)
+            store?.saveSplitGroup(group.record)
+            notify()
+            return group
+        }
+        detachFromSplit(itemID)
+        let group = SplitGroup(spaceID: space.id, itemIDs: index == 0 ? [itemID, anchorID] : [anchorID, itemID],
+                               layout: layout)
+        splitGroups.append(group)
+        store?.saveSplitGroup(group.record)
+        notify()
+        return group
+    }
+
+    /// Puts `itemID` in the pane `paneItemID` holds (a sidebar tab dropped on the middle of a pane, as in Arc). The
+    /// split keeps its layout, pane order and sizes; the replaced tab leaves the split and stays where it is in the
+    /// sidebar, open. The new tab leaves any other split it was in. Both must be tabs shown in `space`; throws
+    /// `.alreadyInSplit` for a tab already in that split (its own pane included) and `.notFound` for a pane that
+    /// isn't in a split of `space`. Allowed at 4 panes (nothing is added).
+    @discardableResult
+    func replaceInSplit(_ paneItemID: UUID, with itemID: UUID, in space: Space) throws -> SplitGroup {
+        guard itemID != paneItemID else { throw WorkspaceError.alreadyInSplit }
+        guard let item = items[itemID], let pane = items[paneItemID], item.kind == .tab, pane.kind == .tab,
+              isItem(item, visibleIn: space), isItem(pane, visibleIn: space),
+              let group = splitGroup(containing: paneItemID), group.spaceID == space.id else {
+            throw WorkspaceError.notFound
+        }
+        guard !group.itemIDs.contains(itemID) else { throw WorkspaceError.alreadyInSplit }
+        detachFromSplit(itemID)
+        guard let index = group.itemIDs.firstIndex(of: paneItemID) else { throw WorkspaceError.notFound }
+        group.itemIDs[index] = itemID
+        store?.saveSplitGroup(group.record)
+        notify()
+        return group
+    }
+
+    /// (M15a) Arranges a Split View side by side, stacked or as a grid. The panes keep their tabs and web views.
+    func setSplitLayout(_ groupID: UUID, _ layout: SplitLayout) {
+        guard let group = splitGroup(groupID), group.layout != layout else { return }
+        group.layout = layout
+        store?.saveSplitGroup(group.record)
+        notify()
+    }
+
+    /// (M15a) The grid's left column width and top row height after a divider drag (saved; windows aren't notified).
+    func setSplitGridFractions(_ groupID: UUID, column: Double, row: Double) {
+        guard let group = splitGroup(groupID) else { return }
+        group.gridFractions = [column, row]
+        group.normalizeFractions()
+        store?.saveSplitGroup(group.record)
+    }
+
+    /// Takes a tab out of its Split View; a split left with one tab dissolves.
+    func removeFromSplit(_ itemID: UUID) {
+        guard detachFromSplit(itemID) else { return }
+        notify()
+    }
+
+    private func dropSplitGroup(_ group: SplitGroup) {
+        splitGroups.removeAll { $0 === group }
+        store?.deleteSplitGroup(group.id)
+    }
+
+    @discardableResult
+    private func detachFromSplit(_ itemID: UUID) -> Bool {
+        guard let group = splitGroup(containing: itemID), let index = group.itemIDs.firstIndex(of: itemID) else {
+            return false
+        }
+        group.itemIDs.remove(at: index)
+        let removed = group.fractions.indices.contains(index) ? group.fractions.remove(at: index) : 0
+        // The freed width goes to the neighbour that takes the pane's place.
+        if !group.fractions.isEmpty {
+            group.fractions[min(index, group.fractions.count - 1)] += removed
+        }
+        group.normalizeFractions()
+        if group.itemIDs.count < 2 {
+            dropSplitGroup(group)
+        } else {
+            store?.saveSplitGroup(group.record)
+        }
+        return true
+    }
+
+    /// Dissolves a Split View; its tabs stay where they are in the sidebar.
+    func unsplit(_ groupID: UUID) {
+        guard let group = splitGroup(groupID) else { return }
+        dropSplitGroup(group)
+        notify()
+    }
+
+    /// Swaps two panes (their tabs trade places; the widths stay with the positions).
+    func swapPanes(_ groupID: UUID, _ first: Int, _ second: Int) {
+        guard let group = splitGroup(groupID), group.itemIDs.indices.contains(first),
+              group.itemIDs.indices.contains(second), first != second else { return }
+        group.itemIDs.swapAt(first, second)
+        store?.saveSplitGroup(group.record)
+        notify()
+    }
+
+    /// New pane widths after a divider drag (saved; no sidebar change, so windows aren't notified).
+    func setSplitFractions(_ groupID: UUID, _ fractions: [Double]) {
+        guard let group = splitGroup(groupID), fractions.count == group.itemIDs.count else { return }
+        group.fractions = fractions
+        group.normalizeFractions()
+        store?.saveSplitGroup(group.record)
+    }
+
+    /// Drops panes whose tab is gone, closed into another Space or no longer a tab, and splits left with fewer
+    /// than two panes. Runs before every notification, so every mutation path (close, archive, move, delete)
+    /// keeps the groups valid.
+    private func pruneSplitGroups() {
+        for group in splitGroups {
+            guard let space = space(group.spaceID) else {
+                dropSplitGroup(group)
+                continue
+            }
+            var seen = Set<UUID>()
+            let valid = group.itemIDs.filter { id in
+                guard seen.insert(id).inserted, let item = items[id], item.kind == .tab else { return false }
+                return isItem(item, visibleIn: space)
+            }
+            guard valid != group.itemIDs else { continue }
+            for id in group.itemIDs where !valid.contains(id) { detachFromSplit(id) }
+            if valid.count < 2, splitGroups.contains(where: { $0 === group }) { dropSplitGroup(group) }
+        }
+    }
+
+    // MARK: Spaces
+
+    @discardableResult
+    func createSpace(name: String, theme: SpaceTheme, profileID: UUID? = nil) throws -> Space {
+        let trimmed = try validatedName(name, taken: spaces.map(\.name))
+        let profile = profileID.flatMap(profile(_:)) ?? profiles[0]
+        let space = Space(record: SpaceRecord(id: UUID(), name: trimmed, profileID: profile.id, theme: theme.rawValue,
+                                              sortOrder: (spaces.map(\.sortOrder).max() ?? -1) + 1, selectedItemID: nil,
+                                              createdAt: Date()))
+        spaces.append(space)
+        store?.saveSpace(space.record)
+        notify()
+        return space
+    }
+
+    /// `clearsColor`: a preset theme was chosen, so the custom colour blend goes.
+    func updateSpace(_ id: UUID, name: String, theme: SpaceTheme, profileID: UUID, clearsColor: Bool = false) throws {
+        guard let space = space(id), profile(profileID) != nil else { throw WorkspaceError.notFound }
+        let trimmed = try validatedName(name, taken: spaces.filter { $0 !== space }.map(\.name))
+        space.name = trimmed
+        space.theme = theme
+        if clearsColor { space.color = nil }
+        if space.profileID != profileID {
+            space.profileID = profileID
+            for item in items.values where item.spaceID == id {
+                rebind(item, to: profileID)
+                save([item])
+            }
+        }
+        store?.saveSpace(space.record)
+        notify()
+    }
+
+    /// The colour picker's result: a preset theme (`color` nil) or a custom colour blend.
+    func updateSpaceColor(_ id: UUID, theme: SpaceTheme, color: SpaceColor?) {
+        guard let space = space(id) else { return }
+        guard space.theme != theme || space.color != color?.normalized else { return }
+        space.theme = theme
+        space.color = color?.normalized
+        store?.saveSpace(space.record)
+        notify()
+    }
+
+    func deleteSpace(_ id: UUID) throws {
+        guard let space = space(id) else { throw WorkspaceError.notFound }
+        guard spaces.count > 1 else { throw WorkspaceError.lastSpace }
+        for item in items.values where item.spaceID == id {
+            item.tab?.close()
+            items[item.id] = nil
+            forgetContent(item.id)  // (M7) the store cascades; memory must too
+            if item.kind == .easel { easelImages?.removeEasel(profileID: item.profileID, easelID: item.id) }  // (M15b)
+        }
+        spaces.removeAll { $0 === space }
+        store?.deleteSpace(id)
+        airTraffic.spaceWasDeleted(id)
+        contentBlocking.spaceWasDeleted(id)
+        if lastSpaceID == id, let first = spaces.first { setLastSpace(first.id) }
+        notify()
+    }
+
+    // MARK: Profiles
+
+    var persistentProfiles: [Profile] { profiles.filter { !$0.isIncognito } }
+
+    @discardableResult
+    func createProfile(name: String) throws -> Profile {
+        let trimmed = try validatedName(name, taken: profiles.map(\.name) + ["Incognito"])
+        let record = ProfileRecord(id: UUID(), name: trimmed, dataStoreID: UUID(),
+                                   sortOrder: (profiles.map(\.sortOrder).max() ?? -1) + 1, createdAt: Date())
+        let profile = Profile(record: record, isIncognito: isIncognito)
+        profiles.append(profile)
+        store?.saveProfile(record)
+        notify()
+        return profile
+    }
+
+    /// (Separate profiles) A new profile with its own first Space (named after it, the paper theme), so choosing it
+    /// has somewhere to go. Nothing is shared with the other profiles: its own data store, history, passwords,
+    /// addresses, Easels, Notes, archive and extensions.
+    @discardableResult
+    func createProfileWithSpace(name: String) throws -> (profile: Profile, space: Space) {
+        let profile = try createProfile(name: name)
+        do {
+            let space = try createSpace(name: uniqueSpaceName(profile.name), theme: .paper, profileID: profile.id)
+            return (profile, space)
+        } catch {
+            try? deleteProfile(profile.id)
+            throw error
+        }
+    }
+
+    func renameProfile(_ id: UUID, to name: String) throws {
+        guard let profile = profile(id) else { throw WorkspaceError.notFound }
+        let trimmed = try validatedName(name, taken: profiles.filter { $0 !== profile }.map(\.name) + ["Incognito"])
+        profile.name = trimmed
+        store?.saveProfile(profile.record)
+        notify()
+    }
+
+    /// Deletes a profile with its Spaces, tabs, favorites, history and archive. Every web view using its data
+    /// store is released first; then the data store is removed from disk.
+    func deleteProfile(_ id: UUID, completion: (@MainActor (Error?) -> Void)? = nil) throws {
+        guard let profile = profile(id) else { throw WorkspaceError.notFound }
+        guard persistentProfiles.count > 1 else { throw WorkspaceError.lastProfile }
+
+        let doomedSpaces = spaces.filter { $0.profileID == id }
+        if doomedSpaces.count == spaces.count, let heir = profiles.first(where: { $0 !== profile }) {
+            let home = Space(record: SpaceRecord(id: UUID(), name: Self.uniqueName("Home", taken: []),
+                                                 profileID: heir.id, theme: SpaceTheme.paper.rawValue, sortOrder: 0,
+                                                 selectedItemID: nil, createdAt: Date()))
+            spaces.append(home)
+            store?.saveSpace(home.record)
+        }
+        for item in items.values where item.profileID == id {
+            item.tab?.close()
+            item.tab = nil
+            items[item.id] = nil
+            forgetContent(item.id)  // (M7, M14) the easels and notes tables follow their profile by cascade
+        }
+        // (M7) Tabs of this profile without a sidebar item — a Peek, a Little Arc — ask their host to close them
+        // (the card / panel goes away), so no web view keeps the data store alive.
+        for tab in (engine as? WebKitTabEngine)?.openTabs ?? [] where tab.profile.id == id {
+            tab.host?.tabDidRequestClose(tab)
+            tab.close()
+        }
+        spaces.removeAll { $0.profileID == id }
+        for space in doomedSpaces { airTraffic.spaceWasDeleted(space.id) }
+        boosts.profileWasDeleted(id)
+        extensions.profileWasDeleted(id)
+        passwords?.profileWasDeleted(id)
+        addresses?.profileWasDeleted(id)
+        easelImages?.removeProfile(id)  // (M15b) its Easels' clip pictures
+        captures?.removeProfile(id)  // (M14 Capture) its captured pictures
+        engine.downloads.discardItems(ofProfiles: [id])  // (Separate profiles) its entries leave the Downloads list
+        // (M12e) Its site settings (notification permissions included) go from memory as the store cascades them,
+        // and its delivered notifications are removed from Notification Center.
+        siteSettings = siteSettings.filter { $0.key.profileID != id }
+        notifications?.profileWasDeleted(id)
+        profiles.removeAll { $0 === profile }
+        store?.deleteProfile(id)
+        if let last = lastSpaceID, space(last) == nil, let first = spaces.first { setLastSpace(first.id) }
+        // Windows move off the deleted Spaces and drop the closed web views before the data store goes.
+        notify()
+
+        let tabProfile = profile.tabProfile
+        engine.removeWebsiteData(for: tabProfile) { [weak self] error in
+            if let error {
+                Self.log.error("removing data store failed: \(String(describing: error), privacy: .public)")
+            }
+            if let dataStoreID = tabProfile.dataStoreID { self?.removedDataStores.append((dataStoreID, error)) }
+            completion?(error)
+        }
+    }
+
+    // MARK: Naming
+
+    /// (Separate profiles QA, #655) Longest Profile / Space name; a longer one overflowed the pill, the switcher and
+    /// the Space dots.
+    nonisolated static let maxNameLength = 60
+
+    /// (#655) A name as typed, without control characters and invisible direction marks (a right-to-left override in a
+    /// profile name could reorder the text around it in the pill and the switcher), trimmed. The joiner that holds an
+    /// emoji sequence together stays.
+    static func cleanedName(_ name: String) -> String {
+        let kept = name.unicodeScalars.filter { scalar in
+            switch scalar.value {
+            case 0x200D, 0x09, 0x0A, 0x0D: return true  // (tabs and line breaks become spaces below)
+            case 0x200B...0x200F, 0x202A...0x202E, 0x2060...0x2069, 0x061C, 0xFEFF: return false
+            default: return scalar.properties.generalCategory != .control
+            }
+        }
+        var cleaned = String(String.UnicodeScalarView(kept))
+            .replacingOccurrences(of: "\t", with: " ").replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+        while cleaned.contains("  ") { cleaned = cleaned.replacingOccurrences(of: "  ", with: " ") }
+        return cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func validatedName(_ name: String, taken: [String]) throws -> String {
+        let trimmed = Self.cleanedName(name)
+        guard !trimmed.isEmpty else { throw WorkspaceError.emptyName }
+        guard trimmed.count <= Self.maxNameLength else { throw WorkspaceError.nameTooLong }
+        guard !taken.contains(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame }) else {
+            throw WorkspaceError.duplicateName(trimmed)
+        }
+        return trimmed
+    }
+
+    /// `base`, else `base 2`, `base 3`… — the first not in `taken` (compared ignoring case). (#802) One pass over
+    /// `taken` that reads the numbers used (it used to lower-case every name and then probe 2, 3, 4… one string at a
+    /// time, so the Nth "Easel" cost O(N) string builds).
+    static func uniqueName(_ base: String, taken: Set<String>) -> String {
+        let baseLowered = base.lowercased()
+        let prefix = baseLowered + " "
+        var baseTaken = false
+        var used = Set<Int>()
+        for name in taken {
+            let lowered = name.lowercased()
+            if lowered == baseLowered {
+                baseTaken = true
+            } else if lowered.hasPrefix(prefix) {
+                let rest = lowered.dropFirst(prefix.count)
+                if let number = Int(rest), String(number) == rest { used.insert(number) }
+            }
+        }
+        if !baseTaken { return base }
+        var number = 2
+        while used.contains(number) { number += 1 }
+        return "\(base) \(number)"
+    }
+
+    func uniqueSpaceName(_ base: String = "Space") -> String {
+        // (#655) A suggested name (a profile's, an imported Space's) is cleaned and cut so " 2" still fits the cap.
+        var cleaned = String(Self.cleanedName(base).prefix(Self.maxNameLength - 4))
+        if cleaned.isEmpty { cleaned = "Space" }
+        return Self.uniqueName(cleaned, taken: Set(spaces.map(\.name)))
+    }
+
+    // MARK: History and browsing data (M12a)
+
+    /// How far back "Clear Browsing Data" goes.
+    enum ClearRange: String, CaseIterable, Sendable {
+        case lastHour, today, todayAndYesterday, all
+
+        var title: String {
+            switch self {
+            case .lastHour: "Last Hour"
+            case .today: "Today"
+            case .todayAndYesterday: "Today and Yesterday"
+            case .all: "All History"
+            }
+        }
+
+        /// The earliest moment cleared (nil: everything).
+        func since(now: Date = Date(), calendar: Calendar = .current) -> Date? {
+            switch self {
+            case .lastHour: now.addingTimeInterval(-3600)
+            case .today: calendar.startOfDay(for: now)
+            case .todayAndYesterday: calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: now))
+            case .all: nil
+            }
+        }
+    }
+
+    /// The profile's history for the History card, newest first (incognito keeps none).
+    func historyEntries(profileID: UUID, text: String = "", limit: Int = 200) async -> [HistoryHit] {
+        guard !isIncognito, let store else { return [] }
+        return await store.historyEntries(profileID: profileID, text: text, limit: limit)
+    }
+
+    @discardableResult
+    func deleteHistory(profileID: UUID, urls: [URL]) async -> Int {
+        guard !isIncognito, let store else { return 0 }
+        return await store.deleteHistory(profileID: profileID, urls: urls)
+    }
+
+    @discardableResult
+    func deleteHistory(profileID: UUID, host: String) async -> Int {
+        guard !isIncognito, let store else { return 0 }
+        return await store.deleteHistory(profileID: profileID, host: host)
+    }
+
+    @discardableResult
+    func deleteHistory(profileID: UUID, since: Date?) async -> Int {
+        guard !isIncognito, let store else { return 0 }
+        return await store.deleteHistory(profileID: profileID, since: since)
+    }
+
+    /// "Clear Browsing Data": history from the store, cookies and site data and/or cached files from the
+    /// profile's WKWebsiteDataStore, all changed at or after `since` (nil: everything). No-op in incognito,
+    /// whose data store goes away with its window anyway.
+    func clearBrowsingData(profileID: UUID, since: Date?, history: Bool, siteData: Bool, cache: Bool) async {
+        guard !isIncognito, let profile = profile(profileID) else { return }
+        if history { await deleteHistory(profileID: profileID, since: since) }
+        // (M12e) Notification permissions are site data: they go with cookies (answers given in the range).
+        if siteData { clearNotificationDecisions(profileID: profileID, since: since) }
+        if siteData || cache {
+            await engine.clearWebsiteData(for: profile.tabProfile, siteData: siteData, cache: cache, since: since)
+        }
+    }
+
+    /// "Forget This Site": the site's history (its host and subdomains) and every website data record of the
+    /// site in the profile. `host` is the page's host; the site is its registrable domain.
+    func forgetSite(host: String, profileID: UUID) async {
+        guard !isIncognito, let profile = profile(profileID) else { return }
+        let site = Self.site(ofHost: host)
+        guard !site.isEmpty else { return }
+        await deleteHistory(profileID: profileID, host: site)
+        // (M12e) The site's notification permissions too.
+        forgetNotificationDecisions(profileID: profileID, site: site)
+        await engine.forgetWebsiteData(for: profile.tabProfile, site: site)
+    }
+
+    /// The site a host belongs to, as WebKit names its data records: the registrable domain
+    /// ("news.bbc.co.uk" → "bbc.co.uk"), or the host itself for IP addresses and single-label hosts
+    /// ("127.0.0.1", "localhost"). A heuristic (see `URLDisplay.registrableLabelCount`), not the Public
+    /// Suffix List.
+    nonisolated static func site(ofHost host: String) -> String {
+        let host = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]."))
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+        if host.contains(":") || labels.allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isNumber) }) { return host }
+        let keep = URLDisplay.registrableLabelCount(labels)
+        guard labels.count > keep else { return host }
+        return labels.suffix(keep).joined(separator: ".")
+    }
+
+    // MARK: Archive
+
+    func archivedTabs(for profileID: UUID, limit: Int = 200) async -> [ArchivedTabRecord] {
+        await store?.archivedTabs(profileID: profileID, limit: limit) ?? []
+    }
+
+    /// (M14 Library) Deletes an archived Easel or Note for good (its document / text, an Easel's pictures and its archive
+    /// row). False when it is no longer archived (restored, expired or cleared meanwhile).
+    @discardableResult
+    func deleteArchived(_ id: UUID) async -> Bool {
+        guard let store, let record = await store.takeArchivedTab(id) else { return false }
+        switch record.kind {
+        case "easel":
+            store.deleteEasel(id)
+            easelImages?.removeEasel(profileID: record.profileID, easelID: id)
+        case "note":
+            store.deleteNote(id)
+        default:
+            break
+        }
+        return true
+    }
+
+    /// Moves a Today tab or Easel into the archive (a tab's interaction state included, so a restore keeps its history;
+    /// an Easel's document stays in the `easels` table, only its sidebar row is archived).
+    func archive(_ id: UUID) {
+        guard let item = items[id], item.section == .today, item.kind == .tab || item.kind == .easel || item.kind == .note,
+              let store else { return }
+        let record: ArchivedTabRecord
+        if item.kind != .tab {
+            // An Easel's document stays in `easels`, (M14) a note's text in `notes`, while archived: memory lets go of
+            // it (`restoreArchived` reads it back from the store).
+            record = ArchivedTabRecord(id: item.id, profileID: item.profileID, spaceID: item.spaceID, url: nil,
+                                       title: item.title, interactionState: nil, archivedAt: Date(),
+                                       lastActiveAt: item.lastActiveAt, kind: item.kind.rawValue)
+            forgetContent(id)
+            easelDamage[id] = nil
+        } else {
+            record = ArchivedTabRecord(id: item.id, profileID: item.profileID, spaceID: item.spaceID,
+                                       url: (item.tab?.state.url ?? item.url)?.absoluteString,
+                                       title: item.tab.map { $0.state.title.isEmpty ? item.title : $0.state.title } ?? item.title,
+                                       interactionState: item.tab?.captureInteractionState() ?? item.interactionState,
+                                       archivedAt: Date(), lastActiveAt: item.lastActiveAt)
+        }
+        item.tab?.close()
+        item.tab = nil
+        items[id] = nil
+        store.archive(record)
+        // (Tidy Tabs) A folder left empty goes. (#803) The gap it leaves in its container stays.
+        pruneEmptyTodayFolders(spaceID: item.spaceID)
+        notify()
+    }
+
+    /// Brings an archived tab or Easel back to the top of `space`'s Today list (a tab is unloaded until selected; an
+    /// Easel comes back with its saved document).
+    func restoreArchived(_ id: UUID, into space: Space) async -> SidebarItem? {
+        guard let store, let record = await store.takeArchivedTab(id) else { return nil }
+        guard self.space(space.id) != nil else { return nil }
+        if record.kind == "note" { return await restoreNote(record, into: space, store: store) }
+        if record.kind == "easel" {
+            // An Easel's pictures are filed per profile: it only comes back under the profile it was archived in.
+            guard record.profileID == space.profileID, var stored = await store.storedEasel(id) else {
+                store.archive(record)
+                return nil
+            }
+            let item = SidebarItem(id: record.id, profileID: space.profileID, spaceID: space.id, section: .today,
+                                   kind: .easel, title: record.title)
+            items[item.id] = item
+            stored.spaceID = space.id
+            easels[id] = stored
+            if stored.damagedDocument != nil { easelDamage[id] = EaselDamage() }
+            store.saveEasel(stored)
+            placeToday(item, after: nil, in: space)
+            notify()
+            return item
+        }
+        let item = SidebarItem(id: record.id, profileID: space.profileID, spaceID: space.id, section: .today, kind: .tab,
+                               url: record.url.flatMap(URL.init(string:)), title: record.title)
+        item.interactionState = record.profileID == space.profileID ? record.interactionState : nil
+        items[item.id] = item
+        placeToday(item, after: nil, in: space)
+        store.saveInteractionState(item.interactionState, for: item.id)
+        notify()
+        return item
+    }
+
+    /// Deletes archived tabs and Easels older than the retention (an Easel's document and picture folder go the same
+    /// way "Clear" does). Runs on the store queue; the main actor only removes picture folders afterwards.
+    func expireArchive(now: Date = Date()) {
+        guard let store, !isIncognito, archiveRetention > 0 else { return }
+        let cutoff = now.addingTimeInterval(-archiveRetention)
+        Task { [weak self] in
+            let expired = await store.expireArchive(before: cutoff)
+            guard let self, !self.isShutDown else { return }
+            for entry in expired { self.easelImages?.removeEasel(profileID: entry.profileID, easelID: entry.easelID) }
+        }
+    }
+
+    func clearArchive(for profileID: UUID) {
+        guard let store else { return }
+        // Archived Easels end with the archive: their pictures go too (the store drops their documents).
+        Task { [weak self] in
+            let archived = await store.archivedTabs(profileID: profileID, limit: 100_000)
+            guard let self else { return }
+            store.clearArchive(profileID: profileID)
+            for record in archived where record.kind == "easel" {
+                self.easelImages?.removeEasel(profileID: profileID, easelID: record.id)
+            }
+        }
+    }
+
+    // MARK: Sweeps
+
+    private func startSweeps() {
+        if store != nil, !isIncognito, archiveRetention > 0 {
+            // At launch, then every few hours (a slow timer: nothing to wake for).
+            expireArchive()
+            schedule(every: min(ArchivePolicy.sweepInterval, max(0.25, archiveRetention / 4))) { $0.expireArchive() }
+        }
+        if store != nil, !isIncognito {
+            // (M14) The one timer Live Folders use (nothing happens on a tick without a live folder).
+            schedule(every: liveFolders.refreshInterval) { $0.liveFolders.refreshAll() }
+        }
+        if hibernationThreshold > 0 {
+            let interval = min(60, max(0.25, hibernationThreshold / 4))
+            schedule(every: interval) { $0.hibernationSweep() }
+        }
+        if archiveThreshold > 0, store != nil {
+            let interval = min(300, max(0.25, archiveThreshold / 4))
+            schedule(every: interval) { $0.archiveSweep() }
+        }
+    }
+
+    private func schedule(every interval: TimeInterval, _ body: @escaping @MainActor (Workspace) -> Void) {
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, !self.isShutDown else { return }
+                body(self)
+            }
+        }
+        timer.tolerance = interval * 0.2
+        RunLoop.main.add(timer, forMode: .common)
+        timers.append(timer)
+    }
+
+    /// Frees the web view of every loaded tab that isn't selected anywhere and has been idle for the
+    /// hibernation threshold — unless it plays media, records, or shows a dialog.
+    func hibernationSweep(now: Date = Date()) {
+        let selected = selectedItemIDs.union(warmItemIDs).union(previewedItemIDs)
+        for item in items.values where item.kind == .tab {
+            guard let tab = item.tab, tab.isLoaded, !selected.contains(item.id),
+                  now.timeIntervalSince(item.lastActiveAt) >= hibernationThreshold,
+                  Self.mayUnloadUnderPressure(tab.state) else { continue }
+            // (Many-tab idle) The stricter check too: a download the page started or text typed into a form keeps it.
+            tab.checkCanSleep { [weak self, weak item] allowed in
+                guard let self, let item, allowed, let tab = item.tab, tab.isLoaded,
+                      !self.selectedItemIDs.contains(item.id), !self.previewedItemIDs.contains(item.id) else { return }
+                self.hibernate(item, tab)
+            }
+        }
+    }
+
+    /// (Many-tab idle) Puts a background tab to sleep for the budget or the glance rule (`BackgroundTabBudget`):
+    /// refused (`completion(false)`) while a window shows it or a Space slide previews it, while it loads, while its
+    /// state says it is busy (`mayUnloadUnderPressure`: prompts, save banners, audio, media, PiP) and when the tab
+    /// itself says so (`checkCanSleep`: camera, microphone, media playback, a running page download, typed form
+    /// text), and while it is a neighbour-warm tab (also when it became one while the answer was pending). Goes through the same `hibernate` as the idle sweep.
+    func sleepBackgroundTab(_ item: SidebarItem, isWanted: @escaping @MainActor () -> Bool = { true },
+                            completion: @escaping @MainActor (Bool) -> Void) {
+        func mayStillSleep(_ item: SidebarItem) -> BrowserTabHandle? {
+            guard !isShutDown, item.kind == .tab, let tab = item.tab, tab.isLoaded, !tab.state.isLoading,
+                  !selectedItemIDs.contains(item.id), !previewedItemIDs.contains(item.id),
+                  !warmItemIDs.contains(item.id), Self.mayUnloadUnderPressure(tab.state) else { return nil }
+            return tab
+        }
+        guard let tab = mayStillSleep(item) else { return completion(false) }
+        tab.checkCanSleep { [weak self, weak item] allowed in
+            guard let self, let item, allowed, isWanted(), let tab = mayStillSleep(item) else {
+                completion(false)
+                return
+            }
+            self.hibernate(item, tab)
+            completion(true)
+        }
+    }
+
+    /// Frees the tab's web view and saves its back/forward list (hibernation and memory pressure).
+    private func hibernate(_ item: SidebarItem, _ tab: BrowserTabHandle) {
+        tab.hibernate()
+        BackgroundTabBudget.shared.tabSlept(item.id)
+        if !isIncognito { store?.saveInteractionState(tab.captureInteractionState(), for: item.id) }
+    }
+
+    // MARK: Memory pressure (M17 pass 2)
+
+    /// Loaded background tabs that may be unloaded while macOS reports memory pressure (`MemoryPressureUnloader`
+    /// picks the least recently used). Never a tab shown in a window (selected, or any pane of a shown Split View;
+    /// Peek and Little Arc tabs have no sidebar item, so they are never here), nor one whose state says it is busy
+    /// (`mayUnloadUnderPressure`). `unloadForMemoryPressure` then asks the tab itself (camera, microphone, media
+    /// playback), as hibernation does.
+    func memoryPressureCandidates() -> [SidebarItem] {
+        guard !isShutDown else { return [] }
+        let shown = selectedItemIDs.union(previewedItemIDs)
+        return items.values.filter { item in
+            guard item.kind == .tab, let tab = item.tab, tab.isLoaded, !shown.contains(item.id) else { return false }
+            return Self.mayUnloadUnderPressure(tab.state)
+        }
+    }
+
+    /// A tab with an open JS dialog or permission prompt (notifications included), a password or address save
+    /// banner waiting for an answer, playing audio, playing media or in picture in picture stays loaded.
+    static func mayUnloadUnderPressure(_ state: TabWebState) -> Bool {
+        state.pendingPrompt == nil && state.passwordOffer == nil && state.addressOffer == nil && !state.isPlayingAudio
+            && state.media?.isPlaying != true && state.media?.isInPictureInPicture != true
+    }
+
+    /// Unloads `item`'s tab through the hibernation path if it may still go once the tab has answered
+    /// `checkCanHibernate`; `completion(true)` when it did.
+    func unloadForMemoryPressure(_ item: SidebarItem, completion: @escaping @MainActor (Bool) -> Void) {
+        guard let tab = item.tab, tab.isLoaded else { return completion(false) }
+        tab.checkCanHibernate { [weak self, weak item] allowed in
+            guard let self, let item, allowed, !self.isShutDown, let tab = item.tab, tab.isLoaded,
+                  !self.selectedItemIDs.contains(item.id), !self.previewedItemIDs.contains(item.id),
+                  Self.mayUnloadUnderPressure(tab.state) else { return completion(false) }
+            self.hibernate(item, tab)
+            completion(true)
+        }
+    }
+
+    /// Archives Today tabs and Easels nobody has looked at for the archive threshold (owner's decision,
+    /// 2026-12-04: Easels age like tabs). Pinned items and favorites are never archived; neither is a selected
+    /// item or a tab that is playing media / recording. An Easel is saved with every stroke, so archiving it loses
+    /// nothing; Restore brings the drawing back, and it expires with the archive (`ArchivePolicy.retention`).
+    func archiveSweep(now: Date = Date()) {
+        guard !isIncognito, archiveThreshold > 0 else { return }
+        let selected = selectedItemIDs
+        let stale = items.values.filter { item in
+            item.section == .today && (item.kind == .tab || item.kind == .easel || item.kind == .note) && !selected.contains(item.id)
+                && now.timeIntervalSince(item.lastActiveAt) >= archiveThreshold
+        }
+        for item in stale {
+            if let tab = item.tab, tab.isLoaded {
+                tab.checkCanHibernate { [weak self] allowed in
+                    guard let self, allowed, !self.selectedItemIDs.contains(item.id) else { return }
+                    self.archive(item.id)
+                }
+            } else {
+                archive(item.id)
+            }
+        }
+    }
+
+    // MARK: Session
+
+    /// Saves every live tab's URL, title and back/forward list (quit, last window closed, test relaunch).
+    func saveSession() {
+        guard let store, !isIncognito else { return }
+        for item in items.values where item.kind == .tab {
+            guard let tab = item.tab, tab.isLoaded else { continue }
+            if item.section == .today {
+                keepShownPage(item)
+                save([item])
+            }
+            store.saveInteractionState(tab.captureInteractionState(), for: item.id)
+        }
+    }
+
+    /// Hibernates every loaded tab (e.g. after the last window closed) so nothing keeps running unseen.
+    func hibernateAll() {
+        saveSession()
+        for item in items.values { if let tab = item.tab, tab.isLoaded { tab.hibernate() } }
+    }
+
+    /// Saves the session, stops the sweeps and closes every tab.
+    func shutdown() {
+        guard !isShutDown else { return }
+        saveSession()
+        isShutDown = true
+        BackgroundTabBudget.shared.unregister(self)
+        timers.forEach { $0.invalidate() }
+        timers.removeAll()
+        liveFolders.shutDown()
+        for item in items.values {
+            item.tab?.close()
+            item.tab = nil
+        }
+        for profile in profiles { engine.releaseProfile(profile.id) }
+        observers.removeAll()
+    }
+
+    /// Data-store ids of every persistent profile (test cleanup).
+    var dataStoreIDs: [UUID] { profiles.compactMap(\.dataStoreID) }
+
+    // MARK: Import (M8)
+
+    /// Imported bookmarks as one pinned folder ("From Chrome") at the end of `space`'s pinned items. Links become
+    /// unloaded pinned tabs (no web view until selected); sub-folders keep their structure and start
+    /// collapsed. The top folder starts expanded when it is short. Returns the folder.
+    @discardableResult
+    func importBookmarks(_ bookmarks: [ImportedBookmark], folderName: String, into space: Space) -> SidebarItem? {
+        guard !bookmarks.isEmpty else { return nil }
+        let existing = Set(items.values.filter { $0.kind == .folder && $0.spaceID == space.id }.map(\.title))
+        let folder = SidebarItem(profileID: space.profileID, spaceID: space.id, section: .pinned, kind: .folder,
+                                 title: Self.uniqueName(folderName, taken: existing))
+        folder.isExpanded = bookmarks.count <= 12
+        folder.sortOrder = nextPinnedOrder(in: space)
+        items[folder.id] = folder
+        var created = [folder]
+        addImported(bookmarks, parentID: folder.id, in: space, created: &created)
+        save(created)
+        notify()
+        return folder
+    }
+
+    /// Imported links and folders straight into `space`'s pinned section (an Arc Space's pinned tabs).
+    func importPinned(_ bookmarks: [ImportedBookmark], into space: Space) {
+        guard !bookmarks.isEmpty else { return }
+        var created: [SidebarItem] = []
+        addImported(bookmarks, parentID: nil, in: space, created: &created, firstSortOrder: nextPinnedOrder(in: space))
+        save(created)
+        notify()
+    }
+
+    /// New Spaces for imported (Arc) Spaces, with their pinned tabs. Colours rotate through the Space themes.
+    @discardableResult
+    /// (Separate profiles) The Spaces are made in `profileID` (the import's target Space's profile), not in the
+    /// first profile, so a Space and its history never end up in different profiles.
+    func importSpaces(_ imported: [ImportedSpace], profileID: UUID? = nil) -> [Space] {
+        let themes: [SpaceTheme] = [.blue, .green, .red, .ink, .paper]
+        var made: [Space] = []
+        for (index, entry) in imported.enumerated() {
+            guard let space = try? createSpace(name: uniqueSpaceName(entry.name), theme: themes[index % themes.count],
+                                               profileID: profileID) else {
+                continue
+            }
+            importPinned(entry.pinned, into: space)
+            made.append(space)
+        }
+        return made
+    }
+
+    /// The order after the last top-level pinned item of `space`.
+    private func nextPinnedOrder(in space: Space) -> Int {
+        (children(section: .pinned, spaceID: space.id, profileID: space.profileID).map(\.sortOrder).max() ?? -1) + 1
+    }
+
+    private func addImported(_ bookmarks: [ImportedBookmark], parentID: UUID?, in space: Space,
+                             created: inout [SidebarItem], firstSortOrder: Int = 0) {
+        for (index, bookmark) in bookmarks.enumerated() {
+            let item = SidebarItem(profileID: space.profileID, spaceID: space.id, section: .pinned,
+                                   kind: bookmark.isFolder ? .folder : .tab, parentID: parentID, url: bookmark.url,
+                                   title: bookmark.title.isEmpty ? (bookmark.url?.host() ?? "Untitled") : bookmark.title)
+            item.sortOrder = firstSortOrder + index
+            if bookmark.isFolder { item.isExpanded = false }
+            items[item.id] = item
+            created.append(item)
+            if bookmark.isFolder { addImported(bookmark.children, parentID: item.id, in: space, created: &created) }
+        }
+    }
+}
+
+// MARK: - TabHost
+
+extension Workspace: TabHost {
+    func tab(_ tab: BrowserTabHandle, didOpen newTab: BrowserTabHandle, inBackground: Bool) {
+        guard let opener = items[tab.id] else {
+            newTab.close()
+            return
+        }
+        let window = windows.first { $0.selectedItemID == opener.id }
+            ?? windows.first { w in space(w.currentSpaceID).map { isItem(opener, visibleIn: $0) } ?? false }
+        guard let space = opener.spaceID.flatMap(space(_:)) ?? window.flatMap({ space($0.currentSpaceID) }) ?? spaces.first else {
+            newTab.close()
+            return
+        }
+        let item = SidebarItem(id: newTab.id, profileID: space.profileID, spaceID: space.id, section: .today, kind: .tab,
+                               url: newTab.state.url)
+        items[item.id] = item
+        placeToday(item, after: opener.section == .today ? opener.id : nil, in: space, isNew: true)
+        newTab.host = self
+        item.tab = newTab
+        notify()
+        if !inBackground { window?.workspace(self, shouldSelect: item.id) }
+    }
+
+    /// The window showing a tab of this workspace (nil for a tab without a sidebar item or not shown).
+    private func windowShowing(_ tab: BrowserTabHandle) -> WorkspaceObserver? {
+        guard items[tab.id] != nil else { return nil }
+        return windows.first { $0.displayedItemIDs.contains(tab.id) }
+    }
+
+    func tab(_ tab: BrowserTabHandle, didRequestPeek url: URL) {
+        windowShowing(tab)?.workspace(self, peek: url, from: tab.id)
+    }
+
+    /// (M16d) Link previews: the pointer is over a link in a tab a window shows (or "Preview Link" was chosen).
+    func tab(_ tab: BrowserTabHandle, didHoverLink url: URL?, modifiers: NSEvent.ModifierFlags) {
+        windowShowing(tab)?.workspace(self, linkHover: url, modifiers: modifiers, from: tab.id)
+    }
+
+    func tab(_ tab: BrowserTabHandle, didRequestLinkPreview url: URL) {
+        windowShowing(tab)?.workspace(self, previewLink: url, from: tab.id)
+    }
+
+    func tabDidCommitNavigation(_ tab: BrowserTabHandle) {
+        guard let item = items[tab.id], item.tab === tab else { return }
+        let zoom = pageZoom(for: tab.state.url, profileID: item.profileID)
+        if tab.pageZoom != zoom { tab.pageZoom = zoom }
+    }
+
+    func tab(_ tab: BrowserTabHandle, rememberedDecisionFor permission: SitePermission, origin: String) -> Bool? {
+        guard let item = items[tab.id] else { return nil }
+        return permissionDecision(permission, origin: origin, profileID: item.profileID)
+    }
+
+    func tab(_ tab: BrowserTabHandle, remember decision: Bool, for permission: SitePermission, origin: String) {
+        guard let item = items[tab.id] else { return }
+        setPermissionDecision(decision, for: permission, origin: origin, profileID: item.profileID)
+    }
+
+    /// (M15b) Air Traffic Control for links clicked inside Aere (off by default; never in incognito).
+    func tab(_ tab: BrowserTabHandle, routesNewTabLinkTo url: URL) -> Bool {
+        guard !isIncognito, let item = items[tab.id], let router = inAppLinkRouter,
+              let route = airTraffic.inAppRoute(for: url, from: tab.state.url, sourceSpaceID: item.spaceID ?? tab.spaceID)
+        else { return false }
+        router(url, route)
+        return true
+    }
+
+    func tabMediaDidChange(_ tab: BrowserTabHandle) {
+        guard items[tab.id]?.tab === tab else { return }
+        for window in windows { window.workspace(self, mediaDidChangeFor: tab.id) }
+    }
+
+    func tabDidRequestClose(_ tab: BrowserTabHandle) {
+        if let window = windows.first(where: { $0.selectedItemID == tab.id }) {
+            window.workspace(self, closeRequestedFor: tab.id)
+        } else {
+            closeItem(tab.id)
+        }
+    }
+
+    func tabDidFinishNavigation(_ tab: BrowserTabHandle) {
+        guard let item = items[tab.id], item.tab === tab else { return }
+        BackgroundTabBudget.shared.tabFinishedLoading()
+        let state = tab.state
+        let restoring = tab.consumeSessionRestoreFlag()
+        if item.section == .today {
+            item.url = state.url ?? item.url
+            if !state.title.isEmpty { item.title = state.title }
+            save([item])
+        }
+        guard !isIncognito, let store else { return }
+        store.saveInteractionState(tab.captureInteractionState(), for: item.id)
+        if !restoring, let url = state.url, ["http", "https", "file"].contains(url.scheme?.lowercased() ?? "") {
+            store.recordVisit(profileID: item.profileID, url: url, title: state.title)
+            if AereSettings.shared.aiFeatureEnabled(.historySearch) {
+                historyIndex?.noteVisit(profileID: item.profileID, url: url, title: state.title, tab: tab, itemID: item.id)
+            }
+        }
+    }
+
+    func tabDidChangeTitle(_ tab: BrowserTabHandle) {
+        guard let item = items[tab.id], item.tab === tab else { return }
+        let state = tab.state
+        if item.section == .today, item.title != state.title {
+            item.title = state.title
+            save([item])
+        }
+        if !isIncognito, let url = state.url {
+            store?.updateHistoryTitle(profileID: item.profileID, url: url, title: state.title)
+            if !state.title.isEmpty, AereSettings.shared.aiFeatureEnabled(.historySearch) { historyIndex?.noteTitle(profileID: item.profileID, url: url, title: state.title) }
+        }
+    }
+}
+
+/// (M15 follow-up, #362) An Easel whose saved document couldn't be read: where its bytes were kept, once they were.
+struct EaselDamage: Equatable {
+    var backup: URL?
+    var backupFailed = false
+}

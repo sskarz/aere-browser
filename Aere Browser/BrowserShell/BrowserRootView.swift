@@ -1,0 +1,876 @@
+//
+//  BrowserRootView.swift
+//  Aere Browser
+//
+//  The window's content view: warm dot-grid paper, the sidebar column, the header row (traffic lights,
+//  toggle, navigation), the page card and the Space bezel on top. Manual top-down layout. Collapsing the sidebar
+//  (⌘S) is Arc's: the page card fills the window inside a thin even outer edge (no header strip), the traffic
+//  lights, toggle and navigation go with the sidebar, and the sidebar floats back in at the window's edge, the
+//  same way Zen hides its sidebar. The outer edge drags the window. The sidebar's width is resizable
+//  (SidebarResize.swift).
+//  (M13a) The layout mirrors when the sidebar is on the right; collapsed, the sidebar and header
+//  hide and the page card takes the room; pointing at the sidebar's edge slides the sidebar in as a floating
+//  card over the page (FloatingSidebar.swift).
+//
+
+import AppKit
+import QuartzCore
+import SwiftUI
+
+final class BrowserRootView: NSView {
+    let sidebar = SidebarView()
+    let header = ChromeHeaderView()
+    let container = WebViewHostContainerView()
+    let bezel = SpaceBezelView(frame: .zero)
+    let zoomIndicator = ZoomIndicatorView()
+    /// (M12b) "Saved …" / why a page couldn't be printed or saved, at the bottom of the page card.
+    let pageNotice = PageNoticeView()
+    /// The find bar while it is open (⌘F).
+    private(set) var findBar: FindBarView?
+    /// (M16c) The Ask on Page answer card, under the find bar while it is open.
+    private(set) var askCard: AskCardView?
+
+    private(set) var isSidebarCollapsed = false
+    /// (ui-fixes) The sidebar's width in this window as set (the shared setting or a drag in progress); the layout
+    /// uses `effectiveSidebarWidth`, which a small window may limit.
+    var sidebarWidth: CGFloat = SidebarWidth.default {
+        didSet {
+            guard sidebarWidth != oldValue else { return }
+            needsLayout = true
+            layoutSubtreeIfNeeded()
+        }
+    }
+    /// The width the layout uses.
+    var effectiveSidebarWidth: CGFloat { SidebarWidth.clamp(sidebarWidth, windowWidth: bounds.width) }
+    /// The drag handle on the sidebar's inner edge.
+    private(set) lazy var resizeHandle = SidebarResizeHandle(root: self)
+    /// The sidebar floats over the page (it is collapsed): hidden until the pointer reaches the edge.
+    var floatsSidebar: Bool { isSidebarCollapsed }
+    /// (M13a) The sidebar (and with it the header, Space-switching swipes and the floating sidebar's edge) is on the right.
+    var isSidebarOnRight = false {
+        didSet {
+            guard isSidebarOnRight != oldValue else { return }
+            setAccessibilityValue(layoutDescription)
+            needsLayout = true
+            layoutSubtreeIfNeeded()
+        }
+    }
+    /// Whether the collapsed sidebar is slid in over the page.
+    private(set) var isSidebarRevealed = false
+    /// The checker shadow under the floating sidebar.
+    let floatingShadow = FloatingSidebarShadowView()
+    /// The floating sidebar's reveal / hide logic (pointer at the edge, delays, held reveals).
+    private(set) lazy var floating = FloatingSidebarController(root: self)
+    /// The real app's pointer tracking for the floating sidebar (FloatingSidebar.swift).
+    var floatingTrackingArea: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        updateFloatingTrackingArea()
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        floating.pointerMoved(to: convert(event.locationInWindow, from: nil))
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        guard (event.trackingArea?.userInfo?["aere"] as? String) == "floating" else { return }
+        floating.pointerLeftWindow()
+    }
+
+    /// (ui-fixes) The outer edge around the page card drags the window while the sidebar floats (WindowEdgeDrag.swift).
+    var edgeDrag = WindowEdgeDrag()
+
+    /// A press on the edge works at once, even while Aere is in the background (like a title bar).
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    /// While the sidebar floats the page container's shadow strip (right and bottom, under the bezel) belongs to the
+    /// window's drag area, so the edge is as wide as the gap all round.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        if floatsSidebar, hit === container {
+            let local = convert(point, from: superview)
+            if !container.convert(container.cardRect, to: self).contains(local) { return self }
+        }
+        return hit
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if floatsSidebar { edgeMouseDown(event) } else { super.mouseDown(with: event) }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        if edgeDrag.start != nil { edgeMouseDragged(event) } else { super.mouseDragged(with: event) }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if edgeDrag.start != nil { edgeMouseUp() } else { super.mouseUp(with: event) }
+    }
+    /// The card currently laid over the window (Space editor, profiles, archive drawer), if any.
+    private(set) var overlay: OverlayView?
+
+    static let bezelThickness: CGFloat = 8
+
+    /// The current Space's custom colour blend (nil = paper and the theme's bezel). The root view paints it behind
+    /// everything; the sidebar paints the same blend (phase-matched) and, with the header and bezel, takes the
+    /// colour's light/dark mode. The page card and overlays keep the window's appearance.
+    var spaceColor: SpaceColor? {
+        didSet {
+            guard spaceColor != oldValue else { return }
+            let appearance = spaceColor?.appearanceName.flatMap(NSAppearance.init(named:))
+            for view in [sidebar, header, bezel] as [NSView] { view.appearance = appearance }
+            sidebar.spaceColor = spaceColor
+            bezel.spaceColor = spaceColor
+            needsDisplay = true
+        }
+    }
+
+    // MARK: Space look (M15a)
+
+    /// (M15a) Fades the old Space look out when the Space or its colour changes (SpaceColorTransition.swift).
+    let colorTransition = SpaceColorTransition()
+    /// The Space whose look is painted (a change of Space fades).
+    private(set) var lookSpaceID: UUID?
+
+    /// Paints `spaceID`'s look. `fades` asks for a crossfade from the current look (an applied colour); a Space
+    /// switch always fades. Nothing happens when the look is unchanged.
+    func showSpaceLook(spaceID: UUID, theme: SpaceTheme, color: SpaceColor?, fades: Bool) {
+        let switched = lookSpaceID != nil && lookSpaceID != spaceID
+        lookSpaceID = spaceID
+        let old = SpaceLook(theme: bezel.theme, color: spaceColor)
+        guard old != SpaceLook(theme: theme, color: color) else { return }
+        bezel.theme = theme
+        spaceColor = color
+        // (#470) A slide between Spaces already blended the colour: nothing fades back.
+        let suppressed = suppressNextSpaceLookFade
+        suppressNextSpaceLookFade = false
+        if (switched || fades) && !suppressed { colorTransition.start(from: old, in: window) }
+    }
+
+    /// (#470) Set by `SpaceSlideController` right before the switch its slide ends with.
+    var suppressNextSpaceLookFade = false
+    /// (#470) A layout pass of the window ended (the slide keeps its preview and overlays on the sidebar's frame).
+    var onLayoutPass: (() -> Void)?
+    /// (#470) An overlay is about to open: a slide lands first.
+    var onWillPresentOverlay: (() -> Void)?
+    /// (#480) The sidebar is about to collapse, expand or slide in / out: a Space slide lands first.
+    var onWillChangeSidebar: (() -> Void)?
+
+    private func colorFadeChanged() {
+        let fade = colorTransition.from.map { (look: $0, alpha: colorTransition.alpha) }
+        sidebar.colorFade = fade
+        bezel.colorFade = fade
+        // (#1021) The window's background is paper for every look without a colour (a preset theme only changes the
+        // bezel): a fade between two such looks paints the same paper on every frame, so it isn't repainted.
+        let paintsColor = spaceColor != nil || (fade?.look.color != nil && fade!.alpha > 0)
+        if paintsColor || paintedFadeColor { needsDisplay = true }
+        paintedFadeColor = paintsColor
+    }
+
+    /// (#1021) The last fade frame painted a colour (the next one must repaint even if it is paper again).
+    private var paintedFadeColor = false
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil {
+            // (#480) Blends in flight land: no ghost card, cover or animation is left on a window that went away.
+            for run in Array(overlayRuns.values) { run.finish() }
+            finishFloatingSlide()
+            container.finishTabBlend()
+            colorTransition.finish()
+            onLayoutPass = nil
+        }
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        colorTransition.onFrame = { [weak self] in self?.colorFadeChanged() }
+        identifier = NSUserInterfaceItemIdentifier("aere.rootContent")
+        setAccessibilityIdentifier("aere.rootContent")
+        bezel.identifier = NSUserInterfaceItemIdentifier("aere.spaceBezel")
+        bezel.setAccessibilityIdentifier("aere.spaceBezel")
+        bezel.thickness = Self.bezelThickness
+        bezel.theme = .paper
+        floatingShadow.isHidden = true
+        [sidebar, container, floatingShadow, header, zoomIndicator, pageNotice, resizeHandle, bezel].forEach(addSubview)
+        setAccessibilityValue(layoutDescription)
+    }
+
+    /// (M13a) "left" / "right", plus " collapsed" / " collapsed revealed" (tests and VoiceOver read the layout here).
+    var layoutDescription: String {
+        let side = isSidebarOnRight ? "right" : "left"
+        guard floatsSidebar else { return side }
+        return side + " collapsed" + (isSidebarRevealed ? " revealed" : "")
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+    override var isOpaque: Bool { true }
+    /// While the sidebar floats the outer edge around the page card is the window's drag area (mouseDown in
+    /// WindowEdgeDrag.swift); docked, the whole background moves the window as before.
+    override var mouseDownCanMoveWindow: Bool { !floatsSidebar }
+
+    func presentOverlay(_ card: OverlayCardView, placement: OverlayView.Placement, identifier: String = "aere.overlay",
+                        onDismiss: @escaping () -> Void) {
+        onWillPresentOverlay?()
+        dismissOverlay()
+        let view = OverlayView(card: card, placement: placement, identifier: identifier)
+        view.onDismiss = onDismiss
+        card.onCancel = onDismiss
+        view.frame = bounds
+        addSubview(view)
+        overlay = view
+        view.needsLayout = true
+        view.layoutSubtreeIfNeeded()
+        blendIn(view)
+    }
+
+    // MARK: Overlay blends (#480-#483)
+
+    /// Overlay cards still fading out (they are no longer `overlay`, and are hidden from accessibility).
+    private(set) var outgoingOverlays: [OverlayView] = []
+    private var overlayRuns: [ObjectIdentifier: AereMotion.Run] = [:]
+    /// Overlay blends started / finished (tests).
+    private(set) var overlayBlendsStarted = 0
+    private(set) var overlayBlendsFinished = 0
+
+    /// The whole overlay (scrim and card) fades in and the card grows a little (Reduce Motion: fade only).
+    private func blendIn(_ view: OverlayView) {
+        let card = view.card
+        guard let plan = AereMotion.plan(card.blendsAsPeek ? .peekIn : .overlayIn, window: window) else { return }
+        view.wantsLayer = true
+        card.wantsLayer = true
+        guard let viewLayer = view.layer, let cardLayer = card.layer else { return }
+        var steps = [AereMotion.Step(layer: viewLayer, keyPath: "opacity", from: Float(0), to: Float(1))]
+        if !plan.reduced {
+            steps.append(.init(layer: cardLayer, keyPath: "transform",
+                               from: AereMotion.scaleAboutCenter(card.entryScale, size: card.bounds.size),
+                               to: AereMotion.identityTransform))
+        }
+        overlayBlendsStarted += 1
+        let key = ObjectIdentifier(view)
+        overlayRuns[key] = AereMotion.start(card.blendsAsPeek ? .peekIn : .overlayIn, plan: plan, steps: steps) { [weak self] in
+            self?.overlayRuns[key] = nil
+            self?.overlayBlendsFinished += 1
+        }
+    }
+
+    func showFindBar(_ bar: FindBarView) {
+        guard findBar !== bar else { return }
+        finishFindBarBlend()
+        findBar?.removeFromSuperview()
+        findBar = bar
+        // (M13a QA, #208) With a floating sidebar, under it (see applyFloatingState).
+        addSubview(bar, positioned: .below, relativeTo: floatsSidebar ? floatingShadow : bezel)
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+        blendFindBar(bar, kind: .findBarIn)
+    }
+
+    /// (M16c) Shows the Ask on Page answer card under the find bar (no blend: it appears with the first question).
+    func showAskCard(_ card: AskCardView) {
+        guard askCard !== card else { return }
+        askCard?.removeFromSuperview()
+        askCard = card
+        addSubview(card, positioned: .below, relativeTo: floatsSidebar ? floatingShadow : bezel)
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+    }
+
+    func hideAskCard() {
+        askCard?.removeFromSuperview()
+        askCard = nil
+    }
+
+    func hideFindBar() {
+        guard let bar = findBar else { return }
+        findBar = nil
+        let fromOpacity = bar.layer?.presentation()?.opacity ?? 1
+        finishFindBarBlend()
+        guard AereMotion.plan(.findBarOut, window: window) != nil else {
+            bar.removeFromSuperview()
+            return
+        }
+        // The bar fades out where it is; the next ⌘F lands it first.
+        outgoingFindBar = bar
+        bar.setAccessibilityHidden(true)
+        blendFindBar(bar, kind: .findBarOut, fromOpacity: fromOpacity)
+    }
+
+    // MARK: Find bar blends (#488)
+
+    private var findBarRun: AereMotion.Run?
+    private var outgoingFindBar: FindBarView?
+    private(set) var findBarBlendsStarted = 0
+    private(set) var findBarBlendsFinished = 0
+    var isFindBarFadingOut: Bool { outgoingFindBar != nil }
+
+    private func blendFindBar(_ bar: FindBarView, kind: AereMotion.Kind, fromOpacity: Float = 0) {
+        guard let plan = AereMotion.plan(kind, window: window) else { return }
+        bar.wantsLayer = true
+        guard let layer = bar.layer else { return }
+        let appearing = kind == .findBarIn
+        var steps = [AereMotion.Step(layer: layer, keyPath: "opacity", from: appearing ? Float(0) : fromOpacity,
+                                     to: appearing ? Float(1) : Float(0))]
+        if !plan.reduced {
+            let small = AereMotion.scaleAboutCenter(0.97, size: bar.bounds.size)
+            steps.append(.init(layer: layer, keyPath: "transform", from: appearing ? small : AereMotion.identityTransform,
+                               to: appearing ? AereMotion.identityTransform : small))
+        }
+        findBarBlendsStarted += 1
+        findBarRun = AereMotion.start(kind, plan: plan, steps: steps) { [weak self, weak bar] in
+            guard let self else { return }
+            self.findBarRun = nil
+            self.findBarBlendsFinished += 1
+            if !appearing, let bar, self.outgoingFindBar === bar {
+                bar.removeFromSuperview()
+                bar.setAccessibilityHidden(false)
+                bar.layer?.opacity = 1
+                bar.layer?.transform = CATransform3DIdentity
+                self.outgoingFindBar = nil
+            }
+        }
+    }
+
+    /// Lands a find bar blend in flight (a bar fading out is gone, one fading in is fully shown).
+    func finishFindBarBlend() { findBarRun?.finish() }
+
+    func dismissOverlay() {
+        guard let overlay else { return }
+        self.overlay = nil
+        let card = overlay.card
+        let plan = AereMotion.plan(card.blendsAsPeek ? .peekOut : .overlayOut, window: window)
+        // Where the fade starts: the picture on screen now (the card may still be coming in).
+        let fromOpacity = overlay.layer?.presentation()?.opacity ?? 1
+        let fromTransform = card.layer?.presentation()?.transform
+        let key = ObjectIdentifier(overlay)
+        overlayRuns[key]?.finish()
+        guard let plan else {
+            overlay.removeFromSuperview()
+            card.overlayDidDismiss()
+            floating.overlayDidDismiss()
+            return
+        }
+        overlay.wantsLayer = true
+        card.wantsLayer = true
+        overlay.markOutgoing()
+        if let responder = window?.firstResponder as? NSView, responder.isDescendant(of: overlay) {
+            window?.makeFirstResponder(nil)
+        }
+        outgoingOverlays.append(overlay)
+        var steps: [AereMotion.Step] = []
+        if let viewLayer = overlay.layer {
+            steps.append(.init(layer: viewLayer, keyPath: "opacity", from: fromOpacity, to: Float(0)))
+        }
+        if !plan.reduced, let cardLayer = card.layer {
+            steps.append(.init(layer: cardLayer, keyPath: "transform",
+                               from: fromTransform.map { NSValue(caTransform3D: $0) } ?? AereMotion.identityTransform,
+                               to: AereMotion.scaleAboutCenter(card.entryScale + (1 - card.entryScale) / 2, size: card.bounds.size)))
+        }
+        overlayBlendsStarted += 1
+        overlayRuns[key] = AereMotion.start(card.blendsAsPeek ? .peekOut : .overlayOut, plan: plan, steps: steps) { [weak self, weak overlay] in
+            guard let self else { return }
+            if let overlay {
+                overlay.removeFromSuperview()
+                self.outgoingOverlays.removeAll { $0 === overlay }
+            }
+            self.overlayRuns[key] = nil
+            self.overlayBlendsFinished += 1
+        }
+        card.overlayDidDismiss()
+        floating.overlayDidDismiss()
+    }
+
+    // MARK: Collapse transition (smooth sidebar collapse, #460-#469)
+
+    /// Tests: the duration of every animated sidebar transition and slide. Under the XCTest host animations are
+    /// instant unless this is set (> 0), which makes the real animated path run.
+    static var sidebarAnimationOverride: TimeInterval?
+    /// Tests: the transition clock only moves when `advanceTransition(toFraction:)` is called.
+    static var holdsTransitionClock = false
+    static let sidebarAnimationSeconds: TimeInterval = AereMotion.Timing.sidebarCollapse
+
+    /// One collapse or expand in flight. `container` goes from `c0` to `c1` (0 = docked card, 1 = full-window card),
+    /// the sidebar from `h0` to `h1` hidden (0 = in place, 1 = just past the window's edge).
+    private struct Transition {
+        let c0, c1, h0, h1: CGFloat
+        let duration: TimeInterval
+        let generation: Int
+        let boundsSize: NSSize
+        var fraction: CGFloat = 0
+        var startTime: CFTimeInterval?
+        var eased: CGFloat { CGFloat(AereMotion.Curve.fastStart.value(at: Double(fraction))) }
+        var container: CGFloat { c0 + (c1 - c0) * eased }
+        var hidden: CGFloat { h0 + (h1 - h0) * eased }
+    }
+    private var transition: Transition?
+    private var transitionGeneration = 0
+    private var transitionLink: CADisplayLink?
+    /// Transitions started / finished and whether the last one drew a snapshot cover (tests).
+    private(set) var transitionsStarted = 0
+    private(set) var transitionsFinished = 0
+    var isTransitioning: Bool { transition != nil }
+
+    /// Whether the transition's display link is still attached (tests: none after a change ends).
+    var hasTransitionClock: Bool { transitionLink != nil }
+
+    /// The duration an animated change would take now; nil = change at once (Reduce Motion, window not on screen,
+    /// the test host without an override).
+    private func animationDuration() -> TimeInterval? {
+        if AereTheme.reduceMotion { return nil }
+        guard let window, window.isVisible, !window.isMiniaturized else { return nil }
+        if let override = Self.sidebarAnimationOverride { return override > 0 ? override : nil }
+        if AereLaunchOptions.current.isXCTestHost { return nil }
+        return window.occlusionState.contains(.visible) ? Self.sidebarAnimationSeconds : nil
+    }
+
+    func setSidebarCollapsed(_ collapsed: Bool, animated: Bool) {
+        guard collapsed != isSidebarCollapsed else { return }
+        onWillChangeSidebar?()
+        // (#484) A tab-switch blend lands first (the collapse takes a picture of the page on screen).
+        container.finishTabBlend()
+        // An unfinished change lands first (its final state is already the flag's), then this one starts.
+        landCollapseTransition()
+        // (#883) Expanding mid-slide starts the sidebar from where the slide had it, not from the edge.
+        let wasShown = floatsSidebar ? floatingShownFraction : 1
+        isSidebarCollapsed = collapsed
+        guard animated, let duration = animationDuration(), bounds.width > 0 else {
+            applyFloatingState()
+            return
+        }
+        transitionGeneration += 1
+        transitionsStarted += 1
+        transition = Transition(c0: collapsed ? 0 : 1, c1: collapsed ? 1 : 0,
+                                h0: collapsed ? 0 : 1 - wasShown, h1: collapsed ? 1 : 0,
+                                duration: duration, generation: transitionGeneration, boundsSize: bounds.size)
+        // Everything is laid out at the old arrangement (fraction 0), the page follows the card from the first frame:
+        // no picture is taken and nothing waits for one.
+        container.beginTransition()
+        applyFloatingState()
+        startTransitionClock()
+    }
+
+    private func startTransitionClock() {
+        guard var current = transition else { return }
+        current.startTime = CACurrentMediaTime()
+        transition = current
+        if Self.holdsTransitionClock { return }
+        let link = displayLink(target: self, selector: #selector(transitionTick(_:)))
+        link.add(to: .main, forMode: .common)
+        transitionLink = link
+        // The display link may never tick (an occluded window); the change still ends on time.
+        let generation = current.generation
+        DispatchQueue.main.asyncAfter(deadline: .now() + current.duration + AereMotion.Timing.safetyMargin) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.transition?.generation == generation else { return }
+                self.landCollapseTransition()
+            }
+        }
+    }
+
+    @objc private func transitionTick(_ link: CADisplayLink) {
+        guard let current = transition, let start = current.startTime else { return }
+        let fraction = CGFloat((CACurrentMediaTime() - start) / current.duration)
+        if fraction >= 1 { landCollapseTransition(); return }
+        applyTransitionFraction(fraction)
+    }
+
+    /// Tests: moves the held transition clock (0...1); 1 ends it.
+    func advanceTransition(toFraction fraction: CGFloat) {
+        guard transition != nil, transition?.startTime != nil else { return }
+        if fraction >= 1 { landCollapseTransition() } else { applyTransitionFraction(max(0, fraction)) }
+    }
+
+    /// Whether the transition is moving (tests wait for it before advancing).
+    var transitionIsRunning: Bool { transition?.startTime != nil }
+
+    private func applyTransitionFraction(_ fraction: CGFloat) {
+        transition?.fraction = fraction
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+    }
+
+    /// Lands every sidebar change in flight: the collapse / expand transition and a floating slide. What callers outside
+    /// this view use (a Space swipe's start, the window closing, tests). (#886) A swipe's start realigns its prepared preview
+    /// to `sidebar.frame`; a floating reveal still moving would leave the preview where the sidebar was at the claim.
+    func finishTransition() {
+        landCollapseTransition()
+        finishFloatingSlide()
+    }
+
+    /// Ends a collapse / expand transition in flight at its final state: settled layout, panes fill the card. A floating
+    /// slide is left moving (a reveal / hide or ⌘S starts from where it has the sidebar, #883, #884).
+    private func landCollapseTransition() {
+        guard transition != nil else { return }
+        transition = nil
+        transitionGeneration += 1
+        transitionLink?.invalidate()
+        transitionLink = nil
+        // The card reaches its final frame, then the panes get exactly its content size.
+        applyFloatingState()
+        container.endTransition()
+        transitionsFinished += 1
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        // A resize mid-transition lands it: its end state was worked out for the old window size.
+        if let transition, transition.boundsSize != newSize { landCollapseTransition() }
+    }
+
+    /// (Round 3) The page card's rect in this view's coordinates as the layout will settle (a collapse in flight counts as
+    /// done), without the checker shadow. Everything of the window outside it is the outer edge.
+    var settledCardRect: NSRect {
+        let frame = floatsSidebar ? floatingContainerFrame : dockedContainerFrame
+        let off = AereTheme.shadowOffset
+        return NSRect(x: frame.minX, y: frame.minY, width: max(0, frame.width - off), height: max(0, frame.height - off))
+    }
+
+    /// (Round 3) A Space swipe is tracking or settling: the floating sidebar neither hides nor is revealed meanwhile.
+    var isSpaceSwipeActive: () -> Bool = { false }
+
+    private var dockedContainerFrame: NSRect {
+        let b = Self.bezelThickness, e = Self.outerEdge, off = AereTheme.shadowOffset
+        let sw = effectiveSidebarWidth
+        return mirrored(NSRect(x: b + sw, y: e, width: bounds.width - b - sw - e + off, height: bounds.height - 2 * e + off))
+    }
+
+    // MARK: Floating sidebar
+
+    /// Moves everything to the state `floatsSidebar` asks for: the floating
+    /// sidebar card above the page and hidden until revealed, or the docked column.
+    private func applyFloatingState() {
+        // A floating slide in flight ends here: the arrangement changes (the collapse transition took its place over).
+        stopFloatingSlideClock()
+        slidesInFlight = 0
+        floatingShownFraction = 0
+        // (#461) A change in flight keeps the floating arrangement (sidebar above the page) until it ends.
+        let floating = floatsSidebar || transition != nil
+        isSidebarRevealed = false
+        self.floating.reset()
+        sidebar.isFloating = floating
+        if floating {
+            // The floating sidebar, its shadow and the header go above the page card. (M13a QA, #208) Above the
+            // page tools laid over the card too (find bar, zoom indicator, page notice): the find bar sits at the
+            // card's top right, right under a right-hand floating header, and would take the traffic lights' clicks.
+            addSubview(floatingShadow, positioned: .below, relativeTo: bezel)
+            addSubview(sidebar, positioned: .above, relativeTo: floatingShadow)
+            addSubview(header, positioned: .above, relativeTo: sidebar)
+            if let findBar { addSubview(findBar, positioned: .below, relativeTo: floatingShadow) }
+        } else {
+            addSubview(sidebar, positioned: .below, relativeTo: container)
+            if let findBar { addSubview(findBar, positioned: .below, relativeTo: bezel) }
+        }
+        addSubview(resizeHandle, positioned: .below, relativeTo: bezel)
+        applyChromeVisibility()
+        updateFloatingTrackingArea()
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+        setAccessibilityValue(layoutDescription)
+    }
+
+    // MARK: Floating slide (#880-#889)
+
+    /// One floating-sidebar slide in flight: `shown` goes from `from` to `to` (0 = waiting just past the window's edge,
+    /// 1 = in place) on `curve`. It moves the views' real frames from a display link, like the collapse transition:
+    /// no layer transform, so what AppKit lays out is what is on screen at every tick (#880, #881).
+    private struct FloatingSlide {
+        let from, to: CGFloat
+        let duration: TimeInterval
+        let curve: AereMotion.Curve
+        let generation: Int
+        var fraction: CGFloat = 0
+        var startTime: CFTimeInterval?
+        var shown: CGFloat { from + (to - from) * CGFloat(curve.value(at: Double(fraction))) }
+    }
+    private var floatingSlide: FloatingSlide?
+    private var floatingSlideLink: CADisplayLink?
+    private var slideGeneration = 0
+    /// How far the floating sidebar is in: 0 = just past the window's edge, 1 = in place. Between the two only while a
+    /// slide moves; the layout places the sidebar, its header, shadow and resize handle from it.
+    private(set) var floatingShownFraction: CGFloat = 0
+
+    /// Tests: the floating slide's clock only moves when `advanceFloatingSlide(toFraction:)` is called.
+    static var holdsFloatingSlideClock = false
+    /// A slide is moving (or held by the test clock).
+    var isFloatingSlideActive: Bool { floatingSlide != nil }
+    /// Whether the slide's display link is attached (tests: none once it ends).
+    var hasFloatingSlideClock: Bool { floatingSlideLink != nil }
+    /// The duration of the slide in flight (tests).
+    var floatingSlideDuration: TimeInterval? { floatingSlide?.duration }
+
+    /// The curve a slide uses: in, a fast start and a soft landing that is on screen; out, a start that speeds up, so
+    /// the sidebar is seen leaving through the whole slide. (#880) `fastStart` on the way out put almost half the sidebar
+    /// past the edge in the first 60 Hz frame and finished its motion off screen: the hide read as a pop.
+    static func floatingSlideCurve(revealing: Bool) -> AereMotion.Curve { revealing ? .fastStart : .exit }
+
+    /// Stops the slide where it is (no state change): the next slide starts from `floatingShownFraction`.
+    private func stopFloatingSlideClock() {
+        floatingSlide = nil
+        floatingSlideLink?.invalidate()
+        floatingSlideLink = nil
+        slideGeneration += 1
+    }
+
+    /// Lands a slide in flight at its end (the window went away, a collapse change starts, tests).
+    func finishFloatingSlide() {
+        guard floatingSlide != nil else { return }
+        stopFloatingSlideClock()
+        floatingShownFraction = isSidebarRevealed ? 1 : 0
+        slidesInFlight = 0
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+        applyChromeVisibility()
+    }
+
+    /// Slides the floating sidebar in or out (collapsed only). The views' frames move from a display link over
+    /// `AereMotion.Timing.floatingReveal` / `floatingHide` and stay visible until a hide has reached the edge; a change
+    /// of mind mid-slide starts from where the sidebar is (no jump). At once under Reduce Motion, in a hidden window and
+    /// under the test host without `sidebarAnimationOverride`.
+    func setSidebarRevealed(_ revealed: Bool) {
+        guard floatsSidebar, revealed != isSidebarRevealed else { return }
+        onWillChangeSidebar?()
+        // A collapse still moving lands first, so the slide starts from a settled layout.
+        landCollapseTransition()
+        let current = floatingShownFraction
+        stopFloatingSlideClock()
+        isSidebarRevealed = revealed
+        let target: CGFloat = revealed ? 1 : 0
+        let full = animationDuration().map {
+            Self.sidebarAnimationOverride != nil ? $0 : (revealed ? AereMotion.Timing.floatingReveal : AereMotion.Timing.floatingHide)
+        }
+        let distance = abs(target - current)
+        lastSlideAnimated = full != nil && distance > 0.001
+        slideCount += 1
+        setAccessibilityValue(layoutDescription)
+        // Already there (a reversal before the slide moved): nothing to animate.
+        guard let full, distance > 0.001 else {
+            floatingShownFraction = target
+            slidesInFlight = 0
+            needsLayout = true
+            layoutSubtreeIfNeeded()
+            applyChromeVisibility()
+            return
+        }
+        // A reversal covers only the distance left, at the same pace (never under a third of the full length).
+        let duration = full * max(1.0 / 3, Double(distance))
+        slideGeneration += 1
+        floatingSlide = FloatingSlide(from: current, to: target, duration: duration,
+                                      curve: Self.floatingSlideCurve(revealing: revealed), generation: slideGeneration)
+        slidesInFlight = 1
+        applyChromeVisibility()
+        applyFloatingSlideFraction(0)
+        startFloatingSlideClock()
+    }
+
+    private func startFloatingSlideClock() {
+        guard var slide = floatingSlide else { return }
+        slide.startTime = CACurrentMediaTime()
+        floatingSlide = slide
+        if Self.holdsFloatingSlideClock { return }
+        let link = displayLink(target: self, selector: #selector(floatingSlideTick(_:)))
+        link.add(to: .main, forMode: .common)
+        floatingSlideLink = link
+        // The display link may never tick (an occluded window); the slide still ends on time.
+        let generation = slide.generation
+        DispatchQueue.main.asyncAfter(deadline: .now() + slide.duration + AereMotion.Timing.safetyMargin) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.floatingSlide?.generation == generation else { return }
+                self.finishFloatingSlide()
+            }
+        }
+    }
+
+    @objc private func floatingSlideTick(_ link: CADisplayLink) {
+        guard let slide = floatingSlide, let start = slide.startTime else { return }
+        let fraction = CGFloat((CACurrentMediaTime() - start) / slide.duration)
+        if fraction >= 1 { finishFloatingSlide(); return }
+        applyFloatingSlideFraction(fraction)
+    }
+
+    /// Tests: moves the held slide clock (0...1); 1 ends it.
+    func advanceFloatingSlide(toFraction fraction: CGFloat) {
+        guard floatingSlide != nil else { return }
+        if fraction >= 1 { finishFloatingSlide() } else { applyFloatingSlideFraction(max(0, fraction)) }
+    }
+
+    private func applyFloatingSlideFraction(_ fraction: CGFloat) {
+        guard var slide = floatingSlide else { return }
+        slide.fraction = fraction
+        floatingSlide = slide
+        floatingShownFraction = slide.shown
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+    }
+
+    /// Whether the last slide animated (false when it changed at once: Reduce Motion, hidden window, bare test host),
+    /// and how many there were (tests).
+    private(set) var lastSlideAnimated: Bool?
+    private(set) var slideCount = 0
+    /// Slides whose animation has not finished (tests).
+    private(set) var slidesInFlight = 0
+
+    /// Sidebar / header / shadow visibility for the current mode. A floating sidebar is shown while revealed and while a
+    /// slide moves it (a hide keeps it visible until it has reached the edge).
+    private func applyChromeVisibility() {
+        let moving = transition != nil
+        let sidebarShown = moving ? true : (floatsSidebar ? (isSidebarRevealed || floatingSlide != nil) : true)
+        sidebar.isHidden = !sidebarShown
+        sidebar.setAccessibilityElement(sidebarShown)
+        header.isHidden = !sidebarShown
+        floatingShadow.isHidden = moving || !(floatsSidebar && sidebarShown)
+        // The handle stays through a drag that folded the sidebar away (it is still receiving the drag).
+        resizeHandle.isHidden = (!sidebarShown || moving) && !resizeHandle.isDragging
+    }
+
+    /// The floating sidebar's frame when shown (collapsed), in this view's coordinates.
+    var floatingSidebarFrame: NSRect {
+        let e = Self.outerEdge
+        return mirrored(NSRect(x: e, y: e, width: effectiveSidebarWidth, height: bounds.height - 2 * e))
+    }
+
+    /// The even gap between the window's edge and the page card, docked or floating: Zen's
+    /// `zen.theme.content-element-separation` (8, prefs/zen/theme.yaml), which it puts around its content box in
+    /// both layouts. It is the bezel's width. While the sidebar floats it is the window's drag area.
+    static let outerEdge: CGFloat = 8
+
+    /// The page container's frame: the card is inset `outerEdge` on all four sides (the
+    /// container is `shadowOffset` bigger at the right and bottom, for the card's checker shadow).
+    var floatingContainerFrame: NSRect {
+        let e = Self.outerEdge, off = AereTheme.shadowOffset
+        return NSRect(x: e, y: e, width: bounds.width - 2 * e + off, height: bounds.height - 2 * e + off)
+    }
+
+    /// Where the pointer must be to slide the sidebar in: a strip along the sidebar's edge of the window.
+    var floatingEdgeZone: NSRect {
+        let width = FloatingSidebarController.edgeWidth
+        return isSidebarOnRight ? NSRect(x: bounds.width - width, y: 0, width: width, height: bounds.height)
+            : NSRect(x: 0, y: 0, width: width, height: bounds.height)
+    }
+
+    /// A left-sidebar rect mirrored for a right sidebar.
+    private func mirrored(_ rect: NSRect) -> NSRect {
+        guard isSidebarOnRight else { return rect }
+        return NSRect(x: bounds.width - rect.maxX, y: rect.minY, width: rect.width, height: rect.height)
+    }
+
+    override func layout() {
+        super.layout()
+        let b = Self.bezelThickness
+        let w = bounds.width, h = bounds.height
+        bezel.frame = bounds
+        overlay?.frame = bounds
+        for ghost in outgoingOverlays { ghost.frame = bounds }
+        let headerHeight: CGFloat = 30
+        let sidebarWidth = effectiveSidebarWidth
+        // (#430) Every later rect is worked out from these locals, never read back from `sidebar.frame` /
+        // `container.frame`: inside the animated collapse (`allowsImplicitAnimation`) those still hold the previous
+        // layout's frame, and a read-back left the resize handle at the collapsed position and the find bar,
+        // zoom indicator and page notice laid out for the old card.
+        let sidebarFrame: NSRect
+        let containerFrame: NSRect
+
+        if let transition {
+            // (#461) Mid-change: the card and the sidebar sit between the docked and the collapsed arrangement.
+            let docked = dockedContainerFrame, collapsed = floatingContainerFrame, c = transition.container
+            containerFrame = NSRect(x: docked.minX + (collapsed.minX - docked.minX) * c,
+                                    y: docked.minY + (collapsed.minY - docked.minY) * c,
+                                    width: docked.width + (collapsed.width - docked.width) * c,
+                                    height: docked.height + (collapsed.height - docked.height) * c)
+            let away = sidebarWidth + AereTheme.shadowOffset + b + 8
+            let inPlace = mirrored(NSRect(x: b, y: b, width: sidebarWidth, height: h - 2 * b))
+            sidebarFrame = inPlace.offsetBy(dx: (isSidebarOnRight ? 1 : -1) * away * transition.hidden, dy: 0)
+            header.frame = NSRect(x: sidebarFrame.minX + 12, y: b + 6, width: sidebarWidth - 24, height: headerHeight)
+            sidebar.headerInset = header.frame.maxY - b + 8
+        } else if floatsSidebar {
+            // The page card takes the whole window inside the thin outer edge; the sidebar floats over it when
+            // revealed and waits just past the window's edge when not.
+            containerFrame = floatingContainerFrame
+            // (#880) Mid-slide it sits between the two, from `floatingShownFraction` (whole backing pixels: no blur).
+            var floating = floatingSidebarFrame
+            let hidden = 1 - floatingShownFraction
+            if hidden > 0 {
+                let away = floating.width + AereTheme.shadowOffset + b + 8
+                let scale = window?.backingScaleFactor ?? 2
+                let dx = ((isSidebarOnRight ? away : -away) * hidden * scale).rounded() / scale
+                floating = floating.offsetBy(dx: dx, dy: 0)
+            }
+            sidebarFrame = floating
+            header.frame = NSRect(x: floating.minX + 12, y: floating.minY + 6, width: sidebarWidth - 24, height: headerHeight)
+            sidebar.headerInset = header.frame.maxY - floating.minY + 8
+            let off = AereTheme.shadowOffset
+            floatingShadow.frame = floating.offsetBy(dx: off, dy: off)
+        } else {
+            sidebarFrame = mirrored(NSRect(x: b, y: b, width: sidebarWidth, height: h - 2 * b))
+            header.frame = NSRect(x: sidebarFrame.minX + 12, y: b + 6, width: sidebarWidth - 24, height: headerHeight)
+            sidebar.headerInset = header.frame.maxY - b + 8
+            let e = Self.outerEdge, off = AereTheme.shadowOffset
+            containerFrame = mirrored(NSRect(x: b + sidebarWidth, y: e, width: w - b - sidebarWidth - e + off,
+                                             height: h - 2 * e + off))
+        }
+        sidebar.frame = sidebarFrame
+        container.frame = containerFrame
+        let edge = isSidebarOnRight ? sidebarFrame.minX : sidebarFrame.maxX
+        let thickness = SidebarResizeHandle.thickness
+        resizeHandle.frame = NSRect(x: edge - thickness / 2, y: sidebarFrame.minY, width: thickness, height: sidebarFrame.height)
+        resizeHandle.updateAccessibilityValue()
+        // Both views are flipped: the card is the container's top-left, without the checker shadow.
+        let shadow = AereTheme.shadowOffset
+        let card = NSRect(x: containerFrame.minX, y: containerFrame.minY, width: max(0, containerFrame.width - shadow),
+                          height: max(0, containerFrame.height - shadow))
+        let findSize = FindBarView.size
+        // (M12b QA) x from the clamped width: in a narrow window the bar spilled out of the card over the sidebar.
+        let findWidth = max(0, min(findBar?.preferredWidth ?? findSize.width, card.width - 28))
+        findBar?.frame = NSRect(x: card.maxX - findWidth - 14, y: card.minY + 10, width: findWidth, height: findSize.height)
+        // (M16c) The Ask on Page answer card hangs under the find bar, as wide as it.
+        if let askCard {
+            let top = card.minY + 10 + findSize.height + 4
+            askCard.heightLimit = max(0, card.maxY - top - 16)
+            let height = min(askCard.height(forWidth: findWidth), askCard.heightLimit)
+            askCard.frame = NSRect(x: card.maxX - findWidth - 14, y: top, width: findWidth, height: height)
+        }
+        let zoomSize = ZoomIndicatorView.size
+        zoomIndicator.frame = NSRect(x: card.midX - zoomSize.width / 2, y: card.minY + 14, width: zoomSize.width,
+                                     height: zoomSize.height)
+        let noticeWidth = pageNotice.preferredWidth(maxWidth: max(120, card.width - 40))
+        pageNotice.frame = NSRect(x: card.midX - noticeWidth / 2, y: card.maxY - PageNoticeView.height - 16,
+                                  width: noticeWidth, height: PageNoticeView.height)
+        onLayoutPass?()
+        // (Claim cost) The sidebar's size / place or the window's size changed: the neighbours' previews are rebuilt.
+        // (Round 3) Not its position: a floating sidebar hidden / revealed is the same stock.
+        let geometry = [sidebarFrame.size.width, sidebarFrame.size.height, w, h]
+        if geometry != lastPreviewGeometry, transition == nil {
+            lastPreviewGeometry = geometry
+            onPreviewInputsChanged?()
+        }
+    }
+
+    /// (Claim cost) What `layout()` last reported to `onPreviewInputsChanged`.
+    private var lastPreviewGeometry: [CGFloat] = []
+    /// (Claim cost) The sidebar's frame or the window's size changed.
+    var onPreviewInputsChanged: (() -> Void)?
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        onPreviewInputsChanged?()
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let scale = window?.backingScaleFactor ?? 2
+        if let spaceColor {
+            SpaceBackdrop.fill(ctx, rect: dirtyRect, canvas: bounds, color: spaceColor,
+                               dark: spaceColor.isDark(systemDark: dark), scale: scale)
+        } else {
+            ScribbleTexture.fillPaper(ctx, rect: dirtyRect, dark: dark, scale: scale)
+        }
+        if let old = colorTransition.from, colorTransition.alpha > 0 {
+            SpaceBackdrop.fade(ctx, alpha: colorTransition.alpha) {
+                SpaceBackdrop.paint(ctx, look: old, rect: dirtyRect, canvas: bounds, systemDark: dark, scale: scale)
+            }
+        }
+    }
+}

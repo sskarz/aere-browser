@@ -1,0 +1,725 @@
+//
+//  OnboardingWindowController.swift
+//  Aere Browser
+//
+//  (M8) The onboarding window: the one window type M8 adds. A titled, full-size-content window like the
+//  browser's (Scribble traffic lights, hidden standard buttons) holding the canvas, the interactive panels and
+//  the bottom bar. It owns the timeline and its clock, the 30 fps tick (only while something moves; a slow
+//  tick blinks the caret at rest; nothing at all while the window is occluded, or with a manual clock), the
+//  keyboard (Esc skips, Return / → next, ← back, Tab walks the controls), the import runs and applying the
+//  Customize choices through Workspace / AereSettings.
+//
+//  When it finishes (or is skipped) it plays the closing flourish and calls `onFinish`; AereAppController
+//  then opens the browser window in the same frame.
+//
+
+import AppKit
+import Foundation
+import UniformTypeIdentifiers
+
+// MARK: - Window
+
+final class OnboardingWindow: NSWindow {
+    /// Under tests AppKit's "no responder for this key" beep is counted by AereSound instead of played.
+    override func noResponder(for eventSelector: Selector) {
+        if AereSound.isSilenced, eventSelector == #selector(NSResponder.keyDown(with:)) {
+            AereSound.beep()
+            return
+        }
+        super.noResponder(for: eventSelector)
+    }
+
+    /// Tab was used since the last click: focused controls show the red focus loop.
+    var isKeyboardNavigating = false
+    /// Sees every key-down first; returns true when it handled the key.
+    var keyHandler: ((NSEvent) -> Bool)?
+
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown {
+            if event.keyCode == 48 { isKeyboardNavigating = true }
+            if keyHandler?(event) == true { return }
+        } else if event.type == .leftMouseDown {
+            isKeyboardNavigating = false
+        }
+        super.sendEvent(event)
+    }
+}
+
+// MARK: - Root view
+
+final class OnboardingRootView: NSView {
+    let canvas = OnboardingCanvasView(frame: .zero)
+    let importPanel = OnboardingImportPanel(frame: .zero)
+    let customizePanel = OnboardingCustomizePanel(frame: .zero)
+    let trafficLights = TrafficLightsView(frame: .zero)
+    let pointer = OnboardingPointerView(frame: .zero)
+    let bar: OnboardingBarView
+    let pendingLinkCard: OnboardingNoticeCard
+
+    init(bar: OnboardingBarView, pendingLinkCard: OnboardingNoticeCard) {
+        self.bar = bar
+        self.pendingLinkCard = pendingLinkCard
+        super.init(frame: NSRect(x: 0, y: 0, width: 1100, height: 720))
+        importPanel.isHidden = true
+        customizePanel.isHidden = true
+        pendingLinkCard.isHidden = true
+        pointer.isHidden = true
+        for view in [canvas, importPanel, customizePanel, bar, pendingLinkCard, trafficLights, pointer] as [NSView] {
+            addSubview(view)
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+
+    override func layout() {
+        super.layout()
+        canvas.frame = bounds
+        pointer.frame = bounds
+        let stage = OnboardingStage(bounds: bounds)
+        let panelRect = stage.rect(CGRect(x: 90, y: 136, width: 1020, height: 560))
+        importPanel.frame = panelRect
+        customizePanel.frame = stage.rect(CGRect(x: 110, y: 150, width: 980, height: 540))
+        bar.frame = NSRect(x: 0, y: bounds.height - OnboardingStage.barHeight, width: bounds.width,
+                           height: OnboardingStage.barHeight)
+        trafficLights.frame = NSRect(x: 18, y: 14, width: TrafficLightsView.fittingWidth, height: 16)
+        let cardWidth: CGFloat = 380
+        let height = pendingLinkCard.height(forWidth: cardWidth)
+        pendingLinkCard.frame = NSRect(x: bounds.maxX - cardWidth - 18, y: 14, width: cardWidth, height: height)
+    }
+}
+
+// MARK: - Controller
+
+final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
+    enum Outcome: Equatable {
+        case finished, skipped
+    }
+
+    /// System Settings › Privacy & Security › Full Disk Access.
+    static let privacySettingsURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!
+
+    let workspace: Workspace
+    let store: AereStore?
+    let isReplay: Bool
+    let isTesting: Bool
+    let clock: OnboardingClock
+    let timeline: OnboardingTimeline
+    let importSources: ImportSources
+    /// The import's progress is shown for at least this long (the bar reads as progress rather than a flash).
+    var importPace: TimeInterval
+    /// The Space the Customize choices apply to (the first Space; in a replay, the browser's current one).
+    let targetSpaceID: UUID
+    var onFinish: ((OnboardingWindowController, Outcome) -> Void)?
+
+    // Test hooks: system URLs and default-browser requests are recorded (never acted on) under tests, and the
+    // "Import a bookmarks file…" open panel is answered by `importFileResponder` instead of a modal panel.
+    private(set) var openedSystemURLs: [URL] = []
+    private(set) var defaultBrowserRequests = 0
+    var importFileResponder: ((@escaping @MainActor (URL?) -> Void) -> Void)?
+
+    private(set) var detectedBrowsers: [DetectedBrowser]?
+    private(set) var importSummaries: [String] = []
+    private(set) var lastImportFailure: String?
+    private(set) var pendingURLs: [URL] = []
+    private(set) var outcome: Outcome?
+    private(set) var isComplete = false
+    private(set) var artState: OnboardingArtState
+
+    let rootView: OnboardingRootView
+    var canvas: OnboardingCanvasView { rootView.canvas }
+    var bar: OnboardingBarView { rootView.bar }
+    var importPanel: OnboardingImportPanel { rootView.importPanel }
+    var customizePanel: OnboardingCustomizePanel { rootView.customizePanel }
+    var onboardingWindow: OnboardingWindow { window as! OnboardingWindow }
+
+    private struct ImportRun {
+        enum Result {
+            case done(String)
+            case denied(BrowserKind)
+            case failed(String)
+        }
+        var source: String
+        var start: TimeInterval
+        var result: Result?
+        /// Imports finished before this one (listed under the progress bar).
+        var earlier: [String]
+    }
+
+    private var importRun: ImportRun?
+    /// Buttons hold their targets weakly; the controller keeps the bar's target alive.
+    private let proxy: OnboardingBarProxy
+    private var timer: Timer?
+    private var timerInterval: TimeInterval = 0
+    private var isShutDown = false
+    private var settingsObserver: NSObjectProtocol?
+
+    var isImporting: Bool { importRun != nil }
+    var targetSpace: Space { workspace.space(targetSpaceID) ?? workspace.defaultSpace }
+
+    init(workspace: Workspace, store: AereStore?, options: AereLaunchOptions, isReplay: Bool, start: OnboardingScene,
+         clock: OnboardingClock, targetSpaceID: UUID? = nil, sources: ImportSources? = nil) {
+        self.workspace = workspace
+        self.store = store
+        self.isReplay = isReplay
+        self.isTesting = options.isXCTestHost
+        self.clock = clock
+        self.timeline = OnboardingTimeline(clock: clock, reduceMotion: AereTheme.reduceMotion, start: start)
+        self.importSources = sources ?? Self.sources(for: options)
+        self.importPace = options.isXCTestHost ? 0 : 1.1
+        self.targetSpaceID = targetSpaceID ?? workspace.defaultSpace.id
+        let space = workspace.space(targetSpaceID ?? workspace.defaultSpace.id) ?? workspace.defaultSpace
+        artState = OnboardingArtState(spaceName: space.name, spaceTheme: space.theme,
+                                      profileName: workspace.profile(space.profileID)?.name ?? "",
+                                      searchEngine: AereSettings.shared.searchEngine)
+
+        let proxy = OnboardingBarProxy()
+        self.proxy = proxy
+        let bar = OnboardingBarView(target: proxy, skip: #selector(OnboardingBarProxy.skip),
+                                    back: #selector(OnboardingBarProxy.back), next: #selector(OnboardingBarProxy.next))
+        let openNow = OnboardingButton.labelled("Open It Now", identifier: "aere.onboarding.openPendingLinkButton", style: .primary,
+                                            target: proxy, action: #selector(OnboardingBarProxy.skip))
+        let card = OnboardingNoticeCard(identifier: "aere.onboarding.pendingLinkBanner", title: "A link is waiting",
+                                        message: "", buttons: [openNow])
+        rootView = OnboardingRootView(bar: bar, pendingLinkCard: card)
+
+        let window = OnboardingWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 720),
+                                      styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                                      backing: .buffered, defer: false)
+        window.title = "Welcome to Aere"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isMovableByWindowBackground = true
+        window.isReleasedWhenClosed = false
+        window.tabbingMode = .disallowed
+        window.minSize = NSSize(width: 900, height: 620)
+        window.backgroundColor = AereTheme.Swatch.paper.nsColor
+        window.autorecalculatesKeyViewLoop = true
+        window.identifier = NSUserInterfaceItemIdentifier("aere.onboardingWindow")
+        window.setAccessibilityIdentifier("aere.onboardingWindow")
+        if options.isXCTestHost { window.animationBehavior = .none }
+        for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            window.standardWindowButton(kind)?.isHidden = true
+        }
+        window.contentView = rootView
+        super.init(window: window)
+        proxy.owner = self
+        window.delegate = self
+        window.keyHandler = { [weak self] event in self?.handleKey(event) ?? false }
+        window.initialFirstResponder = bar.nextButton
+        window.makeFirstResponder(bar.nextButton)
+
+        canvas.timeline = timeline
+        canvas.artState = artState
+        wirePanels()
+        settingsObserver = NotificationCenter.default.addObserver(forName: AereSettings.didChangeNotification, object: nil,
+                                                                  queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.settingsDidChange() }
+        }
+        sceneDidChange()
+        detectBrowsers()
+        updateTimer()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    /// Where the importer looks: `--import-home=<path>` (tests and the demo); the real home folder in the app;
+    /// under the test host without `--import-home` a folder that doesn't exist, so tests can never read the
+    /// user's real browser data.
+    static func sources(for options: AereLaunchOptions) -> ImportSources {
+        if let home = options.importHome {
+            let installed = options.importInstalledApps
+            return ImportSources(home: home, appLocator: { identifier in
+                installed.contains(identifier)
+                    ? home.appendingPathComponent("Applications/\(identifier).app", isDirectory: true) : nil
+            })
+        }
+        if options.isXCTestHost {
+            return ImportSources(home: URL(fileURLWithPath: "/tmp/aere-no-import-home-\(options.storageID)", isDirectory: true),
+                                 appLocator: { _ in nil })
+        }
+        return ImportSources.live(appLocator: { identifier in
+            NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier)
+        })
+    }
+
+    /// Stops the tick and forgets the callbacks (test teardown, app quit).
+    func shutDown() {
+        isShutDown = true
+        onFinish = nil
+        timer?.invalidate()
+        timer = nil
+        if let settingsObserver { NotificationCenter.default.removeObserver(settingsObserver) }
+        settingsObserver = nil
+    }
+
+    // MARK: Navigation
+
+    func next() {
+        guard outcome == nil else { return }
+        if timeline.scene == .done {
+            finish(.finished)
+            return
+        }
+        timeline.next()
+        sceneDidChange()
+    }
+
+    func back() {
+        guard outcome == nil, timeline.back() else { return }
+        sceneDidChange()
+    }
+
+    func go(to scene: OnboardingScene) {
+        guard outcome == nil else { return }
+        timeline.go(to: scene)
+        sceneDidChange()
+    }
+
+    func skip() { finish(.skipped) }
+
+    /// Plays the closing flourish, then calls `onFinish`.
+    func finish(_ outcome: Outcome) {
+        guard self.outcome == nil else { return }
+        self.outcome = outcome
+        window?.makeFirstResponder(nil)
+        timeline.beginExit()
+        tick()
+    }
+
+    private func sceneDidChange() {
+        let scene = timeline.scene
+        bar.setNextTitle(scene == .welcome ? "Get Started" : scene == .done ? "Start Browsing" : "Next")
+        bar.backButton.isHidden = scene == .welcome
+        bar.progress.current = scene
+        bar.progress.visited = timeline.visited
+        canvas.setAccessibilityValue(scene.id)
+        if scene == .done { canvas.artState = artState }
+        if scene == .customize { refreshCustomize() }
+        if let first = window?.firstResponder as? NSView, first.isHiddenOrHasHiddenAncestor || first is NSTextView {
+            window?.makeFirstResponder(bar.nextButton)
+        }
+        tick()
+    }
+
+    /// Shows the panels once the scene has settled, hides them during wipes and the closing flourish.
+    private func syncChrome() {
+        let exiting = timeline.exitProgress != nil
+        let settled = timeline.transitionProgress == nil
+        let ready = !exiting && settled && (timeline.reduceMotion || timeline.localTime >= 0.8)
+        setHidden(importPanel, !(ready && timeline.scene == .importData))
+        setHidden(customizePanel, !(ready && timeline.scene == .customize))
+        setHidden(bar, exiting)
+        setHidden(rootView.pendingLinkCard, exiting || pendingURLs.isEmpty)
+    }
+
+    private func setHidden(_ view: NSView, _ hidden: Bool) {
+        guard view.isHidden != hidden else { return }
+        if hidden, let responder = window?.firstResponder as? NSView, responder.isDescendant(of: view) {
+            window?.makeFirstResponder(nil)
+        }
+        view.isHidden = hidden
+        if !hidden { view.needsLayout = true }
+    }
+
+    // MARK: Clock and drawing
+
+    /// Moves a manual clock forward and draws (tests and the demo recorder). No-op with the live clock.
+    func advance(by seconds: TimeInterval) {
+        guard let manual = clock as? ManualOnboardingClock else { return }
+        manual.advance(by: seconds)
+        tick()
+    }
+
+    func tick() {
+        guard !isShutDown else { return }
+        syncChrome()
+        refreshImportStatus()
+        canvas.needsDisplay = true
+        if let exit = timeline.exitProgress, exit >= 1 {
+            complete()
+            return
+        }
+        updateTimer()
+    }
+
+    private func complete() {
+        guard !isComplete else { return }
+        isComplete = true
+        timer?.invalidate()
+        timer = nil
+        onFinish?(self, outcome ?? .finished)
+    }
+
+    /// 30 fps while anything moves, a slow tick at rest (the caret blinks), nothing while the window is hidden
+    /// or occluded, under Reduce Motion at rest, or with a manual clock.
+    private func updateTimer() {
+        guard !isShutDown, !(clock is ManualOnboardingClock) else {
+            timer?.invalidate()
+            timer = nil
+            return
+        }
+        let visible = isTesting || (window?.occlusionState.contains(.visible) ?? false)
+        let busy = timeline.isAnimating || importRun != nil || outcome != nil
+        let wanted: TimeInterval? = !visible ? nil : busy ? 1.0 / 30 : (timeline.reduceMotion ? nil : 0.265)
+        guard wanted != (timer == nil ? nil : timerInterval) else { return }
+        timer?.invalidate()
+        timer = nil
+        guard let wanted else { return }
+        timerInterval = wanted
+        let timer = Timer(timeInterval: wanted, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        updateTimer()
+        if window?.occlusionState.contains(.visible) == true { canvas.needsDisplay = true }
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        // The close light skips (with the flourish); the window closes itself when that ends.
+        if outcome == nil {
+            skip()
+            return false
+        }
+        return isComplete
+    }
+
+    // MARK: Keyboard
+
+    /// Tab order: every visible focusable control, top to bottom then left to right (stage panels first, bar
+    /// last). Done by hand rather than `selectNextKeyView`: AppKit only builds the key-view loop for a window that
+    /// has been key, and under the test host (and for an onboarding window opened behind others) it never is.
+    func focusableViews() -> [NSView] {
+        var found: [NSView] = []
+        func walk(_ view: NSView) {
+            guard !view.isHidden else { return }
+            if view !== rootView, view.canBecomeKeyView, view.acceptsFirstResponder { found.append(view) }
+            if view is NSTextField { return }
+            view.subviews.forEach(walk)
+        }
+        walk(rootView)
+        func key(_ view: NSView) -> (CGFloat, CGFloat) {
+            let frame = view.convert(view.bounds, to: nil)
+            return ((-frame.maxY / 8).rounded(), frame.minX)
+        }
+        return found.sorted { key($0) < key($1) }
+    }
+
+    private func moveFocus(forward: Bool) {
+        guard let window else { return }
+        let views = focusableViews()
+        guard !views.isEmpty else { return }
+        var current: NSView? = window.firstResponder as? NSView
+        if let editor = window.firstResponder as? NSTextView, editor.isFieldEditor {
+            current = editor.delegate as? NSView
+        }
+        let index = current.flatMap { view in views.firstIndex { $0 === view } }
+        let next: Int
+        if let index { next = (index + (forward ? 1 : views.count - 1)) % views.count } else { next = forward ? 0 : views.count - 1 }
+        window.makeFirstResponder(views[next])
+        views.forEach { $0.needsDisplay = true }
+    }
+
+    private func handleKey(_ event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        guard outcome == nil else { return false }
+        if event.keyCode == 48, modifiers.isSubset(of: .shift) {  // Tab / Shift-Tab walk the key-view loop
+            moveFocus(forward: !modifiers.contains(.shift))
+            return true
+        }
+        guard modifiers.isEmpty else { return false }
+        let editing = window?.firstResponder is NSTextView
+        switch event.keyCode {
+        case 53:  // Esc
+            skip()
+            return true
+        case 36, 76:  // Return, Enter
+            if editing {
+                window?.makeFirstResponder(bar.nextButton)
+                return true
+            }
+            if window?.firstResponder is NSButton, onboardingWindow.isKeyboardNavigating { return false }
+            next()
+            return true
+        case 124 where !editing:  // →
+            next()
+            return true
+        case 123 where !editing:  // ←
+            back()
+            return true
+        default:
+            return false
+        }
+    }
+
+    // MARK: Pending links
+
+    /// A link that arrived while first-run onboarding is up: it opens when onboarding ends; the card offers to
+    /// skip now.
+    func queue(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        pendingURLs.append(contentsOf: urls)
+        let host = pendingURLs.last?.host() ?? "A link"
+        rootView.pendingLinkCard.message = pendingURLs.count == 1
+            ? "\(host) opens as soon as you finish."
+            : "\(pendingURLs.count) links open as soon as you finish."
+        rootView.needsLayout = true
+        tick()
+    }
+
+    // MARK: Import
+
+    private func detectBrowsers() {
+        let sources = importSources
+        Task { [weak self] in
+            let found = await Task.detached(priority: .userInitiated) { BrowserImporter.detect(sources) }.value
+            self?.didDetect(found)
+        }
+    }
+
+    private func didDetect(_ browsers: [DetectedBrowser]) {
+        guard !isShutDown else { return }
+        detectedBrowsers = browsers
+        var icons: [BrowserKind: NSImage] = [:]
+        for browser in browsers {
+            if let app = browser.appURL { icons[browser.kind] = NSWorkspace.shared.icon(forFile: app.path) }
+        }
+        importPanel.setBrowsers(browsers, icons: icons)
+    }
+
+    private func wirePanels() {
+        importPanel.onImport = { [weak self] browser, profileID in self?.importBrowser(browser, profileID: profileID) }
+        importPanel.onImportFile = { [weak self] in self?.chooseBookmarksFile() }
+        importPanel.onOpenPrivacySettings = { [weak self] in self?.openSystemURL(Self.privacySettingsURL) }
+
+        customizePanel.onSpaceName = { [weak self] name in self?.renameSpace(name) }
+        customizePanel.onSpaceTheme = { [weak self] theme in self?.recolourSpace(theme) }
+        customizePanel.onProfileName = { [weak self] name in self?.renameProfile(name) }
+        customizePanel.onSearchEngine = { engine in AereSettings.shared.setSearchEngine(engine) }
+        customizePanel.onContentBlocking = { [weak self] on in self?.setContentBlocking(on) }
+        customizePanel.onFilterLists = { [weak self] on in
+            self?.workspace.contentBlocking?.setFilterListsEnabled(on)
+            self?.refreshCustomize()
+        }
+        customizePanel.onReduceMotion = { on in AereSettings.shared.setAlwaysReduceMotion(on) }
+        customizePanel.onAIEnabled = { on in AereSettings.shared.setAIEnabled(on) }
+        customizePanel.onDefaultBrowser = { [weak self] in self?.requestDefaultBrowser() }
+    }
+
+    func importBrowser(_ browser: DetectedBrowser, profileID: String?) {
+        runImport(source: browser.kind.displayName, folderName: "From \(browser.kind.displayName)") {
+            try BrowserImporter.load(browser, profileID: profileID)
+        }
+    }
+
+    func importBookmarksFile(_ url: URL) {
+        runImport(source: url.lastPathComponent, folderName: "Imported Bookmarks") {
+            try BrowserImporter.loadBookmarksFile(url)
+        }
+    }
+
+    private func chooseBookmarksFile() {
+        let handle: @MainActor (URL?) -> Void = { [weak self] url in
+            if let url { self?.importBookmarksFile(url) }
+        }
+        if let responder = importFileResponder {
+            responder(handle)
+            return
+        }
+        guard !isTesting, let window else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.html]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.message = "Choose a bookmarks file exported from another browser (an .html file)."
+        panel.beginSheetModal(for: window) { response in
+            MainActor.assumeIsolated { handle(response == .OK ? panel.url : nil) }
+        }
+    }
+
+    private func runImport(source: String, folderName: String,
+                           load: @escaping @Sendable () throws -> BrowserImportPayload) {
+        guard importRun == nil, outcome == nil else { return }
+        importRun = ImportRun(source: source, start: clock.now, result: nil, earlier: importSummaries)
+        lastImportFailure = nil
+        importPanel.isBusy = true
+        importPanel.hidePermissionCard()
+        tick()
+        Task { [weak self] in
+            let result: Result<BrowserImportPayload, BrowserImportError> = await Task.detached(priority: .userInitiated) {
+                do {
+                    return .success(try load())
+                } catch let error as BrowserImportError {
+                    return .failure(error)
+                } catch {
+                    return .failure(.unreadable(source))
+                }
+            }.value
+            await self?.finishImport(result, folderName: folderName)
+        }
+    }
+
+    private func finishImport(_ result: Result<BrowserImportPayload, BrowserImportError>, folderName: String) async {
+        guard !isShutDown, importRun != nil else { return }
+        let outcome: ImportRun.Result
+        switch result {
+        case .success(let payload):
+            outcome = .done(await apply(payload, folderName: folderName))
+        case .failure(.permissionDenied(let kind)):
+            outcome = .denied(kind)
+        case .failure(let error):
+            outcome = .failed(error.errorDescription ?? "Aere couldn't import that.")
+        }
+        importRun?.result = outcome
+        tick()
+    }
+
+    /// Hands an import to the Workspace (bookmarks folder, Arc Spaces) and the store (history), on the main
+    /// actor; returns the summary line.
+    private func apply(_ payload: BrowserImportPayload, folderName: String) async -> String {
+        let space = targetSpace
+        let made = workspace.importSpaces(payload.spaces, profileID: space.profileID)
+        if !payload.bookmarks.isEmpty {
+            workspace.importBookmarks(payload.bookmarks, folderName: folderName, into: space)
+        }
+        var history = 0
+        if !payload.history.isEmpty {
+            history = await store?.importHistory(profileID: space.profileID, entries: payload.history) ?? 0
+        }
+        if let engine = payload.searchEngine { AereSettings.shared.setSearchEngine(engine) }
+        let summary = Self.summary(source: payload.source, bookmarks: payload.bookmarkCount, history: history,
+                                   spaces: made.count, pinned: payload.pinnedCount)
+        importSummaries.append(summary)
+        artState.summary.append("\(payload.source) imported")
+        canvas.artState = artState
+        return summary
+    }
+
+    static func summary(source: String, bookmarks: Int, history: Int, spaces: Int, pinned: Int) -> String {
+        func count(_ n: Int, _ one: String, _ many: String) -> String {
+            "\(n.formatted(.number.grouping(.automatic))) \(n == 1 ? one : many)"
+        }
+        var parts: [String] = []
+        if spaces > 0 { parts.append("\(count(spaces, "Space", "Spaces")) with \(count(pinned, "pinned tab", "pinned tabs"))") }
+        if bookmarks > 0 { parts.append(count(bookmarks, "bookmark", "bookmarks")) }
+        if history > 0 { parts.append(count(history, "history entry", "history entries")) }
+        guard let last = parts.last else { return "Nothing new to import from \(source)." }
+        let list = parts.count == 1 ? last : parts.dropLast().joined(separator: ", ") + " and " + last
+        return "Imported \(list) from \(source)."
+    }
+
+    private func refreshImportStatus() {
+        guard let run = importRun else { return }
+        let elapsed = clock.now - run.start
+        if let result = run.result, elapsed >= importPace {
+            importRun = nil
+            importPanel.isBusy = false
+            switch result {
+            case .done(let summary):
+                importPanel.status.earlier = run.earlier
+                importPanel.status.state = .done(summary)
+            case .denied(let kind):
+                importPanel.showPermissionCard(for: kind)
+                lastImportFailure = BrowserImportError.permissionDenied(kind).errorDescription
+            case .failed(let message):
+                importPanel.status.state = .failed(message)
+                lastImportFailure = message
+            }
+            return
+        }
+        let progress = importPace > 0 ? min(run.result == nil ? 0.9 : 1, elapsed / importPace) : (run.result == nil ? 0.3 : 1)
+        importPanel.status.earlier = run.earlier
+        importPanel.status.state = .running(source: run.source, progress: progress)
+    }
+
+    func openSystemURL(_ url: URL) {
+        openedSystemURLs.append(url)
+        guard !isTesting else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    // MARK: Customize
+
+    private func refreshCustomize() {
+        customizePanel.configure(state: artState,
+                                 contentBlocking: workspace.contentBlocking?.isEnabled(inSpace: targetSpaceID) ?? true,
+                                 filterLists: workspace.contentBlocking?.filterListsEnabled ?? false,
+                                 reduceMotion: AereSettings.shared.alwaysReduceMotion,
+                                 aiEnabled: AereSettings.shared.aiEnabled)
+    }
+
+    private func pushState() {
+        let space = targetSpace
+        artState.spaceName = space.name
+        artState.spaceTheme = space.theme
+        artState.profileName = workspace.profile(space.profileID)?.name ?? artState.profileName
+        artState.searchEngine = AereSettings.shared.searchEngine
+        canvas.artState = artState
+        refreshCustomize()
+    }
+
+    private func renameSpace(_ name: String) {
+        let space = targetSpace
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != space.name else { return }
+        try? workspace.updateSpace(space.id, name: trimmed, theme: space.theme, profileID: space.profileID)
+        pushState()
+    }
+
+    private func recolourSpace(_ theme: SpaceTheme) {
+        let space = targetSpace
+        guard theme != space.theme else { return }
+        try? workspace.updateSpace(space.id, name: space.name, theme: theme, profileID: space.profileID)
+        pushState()
+    }
+
+    private func renameProfile(_ name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != workspace.profile(targetSpace.profileID)?.name else { return }
+        try? workspace.renameProfile(targetSpace.profileID, to: trimmed)
+        pushState()
+    }
+
+    private func setContentBlocking(_ on: Bool) {
+        guard let settings = workspace.contentBlocking else { return }
+        for space in workspace.spaces { settings.setEnabled(on, inSpace: space.id) }
+        // (M9) The lists only make sense with blocking on.
+        if !on { settings.setFilterListsEnabled(false) }
+        refreshCustomize()
+    }
+
+    private func settingsDidChange() {
+        let reduce = AereTheme.reduceMotion
+        if timeline.reduceMotion != reduce { timeline.reduceMotion = reduce }
+        pushState()
+        tick()
+    }
+
+    /// Asks macOS (through AereAppController) to make Aere the default browser; macOS shows its own
+    /// confirmation. Recorded, never sent, under tests.
+    func requestDefaultBrowser() {
+        defaultBrowserRequests += 1
+        customizePanel.defaultBrowserNote.stringValue = AereBuildIdentity.current.isDev
+            ? "Asked macOS to make Aere Browser Dev the default. Confirm in its dialog."
+            : "Asked macOS to make Aere your default browser. Confirm in its dialog."
+        customizePanel.defaultBrowserButton.setAccessibilityValue("requested")
+        AereAppController.shared.requestDefaultBrowser()
+    }
+}
+
+/// The bar's buttons target this small object (so the views can be built before `self` exists in `init`).
+final class OnboardingBarProxy: NSObject {
+    weak var owner: OnboardingWindowController?
+
+    @objc func skip() { owner?.skip() }
+    @objc func back() { owner?.back() }
+    @objc func next() { owner?.next() }
+}

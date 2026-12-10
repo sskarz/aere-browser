@@ -1,0 +1,17 @@
+#!/bin/zsh
+# Removes what a benchmark run of the ".bench" Aere build leaves on this Mac (its bundle id and storage folder
+# are only ever used by benchmarks). Refuses while it is running.
+set -uo pipefail
+ID="com.sanskarthapa.Aere-Browser.dev.bench"
+# "[a]ere-bench": the pattern must not match grep's own command line (it did whenever any other "Aere Browser Dev"
+# was running, e.g. a test host, so the cleanup refused for no reason; lesson #273).
+# The bench app is started with --skip-onboarding (browserbench.py, bench.py); a test host never is, wherever the
+# app sits (browserbench's copy lives in /tmp/aere-bench-apps, which the first pattern didn't match; #775).
+if ps -axo command | grep -Eq "^[^ ]*[a]ere-bench/.*Aere Browser Dev.app/Contents/MacOS/|^[^ ]*Aere Browser De[v].app/Contents/MacOS/.*--skip-onboarding"; then
+  echo "error: the bench app is running" >&2; exit 1
+fi
+rm -rf "$HOME/Library/Application Support/Aere Browser Dev bench" \
+       "$HOME/Library/WebKit/$ID" "$HOME/Library/Caches/$ID" "$HOME/Library/HTTPStorages/$ID" \
+       "$HOME/Library/Saved Application State/$ID.savedState" "$HOME/Library/Preferences/$ID.plist"
+defaults delete "$ID" >/dev/null 2>&1 || true
+echo "removed bench app data for $ID"

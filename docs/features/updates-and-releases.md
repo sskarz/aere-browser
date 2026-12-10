@@ -1,0 +1,48 @@
+# Updates and releases
+
+Version numbers, Sparkle 2 auto-update, and the owner's steps to publish a release. Lessons: `docs/bugs-and-lessons.md` #450–#452.
+
+## Version numbers
+
+- `VERSION` (repo root, one line `x.y.z`, starts at `1.0.0`) is the marketing version: the Release build's `CFBundleShortVersionString`.
+- The build number (`CFBundleVersion`) is `git rev-list --count HEAD`: a plain integer that only goes up as long as releases are cut from `main`'s history (never from a branch that is shorter than the last release, and never after rewriting history).
+- `tools/make-aere-browser-dmg.sh` reads both and passes them as `MARKETING_VERSION=` / `CURRENT_PROJECT_VERSION=`; it then checks that the built app's Info.plist says the same. Dev / Debug builds keep the project defaults (`1.0` / `1`).
+- The script refuses to build when tracked files have uncommitted changes (`git diff --quiet HEAD`), so a build number always maps to one commit. `--allow-dirty` overrides it for local experiments (it warns; never publish such a build).
+- Output: `dist/Aere-Browser-<version>-<build>.dmg` (gitignored).
+- `tools/bump-version.sh <major|minor|patch|x.y.z>` edits `VERSION` only; it commits nothing.
+- Settings ▸ General shows `Version 1.0.0 (412)` (`aere.settings.versionLabel`, both flavors; Dev shows the project defaults).
+
+## Sparkle 2
+
+- Package `https://github.com/sparkle-project/Sparkle`, `up-to-next-major-version` from **2.10.1** (resolved to 2.10.1), linked to the `Aere Browser` app target only (`package-product-members`). Xcode embeds `Sparkle.framework` into `Contents/Frameworks/` and signs it with the app's identity (`-o runtime`, Hardened Runtime) during the build; the XPC services are not used because the app is not sandboxed (`SUEnableInstallerLauncherService` etc. stay unset), and no signing script is needed. `tools/make-aere-browser-dmg.sh` still runs `codesign --verify --deep --strict` on the app, which covers the framework and its nested helpers (Autoupdate, Updater.app).
+- `Features/Updates/AereUpdater.swift` owns one `SPUStandardUpdaterController` (standard Sparkle windows), created only when **all** hold:
+  1. Release flavor (`AereBuildIdentity.current`): a Dev build must never offer or install a Release app over itself;
+  2. not the XCTest host / `--ui-testing`;
+  3. Info.plist has an `https` `SUFeedURL` and a non-empty `SUPublicEDKey`.
+  Otherwise there is no Sparkle object at all (no network, timers, alerts) and `AereUpdater.status` is `.disabledDevBuild`, `.disabledUnderTests` or `.notConfigured`, with a one-line `reason`. The decision is the pure `AereUpdater.status(identity:isTesting:info:)`.
+- Info.plist: `SUFeedURL` = `https://github.com/sskarz/browser/releases/latest/download/appcast.xml`, `SUPublicEDKey` empty (**the updater stays off in Release until the owner puts the key there**), `SUEnableAutomaticChecks` true, `SUScheduledCheckInterval` 86400.
+- UI: "Check for Updates…" after About in the app menu (disabled with the reason as its tooltip while inert; Sparkle's `canCheckForUpdates` otherwise), an `AppCommand.checkForUpdates` in the Command Bar (also in incognito windows; not in the Tools menu); Settings ▸ General "Check for updates automatically" (`aere.settings.autoUpdateToggle`, bound to `automaticallyChecksForUpdates`; disabled and off with `aere.settings.autoUpdateNote` saying why while inert).
+- Tests: `UpdatesSmokeE2ETests` (5): inert in the Dev host with no Sparkle calls, the decision table (Release active only with feed + key), Info.plist feed / schedule / key-matches-decision, menu item disabled + Command Bar finds it, Settings switch disabled with the reason and the version label. The active path (a real update) is not tested; it needs the key and a published release.
+
+## Publishing a release (owner)
+
+Nothing here is scripted; nothing uploads by itself.
+
+One time:
+1. Create the signing key: `generate_keys` (in `~/Library/Developer/Xcode/DerivedData/*/SourcePackages/artifacts/sparkle/Sparkle/bin/`, or `/tmp/aere-release-dd/SourcePackages/artifacts/sparkle/Sparkle/bin/` after a Release build). It stores the private key in your login Keychain and prints the public key.
+2. Back it up: `generate_keys -x ~/aere-sparkle-private-key` and keep that file somewhere safe and offline (losing it means old installs can never update).
+3. Put the printed public key into `SUPublicEDKey` in `Aere Browser/Info.plist` and commit. From then on Release builds (not Dev, not tests) check for updates.
+4. For other people's Macs: join the Apple Developer Program, make a *Developer ID Application* certificate and build with `AERE_SIGN_IDENTITY="Developer ID Application: …" tools/make-aere-browser-dmg.sh`, then `xcrun notarytool submit dist/Aere-Browser-<v>-<b>.dmg --keychain-profile <profile> --wait` and `xcrun stapler staple dist/Aere-Browser-<v>-<b>.dmg`. Without this, Gatekeeper rejects the app elsewhere (an Apple Development signature only runs on this Mac).
+
+Each release:
+1. `tools/bump-version.sh patch` (or minor / major), commit on `main`.
+2. `tools/make-aere-browser-dmg.sh` → `dist/Aere-Browser-<version>-<build>.dmg` (notarize and staple it, see above).
+3. Make the appcast: `generate_appcast dist/` (signs each archive with your Keychain key and writes `dist/appcast.xml`; keep older dmgs in `dist/` if you want deltas). For a single file: `sign_update dist/Aere-Browser-<v>-<b>.dmg` and paste the `sparkle:edSignature` and `length` into an `<item>`.
+4. Create the GitHub release with both files, so `releases/latest/download/appcast.xml` resolves:
+   `gh release create v<version> dist/Aere-Browser-<version>-<build>.dmg dist/appcast.xml --title "Aere Browser <version>" --notes "…"`
+   Mark it as the latest release (it is by default); the appcast's enclosure URL must point at the dmg's release download URL (`generate_appcast --download-url-prefix https://github.com/sskarz/browser/releases/download/v<version>/` does that).
+5. Install the previous build, open it and choose Check for Updates… to see the round trip once.
+
+## Not verified
+
+A real update round trip (needs the key and a published release), notarization, and a Developer ID signature.

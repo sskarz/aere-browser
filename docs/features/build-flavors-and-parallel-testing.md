@@ -1,0 +1,264 @@
+# Build Flavors (Dev / Release) and Parallel E2E Runs
+
+Approved by the owner on 2026-12-03. Two infrastructure changes, no new browser features:
+
+- **A. Dev / Release split.** Two apps that macOS treats as different apps, with fully separate data.
+- **B. Parallel-safe E2E runs.** Several `xcodebuild test` runs (for example one per worktree) can run at once without touching each other's data.
+
+---
+
+## A. Two build identities
+
+| | Release | Dev |
+|---|---|---|
+| App name (`CFBundleName`, `CFBundleDisplayName`, file name) | `Aere Browser` / `Aere Browser.app` | `Aere Browser Dev` / `Aere Browser Dev.app` |
+| Executable | `Contents/MacOS/Aere Browser` | `Contents/MacOS/Aere Browser Dev` |
+| Bundle id | `com.sanskarthapa.Aere-Browser` (unchanged) | `com.sanskarthapa.Aere-Browser.dev` (+ `.slotN` for a test slot) |
+| Icon set | `AppIcon` | `AppIconDev` (the same icon with a "DEV" sash) |
+| Built by | `tools/make-aere-browser-dmg.sh` (Release configuration) | the Debug configuration (Xcode runs, the E2E test host, `tools/e2e.sh`) and `tools/install-dev.sh` (an optimized Release-configuration build with the Dev identity) |
+| Swift module | `Aere_Browser` | `Aere_Browser` (pinned with `PRODUCT_MODULE_NAME`, so `@testable import Aere_Browser` is unchanged) |
+
+### Mechanism: one build setting, `AERE_FLAVOR`
+
+All of it hangs off one user-defined build setting in `Aere Browser.xcodeproj/project.xcproj`. Everything else is looked up from it with nested expansion (`$(NAME_$(AERE_FLAVOR))`):
+
+```text
+project level:
+  AERE_FLAVOR[config=Debug]   = dev
+  AERE_FLAVOR[config=Release] = release
+  AERE_BUNDLE_SUFFIX          = ""                     (a test slot sets .slotN on the command line)
+  AERE_BUNDLE_ID_dev          = com.sanskarthapa.Aere-Browser.dev$(AERE_BUNDLE_SUFFIX)
+  AERE_BUNDLE_ID_release      = com.sanskarthapa.Aere-Browser
+  AERE_APP_NAME_dev           = Aere Browser Dev
+  AERE_APP_NAME_release       = Aere Browser
+  AERE_APP_NAME               = $(AERE_APP_NAME_$(AERE_FLAVOR))
+  AERE_APP_ICON_dev           = AppIconDev
+  AERE_APP_ICON_release       = AppIcon
+
+"Aere Browser" target:
+  PRODUCT_BUNDLE_IDENTIFIER          = $(AERE_BUNDLE_ID_$(AERE_FLAVOR))
+  PRODUCT_NAME                       = $(AERE_APP_NAME)
+  PRODUCT_MODULE_NAME                = Aere_Browser
+  INFOPLIST_KEY_CFBundleDisplayName  = $(AERE_APP_NAME)
+  ASSETCATALOG_COMPILER_APPICON_NAME = $(AERE_APP_ICON_$(AERE_FLAVOR))
+
+"Aere BrowserE2ETests" target:
+  PRODUCT_BUNDLE_IDENTIFIER = com.sanskarthapa.Aere-BrowserE2ETests$(AERE_BUNDLE_SUFFIX)
+  TEST_HOST                 = $(BUILT_PRODUCTS_DIR)/$(AERE_APP_NAME).app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/$(AERE_APP_NAME)
+```
+
+Why this way:
+- **Configurations already mean the right thing.** Debug is what Xcode runs and what tests build, so it is Dev. Release is what the `.dmg` ships, so it is Release. There is no third configuration to keep in step.
+- **One override switches the identity.** `install-dev.sh` builds `-configuration Release AERE_FLAVOR=dev`: optimized code with every Dev name. The `.dmg` script passes `AERE_FLAVOR=release` explicitly and then checks the bundle id, so a mistaken environment can't ship a Dev build.
+- **The product is renamed, not just the display name.** `CFBundleName` (the menu-bar app name, "About …", "Quit …") cannot be set from `Info.plist` while `GENERATE_INFOPLIST_FILE = YES`: the generated `CFBundleName = $(PRODUCT_NAME)` wins over the file (tried: the file's `CFBundleName` and an `INFOPLIST_KEY_CFBundleName` setting are both ignored; lesson #181). So `PRODUCT_NAME` follows the flavor, `PRODUCT_MODULE_NAME` is pinned, and `TEST_HOST` uses `$(AERE_APP_NAME)`. Release paths (`Build/Products/Release/Aere Browser.app`) are unchanged.
+
+`Aere Browser/Info.plist` adds two keys the app reads at runtime:
+
+```xml
+<key>AereBuildFlavor</key>  <string>$(AERE_FLAVOR)</string>         <!-- dev / release -->
+<key>AereBundleSuffix</key> <string>$(AERE_BUNDLE_SUFFIX)</string>   <!-- "" / .slot2 -->
+```
+
+The camera, microphone and location usage strings now start with `$(AERE_APP_NAME)`, so macOS's prompts name the right app.
+
+### `AereBuildIdentity` (`Aere Browser/AereBuildIdentity.swift`)
+
+One small `nonisolated` value type. `AereBuildIdentity.current` reads `Bundle.main` (under XCTest that is the host app, not the test bundle). It holds:
+- `flavor`: from `AereBuildFlavor`. Without the key, the Release id means `.release` and anything else means `.dev`, so an unknown build never writes into the Release app's folders.
+- `bundleIdentifier`, `bundleSuffix` (validated: empty, or `.` + letters/digits/dots/hyphens, ≤ 32 characters, no `..`), `slot` (`slot2` or nil).
+- Derived names:
+
+| Property | Release | Dev | Dev slot 2 |
+|---|---|---|---|
+| `appName` | Aere Browser | Aere Browser Dev | Aere Browser Dev |
+| `shortName` (default-browser buttons) | Aere | Aere Browser Dev | Aere Browser Dev |
+| `storageFolderName` (under Application Support) | `Aere Browser` | `Aere Browser Dev` | `Aere Browser Dev slot2` |
+| `keychainServicePrefix` | `com.sanskarthapa.Aere-Browser.passwords.` | `com.sanskarthapa.Aere-Browser.dev.passwords.` | `com.sanskarthapa.Aere-Browser.dev.slot2.passwords.` |
+| `testNamePrefix` (test defaults suites, test pasteboards) | the bundle id | the bundle id | the bundle id |
+
+### What is separated, and how
+
+| Data | Where | Separated by |
+|---|---|---|
+| SQLite store, extensions, content-rule list store, favicons, Downloads under tests | `~/Library/Application Support/<storageFolderName>/` (tests: `/tmp/aere-uitest-<uuid>/`) | `AereLaunchOptions.parse` now uses `AereBuildIdentity.current.storageFolderName` (it was the literal "Aere Browser") |
+| WebKit data stores (cookies, local storage, IndexedDB, caches of each profile) | `~/Library/WebKit/<bundle id>/WebsiteDataStore/<uuid>` | bundle id (WebKit) |
+| WebKit's default content-rule list folder | `~/Library/WebKit/<bundle id>/ContentRuleLists/` | bundle id (WebKit) |
+| UserDefaults (`AereSettings`, onboarding flags, window frames) | `~/Library/Preferences/<bundle id>.plist` | bundle id (Foundation) |
+| Test UserDefaults suites | `<bundle id>.uitest.<storage id>` | bundle id prefix (was the literal Release id) |
+| Saved passwords | login keychain, service `<keychainServicePrefix><profile uuid>`, description "`<appName>` password" | `KeychainPasswordStore.servicePrefix = AereBuildIdentity.current.keychainServicePrefix` |
+| Notification permission, Now Playing, TCC grants (camera, mic, location), saved window state, URL cache, HTTP cookies outside WebKit | system services | bundle id (macOS) |
+| Test pasteboards | `<bundle id>.test-passwords.<storage id>`; Little Arc `<bundle id>.test.<uuid>` (released when the panel closes) | bundle id + a unique id. Little Arc's was a fixed name shared by every run, lesson #182 |
+| Test data-store ledger | `/tmp/aere-test-datastores-<bundle id>.txt` | bundle id (was `/tmp/aere-test-datastores.txt`, lesson #180) |
+
+Left as they are, on purpose:
+- **`os.Logger` subsystems** (`com.sanskarthapa.Aere-Browser`): logs only, not storage. Filter Console by process name to tell the apps apart.
+- **The sidebar drag type** `com.sanskarthapa.aere.sidebar-item`: it carries an item UUID. A drop from one app into the other finds no such item and does nothing.
+- **`CFBundleURLTypes` (http, https):** both apps can be chosen as the default browser. macOS keeps one default by bundle id.
+- **`~/Downloads`:** the user's folder. Both apps download there outside tests.
+
+### Default browser in Dev
+
+The Dev build keeps the button and names itself, so it is clear which app becomes the default:
+- Settings: "Make Aere Browser Dev Your Default Browser"; after a press: "Asked macOS to make Aere Browser Dev the default. Confirm in its dialog." (shorter than the Release note so it fits the 480-pt pane).
+- Onboarding's Customize step: "Make Aere Browser Dev your default browser", with the same note.
+- Release keeps "Make Aere Your Default Browser" / "Make Aere your default browser" and its note word for word.
+
+Hiding it was rejected: the owner may want to try the Dev build as the default for a while, and the request still goes through macOS's own confirmation.
+
+### Telling the apps apart
+
+- The menu bar, Dock, Finder, Spotlight, About panel and Activity Monitor say "Aere Browser Dev".
+- The icon has an ink sash across the bottom-right corner with "DEV" written on it in paper, followed by a small red text cursor (the mark's one red). At 16 and 32 px only the sash is drawn, because letters would be unreadable.
+- Settings shows a small grey label to the right of the title: "Dev build · com.sanskarthapa.Aere-Browser.dev" (`aere.settings.buildLabel`). It is hidden in Release.
+
+The icon is drawn by `tools/make-aere-browser-icon.swift` (`devSash(small:tile:)`), which now writes both `AppIcon.appiconset` (byte-identical to before) and `AppIconDev.appiconset`, plus `brand/logo-dev-1024.png` for reference. Never hand-edit either set; rerun `tools/make-aere-browser-icon.sh`.
+
+---
+
+## B. Parallel-safe E2E runs
+
+### What used to be shared
+
+Two simultaneous `xcodebuild test` runs used to share:
+1. **The bundle id**, so they shared `~/Library/WebKit/com.sanskarthapa.Aere-Browser/WebsiteDataStore/`, the default UserDefaults domain and the caches.
+2. **The ledger `/tmp/aere-test-datastores.txt`.** Each test class's `setUp` removed every listed store not opened by its own process (#107). That would include the other run's live stores, deleting a profile's data under a running test.
+3. **`-derivedDataPath /tmp/aere-dd`**: both builds would write the same products.
+4. **Little Arc's test pasteboard**, a fixed system-wide name (`com.sanskarthapa.Aere-Browser.test`).
+5. **`/tmp/aere-e2e-snapshots/`**: the same class in two runs overwrote the same PNGs.
+
+### Slots
+
+A slot is a number given to `tools/e2e.sh --slot N`:
+
+| | Default (no `--slot`) | `--slot N` |
+|---|---|---|
+| `AERE_BUNDLE_SUFFIX` | empty | `.slotN` |
+| App bundle id | `com.sanskarthapa.Aere-Browser.dev` | `com.sanskarthapa.Aere-Browser.dev.slotN` |
+| E2E bundle id | `com.sanskarthapa.Aere-BrowserE2ETests` | `com.sanskarthapa.Aere-BrowserE2ETests.slotN` |
+| Derived data | `/tmp/aere-dd` | `/tmp/aere-dd-slotN` |
+| WebKit stores | `~/Library/WebKit/com.sanskarthapa.Aere-Browser.dev/WebsiteDataStore/` | `~/Library/WebKit/com.sanskarthapa.Aere-Browser.dev.slotN/WebsiteDataStore/` |
+| Ledger | `/tmp/aere-test-datastores-com.sanskarthapa.Aere-Browser.dev.txt` | `/tmp/aere-test-datastores-com.sanskarthapa.Aere-Browser.dev.slotN.txt` |
+| Snapshots | `/tmp/aere-e2e-snapshots/` | `/tmp/aere-e2e-snapshots-slotN/` |
+| Demo video (opt-in) | `dist/onboarding-demo.mp4` | `dist/onboarding-demo-slotN.mp4` |
+| Lock | `/tmp/aere-e2e-slot-default.lock` | `/tmp/aere-e2e-slot-slotN.lock` |
+
+Test code reads the per-slot paths from `E2EPaths` (`Aere BrowserE2ETests/Harness/E2EPaths.swift`), which reads `AereBuildIdentity.current.slot`. The ledger lives in the app target (`TestDataStoreLedger`, `Engine/WebKitTabEngine.swift`) because the engine writes it.
+
+### The ledger is also safe within one bundle id
+
+Each line is now `<UUID> <pid>`. Every read-modify-write holds an exclusive `flock` on the file.
+- `staleIDs(excluding:)` returns ids that are listed, still on disk, not opened by this process, and whose pid is no longer running (`kill(pid, 0)`; `EPERM` counts as running). A line without a pid (the old format) counts as stale.
+- `compact()` keeps a line while its store is on disk, or while another running host owns it. It runs at the start and the end of every test class.
+
+So two hosts with the same bundle id never remove each other's live stores. That covers XCTest's parallel workers and two runs started in one slot by mistake (the slot lock refuses the second one anyway).
+
+### Checked: nothing else is shared
+
+| Item | Why it's per run |
+|---|---|
+| Fixture server ports | `LocalHTTPFixtureServer` listens on `127.0.0.1:0` and `[::1]:0`; the kernel picks the ports. |
+| Session storage | `/tmp/aere-uitest-<uuid>/` (a fresh UUID unless a test passes its own UUID). |
+| UserDefaults suites | `<bundle id>.uitest.<uuid>`. |
+| Fake browser homes, print/PDF output, extension and upload scratch folders | `/tmp/aere-import-home-<uuid>`, `/tmp/aere-m12b-<uuid>`, `/tmp/aere-m12bqa-<uuid>`, `$TMPDIR/aere-ext-fixtures-<uuid>`, `aere-upload-<uuid>.txt`, `aere-sample-<uuid>.mp4`. |
+| `/tmp/aere-no-import-home-<storage id>` | per session. |
+| `/tmp/aere-absolute-escape.js` | only ever checked for absence (an unzip must never write it). |
+| Password test pasteboard | `<bundle id>.test-passwords.<storage id>`. |
+| Notifications, Now Playing, Keychain | never touched under tests (recording sinks / in-memory store). |
+
+### `tools/e2e.sh`
+
+```bash
+tools/e2e.sh                                                   # whole E2E target, default slot
+tools/e2e.sh -only-testing:"Aere BrowserE2ETests/PasswordsSmokeE2ETests"
+tools/e2e.sh --slot 2 -only-testing:"Aere BrowserE2ETests/AdversarialAddressesE2ETests"
+TEST_RUNNER_AERE_REAL_SITES=1 tools/e2e.sh -only-testing:"Aere BrowserE2ETests/RealSitesE2ETests"
+tools/e2e.sh --verbose ...                                     # stream the whole log
+```
+
+- It always runs `xcodebuild test -project … -scheme "Aere Browser" -destination platform=macOS -derivedDataPath <slot dd> -resultBundlePath <dd>/Logs/e2e/e2e-<time>.xcresult AERE_BUNDLE_SUFFIX=<suffix>` plus your arguments.
+- With no `-only-testing` it adds `-only-testing:"Aere BrowserE2ETests"`.
+- It refuses (exit 64):
+  - any argument naming `Aere BrowserUITests`;
+  - an `-only-testing` outside `Aere BrowserE2ETests`;
+  - `-testPlan`, `-xctestrun`, `-only-test-configuration` and `-skip-test-configuration`;
+  - an xcodebuild action word.
+- One run per slot: a second run in a busy slot exits 75. It warns when more than three runs are going.
+- Output:
+  - Only failures and the verdict are printed. The full log is `<dd>/Logs/e2e/e2e-<time>.log`.
+  - Then the summary from `xcrun xcresulttool get test-results summary`: result, total, passed, failed, skipped, and the first 20 failures.
+  - Then the number of WebKit data stores left in the slot's folder (0 after a clean run).
+- The exit status is xcodebuild's.
+
+### `tools/install-dev.sh`
+
+```bash
+tools/install-dev.sh                      # → ~/Applications/Aere Browser Dev.app
+tools/install-dev.sh --dest /some/folder  # → /some/folder/Aere Browser Dev.app
+```
+
+1. Builds `-configuration Release AERE_FLAVOR=dev AERE_BUNDLE_SUFFIX= ONLY_ACTIVE_ARCH=YES` into `/tmp/aere-dev-install-dd` (or `$AERE_DEV_DD`).
+2. Checks that the built app is `com.sanskarthapa.Aere-Browser.dev` with flavor `dev`, and runs `codesign --verify --deep --strict`.
+3. Refuses if a copy at the destination is running.
+4. Copies the app with `ditto` to a staging name, then swaps it into place. It never launches the app.
+
+### Releasing
+
+1. `tools/make-aere-browser-dmg.sh` builds Release with `AERE_FLAVOR=release AERE_BUNDLE_SUFFIX=` and checks that `CFBundleIdentifier` is `com.sanskarthapa.Aere-Browser` and `AereBuildFlavor` is `release` before it packages anything.
+2. Then follow the existing notarisation steps in docs/development.md and `docs/roadmap.md`: a Developer ID Application identity, `xcrun notarytool submit … --wait`, `xcrun stapler staple`, then upload the `.dmg` to GitHub Releases.
+3. The Dev app never ships. If it is installed next to the release, it keeps its own data. Nothing migrates between the two.
+
+---
+
+## Proof runs (2026-12-03)
+
+All runs below used the non-intrusive E2E target only (`tools/e2e.sh`, which always passes `-only-testing:"Aere BrowserE2ETests…"`).
+
+**Two slots at once, pair 1.** Started in the same second:
+- `tools/e2e.sh --slot 1 -only-testing:"Aere BrowserE2ETests/NotificationsSmokeE2ETests"`
+- `tools/e2e.sh --slot 2 -only-testing:"Aere BrowserE2ETests/AdversarialAddressesE2ETests"`
+
+The suites overlapped: 18:48:00–18:48:15 and 18:48:00–18:48:39.
+
+| Slot | Bundle id | Result | Data stores left |
+|---|---|---|---|
+| 1 | `com.sanskarthapa.Aere-Browser.dev.slot1` | 10 / 10 passed | 0 |
+| 2 | `com.sanskarthapa.Aere-Browser.dev.slot2` | 11 / 11 passed | 0 |
+
+**Two slots at once, pair 2.**
+- Slot 1: `CrossFeatureProfilesE2ETests` + `LittleArcSmokeE2ETests` (extra profiles, the Little Arc pasteboard): 9 / 9 passed, 0 stores left.
+- Slot 2: `SettingsAuditE2ETests` + `ProfilesSmokeE2ETests` (the Dev default-browser labels must fit; profile stores created and deleted): 12 / 12 passed, 0 stores left.
+
+**Full suite, default slot** (`tools/e2e.sh`, about 9 minutes):
+- First run: 346 tests (342 + 4 new `BuildIdentitySmokeE2ETests`), 320 passed, 25 opt-in skips, **1 failed**: `DesignSystemSmokeE2ETests.testAppIconIsBundledAtFullResolutionWithInkAndCursorRed` looked up `AppIcon` in the Dev host (#184). Fixed; the class then passed 6 / 6.
+- Second run (19:03–19:13): **346 tests, 321 passed, 0 failed, 25 opt-in skips**.
+- Data stores left in `~/Library/WebKit/com.sanskarthapa.Aere-Browser.dev/WebsiteDataStore/`: 0.
+
+**XCTest parallel workers** (`tools/e2e.sh --slot 3 -parallel-testing-enabled YES -parallel-testing-worker-count 2` on `ProfilesSmokeE2ETests`, `HistorySmokeE2ETests`, `CrossFeatureProfilesE2ETests`):
+- Xcode started two Dev hosts with the same bundle id (pids 66905 and 66909) and gave each whole classes.
+- 19 / 19 passed, 0 stores left. The pid-aware ledger (#180) is what makes this safe; before it, the second host's class `setUp` would sweep the first host's live stores.
+- **Not adopted.** The two workers share one bundle id, so they share the default UserDefaults domain, WebKit's default content-rule-list folder and the slot's snapshot folder. This was one small sample. Separate slots are the supported way to run things in parallel.
+
+**Release vs Dev identity** (`PlistBuddy` on the built `Info.plist`):
+
+| Build | Product | `CFBundleIdentifier` | `CFBundleName` / `CFBundleDisplayName` | `CFBundleIconName` | `AereBuildFlavor` |
+|---|---|---|---|---|---|
+| `xcodebuild -configuration Release build` | `Aere Browser.app` | `com.sanskarthapa.Aere-Browser` | Aere Browser / Aere Browser | AppIcon | release |
+| `tools/make-aere-browser-dmg.sh` (universal x86_64 + arm64, signed, `dist/Aere-Browser-1.0.dmg`, 7.7 MB) | `Aere Browser.app` | `com.sanskarthapa.Aere-Browser` (checked by the script) | Aere Browser | AppIcon | release |
+| Debug (`build-for-testing`, the test host) | `Aere Browser Dev.app` | `com.sanskarthapa.Aere-Browser.dev` | Aere Browser Dev / Aere Browser Dev | AppIconDev | dev |
+| `tools/install-dev.sh --dest <scratch>` (Release configuration, arm64) | `Aere Browser Dev.app` | `com.sanskarthapa.Aere-Browser.dev` | Aere Browser Dev / Aere Browser Dev | AppIconDev | dev |
+| `tools/e2e.sh --slot 2` | `Aere Browser Dev.app` | `com.sanskarthapa.Aere-Browser.dev.slot2` | Aere Browser Dev | AppIconDev | dev |
+
+None of these apps or the `.dmg` was opened or launched. `~/Applications` was not touched.
+
+---
+
+## Risks and gaps
+
+- **Code signing for new bundle ids.** Automatic signing with the "Apple Development" identity works for `…dev` and `…dev.slotN` because the entitlements (camera, microphone, location) need no provisioning profile. An entitlement that needs a profile (for example the passkey browser entitlement in `docs/roadmap.md`) would need one App ID per slot, or slots signed "to run locally".
+- **XCTest's own parallel testing** (`-parallel-testing-enabled YES`) is not adopted; see the proof section.
+- **Test runs still leave empty preference files (an older leak, not caused by this change).** `~/Library/Preferences/<bundle id>.uitest.<id>.plist` files of 42 bytes (an empty dictionary) reappear after teardown deletes them. cfprefsd seems to write the emptied domain back after the file was removed.
+  - Earlier runs under the Release id left 1,194 files named `com.sanskarthapa.Aere-Browser.uitest.*`. They were left in place; they are empty, and safe for the owner to delete.
+  - Under the Dev id, a full run added about 38 (44 → 82).
+  - They hold no data and never collide (unique names), but they pile up. A sweep of empty `<bundle id>.uitest.*` files at class setUp would fix it.
+- **The old shared ledger** `/tmp/aere-test-datastores.txt` is no longer read or written. It is harmless and can be deleted.
+- **The scheme's product reference** still says `Aere Browser.app`. Xcode resolves the real product name from the build settings, so builds, tests and `TEST_HOST` are unaffected. It is cosmetic in the Products group.

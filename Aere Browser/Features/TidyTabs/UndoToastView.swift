@@ -1,0 +1,122 @@
+//
+//  UndoToastView.swift
+//  Aere Browser
+//
+//  The "<what happened>   [Undo]" notice at the bottom of the page card, shared by Tidy Tabs (`TidyUndoNoticeView`) and
+//  Tidy Tab Titles (`TidyTitlesUndoNoticeView`): the two differ only in their ids, label and card seed.
+//
+
+import AppKit
+
+class UndoToastView: NSView {
+    private let label = ScribbleLabels.body("", size: 13, swatch: .ink, weight: .semibold)
+    private var button: ScribbleNSButton!
+    private var hideWork: DispatchWorkItem?
+    private let seedName: String
+    var onUndo: (() -> Void)?
+    private(set) var message = ""
+
+    init(identifier: String, label accessibilityLabel: String, undoIdentifier: String, seedName: String) {
+        self.seedName = seedName
+        super.init(frame: .zero)
+        ScribbleLabels.identify(self, identifier, label: accessibilityLabel)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        label.lineBreakMode = .byTruncatingTail
+        addSubview(label)
+        button = ScribbleNSButton.make("Undo", identifier: undoIdentifier, style: .secondary, target: self,
+                                       action: #selector(undoPressed))
+        addSubview(button)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func mouseDown(with event: NSEvent) {}
+
+    func present(_ message: String, seconds: TimeInterval, in host: NSView, anchor: NSRect) {
+        self.message = message
+        label.stringValue = message
+        setAccessibilityValue(message)
+        let off = AereTheme.compactShadowOffset
+        let buttonWidth: CGFloat = 64
+        let width = min(max(260, anchor.width - 40), ceil(label.fittingSize.width) + buttonWidth + 56 + off)
+        let height: CGFloat = 46 + off
+        frame = NSRect(x: (anchor.midX - width / 2).rounded(), y: (anchor.maxY - height - 16).rounded(), width: width, height: height)
+        autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin]
+        host.addSubview(self)
+        needsLayout = true
+        let work = DispatchWorkItem { [weak self] in self?.fadeOut() }
+        hideWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+    }
+
+    @objc private func undoPressed() {
+        hideWork?.cancel()
+        onUndo?()
+    }
+
+    /// A notice that is replaced or removed has no timer left behind (QA finding, feature doc). Test hook: the fade is still scheduled.
+    var isFadeScheduled: Bool { hideWork.map { !$0.isCancelled } ?? false }
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        if superview == nil { hideWork?.cancel() }
+    }
+
+    private func fadeOut() {
+        let instant = AereTheme.reduceMotion || AereLaunchOptions.current.isXCTestHost
+        guard !instant else {
+            removeFromSuperview()
+            return
+        }
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = AereMotion.Timing.toastFade
+            animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated { self?.removeFromSuperview() }
+        })
+    }
+
+    override func layout() {
+        super.layout()
+        let off = AereTheme.compactShadowOffset
+        let buttonWidth: CGFloat = 64
+        let buttonHeight: CGFloat = 28
+        button.frame = NSRect(x: bounds.width - off - buttonWidth - 12, y: (bounds.height - off - buttonHeight) / 2,
+                              width: buttonWidth, height: buttonHeight)
+        let labelHeight = label.fittingSize.height
+        label.frame = NSRect(x: 16, y: (bounds.height - off - labelHeight) / 2,
+                             width: max(0, button.frame.minX - 24), height: labelHeight)
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let off = AereTheme.compactShadowOffset
+        let face = NSRect(x: 1, y: 1, width: bounds.width - off - 2, height: bounds.height - off - 2)
+        ScribbleCardPainter.drawCard(ctx, rect: face, seed: AereTheme.seed(for: seedName), dark: dark,
+                                     radius: AereTheme.compactCornerRadius, offset: off)
+    }
+}
+
+extension BrowserWindowController {
+    /// An AI-unavailable notice (`aere.aiNotice`) centred near the bottom of `anchor`, or a page notice when the failure has none.
+    func presentAINotice(for failure: AIFailure, fallback: String, anchor: NSRect) {
+        guard let notice = AINoticeView(failure: failure) else {
+            rootView.pageNotice.show(fallback, kind: .problem)
+            return
+        }
+        let width = min(340, max(220, anchor.width - 40))
+        let height = notice.height(forWidth: width)
+        notice.frame = NSRect(x: anchor.midX - width / 2, y: anchor.maxY - height - 16, width: width, height: height)
+        notice.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin]
+        rootView.addSubview(notice)
+    }
+}

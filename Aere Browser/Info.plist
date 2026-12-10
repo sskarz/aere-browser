@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>AereBuildFlavor</key>
+	<string>$(AERE_FLAVOR)</string>
+	<key>AereBundleSuffix</key>
+	<string>$(AERE_BUNDLE_SUFFIX)</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLName</key>
+			<string>Web URL</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>http</string>
+				<string>https</string>
+			</array>
+		</dict>
+	</array>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUFeedURL</key>
+	<string>https://github.com/sskarz/browser/releases/latest/download/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string></string>
+	<key>SUScheduledCheckInterval</key>
+	<integer>86400</integer>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoadsInWebContent</key>
+		<true/>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>$(AERE_APP_NAME) allows websites you grant permission to access your camera.</string>
+	<key>NSLocationUsageDescription</key>
+	<string>$(AERE_APP_NAME) allows websites you grant permission to access your location.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>$(AERE_APP_NAME) allows websites you grant permission to access your microphone.</string>
+</dict>
+</plist>

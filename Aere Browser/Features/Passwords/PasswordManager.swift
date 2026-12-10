@@ -1,0 +1,396 @@
+//
+//  PasswordManager.swift
+//  Aere Browser
+//
+//  (M12c) Passwords: save, autofill, manager. One `PasswordManager` per session (AereAppController), shared by
+//  every window, Peek and Little Arc through the engine.
+//
+//  • Saving: AerePageScript (in the isolated "aere" world, main frame only) reports a login form submission with
+//    the user name and password. The manager checks the origin (https, or http on 127.0.0.1 / ::1 / localhost),
+//    incognito, "never for this site", and what is already saved, then puts a `PasswordSaveOffer` on the tab
+//    (`TabWebState.passwordOffer`): a banner with Save / Never for This Site / Not Now that belongs to the tab, so
+//    it survives the navigation that follows the submit.
+//  • Filling: a focused user name / password field on an origin with saved logins gets `PasswordSuggestions`
+//    (`TabWebState.passwordSuggestions`), shown by the tab's pane as a small card under the field. Nothing is
+//    filled until a suggestion is chosen; the script then sets the values and fires input / change events.
+//  • The Passwords card (BrowserWindowController.showPasswords) lists, copies and deletes logins.
+//
+
+import AppKit
+import Foundation
+import LocalAuthentication
+import WebKit
+
+/// "Save password for …?" on a tab. Holds the password until it is answered; it never prints it.
+@MainActor
+final class PasswordSaveOffer: Identifiable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    enum Kind: String { case save, update }
+    enum Answer: String { case save, never, notNow, dismissed }
+
+    let id = UUID()
+    let kind: Kind
+    let origin: String
+    let username: String
+    let profileID: UUID
+    fileprivate let secret: String
+    private var handler: ((PasswordSaveOffer, Answer) -> Void)?
+    private(set) var answer: Answer?
+
+    fileprivate init(kind: Kind, origin: String, username: String, password: String, profileID: UUID,
+                     handler: @escaping (PasswordSaveOffer, Answer) -> Void) {
+        self.kind = kind
+        self.origin = origin
+        self.username = username
+        self.secret = password
+        self.profileID = profileID
+        self.handler = handler
+    }
+
+    var host: String { PasswordPolicy.displayHost(ofOrigin: origin) }
+    var title: String { kind == .save ? "Save password for \(host)?" : "Update password for \(host)?" }
+    var message: String {
+        let who = username.isEmpty ? "This login has no user name." : "User name: \(username)"
+        return kind == .save
+            ? "\(who). Aere keeps passwords in your login keychain, separately for each profile."
+            : "\(who). The site took a different password from the one Aere saved."
+    }
+
+    /// Answered once; later calls do nothing.
+    func respond(_ answer: Answer) {
+        guard let handler else { return }
+        self.handler = nil
+        self.answer = answer
+        handler(self, answer)
+    }
+
+    var description: String { "PasswordSaveOffer(\(kind.rawValue), \(origin), user: \(username), password: <redacted>)" }
+    var debugDescription: String { description }
+    /// (M12c QA) `dump`, `Mirror` and anything else that reflects over the offer see no password (the default
+    /// mirror lists every stored property, `secret` included).
+    var customMirror: Mirror {
+        Mirror(self, children: ["kind": kind, "origin": origin, "username": username, "password": "<redacted>"],
+               displayStyle: .class)
+    }
+}
+
+/// The logins offered for a focused login field (`TabWebState.passwordSuggestions`).
+nonisolated struct PasswordSuggestions: Equatable, Sendable {
+    var origin: String
+    var logins: [SavedLogin]
+    /// The field's box in CSS pixels of the page's viewport (the pane converts it).
+    var fieldRect: CGRect
+    /// The page's focus counter for the field (a blur or another focus with another number ends these).
+    var focusSequence: Int
+}
+
+/// Copies to the pasteboard. Passwords carry `org.nspasteboard.ConcealedType` (clipboard managers skip them) and
+/// are cleared after `clearDelay` if nothing else was copied meanwhile. Under tests it is a private named
+/// pasteboard, never the general one.
+@MainActor
+final class PasswordPasteboard {
+    static let concealedType = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
+    let pasteboard: NSPasteboard
+    private let isPrivate: Bool
+    var clearDelay: TimeInterval = 60
+    private var clearTask: Task<Void, Never>?
+    /// The change count right after the last password was written (nil when none is waiting to be cleared).
+    private(set) var pendingClearChangeCount: Int?
+
+    init(testing: Bool, name: String) {
+        isPrivate = testing
+        pasteboard = testing ? NSPasteboard(name: NSPasteboard.Name(name)) : .general
+    }
+
+    func copy(username: String) {
+        pasteboard.clearContents()
+        pasteboard.setString(username, forType: .string)
+    }
+
+    func copy(password: String) {
+        pasteboard.clearContents()
+        pasteboard.declareTypes([.string, Self.concealedType], owner: nil)
+        pasteboard.setString(password, forType: .string)
+        pasteboard.setData(Data(), forType: Self.concealedType)
+        let written = pasteboard.changeCount
+        pendingClearChangeCount = written
+        clearTask?.cancel()
+        let delay = clearDelay
+        clearTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self else { return }
+            self.clearIfUnchanged(since: written)
+        }
+    }
+
+    /// Clears the password if the pasteboard still holds it (nothing copied since).
+    func clearIfUnchanged(since changeCount: Int) {
+        guard pendingClearChangeCount == changeCount else { return }
+        pendingClearChangeCount = nil
+        if pasteboard.changeCount == changeCount { pasteboard.clearContents() }
+    }
+
+    func shutDown() {
+        clearTask?.cancel()
+        clearTask = nil
+        if let count = pendingClearChangeCount { clearIfUnchanged(since: count) }
+        if isPrivate { pasteboard.releaseGlobally() }
+    }
+}
+
+@MainActor
+final class PasswordManager {
+    static let didChangeNotification = Notification.Name("AerePasswordsDidChange")
+
+    let backend: PasswordStore
+    let pasteboard: PasswordPasteboard
+    /// Under the XCTest host / `--ui-testing`: no LocalAuthentication prompt; `authenticationResponder` answers.
+    let isTesting: Bool
+    private let store: AereStore?
+    /// "Never save for this site": origin → when, per profile.
+    private var exceptions: [UUID: [String: Date]] = [:]
+
+    /// Test hook: answers "confirm it's you" (nil = denied). Never consulted outside tests.
+    var authenticationResponder: ((String) -> Bool)?
+    private(set) var authenticationRequests = 0
+    /// What happened, in order (tests wait on it). Never holds a password.
+    private(set) var events: [String] = []
+    /// Fills done, with what the page script reported ("username,password", "origin-mismatch", …).
+    private(set) var lastFillResult: String?
+    private(set) var fillCount = 0
+
+    init(backend: PasswordStore, store: AereStore?, exceptions: [PasswordExceptionRecord], isTesting: Bool,
+         pasteboardName: String) {
+        self.backend = backend
+        self.store = store
+        self.isTesting = isTesting
+        pasteboard = PasswordPasteboard(testing: isTesting, name: pasteboardName)
+        for record in exceptions { self.exceptions[record.profileID, default: [:]][record.origin] = record.createdAt }
+    }
+
+    func shutDown() {
+        pasteboard.shutDown()
+    }
+
+    private func record(_ event: String) {
+        events.append(event)
+        if events.count > 200 { events.removeFirst(events.count - 200) }
+    }
+
+    private func notifyChange() {
+        NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
+    }
+
+    // MARK: Exceptions
+
+    func isException(profileID: UUID, origin: String) -> Bool { exceptions[profileID]?[origin] != nil }
+
+    /// The profile's "never saved" sites, by host.
+    func exceptions(profileID: UUID) -> [PasswordExceptionRecord] {
+        (exceptions[profileID] ?? [:]).map { PasswordExceptionRecord(profileID: profileID, origin: $0.key, createdAt: $0.value) }
+            .sorted { ($0.host, $0.origin) < ($1.host, $1.origin) }
+    }
+
+    func addException(profileID: UUID, origin: String) {
+        let now = Date()
+        exceptions[profileID, default: [:]][origin] = now
+        store?.addPasswordException(PasswordExceptionRecord(profileID: profileID, origin: origin, createdAt: now))
+        record("never \(origin)")
+        notifyChange()
+    }
+
+    func removeException(profileID: UUID, origin: String) {
+        exceptions[profileID]?[origin] = nil
+        store?.removePasswordException(profileID: profileID, origin: origin)
+        record("removed never \(origin)")
+        notifyChange()
+    }
+
+    // MARK: Logins
+
+    /// The profile's logins, by host then user name.
+    func logins(profileID: UUID) async -> [SavedLogin] {
+        await backend.logins(profileID: profileID).sorted {
+            ($0.host, $0.origin, $0.username.lowercased()) < ($1.host, $1.origin, $1.username.lowercased())
+        }
+    }
+
+    @discardableResult
+    func delete(_ login: SavedLogin, profileID: UUID) async -> Bool {
+        let removed = await backend.delete(profileID: profileID, origin: login.origin, username: login.username)
+        record("deleted \(login.origin)")
+        notifyChange()
+        return removed
+    }
+
+    func copyUsername(_ login: SavedLogin) {
+        pasteboard.copy(username: login.username)
+        record("copied user name \(login.origin)")
+    }
+
+    /// Copies the password (the caller has confirmed it's the user). False if the login is gone.
+    func copyPassword(_ login: SavedLogin, profileID: UUID) async -> Bool {
+        guard let password = await backend.password(profileID: profileID, origin: login.origin, username: login.username) else {
+            return false
+        }
+        pasteboard.copy(password: password)
+        record("copied password \(login.origin)")
+        return true
+    }
+
+    /// Device-owner authentication (Touch ID or the login password) through LocalAuthentication; under tests
+    /// only `authenticationResponder` answers, and no prompt is ever shown.
+    func authenticate(reason: String) async -> Bool {
+        authenticationRequests += 1
+        if isTesting {
+            let allowed = authenticationResponder?(reason) ?? false
+            record(allowed ? "authenticated" : "authentication denied")
+            return allowed
+        }
+        let context = LAContext()
+        var error: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else { return false }
+        do {
+            return try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
+        } catch {
+            return false
+        }
+    }
+
+    /// A profile was deleted: its logins go (its exceptions go with its SQLite rows).
+    func profileWasDeleted(_ profileID: UUID) {
+        exceptions[profileID] = nil
+        let backend = backend
+        Task { await backend.removeAll(profileID: profileID) }
+        record("profile deleted")
+        notifyChange()
+    }
+
+    // MARK: Saving
+
+    /// The page script saw a login form submitted in `tab`'s main frame (`origin` comes from WebKit's frame info,
+    /// not from the page).
+    func tab(_ tab: WebKitTab, didSubmitLogin username: String, password: String, origin: String) {
+        let profileID = tab.profile.id
+        guard !tab.profile.isIncognito else {
+            record("refused incognito")
+            return
+        }
+        guard PasswordPolicy.allowsPasswords(origin: origin) else {
+            record("refused insecure \(origin)")
+            return
+        }
+        guard !isException(profileID: profileID, origin: origin) else {
+            record("refused never \(origin)")
+            return
+        }
+        if let offer = tab.state.passwordOffer, offer.origin == origin, offer.username == username, offer.secret == password {
+            return
+        }
+        Task { [weak self, weak tab] in
+            guard let self else { return }
+            let saved = await self.backend.logins(profileID: profileID).contains { $0.origin == origin && $0.username == username }
+            var kind = PasswordSaveOffer.Kind.save
+            if saved {
+                if await self.backend.password(profileID: profileID, origin: origin, username: username) == password {
+                    await self.backend.markUsed(profileID: profileID, origin: origin, username: username)
+                    self.record("already saved \(origin)")
+                    return
+                }
+                kind = .update
+            }
+            guard let tab, !tab.isClosed, !self.isException(profileID: profileID, origin: origin) else { return }
+            let offer = PasswordSaveOffer(kind: kind, origin: origin, username: username, password: password,
+                                          profileID: profileID) { [weak self, weak tab] offer, answer in
+                self?.answer(offer, answer, in: tab)
+            }
+            tab.state.passwordOffer?.respond(.dismissed)
+            tab.state.passwordOffer = offer
+            self.record("offered \(kind.rawValue) \(origin)")
+        }
+    }
+
+    private func answer(_ offer: PasswordSaveOffer, _ answer: PasswordSaveOffer.Answer, in tab: WebKitTab?) {
+        if let tab, tab.state.passwordOffer === offer { tab.state.passwordOffer = nil }
+        switch answer {
+        case .save:
+            let backend = backend
+            let (profileID, origin, username, password) = (offer.profileID, offer.origin, offer.username, offer.secret)
+            Task { [weak self] in
+                let ok = await backend.save(profileID: profileID, origin: origin, username: username, password: password)
+                self?.record(ok ? "saved \(origin)" : "save failed \(origin)")
+                self?.notifyChange()
+            }
+        case .never:
+            addException(profileID: offer.profileID, origin: offer.origin)
+        case .notNow:
+            record("not now \(offer.origin)")
+        case .dismissed:
+            record("dismissed \(offer.origin)")
+        }
+    }
+
+    // MARK: Filling
+
+    /// A user name or password field got focus in `tab`'s main frame. Shows suggestions if the exact origin has
+    /// saved logins (never in incognito, never on plain http other than loopback, never when the page has
+    /// moved to another origin meanwhile).
+    func tab(_ tab: WebKitTab, didFocusLoginFieldAt rect: CGRect, origin: String, sequence: Int) {
+        guard !tab.profile.isIncognito, PasswordPolicy.allowsPasswords(origin: origin),
+              PasswordPolicy.origin(of: tab.webView?.url) == origin, Self.pageHasKeyboardFocus(tab) else {
+            tab.state.passwordSuggestions = nil
+            return
+        }
+        let profileID = tab.profile.id
+        Task { [weak self, weak tab] in
+            guard let self else { return }
+            let logins = await self.logins(profileID: profileID).filter { $0.origin == origin }
+            guard let tab, !tab.isClosed, tab.loginFocusSequence == sequence,
+                  PasswordPolicy.origin(of: tab.webView?.url) == origin, Self.pageHasKeyboardFocus(tab) else { return }
+            if logins.isEmpty {
+                tab.state.passwordSuggestions = nil
+            } else {
+                tab.state.passwordSuggestions = PasswordSuggestions(origin: origin, logins: logins, fieldRect: rect,
+                                                                    focusSequence: sequence)
+                self.record("suggested \(logins.count) \(origin)")
+            }
+        }
+    }
+
+    /// (M12c QA) Suggestions are for the page the user is typing in: its web view is in a window and has keyboard
+    /// focus there. A background tab (no window) or a page whose window focus is elsewhere (the address field, a
+    /// card) that focuses a login field by script gets none, so no card waits for the user behind their back.
+    static func pageHasKeyboardFocus(_ tab: WebKitTab) -> Bool {
+        guard let webView = tab.webView, let window = webView.window,
+              let responder = window.firstResponder as? NSView else { return false }
+        return responder === webView || responder.isDescendant(of: webView)
+    }
+
+    /// Fills `login` into the focused form of `tab` (a suggestion was chosen). The origin is checked natively and
+    /// again by the page script before anything is written.
+    func fill(_ login: SavedLogin, in tab: WebKitTab) {
+        let profileID = tab.profile.id
+        tab.state.passwordSuggestions = nil
+        guard !tab.profile.isIncognito, PasswordPolicy.allowsPasswords(origin: login.origin),
+              PasswordPolicy.origin(of: tab.webView?.url) == login.origin else {
+            record("fill refused \(login.origin)")
+            return
+        }
+        Task { [weak self, weak tab] in
+            guard let self, let password = await self.backend.password(profileID: profileID, origin: login.origin,
+                                                                       username: login.username) else { return }
+            guard let tab, !tab.isClosed, PasswordPolicy.origin(of: tab.webView?.url) == login.origin else { return }
+            tab.callInAereWorld("return window.__aerePasswords ? window.__aerePasswords.fill(username, password, origin) : 'no-script';",
+                                arguments: ["username": login.username, "password": password, "origin": login.origin]) {
+                [weak self] value in
+                guard let self else { return }
+                let result = value as? String ?? "failed"
+                self.lastFillResult = result
+                self.fillCount += 1
+                self.record("filled \(result) \(login.origin)")
+                if result.contains("password") {
+                    Task { await self.backend.markUsed(profileID: profileID, origin: login.origin, username: login.username) }
+                }
+            }
+        }
+    }
+}

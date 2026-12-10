@@ -1,0 +1,546 @@
+//
+//  FilterLists.swift
+//  Aere Browser
+//
+//  (M9) Adblock Plus / uBlock Origin / AdGuard filter lists → sharded WebKit content-blocker JSON
+//  plus extracted advanced rules (vetted scriptlets, ExtendedCss, $removeparam, and document/elemhide
+//  exceptions) powered by AdguardTeam/SafariConverterLib. Everything here is pure and nonisolated:
+//  it runs on a background task, never on the main actor.
+//
+
+import ContentBlockerConverter
+import CryptoKit
+import Foundation
+
+nonisolated enum FilterListConverter {
+    /// WebKit refuses lists with more than 150 000 rules; shards stay well under it.
+    static let maxRulesPerShard = 50_000
+    /// The most `@@` exceptions copied into each network shard.
+    static let maxExceptions = 20_000
+    /// Chunk size for ContentBlockerConverter.convertArray so large lists never hit SafariCbBuilder's 150k cap.
+    static let maxLinesPerConverterBatch = 40_000
+    static let maxLineLength = 8192
+
+    struct AdvancedExceptionRule: Sendable, Equatable, Hashable, Codable {
+        let urlRegex: String?
+        let permittedDomains: [String]
+        let restrictedDomains: [String]
+        let disablesDocument: Bool
+        let disablesElemhide: Bool
+        let disablesGenericHide: Bool
+        let disablesSpecificHide: Bool
+        let disablesJSInject: Bool
+        let isImportant: Bool
+
+        func matches(url: URL) -> Bool {
+            guard let host = url.host?.lowercased(), !host.isEmpty else { return false }
+            if !permittedDomains.isEmpty || !restrictedDomains.isEmpty {
+                guard ScriptletCatalog.matchesDomain(host: host,
+                                                     permitted: permittedDomains,
+                                                     restricted: restrictedDomains) else {
+                    return false
+                }
+            }
+            if let urlRegex {
+                let target = FilterListConverter.matchTarget(for: url)
+                guard let regex = try? NSRegularExpression(pattern: urlRegex, options: [.caseInsensitive]),
+                      regex.firstMatch(in: target, range: NSRange(target.startIndex..., in: target)) != nil else {
+                    return false
+                }
+            }
+            return true
+        }
+    }
+
+    struct Output: Sendable, Equatable {
+        /// Block rules (JSON objects as text).
+        var blocking: [String] = []
+        /// `ignore-previous-rules` rules for `@@` filters.
+        var exceptions: [String] = []
+        /// css-display-none rules.
+        var cosmetic: [String] = []
+        /// Vetted scriptlets (both AdGuard `#%#//scriptlet(...)` and uBO `##+js(...)`).
+        var scriptlets: [ScriptletRule] = []
+        /// ExtendedCss / CSS injection rules (`#?#`, `#$#`, `:has-text`, `:upward`, `:style`, etc.).
+        var extendedCss: [ExtendedCssRule] = []
+        /// `$document`, `$elemhide`, `$generichide`, `$specifichide`, `$jsinject` exception rules.
+        var documentExceptions: [AdvancedExceptionRule] = []
+        /// `$removeparam` navigation query-parameter rules (active after same-list `$badfilter`).
+        var removeParamRules: [RemoveParamRule] = []
+        /// `$removeparam` `$badfilter` rules preserved so `merge(_:)` resolves cross-list cancellations.
+        var removeParamBadfilters: [RemoveParamRule] = []
+        /// Filters (lines) converted.
+        var converted = 0
+        /// Filters skipped, by reason.
+        var skipped: [String: Int] = [:]
+
+        var skippedTotal: Int { skipped.values.reduce(0, +) }
+        /// WebKit rules this output becomes.
+        var ruleCount: Int { blocking.count + exceptions.count + cosmetic.count }
+    }
+
+    /// The address a rule's URL pattern is matched against: the URL as written, with "/" for an empty path (as
+    /// filter lists expect "https://site.com/").
+    static func matchTarget(for url: URL) -> String {
+        guard url.path.isEmpty, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return url.absoluteString
+        }
+        components.path = "/"
+        return components.url?.absoluteString ?? url.absoluteString
+    }
+
+    // MARK: Converting a list
+
+    static func convert(_ text: String) -> Output {
+        var output = Output()
+        var blockingSeen = Set<String>()
+        var exceptionSeen = Set<String>()
+        var cosmeticSeen = Set<String>()
+        var scriptletSeen = Set<ScriptletRule>()
+        var extendedCssSeen = Set<ExtendedCssRule>()
+        var docExceptionSeen = Set<AdvancedExceptionRule>()
+        var rawRemoveParams: [RemoveParamRule] = []
+        var removeParamBadfilterSeen = Set<RemoveParamRule>()
+
+        var badfilterLines: [String] = []
+        var cosmeticExceptionLines: [String] = []
+        var cosmeticRuleLines: [String] = []
+        var networkExceptionLines: [String] = []
+        var blockingNetworkLines: [String] = []
+
+        func skip(_ reason: String, count: Int = 1) {
+            output.skipped[reason, default: 0] += count
+        }
+
+        text.enumerateLines { rawLine, _ in
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.isEmpty || line.hasPrefix("!") || line.hasPrefix("[") { return }
+            if line == "#" || line.hasPrefix("# ") { return }
+            guard line.utf8.count <= maxLineLength else { return skip("too-long") }
+
+            // Intercept $removeparam rules (not emitted by SafariConverterLib).
+            if RemoveParamEngine.isRemoveParamLine(line) {
+                if let rule = RemoveParamEngine.parse(line) {
+                    rawRemoveParams.append(rule)
+                    if rule.isBadfilter, removeParamBadfilterSeen.insert(rule).inserted {
+                        output.removeParamBadfilters.append(rule)
+                    }
+                    output.converted += 1
+                } else {
+                    skip("removeparam")
+                }
+                return
+            }
+
+            // Strictly reject raw JS injection rules (#%# / #@%# that are NOT scriptlets).
+            let markerInfo = CosmeticRuleMarker.findCosmeticRuleMarker(ruleText: line)
+            if let marker = markerInfo.marker, markerInfo.index != -1,
+               marker == .javascript || marker == .javascriptException {
+                let contentStart = line.utf8.index(line.utf8.startIndex, offsetBy: markerInfo.index + marker.rawValue.utf8.count)
+                let content = String(line[contentStart...])
+                guard ScriptletParser.isScriptlet(cosmeticRuleContent: content) else {
+                    skip("raw-js")
+                    return
+                }
+            }
+
+            if let marker = markerInfo.marker, markerInfo.index != -1 {
+                if isCosmeticExceptionMarker(marker) {
+                    cosmeticExceptionLines.append(line)
+                } else {
+                    cosmeticRuleLines.append(line)
+                }
+            } else if hasNetworkModifier("badfilter", in: line) {
+                badfilterLines.append(line)
+            } else if hasNetworkModifier("specifichide", in: line) || hasNetworkModifier("shide", in: line) {
+                cosmeticExceptionLines.append(line)
+            } else if line.hasPrefix("@@") {
+                networkExceptionLines.append(line)
+            } else {
+                blockingNetworkLines.append(line)
+            }
+        }
+
+        output.removeParamRules = RemoveParamEngine.resolveBadfilters(rawRemoveParams)
+
+        let converter = ContentBlockerConverter()
+        let version = SafariVersion.autodetect()
+
+        @discardableResult
+        func processBatch(
+            _ lines: [String],
+            sourceLineCount: Int,
+            baseErrors: Int,
+            ignoringAdvancedLines: Set<String> = []
+        ) -> (errorsCount: Int, advancedLines: Set<String>) {
+            guard !lines.isEmpty else { return (0, []) }
+            let result = converter.convertArray(rules: lines, safariVersion: version, advancedBlocking: true)
+
+            if result.safariRulesCount > 0 {
+                for entry in splitJSONObjects(result.safariRulesJSON) {
+                    if entry.contains("\"type\":\"css-display-none\"") {
+                        if cosmeticSeen.insert(entry).inserted { output.cosmetic.append(entry) }
+                    } else if entry.contains("\"type\":\"ignore-previous-rules\"") {
+                        if exceptionSeen.insert(entry).inserted { output.exceptions.append(entry) }
+                    } else {
+                        if blockingSeen.insert(entry).inserted { output.blocking.append(entry) }
+                    }
+                }
+            }
+
+            var seenAdvancedInBatch = Set<String>()
+            var rejectedAdvanced = 0
+            if let advancedText = result.advancedRulesText, !advancedText.isEmpty {
+                advancedText.enumerateLines { advLine, _ in
+                    let trimmed = advLine.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !trimmed.isEmpty else { return }
+                    seenAdvancedInBatch.insert(trimmed)
+                    if ignoringAdvancedLines.contains(trimmed) { return }
+                    guard let parsedRule = try? RuleFactory.createRule(ruleText: trimmed, for: version) else {
+                        return
+                    }
+                    if let cosmetic = parsedRule as? CosmeticRule {
+                        if cosmetic.isScript {
+                            guard cosmetic.isScriptlet else {
+                                skip("raw-js")
+                                rejectedAdvanced += 1
+                                return
+                            }
+                            if let scriptlet = ScriptletCatalog.parse(cosmetic) {
+                                if scriptletSeen.insert(scriptlet).inserted {
+                                    output.scriptlets.append(scriptlet)
+                                }
+                            } else {
+                                skip("unsupported-scriptlet")
+                                rejectedAdvanced += 1
+                            }
+                        } else if cosmetic.isExtendedCss || cosmetic.isInjectCss {
+                            if let extCss = ExtendedCssEngine.parse(cosmetic) {
+                                if extendedCssSeen.insert(extCss).inserted {
+                                    output.extendedCss.append(extCss)
+                                }
+                            } else {
+                                skip("unsafe-css")
+                                rejectedAdvanced += 1
+                            }
+                        }
+                    } else if let network = parsedRule as? NetworkRule, network.isWhiteList {
+                        let doc = network.isOptionEnabled(option: .document)
+                        let eh = network.isOptionEnabled(option: .elemhide)
+                        let gh = network.isOptionEnabled(option: .generichide)
+                        let sh = network.isOptionEnabled(option: .specifichide)
+                        let ji = network.isOptionEnabled(option: .jsinject)
+                        if doc || eh || gh || sh || ji {
+                            let exc = AdvancedExceptionRule(
+                                urlRegex: network.urlRegExpSource,
+                                permittedDomains: network.permittedDomains.map { $0.lowercased() },
+                                restrictedDomains: network.restrictedDomains.map { $0.lowercased() },
+                                disablesDocument: doc,
+                                disablesElemhide: eh,
+                                disablesGenericHide: gh,
+                                disablesSpecificHide: sh,
+                                disablesJSInject: ji,
+                                isImportant: network.isImportant
+                            )
+                            if docExceptionSeen.insert(exc).inserted {
+                                output.documentExceptions.append(exc)
+                            }
+                        }
+                    }
+                }
+            }
+
+            let rawErrors = max(0, result.errorsCount - baseErrors) + result.discardedSafariRules
+            let clampedErrors = min(sourceLineCount, rawErrors)
+            if clampedErrors > 0 {
+                skip("unsupported", count: clampedErrors)
+            }
+            let totalFailed = min(sourceLineCount, clampedErrors + rejectedAdvanced)
+            output.converted += max(0, sourceLineCount - totalFailed)
+            return (result.errorsCount, seenAdvancedInBatch)
+        }
+
+        let totalLines = badfilterLines.count + cosmeticExceptionLines.count
+            + cosmeticRuleLines.count + networkExceptionLines.count + blockingNetworkLines.count
+        if totalLines <= maxLinesPerConverterBatch {
+            let combined = badfilterLines + cosmeticExceptionLines + cosmeticRuleLines
+                + networkExceptionLines + blockingNetworkLines
+            processBatch(combined, sourceLineCount: combined.count, baseErrors: 0)
+        } else {
+            // Process shared $badfilter and cosmetic exception context first so every chunk sees
+            // every `#@#`, `$specifichide`, and `$badfilter` rule without splitting them across batches.
+            let badfilterInfo = processBatch(badfilterLines, sourceLineCount: badfilterLines.count, baseErrors: 0)
+
+            let fitBadfiltersForCosmetic = badfilterLines.count < maxLinesPerConverterBatch / 2 ? badfilterLines : []
+            var cosmeticSharedErrors = badfilterInfo.errorsCount
+            var cosmeticSharedAdvanced = badfilterInfo.advancedLines
+            if !cosmeticExceptionLines.isEmpty {
+                let excChunkLimit = max(1, maxLinesPerConverterBatch - fitBadfiltersForCosmetic.count)
+                var excStart = 0
+                while excStart < cosmeticExceptionLines.count {
+                    let excEnd = min(excStart + excChunkLimit, cosmeticExceptionLines.count)
+                    let slice = Array(cosmeticExceptionLines[excStart..<excEnd])
+                    let batch = fitBadfiltersForCosmetic.isEmpty ? slice : (slice + fitBadfiltersForCosmetic)
+                    let info = processBatch(
+                        batch,
+                        sourceLineCount: slice.count,
+                        baseErrors: fitBadfiltersForCosmetic.isEmpty ? 0 : badfilterInfo.errorsCount,
+                        ignoringAdvancedLines: fitBadfiltersForCosmetic.isEmpty ? [] : badfilterInfo.advancedLines
+                    )
+                    if cosmeticExceptionLines.count + badfilterLines.count < maxLinesPerConverterBatch {
+                        cosmeticSharedErrors = info.errorsCount
+                    }
+                    cosmeticSharedAdvanced.formUnion(info.advancedLines)
+                    excStart = excEnd
+                }
+            }
+
+            let sharedCosmeticContext: [String]
+            let sharedCosmeticContextErrors: Int
+            let sharedCosmeticContextAdvanced: Set<String>
+            if cosmeticExceptionLines.count + badfilterLines.count < maxLinesPerConverterBatch {
+                sharedCosmeticContext = cosmeticExceptionLines + badfilterLines
+                sharedCosmeticContextErrors = cosmeticSharedErrors
+                sharedCosmeticContextAdvanced = cosmeticSharedAdvanced
+            } else {
+                sharedCosmeticContext = fitBadfiltersForCosmetic
+                sharedCosmeticContextErrors = fitBadfiltersForCosmetic.isEmpty ? 0 : badfilterInfo.errorsCount
+                sharedCosmeticContextAdvanced = fitBadfiltersForCosmetic.isEmpty ? [] : badfilterInfo.advancedLines
+            }
+
+            let cosmeticChunkSize = max(1, maxLinesPerConverterBatch - sharedCosmeticContext.count)
+            var start = 0
+            while start < cosmeticRuleLines.count {
+                let end = min(start + cosmeticChunkSize, cosmeticRuleLines.count)
+                let slice = Array(cosmeticRuleLines[start..<end])
+                let chunk = sharedCosmeticContext.isEmpty ? slice : (slice + sharedCosmeticContext)
+                processBatch(
+                    chunk,
+                    sourceLineCount: slice.count,
+                    baseErrors: sharedCosmeticContextErrors,
+                    ignoringAdvancedLines: sharedCosmeticContextAdvanced
+                )
+                start = end
+            }
+
+            let sharedNetBadfilters = badfilterLines.count < maxLinesPerConverterBatch / 2 ? badfilterLines : []
+            let netBaseErrors = sharedNetBadfilters.isEmpty ? 0 : badfilterInfo.errorsCount
+            let netIgnoredAdvanced = sharedNetBadfilters.isEmpty ? Set<String>() : badfilterInfo.advancedLines
+            let netChunkSize = max(1, maxLinesPerConverterBatch - sharedNetBadfilters.count)
+
+            for bucket in [networkExceptionLines, blockingNetworkLines] {
+                var idx = 0
+                while idx < bucket.count {
+                    let end = min(idx + netChunkSize, bucket.count)
+                    let slice = Array(bucket[idx..<end])
+                    let chunk = sharedNetBadfilters.isEmpty ? slice : (slice + sharedNetBadfilters)
+                    processBatch(
+                        chunk,
+                        sourceLineCount: slice.count,
+                        baseErrors: netBaseErrors,
+                        ignoringAdvancedLines: netIgnoredAdvanced
+                    )
+                    idx = end
+                }
+            }
+        }
+
+        return output
+    }
+
+    private static func isCosmeticExceptionMarker(_ marker: CosmeticRuleMarker) -> Bool {
+        switch marker {
+        case .elementHidingException, .elementHidingExtCSSException,
+             .cssException, .cssExtCSSException, .javascriptException, .htmlException:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func hasNetworkModifier(_ token: String, in line: String) -> Bool {
+        guard !line.hasSuffix("/"), let dollar = line.lastIndex(of: "$") else { return false }
+        let opts = line[line.index(after: dollar)...].lowercased().split(separator: ",")
+        return opts.contains { $0.trimmingCharacters(in: .whitespaces) == token }
+    }
+
+    /// Splits a JSON array `[{...},{...}]` emitted by SafariConverterLib into top-level JSON object strings.
+    static func splitJSONObjects(_ json: String) -> [String] {
+        var objects: [String] = []
+        let utf8 = json.utf8
+        var index = utf8.startIndex
+        var depth = 0
+        var inString = false
+        var escaped = false
+        var objStart: String.Index?
+
+        while index < utf8.endIndex {
+            let byte = utf8[index]
+            if inString {
+                if escaped {
+                    escaped = false
+                } else if byte == UInt8(ascii: "\\") {
+                    escaped = true
+                } else if byte == UInt8(ascii: "\"") {
+                    inString = false
+                }
+            } else {
+                switch byte {
+                case UInt8(ascii: "\""):
+                    inString = true
+                case UInt8(ascii: "{"):
+                    if depth == 0 { objStart = index }
+                    depth += 1
+                case UInt8(ascii: "}"):
+                    depth -= 1
+                    if depth == 0, let start = objStart {
+                        let end = utf8.index(after: index)
+                        objects.append(String(json[start..<end]))
+                        objStart = nil
+                    }
+                default:
+                    break
+                }
+            }
+            index = utf8.index(after: index)
+        }
+        return objects
+    }
+
+    /// Several lists as one (duplicates across lists dropped; skipped counts summed).
+    static func merge(_ outputs: [Output]) -> Output {
+        var merged = Output()
+        var seen = Set<String>()
+        var scriptletSeen = Set<ScriptletRule>()
+        var extendedCssSeen = Set<ExtendedCssRule>()
+        var docExcSeen = Set<AdvancedExceptionRule>()
+        var removeParamSeen = Set<RemoveParamRule>()
+        var badfilterSeen = Set<RemoveParamRule>()
+
+        for output in outputs {
+            for rule in output.blocking where seen.insert(rule).inserted { merged.blocking.append(rule) }
+            for rule in output.exceptions where seen.insert(rule).inserted { merged.exceptions.append(rule) }
+            for rule in output.cosmetic where seen.insert(rule).inserted { merged.cosmetic.append(rule) }
+            for rule in output.scriptlets where scriptletSeen.insert(rule).inserted { merged.scriptlets.append(rule) }
+            for rule in output.extendedCss where extendedCssSeen.insert(rule).inserted { merged.extendedCss.append(rule) }
+            for rule in output.documentExceptions where docExcSeen.insert(rule).inserted {
+                merged.documentExceptions.append(rule)
+            }
+            for rule in output.removeParamRules where removeParamSeen.insert(rule).inserted {
+                merged.removeParamRules.append(rule)
+            }
+            for bf in output.removeParamBadfilters where badfilterSeen.insert(bf).inserted {
+                merged.removeParamBadfilters.append(bf)
+            }
+            merged.converted += output.converted
+            for (reason, count) in output.skipped { merged.skipped[reason, default: 0] += count }
+        }
+        merged.removeParamRules = RemoveParamEngine.resolveBadfilters(merged.removeParamRules + merged.removeParamBadfilters)
+        return merged
+    }
+
+    // MARK: Shards
+
+    /// Rules cut into WebKit lists: network shards (block rules, then every exception) and cosmetic shards.
+    struct ShardPlan: Sendable, Equatable {
+        var shards: [[String]]
+        /// SHA-256 prefix of each shard's rules.
+        var hashes: [String]
+        var filters: Int
+        var skipped: Int
+        var scriptlets: [ScriptletRule] = []
+        var extendedCss: [ExtendedCssRule] = []
+        var documentExceptions: [AdvancedExceptionRule] = []
+        var removeParamRules: [RemoveParamRule] = []
+        /// Generic hiding rules left out (`plan(…, genericHiding: false)`).
+        var genericHidingOmitted = 0
+        var ruleCount: Int { shards.reduce(0) { $0 + $1.count } }
+    }
+
+    /// A `css-display-none` rule that applies on every site: no `if-domain` / `if-top-url` condition (an
+    /// `unless-domain` list still leaves it generic).
+    static func isGenericHiding(_ entry: String) -> Bool {
+        !entry.contains("\"if-domain\"") && !entry.contains("\"if-top-url\"")
+    }
+
+    /// `genericHiding: false` leaves out the hiding rules that apply on every site (`isGenericHiding`); they are
+    /// counted in `genericHidingOmitted`, not as skipped filters.
+    static func plan(_ output: Output, maxRules: Int = maxRulesPerShard, genericHiding: Bool = true) -> ShardPlan {
+        var shards: [[String]] = []
+        let exceptions = Array(output.exceptions.prefix(min(maxExceptions, maxRules / 2)))
+        let capacity = max(1, maxRules - 1 - exceptions.count)
+        var start = 0
+        while start < output.blocking.count {
+            let end = min(start + capacity, output.blocking.count)
+            shards.append(Array(output.blocking[start..<end]) + exceptions)
+            start = end
+        }
+        if output.blocking.isEmpty && !exceptions.isEmpty {
+            shards.append(exceptions)
+        }
+        // (Fix round 2026-12-08, follow-up) SafariConverterLib emits the same domain-specific `css-display-none` rules in
+        // a different order from one conversion to the next (same rules, another order), and a shard is named by the
+        // hash of its text, so the plan cache's compiled shards stopped matching at random launches and were compiled
+        // again. Their order means nothing to WebKit (hiding rules don't override each other; exceptions live in the
+        // blocking shards), so they go in a fixed order.
+        let allCosmetic = output.cosmetic.sorted()
+        let cosmetic = genericHiding ? allCosmetic : allCosmetic.filter { !isGenericHiding($0) }
+        start = 0
+        while start < cosmetic.count {
+            let end = min(start + maxRules - 1, cosmetic.count)
+            shards.append(Array(cosmetic[start..<end]))
+            start = end
+        }
+        let dropped = output.exceptions.count - exceptions.count
+        return ShardPlan(
+            shards: shards,
+            hashes: shards.map { hash($0.joined(separator: ",")) },
+            filters: output.converted,
+            skipped: output.skippedTotal + dropped,
+            scriptlets: output.scriptlets,
+            extendedCss: output.extendedCss,
+            documentExceptions: output.documentExceptions,
+            removeParamRules: output.removeParamRules,
+            genericHidingOmitted: allCosmetic.count - cosmetic.count
+        )
+    }
+
+    /// The JSON list for a shard plus an optional trailing rule.
+    static func source(_ rules: [String], trailer: String?) -> String {
+        var text = "["
+        text.reserveCapacity(rules.reduce(2) { $0 + $1.utf8.count + 1 } + (trailer?.utf8.count ?? 0))
+        text += rules.joined(separator: ",")
+        if let trailer { text += (rules.isEmpty ? "" : ",") + trailer }
+        text += "]"
+        return text
+    }
+
+    static func hash(_ text: String) -> String {
+        SHA256.hash(data: Data(text.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// A string as a JSON string literal.
+    static func json(_ text: String) -> String {
+        var out = "\""
+        for scalar in text.unicodeScalars {
+            switch scalar {
+            case "\"": out += "\\\""
+            case "\\": out += "\\\\"
+            case "\n": out += "\\n"
+            case "\r": out += "\\r"
+            case "\t": out += "\\t"
+            default:
+                if scalar.value < 0x20 {
+                    out += String(format: "\\u%04x", scalar.value)
+                } else {
+                    out.unicodeScalars.append(scalar)
+                }
+            }
+        }
+        return out + "\""
+    }
+
+    static func json(_ items: [String]) -> String {
+        "[" + items.map { json($0) }.joined(separator: ",") + "]"
+    }
+}

@@ -1,0 +1,1393 @@
+//
+//  WebKitTab.swift
+//  Aere Browser
+//
+//  A tab backed by one long-lived WKWebView (created lazily, released while hibernated), plus its
+//  web-compatibility delegates:
+//    • WKNavigationDelegate — external schemes, downloads (attachment / unshowable MIME / <a download>),
+//      ⌘-click to background tab, friendly failures, crash detection.
+//    • WKUIDelegate — window.open / target=_blank → related tab (keeps window.opener for OAuth), window.close,
+//      alert/confirm/prompt shown inside the tab, <input type=file>, camera/microphone permission.
+//  KVO on the web view feeds TabWebState; values are only written when they change, so observers of a
+//  property don't wake for unrelated KVO traffic (estimatedProgress fires many times per load).
+//
+
+import AppKit
+import Foundation
+import WebKit
+
+@MainActor
+final class WebKitTab: NSObject, BrowserTabHandle {
+    let id: UUID
+    let profile: TabProfile
+    let state = TabWebState()
+    /// Nil while the tab is hibernated or was restored at launch and not selected yet.
+    private(set) var webView: WKWebView?
+    var openerID: UUID?
+    weak var host: TabHost?
+    /// Peek and Little Arc: window.open / target=_blank load in this tab instead of opening another one.
+    var opensNewWindowsInPlace = false
+    /// The link under the last right-click (reported by AerePageScript), for "Open Link in Peek".
+    private(set) var contextLinkURL: URL?
+    /// (M16d) The link the pointer is over (from WebKit's native hover callback), for modifier-key changes.
+    private(set) var hoveredLinkURL: URL?
+    /// (M6) Content blocking can be off per Space; moving the tab re-applies the rule lists.
+    var spaceID: UUID? {
+        didSet {
+            if oldValue != spaceID, webView != nil { engine?.contentConfigurator?.tabDidChangeSpace(self) }
+        }
+    }
+
+    private weak var engine: WebKitTabEngine?
+    private var observations: [NSKeyValueObservation] = []
+    /// (M13a) WebKit's `_isPlayingAudio` for the live web view (nil without one, or without that property).
+    private var playingAudioObserver: PlayingAudioObserver?
+    /// The last URL the user typed/picked for this tab; lets that navigation hand off to other apps.
+    private var userInitiatedURL: URL?
+    /// Saved back/forward list for the next `wake()` (hibernation or session restore).
+    private(set) var savedInteractionState: Data?
+    /// The page that was restored from `savedInteractionState` doesn't count as a new history visit.
+    private var isRestoringSession = false
+    /// (#518) The last addresses this tab's navigations handed to a download (newest last, at most 8).
+    private(set) var downloadedNavigationURLs: [URL] = []
+    /// (Idle tabs) The downloads this page started (newest last, at most 8); see `hasDownloadInProgress`.
+    private var pageDownloads: [DownloadItem] = []
+    /// (#518) Addresses a restored session must not load: WebKit's `interactionState` also carries the pending
+    /// (provisional) URL, so a page reopened while a download was starting would load the download again.
+    var restoreSkipsURLs: Set<URL> = []
+    /// (M15a QA, #312) Form resubmissions a session restore tried and was refused (tests).
+    private(set) var refusedRestoredFormResubmissions = 0
+    /// (M7) The page's scroll offset, read just before it hibernates. A restored `interactionState` brings back
+    /// the back/forward list but not the current page's offset, so it is reapplied when the woken page finishes
+    /// loading (only if it is still the same URL).
+    private var scrollBeforeHibernation: (url: URL?, offset: CGPoint)?
+    private var pendingScrollRestore: (url: URL?, offset: CGPoint)?
+    private(set) var isClosed = false
+    /// (M12d) Bumped on every main-frame commit: async work for one document (language detection, translation)
+    /// checks it before writing anything.
+    private(set) var documentSerial = 0
+    /// (M12e) The `Notification.permission` baked into this tab's page-world shim (see NotificationBake).
+    var notificationBake: NotificationBake?
+    /// (M7) Page-initiated top-level navigations to file: / data: that were refused.
+    private(set) var blockedNavigationCount = 0
+    /// (M7) Popups refused because the page opened too many at once (see `allowPopup`).
+    private(set) var blockedPopupCount = 0
+    /// Every `createWebViewWith:` WebKit asked this tab for (tests).
+    private(set) var popupRequestCount = 0
+    /// (#363) What WebKit said about the last one's opener (tests).
+    private(set) var lastPopupKeptOpener: Bool?
+    /// (#364) "Resend the form?" cards shown, and resends the user allowed (tests).
+    private(set) var formResubmitPromptCount = 0
+    private(set) var formResubmissionsAllowed = 0
+    private var recentPopups: [Date] = []
+    /// (M7) JavaScript dialogs shown by the current page, and whether the user blocked the rest.
+    private(set) var dialogsShownOnPage = 0
+    private(set) var dialogsBlocked = false
+
+    /// At most this many popups per `popupBurstInterval` seconds per tab. WebKit already refuses window.open
+    /// without a user gesture (`javaScriptCanOpenWindowsAutomatically = false`), but one gesture (or script run
+    /// from a click handler) could otherwise open hundreds of tabs.
+    static let maxPopupBurst = 4
+    static let popupBurstInterval: TimeInterval = 2
+    /// From the second dialog on a page, the dialog card offers "Block Dialogs" (an alert loop's way out).
+    static let dialogsBeforeBlockOffer = 2
+
+    /// Schemes WebKit renders itself; everything else is handed to another app (or refused).
+    static let webSchemes: Set<String> = ["http", "https", "about", "data", "blob", "file", "javascript",
+                                          "webkit-extension"]
+
+    /// True while this tab's live `WKWebView` is reparented into a floating miniplayer panel (never hibernate).
+    var isHostedInMiniplayer = false
+    /// Extension base origin (`webkit-extension://<uuid>`) bound to the current `webView`, or nil for normal tabs.
+    private var boundExtensionOrigin: String?
+    /// Guards `$removeparam` navigation rewrites against redirect loops.
+    private var lastCleanedNavigationURL: URL?
+
+    /// An unloaded tab: only state (URL, title) until `wake()`/`load(_:)`.
+    init(id: UUID, engine: WebKitTabEngine, profile: TabProfile, url: URL?, title: String, interactionState: Data?) {
+        self.id = id
+        self.engine = engine
+        self.profile = profile
+        savedInteractionState = interactionState
+        super.init()
+        state.url = url
+        state.title = title
+        state.isHibernated = true
+        state.favicon = engine.favicons.image(for: url, profile: profile)
+    }
+
+    /// (M9) Set by FaviconStore when the icon for this tab's origin arrives.
+    func setFavicon(_ image: NSImage?) {
+        guard state.favicon !== image else { return }
+        state.favicon = image
+        // (M9) Now Playing shows the favicon as artwork.
+        if state.media != nil { engine?.onMediaChange?(self) }
+    }
+
+    /// A popup tab built on the configuration WebKit handed to `createWebViewWith:` (keeps window.opener).
+    init(id: UUID, engine: WebKitTabEngine, profile: TabProfile, spaceID: UUID?,
+         relatedConfiguration: WKWebViewConfiguration) {
+        self.id = id
+        self.engine = engine
+        self.profile = profile
+        self.spaceID = spaceID
+        super.init()
+        installWebView(configuration: relatedConfiguration)
+    }
+
+    var contentView: NSView? { webView }
+    var isLoaded: Bool { webView != nil }
+
+    /// Applied to the web view now and whenever a new one is created (wake after hibernation).
+    var pageZoom: Double = 1 {
+        didSet {
+            if let webView, webView.pageZoom != pageZoom { webView.pageZoom = pageZoom }
+        }
+    }
+
+    // MARK: Lifecycle
+
+    /// (M17 pass 2) The live web view's preferences (refresh-rate changes are applied here), nil while unloaded.
+    var webPreferences: WKPreferences? { webView?.configuration.preferences }
+
+    private func installWebView(configuration: WKWebViewConfiguration) {
+        let webView = AereWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600), configuration: configuration)
+        webView.tab = self
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+        webView.allowsBackForwardNavigationGestures = true
+        webView.allowsMagnification = true
+        webView.isInspectable = true
+        webView.identifier = NSUserInterfaceItemIdentifier("aere.webView")
+        webView.pageZoom = pageZoom
+        if AereLaunchOptions.current.isNonIntrusiveTesting { Self.ignoreWindowOcclusion(webView) }
+        self.webView = webView
+        if state.isHibernated { state.isHibernated = false }
+        startObserving()
+        // (M13a) Sound: WebKit's "playing audio" flag, and the tab's mute carried over to a new web view.
+        playingAudioObserver = PlayingAudioObserver(webView: webView) { [weak self] playing in
+            guard let self, !self.isClosed else { return }
+            self.assign(\.isPlayingAudio, playing)
+        }
+        assign(\.reportsPlayingAudio, playingAudioObserver != nil)
+        if state.isAudioMuted { applyAudioMute() }
+    }
+
+    // MARK: Sound (M13a)
+
+    func setAudioMuted(_ muted: Bool) {
+        guard !isClosed else { return }
+        if muted != state.isAudioMuted { Self.extensionEvents?.tab(self, didChange: .muted) }
+        assign(\.isAudioMuted, muted)
+        applyAudioMute()
+    }
+
+    /// WebKit's page mute when it has one; otherwise the page script mutes the main frame's media elements (and
+    /// does again when the page reports unmuted media while the tab is muted).
+    private func applyAudioMute() {
+        guard let webView else { return }
+        if PageAudio.setPageMuted(state.isAudioMuted, in: webView) { return }
+        callInAereWorld("return window.__aereMedia ? window.__aereMedia.setMuted(muted) : null;",
+                        arguments: ["muted": state.isAudioMuted])
+    }
+
+    /// (M13a, tests) The web view's `_WKMediaMutedState` bits (nil without a web view or the private API).
+    var pageMutedState: UInt? { webView.flatMap(PageAudio.mutedState(of:)) }
+
+    /// Non-intrusive test runs only (#159). Their windows are ordered behind the user's apps on purpose, so they
+    /// are usually fully occluded, and WebKit treats a page in an occluded window as hidden: `visibilityState`
+    /// "hidden", DOM timers throttled to about one a second, `requestAnimationFrame` never called. Every test would
+    /// then depend on what happens to be on the owner's screen. WKWebView's private `_windowOcclusionDetectionEnabled`
+    /// (what WebKit's own API tests switch off) makes visibility depend only on the view being in a visible window
+    /// and not hidden, so a background tab (not in a window) is still hidden. Checked with `responds(to:)`.
+    static func ignoreWindowOcclusion(_ webView: WKWebView) {
+        guard webView.responds(to: NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")) else { return }
+        webView.setValue(false, forKey: "windowOcclusionDetectionEnabled")
+    }
+
+    func wake() {
+        guard webView == nil, !isClosed, let engine else { return }
+        installWebView(configuration: engine.makeConfiguration(for: self))
+        if let saved = savedInteractionState {
+            savedInteractionState = nil
+            isRestoringSession = true
+            webView?.interactionState = saved
+        } else if let url = state.url {
+            load(url)
+        }
+    }
+
+    func captureInteractionState() -> Data? {
+        if let webView { return webView.interactionState as? Data }
+        return savedInteractionState
+    }
+
+    func checkCanHibernate(_ completion: @escaping @MainActor (Bool) -> Void) {
+        guard let webView, !isClosed, !isHostedInMiniplayer, state.pendingPrompt == nil else {
+            completion(false)
+            return
+        }
+        // Never cut off a call or a recording.
+        if webView.cameraCaptureState != .none || webView.microphoneCaptureState != .none { return completion(false) }
+        webView.requestMediaPlaybackState { [weak self] playback in
+            guard playback != .playing, let self else { return completion(false) }
+            let url = self.state.url
+            self.callInAereWorld("return [window.scrollX, window.scrollY];") { [weak self] value in
+                if let pair = value as? [NSNumber], pair.count == 2 {
+                    self?.scrollBeforeHibernation = (url, CGPoint(x: pair[0].doubleValue, y: pair[1].doubleValue))
+                }
+                completion(true)
+            }
+        }
+    }
+
+    /// (Idle tabs) `checkCanHibernate`, plus what the background-tab budget and the glance rule never cut off: a download
+    /// this page started that is still running, and a page holding text the user typed (see `dirtyFormScript`). Answers
+    /// `false` for either; the 30-minute sweep asks it too.
+    func checkCanSleep(_ completion: @escaping @MainActor (Bool) -> Void) {
+        guard !hasDownloadInProgress else { return completion(false) }
+        checkCanHibernate { [weak self] allowed in
+            guard allowed, let self, self.webView != nil else { return completion(false) }
+            // Only a boolean comes back: the values typed are never read out of the page.
+            self.callInAereWorld(Self.dirtyFormScript) { value in
+                completion((value as? NSNumber)?.boolValue != true)
+            }
+        }
+    }
+
+    /// (Idle tabs) True while a download this tab's page started is running (the download outlives nothing: it is
+    /// WebKit's, tied to this web view).
+    var hasDownloadInProgress: Bool { pageDownloads.contains { $0.status == .inProgress } }
+
+    private func trackPageDownload() {
+        guard let item = engine?.downloads.items.last else { return }
+        pageDownloads.removeAll { $0.status != .inProgress }
+        pageDownloads.append(item)
+        if pageDownloads.count > 8 { pageDownloads.removeFirst() }
+    }
+
+    /// (Idle tabs) Whether any text field, text area, select, checkbox, radio button or file input of the main frame
+    /// differs from what the page itself put there (`defaultValue`, `defaultChecked`, `defaultSelected`). Runs in the
+    /// aere world, answers with one boolean, and reads values only to compare them. Range / colour / hidden / button
+    /// inputs are skipped: their default and live values differ without the user typing anything. Rich-text editors
+    /// (contenteditable): only the focused one holding text counts. Same-origin frames are looked at (4 deep); cross-origin frames cannot be.
+    static let dirtyFormScript = """
+    const texts = new Set(['text','search','email','url','tel','password','number','date','datetime-local','month','week','time','']);
+    function dirty(doc, depth) {
+        for (const el of doc.querySelectorAll('input,textarea,select')) {
+            if (el.disabled) continue;
+            if (el.tagName === 'SELECT') {
+                for (const o of el.options) if (o.selected !== o.defaultSelected) return true;
+                continue;
+            }
+            if (el.tagName === 'TEXTAREA') { if (el.value !== el.defaultValue) return true; continue; }
+            const t = (el.type || '').toLowerCase();
+            if (t === 'checkbox' || t === 'radio') { if (el.checked !== el.defaultChecked) return true; continue; }
+            if (t === 'file') { if (el.files && el.files.length) return true; continue; }
+            if (texts.has(t) && el.value !== el.defaultValue) return true;
+        }
+        // A rich-text editor cannot be compared with a default: the one holding the focus with text in it counts.
+        const active = doc.activeElement;
+        if (active && active.isContentEditable && (active.textContent || '').trim().length > 0) return true;
+        if (depth < 4) {
+            for (const frame of doc.querySelectorAll('iframe,frame')) {
+                let inner = null;
+                try { inner = frame.contentDocument; } catch (e) { inner = null; }
+                if (inner && dirty(inner, depth + 1)) return true;
+            }
+        }
+        return false;
+    }
+    return dirty(document, 0);
+    """
+
+    func hibernate() {
+        guard let webView, !isClosed else { return }
+        pendingScrollRestore = scrollBeforeHibernation.flatMap { $0.url == state.url ? $0 : nil }
+        scrollBeforeHibernation = nil
+        savedInteractionState = webView.interactionState as? Data
+        tearDownWebView()
+        assign(\.isLoading, false)
+        assign(\.estimatedProgress, 0)
+        state.isHibernated = true
+    }
+
+    private func tearDownWebView() {
+        observations.removeAll()
+        playingAudioObserver?.invalidate()
+        playingAudioObserver = nil
+        assign(\.isPlayingAudio, false)
+        dismissPasswordSuggestions()
+        // (M12e) The page stops listening for notification events.
+        engine?.notifications?.tabDidLoseDocument(self)
+        // (M12d) The page (and its translation) goes with the web view.
+        engine?.translation?.tabDidLoseDocument(self)
+        guard let webView else { return }
+        webView.stopLoading()
+        webView.navigationDelegate = nil
+        webView.uiDelegate = nil
+        webView.removeFromSuperview()
+        (webView as? AereWebView)?.tab = nil
+        self.webView = nil
+        setMedia(nil)
+    }
+
+    // MARK: Commands
+
+    func load(_ url: URL) {
+        // (M7) Script URLs never come in through the address path (see AddressResolver).
+        guard !isClosed, url.scheme?.lowercased() != "javascript" else { return }
+        if webView == nil {
+            wakeForNavigation(initialURL: url)
+        } else {
+            swapWebViewIfExtensionOriginChanged(for: url)
+        }
+        guard let webView else { return }
+        stopRequestedAt = nil
+        // (#364) A new address answers a waiting "Resend the form?" with Cancel.
+        if state.pendingPrompt?.kind == .formResubmission { cancelPendingPrompt() }
+        userInitiatedURL = url
+        state.navigationFailure = nil
+        if url.isFileURL {
+            webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+        } else {
+            webView.load(URLRequest(url: url))
+        }
+    }
+
+    /// Creates the web view for an explicit navigation, keeping the saved back/forward list underneath it.
+    private func wakeForNavigation(initialURL: URL? = nil) {
+        guard webView == nil, let engine else { return }
+        pendingScrollRestore = nil
+        let target = initialURL ?? state.url
+        boundExtensionOrigin = Self.extensionOrigin(of: target)
+        installWebView(configuration: engine.makeConfiguration(for: self, initialURL: target))
+        if let saved = savedInteractionState, boundExtensionOrigin == nil {
+            savedInteractionState = nil
+            webView?.interactionState = saved
+        }
+    }
+
+    private static func extensionOrigin(of url: URL?) -> String? {
+        guard let url, url.scheme?.lowercased() == "webkit-extension", let host = url.host?.lowercased() else {
+            return nil
+        }
+        return "webkit-extension://\(host)"
+    }
+
+    /// Swaps `webView` when crossing into/out of a `webkit-extension://` origin so WebKit receives the owning
+    /// `WKWebExtensionContext.webViewConfiguration` (otherwise WebKit cancels the navigation).
+    @discardableResult
+    private func swapWebViewIfExtensionOriginChanged(for url: URL) -> Bool {
+        let needed = Self.extensionOrigin(of: url)
+        guard needed != boundExtensionOrigin, let engine else { return false }
+        let superview = webView?.superview
+        let frame = webView?.frame ?? NSRect(x: 0, y: 0, width: 800, height: 600)
+        tearDownWebView()
+        boundExtensionOrigin = needed
+        installWebView(configuration: engine.makeConfiguration(for: self, initialURL: url))
+        if let newView = webView, let superview {
+            newView.frame = frame
+            newView.autoresizingMask = [.width, .height]
+            superview.addSubview(newView)
+        }
+        return true
+    }
+
+    func goBack() {
+        stopRequestedAt = nil
+        if webView?.canGoBack == true { webView?.goBack() }
+    }
+
+    func goForward() {
+        stopRequestedAt = nil
+        if webView?.canGoForward == true { webView?.goForward() }
+    }
+
+    func reload() {
+        stopRequestedAt = nil
+        guard let webView else { return wake() }
+        if state.isCrashed {
+            recoverFromCrash()
+        } else if let failed = state.navigationFailure?.failingURL, webView.url == nil || state.navigationFailure != nil {
+            load(failed)
+        } else {
+            webView.reload()
+        }
+    }
+
+    /// (M10) A `stopLoading()` that arrives while WebKit is still waiting for this delegate's navigation policy
+    /// decision is lost: the decision then allows the load, which hangs with `isLoading` stuck at true and no
+    /// provisional navigation (⌘. right after a load began did nothing, and later stops did nothing either). The
+    /// stop is remembered and the pending navigation is cancelled when its policy is asked for
+    /// (`docs/bugs-and-lessons.md` #96). Any new navigation from the user, or the load ending, forgets it.
+    private var stopRequestedAt: Date?
+
+    func stopLoading() {
+        guard let webView else { return }
+        stopRequestedAt = webView.isLoading ? Date() : nil
+        webView.stopLoading()
+    }
+
+    func recoverFromCrash() {
+        state.isCrashed = false
+        state.navigationFailure = nil
+        guard let webView else { return wake() }
+        if webView.url != nil {
+            webView.reload()
+        } else if let url = userInitiatedURL {
+            load(url)
+        }
+    }
+
+    func close() {
+        guard !isClosed else { return }
+        isClosed = true
+        cancelPendingPrompt()
+        // (M12c) An unanswered "Save password?" goes with the tab (nothing saved).
+        state.passwordOffer?.respond(.dismissed)
+        state.passwordOffer = nil
+        dismissPasswordSuggestions()
+        // (M12f) Likewise an unanswered "Save this address?".
+        state.addressOffer?.respond(.dismissed)
+        state.addressOffer = nil
+        dismissAddressSuggestions()
+        // (M12e) Its notifications leave Notification Center with it.
+        engine?.notifications?.tabDidClose(self)
+        // (M15b) Extensions hear tabs.onRemoved.
+        Self.extensionEvents?.tabWillClose(self)
+        tearDownWebView()
+        savedInteractionState = nil
+        host = nil
+    }
+
+    // MARK: Page script (AerePageScript)
+
+    /// `frameOrigin` is the sending frame's security origin as WebKit reports it (`PasswordPolicy.origin`), never
+    /// a value the page supplied.
+    func didReceivePageMessage(_ body: [String: Any], isMainFrame: Bool, frameOrigin: String? = nil) {
+        guard !isClosed, isMainFrame else { return }
+        switch body["kind"] as? String {
+        case "loginSubmitted":
+            // (M12c) Untrusted page values: a password of bounded length (never cut), a cleaned user name.
+            guard let origin = frameOrigin, let password = body["password"] as? String, !password.isEmpty,
+                  password.count <= PasswordPolicy.maxPasswordLength,
+                  let username = PasswordPolicy.cleanUsername(body["username"] as? String ?? "") else { return }
+            engine?.passwords?.tab(self, didSubmitLogin: username, password: password, origin: origin)
+        case "loginFieldFocused":
+            guard let origin = frameOrigin, let sequence = body["seq"] as? Int, let rect = Self.rect(body["rect"]) else { return }
+            loginFocusSequence = sequence
+            engine?.passwords?.tab(self, didFocusLoginFieldAt: rect, origin: origin, sequence: sequence)
+        case "loginFieldMoved":
+            guard let sequence = body["seq"] as? Int, let rect = Self.rect(body["rect"]),
+                  var suggestions = state.passwordSuggestions, suggestions.focusSequence == sequence else { return }
+            suggestions.fieldRect = rect
+            state.passwordSuggestions = suggestions
+        case "loginFieldBlur", "loginFieldKey":
+            guard let sequence = body["seq"] as? Int, loginFocusSequence == sequence else { return }
+            loginFocusSequence = nil
+            dismissPasswordSuggestions()
+        case "addressFieldFocused":
+            // (M12f) The field kind is checked against the known kinds; the rect is bounded.
+            guard let origin = frameOrigin, let sequence = body["seq"] as? Int, let rect = Self.rect(body["rect"]),
+                  let kind = (body["field"] as? String).flatMap(AddressFieldKind.init(rawValue:)),
+                  let document = body["doc"] as? String, !document.isEmpty, document.count <= 64 else { return }
+            addressFocusSequence = sequence
+            engine?.addresses?.tab(self, didFocusAddressField: kind, at: rect, origin: origin, sequence: sequence,
+                                   document: document)
+        case "addressFieldMoved":
+            guard let sequence = body["seq"] as? Int, let rect = Self.rect(body["rect"]),
+                  var suggestions = state.addressSuggestions, suggestions.focusSequence == sequence else { return }
+            suggestions.fieldRect = rect
+            state.addressSuggestions = suggestions
+        case "addressFieldBlur", "addressFieldKey":
+            guard let sequence = body["seq"] as? Int, addressFocusSequence == sequence else { return }
+            addressFocusSequence = nil
+            dismissAddressSuggestions()
+        case "addressSubmitted":
+            // (M12f) Untrusted page values: known kinds only, at most `maxSubmittedFields`, each cleaned and bounded
+            // (a too-long value is dropped, never cut).
+            guard let origin = frameOrigin else { return }
+            var fields: [AddressFieldKind: String] = [:]
+            if let raw = body["fields"] as? [String: Any] {
+                for (key, value) in raw.prefix(AddressPolicy.maxSubmittedFields) {
+                    guard let kind = AddressFieldKind(rawValue: key), let text = value as? String,
+                          let cleaned = kind == .street ? AddressPolicy.cleanStreet(text) : AddressPolicy.cleanLine(text),
+                          !cleaned.isEmpty else { continue }
+                    fields[kind] = cleaned
+                }
+            }
+            engine?.addresses?.tab(self, didSubmitAddress: fields, optOut: body["optOut"] as? Bool == true, origin: origin)
+        case "translateMore":
+            // (M12d) Text the page added while translated (untrusted: the manager bounds and validates it).
+            guard let session = body["session"] as? Int else { return }
+            engine?.translation?.tab(self, didAddText: body["items"], session: session)
+        case "translateLimit":
+            guard let session = body["session"] as? Int else { return }
+            engine?.translation?.tabReachedDynamicLimit(self, session: session)
+        case "contextLink":
+            contextLinkURL = (body["href"] as? String).flatMap(URL.init(string:))
+        case "icons":
+            // (M9) Untrusted page text: bounded count and lengths; FaviconStore only fetches http(s).
+            guard let pageURL = webView?.url ?? state.url, let raw = body["icons"] as? [[String: Any]] else { return }
+            let icons = raw.prefix(16).compactMap { entry -> DeclaredIcon? in
+                guard let href = entry["href"] as? String, !href.isEmpty, href.utf8.count <= 2048 else { return nil }
+                func text(_ key: String) -> String { String((entry[key] as? String ?? "").prefix(64)) }
+                return DeclaredIcon(href: href, rel: text("rel"), sizes: text("sizes"), type: text("type"))
+            }
+            engine?.favicons.pageReportedIcons(Array(icons), pageURL: pageURL, profile: profile)
+        case "media":
+            guard body["present"] as? Bool == true else {
+                setMedia(nil)
+                return
+            }
+            func text(_ key: String) -> String { PageText.singleLine(String((body[key] as? String ?? "").prefix(400)), limit: 200) }
+            func seconds(_ key: String) -> Double? {
+                guard let value = body[key] as? Double, value.isFinite, value >= 0, value < 1e7 else { return nil }
+                return value
+            }
+            // (M13a) Without WebKit's page mute, a muted tab mutes media the page (re)starts unmuted.
+            if state.isAudioMuted, body["muted"] as? Bool == false, let webView, !PageAudio.canMutePage(webView) {
+                applyAudioMute()
+            }
+            setMedia(MediaState(isPlaying: body["playing"] as? Bool ?? false, isMuted: body["muted"] as? Bool ?? false,
+                                isInPictureInPicture: body["pip"] as? Bool ?? false,
+                                hasVideo: body["video"] as? Bool ?? false,
+                                allowsPictureInPicture: body["pipAllowed"] as? Bool ?? false,
+                                sessionTitle: text("sessionTitle"), sessionArtist: text("sessionArtist"),
+                                sessionAlbum: text("sessionAlbum"),
+                                supportsSessionActions: body["sessionActions"] as? Bool ?? false,
+                                currentTime: seconds("currentTime"), duration: seconds("duration"),
+                                canAutoPictureInPicture: body["autoPiP"] as? Bool ?? false))
+        default:
+            break
+        }
+    }
+
+    // MARK: Passwords (M12c)
+
+    /// The page script's number for the login field that has focus (nil after a blur or a new page).
+    private(set) var loginFocusSequence: Int?
+
+    /// A field box `[x, y, width, height]` in CSS pixels, if it is a sane one.
+    private static func rect(_ value: Any?) -> CGRect? {
+        guard let numbers = value as? [NSNumber], numbers.count == 4 else { return nil }
+        let v = numbers.map(\.doubleValue)
+        guard v.allSatisfy({ $0.isFinite && abs($0) < 1e6 }), v[2] >= 0, v[3] >= 0 else { return nil }
+        return CGRect(x: v[0], y: v[1], width: v[2], height: v[3])
+    }
+
+    func dismissPasswordSuggestions() {
+        if state.passwordSuggestions != nil { state.passwordSuggestions = nil }
+    }
+
+    // MARK: Addresses (M12f)
+
+    /// The page script's number for the address field that has focus (nil after a blur or a new page).
+    private(set) var addressFocusSequence: Int?
+
+    func dismissAddressSuggestions() {
+        if state.addressSuggestions != nil { state.addressSuggestions = nil }
+    }
+
+    /// An address suggestion of `suggestions` (the card the user chose from) was chosen (click or Return): fill it.
+    /// (M12f QA, #174) Only while the tab still shows suggestions for that same field of that same document: a
+    /// card left over from a page that went (or a field that lost focus) never fills the page that came next.
+    func chooseAddressSuggestion(_ address: SavedAddress, from suggestions: AddressSuggestions) {
+        guard !isClosed else { return }
+        guard let manager = engine?.addresses, let current = state.addressSuggestions, current.isSameFocus(as: suggestions),
+              current.addresses.contains(where: { $0.id == address.id }) else {
+            dismissAddressSuggestions()
+            return
+        }
+        manager.fill(address, for: suggestions, in: self)
+    }
+
+    /// A suggestion was chosen (click or Return): fill it.
+    func choosePasswordSuggestion(_ login: SavedLogin) {
+        guard !isClosed else { return }
+        if let passwords = engine?.passwords {
+            passwords.fill(login, in: self)
+        } else {
+            dismissPasswordSuggestions()
+        }
+    }
+
+    /// The web view lost keyboard focus or left its window: the suggestion card goes.
+    func webViewDidLoseFocus() {
+        dismissPasswordSuggestions()
+        dismissAddressSuggestions()
+    }
+
+    private func setMedia(_ media: MediaState?) {
+        guard state.media != media else { return }
+        state.media = media
+        host?.tabMediaDidChange(self)
+        engine?.onMediaChange?(self)
+    }
+
+    /// (M6) A PNG of the visible page, `width` points wide (Easel web clips); nil if there's no page.
+    func snapshot(width: CGFloat, completion: @escaping @MainActor (Data?) -> Void) {
+        guard let webView else { return completion(nil) }
+        let configuration = WKSnapshotConfiguration()
+        configuration.snapshotWidth = NSNumber(value: Double(width))
+        webView.takeSnapshot(with: configuration) { image, _ in
+            MainActor.assumeIsolated {
+                let data = image.flatMap { image -> Data? in
+                    guard let tiff = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff) else { return nil }
+                    return bitmap.representation(using: .png, properties: [:])
+                }
+                completion(data)
+            }
+        }
+    }
+
+    /// Runs `body` (an async function body) in Aere's script world, where `window.__aereMedia` lives. (M12c)
+    /// `arguments` are passed as JavaScript values (never spliced into the source).
+    func callInAereWorld(_ body: String, arguments: [String: Any] = [:], completion: (@MainActor (Any?) -> Void)? = nil) {
+        guard let webView else {
+            completion?(nil)
+            return
+        }
+        webView.callAsyncJavaScript(body, arguments: arguments, in: nil, in: AerePageScript.world) { result in
+            MainActor.assumeIsolated { completion?(try? result.get()) }
+        }
+    }
+
+    /// (M12d) `callInAereWorld`, awaited.
+    func evaluateInAereWorld(_ body: String, arguments: [String: Any] = [:]) async -> Any? {
+        await withCheckedContinuation { continuation in
+            callInAereWorld(body, arguments: arguments) { value in continuation.resume(returning: value) }
+        }
+    }
+
+    /// Leaves Picture in Picture (and element full screen) for this page.
+    func closeMediaPresentations() {
+        webView?.closeAllMediaPresentations { }
+    }
+
+    /// Adds "Open Link in Peek" right after WebKit's "Open Link in New Window" (only over a web link), plus any
+    /// context-menu items from active web extensions.
+    /// (2026-12-09) The shell's own page items (Add Page to Easel, Boost This Site…), set by `AereAppController` so the
+    /// engine knows no window type.
+    static var pageMenuDecorator: ((WebKitTab, NSMenu) -> Void)?
+
+    func decorateContextMenu(_ menu: NSMenu) {
+        defer {
+            Self.pageMenuDecorator?(self, menu)
+            appendExtensionMenuItems(to: menu)
+        }
+        guard let url = contextLinkURL, ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+              menu.item(withIdentifier: "aere.menu.openLinkInPeek") == nil else { return }
+        let item = ClosureMenuItem(title: "Open Link in Peek", identifier: "aere.menu.openLinkInPeek") { [weak self] in
+            self?.requestPeek(url)
+        }
+        let anchor = menu.items.firstIndex { $0.identifier?.rawValue == AereWebView.openLinkInNewWindowIdentifier }
+        menu.insertItem(item, at: anchor.map { $0 + 1 } ?? 0)
+        // (M16d) "Preview Link" right after it (its card says why when AI can't run).
+        if menu.item(withIdentifier: "aere.menu.previewLink") == nil {
+            let preview = ClosureMenuItem(title: "Preview Link", identifier: "aere.menu.previewLink") { [weak self] in
+                self?.requestLinkPreview(url)
+            }
+            menu.insertItem(preview, at: (menu.index(of: item)) + 1)
+        }
+    }
+
+    private func appendExtensionMenuItems(to menu: NSMenu) {
+        guard let items = engine?.contentConfigurator?.extensionMenuItems(for: self), !items.isEmpty else { return }
+        menu.addItem(.separator())
+        for item in items { menu.addItem(item) }
+    }
+
+    func requestLinkPreview(_ url: URL) {
+        guard !isClosed else { return }
+        host?.tab(self, didRequestLinkPreview: url)
+    }
+
+    // MARK: Link hover (M16d)
+
+    /// What WebKit's private hover callback reports (`_webView:mouseDidMoveOverElement:withFlags:userInfo:`), and what the
+    /// view's modifier-key changes report: the link under the pointer (nil: none) and the modifiers. The page can't
+    /// cause either: both come from native events.
+    func handleLinkHover(url: URL?, flags: NSEvent.ModifierFlags) {
+        guard !isClosed else { return }
+        hoveredLinkURL = url
+        host?.tab(self, didHoverLink: url, modifiers: flags)
+    }
+
+    /// ⇧ (or another modifier) went down or up while this page had the keyboard.
+    func webViewModifiersChanged(_ flags: NSEvent.ModifierFlags) {
+        guard !isClosed, let url = hoveredLinkURL else { return }
+        host?.tab(self, didHoverLink: url, modifiers: flags)
+    }
+
+    func requestPeek(_ url: URL) {
+        guard !isClosed else { return }
+        host?.tab(self, didRequestPeek: url)
+    }
+
+    /// Shift alone on a link click means Peek (⇧⌘ still opens a foreground tab).
+    private static func isPeekClick(_ action: WKNavigationAction) -> Bool {
+        action.navigationType == .linkActivated
+            && action.modifierFlags.intersection([.shift, .command, .option, .control]) == .shift
+            && action.buttonNumber != 4
+    }
+
+    // MARK: Site permissions (M5)
+
+    static func originString(_ origin: WKSecurityOrigin) -> String {
+        let scheme = origin.protocol.lowercased()
+        let host = origin.host.contains(":") ? "[\(origin.host)]" : origin.host
+        return origin.port > 0 ? "\(scheme)://\(host):\(origin.port)" : "\(scheme)://\(host)"
+    }
+
+    /// The one path every camera / microphone / location request takes: a remembered deny refuses at once, a
+    /// remembered allow for everything asked grants at once, otherwise the tab shows its permission card and
+    /// the answer is remembered for the origin.
+    func handlePermissionRequest(_ permissions: [SitePermission], origin: String, displayHost: String,
+                                 decisionHandler: @escaping @MainActor (Bool) -> Void) {
+        let remembered = permissions.map { host?.tab(self, rememberedDecisionFor: $0, origin: origin) }
+        if remembered.contains(where: { $0 == false }) { return decisionHandler(false) }
+        if !permissions.isEmpty, remembered.allSatisfy({ $0 == true }) { return decisionHandler(true) }
+        let what = permissions.map { $0.label.lowercased() }.joined(separator: " and ")
+        let name = displayHost.isEmpty ? "This page" : displayHost
+        var prompt: TabPrompt!
+        prompt = TabPrompt(kind: .permission, title: "Allow \(what)?",
+                           message: "“\(name)” wants to use your \(what). Aere remembers your answer for this site.") {
+            [weak self] ok, _ in
+            guard let self else { return decisionHandler(false) }
+            self.finishPrompt(prompt)
+            if prompt.wasAnswered {
+                for permission in permissions { self.host?.tab(self, remember: ok, for: permission, origin: origin) }
+            }
+            decisionHandler(ok)
+        }
+        present(prompt)
+    }
+
+    // MARK: Website notifications (M12e)
+
+    var notificationManager: NotificationManager? { engine?.notifications }
+
+    /// A real mouse or key press reached this tab's web view in the last `seconds`.
+    func hasRecentUserActivation(within seconds: TimeInterval) -> Bool {
+        guard let last = (webView as? AereWebView)?.lastUserInputAt else { return false }
+        return ProcessInfo.processInfo.systemUptime - last <= seconds
+    }
+
+    /// "<host> wants to send notifications" with Allow / Don't Allow, in this tab. `completion(allowed, answered)`:
+    /// `answered` is false when the prompt went without an answer (navigation, tab closed, another dialog).
+    func presentNotificationPrompt(displayHost: String, completion: @escaping @MainActor (Bool, Bool) -> Void) {
+        let name = displayHost.isEmpty ? "This page" : displayHost
+        var prompt: TabPrompt!
+        prompt = TabPrompt(kind: .notificationPermission, title: "\(name) wants to send notifications",
+                           message: "They appear in Notification Center, even while this tab is in the background. "
+                               + "Aere remembers your answer for this site; change it in Site Settings.") { [weak self] ok, _ in
+            self?.finishPrompt(prompt)
+            completion(ok, prompt.wasAnswered)
+        }
+        present(prompt)
+    }
+
+    /// Re-bakes the shim for the document about to load from `url` when its permission differs from the baked one
+    /// (the user scripts change before the response is allowed, so the new document starts with them).
+    private func prepareNotificationShim(for url: URL?) {
+        guard let manager = engine?.notifications, let webView, !profile.isIncognito else { return }
+        let bake = manager.bake(for: self, url: url)
+        guard bake != notificationBake else { return }
+        let controller = webView.configuration.userContentController
+        // (M12e QA, #161) A popup shares its opener's controller, so the bake is the controller's: every tab on it
+        // now has this one (else the other tab would think its own bake is still installed).
+        for tab in engine?.openTabs ?? [] where tab.webView?.configuration.userContentController === controller {
+            tab.notificationBake = bake
+        }
+        notificationBake = bake
+        engine?.rebuildUserScripts(of: self, controller: controller)
+    }
+
+    // MARK: Find in page (M5)
+
+    /// Counts matches of `text` in the page's visible text (WKFindResult only says whether there is one).
+    func countMatches(of text: String, caseSensitive: Bool, completion: @escaping @MainActor (Int) -> Void) {
+        guard !text.isEmpty else { return completion(0) }
+        callInAereWorld("""
+            const haystack = caseSensitive ? (document.body ? document.body.innerText : '')
+                                           : (document.body ? document.body.innerText : '').toLocaleLowerCase();
+            const needle = caseSensitive ? text : text.toLocaleLowerCase();
+            let count = 0, index = haystack.indexOf(needle);
+            while (index !== -1) { count += 1; index = haystack.indexOf(needle, index + needle.length); }
+            return count;
+            """, arguments: ["text": text, "caseSensitive": caseSensitive]) { value in completion((value as? Int) ?? 0) }
+    }
+
+    /// Selects and scrolls to the next (or previous) match; wraps around.
+    func find(_ text: String, backwards: Bool, caseSensitive: Bool, completion: @escaping @MainActor (Bool) -> Void) {
+        guard let webView, !text.isEmpty else { return completion(false) }
+        let configuration = WKFindConfiguration()
+        configuration.backwards = backwards
+        configuration.caseSensitive = caseSensitive
+        configuration.wraps = true
+        webView.find(text, configuration: configuration) { result in
+            MainActor.assumeIsolated { completion(result.matchFound) }
+        }
+    }
+
+    func clearFindSelection() {
+        webView?.evaluateJavaScript("window.getSelection().removeAllRanges(); 0", completionHandler: nil)
+    }
+
+    // MARK: Reader (M5)
+
+    /// The page looks like an article: an <article> / main with real prose, or several long paragraphs.
+    private func detectReaderAvailability() {
+        guard webView != nil else { return }
+        callInAereWorld(ReaderExtraction.availabilityScript) { [weak self] value in
+            guard let self, !self.isClosed else { return }
+            self.assign(\.isReaderAvailable, (value as? Bool) ?? false)
+        }
+    }
+
+    /// (M14) The page's `<link rel="alternate" type="application/rss+xml | atom+xml">`, read in the "aere" world (never
+    /// the page's own): the first address that is a valid http(s) link. Powers "Make Live Folder from This Page".
+    private func detectFeed() {
+        guard webView != nil, !profile.isIncognito else { return }
+        callInAereWorld(Self.feedDiscoveryScript) { [weak self] value in
+            guard let self, !self.isClosed else { return }
+            let candidates = (value as? [String]) ?? []
+            let base = self.state.url
+            self.assign(\.discoveredFeedURL, candidates.lazy.compactMap { LiveFeedText.link($0, relativeTo: base) }.first)
+        }
+    }
+
+    static let feedDiscoveryScript = """
+    const found = [];
+    for (const link of document.querySelectorAll('link[rel~="alternate" i]')) {
+      const type = (link.getAttribute('type') || '').toLowerCase().split(';')[0].trim();
+      const href = link.getAttribute('href');
+      if (href && (type === 'application/rss+xml' || type === 'application/atom+xml')) {
+        try { found.push(new URL(href, document.baseURI).href); } catch (e) {}
+        if (found.length >= 5) break;
+      }
+    }
+    return found;
+    """
+
+    func extractReaderContent(completion: @escaping @MainActor (ReaderContent?) -> Void) {
+        callInAereWorld(ReaderExtraction.extractionScript) { value in
+            completion((value as? [String: Any]).flatMap(ReaderContent.init(json:)))
+        }
+    }
+
+    // MARK: Web Inspector (M5)
+
+    /// Opens Web Inspector for this page. There is no public API to open it (only `isInspectable`, which
+    /// lets Safari's Develop menu attach), so this uses WebKit's `_inspector` object when it exists, checked
+    /// with `responds(to:)` at every step. Under tests the request is only recorded.
+    @discardableResult
+    func showWebInspector() -> Bool {
+        guard let webView, !isClosed else { return false }
+        if engine?.isTesting == true {
+            engine?.inspectorRequests.append(id)
+            return true
+        }
+        let inspectorSelector = NSSelectorFromString("_inspector")
+        guard webView.responds(to: inspectorSelector),
+              let inspector = webView.perform(inspectorSelector)?.takeUnretainedValue() as? NSObject else { return false }
+        let show = NSSelectorFromString("show")
+        guard inspector.responds(to: show) else { return false }
+        inspector.perform(show)
+        return true
+    }
+
+    // MARK: State
+
+    private func startObserving() {
+        guard let webView else { return }
+        let sync: (WKWebView, Any) -> Void = { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.syncState() }
+        }
+        observations = [
+            webView.observe(\.url, options: [.new]) { sync($0, $1) },
+            webView.observe(\.title, options: [.new]) { sync($0, $1) },
+            webView.observe(\.isLoading, options: [.new]) { sync($0, $1) },
+            webView.observe(\.estimatedProgress, options: [.new]) { sync($0, $1) },
+            webView.observe(\.canGoBack, options: [.new]) { sync($0, $1) },
+            webView.observe(\.canGoForward, options: [.new]) { sync($0, $1) },
+            webView.observe(\.hasOnlySecureContent, options: [.new]) { sync($0, $1) },
+        ]
+        syncState()
+    }
+
+    private func syncState() {
+        guard !isClosed, let webView else { return }
+        let oldTitle = state.title
+        // Keep the known title (restored session, reload) until the page reports its own; a different URL
+        // with no title yet shows none.
+        let sameDocument = webView.url == nil || webView.url == state.url
+        // Page titles are untrusted: one line, no bidi overrides, bounded length (PageText).
+        let pageTitle = webView.title.map { PageText.singleLine($0) }
+        let title = pageTitle.flatMap { $0.isEmpty ? nil : $0 } ?? (sameDocument ? state.title : "")
+        let newURL = webView.url ?? state.url
+        // (M15b) What extensions hear through tabs.onUpdated.
+        var changed: WKWebExtension.TabChangedProperties = []
+        if newURL != state.url { changed.insert(.URL) }
+        if title != state.title { changed.insert(.title) }
+        if webView.isLoading != state.isLoading { changed.insert(.loading) }
+        if Workspace.origin(of: newURL) != Workspace.origin(of: state.url) {
+            // (M9) Another site: its own icon if known, else the badge until the page reports one.
+            setFavicon(engine?.favicons.image(for: newURL, profile: profile))
+        }
+        assign(\.url, newURL)
+        assign(\.title, title)
+        assign(\.isLoading, webView.isLoading)
+        assign(\.estimatedProgress, webView.estimatedProgress)
+        assign(\.canGoBack, webView.canGoBack)
+        assign(\.canGoForward, webView.canGoForward)
+        assign(\.hasOnlySecureContent, webView.hasOnlySecureContent)
+        assign(\.currentItemInitialURL, webView.backForwardList.currentItem?.initialURL)
+        assign(\.currentItemURL, webView.backForwardList.currentItem?.url)
+        if state.title != oldTitle, !state.isLoading, !state.title.isEmpty {
+            host?.tabDidChangeTitle(self)
+        }
+        if !changed.isEmpty { Self.extensionEvents?.tab(self, didChange: changed) }
+    }
+
+    private func assign<Value: Equatable>(_ keyPath: ReferenceWritableKeyPath<TabWebState, Value>, _ value: Value) {
+        if state[keyPath: keyPath] != value { state[keyPath: keyPath] = value }
+    }
+
+    private func present(_ prompt: TabPrompt) {
+        state.pendingPrompt?.resolve(accepted: false)
+        state.pendingPrompt = prompt
+    }
+
+    /// Answers the waiting prompt (if any) with Cancel and takes it down.
+    private func cancelPendingPrompt() {
+        state.pendingPrompt?.resolve(accepted: false)
+        state.pendingPrompt = nil
+    }
+
+    fileprivate func finishPrompt(_ prompt: TabPrompt) {
+        if state.pendingPrompt === prompt { state.pendingPrompt = nil }
+    }
+
+    /// True for the navigation that restored a saved session (not a new visit).
+    func consumeSessionRestoreFlag() -> Bool {
+        defer { isRestoringSession = false }
+        return isRestoringSession
+    }
+}
+
+// MARK: - WKNavigationDelegate
+
+extension WebKitTab: WKNavigationDelegate {
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+        // A link the user clicks after stopping is a new request, never the stopped one.
+        if let requested = stopRequestedAt, navigationAction.targetFrame?.isMainFrame ?? true,
+           navigationAction.navigationType != .linkActivated, navigationAction.navigationType != .formSubmitted {
+            stopRequestedAt = nil
+            if Date().timeIntervalSince(requested) < 2 {
+                decisionHandler(.cancel)
+                syncState()
+                return
+            }
+        }
+        if navigationAction.shouldPerformDownload { return decisionHandler(.download) }
+        // (#518) A restored session's pending URL that became a download in the old tab: show the committed page.
+        if isRestoringSession, !restoreSkipsURLs.isEmpty, navigationAction.targetFrame?.isMainFrame ?? true,
+           let url = navigationAction.request.url, restoreSkipsURLs.contains(url) {
+            restoreSkipsURLs = []
+            decisionHandler(.cancel)
+            if let current = webView.backForwardList.currentItem { webView.go(to: current) } else { isRestoringSession = false }
+            return
+        }
+        // (M15a QA, #312) A restored back/forward list whose current page was a form's result (POST) would send the
+        // form again on its own: a page reopened in another profile, a relaunch, a woken tab. Load the address
+        // instead (a GET, no form data); sending a form again is only ever the user's Back or Reload.
+        if isRestoringSession, navigationAction.navigationType == .formResubmitted,
+           navigationAction.targetFrame?.isMainFrame ?? true, let url = navigationAction.request.url {
+            decisionHandler(.cancel)
+            isRestoringSession = false
+            refusedRestoredFormResubmissions += 1
+            webView.load(URLRequest(url: url))
+            return
+        }
+        // (M15 follow-up, #364) WKWebView sends a form again on Reload (any `.formResubmitted` action the delegate
+        // allows) without asking; Safari asks first. So does Aere: a "Resend the form?" card in the tab, and the
+        // navigation waits for the answer (Cancel, a new page or closing the tab cancels it).
+        if navigationAction.navigationType == .formResubmitted, navigationAction.targetFrame?.isMainFrame ?? true {
+            formResubmitPromptCount += 1
+            let host = URLDisplay.host(of: navigationAction.request.url)
+            var prompt: TabPrompt!
+            prompt = TabPrompt(kind: .formResubmission, title: "Resend the form?",
+                               message: "This page was the result of a form you sent"
+                                   + (host.isEmpty ? "" : " to \(host)")
+                                   + ". Showing it again sends the form again, which may repeat what it did "
+                                   + "(an order, a payment, a post).") { [weak self] resend, _ in
+                self?.finishPrompt(prompt)
+                if resend { self?.formResubmissionsAllowed += 1 }
+                decisionHandler(resend ? .allow : .cancel)
+                if !resend { self?.syncState() }
+            }
+            present(prompt)
+            return
+        }
+        guard let url = navigationAction.request.url, let scheme = url.scheme?.lowercased() else {
+            decisionHandler(.allow)
+            return
+        }
+        let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
+
+        if Self.webSchemes.contains(scheme) {
+            // A page can't take the whole tab to a local file or a data: document on its own (link, script,
+            // redirect or popup): only an address the user typed, history navigation in this tab, or a file
+            // page moving to another file may (M7 hardening).
+            if isMainFrame, scheme == "file" || scheme == "data", url != userInitiatedURL,
+               navigationAction.navigationType != .backForward, navigationAction.navigationType != .reload,
+               !(scheme == "file" && webView.url?.isFileURL == true) {
+                decisionHandler(.cancel)
+                blockedNavigationCount += 1
+                return
+            }
+            // ⇧-click on a link → Peek (an overlay card on the same profile), handled by the host.
+            if isMainFrame, Self.isPeekClick(navigationAction), host != nil, ["http", "https"].contains(scheme) {
+                decisionHandler(.cancel)
+                requestPeek(url)
+                return
+            }
+            // ⌘-click / middle-click on a link → background tab (⇧ brings it forward), like Safari.
+            let flags = navigationAction.modifierFlags
+            if navigationAction.navigationType == .linkActivated, isMainFrame,
+               flags.contains(.command) || navigationAction.buttonNumber == 4,
+               let engine, let host {
+                decisionHandler(.cancel)
+                // (M15b) Air Traffic Control may send a link to another site elsewhere.
+                if host.tab(self, routesNewTabLinkTo: url) { return }
+                let newTab = engine.makeTab(url: url, profile: profile, spaceID: spaceID)
+                (newTab as? WebKitTab)?.openerID = id
+                host.tab(self, didOpen: newTab, inBackground: !flags.contains(.shift))
+                return
+            }
+            // Crossing into/out of a `webkit-extension://` origin requires swapping to the owning extension's
+            // `WKWebExtensionContext.webViewConfiguration`.
+            if isMainFrame, swapWebViewIfExtensionOriginChanged(for: url) {
+                decisionHandler(.cancel)
+                self.webView?.load(URLRequest(url: url))
+                return
+            }
+            // Navigation query-parameter stripping (`$removeparam`), guarded against redirect loops.
+            if isMainFrame, ["http", "https"].contains(scheme), url != lastCleanedNavigationURL,
+               let cleaned = engine?.contentConfigurator?.cleanedNavigationURL(for: url, in: self), cleaned != url {
+                lastCleanedNavigationURL = cleaned
+                decisionHandler(.cancel)
+                webView.load(URLRequest(url: cleaned))
+                return
+            }
+            if isMainFrame {
+                if url != lastCleanedNavigationURL { lastCleanedNavigationURL = nil }
+                engine?.contentConfigurator?.tab(self, willNavigateTo: url)
+            }
+            decisionHandler(.allow)
+            return
+        }
+
+        // Not a web scheme: hand it to another app, but only for clicks or addresses the user typed, so a
+        // page can't launch apps on its own.
+        decisionHandler(.cancel)
+        guard isMainFrame || navigationAction.navigationType == .linkActivated else { return }
+        let userAsked = navigationAction.navigationType == .linkActivated || url == userInitiatedURL
+        guard userAsked else { return }
+        if engine?.openExternally(url) != true {
+            state.navigationFailure = .unsupportedScheme(url)
+        }
+    }
+
+    /// Private WKNavigationDelegate callback: a content rule list performed an action. Only blocked loads are
+    /// counted (the count in the Content Blocking card); WebKit calls this only if the delegate responds to it.
+    @objc(_webView:contentRuleListWithIdentifier:performedAction:forURL:)
+    func webView(_ webView: WKWebView, contentRuleListWithIdentifier identifier: String,
+                 performedAction action: NSObject, forURL url: URL) {
+        guard BlockedContentCounter.isBlockedLoad(action) else { return }
+        engine?.contentConfigurator?.tab(self, contentRuleListBlocked: url)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
+                 decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
+        if !navigationResponse.canShowMIMEType { return decisionHandler(.download) }
+        if navigationResponse.isForMainFrame {
+            // (M12e) The next document's Notification.permission, before it starts.
+            prepareNotificationShim(for: navigationResponse.response.url)
+        }
+        if navigationResponse.isForMainFrame,
+           let http = navigationResponse.response as? HTTPURLResponse,
+           let disposition = http.value(forHTTPHeaderField: "Content-Disposition")?.lowercased(),
+           disposition.hasPrefix("attachment") {
+            decisionHandler(.download)
+            return
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        navigationDidBecome(download, url: navigationAction.request.url)
+    }
+
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        navigationDidBecome(download, url: navigationResponse.response.url)
+    }
+
+    private func navigationDidBecome(_ download: WKDownload, url: URL?) {
+        if let url {
+            downloadedNavigationURLs.removeAll { $0 == url }
+            downloadedNavigationURLs.append(url)
+            if downloadedNavigationURLs.count > 8 { downloadedNavigationURLs.removeFirst() }
+        }
+        engine?.downloads.track(download, sourceURL: url, profile: profile)
+        trackPageDownload()
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        state.navigationFailure = nil
+        state.isCrashed = false
+        syncState()
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        state.navigationFailure = nil
+        // (M16d) The link under the pointer belonged to the old page.
+        if hoveredLinkURL != nil { handleLinkHover(url: nil, flags: []) }
+        restoreSkipsURLs = []
+        // A new page gets its own dialog allowance (and the block, like Safari's, ends with the page).
+        dialogsShownOnPage = 0
+        dialogsBlocked = false
+        setMedia(nil)
+        if state.isReaderAvailable { state.isReaderAvailable = false }
+        if state.discoveredFeedURL != nil { state.discoveredFeedURL = nil }
+        // (M12c) Login-field suggestions belong to the page; a save offer belongs to the tab and stays.
+        loginFocusSequence = nil
+        dismissPasswordSuggestions()
+        // (M12f) Address suggestions too; an address save offer stays with the tab.
+        addressFocusSequence = nil
+        dismissAddressSuggestions()
+        // (M12d) Navigating away ends a translation; the new page's language is detected when it loads.
+        documentSerial += 1
+        engine?.translation?.tabDidCommit(self)
+        // The blocked-request count describes the page on screen: it restarts when a new page commits.
+        engine?.contentConfigurator?.tabDidCommitMainFrame(self)
+        // (M12e QA, #160) A gesture belongs to the document it was made on.
+        (webView as? AereWebView)?.forgetUserInput()
+        // A permission question belongs to the page that asked; a new page cancels it (not remembered).
+        if let kind = state.pendingPrompt?.kind, [.permission, .notificationPermission, .formResubmission].contains(kind) {
+            cancelPendingPrompt()
+        }
+        syncState()
+        // (M15a) The "reloaded in another profile" banner ends with the page it describes.
+        if let notice = state.profileMoveNotice, !notice.describes(state.url) { state.profileMoveNotice = nil }
+        host?.tabDidCommitNavigation(self)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        stopRequestedAt = nil
+        syncState()
+        if let restore = pendingScrollRestore {
+            pendingScrollRestore = nil
+            if restore.url == webView.url, restore.offset != .zero {
+                // WebKit may still reset the restored page to the top after didFinish (its own scroll restore
+                // runs with layout), so the offset is applied again a little later — only while the page is still
+                // at the top, so a scroll the user already made is never undone.
+                let (x, y) = (restore.offset.x, restore.offset.y)
+                callInAereWorld("""
+                    const apply = () => { if (window.scrollX === 0 && window.scrollY === 0) window.scrollTo(\(x), \(y)); };
+                    apply();
+                    for (const delay of [50, 200, 500]) setTimeout(apply, delay);
+                    """)
+            }
+        }
+        detectReaderAvailability()
+        detectFeed()
+        engine?.translation?.tabDidFinishLoading(self)
+        host?.tabDidFinishNavigation(self)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        isRestoringSession = false
+        restoreSkipsURLs = []
+        handleFailure(error)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        handleFailure(error)
+    }
+
+    private func handleFailure(_ error: Error) {
+        stopRequestedAt = nil
+        syncState()
+        if let failure = NavigationFailure.from(error, url: userInitiatedURL ?? webView?.url) {
+            state.navigationFailure = failure
+        }
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        // Only this tab's WebContent process died; the app and other tabs keep running. Show the crash
+        // card instead of WebKit's silent auto-reload, so a page that crashes on load can't loop.
+        cancelPendingPrompt()
+        engine?.notifications?.tabDidLoseDocument(self)
+        // (M12d) The crashed page's translation is gone; a reload starts in the original.
+        documentSerial += 1
+        engine?.translation?.tabDidLoseDocument(self)
+        state.isCrashed = true
+        syncState()
+        state.isLoading = false
+    }
+}
+
+// MARK: - WKUIDelegate
+
+extension WebKitTab: WKUIDelegate {
+    /// (M16d) WebKit's private hover callback (the optional `_webView:mouseDidMoveOverElement:withFlags:userInfo:` of
+    /// `WKUIDelegatePrivate`; WebKit only calls it because the delegate responds to the selector). The hit-test result's
+    /// `absoluteLinkURL` is read behind `responds(to:)`; a WebKit without it just gives no previews.
+    @objc(_webView:mouseDidMoveOverElement:withFlags:userInfo:)
+    func aereWebView(_ webView: WKWebView, mouseDidMoveOverElement element: AnyObject?, withFlags flags: NSEvent.ModifierFlags,
+                     userInfo: Any?) {
+        var link: URL?
+        if let element = element as? NSObject, element.responds(to: NSSelectorFromString("absoluteLinkURL")) {
+            link = element.value(forKey: "absoluteLinkURL") as? URL
+        }
+        handleLinkHover(url: link, flags: flags)
+    }
+
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        popupRequestCount += 1
+        lastPopupKeptOpener = Self.opensWithOpener(navigationAction)
+        guard let engine, let host, !isClosed else { return nil }
+        if let url = navigationAction.request.url, Self.isPeekClick(navigationAction),
+           ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+            requestPeek(url)
+            return nil
+        }
+        guard allowPopup() else { return nil }
+        // (M15b) A target=_blank link (not a script's window.open, which may need its opener) can be routed by Air
+        // Traffic Control to another Space or Little Arc.
+        // (M15 follow-up, #363) Not a `rel="opener"` link: the new page keeps `window.opener`, so it is tied to this one
+        // and opens next to it like a script popup.
+        if navigationAction.navigationType == .linkActivated, let url = navigationAction.request.url,
+           !opensNewWindowsInPlace, Self.opensWithOpener(navigationAction) != true,
+           host.tab(self, routesNewTabLinkTo: url) {
+            return nil
+        }
+        if opensNewWindowsInPlace {
+            // Peek / Little Arc have no tab strip: the new window's page replaces this one.
+            webView.load(navigationAction.request)
+            return nil
+        }
+        let child = engine.makeRelatedTab(configuration: configuration, opener: self)
+        host.tab(self, didOpen: child, inBackground: false)
+        return child.webView
+    }
+
+    /// (#363) Whether the page WebKit is about to create keeps `window.opener` (private `_hasOpener`, guarded): false for
+    /// a plain `target=_blank` link (noopener since WebKit 2019), true for `rel="opener"` and script popups; nil when
+    /// WebKit doesn't say.
+    static func opensWithOpener(_ action: WKNavigationAction) -> Bool? {
+        let selector = NSSelectorFromString("_hasOpener")
+        guard action.responds(to: selector) else { return nil }
+        typealias Getter = @convention(c) (AnyObject, Selector) -> Bool
+        return unsafeBitCast(action.method(for: selector), to: Getter.self)(action, selector)
+    }
+
+    /// Rate limit for popups (window.open, target=_blank): `maxPopupBurst` per `popupBurstInterval`.
+    private func allowPopup(now: Date = Date()) -> Bool {
+        recentPopups.removeAll { now.timeIntervalSince($0) >= Self.popupBurstInterval }
+        guard recentPopups.count < Self.maxPopupBurst else {
+            blockedPopupCount += 1
+            return false
+        }
+        recentPopups.append(now)
+        return true
+    }
+
+    /// Shows a JavaScript dialog as a tab prompt, unless the user blocked this page's dialogs (then it is
+    /// answered at once with `blockedAnswer`). From the second dialog of a page on, the card offers
+    /// "Block Dialogs", so `while (true) alert()` can always be escaped.
+    private func presentDialog(kind: TabPrompt.Kind, title: String, message: String,
+                               blockedAnswer: () -> Void,
+                               completion: @escaping (_ accepted: Bool, _ text: String?) -> Void) {
+        if dialogsBlocked {
+            blockedAnswer()
+            return
+        }
+        dialogsShownOnPage += 1
+        var prompt: TabPrompt!
+        prompt = TabPrompt(kind: kind, title: PageText.singleLine(title, limit: 120),
+                           message: PageText.dialogMessage(message)) { [weak self] ok, text in
+            self?.finishPrompt(prompt)
+            completion(ok, text)
+        }
+        if dialogsShownOnPage >= Self.dialogsBeforeBlockOffer {
+            prompt.blockHandler = { [weak self] in self?.dialogsBlocked = true }
+        }
+        present(prompt)
+    }
+
+    func webViewDidClose(_ webView: WKWebView) {
+        host?.tabDidRequestClose(self)
+    }
+
+    private func origin(of frame: WKFrameInfo) -> String {
+        let origin = frame.securityOrigin
+        if !origin.host.isEmpty { return origin.host }
+        return state.displayHost.isEmpty ? "This page" : state.displayHost
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor () -> Void) {
+        presentDialog(kind: .alert, title: "\(origin(of: frame)) says", message: message,
+                      blockedAnswer: { completionHandler() }) { _, _ in completionHandler() }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor (Bool) -> Void) {
+        presentDialog(kind: .confirm, title: "\(origin(of: frame)) asks", message: message,
+                      blockedAnswer: { completionHandler(false) }) { ok, _ in completionHandler(ok) }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt promptText: String, defaultText: String?,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor (String?) -> Void) {
+        presentDialog(kind: .textInput(defaultText: String((defaultText ?? "").prefix(PageText.maxDialogMessageLength))),
+                      title: "\(origin(of: frame)) asks", message: promptText,
+                      blockedAnswer: { completionHandler(nil) }) { ok, text in completionHandler(ok ? (text ?? "") : nil) }
+    }
+
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor ([URL]?) -> Void) {
+        guard let engine else { return completionHandler(nil) }
+        engine.presentOpenPanel(parameters, for: webView.window, completion: completionHandler)
+    }
+
+    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+                 initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+                 decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) {
+        let permissions: [SitePermission]
+        switch type {
+        case .camera: permissions = [.camera]
+        case .microphone: permissions = [.microphone]
+        case .cameraAndMicrophone: permissions = [.camera, .microphone]
+        @unknown default: permissions = [.camera, .microphone]
+        }
+        handlePermissionRequest(permissions, origin: Self.originString(origin), displayHost: origin.host) { granted in
+            decisionHandler(granted ? .grant : .deny)
+        }
+    }
+
+    @available(macOS 27.0, *)
+    func webView(_ webView: WKWebView, requestGeolocationPermissionFor origin: WKSecurityOrigin,
+                 initiatedByFrame frame: WKFrameInfo, decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) {
+        handlePermissionRequest([.location], origin: Self.originString(origin), displayHost: origin.host) { granted in
+            decisionHandler(granted ? .grant : .deny)
+        }
+    }
+}
+

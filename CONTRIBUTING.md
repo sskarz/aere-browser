@@ -1,0 +1,38 @@
+# Contributing to Aere Browser
+
+Thanks for helping. Aere is a native macOS browser written in Swift on system WebKit. Read [`docs/development.md`](docs/development.md) first: it covers the layout, the build, the tests and the conventions.
+
+## Before you start
+
+- **macOS 26 or later**, and Xcode with the macOS 27.3 SDK (the project is in Xcode's JSON project format, `project.xcproj`).
+- Open an issue for anything bigger than a small fix, so we can agree on the design first. Layout and behaviour may borrow from Arc, Zen or Safari, but everything is drawn in Aere's own "Scribble" style (ink outlines, hard checker shadows, dot-grid paper, one red accent). Never a straight visual copy.
+
+## Build and test
+
+```bash
+# Compile the app and both test targets (safe: runs nothing)
+xcodebuild build-for-testing -project "Aere Browser.xcodeproj" -scheme "Aere Browser" \
+  -destination "platform=macOS" -derivedDataPath /tmp/aere-dd -skipPackagePluginValidation
+
+# Run the app-hosted E2E tests (they run behind your windows)
+tools/e2e.sh -only-testing:"Aere BrowserE2ETests/<FeatureClass>"
+```
+
+**Never run the `Aere BrowserUITests` target.** XCUITest puts macOS in Automation Mode and takes over your mouse and keyboard; `tools/e2e.sh` refuses it.
+
+Debug builds are **"Aere Browser Dev"** (own bundle id, storage and icon), so they never touch a Release install.
+
+## Pull requests
+
+- One feature or fix per pull request, with E2E tests in the feature's test class (`Aere BrowserE2ETests/Features/<Feature>E2ETests*.swift`).
+- Update the docs with the change: the feature's `docs/features/*.md`, `docs/development.md` (architecture item, layout), and a numbered lesson in `docs/bugs-and-lessons.md` for every real bug's root cause.
+- Keep the shared design tokens (`AereTheme`, `AereMotion.Timing`); no hard-coded colours or durations in views.
+- Expose a stable `aere.*` accessibility identifier on anything a test must find or press.
+
+## Sign-off (DCO)
+
+Every commit must be signed off under the [Developer Certificate of Origin](https://developercertificate.org/): add `Signed-off-by: Your Name <you@example.com>` with `git commit -s`. It states that you wrote the change (or have the right to submit it) under the project's licence, the GPL v3.
+
+## Licence
+
+By contributing, you agree that your contributions are licensed under the GNU GPL v3 ([`LICENSE`](LICENSE)).

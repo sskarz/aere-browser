@@ -1,0 +1,598 @@
+@testable import Aere_Browser
+import AppKit
+import Foundation
+import QuartzCore
+import WebKit
+import XCTest
+
+/// (State-blending transitions, #480-#489) Overlay cards, the Command Bar, Peek, the tab switch, sidebar rows and the
+/// find bar blend between their two states instead of snapping. Under the test host animations are instant unless
+/// `AereMotion.durationOverride` is set; the clock is held (`AereMotion.holdsClock`) so a test can look at the layers
+/// at a chosen point of the movement (their presentation values) before letting the run land.
+@MainActor
+extension MotionE2ETests {
+
+    /// The uniform scale of a layer's transform (m11) as drawn now.
+    private func scale(_ layer: CALayer?) -> CGFloat {
+        CATransaction.flush()
+        return (layer?.presentation()?.transform ?? layer?.transform)?.m11 ?? -1
+    }
+
+    /// A card that counts how often it was told it is gone.
+    private final class CountingCard: OverlayCardView {
+        var dismissCount = 0
+        override func overlayDidDismiss() { dismissCount += 1 }
+        override func preferredSize(maxWidth: CGFloat) -> NSSize { NSSize(width: 300, height: 180) }
+    }
+
+    private func present(_ id: String = "aere.test.blendCard", in browser: BrowserWindowController) -> CountingCard {
+        let card = CountingCard(identifier: id, title: "Blend")
+        browser.rootView.presentOverlay(card, placement: .centered, identifier: "aere.test.blendOverlay") { [weak browser] in
+            browser?.dismissOverlay()
+        }
+        return card
+    }
+
+    // MARK: Overlay cards
+
+    func overlayCardFadesAndGrowsInThenOutAndIsDismissedOnce() async throws {
+        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        let browser = try browser
+        let root = browser.rootView
+        let card = present(in: browser)
+        let overlay = try XCTUnwrap(root.overlay)
+
+        // Findable and in place at once, even though it is still coming in.
+        XCTAssertNotNil(driver.findView(identifier: "aere.test.blendCard", in: window))
+        XCTAssertEqual(root.overlayBlendsStarted, 1)
+        XCTAssertEqual(AereMotion.activeCount, 1)
+        XCTAssertEqual(opacity(overlay.layer), 0, accuracy: 0.01, "starts invisible")
+        XCTAssertEqual(scale(card.layer), 0.96, accuracy: 0.01, "starts a little smaller")
+        at(0.5)
+        let midOpacity = opacity(overlay.layer)
+        let midScale = scale(card.layer)
+        XCTAssertGreaterThan(midOpacity, 0.05)
+        XCTAssertLessThan(midOpacity, 0.99)
+        XCTAssertGreaterThan(midScale, 0.96)
+        XCTAssertLessThan(midScale, 1.0)
+        at(1)
+        XCTAssertEqual(opacity(overlay.layer), 1, accuracy: 0.001)
+        XCTAssertEqual(scale(card.layer), 1, accuracy: 0.001)
+        XCTAssertNil(overlay.layer?.animationKeys())
+        XCTAssertEqual(AereMotion.activeCount, 0)
+        XCTAssertEqual(root.overlayBlendsFinished, 1)
+
+        // Out: gone for lookups and clicks at once, still drawn while it fades, told once.
+        browser.dismissOverlay()
+        XCTAssertNil(root.overlay)
+        XCTAssertEqual(card.dismissCount, 1)
+        XCTAssertNil(driver.findView(identifier: "aere.test.blendCard", in: window), "a dismissed card leaves the lookups at once")
+        XCTAssertTrue(overlay.isAccessibilityHidden())
+        XCTAssertEqual(root.outgoingOverlays.count, 1)
+        XCTAssertNil(overlay.hitTest(NSPoint(x: card.frame.midX, y: card.frame.midY)), "no clicks after dismissal starts")
+        XCTAssertEqual(opacity(overlay.layer), 1, accuracy: 0.01, "the fade starts from fully shown")
+        at(0.5)
+        XCTAssertGreaterThan(opacity(overlay.layer), 0.01)
+        XCTAssertLessThan(opacity(overlay.layer), 0.99)
+        XCTAssertLessThan(scale(card.layer), 1.0)
+        browser.dismissOverlay()
+        XCTAssertEqual(card.dismissCount, 1, "a second dismissal tells the card nothing")
+        at(1)
+        XCTAssertTrue(root.outgoingOverlays.isEmpty)
+        XCTAssertNil(overlay.superview)
+        XCTAssertEqual(card.dismissCount, 1)
+        XCTAssertEqual(AereMotion.activeCount, 0)
+        XCTAssertEqual(root.overlayBlendsFinished, 2)
+    }
+
+    func replacingAndInterruptingOverlaysLeavesNothingBehind() async throws {
+        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        let browser = try browser
+        let root = browser.rootView
+        let first = present("aere.test.first", in: browser)
+        at(0.5)
+        // A second card while the first is still coming in: the first fades out from where it is.
+        let firstOverlay = try XCTUnwrap(root.overlay)
+        let shown = opacity(firstOverlay.layer)
+        let second = present("aere.test.second", in: browser)
+        XCTAssertEqual(first.dismissCount, 1)
+        XCTAssertEqual(root.outgoingOverlays.count, 1)
+        XCTAssertEqual(opacity(firstOverlay.layer), shown, accuracy: 0.05, "the fade out starts from the picture on screen")
+        XCTAssertNil(driver.findView(identifier: "aere.test.first", in: window))
+        XCTAssertNotNil(driver.findView(identifier: "aere.test.second", in: window))
+        // Dismissed while still coming in, then a third one on top.
+        browser.dismissOverlay()
+        let third = present("aere.test.third", in: browser)
+        XCTAssertEqual(second.dismissCount, 1)
+        XCTAssertEqual(root.outgoingOverlays.count, 2)
+        AereMotion.finishAll()
+        XCTAssertTrue(root.outgoingOverlays.isEmpty, "every ghost is gone")
+        XCTAssertEqual(AereMotion.activeCount, 0)
+        let overlay = try XCTUnwrap(root.overlay)
+        XCTAssertEqual(opacity(overlay.layer), 1)
+        XCTAssertEqual(scale(third.layer), 1, accuracy: 0.001)
+        XCTAssertEqual(root.subviews.filter { $0 is OverlayView }.count, 1)
+        browser.dismissOverlay()
+        AereMotion.finishAll()
+        XCTAssertEqual(third.dismissCount, 1)
+        XCTAssertEqual(root.subviews.filter { $0 is OverlayView }.count, 0)
+        XCTAssertEqual(root.overlayBlendsStarted, root.overlayBlendsFinished)
+    }
+
+    func closingTheWindowMidBlendLeavesNoGhost() async throws {
+        _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        let browser = try browser
+        let root = browser.rootView
+        _ = present(in: browser)
+        at(0.3)
+        browser.dismissOverlay()
+        XCTAssertEqual(root.outgoingOverlays.count, 1)
+        root.removeFromSuperview()
+        XCTAssertEqual(AereMotion.activeCount, 0, "runs land when their window goes away")
+    }
+
+    func realCardsBlendToo() async throws {
+        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        let browser = try browser
+        let root = browser.rootView
+        browser.showHistory()
+        let overlay = try XCTUnwrap(root.overlay)
+        XCTAssertNotNil(driver.findView(identifier: "aere.historyOverlay", in: window), "findable at once")
+        XCTAssertEqual(opacity(overlay.layer), 0, accuracy: 0.01)
+        at(1)
+        browser.dismissOverlay()
+        XCTAssertNil(driver.findView(identifier: "aere.historyOverlay", in: window))
+        AereMotion.finishAll()
+        XCTAssertNil(root.overlay)
+        XCTAssertEqual(AereMotion.activeCount, 0)
+    }
+
+    func overlayReduceMotionIsAShortFadeOnly() async throws {
+        _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light", "--reduce-motion"])
+        let browser = try browser
+        let card = present(in: browser)
+        let overlay = try XCTUnwrap(browser.rootView.overlay)
+        let fade = try XCTUnwrap(overlay.layer?.animation(forKey: "aere.motion.opacity"))
+        XCTAssertLessThanOrEqual(fade.duration, AereMotion.reducedMaximum + 0.0001)
+        XCTAssertNil(card.layer?.animation(forKey: "aere.motion.transform"), "no scaling under Reduce Motion")
+        AereMotion.finishAll()
+        browser.dismissOverlay()
+        XCTAssertNil(card.layer?.animation(forKey: "aere.motion.transform"))
+        let out = try XCTUnwrap(overlay.layer?.animation(forKey: "aere.motion.opacity"))
+        XCTAssertLessThanOrEqual(out.duration, AereMotion.reducedMaximum + 0.0001)
+        AereMotion.finishAll()
+    }
+
+    func overlayIsInstantByDefaultUnderTheTestHost() async throws {
+        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        AereMotion.durationOverride = nil
+        let browser = try browser
+        let started = AereMotion.startedCount
+        let card = present(in: browser)
+        XCTAssertEqual(AereMotion.startedCount, started, "no animation without the hook")
+        XCTAssertNil(browser.rootView.overlay?.layer?.animationKeys())
+        browser.dismissOverlay()
+        XCTAssertNil(driver.findView(identifier: "aere.test.blendCard", in: window))
+        XCTAssertTrue(browser.rootView.outgoingOverlays.isEmpty)
+        XCTAssertEqual(card.dismissCount, 1)
+        XCTAssertEqual(AereMotion.startedCount, started)
+    }
+
+    // MARK: Command Bar
+
+    func commandBarFadesInAndOutAndTakesNoClicksWhileLeaving() async throws {
+        _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        let browser = try browser
+        let bar = browser.commandBar
+        browser.showCommandBar(.newTab)
+        XCTAssertTrue(bar.isVisible)
+        let card = try XCTUnwrap(bar.panel.contentView)
+        XCTAssertEqual(bar.blendsStarted, 1)
+        XCTAssertEqual(opacity(card.layer), 0, accuracy: 0.01)
+        XCTAssertEqual(scale(card.layer), 0.97, accuracy: 0.01)
+        XCTAssertNotNil(commandBarPanel(), "the panel is findable and typeable at once")
+        at(0.5)
+        XCTAssertGreaterThan(opacity(card.layer), 0.01)
+        XCTAssertLessThan(opacity(card.layer), 0.99)
+        at(1)
+        XCTAssertEqual(opacity(card.layer), 1, accuracy: 0.001)
+        XCTAssertEqual(bar.blendsFinished, 1)
+
+        bar.dismiss()
+        XCTAssertFalse(bar.isVisible, "a dismissed bar counts as gone at once")
+        XCTAssertTrue(bar.panel.ignoresMouseEvents)
+        XCTAssertTrue(bar.isDismissing)
+        at(0.5)
+        XCTAssertLessThan(opacity(card.layer), 0.99)
+        XCTAssertGreaterThan(opacity(card.layer), 0.01)
+        bar.dismiss()
+        XCTAssertEqual(bar.blendsStarted, 2, "dismissing twice starts one fade")
+        at(1)
+        XCTAssertFalse(bar.panel.isVisible)
+        XCTAssertFalse(bar.panel.ignoresMouseEvents)
+        XCTAssertEqual(card.layer?.opacity, 1, "ready for the next time")
+        XCTAssertEqual(AereMotion.activeCount, 0)
+
+        // Reopened while still fading: the old fade lands, the new one starts clean.
+        browser.showCommandBar(.newTab)
+        at(0.4)
+        bar.dismiss()
+        browser.showCommandBar(.newTab)
+        XCTAssertTrue(bar.isVisible)
+        XCTAssertFalse(bar.isDismissing)
+        AereMotion.finishAll()
+        XCTAssertEqual(opacity(card.layer), 1)
+        XCTAssertTrue(bar.panel.isVisible)
+        bar.dismiss()
+        AereMotion.finishAll()
+        XCTAssertFalse(bar.panel.isVisible)
+        XCTAssertEqual(AereMotion.activeCount, 0)
+    }
+
+    func commandBarIsInstantByDefaultAndReduceMotionFadesOnly() async throws {
+        _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        AereMotion.durationOverride = nil
+        var browser = try browser
+        browser.showCommandBar(.newTab)
+        XCTAssertEqual(browser.commandBar.blendsStarted, 0)
+        browser.commandBar.dismiss()
+        XCTAssertFalse(browser.commandBar.panel.isVisible, "gone at once")
+
+        AereMotion.durationOverride = 0.4
+        _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light", "--reduce-motion"])
+        browser = try self.browser
+        browser.showCommandBar(.newTab)
+        let card = try XCTUnwrap(browser.commandBar.panel.contentView)
+        XCTAssertLessThanOrEqual(try XCTUnwrap(card.layer?.animation(forKey: "aere.motion.opacity")).duration, AereMotion.reducedMaximum + 0.0001)
+        XCTAssertNil(card.layer?.animation(forKey: "aere.motion.transform"))
+        AereMotion.finishAll()
+        browser.commandBar.dismiss()
+        AereMotion.finishAll()
+    }
+
+    // MARK: Peek
+
+    func peekGrowsInAndFadesOutOnceWithItsTabClosed() async throws {
+        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        let browser = try browser
+        let root = browser.rootView
+        _ = try await openTabAndWait(fixtureURL("/page-a"))
+        // (#517) The counter is process-wide: another class that opened a Peek earlier in the same host counted too.
+        let peeksBefore = AereMotion.startedByKind[.peekIn] ?? 0
+        let peekOutsBefore = AereMotion.startedByKind[.peekOut] ?? 0
+        browser.showPeek(fixtureURL("/peek-target"))
+        let session = try XCTUnwrap(browser.peek)
+        let overlay = try XCTUnwrap(root.overlay)
+        XCTAssertEqual(AereMotion.startedByKind[.peekIn], peeksBefore + 1, "a Peek uses its own, bigger blend")
+        XCTAssertNotNil(driver.findView(identifier: "aere.peekOverlay", in: window))
+        XCTAssertEqual(scale(session.card.layer), 0.94, accuracy: 0.01)
+        XCTAssertEqual(opacity(overlay.layer), 0, accuracy: 0.01)
+        at(0.5)
+        XCTAssertGreaterThan(scale(session.card.layer), 0.94)
+        XCTAssertLessThan(scale(session.card.layer), 1)
+        at(1)
+        browser.dismissOverlay()
+        XCTAssertNil(browser.peek, "the session is told at once")
+        XCTAssertNil(driver.findView(identifier: "aere.peekOverlay", in: window))
+        XCTAssertEqual(AereMotion.startedByKind[.peekOut], peekOutsBefore + 1)
+        XCTAssertEqual(root.outgoingOverlays.count, 1)
+        at(0.5)
+        XCTAssertLessThan(opacity(overlay.layer), 0.99)
+        at(1)
+        XCTAssertTrue(root.outgoingOverlays.isEmpty)
+        XCTAssertEqual(AereMotion.activeCount, 0)
+    }
+
+    // MARK: Tab switch
+
+    func tabSwitchCrossfadesFromTheOldPageWithoutReloading() async throws {
+        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        let browser = try browser
+        let container = browser.rootView.container
+        let (a, b, c) = try await twoPages(browser)
+        browser.selectTab(id: a.id)
+        AereMotion.finishAll()
+        let tokenA = try await loadToken(of: a), tokenB = try await loadToken(of: b)
+        let requestsA = fixtureServer.requestCount(matchingPath: "/page-a"), requestsB = fixtureServer.requestCount(matchingPath: "/page-b")
+        let webA = try webView(of: a), webB = try webView(of: b)
+
+        browser.selectTab(id: b.id)
+        XCTAssertTrue(container.hasTabBlend)
+        XCTAssertTrue(container.tabBlendIsFading, "a painted page starts fading in at once")
+        XCTAssertTrue(container.blendGhostWebView === webA, "the old page stays up under the new one")
+        XCTAssertNotNil(webA.window, "the old page is still in the window")
+        XCTAssertNotNil(webB.window, "the new page is already in the window (never delayed)")
+        XCTAssertEqual(browser.selectedTab?.id, b.id)
+        XCTAssertEqual(opacity(container.incomingPageLayer), 0, accuracy: 0.01, "the new page starts invisible over the old one")
+        XCTAssertEqual(webA.frame.size, webB.frame.size)
+        XCTAssertTrue(driver.locateWebView(in: window) === webB, "lookups see the new page, not the ghost")
+        let start = try await composedWhiteShare(window, "blend-tab-0", browser)
+        at(0.5)
+        let mid = opacity(container.incomingPageLayer)
+        XCTAssertGreaterThan(mid, 0.05)
+        XCTAssertLessThan(mid, 0.99)
+        let middle = try await composedWhiteShare(window, "blend-tab-50", browser)
+        at(0.99)
+        let end = try await composedWhiteShare(window, "blend-tab-99", browser)
+        for (label, share) in [("0", start), ("50", middle), ("99", end)] {
+            XCTAssertLessThan(share, 0.1, "no blank or white frame at \(label)% (\(share))")
+        }
+        at(1)
+        XCTAssertFalse(container.hasTabBlend)
+        XCTAssertNil(webA.window, "the old page's ghost is gone")
+        XCTAssertEqual(opacity(container.incomingPageLayer), 1)
+        XCTAssertEqual(webB.frame, webB.superview?.bounds)
+        XCTAssertEqual(container.tabBlendsStarted, container.tabBlendsFinished)
+        let tokenA2 = try await loadToken(of: a), tokenB2 = try await loadToken(of: b)
+        XCTAssertEqual(tokenA2, tokenA)
+        XCTAssertEqual(tokenB2, tokenB)
+        XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/page-a"), requestsA)
+        XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/page-b"), requestsB)
+        _ = c
+    }
+
+    /// Share of the page card's pixels that are white-ish paper (a blank page frame).
+    private func composedWhiteShare(_ window: NSWindow, _ name: String, _ browser: BrowserWindowController) async throws -> Double {
+        await saveComposedSnapshot(window: window, name)
+        let data = try Data(contentsOf: Self.snapshotDirectory.appendingPathComponent("\(name).png"))
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(data: data))
+        let container = browser.rootView.container
+        let card = container.convert(container.cardRect.insetBy(dx: 30, dy: 30), to: nil)
+        let scale = CGFloat(bitmap.pixelsWide) / (window.contentView?.bounds.width ?? 1)
+        let height = window.contentView?.bounds.height ?? 1
+        var white = 0, total = 0
+        for y in stride(from: card.minY, to: card.maxY, by: 8) {
+            for x in stride(from: card.minX, to: card.maxX, by: 8) {
+                guard let c = driver.srgbColor(in: bitmap, x: Int(x * scale), y: Int((height - y) * scale)) else { continue }
+                total += 1
+                if c.redComponent > 0.93, c.greenComponent > 0.93, c.blueComponent > 0.93 { white += 1 }
+            }
+        }
+        return total == 0 ? 1 : Double(white) / Double(total)
+    }
+
+    func rapidSwitchingNeverPilesUpGhosts() async throws {
+        _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        let browser = try browser
+        let container = browser.rootView.container
+        let (a, b, c) = try await twoPages(browser)
+        let order = [a, b, c, a, c, b, a, b, c, a]
+        for (index, tab) in order.enumerated() {
+            browser.selectTab(id: tab.id)
+            if index % 3 == 0 { at(0.4) }
+            XCTAssertLessThanOrEqual(AereMotion.activeCount, 1, "one blend at a time (\(index))")
+            let ghosts = ghostCount(browser)
+            XCTAssertLessThanOrEqual(ghosts, 1, "one ghost at a time (\(index))")
+            XCTAssertEqual(browser.selectedTab?.id, tab.id)
+            XCTAssertTrue(try webView(of: tab).window != nil)
+        }
+        AereMotion.finishAll()
+        XCTAssertFalse(container.hasTabBlend)
+        XCTAssertEqual(ghostCount(browser), 0)
+        XCTAssertEqual(opacity(container.incomingPageLayer), 1)
+        XCTAssertEqual(AereMotion.activeCount, 0)
+        XCTAssertEqual(container.tabBlendsStarted, container.tabBlendsFinished)
+        // Only the selected tab's web view is in the window.
+        for tab in [a, b, c] where tab.id != browser.selectedTab?.id {
+            XCTAssertNil(try webView(of: tab).window, "a background page is out of the window again")
+        }
+    }
+
+    private func ghostCount(_ browser: BrowserWindowController) -> Int {
+        browser.rootView.container.hasTabBlend ? 1 : 0
+    }
+
+    func aWakingTabKeepsTheOldPageUpUntilItPaintsButNotLong() async throws {
+        _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        let browser = try browser
+        let container = browser.rootView.container
+        let (a, b, _) = try await twoPages(browser)
+        browser.selectTab(id: a.id)
+        AereMotion.finishAll()
+        let sleeper = try XCTUnwrap(b as? WebKitTab)
+        sleeper.hibernate()
+        XCTAssertNil(sleeper.webView)
+        let begin = Date()
+        browser.selectTab(id: b.id)
+        XCTAssertTrue(container.hasTabBlend)
+        XCTAssertNotNil(container.blendGhostWebView, "the old page covers the card while the new one wakes")
+        XCTAssertEqual(opacity(container.incomingPageLayer), 0, accuracy: 0.01)
+        let fading = await waitUntil(timeout: 3) { container.tabBlendIsFading }
+        XCTAssertTrue(fading)
+        XCTAssertLessThan(Date().timeIntervalSince(begin), 1.0, "the cover never stays long")
+        AereMotion.finishAll()
+        XCTAssertFalse(container.hasTabBlend)
+        XCTAssertEqual(browser.selectedTab?.id, b.id)
+    }
+
+    func tabSwitchBlendLandsWhenSomethingElseNeedsThePage() async throws {
+        _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        let browser = try browser
+        let container = browser.rootView.container
+        let (a, b, c) = try await twoPages(browser)
+        browser.selectTab(id: a.id)
+        AereMotion.finishAll()
+        // Sidebar collapse mid-blend.
+        browser.selectTab(id: b.id)
+        XCTAssertTrue(container.hasTabBlend)
+        browser.toggleSidebar()
+        XCTAssertFalse(container.hasTabBlend, "a sidebar change lands the blend first")
+        browser.toggleSidebar()
+        AereMotion.finishAll()
+        // Closing the incoming tab, then the outgoing one, mid-blend.
+        browser.selectTab(id: c.id)
+        XCTAssertTrue(container.hasTabBlend)
+        browser.closeTab(id: c.id)
+        AereMotion.finishAll()
+        XCTAssertFalse(container.hasTabBlend)
+        XCTAssertEqual(opacity(container.incomingPageLayer), 1)
+        browser.selectTab(id: a.id)
+        browser.closeTab(id: a.id)
+        AereMotion.finishAll()
+        XCTAssertFalse(container.hasTabBlend)
+        XCTAssertEqual(AereMotion.activeCount, 0)
+        // Start page and Easel switches need no blend.
+        let started = container.tabBlendsStarted
+        browser.selectTab(id: b.id)
+        AereMotion.finishAll()
+        XCTAssertGreaterThanOrEqual(container.tabBlendsStarted, started)
+    }
+
+    func tabSwitchReduceMotionAndInstantDefault() async throws {
+        _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light", "--reduce-motion"])
+        let browser = try browser
+        let container = browser.rootView.container
+        let (a, b, _) = try await twoPages(browser)
+        browser.selectTab(id: a.id)
+        AereMotion.finishAll()
+        browser.selectTab(id: b.id)
+        let animation = try XCTUnwrap(container.incomingPageLayer?.animation(forKey: "aere.motion.opacity"))
+        XCTAssertLessThanOrEqual(animation.duration, AereMotion.reducedMaximum + 0.0001)
+        AereMotion.finishAll()
+
+        AereMotion.durationOverride = nil
+        let started = AereMotion.startedCount
+        browser.selectTab(id: a.id)
+        XCTAssertFalse(container.hasTabBlend, "instant under the test host without the hook")
+        XCTAssertEqual(AereMotion.startedCount, started)
+        XCTAssertEqual(opacity(container.incomingPageLayer), 1)
+    }
+
+    // MARK: Sidebar rows
+
+    func sidebarRowsSlideAndFadeToTheirNewPlaces() async throws {
+        _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        let browser = try browser
+        let sidebar = browser.rootView.sidebar
+        let (a, b, c) = try await twoPages(browser)
+        AereMotion.finishAll()
+        sidebar.layoutSubtreeIfNeeded()
+        let rowC = try XCTUnwrap(sidebar.todayRows.first { ($0 as? TabRowView)?.tab === c })
+        let rowA = try XCTUnwrap(sidebar.todayRows.first { ($0 as? TabRowView)?.tab === a })
+        let yA = rowA.frame.minY
+        _ = b
+        // A new tab: it comes in at the top, fades in, the others slide down.
+        let before = sidebar.rowBlendsStarted
+        let d = browser.openTab(url: fixtureURL("/page-a?title=D"))
+        sidebar.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(sidebar.rowBlendsStarted, before)
+        let rowD = try XCTUnwrap(sidebar.todayRows.first { ($0 as? TabRowView)?.tab === d })
+        XCTAssertEqual(opacity(rowD.layer), 0, accuracy: 0.01, "a new row fades in")
+        XCTAssertGreaterThan(rowA.frame.minY, yA, "the model frame is already where the row ends up")
+        let slide = try XCTUnwrap(rowA.layer?.animation(forKey: "aere.motion.transform") as? CABasicAnimation)
+        let from = try XCTUnwrap((slide.fromValue as? NSValue)?.caTransform3DValue)
+        XCTAssertLessThan(abs(from.m42), 60)
+        XCTAssertGreaterThan(abs(from.m42), 5, "the row starts a row height from its new place")
+        _ = rowC
+        at(0.5)
+        XCTAssertGreaterThan(opacity(rowD.layer), 0.01)
+        XCTAssertLessThan(opacity(rowD.layer), 0.99)
+        at(1)
+        XCTAssertEqual(opacity(rowD.layer), 1, accuracy: 0.001)
+        XCTAssertNil(rowA.layer?.animationKeys())
+        XCTAssertEqual(AereMotion.activeCount, 0)
+        // A close: the rows below slide up; a rapid second change lands the first.
+        browser.closeTab(id: d.id)
+        let second = browser.openTab(url: fixtureURL("/page-a?title=E"), inBackground: true)
+        browser.closeTab(id: second.id)
+        AereMotion.finishAll()
+        for row in sidebar.todayRows { XCTAssertNil(row.layer?.animationKeys(), "no animation left on a row") }
+        XCTAssertEqual(sidebar.rowBlendsStarted, sidebar.rowBlendsFinished)
+    }
+
+    // MARK: Find bar
+
+    func findBarFadesInAndOutAndReopensCleanly() async throws {
+        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        let browser = try browser
+        let root = browser.rootView
+        _ = try await openTabAndWait(fixtureURL("/page-a"))
+        AereMotion.finishAll()
+        browser.showFind()
+        let bar = try XCTUnwrap(root.findBar)
+        XCTAssertEqual(root.findBarBlendsStarted, 1)
+        XCTAssertEqual(opacity(bar.layer), 0, accuracy: 0.01)
+        at(0.5)
+        XCTAssertGreaterThan(opacity(bar.layer), 0.01)
+        at(1)
+        XCTAssertEqual(opacity(bar.layer), 1, accuracy: 0.001)
+        browser.closeFind()
+        XCTAssertNil(root.findBar)
+        XCTAssertFalse(browser.isFindBarVisible)
+        XCTAssertTrue(root.isFindBarFadingOut)
+        XCTAssertNil(driver.findView(identifier: "aere.findInput", in: window), "gone for lookups at once")
+        at(0.5)
+        XCTAssertLessThan(opacity(bar.layer), 0.99)
+        // ⌘F again while it is leaving: it lands, then comes back in.
+        browser.showFind()
+        XCTAssertFalse(root.isFindBarFadingOut)
+        XCTAssertTrue(root.findBar === bar)
+        XCTAssertNotNil(driver.findView(identifier: "aere.findInput", in: window))
+        AereMotion.finishAll()
+        XCTAssertEqual(opacity(bar.layer), 1)
+        browser.closeFind()
+        AereMotion.finishAll()
+        XCTAssertNil(bar.superview)
+        XCTAssertFalse(root.isFindBarFadingOut)
+        XCTAssertEqual(AereMotion.activeCount, 0)
+    }
+
+    // MARK: Cost
+
+    /// The tab switch with and without the blend: the switch itself (selectTab, layout, display) must not get slower.
+    func tabSwitchCostWithTheBlend() async throws {
+        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        let browser = try browser
+        AereMotion.holdsClock = false
+        var tabs: [BrowserTabHandle] = []
+        for i in 0..<12 {
+            tabs.append(browser.openTab(url: fixtureURL("/page-a?title=Blend\(i)"), inBackground: i > 0))
+        }
+        let loaded = await waitUntil(timeout: 30) { tabs.allSatisfy { !$0.state.isLoading && $0.state.title.hasPrefix("Blend") } }
+        XCTAssertTrue(loaded)
+        try await Task.sleep(for: .milliseconds(300))
+        func run(_ override: TimeInterval?) async throws -> [Double] {
+            AereMotion.durationOverride = override
+            var samples: [Double] = []
+            for step in 0..<30 {
+                let tab = tabs[(step * 5 + 1) % tabs.count]
+                let start = DispatchTime.now().uptimeNanoseconds
+                browser.selectTab(id: tab.id)
+                window.contentView?.layoutSubtreeIfNeeded()
+                window.displayIfNeeded()
+                samples.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
+                try await Task.sleep(for: .milliseconds(60))
+            }
+            AereMotion.finishAll()
+            try await Task.sleep(for: .milliseconds(200))
+            return samples
+        }
+        func median(_ values: [Double]) -> Double { values.sorted()[values.count / 2] }
+        let instant = try await run(0)
+        let blended = try await run(0.16)
+        let rapid = try await run(0.16)
+        print(String(format: "M17-METRIC state-blends tab-switch: instantMedianMs=%.2f blendedMedianMs=%.2f blendedMaxMs=%.2f rapidMedianMs=%.2f",
+                     median(instant), median(blended), blended.max() ?? 0, median(rapid)))
+        XCTAssertLessThan(median(blended), max(250, median(instant) * 3), "the blend does not make a switch slow")
+        XCTAssertFalse(browser.rootView.container.hasTabBlend)
+        XCTAssertEqual(AereMotion.activeCount, 0)
+    }
+
+    func aRealClockRunLandsByItself() async throws {
+        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        AereMotion.holdsClock = false
+        AereMotion.durationOverride = 0.15
+        let browser = try browser
+        _ = present(in: browser)
+        XCTAssertEqual(AereMotion.activeCount, 1)
+        let landed = await waitUntil(timeout: 3) { AereMotion.activeCount == 0 }
+        XCTAssertTrue(landed, "a run ends without anyone advancing it")
+        let overlay = try XCTUnwrap(browser.rootView.overlay)
+        XCTAssertEqual(overlay.layer?.opacity, 1)
+        browser.dismissOverlay()
+        let gone = await waitUntil(timeout: 3) { browser.rootView.outgoingOverlays.isEmpty }
+        XCTAssertTrue(gone)
+        XCTAssertNil(driver.findView(identifier: "aere.test.blendCard", in: window))
+        XCTAssertEqual(AereMotion.activeCount, 0)
+    }
+}

@@ -1,0 +1,180 @@
+//
+//  BrowserWindow.swift
+//  Aere Browser
+//
+//  The browser NSWindow and its keyboard shortcuts. Shortcuts are matched in performKeyEquivalent(with:)
+//  *before* the view hierarchy sees the event, so ⌘L / ⌘T / ⌘W keep working while a web page (or a text
+//  field inside it) has focus — WKWebView never gets the chance to swallow them.
+//
+//  Window style: titled + full-size content view with a transparent, hidden title bar and the standard
+//  buttons hidden (our Scribble traffic lights replace them). A truly borderless window would lose the
+//  rounded corners, window shadow, edge resizing, full screen and key-window status that come with a
+//  titled window.
+//
+
+import AppKit
+
+enum BrowserShortcut: Hashable {
+    case newTab, openLocation, closeTab, reopenClosedTab, toggleSidebar, reload, stop, back, forward
+    case nextTab, previousTab, selectTab(Int)
+    case newIncognitoWindow
+    /// ⌥⌘N: a Little Arc window.
+    case newLittleArc
+    /// M5 page tools: ⌘F / ⌘G / ⇧⌘G, ⌥⌘I, ⌘+ / ⌘− / ⌘0, ⇧⌘R.
+    case find, findNext, findPrevious, toggleInspector, zoomIn, zoomOut, zoomReset, reader
+    /// ⌃⇧= : open the Command Bar to add a pane to the focused tab's Split View; ⌃⇧− takes it out again.
+    case addSplitPane, removeSplitPane
+    /// (M12a) ⌘Y: the History card.
+    case showHistory
+    /// (M12b) ⌘P prints the page; ⇧⌘S saves it as a web archive (⌘S is the sidebar).
+    case print, savePageAs
+    /// (M13b) ⇧⌘C copies the page's URL. ⌘N / ⇧⌘W (File menu only before M13b) are shortcuts too, so they can be
+    /// rebound and conflict-checked like the rest.
+    case copyURL, newWindow, closeWindow
+    /// (M14) A new Note (⌃⌘N).
+    case newNote
+    /// (M16b) ⌃⌘T: Tidy Today Tabs.
+    case tidyTabs
+    /// (M14 Capture) ⇧⌘2: drag a rectangle over the page to capture it.
+    case captureRegion
+    /// (M14 Library) ⇧⌘L: the Library card (Downloads, Easels, Notes, Captures, Spaces).
+    case showLibrary
+    /// (M16c) ⌥⌘S: the page's summary, on this Mac (needs Settings ▸ AI).
+    case summarisePage
+
+    /// (Easel canvas round) Shortcuts that act on the page of the selected tab. While an Easel is selected they do
+    /// nothing (quietly) and their menu items are disabled.
+    var actsOnSelectedPage: Bool {
+        switch self {
+        case .reload, .stop, .back, .forward, .find, .findNext, .findPrevious, .toggleInspector, .reader, .print, .savePageAs, .copyURL, .captureRegion, .summarisePage, .addSplitPane, .removeSplitPane: true
+        default: false
+        }
+    }
+
+    /// The shortcut for a key event, if any: (M13b) the current bindings (`ShortcutBindings`, defaults in
+    /// `BrowserShortcut.defaultCombos`, rebound in Settings ▸ Shortcuts).
+    static func match(_ event: NSEvent) -> BrowserShortcut? {
+        AereSettings.shared.shortcuts.shortcut(for: event)
+    }
+}
+
+@MainActor
+protocol BrowserShortcutHandling: AnyObject {
+    /// Returns true if the shortcut was handled.
+    func perform(_ shortcut: BrowserShortcut) -> Bool
+}
+
+final class BrowserWindow: NSWindow {
+    weak var shortcutHandler: BrowserShortcutHandling?
+    /// Sees every mouse-down before the view under it (Split View focus follows clicks into a pane's page,
+    /// which the web view would otherwise swallow).
+    var mouseDownObserver: ((NSEvent) -> Void)?
+    /// Esc with no modifiers, before the focused view sees it; returns true if it closed something (Peek, an
+    /// overlay card, the find bar).
+    var escapeHandler: (() -> Bool)?
+    /// (M12c) Sees key-downs before the focused view (↓ / ↑ / Return while password suggestions show); returns
+    /// true if it used the key.
+    var keyDownInterceptor: ((NSEvent) -> Bool)?
+    /// (M13a) Sees mouse-moved and scroll-wheel events before the view under the pointer (the collapsed sidebar's edge,
+    /// swiping between Spaces over the sidebar); returns true if it used the event.
+    var pointerEventInterceptor: ((NSEvent) -> Bool)?
+
+    /// (M16b QA) The undo manager of something the window itself can undo (Tidy Tabs), for the responder chain's Edit ▸
+    /// Undo / ⌘Z; asked with the current first responder. NSWindow ignores `windowWillReturnUndoManager` once it has
+    /// made its own manager (the Edit menu asks long before any tidy exists), so the window answers itself.
+    var undoManagerProvider: ((NSResponder?) -> UndoManager?)?
+
+    override var undoManager: UndoManager? {
+        undoManagerProvider?(firstResponder) ?? super.undoManager
+    }
+
+    /// Edit ▸ Undo / Redo (⌘Z, ⇧⌘Z) reaching the window itself: nothing else in the chain took them. NSWindow's own
+    /// handler uses its private manager, so the window's undo manager (above) is used explicitly.
+    @objc func undo(_ sender: Any?) { undoManager?.undo() }
+    @objc func redo(_ sender: Any?) { undoManager?.redo() }
+
+    override func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == Selector(("undo:")) || item.action == Selector(("redo:")), let manager = undoManagerProvider?(firstResponder) {
+            let isUndo = item.action == Selector(("undo:"))
+            item.title = isUndo ? manager.undoMenuItemTitle : manager.redoMenuItemTitle
+            return isUndo ? manager.canUndo : manager.canRedo
+        }
+        return super.validateMenuItem(item)
+    }
+
+    private var unzoomedFrame: NSRect?
+
+    /// AppKit beeps when no responder takes a key (tests send such keys on purpose); under tests that beep is
+    /// counted by AereSound instead of played.
+    override func noResponder(for eventSelector: Selector) {
+        if AereSound.isSilenced, eventSelector == #selector(NSResponder.keyDown(with:)) {
+            AereSound.beep()
+            return
+        }
+        super.noResponder(for: eventSelector)
+    }
+
+    /// Under the E2E host the window sits behind other apps (occluded), where AppKit's animated zoom runs a
+    /// blocking resize loop that took 70+ s. There, zoom toggles between the screen's visible frame and the
+    /// previous frame without animating; everywhere else it is AppKit's own zoom.
+    override func zoom(_ sender: Any?) {
+        guard AereLaunchOptions.current.isXCTestHost, let screen = screen ?? NSScreen.main else {
+            super.zoom(sender)
+            return
+        }
+        if let restore = unzoomedFrame {
+            unzoomedFrame = nil
+            setFrame(restore, display: true, animate: false)
+        } else {
+            unzoomedFrame = frame
+            setFrame(screen.visibleFrame, display: true, animate: false)
+        }
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if let shortcut = BrowserShortcut.match(event), shortcutHandler?.perform(shortcut) == true {
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    private var isReplayingScroll = false
+    /// Count of buffered `.undecided` scroll events replayed through AppKit after vertical rejection (diagnostics/tests).
+    private(set) var replayedScrollEventCount = 0
+
+    /// Delivers a scroll event buffered during Space-swipe direction detection straight through AppKit's normal
+    /// dispatch without re-entering `pointerEventInterceptor`.
+    func replayScrollEvent(_ event: NSEvent) {
+        replayedScrollEventCount += 1
+        isReplayingScroll = true
+        defer { isReplayingScroll = false }
+        super.sendEvent(event)
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        if !isReplayingScroll, event.type == .mouseMoved || event.type == .scrollWheel, pointerEventInterceptor?(event) == true { return }
+        // Scroll and pinch over an Easel card belong to the canvas, even when a field editor sits under the pointer.
+        if event.type == .scrollWheel || event.type == .magnify, let content = contentView,
+           var view = content.hitTest(content.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow) {
+            while !(view is EaselCardView), let up = view.superview { view = up }
+            if let card = view as? EaselCardView {
+                if event.type == .scrollWheel { card.scrollWheel(with: event) } else { card.magnify(with: event) }
+                return
+            }
+        }
+        if event.type == .leftMouseDown || event.type == .rightMouseDown { mouseDownObserver?(event) }
+        if event.type == .keyDown, event.keyCode == 53,
+           event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+           escapeHandler?() == true {
+            return
+        }
+        if event.type == .keyDown, keyDownInterceptor?(event) == true { return }
+        // ⌃⇥ (and, M13b, any ⌃ shortcut without ⌘) is not a key equivalent; catch it before the web view turns it
+        // into focus navigation or text editing.
+        if event.type == .keyDown, event.modifierFlags.contains(.control), !event.modifierFlags.contains(.command),
+           let shortcut = BrowserShortcut.match(event), shortcutHandler?.perform(shortcut) == true {
+            return
+        }
+        super.sendEvent(event)
+    }
+}

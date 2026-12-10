@@ -1,0 +1,353 @@
+//
+//  AereSettingsTabs.swift
+//  Aere Browser
+//
+//  The Settings window's pages: a row of hand-drawn tabs (glyph over label, `aere.settings.tab.<id>`) over the
+//  selected page (`aere.settings.page.<id>` for the grouped settings panes). Pages: General, Appearance, Browsing,
+//  Privacy, Shortcuts (`ShortcutsEditorView`), Site Search (`SiteSearchEditorView`) and (M16a) AI (`AISettingsPageView`); which setting is on which
+//  page is in docs/features/settings-tabs.md.
+//
+//  The window is as tall as the selected page needs. Switching tabs crossfades the pages and animates the
+//  window's frame (top-left fixed, ~0.25 s ease-out) with NSAnimationContext, so the render server drives it at the
+//  display's rate. Reduce Motion and the XCTest host switch instantly; `transitionDuration` is the test hook.
+//  The last selected tab is remembered (`AereSettings.selectedSettingsTab`).
+//
+
+import AppKit
+import Foundation
+import SwiftUI
+
+/// One tab of the strip: a hand-drawn glyph over its title. The chosen tab sits on a card with a checker shadow and a
+/// red bar under its title (the one accent, used like a text cursor).
+final class SettingsTabButton: NSButton {
+    let glyph: ScribbleGlyph
+    let tabTitle: String
+    private let seed: Int
+    var isChosen = false { didSet { needsDisplay = true } }
+    private var isHovering = false { didSet { needsDisplay = true } }
+    private var trackingArea: NSTrackingArea?
+
+    init(title: String, glyph: ScribbleGlyph, identifier: String) {
+        self.glyph = glyph
+        tabTitle = title
+        seed = AereTheme.seed(for: identifier)
+        super.init(frame: NSRect(x: 0, y: 0, width: AereSettingsTabsView.tabWidth, height: 58))
+        self.title = ""
+        isBordered = false
+        setButtonType(.momentaryChange)
+        focusRingType = .none
+        self.identifier = NSUserInterfaceItemIdentifier(identifier)
+        setAccessibilityIdentifier(identifier)
+        setAccessibilityLabel(title)
+        setAccessibilityRole(.radioButton)
+        toolTip = title
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override var intrinsicContentSize: NSSize { NSSize(width: AereSettingsTabsView.tabWidth, height: 58) }
+    override var acceptsFirstResponder: Bool { true }
+
+    /// Space and Return press the focused tab (a radio-role button otherwise leaves them to its cell).
+    override func keyDown(with event: NSEvent) {
+        if event.charactersIgnoringModifiers == " " || event.keyCode == 36 || event.keyCode == 76 {
+            performClick(nil)
+        } else {
+            super.keyDown(with: event)
+        }
+    }
+
+    /// VoiceOver's press (the radio-button role would otherwise report no action).
+    override func accessibilityPerformPress() -> Bool {
+        performClick(nil)
+        return true
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea { removeTrackingArea(trackingArea) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { isHovering = true }
+    override func mouseExited(with event: NSEvent) { isHovering = false }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let off = AereTheme.shadowOffset
+        let sink: CGFloat = isHighlighted ? off - 1 : 0
+        let face = CGRect(x: 1.5, y: 1.5, width: bounds.width - off - 3, height: bounds.height - off - 3).offsetBy(dx: sink, dy: sink)
+        if isChosen {
+            let shadow = ScribblePen.roughRoundedRect(face.offsetBy(dx: off - sink, dy: off - sink), radius: AereTheme.compactCornerRadius,
+                                                      seed: seed, wobble: 0.7, outline: false).cgPath
+            ScribbleTexture.fillChecker(ctx, area: shadow, color: AereTheme.Swatch.ink.cgColor(dark: dark), cell: AereTheme.checkerCell)
+            let body = ScribblePen.roughRoundedRect(face, radius: AereTheme.compactCornerRadius, seed: seed, wobble: 0.7,
+                                                    outline: false).cgPath
+            ctx.addPath(body)
+            ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark))
+            ctx.fillPath()
+            ctx.addPath(ScribblePen.roughRoundedRect(face, radius: AereTheme.compactCornerRadius, seed: seed, wobble: 0.7,
+                                                     outline: true).cgPath)
+            ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
+            ctx.setLineWidth(AereTheme.line)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+            ctx.strokePath()
+        } else if isHovering || isHighlighted {
+            ctx.addPath(ScribblePen.roughRoundedRect(face, radius: AereTheme.compactCornerRadius, seed: seed, wobble: 0.7,
+                                                     outline: false).cgPath)
+            ctx.setFillColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark).copy(alpha: 0.4)!)
+            ctx.fillPath()
+        }
+        let swatch: AereTheme.Swatch = isChosen ? .ink : .inkSecondary
+        let glyphBox = CGRect(x: face.midX - 15, y: face.minY + 4, width: 30, height: 30)
+        ctx.addPath(glyph.path(in: glyphBox, seed: seed))
+        ctx.setStrokeColor(swatch.cgColor(dark: dark))
+        ctx.setLineWidth(1.6)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        ctx.strokePath()
+
+        let attributes: [NSAttributedString.Key: Any] = [.font: AereTheme.nsBodyFont(size: 11, weight: isChosen ? .semibold : .medium),
+                                                         .foregroundColor: swatch.resolved(dark: dark)]
+        let size = (tabTitle as NSString).size(withAttributes: attributes)
+        let labelY = glyphBox.maxY + 1
+        (tabTitle as NSString).draw(at: CGPoint(x: face.midX - size.width / 2, y: labelY), withAttributes: attributes)
+        if isChosen {
+            let barY = labelY + size.height + 1
+            ctx.addPath(ScribblePen.curve(through: ScribblePen.linePoints(
+                from: CGPoint(x: face.midX - 8, y: barY), to: CGPoint(x: face.midX + 8, y: barY), seed: seed &+ 5, wobble: 0.3)).cgPath)
+            ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
+            ctx.setLineWidth(2.2)
+            ctx.strokePath()
+        }
+    }
+}
+
+final class AereSettingsTabsView: NSView {
+    struct Page {
+        let id: String
+        /// The tab's label (short); the page names itself.
+        let title: String
+        let glyph: ScribbleGlyph
+        /// The page's height below the strip.
+        let height: @MainActor () -> CGFloat
+        let make: @MainActor () -> AereSettingsPage
+    }
+
+    /// The pages, in tab order.
+    static let pages: [Page] = [
+        Page(id: "general", title: "General", glyph: .gear, height: { AereSettingsPaneView.height(for: .general) }) {
+            AereSettingsPaneView(frame: NSRect(x: 0, y: 0, width: width, height: AereSettingsPaneView.height(for: .general)), group: .general)
+        },
+        Page(id: "appearance", title: "Appearance", glyph: .sidebar, height: { AereSettingsPaneView.height(for: .appearance) }) {
+            AereSettingsPaneView(frame: NSRect(x: 0, y: 0, width: width, height: AereSettingsPaneView.height(for: .appearance)), group: .appearance)
+        },
+        Page(id: "browsing", title: "Browsing", glyph: .tabs, height: { AereSettingsPaneView.height(for: .browsing) }) {
+            AereSettingsPaneView(frame: NSRect(x: 0, y: 0, width: width, height: AereSettingsPaneView.height(for: .browsing)), group: .browsing)
+        },
+        Page(id: "privacy", title: "Privacy", glyph: .lock, height: { AereSettingsPaneView.height(for: .privacy) }) {
+            AereSettingsPaneView(frame: NSRect(x: 0, y: 0, width: width, height: AereSettingsPaneView.height(for: .privacy)), group: .privacy)
+        },
+        Page(id: "shortcuts", title: "Shortcuts", glyph: .keyboard, height: { 600 }) { ShortcutsEditorView(frame: .zero) },
+        Page(id: "siteSearch", title: "Site Search", glyph: .magnifier, height: { 600 }) { SiteSearchEditorView(frame: .zero) },
+        Page(id: "ai", title: "AI", glyph: .sparkle, height: { AISettingsPageView.height() }) {
+            AISettingsPageView(frame: NSRect(x: 0, y: 0, width: width, height: AISettingsPageView.height()))
+        },
+    ]
+
+    /// One tab's width: seven tabs and their gaps fit in `width` (it was 86 with six).
+    static let tabWidth: CGFloat = 78
+    static let stripHeight: CGFloat = 76
+    /// Wide enough for the shortcuts list (name, recorder, Reset) and seven tabs.
+    static let width: CGFloat = 576
+    /// The default length of a tab switch.
+    static let defaultTransitionDuration: TimeInterval = AereMotion.Timing.settingsTab
+
+    /// Test hook: a tab switch lasts this long (seconds, ≥ 0) instead of the default. Reduce Motion still wins.
+    /// Nil = 0.25 s in the app, instant under the XCTest host.
+    static var transitionDuration: TimeInterval?
+
+    static func size(for id: String) -> NSSize {
+        let height = pages.first { $0.id == id }?.height() ?? pages[0].height()
+        return NSSize(width: width, height: stripHeight + height)
+    }
+
+    /// The tallest page (a window that has to hold any of them).
+    static var size: NSSize {
+        NSSize(width: width, height: stripHeight + pages.map { $0.height() }.max()!)
+    }
+
+    private(set) var selectedPageID: String
+    private(set) var tabButtons: [SettingsTabButton] = []
+    private var pageViews: [String: AereSettingsPage] = [:]
+    /// A tab switch is animating.
+    private(set) var isTransitioning = false
+    private var pendingFinish: (() -> Void)?
+    /// Counts switches: a finished animation group whose switch was replaced meanwhile must not end the newer one.
+    private var transitionGeneration = 0
+
+    override init(frame frameRect: NSRect) {
+        selectedPageID = AereSettings.shared.selectedSettingsTab
+        super.init(frame: frameRect)
+        clipsToBounds = true
+        ScribbleLabels.identify(self, "aere.settingsWindow", label: "Settings")
+        for page in Self.pages {
+            let button = SettingsTabButton(title: page.title, glyph: page.glyph, identifier: "aere.settings.tab.\(page.id)")
+            button.target = self
+            button.action = #selector(tabPressed(_:))
+            tabButtons.append(button)
+            addSubview(button)
+        }
+        if let view = page(selectedPageID) { addSubview(view); view.refresh() }
+        updateTabs()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+
+    /// The page on screen.
+    var currentPage: AereSettingsPage? { pageViews[selectedPageID] }
+
+    /// The page with `id` (made on first use).
+    func page(_ id: String) -> AereSettingsPage? {
+        if let view = pageViews[id] { return view }
+        guard let page = Self.pages.first(where: { $0.id == id }) else { return nil }
+        let view = page.make()
+        pageViews[id] = view
+        return view
+    }
+
+    private func updateTabs() {
+        for (index, button) in tabButtons.enumerated() {
+            let selected = Self.pages[index].id == selectedPageID
+            button.isChosen = selected
+            button.setAccessibilityValue(selected ? "selected" : "")
+        }
+    }
+
+    private var duration: TimeInterval {
+        if AereTheme.reduceMotion { return 0 }
+        if let hook = Self.transitionDuration { return max(0, hook) }
+        return AereLaunchOptions.current.isXCTestHost ? 0 : Self.defaultTransitionDuration
+    }
+
+    /// Shows page `id`: crossfades the pages and resizes the window to fit (instantly when `animated` is false, the
+    /// view is not in a window, or motion is reduced).
+    func select(_ id: String, animated: Bool = true) {
+        guard let view = page(id) else { return }
+        finishTransition()
+        guard id != selectedPageID || view.superview == nil else { return }
+        let old = currentPage
+        selectedPageID = id
+        AereSettings.shared.setSelectedSettingsTab(id)
+        updateTabs()
+        addSubview(view)
+        view.refresh()
+        view.frame = pageFrame(id)
+        let target = targetWindowFrame(for: id)
+        let length = duration
+        guard animated, length > 0, let window, window.isVisible else {
+            if old !== view { old?.removeFromSuperview() }
+            if let target { window?.setFrame(target, display: true) }
+            needsLayout = true
+            layoutSubtreeIfNeeded()
+            return
+        }
+        isTransitioning = true
+        transitionGeneration += 1
+        let generation = transitionGeneration
+        view.alphaValue = 0
+        let finish: () -> Void = { [weak self, weak old, weak view] in
+            guard let self, self.isTransitioning, self.transitionGeneration == generation else { return }
+            self.isTransitioning = false
+            self.pendingFinish = nil
+            if let old, old !== view { old.removeFromSuperview(); old.alphaValue = 1 }
+            view?.alphaValue = 1
+            if let target { self.window?.setFrame(target, display: true) }
+            self.needsLayout = true
+        }
+        pendingFinish = finish
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = length
+            context.timingFunction = AereMotion.Curve.fastStart.timingFunction
+            context.allowsImplicitAnimation = true
+            old?.animator().alphaValue = old === view ? 1 : 0
+            view.animator().alphaValue = 1
+            if let target { window.animator().setFrame(target, display: true) }
+        }, completionHandler: { finish() })
+    }
+
+    /// Ends a running switch at once (the next switch, or a test, does not wait for it).
+    func finishTransition() { pendingFinish?() }
+
+    /// The window frame that fits page `id`, with the window's top-left corner where it is. Nil when the view is
+    /// in no window or the height already fits.
+    private func targetWindowFrame(for id: String) -> NSRect? {
+        guard let window else { return nil }
+        let delta = Self.size(for: id).height - bounds.height
+        guard abs(delta) > 0.5 else { return nil }
+        var frame = window.frame
+        frame.size.height += delta
+        frame.origin.y -= delta
+        return frame
+    }
+
+    private func pageFrame(_ id: String) -> NSRect {
+        let height = Self.pages.first { $0.id == id }?.height() ?? 0
+        return NSRect(x: 0, y: Self.stripHeight, width: bounds.width, height: height)
+    }
+
+    /// Re-reads the visible page (the Settings window was shown again).
+    func refresh() { currentPage?.refresh() }
+
+    @objc private func tabPressed(_ sender: SettingsTabButton) {
+        guard let index = tabButtons.firstIndex(where: { $0 === sender }) else { return }
+        select(Self.pages[index].id)
+    }
+
+    override func layout() {
+        super.layout()
+        let gap: CGFloat = 4
+        let total = CGFloat(tabButtons.count) * Self.tabWidth + CGFloat(tabButtons.count - 1) * gap
+        var x = (bounds.width - total) / 2
+        for button in tabButtons {
+            button.frame = NSRect(x: x, y: 8, width: Self.tabWidth, height: 58)
+            x += Self.tabWidth + gap
+        }
+        // Pages hang from the strip at their own height (the window may be mid-resize), never stretched to the window.
+        for page in Self.pages {
+            if let view = pageViews[page.id], view.superview === self { view.frame = pageFrame(page.id) }
+        }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        ScribbleTexture.fillPaper(ctx, rect: bounds, dark: dark, scale: window?.backingScaleFactor ?? 2)
+        let y = Self.stripHeight - 1
+        ctx.addPath(ScribblePen.curve(through: ScribblePen.linePoints(
+            from: CGPoint(x: 16, y: y), to: CGPoint(x: bounds.width - 16, y: y),
+            seed: AereTheme.seed(for: "settingsTabs.rule"), wobble: 0.5)).cgPath)
+        ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
+        ctx.setLineWidth(AereTheme.hairline)
+        ctx.strokePath()
+    }
+}

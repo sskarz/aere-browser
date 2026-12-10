@@ -1,0 +1,4100 @@
+# Bugs and Technical Lessons
+
+Every significant bug, SDK quirk, build failure, or architectural pitfall encountered while building Aere Browser is documented here with exact root causes, affected files, fixes, and verification steps.
+
+---
+
+## Entry Template
+
+```markdown
+## [YYYY-MM-DD] Short Descriptive Title
+- **Area:** (Repo / Xcode / WebKit / AppKit / SwiftUI / Persistence / E2E)
+- **Symptom:** What failed or behaved unexpectedly (exact error message / observation).
+- **Root Cause:** Why it happened at the code/SDK/system level.
+- **Files / Symbols:** Exact paths, build settings, or APIs involved.
+- **Fix / Mitigation:** What was changed or enforced to resolve it.
+- **Verification:** Command or test confirming the fix.
+```
+
+---
+
+## M1 Foundation Findings
+
+### 1. Nested `.git` Repo + Identical Parent/Child Folder Name Collision (`Aere Browser/Aere Browser/`)
+- **Area:** Repo / Git
+- **Symptom:** Running `git status` at the repository root showed `Aere Browser/` as a single untracked directory (sub-repository boundary), while inside `Aere Browser/` existed a second `.git` repo (`269bcac`) and an inner source folder *also* named `Aere Browser/`. Naively moving `Aere Browser/Aere Browser` to `browser/` collides with the outer `Aere Browser/` wrapper. Additionally, the nested `.git` repo had already committed `Aere Browser.xcodeproj/xcuserdata/sanskarthapa.xcuserdatad/xcschemes/xcschememanagement.plist`.
+- **Root Cause:** Xcode's "Create Git repository on my Mac" option created a nested `.git` inside the wrapper directory that shared the project name, and committed user-specific `xcuserdata/` before `.gitignore` rules applied.
+- **Files:** `Aere Browser/.git/`, `Aere Browser/Aere Browser/`, `Aere Browser/Aere Browser.xcodeproj/`, `.gitignore`.
+- **Fix:** Deleted `Aere Browser/.git`, moved the inner `Aere Browser` via a temporary name (`.tmp-aere-browser-src`), moved `Aere Browser.xcodeproj` up, `rmdir`-ed the empty wrapper, renamed `.tmp-aere-browser-src` back to `Aere Browser`, added `*.xcuserstate` alongside `xcuserdata/` in `.gitignore`, and committed cleanly on root `main` under the owner's identity.
+- **Verification:** `git ls-files` lists zero `xcuserdata/`/`*.xcuserstate` paths; `find . -maxdepth 3 -name .git` returns only `./.git`; `xcodebuild -list -project "Aere Browser.xcodeproj"` succeeds.
+
+### 2. Xcode `project.xcproj` JSON Format, `"membership-exceptions"`, Product Types & Shared Scheme
+- **Area:** Xcode / Build System
+- **Symptom:**
+  1. Expecting a `project.pbxproj` fails (file does not exist); strict JSON parsers (`python3 -m json.tool`, `jq`) fail on `project.xcproj` due to trailing commas.
+  2. Placing `Info.plist` and `Aere_Browser.entitlements` inside the folder-synchronized `Aere Browser/` directory without exclusions triggered `warning: The Copy Bundle Resources build phase contains this target's Info.plist file` and copied `Info.plist` into `Contents/Resources/`.
+  3. Using `"ui-testing"` instead of `"bundle.ui-testing"` (or omitting `bundle.` on `"bundle.unit-test"`) fails product-type resolution; CLI `xcodebuild test` also requires a shared `.xcscheme` under `xcshareddata/xcschemes/`.
+- **Root Cause:** Xcode 27.x defaults new projects to `project.xcproj` (JSON with trailing commas) using `"kind": "folder"` target membership, strips `"com.apple.product-type."` from `DarwinProductTypes.xcspec` (`"application"`, `"bundle.unit-test"`, `"bundle.ui-testing"`), and auto-bundles every file inside a `"kind": "folder"` directory unless excluded via `"membership-exceptions"`.
+- **Files:** `Aere Browser.xcodeproj/project.xcproj`, `Aere Browser.xcodeproj/xcshareddata/xcschemes/Aere Browser.xcscheme`, `Aere Browser/Info.plist`, `Aere Browser/Aere_Browser.entitlements`.
+- **Fix:** Added `"membership-exceptions"` excluding `Aere_Browser.entitlements` and `Info.plist` from target `Aere Browser`; used `"bundle.unit-test"` (`TEST_HOST` / `BUNDLE_LOADER`) for `Aere BrowserE2ETests` and `"bundle.ui-testing"` (`TEST_TARGET_NAME`) for `Aere BrowserUITests`; formatted with `xcprojformatter --update`; committed shared `Aere Browser.xcscheme` with `Aere BrowserE2ETests` enabled (`skipped = "NO"`) and `Aere BrowserUITests` skipped (`skipped = "YES"`).
+- **Verification:** `xcodebuild build-for-testing` compiles all 3 targets with zero warnings; `Contents/Resources/` does not contain `Info.plist`.
+
+### 3. `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor` + `MEMBER_IMPORT_VISIBILITY` in Swift 5.0 Mode
+- **Area:** Swift Concurrency / Build
+- **Symptom:**
+  1. Passing a non-escaping `condition: () -> Bool` into `@MainActor func waitUntil(...) async -> Bool` failed compilation with `error: escaping local function captures non-escaping value` under `-default-isolation=MainActor` + `NonisolatedNonsendingByDefault`.
+  2. Stored `NWListener?` properties on `LocalHTTPFixtureServer` defaulted to `@MainActor`, triggering `main actor-isolated property can not be mutated/referenced from a nonisolated context` inside `nonisolated` start/stop/callback methods.
+  3. Symbols previously available via transitive imports failed to resolve without explicit `import` statements.
+- **Root Cause:** The project template sets `SWIFT_VERSION = 5.0` alongside `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor`, `SWIFT_APPROACHABLE_CONCURRENCY = YES`, and `SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES`.
+- **Files:** `Aere Browser.xcodeproj/project.xcproj`, `Aere BrowserE2ETests/Harness/LocalHTTPFixtureServer.swift`, `Aere BrowserE2ETests/Harness/TestDriver.swift`, `Aere BrowserE2ETests/Harness/AereE2ETestCase.swift`.
+- **Fix:** Marked async predicate parameters `@escaping` (`condition: @escaping () -> Bool`); moved all `LocalHTTPFixtureServer` mutable state inside a `private struct State: @unchecked Sendable` guarded by `OSAllocatedUnfairLock` with `nonisolated` methods and `@Sendable` `NWListener`/`NWConnection` callbacks; added explicit `import` declarations in every file.
+- **Verification:** Clean `xcodebuild build-for-testing` with zero concurrency warnings or errors.
+
+### 4. `async tearDown()` Deadlock on `continueAfterFailure = false` Under `MainActor` Isolation
+- **Area:** E2E / XCTest
+- **Symptom:** When a `@MainActor` `XCTestCase` used `override func tearDown() async throws` and `continueAfterFailure = false`, an intentional `XCTAssertEqual` failure inside an `async` test method caused the host process to hang indefinitely. Sampling the stalled process showed the main thread blocked in `-[XCTestCase _interruptTest] -> -[XCTestCase _performTearDownSequenceWithSelector:...] -> +[XCTWaiter _synchronouslyWaitForTimeInterval:]` waiting for the `async` `tearDown` Task to resume on `MainActor`, while `MainActor` was blocked inside the interrupted test frame.
+- **Root Cause:** `XCTestCase` runs synchronous Objective-C tearDown dispatch (`_synchronouslyWaitForTimeInterval:`) when interrupting a failing test (`continueAfterFailure = false`), which deadlocks if `tearDown()` requires hopping back onto an already-occupied `MainActor`.
+- **Files:** `Aere BrowserE2ETests/Harness/AereE2ETestCase.swift`, `Aere BrowserUITests/Harness/AereUITestCase.swift`.
+- **Fix:** Switched `AereE2ETestCase` and `AereUITestCase` from `setUp() async throws` / `tearDown() async throws` to synchronous `setUpWithError() throws` / `tearDownWithError() throws`.
+- **Verification:** Tests start, fail fast (when assertions fail), and tear down cleanly without hanging.
+
+### 5. SwiftUI `WindowGroup` Pre-Populating `window.identifier` & `.accessory` vs `.prohibited` Activation Policy
+- **Area:** AppKit / SwiftUI / E2E
+- **Symptom:**
+  1. Checking `if window.identifier == nil` inside `WindowAccessor` skipped setting `"aere.mainWindow"` because SwiftUI had already pre-populated `window.identifier` with `"SwiftUI.WindowGroup<Aere_Browser.ContentView>-1-AppWindow-1"`.
+  2. Setting `NSApp.setActivationPolicy(.prohibited)` suppresses GUI window creation altogether, whereas default `.regular` shows a Dock icon and can steal foreground focus during test runs.
+- **Root Cause:** SwiftUI assigns an internal `WindowGroup` identifier before `NSView.viewDidMoveToWindow()` fires, and AppKit forbids window display under `.prohibited`.
+- **Files:** `Aere Browser/Aere_BrowserApp.swift`, `Aere Browser/ContentView.swift`.
+- **Fix:** Unconditionally assigned `window.identifier = NSUserInterfaceItemIdentifier("aere.mainWindow")` and `window.setAccessibilityIdentifier("aere.mainWindow")` inside `AereAppController.configureMainWindow(_:)`. Used `NSApp.setActivationPolicy(.accessory)` paired with `window.orderBack(nil)`, `NSApp.deactivate()`, and `NSApplication.didBecomeActiveNotification` / `NSWindow.didBecomeKeyNotification` observers so `NSApp.isActive == false` and `window.isKeyWindow == false` while keeping a real live `NSWindow` backing store.
+- **Verification:** `FoundationSmokeE2ETests` verifies `NSApp.activationPolicy() == .accessory`, `!NSApp.isActive`, `!mainWindow.isKeyWindow`, `mainWindow.identifier?.rawValue == "aere.mainWindow"`, and valid off-screen `NSBitmapImageRep` capture.
+
+### 6. macOS 26+ SwiftUI `WebView`/`WebPage` API Gaps & `WKWebView` Platform Quirks
+- **Area:** WebKit / SDK
+- **Symptom / Finding:**
+  1. SwiftUI `WebView`/`WebPage` (`_WebKit_SwiftUI`) lacks `interactionState`, `createWebViewWithConfiguration`, `find(_:configuration:)`, `WKDownloadDelegate`, `pageZoom`, `obscuredContentInsets`, and `WKWebExtensionTab.webView(for:)`.
+  2. `MACOSX_DEPLOYMENT_TARGET` defaulted to `27.2` in the template while targeting `macOS 26.0+`; newer SDK methods like `WKWebView.load(_ url: URL)` are `@available(macOS 27.0, *)`.
+  3. `WKWebViewConfiguration.allowsPictureInPictureMediaPlayback` is iOS-only (`#if TARGET_OS_IPHONE`), and macOS `WKWebView` has `closeAllMediaPresentations()` to exit PiP but no public `enterPictureInPicture()`.
+  4. `WKUserContentController` provides `addUserScript(_:)` and `removeAllUserScripts()` with no single-script removal.
+  5. `WKWebsiteDataStore(forIdentifier:)` throws an Objective-C `NSInvalidArgumentException` on an all-zero UUID, and `removeDataStore(forIdentifier:)` fails if any `WKWebView` still holds the store.
+- **Root Cause:** Verified directly against `WebKit.framework/Headers/*.h`, `WebKit.swiftinterface`, and `_WebKit_SwiftUI.swiftinterface` in `MacOSX27.3.sdk`.
+- **Fix:** Use AppKit `WKWebView` behind `TabEngine`; set `MACOSX_DEPLOYMENT_TARGET = 26.0` and use `load(URLRequest(url:))` (guarding 27.0+ APIs with `#available`); rebuild scripts or use an isolated `WKContentWorld` message bridge for Boosts; generate non-zero `UUID()`s and tear down `WKWebView`s before deleting Profiles; trigger PiP via JS (`requestPictureInPicture()`) on user gesture.
+
+### 7. App Sandbox Blocking Loopback `NWListener` Tests & Host `XCUITest` Automation Mode Lockout
+- **Area:** Entitlements / E2E
+- **Symptom / Finding:**
+  1. Template `project.xcproj` shipped with `ENABLE_APP_SANDBOX = YES` and no `.entitlements` / `com.apple.security.network.client`, blocking outbound network and `127.0.0.1` loopback HTTP fixtures in `WKWebView`.
+  2. Running `XCUITest` (`Aere BrowserUITests`) invokes macOS Automation Mode (`xcrun automationmodetool` / `DevToolsSecurity`), locking out the user's desktop, mouse, and keyboard during test execution.
+- **Root Cause:** Xcode's macOS app template enables App Sandbox without network entitlements by default, and `XCUITest` requires desktop-hijacking Automation Mode on macOS.
+- **Fix:** Set `ENABLE_APP_SANDBOX = NO` and keep `ENABLE_HARDENED_RUNTIME = YES` with explicit TCC usage strings in `Info.plist`. Switched continuous automated E2E verification to non-intrusive App-Hosted `Aere BrowserE2ETests` (`TEST_HOST`), keeping `Aere BrowserUITests` strictly compile-only (`skipped = "YES"` in `Aere Browser.xcscheme`) unless explicitly authorized by the user.
+- **Verification:** `xcodebuild test -project "Aere Browser.xcodeproj" -scheme "Aere Browser" -destination "platform=macOS" -only-testing:"Aere BrowserE2ETests"` executes silently without triggering Automation Mode or stealing desktop focus.
+
+### 8. `TEST_HOST` Multi-Session `NSWindow` Lifecycle, SQLite Teardown & In-Process `NSHostingView` Accessibility
+- **Area:** AppKit / SwiftUI / SwiftData / E2E
+- **Symptom:**
+  1. Adding a `WKWebView` directly to `NSHostingController.view` logged `[SwiftUI] Adding 'WKWebView' as a subview of NSHostingController.view is not supported`.
+  2. Wrapping `NSHostingController` inside a plain `containerVC.view = commonContainer` without `preferredContentSize` shrank `commonContainer.bounds` to `(0, 0)`, breaking `bitmapImageRepForCachingDisplay` and layout.
+  3. Calling `orderBack(nil)` across all `NSApp.windows` revived previously closed/ordered-out windows (`contentView == nil`) from earlier tests in the same `TEST_HOST` process.
+  4. Deleting `/tmp/aere-uitest-<uuid>/` while SwiftData/CoreData still held open SQLite/WAL descriptors or background persistent-history tasks logged `BUG IN CLIENT OF libsqlite3.dylib: database integrity compromised by API violation: vnode unlinked while in use`, `CoreData: error: (6922) I/O error ... SQLite error code:6922`, and `NSSQLPersistentHistoryChangeRequestContext ... unable to open database file`.
+  5. In-process `accessibilityChildren()` on `NSHostingView` does not materialize pure SwiftUI `AccessibilityNode`s without an external Accessibility client (`AXEnhancedUserInterface`).
+- **Root Cause:** AppKit retains closed windows in `NSApp.windows` briefly, `orderBack(nil)` makes an ordered-out window visible again, `NSViewController` sizes its window to `preferredContentSize` when `translatesAutoresizingMaskIntoConstraints` views have no constraints, `modelContainer.erase()` triggered CoreData persistent-history work against a store directory about to be deleted, and `TestDriver`'s `accessibilityChildren()` / `performClick` / `captureBitmap` traversals placed autoreleased `NSButton` -> `Coordinator` -> `ContentView` -> `ModelContext` -> `ModelContainer` references into `XCTest`'s outer autoreleasepool, preventing `ModelContainer` deallocation until after `teardownTestSession` unlinked the directory.
+- **Files:** `Aere Browser/Aere_BrowserApp.swift`, `Aere Browser/ContentView.swift`, `Aere BrowserE2ETests/Harness/TestDriver.swift`.
+- **Fix:**
+  1. Host `NSHostingController` as a child of a plain `NSViewController` (`preferredContentSize = contentFrame.size`, `window.setContentSize(contentFrame.size)`) so `window.contentView` is a plain `NSView` common superview above `NSHostingController.view`.
+  2. Track `activeMainWindow` explicitly on `AereAppController`, clear `identifier`/`accessibilityIdentifier` on `teardownTestSession`, and only call `orderBack(nil)` on windows where `window.isVisible` is already true.
+  3. Wrap `startTestSession` and `TestDriver` AppKit/accessibility/bitmap traversals in `autoreleasepool`, evict `hostingController.rootView = AnyView(EmptyView())` + `layoutSubtreeIfNeeded()` and clear `firstResponder` before detaching windows, omit `modelContainer.erase()` before deleting `previousRoot`, swap `modelContainer = Self.makeInMemoryModelContainer()`, and drain `RunLoop.current` until `weakContainer == nil` before calling `FileManager.default.removeItem(at: previousRoot)`.
+  4. Expose AppKit `NSView` controls (`NSButton`, `NSTextField`, or `NSViewRepresentable` anchors) for in-process `TestDriver` accessibility queries and clicks.
+- **Verification:** `xcodebuild test -project "Aere Browser.xcodeproj" -scheme "Aere Browser" -destination "platform=macOS" -only-testing:"Aere BrowserE2ETests"` executes 3/3 `FoundationSmokeE2ETests` with zero `vnode unlinked`, zero `CoreData: error`, and zero `SQLite error` messages.
+
+### 9. E2E Harness Isolation, `XCTestConfigurationFilePath` Preservation, HTTP `Content-Length` Framing & Loopback Binding
+- **Area:** E2E Harness / Networking / Swift 6 Concurrency
+- **Symptom / Finding:**
+  1. `AereE2ETestCase.startSession` built `mergedEnv` without preserving `XCTestConfigurationFilePath`, flipping `AereLaunchOptions.isXCTestHost` from `true` to `false` inside `TEST_HOST`, invalidating `WindowGroup` and bypassing the `didBecomeKeyNotification` guard in `AereAppDelegate` (and leaving `WindowAccessor` callbacks unguarded).
+  2. Two `/tmp/aere-uitest-*` directories and `~/Library/Preferences/com.sanskarthapa.Aere-Browser.uitest.*.plist` files leaked per `xcodebuild test` run: (a) `TEST_HOST` bootstrap created an initial `/tmp/aere-uitest-<UUID_0>/` store and plist before `startTestSession`, (b) `relaunchSession(storageID:)` skipped deleting the prior unrelated ephemeral directory whenever `storageID != nil`, and (c) `UserDefaults.removePersistentDomain(forName:)` left behind 42/74-byte `.plist` files on disk. Additionally, `--ui-testing-storage-id=` accepted unvalidated strings (`../../evil`) against unstandardized `previousRoot.path`.
+  3. `LocalHTTPFixtureServer.receiveHTTPRequest` responded and cancelled `NWConnection` immediately after `\r\n\r\n` without draining `Content-Length` body bytes (causing `NSURLErrorDomain -1005` / `EPIPE` on multi-chunk `POST` bodies), and `.secondary` (`localhost`) omitted `requiredLocalEndpoint`, binding wildcard `*:port`.
+  4. `TestDriver.waitForCondition` called `RunLoop.current.run(mode:before:)` inside a helper invoked from an `async` context (`NS_SWIFT_UNAVAILABLE_FROM_ASYNC`).
+- **Files:** `Aere Browser/Aere_BrowserApp.swift`, `Aere BrowserE2ETests/Harness/AereE2ETestCase.swift`, `Aere BrowserE2ETests/Harness/TestDriver.swift`, `Aere BrowserE2ETests/Harness/LocalHTTPFixtureServer.swift`, `Aere BrowserUITests/Harness/LocalHTTPFixtureServer.swift`, `Aere BrowserE2ETests/Smoke/FoundationSmokeE2ETests.swift`.
+- **Fix:**
+  1. Preserve `XCTestConfigurationFilePath` in `AereE2ETestCase.startSession` and fall back to `ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"]` in `AereLaunchOptions.parse`; guard `configureMainWindow(_:)` with `guard !launchOptions.isXCTestHost || window === activeMainWindow else { return }`.
+  2. Skip directory creation and `UserDefaults` writes during `TEST_HOST` bootstrap (`AereAppController.init()` uses `makeInMemoryModelContainer()` when `isXCTestHost`); in `relaunchSession(storageID:)`, only preserve storage when `activeSessionStorageRoot?.lastPathComponent == "aere-uitest-\(storageID!.uuidString)"`; clear suite keys via `CFPreferencesSetValue(..., nil, ...)` + `CFPreferencesSynchronize` and delete `~/Library/Preferences/<suite>.plist` (avoiding `removePersistentDomain(forName:)`, which writes an empty 42-byte `{}` plist via `cfprefsd`); validate `--ui-testing-storage-id=` against `[A-Za-z0-9_-]+` (rejecting `/` and `..`) and verify `previousRoot.standardizedFileURL.path.hasPrefix("/tmp/aere-uitest-")`.
+  3. Parse `Content-Length` in `LocalHTTPFixtureServer` and accumulate bytes until `headerEndOffset + contentLength` before routing/responding/cancelling (recording `body: Data`), and bind `.secondary` to `.ipv6(.loopback)` (`[::1]:0`).
+  4. Replace `pumpRunLoopOnce()` in `TestDriver.waitForCondition` with `await Task.yield()` + `try? await Task.sleep(for: .milliseconds(pollIntervalMilliseconds))`.
+- **Verification:** `FoundationSmokeE2ETests` verifies `isXCTestHost == true`, 1 MB multi-chunk `POST` on both `127.0.0.1` and `localhost`, and `storageID` sanitization; `lsof` confirms loopback-only `127.0.0.1` + `[::1]` listeners; post-test checks confirm 0 `/tmp/aere-uitest-*` directories and 0 `com.sanskarthapa.Aere-Browser.uitest.*.plist` files remain.
+
+
+---
+
+## M2 Logo & Design System Findings
+
+### 10. `NSBitmapImageRep.colorAt(x:y:)` Mislabels Captured Pixels (Colours Read Back Desaturated)
+- **Area:** E2E Harness / Colour Management
+- **Symptom:** The logo's red cursor (`#C92A2A`) captured with `cacheDisplay(in:to:)` read back as roughly `#C74F42` (sRGB 0.78, 0.31, 0.26), so a "has red pixels" assertion found 0 %. Ink (neutral grey) passed, which hid the problem in M1's luminance checks.
+- **Root Cause:** `bitmapImageRepForCachingDisplay(in:)` creates a rep in the display's colour space (here "Color LCD" / Display P3) and stores correct display values (0.725, 0.227, 0.200). But `colorAt(x:y:)` returns an `NSColor` tagged as *generic calibrated RGB*, not the rep's `colorSpace`, so `.usingColorSpace(.sRGB)` converts from the wrong profile. Reproduced outside the app with a 50 × 50 view filled with sRGB `#C92A2A`, layer-backed or not.
+- **Files:** `Aere BrowserE2ETests/Harness/TestDriver.swift`, `Aere BrowserE2ETests/Smoke/DesignSystemSmokeE2ETests.swift`.
+- **Fix:** `TestDriver.srgbColor(in:x:y:)` reads the raw components from `colorAt` and rebuilds the colour with `NSColor(colorSpace: bitmap.colorSpace, components:count:)` before converting to sRGB. `averageRelativeLuminance` and `pixelDiffRatio` use it too. Never call `colorAt(...)?.usingColorSpace(.sRGB)` directly in tests.
+- **Verification:** Logo test finds ≥ 1 % `#C92A2A`-range pixels; bezel test reads the blue Space ring as blue.
+
+### 11. Debug Builds Ship a Thinned `AppIcon.icns` (256 px Max)
+- **Area:** Asset Catalog / Packaging
+- **Symptom:** A test loading `Contents/Resources/AppIcon.icns` found only 16–256 px images even though all 10 PNG slots (up to 1024 px) were in the asset catalog.
+- **Root Cause:** In Debug, `actool` writes a reduced standalone `.icns`; the complete set lives in `Assets.car` (confirmed with `xcrun assetutil --info …/Assets.car`, which lists `icon_512x512@2x.png` at 1024 px).
+- **Fix:** Tests check `NSImage(named: "AppIcon")` (backed by `Assets.car`) for 16, 32, 64, 128, 256, 512 and 1024 px representations and render the 1024 px rep to check brand colours.
+
+### 12. Visual Tests Must Pin the Appearance
+- **Area:** E2E Tests
+- **Symptom:** The logo "has ink" assertion saw 0 % dark pixels on the developer's machine.
+- **Root Cause:** The Mac was in Dark Mode, so the session inherited `darkAqua` and the ink was chalk (`#F2F0E8`). Tests passed or failed depending on the host's appearance.
+- **Fix:** Any test that asserts on colours relaunches with `-AppleInterfaceStyle Light` (or `Dark`) via `relaunchSession(storageID: nil, arguments: [...])`. `startTestSession` resets `NSApp.appearance` to `nil` when no style is passed, so one test's choice can't leak into the next.
+
+### 13. Animating Views Under the Test Host: Occlusion and When Time Is Sampled
+- **Area:** Motion / E2E
+- **Finding:** `AereBrowserMarkView` pauses its display link when its window is occluded (battery). Test-host windows are ordered *behind* the user's apps on purpose, so they are reported as occluded and would never animate; and a display link that renders frames into the layer is invisible to `cacheDisplay`, which calls `draw(_:)` directly.
+- **Fix:** (1) The occlusion check is skipped when `AereLaunchOptions.current.isXCTestHost`. (2) The display link only sets `needsDisplay`; the animation time is computed inside `draw(_:)` from `CACurrentMediaTime() - startTime`, so each `cacheDisplay` call renders the frame for "now". Two captures 450 ms apart differ while animating and are identical under `--reduce-motion`.
+
+### 14. Sharing One Swift File Between the App and a Command-Line Generator
+- **Area:** Tooling / Swift Concurrency
+- **Finding:** `swift tools/make-aere-browser-icon.swift` can only compile one file, but the icon generator must reuse the app's `AereBrowserMarkGeometry.swift` so the icon and in-app mark stay identical. With several files, top-level code is only allowed in `main.swift`.
+- **Fix:** `tools/make-aere-browser-icon.sh` runs `xcrun swiftc -parse-as-library tools/make-aere-browser-icon.swift "Aere Browser/Design/AereBrowserMarkGeometry.swift"` and the generator uses `@main struct MakeAereBrowserIcon`. The shared file imports only CoreGraphics/Foundation and is declared `nonisolated enum`, which is required in the app (default `MainActor` isolation) and harmless in the standalone build. SourceKit in the editor shows "Cannot find type 'AereBrowserMarkGeometry'" / "'main' attribute cannot be used…" for the generator because it indexes the file alone; the real build is clean.
+
+### 15. `Shape` Conformances Under Default `MainActor` Isolation
+- **Area:** Swift Concurrency
+- **Finding:** With `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor`, an unannotated `struct Foo: Shape` becomes a main-actor type. `Shape` is `Sendable` and SwiftUI may call `path(in:)` off the main actor during animation, so the ported Aere shapes (`ScribbleRoughRect`, `ScribbleZigzag`, `ScribbleWipeShape`, …) and the pure helpers (`ScribbleNoise`, `ScribblePen`, `ScribbleEase`, `AereTheme`, `SpaceTheme`) are declared `nonisolated`. Caches that mutate state (`ScribbleTexture.cache`) stay main-actor (default) and are only touched from views.
+
+---
+
+## M3 Browser Shell Findings
+
+### 16. Hidden Standard Window Buttons Make `performClose:` / `performMiniaturize:` / `performZoom:` Beep
+- **Area:** AppKit window chrome
+- **Symptom:** Pressing the Scribble close button beeped, and the window stayed open. Minimise did the same.
+- **Root Cause:** `NSWindow.perform*` simulates a click on the matching *standard* button. `BrowserWindow` hides those buttons (`standardWindowButton(_:)?.isHidden = true`) so it can draw its own. With no visible button there is nothing to click, so AppKit beeps and does nothing.
+- **Fix:** `TrafficLightButton.performWindowAction` calls the real operations:
+  - close: asks `window.delegate?.windowShouldClose(_:)`, then calls `close()`;
+  - minimise: `miniaturize(nil)`;
+  - zoom: `zoom(nil)`, or `toggleFullScreen(nil)` when ⌥ is held.
+- **Rule:** never route custom traffic lights through `perform*` while the standard buttons are hidden.
+
+### 17. `TestDriver.pressElement` Re-Showed a Window the Press Had Just Closed
+- **Area:** E2E harness
+- **Symptom:** After pressing `aere.closeWindowButton`, the window was still in `NSApp.windows` and was visible again.
+- **Root Cause:** After every press, `TestDriver.enforceNonIntrusive` called `orderBack(nil)` on the window so it stayed behind the user's apps. `orderBack` on a window that is ordered out puts it back on screen.
+- **Fix:** `enforceNonIntrusive` only calls `orderBack` when `window.isVisible`. This is the same rule as M1 lesson 8 in `AereAppController`, now applied in the driver.
+
+### 18. Occluded Test-Host Windows Run AppKit Animations Extremely Slowly (Zoom Took ~73 s)
+- **Area:** E2E / AppKit animation
+- **Symptom:** `window.zoom(nil)` in the traffic-light test blocked for about 73 s.
+- **Root Cause:** The test host keeps its windows behind other apps, so they are fully occluded. AppKit's synchronous frame animation (`zoom`, `setFrame(_:display:animate:true)`) is driven by display refreshes that an occluded window barely gets.
+- **Fix:**
+  - Under the XCTest host, `BrowserWindowController` sets `window.animationBehavior = .none`.
+  - `BrowserWindow.zoom(_:)` is overridden to switch instantly between the saved frame and `screen.visibleFrame` (`setFrame(…, display: true, animate: false)`).
+  - Outside tests the system zoom is used unchanged.
+- **Remaining quirk:** once a window has been zoomed to screen size while occluded, the *next* synchronous display of a control on it stalls for about 8 s in WindowServer.
+  - The traffic-light test restores the frame with `setFrame` before it presses anything else.
+  - The test that runs next (sidebar) still takes about 8.7 s in the full suite, against 0.47 s on its own.
+  - This only costs time; nothing fails. Avoid making test windows screen-sized.
+- **Update (M4):** the real cause of both the ~73 s zoom and the ~8 s follow-up stall was the checker-shadow drawing, not the frame animation. See #25. With `fillChecker` drawing a tiled image, the traffic-light test takes 0.4 s and the sidebar test that follows takes 0.57 s in the full suite.
+
+### 19. `_killWebContentProcess` Doesn't Exercise the Crash Path; SIGKILL Does
+- **Area:** WebKit / E2E
+- **Symptom:** `webViewWebContentProcessDidTerminate(_:)` was never called after the private `_killWebContentProcess` selector. WebKit logged the termination as "requested by client", so no crash UI appeared.
+- **Root Cause:** WebKit treats a client-requested termination differently from a real crash. It is not reported as a crash to the navigation delegate in the same way.
+- **Fix:**
+  - The crash test reads each tab's WebContent PID with `value(forKey: "_webProcessIdentifier")`.
+  - It asserts that two tabs have **different** PIDs (WebKit uses a process per site here, so killing one tab's process can't take down the other).
+  - It then sends `kill(pid, SIGKILL)`.
+  - The delegate fires, `TabWebState.isCrashed` becomes true, the banner shows in that tab only, the other tab still evaluates JS, and "Reload Page" recovers.
+- **Scope:** private KVC keys are used in tests only, never in the app.
+
+### 20. `@Observable` Setters Notify Even When the Value Is Unchanged
+- **Area:** Observation / performance
+- **Finding:** The Observation macro's generated setter calls `withMutation` on every assignment; it does not compare old and new values. KVO for `estimatedProgress` / `isLoading` / `title` repeats values often, so writing each callback straight into `TabWebState` would re-run every `ObservationLoop` watching that property — the tab row, header and address pill — at progress-tick rate.
+- **Fix:** every KVO sync in `WebKitTab` goes through `assign(_ keyPath:_ value:)`, which writes only when `state[keyPath: keyPath] != value`.
+- **Rule:** never assign unconditionally into an `@Observable` from a high-frequency source.
+
+### 21. Driving Web Pages from Tests with `evaluateJavaScript`
+- **Area:** E2E / WebKit
+- **Findings:**
+  1. **Blocking dialogs.** `evaluateJavaScript("button.click()")` on a button that calls `alert` / `confirm` / `prompt` doesn't return until the dialog is answered. The test would wait forever for a reply it is meant to send.
+     - **Fix:** the dialog test clicks through `setTimeout(function () { el.click(); }, 0); 0`. The script returns at once, and the dialog then shows up as `TabWebState.pendingPrompt`.
+  2. **User gesture.** Script run through `evaluateJavaScript` is treated as user-initiated. A `.click()` on a link arrives as a `.linkActivated` navigation, and `window.open` isn't blocked as an unrequested popup. Popup and `target=_blank` tests therefore follow the same path as a real click.
+     - **Limit:** for the same reason these tests can't show that *script-initiated* navigations are refused. The rule that external schemes need a user action is tested with an address typed into the Command Bar (`userInitiatedURL`).
+  3. **End scripts with `; 0`.** A script whose last value is `undefined` (e.g. `.click()` or `.focus()`) or not serialisable (a DOM element) makes Swift's async `evaluateJavaScript` throw ("unsupported type"), because its result is non-optional `Any`. Scripts used only for their side effects end with `; 0`.
+
+### 22. A Transparent Sidebar Captured as Black
+- **Area:** E2E bitmap capture / drawing
+- **Symptom:** In light mode the sidebar's captured region had a luminance of about 0.05.
+- **Root Cause:** `cacheDisplay(in:to:)` on a subview renders only that subview and its children into a fresh bitmap. A view that doesn't draw its own background leaves transparent pixels, and those read back as black. The paper was being drawn by the parent (`BrowserRootView`).
+- **Fix:** `SidebarView` is opaque (`isOpaque = true`) and draws its own paper with `ScribbleTexture.fillPaper(…, phase:)`. The dot-grid phase is computed from its position in the root view, so the dots stay continuous across the boundary with no visible seam.
+
+### 23. `MemberImportVisibility` and `ScribblePen` Paths
+- **Area:** Build
+- **Symptom:** "Property 'cgPath' is not available due to missing import of defining module 'SwiftUI'" in new AppKit shell files.
+- **Root Cause:** `ScribblePen` returns SwiftUI `Path`. With `SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES`, a file can only use `Path.cgPath` if it imports SwiftUI itself, even when another file in the module already does.
+- **Fix:** every AppKit file that draws with `ScribblePen` imports `SwiftUI` alongside `AppKit`.
+
+### 24. Comparing Loaded URLs in Tests
+- **Area:** E2E
+- **Symptom:** The Foundation external-URL test failed: `http://127.0.0.1:PORT` ≠ `http://127.0.0.1:PORT/`.
+- **Root Cause:** WebKit normalises an empty path to `/`.
+- **Fix:** tests wait for the page title (`Aere Fixture Home`) or compare `url.path`, never raw URL strings.
+
+---
+
+## M4 Persistence, Profiles & Spaces Findings
+
+### 25. Checker Shadows Drawn as Thousands of Rects Stalled Rendering for Over a Minute
+- **Area:** CoreGraphics / CoreAnimation
+- **Symptom:** After `zoom` made the test window screen-sized, the next display of the window blocked the main thread for about 76 s.
+- **Root Cause:** `ScribbleTexture.fillChecker` added one `CGRect` per checker cell to a path and filled it. A card shadow the size of a zoomed window has tens of thousands of cells. When the layer's drawing is turned into a CoreAnimation shape, the rects are unioned, and that cost grows roughly quadratically with the number of rects.
+- **Fix:**
+  - `fillChecker` clips to the area and draws the cached 2×2-cell `checker` tile once, with `ctx.draw(tile, in:byTiling: true)`.
+  - The tile origin snaps to the user-space grid (`floor(minX / 2cell) · 2cell`), so shadows don't crawl as their views move.
+  - Cells smaller than 2 device pixels still fall back to a 50 % alpha fill.
+- **Rule:** never build a path whose element count grows with the view's area. Tile an image instead.
+
+### 26. `WKWebsiteDataStore(forIdentifier:)` Writes Outside the Test Sandbox
+- **Area:** WebKit / E2E isolation
+- **Symptom:** After a test run, `~/Library/WebKit/com.sanskarthapa.Aere-Browser/WebsiteDataStore/` held one directory per test profile. `--ui-testing` redirects only our own files to `/tmp`.
+- **Root Cause:** WebKit chooses the location of identifier-based stores itself. No API lets the app place them under `/tmp`.
+- **Fix:**
+  - `WebKitTabEngine.instantiatedDataStoreIDs` records every identifier this process opened.
+  - Session teardown runs `workspace.shutdown()` and `store.close()`, then removes exactly those stores with `WKWebsiteDataStore.remove(forIdentifier:)`. It spins the run loop for up to 5 s each.
+  - Stores that can't be removed yet go into `pendingTestDataStoreRemovals`, which the class-level `AereE2ETestCase.tearDown()` retries.
+- **Check:** after a full run, `ls ~/Library/WebKit/com.sanskarthapa.Aere-Browser/WebsiteDataStore/` must be empty.
+
+### 27. "Data Store Is in Use": Web Views and Autoreleased Store References Outlive `close()`
+- **Area:** WebKit
+- **Symptom:** `remove(forIdentifier:)` failed with "Data store is in use" right after the profile's tabs were closed.
+- **Root Cause:** WebKit refuses while any `WKWebView` or `WKWebsiteDataStore` object for that identifier is alive. Several things kept one alive past `close()`:
+  - a `WKWebView` is released a run-loop turn after it is removed from its superview;
+  - the engine's per-profile cache held the store;
+  - test helpers that read `webView.configuration.websiteDataStore` left autoreleased references in the current pool.
+- **Fix:**
+  - `deleteProfile` closes the tabs and notifies the windows first, so the views are unhosted.
+  - `removeWebsiteData` drops the cached store (`releaseProfile`), then retries every 0.25 s up to 20 times.
+  - Test helpers that touch a data store wrap the access in `autoreleasepool { }`.
+
+### 28. `WKWebsiteDataStore.remove(forIdentifier:)` Crashes if It Is the First WebKit Call
+- **Area:** WebKit
+- **Symptom:** The test process crashed with SIGSEGV in `removeDataStoreWithIdentifierImpl` when teardown removed a profile's store before any `WKWebView` had been created in the process. For example, running a single test class whose first session never loaded a page.
+- **Root Cause:** The removal path uses WebKit's main `RunLoop` singleton, which is set up when the first web view or process pool is created. Called first, it dereferences null.
+- **Fix:** `WebKitTabEngine.ensureWebKitInitialized()` creates one throwaway `WKWebView` (with a non-persistent store) once per process before any removal. Teardown also only removes stores this process actually instantiated (#26), never ids it merely read from the database.
+
+### 29. `NSView` Sections Without `isFlipped` Stacked Rows Bottom-Up
+- **Area:** AppKit layout
+- **Symptom:** After the sidebar was split into Favorites, Pinned and Today sections, the restored-sidebar snapshot showed each section's rows in the wrong vertical order and position.
+- **Root Cause:** The section containers were plain `NSView`s. Their y-axis points up, but `layout()` placed rows from y = 0 downward, as in the flipped sidebar.
+- **Fix:** every container that lays out top-to-bottom is a `FlippedView` (`isFlipped = true`). `aere.pinnedSection` and `aere.todaySection` are now `FlippedView`s.
+
+### 30. Restored Tabs Lost Their Titles When the Web View Reported an Empty Title
+- **Area:** Engine / session restore
+- **Symptom:** A woken restored tab, or a rehydrated hibernated tab, briefly showed an empty sidebar row, and sometimes kept it.
+- **Root Cause:** A new `WKWebView` reports `title == ""` until the restored page commits. `syncState` copied that empty title over the title saved in the database.
+- **Fix:** `WebKitTab.syncState` keeps the known title while the web view has no URL yet or still shows the same URL (`sameDocument`). An empty title only replaces the saved one after a navigation to a different URL.
+
+### 31. Command Bar Selection Carried Over Between Unrelated Result Lists
+- **Area:** Command Bar
+- **Symptom:** Typing after opening ⌘T with tabs listed left the highlight on row 1 instead of row 0, so Return opened the wrong row.
+- **Root Cause:** `render` always kept `selectedIndex` (clamped) so that history merging in would not move the highlight. It also kept it when the text changed and the list was entirely different.
+- **Fix:** `render(_:keepingSelection:)`. Only the asynchronous history merge passes `true`. Every keystroke resets the selection to 0.
+
+### 32. Idle Clocks Must Start When You Leave a Tab
+- **Area:** Hibernation / archive
+- **Finding:** `lastActiveAt` was set only when a tab was selected. A tab read for 40 minutes therefore became eligible for hibernation (default 30 min) the moment you switched away, because its clock had started when you opened it.
+- **Fix:** `BrowserWindowController.noteLeavingSelection()` bumps the outgoing tab's `lastActiveAt` when the selection moves: another tab, another Space, or the window being closed or detached.
+
+
+## Logo ("Window") Findings
+
+### 33. A Growing Loop Animation Collided With the Window Frame
+- **Area:** `AereBrowserMark` loading / hero motion
+- **Symptom:** The first ripple scaled each traffic-light loop up to 1.45×. The leftmost loop (radius 54, foot at x 262) then crossed the top edge of the frame, and the loops touched each other.
+- **Fix:** `ripple(p, amount)` returns `1 − amount·max(0, sin(p − 0.9i))`, so the loops only shrink (down to 0.55× while loading, 0.6× in the hero). The geometry test checks that the loops clear the top edge, the left edge and each other at rest; at smaller scales they can only move further away.
+
+### 34. Framing Must Not Depend on the Animated Shape
+- **Area:** `AereBrowserMarkGeometry.drawingBounds(small:)`
+- **Finding:** If the bounds are taken from the current frame's points, the mark rescales and jumps while the cursor slides or the loops change size.
+- **Fix:** `drawingBounds` is a constant: the frame outset by half the stroke, joined with the cursor at both ends of its travel (0 and 1), plus the shadow offset for the display cut.
+
+### 35. The Hero Animation Started on an Empty Card
+- **Area:** Start page hero mark
+- **Symptom:** The hero timeline began with the draw-on, so the first frames (and every E2E snapshot taken soon after launch) showed only the red cursor on blank paper.
+- **Fix:** The hero clock is offset by +6.5 s (`local = (t + 6.5) mod 8.4`). The mark opens fully drawn, fades, and then redraws.
+
+## M5 (Split View, Peek, Little Arc, Daily Chrome, Media)
+
+### 36. Clicks Never Reached a `WKWebView` (or Divider) in the Test Host
+- **Area:** E2E harness / AppKit event routing
+- **Symptom:** A real `NSEvent` ⇧-click sent with `window.sendEvent` never reached the page. Divider drags did nothing, and backdrop clicks didn't dismiss the overlay. `window.makeKey()` made no difference.
+- **Root Cause:** The test host is an accessory app that is never active, so AppKit treats every click as a *first click* on an inactive window. It only delivers that click to views whose `acceptsFirstMouse(for:)` returns true. `WKWebView` returns false; plain `NSView`s default to false.
+- **Fix:**
+  - Our own drag and dismiss surfaces (`SplitDividerView`, `OverlayView`) return `true` from `acceptsFirstMouse`. Clicking a divider or the dim backdrop of an inactive window should work in a real launch too.
+  - For web content, the new helper `TestDriver.clickDirectly(_:at:modifiers:)` calls `view.mouseDown(with:)` / `mouseUp(with:)` on the hit view directly. These are real `NSEvent`s with real modifier flags, minus AppKit's activation gate.
+
+### 37. WebKit Drops the Modifier Keys of Script-Dispatched Clicks
+- **Area:** Peek / WebKit
+- **Symptom:** A test that called `el.dispatchEvent(new MouseEvent('click', {shiftKey: true}))` got `WKNavigationAction.modifierFlags == []`, so the link navigated instead of opening Peek.
+- **Root Cause:** WebKit only passes modifier flags from trusted (user-generated) events to the navigation action. A page can't forge ⇧, ⌘ or ⌥ on a click.
+- **Fix:** Peek reads `modifierFlags`, which is safe: a page can't open a Peek by itself. The test now uses a real ⇧-click (`clickDirectly`, #36), and the synthetic click stays as a *negative* test (it must not Peek).
+
+### 38. Overlay and Divider Hit-Testing Needs `acceptsFirstMouse` Too
+- **Area:** AppKit
+- **Symptom:** In a real window that was not key, the first click on the Peek backdrop or a split divider only activated the window. A second click was needed.
+- **Root Cause:** Same mechanism as #36: the first click into an inactive window goes only to views that accept first mouse.
+- **Fix:** `OverlayView` (backdrop) and `SplitDividerView` override `acceptsFirstMouse(for:) → true`.
+
+### 39. `WKFindResult` Has No Match Count
+- **Area:** Find in page
+- **Symptom:** The find bar needed "N of M", but `WKWebView.find(_:configuration:)` only returns `matchFound`.
+- **Root Cause:** WebKit's count API (`_countStringMatches`) is private. The public API finds and highlights one match at a time.
+- **Fix:**
+  - The total comes from a script in Aere's content world that counts non-overlapping occurrences in `document.body.innerText`, lower-cased unless "Match Case" is on.
+  - The current index is tracked natively as next/previous wraps.
+  - A generation counter discards results from earlier keystrokes.
+  - Text hidden from `innerText` (`display:none`) isn't counted. That matches what `find` can highlight.
+
+### 40. Failing Tests Leaked Website Data Stores
+- **Area:** E2E isolation
+- **Symptom:** After a run with failures, `~/Library/WebKit/com.sanskarthapa.Aere-Browser/WebsiteDataStore/` held up to nine UUID directories.
+- **Root Cause:** A test that failed midway (with `continueAfterFailure = false`) could leave web views alive past `teardownSession`. For example, a Peek or Little Arc tab was still hosted, or a debug test left a video in PiP. `remove(forIdentifier:)` then reported "in use" (#27) and gave up after its retries.
+- **Fix:**
+  - Session teardown now closes every Little Arc panel.
+  - `AereE2ETestCase.tearDown()` (class level) sweeps every id in `WebKitTabEngine.instantiatedDataStoreIDs` whose directory still exists, after all sessions are closed.
+  - Directories left by earlier aborted runs have to be removed by hand; they are test stores only.
+  - Green runs leave the directory empty.
+
+### 41. Picture in Picture Is Off in macOS `WKWebView` Unless a Private Preference Is Set
+- **Area:** Media / WebKit
+- **Symptom:** `requestPictureInPicture()` rejected with `NotSupportedError` ("The video element does not support the Picture-in-Picture mode"). Yet `document.pictureInPictureEnabled` was true and the video was playing (`readyState` 4). `webkitSupportsPresentationMode('picture-in-picture')` was false, and `webkitSetPresentationMode` stayed `inline`.
+- **Root Cause:** The switch is `WKPreferences._allowsPictureInPictureMediaPlayback`. On iOS it is public (`WKWebViewConfiguration.allowsPictureInPictureMediaPlayback`); on macOS it exists only as a private preference and defaults to off for apps (Safari sets it). It wasn't the occluded test host: with the preference on, the same test enters and leaves PiP.
+- **Fix:** `WebKitTabEngine.enablePictureInPicture(_:)` sets it with KVC (`setValue(true, forKey: "allowsPictureInPictureMediaPlayback")`). This runs only if `preferences.responds(to: "_setAllowsPictureInPictureMediaPlayback:")`. If WebKit removes it, PiP degrades to the `NotSupportedError` result and `MediaSmokeE2ETests` fails, rather than crashing.
+- **Also:** with the preference on, WebKit's `requestPictureInPicture` didn't reject a `disablepictureinpicture` video. The page script now skips such videos (`pipCandidate`) and reports `pipAllowed`, so the PiP button hides.
+
+### 42. A Fixture Variable Named `status` Silently Did Nothing
+- **Area:** Test fixtures
+- **Symptom:** The media page's `#media-status` stayed `MEDIA-IDLE` while the audio was demonstrably playing (`currentTime` advancing, `paused == false`).
+- **Root Cause:** The top-level `var status = document.getElementById('media-status')` in a classic script is a global, and so is `window.status` (the legacy status-bar string). The assignment coerced the element to a string, and the listeners then set `.textContent` on that string, which does nothing.
+- **Fix:** Renamed it to `mediaStatus`. Avoid `status`, `name`, `length`, `top`, `parent`, `self`, `opener` and `origin` as global names in fixtures.
+
+### 43. Permission Tests Use the Simulated Request Path
+- **Area:** Site permissions / E2E
+- **Symptom:** A real `getUserMedia` grant in the test host would raise the macOS camera/microphone TCC prompt on the user's desktop, and wait on it.
+- **Root Cause:** WebKit asks TCC after `requestMediaCapturePermissionFor` resolves `.grant`. TCC can't be pre-authorised for an unsigned test host.
+- **Fix:**
+  - Tests call `WebKitTab.handlePermissionRequest(_:origin:displayHost:decision:)`, the function the WebKit delegate calls, with a recording decision handler. They check the prompt card, the remembered decision, the "no second prompt" path and revocation.
+  - The delegate glue (WebKit type → `SitePermission`) is not exercised.
+  - Geolocation (`requestGeolocationPermissionFor`) is macOS 27+ only and untested.
+
+### 44. The Web Inspector Has No Public "Show" API
+- **Area:** Daily chrome
+- **Symptom:** ⌥⌘I needed to open the Web Inspector. `WKWebView.isInspectable` only allows Safari's Develop menu to attach.
+- **Root Cause:** Opening the in-process inspector is only possible through the private `-[WKWebView _inspector]` → `-[_WKInspector show]`.
+- **Fix:** `WebKitTab.showWebInspector()` checks `responds(to:)` for both selectors before `perform`. If they are missing it returns false, and the controller beeps. Under tests it only records `engine.inspectorRequests`, so no inspector window opens on the desktop.
+
+### 45. Inserting "Open Link in Peek" Next to WebKit's Own Item
+- **Area:** Peek / context menu
+- **Symptom:** WebKit builds the link context menu itself. There is no delegate callback, and the menu doesn't say which link it is for.
+- **Root Cause:** `WKWebView` exposes the menu only through `NSView.willOpenMenu(_:with:)`.
+- **Fix:**
+  - `AereWebView.willOpenMenu` adds the item after the entry whose identifier is `WKMenuItemIdentifierOpenLinkInNewWindow`, a string WebKit sets on its `NSMenuItem`. If WebKit renames it, the item goes to the top.
+  - The link URL comes from Aere's isolated-world `contextmenu` listener, which posts `{kind: 'contextLink', href}` before the menu opens. With no link under the pointer, no item is added.
+
+### 46. Media Playback in the Occluded, Inactive Test Host
+- **Area:** Media / E2E
+- **Symptom:** It wasn't known whether background or occluded playback would be throttled in the accessory test host.
+- **Finding:**
+  - Audio (WAV) and H.264 video play normally in a background tab of an ordered-back window: `readyState` 4, `currentTime` advances, `playing` fires.
+  - The page keeps playing after the user switches tabs, which is what the mini-player relies on.
+  - WebKit logs RunningBoard "WebKit Media Playback" assertion failures (missing `com.apple.runningboard.assertions.webkit` entitlement), but playback isn't affected.
+  - PiP (#41) opens the real system PiP window for about a second during the test; the test closes it.
+
+---
+
+## M6 (Air Traffic Control, Content Blocking, Boosts, Web Extensions, Easels)
+
+### 47. Rebuilding a Self-Referencing Table Cascaded Away Every Folder Child
+- **Area:** Persistence / SQLite
+- **Symptom:** In a sqlite3 CLI rehearsal of the v7 migration (it widens `sidebar_items.kind` to allow `'easel'`), the obvious rebuild lost every row nested in a folder. The steps were: create `sidebar_items_new`, copy the rows, drop `sidebar_items`, rename the new table. Top-level rows survived.
+- **Root Cause:**
+  - `sidebar_items.parent_id` is `REFERENCES sidebar_items(id) ON DELETE CASCADE`, and the store runs with `foreign_keys=ON`.
+  - The new table's `parent_id` also referenced the name `sidebar_items`. `DROP TABLE sidebar_items` deletes the old rows first, and with foreign keys on that cascades into any table whose foreign key names `sidebar_items`.
+  - After the rename, that is the new table.
+- **Fix:**
+  - Rename the old table first: `ALTER TABLE sidebar_items RENAME TO sidebar_items_v6`. SQLite rewrites the old table's self-reference to the new name.
+  - Then create the new `sidebar_items`, copy the rows, `DROP TABLE sidebar_items_v6`, and recreate both indexes (the rename freed their names).
+  - Verified in the CLI on a database with nested folders, before the migration was committed.
+  - Rule: a CHECK change on a table with a self-referencing cascade is rename-old → create → copy → drop-old.
+
+### 48. A WKUserScript Can't Be Scoped to an Origin
+- **Area:** WebKit / Boosts
+- **Symptom:** Boosts are per origin, but `WKUserScript` has no URL filter, and `WKUserContentController` belongs to the web view, not to an origin. A Boost for `127.0.0.1:port` would also run on `localhost:port`.
+- **Root Cause:** Unlike extension content scripts, user scripts have no `matches` / include globs.
+- **Fix:**
+  - Every Boost script starts with `if (location.origin !== "<origin>") return;`.
+  - The origin is written into the source with `JSONSerialization`, so quotes can't break out.
+  - The user's JS is a separate `WKUserScript` wrapped in `try/catch`, so a syntax error loses only that script and a runtime error is logged.
+  - `BoostsSmokeE2ETests` checks `127.0.0.1` vs `localhost` isolation and the malformed-JS cases.
+
+### 49. `removeAllUserScripts()` Also Removes Aere's Own Page Script
+- **Area:** WebKit / Boosts / Extensions
+- **Symptom:** There is no API to remove a single user script, so rebuilding the Boost scripts means `removeAllUserScripts()`. Done naively, that also drops `AerePageScript`, which lives in the `aere` world. After the next navigation, Peek links, find, reader and media controls would stop working in every open tab of the profile.
+- **Root Cause:** `WKUserContentController` holds all user scripts of every content world in one list.
+- **Fix:**
+  - `WebContentServices.rebuildUserScripts` always re-adds `AerePageScript.addScripts(in:)` before the Boosts.
+  - `BoostsSmokeE2ETests` asserts `window.__aereInstalled` is still true in the `aere` world after a rebuild and reload.
+  - Web extension content scripts are *not* user scripts: the `WKWebExtensionController` injects them, so a rebuild leaves them alone. `WebExtensionsSmokeE2ETests` saves a Boost and checks the content script's mark survives a reload.
+
+### 50. Per-Site Blocking Exceptions Inside One Rule List
+- **Area:** WebKit / Content blocking
+- **Symptom:** The per-site switch needs blocking off for one origin only. Compiling one list per (profile, site) would mean a compile per site and a different list on every navigation.
+- **Root Cause:** A web view's rule lists apply to every page it loads. Swapping lists on navigation races the load.
+- **Fix:**
+  - The profile's list ends with `{"trigger": {"url-filter": ".*", "if-top-url": [<escaped origins>]}, "action": {"type": "ignore-previous-rules"}}`.
+  - The origins are regex-escaped and anchored as `^http://127\.0\.0\.1:8080/`, so `if-top-url` treats them as patterns.
+  - The rule cancels every earlier rule for pages whose top URL is one of those origins.
+  - The per-Space switch is different: it just adds or removes the list on that Space's web views, with no recompile.
+  - Test fixture lesson: the built-in list must not match the path used for custom rules (`/custom/`), or the custom-rule test proves nothing.
+
+### 51. A Tab Must Know Its Space Before Its Web View Exists
+- **Area:** Engine / Content blocking
+- **Symptom:** The rule list (or none, if blocking is off for the Space) is chosen in `configure(_:for:)`, while the web view is being created. Peek and Little Arc create their web view and load at once, so a Space assigned afterwards came too late for the first load.
+- **Root Cause:** `makeTab` had no Space parameter. The tab's `spaceID` was set by the caller after the handle existed, so `isBlockingEnabled(for:)` saw no Space.
+- **Fix:**
+  - `TabEngine.makeTab(…, spaceID:, …)` takes the Space, and `WebKitTab.init` stores it before any web view exists. Popups inherit the opener's Space.
+  - Changing `WebKitTab.spaceID` later calls `tabDidChangeSpace`, which re-applies the list.
+  - `ContentBlockingSmokeE2ETests.testSpaceSwitchPeekAndLittleArc` covers both.
+
+### 52. Content Rule Lists: Async Store API, a Hash-Keyed Cache, and WebKit's Own Folder
+- **Area:** WebKit / Content blocking
+- **Symptom:**
+  - Recompiling the rule lists on every launch and every settings change is slow for large lists.
+  - `~/Library/WebKit/com.sanskarthapa.Aere-Browser/ContentRuleLists/` held a list Aere never made.
+- **Root Cause:**
+  - `WKContentRuleListStore` is main-actor API; its async methods do the compile in WebKit's own processes.
+  - The stray file is `ContentRuleList-com.apple.WebPrivacy.DefaultContentRuleList`. WebKit writes it itself, for Link Tracking Protection, and it predates M6.
+- **Fix:**
+  - The JSON work (`ContentRuleSource.prepare`: parse, validate, merge, `.sortedKeys`, SHA-256) runs in `Task.detached`.
+  - The list is stored as `aere-<hash>` in `WKContentRuleListStore(url: <storage root>/ContentRules)`, inside the isolated test root under tests.
+  - Lookup order: memory, then `contentRuleList(forIdentifier:)`, then compile. `ContentBlocker.compileCount` lets tests prove an unchanged rule set isn't recompiled.
+  - Leave WebKit's own `DefaultContentRuleList` alone. It is not a test leak.
+
+### 53. Extension Controllers Under Tests, and Unloading Before the Data Stores Go
+- **Area:** WebKit / Web extensions / E2E
+- **Symptom:** A `WKWebExtensionController(configuration: .init(identifier:))` keeps extension storage in WebKit's own location under `~/Library`. That breaks the rule that a test run leaves nothing behind. And the session's teardown removes data stores that loaded extension contexts may still be using.
+- **Root Cause:**
+  - A persistent controller configuration owns its own on-disk storage, outside the isolated test root.
+  - Loaded contexts keep background and popup web views, and with them their data store, alive.
+- **Fix:**
+  - Under tests, `ExtensionManager` uses `WKWebExtensionController.Configuration.nonPersistent()` with `defaultWebsiteDataStore = .nonPersistent()`.
+  - In the app, it uses `Configuration(identifier: profile.dataStoreID)` with the profile's own data store.
+  - The unpacked extension files always live in `<storage root>/Extensions/`.
+  - `WebContentServices.shutDown()` unloads every context before the session removes its data stores. After a full run, `~/Library/WebKit/com.sanskarthapa.Aere-Browser/WebsiteDataStore/` is empty.
+
+### 54. `tabs.query` Needs Only the Window Delegate Methods; Match Patterns Ignore Ports
+- **Area:** WebKit / Web extensions
+- **Finding:**
+  - `chrome.tabs.query({active: true, currentWindow: true})` from a popup returns the selected tab with no `didOpenTab` / `didActivateTab` calls. `webExtensionController(_:openWindowsFor:)` and `focusedWindowFor:` are enough, given that `BrowserWindowController` (`WKWebExtensionWindow`) returns the current Space's live `WebKitTab`s (`WKWebExtensionTab`).
+  - A content-script pattern like `http://127.0.0.1/*` matches the fixture's random port, because match patterns have no port component.
+  - Tab events are still not sent (a known gap). Extensions that track tabs through `tabs.onCreated` won't see them.
+
+### 55. `XCTAssert*` Autoclosures Can't `await`
+- **Area:** E2E / Swift concurrency
+- **Symptom:** `XCTAssertEqual(try await text("#x", in: tab), "y")` fails to compile with "'async' call in an autoclosure that does not support concurrency". So does `XCTAssertTrue(a && await b())`.
+- **Root Cause:** XCTest's assertion arguments are non-async `@autoclosure`s.
+- **Fix:**
+  - Evaluate into a local first, or use the async `assertEqual` / `assertNotEqual` helpers in `BoostsSmokeE2ETests`.
+  - Split `&&` conditions whose right-hand side awaits.
+
+### 56. Overlapping Easel Cards Swallowed Clicks Meant for the Card Below
+- **Area:** Easels / AppKit hit testing
+- **Symptom:** `testWebClipsOpenOrFocusTheirPage` clicked the centre of clip 0 and opened clip 1's page.
+- **Root Cause:** New clips were cascaded 30 pt apart. Each card is 230×170, so clip 1 covered most of clip 0. AppKit hit testing returns the front-most subview, which was the later clip.
+- **Fix:**
+  - `BrowserWindowController.clipToEasel` lays clips out in a 3-column grid (`x = 260 + (n % 3)·250`, `y = 24 + (n / 3)·190`), to the right of the notes.
+  - Tests click a card's centre through real `window.sendEvent` clicks (`clickInWindow`), so they hit the same view a user would.
+
+### 57. App Commands Must Be the First Command Bar Suggestion
+- **Area:** Command Bar
+- **Symptom:** M6 features open through Command Bar commands ("Boost This Site", "Air Traffic Control" …), and Return runs the first suggestion. Listed after the address and search rows, typing `boost` + Return would search the web for "boost".
+- **Root Cause:** In `CommandBarController.suggestions`, the address and search rows came first.
+- **Fix:**
+  - A command is listed first when the query starts one of its keywords, or one of its keywords starts the query.
+  - Keywords are lower-case and specific (`atc`, `zap`, `easel`), so ordinary searches rarely match.
+  - The `runCommand(_:in:)` test helper relies on this.
+
+### 58. "Content Rule List compiling failed: Opening temporary file failed" at Test Start
+- **Area:** E2E / Content blocking
+- **Symptom:** Most test logs print four `[ContentRuleLists] Content Rule List compiling failed: Opening temporary file failed.` lines right after a test starts, and the tests still pass.
+- **Root Cause:**
+  - `setUp` starts a default session, whose `WebContentServices` immediately starts compiling the rule lists into `<test root>/ContentRules`.
+  - Most tests call `relaunchSession(…)` at once. The default session is torn down and its isolated root deleted while WebKit is still compiling there. Both the profile list and its fallback then fail, for the shared and the default profile's list: four lines.
+  - The new session compiles into its own root and succeeds. Content-blocking tests wait for `services.isBlockingReady`.
+- **Fix:** None needed; it is log noise from a discarded session. If a test ever sees blocking missing, check that it waited for `isBlockingReady` in the *current* session.
+- **Related:** a test that fails before its teardown (`continueAfterFailure = false`) can leave one profile store under `~/Library/WebKit/com.sanskarthapa.Aere-Browser/WebsiteDataStore/`. After a failed run, check that directory and clear test stores; a green run leaves it empty.
+
+### 59. An Easel Card Drag Did Nothing Once in a Full Run (Intermittent)
+- **Area:** E2E / Easels
+- **Symptom:** In one full E2E run, `EaselsSmokeE2ETests.testTextCardsInkDeleteUndoAndPersistence` failed at "Dragged right": the card's stored x stayed 24 instead of 264. It never failed on its own: 20/20 iterations alone, and passed again after `DesignSystemSmokeE2ETests` in the same process.
+- **Root Cause (not confirmed):**
+  - The likeliest cause is hit testing against stale geometry. The canvas is shown and its cards added with no run-loop turn before the synthetic drag, and `NSView.hitTest` rejects a point outside an ancestor whose frame hasn't been laid out yet.
+  - If the mouse-down misses the card, the drags and the mouse-up go nowhere, and the document doesn't change.
+- **Mitigation:**
+  - `TestDriver.dragPath` and `clickInWindow` call `window.layoutIfNeeded()` before sending events.
+  - The test asserts that the grip point hit-tests to card 0 before dragging. If it recurs, the failure names the view that was hit instead of a bare coordinate mismatch.
+
+### 60. A View Bound Through `ObservationLoop` Appears a Run-Loop Turn After Its State
+- **Area:** E2E
+- **Symptom:** In one full run, `BrowserShellSmokeE2ETests.testNavigationErrorsForUnreachablePortAndUnknownScheme` waited until `tab.state.navigationFailure` was set, and then still didn't find `aere.navigationErrorBanner`. The test had passed in every earlier run.
+- **Root Cause:**
+  - `ObservationLoop` re-runs its AppKit update when `withObservationTracking` fires. That happens on a later main-actor turn, not synchronously with the state write.
+  - A `waitUntil` on the *state* can return between the write and the view update. Under the heavier load of M6's extra setup work in a full run, it occasionally did.
+- **Fix:**
+  - Wait for the *view*: `await waitUntil { driver.findView(identifier: "aere.navigationErrorBanner", in: window) != nil }`.
+  - Rule for new tests: when asserting a view that reflects `@Observable` state, wait for the view, not just the state.
+
+## M7 (Full E2E Suite & Adversarial Hardening)
+
+### 61. Server-Suggested Download Names Could Leave the Downloads Folder or Hide Their Extension
+- **Area:** Downloads
+- **Symptom:** A `Content-Disposition` filename such as `../../x`, `a/b`, `a:b`, `.hidden`, or `invoice\u{202E}fdp.exe` went into `destination` almost unchanged. Two simultaneous downloads of the same name were both given `name.ext`.
+- **Root Cause:**
+  - `uniqueDestination` only appended ` (n)` and checked whether the file existed.
+  - WebKit creates the file only once it starts writing, so an in-flight name wasn't "taken" yet.
+- **Fix:**
+  - `DownloadCenter.sanitizedFilename`: separators become `-`; control, line-separator and bidi characters are dropped; leading and trailing dots and spaces are trimmed; an empty name becomes `download`; names are capped at 255 UTF-8 bytes.
+  - Destinations are reserved while their download runs.
+  - The final URL must be a direct child of the downloads folder.
+
+### 62. `URL.host()` Returns Unicode, So the Pill Could Show a Homograph
+- **Area:** Address pill
+- **Symptom:** `http://аpple.com` (Cyrillic а) showed as "apple.com", and `http://user:pass@host` showed the password in the accessibility value.
+- **Root Cause:** `URL.host()` (and `host(percentEncoded:)`) can return the decoded IDN.
+- **Fix:**
+  - The pill uses `URLComponents.encodedHost`, which is always ASCII/punycode, and strips `user:password@` everywhere the chrome shows a URL.
+  - It is a deliberate trade-off: legitimate non-Latin domains also show as punycode.
+
+### 63. `cacheDisplay` Can Capture a Web View Blank
+- **Area:** E2E snapshots
+- **Symptom:** `m6-extension-popup.png` showed an empty popup card, although the popup page had run `tabs.query` and written the tab's title into its DOM.
+- **Root Cause:**
+  - `NSView.cacheDisplay(in:to:)` draws views in-process.
+  - A `WKWebView`'s pixels live in remote layers from the GPU/WebContent processes. A web view that hasn't been composited into the window yet (a freshly created popup) comes out blank. A page that has been on screen longer usually captures.
+  - So it was a capture problem, not a rendering bug.
+- **Fix:** `saveComposedSnapshot(window:_:)` takes each visible web view's pixels with `takeSnapshot(with:)`. It stacks them in image views just above each web view while the window is captured, so overlays stay on top. `takeSnapshot` is given a timeout so a hung page can't stall the test.
+
+### 64. Cleaning a Huge Title Was Quadratic: `UnicodeScalarView.count` Is O(n)
+- **Area:** Page titles
+- **Symptom:** The hostile-title test (a 100 KB `<title>`) spent far too long on the main thread cleaning the title.
+- **Root Cause:** The first `PageText.singleLine` checked `scalars.count < limit` on every appended scalar. `String.UnicodeScalarView.count` walks the whole view, which made the loop quadratic.
+- **Fix:**
+  - Count kept scalars in a local integer, so the loop is linear.
+  - Titles are capped at 300 characters before they reach the sidebar, window title, history and the FTS index.
+
+### 65. A Popup `WKWebView` Lays Out at Its Own Content Size and Ignores a Larger Frame
+- **Area:** Web Extensions
+- **Symptom:** The 360×260 popup card showed the popup page wrapped into a narrow column.
+- **Root Cause:** An extension action's `popupWebView` lays its page out at the page's min-content width (`intrinsicContentSize`), not at the frame it is given.
+- **Fix:**
+  - The card sizes itself from `intrinsicContentSize`, clamped to 120×40 … 800×600 (Chrome's maximum).
+  - It polls while the popup is open: there is no content-size-changed signal outside Auto Layout.
+
+### 66. `ditto -x -k` Has No Size Limit (Zip Bombs)
+- **Area:** Web Extensions
+- **Symptom:** A 100 KB archive unpacked to 100 MB on disk before the manifest was even read (measured).
+- **Root Cause:**
+  - `ditto` trusts the archive.
+  - It did refuse `../` names, and in one check wrote symlink entries as plain files, but neither is a documented contract.
+- **Fix:** `SafeZip` is a small strict extractor. It reads the central directory first. It allows only stored and deflate entries; no encryption, zip64, symlinks, absolute paths, `..`, backslashes or NUL. Limits are ≤ 5 000 entries, 64 MB per entry and 128 MB in total. Declared sizes are enforced while inflating, and CRC-32 is checked, all before anything is written.
+
+### 67. A Damaged Database Made Every Later Launch Run Unsaved
+- **Area:** Persistence
+- **Symptom:**
+  - Garbage bytes in `aere.sqlite` made `AereStore.open` throw. The app logged it, ran with no store, and the same failure repeated on every launch, without telling the user.
+  - A file from a newer build was opened as if it were this build's.
+- **Root Cause:** `open` had no recovery path, and `migrate` returned early for a `user_version` above the known count.
+- **Fix:** `AereStore.openRecovering`:
+  - `SQLITE_NOTADB`/`SQLITE_CORRUPT`: the file and its `-wal`/`-shm` are renamed to `aere.sqlite.corrupt-<timestamp>` (never deleted), and a fresh database starts.
+  - A newer `user_version`: the file is not touched (not even the WAL switch), and the session runs unsaved.
+  - Can't open or create: the session runs unsaved.
+  - In every case the first window shows `aere.storeIssueCard`.
+
+### 68. Regex ATC Rules: Catastrophic Backtracking and 10 000 Rows
+- **Area:** Air Traffic Control
+- **Symptom:**
+  - A rule like `(a+)+$` against a long URL could block link routing.
+  - With 10 000 rules, every link recompiled every pattern, and the card built 10 000 rows (slow to open, and it grew past the window, cutting off the fallback picker).
+- **Root Cause:** `NSRegularExpression` has no time limit, and there was no cache or row virtualisation.
+- **Fix:**
+  - `hasNestedQuantifier` refuses quantified groups that contain a quantifier, with an explanation.
+  - Patterns are capped at 512 characters, and regexes only see the first 2 048 characters of a URL.
+  - Compiled patterns are cached.
+  - The rule list scrolls inside the card and builds at most 200 rows.
+
+### 69. A Woken Tab Came Back at the Top of the Page
+- **Area:** Hibernation
+- **Symptom:** Hibernate a scrolled tab, then select it: back/forward was restored, but the page sat at scroll 0 (found by T4-10).
+- **Root Cause:**
+  - `interactionState` restores the back/forward list, but not reliably the current page's offset.
+  - WebKit's own scroll restore can also run with layout *after* `didFinish` and reset to the top.
+- **Fix:**
+  - The offset is read just before hibernation.
+  - It is reapplied when the woken page finishes loading, and once more a moment later.
+  - It is only reapplied if the URL is unchanged and the page is still at the top, so a scroll the user made is never undone.
+
+### 70. "Loaded" Held Before the Navigation Even Started
+- **Area:** E2E harness
+- **Symptom:** Rare flakes right after `openTabAndWait` (assertions ran against an empty page).
+- **Root Cause:** A new tab already has its URL and `isLoading == false` before WebKit starts the navigation, so "idle at a URL" was true immediately.
+- **Fix:**
+  - `openTabAndWait` also waits for a non-empty title (every fixture page has one).
+  - Dialog tests wait for the prompt card itself before pressing it (the same rule as #60).
+
+---
+
+## M8 (First-Run Onboarding)
+
+### 71. A `final` Shared Control and a Static Factory Name Blocked a Subclass
+- **Area:** Design system / onboarding buttons
+- **Symptom:**
+  - `OnboardingButton: ScribbleNSButton` failed with "inheritance from a final class".
+  - Once `final` was removed, its own `static func make(...)` clashed with the `ScribbleNSButton.make` extension: "overriding declaration requires an 'override' keyword", then an ambiguous call at every use.
+- **Root Cause:** `ScribbleNSButton` was declared `final` (nothing subclassed it before M8). Static methods are inherited by subclasses, so a subclass method with the same base name and a compatible signature is an override, not a new overload.
+- **Fix:**
+  - `ScribbleNSButton` is now a plain `class`.
+  - The onboarding factory is named `OnboardingButton.labelled(...)`.
+  - Give a subclass's factories a distinct name rather than shadowing the base class's.
+
+### 72. Tab Didn't Move Focus in a Window That Was Never Key
+- **Area:** Onboarding keyboard navigation / E2E
+- **Symptom:** In `testKeyboardOnlyTour` the first responder was `nil` instead of Next, and Tab (`selectNextKeyView`) left focus where it was.
+- **Root Cause:**
+  - `NSWindow.initialFirstResponder` is only applied when the window becomes key.
+  - AppKit only builds the automatic key-view loop for a window that has been key.
+  - Test-host windows are ordered back and never become key. A real onboarding window opened behind another app is in the same state until clicked.
+- **Fix:**
+  - The controller calls `makeFirstResponder(bar.nextButton)` itself.
+  - `OnboardingWindow` routes Tab / ⇧Tab to `moveFocus(forward:)`. That walks `focusableViews()`, every visible view with `canBecomeKeyView`, ordered top-to-bottom then left-to-right in window coordinates, and maps a field editor back to its text field.
+  - The order no longer depends on window state, and the test drives the real keyboard path.
+
+### 73. Imported History Was "Missing" from the Command Bar Because It Was Also Pinned
+- **Area:** Import / Command Bar / E2E fixtures
+- **Symptom:** After a Chrome import the store held all history rows, but typing a visited page's name showed no history suggestion.
+- **Root Cause:** In the fixture every visited page was also a bookmark. Bookmarks become pinned tabs, and the Command Bar offers a URL once: pinned suggestions come first, then history hits whose URL was already offered are skipped (`offered` set in `CommandBarController`). The import was right; the test looked for the wrong row.
+- **Fix:**
+  - The fixture history has a visit that is not bookmarked ("Bandicoot burrow guide").
+  - The test asserts the store count and finds that page as a history suggestion.
+  - Test imported history with URLs that aren't also imported as pinned items.
+
+### 74. Hand-Drawn Outlines Curl into Glyphs at Icon Sizes
+- **Area:** Onboarding art
+- **Symptom:** In the scene snapshots, the tiny favicon squares in the sketched sidebar looked like "6"s and "0"s, and the Little Arc arrow started inside the chat card.
+- **Root Cause:**
+  - `ScribblePen.roughRoundedRect(outline: true)` keeps drawing past its start point and drifts at least 3 pt outward, the way a hand overshoots a loop.
+  - On a 9 pt square that 3 pt drift is a third of the side, so the overlap reads as a curl, not a second line.
+  - The arrow's start point was the link's centre, not the card's edge.
+- **Fix:**
+  - `OnboardingPainter.box(_:)` draws a plain rounded rectangle for anything under about 20 pt.
+  - The arrow starts at `chat.maxX + 14` and ends short of the window it points at.
+  - Look at every scene snapshot at 1x as well as zoomed in: what reads as texture at 300 pt reads as a glyph at 9 pt.
+
+### 75. Simulating "No Full Disk Access" Without Touching TCC
+- **Area:** Import / E2E
+- **Finding:**
+  - Safari's folder is protected by TCC. Without Full Disk Access, listing or reading `~/Library/Safari` fails with EPERM.
+  - Tests can't revoke or grant TCC for the test host, and must never read the real folder anyway.
+- **Fix:**
+  - `BrowserImporter` maps EPERM, EACCES and Cocoa's `NSFileReadNoPermissionError` to `BrowserImportError.permissionDenied(.safari)`.
+  - The fixture's `lockSafari()` does `chmod 000` on the fake Safari folder, which produces EACCES and so the same card. `unlockSafari()` restores 755 before "Try Again".
+  - `FakeBrowserHome.remove()` unlocks before deleting, or the temporary folder would be left behind.
+  - What this can't show: the real TCC prompt and grant (listed as untested in `docs/features/onboarding.md`).
+
+### 76. "Invalid view geometry: x is infinity" on Every Onboarding Launch
+- **Area:** Onboarding layout
+- **Symptom:**
+  - Every test that opened onboarding logged 16 `[AppKit] Invalid view geometry: x/y is infinity / too large` lines, plus "This NSLayoutConstraint is being configured with a constant that exceeds internal limits".
+  - The full suite reported them as runtime warnings on 17 tests. Nothing failed.
+- **Root Cause:**
+  - `OnboardingNoticeCard.layout()` ran once at zero size, before the card was placed.
+  - `CGRect.insetBy(dx: 20, dy: 0)` on a rect narrower than 40 pt returns `CGRect.null`, whose origin is `(+inf, +inf)`. The title, message and button frames were then built from `inner.minX = +inf`.
+- **Fix:**
+  - The layout returns early until the card is wider than 48 pt and has height.
+  - The onboarding smoke run then logs no geometry warnings.
+  - Never derive child frames from `insetBy` of a view's bounds without a size guard: an empty result is `.null`, not `.zero`.
+
+## M9 (Deferred Features)
+
+### 77. No AppKit Dragging Session Under the Test Host
+- **Area:** Sidebar drag and drop / E2E
+- **Symptom:** Starting `beginDraggingSession(with:event:source:)` from a synthetic `mouseDragged` in the XCTest host would put a drag image on the user's screen and wait for the real mouse button, which the test never presses. The drop never happens, and the user's cursor is taken over.
+- **Root Cause:** An AppKit dragging session is run by the window server against the real cursor. Synthetic `NSEvent`s sent through `window.sendEvent` don't drive it.
+- **Fix:**
+  - `SidebarView.tracksDragsInProcess` is true when `XCTestConfigurationFilePath` is set. The rows then track the drag in-process: `mouseDragged` → `updateDrop(atWindowPoint:)`, `mouseUp` → `finishDrop`.
+  - In-process tracking feeds the same `dropTarget(atWindowPoint:)`, `canDrop` and `Workspace.drop` code the `NSDraggingDestination` uses in the app.
+  - What this can't show: AppKit's drag image and the pasteboard round trip (listed as a gap in `docs/features/deferred-features.md`).
+
+### 78. Presses Landed on the Row's Label, Not the Row
+- **Area:** Sidebar drag and drop
+- **Symptom:**
+  - Synthetic presses on a tab row's title never reached `SidebarTabRowView.mouseDown`, so no drag started.
+  - Presses on an inactive window were swallowed as "first mouse".
+- **Root Cause:**
+  - `hitTest` returned the deepest view, the title `NSTextField`, which takes `mouseDown` itself.
+  - Without `acceptsFirstMouse(for:) == true`, the first click on a non-key window only activates it. Test-host windows are never key.
+- **Fix:**
+  - Draggable rows and tiles override `hitTest` to return themselves (only the close button keeps its own clicks) and accept first mouse.
+  - Rows now select on mouse-**up**, unless the press became a drag.
+
+### 79. Reordering Inside One Container Undid Itself
+- **Area:** `Workspace.move`
+- **Symptom:** Moving a Today tab above another in the same list put it in the right place in memory, then the sort orders came out in the old order (and after a relaunch the old order was back).
+- **Root Cause:**
+  - `move` placed the item, then always called `renumber(oldSiblings)`, which is meant to close the gap in the container the item left.
+  - When the old and new containers are the same, `oldSiblings` is the same list in the *old* order, so renumbering it wrote the old order back over the new one.
+- **Fix:**
+  - `move` compares the old and new container (section, parent, Space, profile) and renumbers the old siblings only when they differ.
+  - A test asserts a clean `0…n` sequence after same-container drops.
+
+### 80. Rows Jumped Under the Pointer When a Drag Started
+- **Area:** Sidebar drag and drop (Favorites slot)
+- **Symptom:** With no favorites, opening an empty Favorites drop slot as soon as any drag started pushed every row down about 40 pt. The row under the pointer changed, and an ordinary reorder dropped in the wrong place.
+- **Root Cause:** Layout that changes when a drag *starts* moves the targets the user is aiming at.
+- **Fix:**
+  - The slot opens only when the pointer is aimed at the top of the sidebar (below the address pill, over the Pinned header), and only if the dragged item can become a favorite.
+  - A test checks that a reorder leaves row frames untouched.
+
+### 81. Autoscroll Went the Wrong Way
+- **Area:** Sidebar drag and drop
+- **Symptom:** Dragging near the bottom of the tab list scrolled it up, and near the top scrolled it down.
+- **Root Cause:**
+  - Edge distances were computed in a coordinate space whose y axis points up (the `NSScrollView` and window are not flipped).
+  - The clip view, like the list it scrolls, is flipped: y grows downwards.
+- **Fix:**
+  - `autoscrollList` converts the point into the clip view's own coordinates (`clip.convert(point, from: nil)`) and works in its flipped bounds.
+  - It scrolls 8 pt per event within 18 pt of an edge, clamped to the document height.
+
+### 82. ATS Blocked Favicon Fetches From the Loopback Fixture
+- **Area:** Favicons
+- **Symptom:** The page loaded from `http://127.0.0.1:<port>`, but its icon fetch through `URLSession` failed with an App Transport Security error.
+- **Root Cause:** `NSAllowsArbitraryLoadsInWebContent` only exempts `WKWebView` loads. The favicon fetch is the app's own `URLSession`, so ATS applies to it, and plain http is refused.
+- **Fix:**
+  - `Info.plist` adds `NSAllowsLocalNetworking`, which exempts loopback, `.local` and unqualified hosts only.
+  - Plain-http icons on internet hosts stay blocked; those tabs keep the letter badge (a documented gap).
+
+### 83. Restored Windows Came Back in Reverse Order Under Tests
+- **Area:** Multi-window restore
+- **Symptom:** In the test host the window saved at the back came back in front.
+- **Root Cause:**
+  - Restore iterated back to front, which is right for `makeKeyAndOrderFront`: the last window ordered front ends up in front.
+  - Under tests windows are ordered with `orderBack(nil)` (never in front of the user's apps), and there the *last* one ordered ends up at the back.
+- **Fix:**
+  - `restoreWindows` iterates front to back when ordering back, and back to front when ordering front. Either way the first record ends up in front.
+  - The test asserts the order of `app.browserControllers` after a relaunch.
+
+### 84. Now Playing Must Not Touch the System Under Tests
+- **Area:** Now Playing / E2E
+- **Symptom:** Publishing to `MPNowPlayingInfoCenter.default()` and registering `MPRemoteCommandCenter` targets from the test host would replace whatever the user is listening to in Control Centre. It would also make the user's media keys pause test pages.
+- **Root Cause:** Both centres are system-wide, per process, and visible to the user, including from an `.accessory` app.
+- **Fix:**
+  - `NowPlayingController` talks to a `NowPlayingSink`. The app uses `SystemNowPlayingSink`; the XCTest host uses `RecordingNowPlayingSink`, which only stores the info, playback state, enabled commands and the installed handler.
+  - Tests call that handler (what a media key would call) and `perform(_:)`.
+  - Hardware media keys themselves stay untested.
+
+### 85. Media Reports Either Flooded the Bridge or Missed the Duration
+- **Area:** Now Playing / `AerePageScript`
+- **Symptom:**
+  - Without `duration` in the key, a report sent before `loadedmetadata` was never repeated, so Now Playing had no duration.
+  - Adding `currentTime` to the key instead would post a message on every `timeupdate` (several per second per playing tab).
+- **Root Cause:** The dedupe key decided which changes are worth a message, and it held the wrong fields.
+- **Fix:**
+  - The key holds play state, media kind, Media Session metadata and `duration`.
+  - `currentTime` rides along with every report but is not part of the key. A `seeked` event forces a report, so the elapsed time is fresh after a seek.
+  - `MPNowPlayingInfoCenter` extrapolates elapsed time from the rate.
+
+### 86. One Bad Rule Fails the Whole Content Rule List
+- **Area:** Block lists / `WKContentRuleListStore`
+- **Symptom:** Probing showed that one rule WebKit refuses, among 50,000, makes `compileContentRuleList` fail the whole list with `WKErrorDomain` 6. It doesn't skip the rule.
+- **Root Cause:** WebKit's content-blocker compiler is all-or-nothing, and its error doesn't say which rule failed.
+- **Fix:**
+  - The converter emits only a known-good subset (see lessons #87 and #88 and the tables in `docs/features/deferred-features.md`) and skips the rest by reason.
+  - As a safety net, `ContentBlocker.filterShard` **bisects** a refused shard with throwaway `aere-probe-<uuid>` compiles (at most 400), drops the refused rules (counted in `rejectedFilterRules`), and compiles the rest under the shard's real identifier.
+  - Probe lists are removed afterwards.
+
+### 87. WebKit Refuses More Than 150,000 Rules in One List
+- **Area:** Block lists
+- **Symptom:** EasyList and EasyPrivacy together can exceed what one `WKContentRuleList` accepts.
+- **Root Cause:**
+  - Probed on this SDK: 150,000 rules compile, and 150,001 fail with `WKErrorDomain` 6.
+  - Compile time also grows with size: about 3.5 s for 50,000 varied rules and about 10.2 s for 150,000 in one list.
+- **Fix:**
+  - `FilterListConverter.plan` cuts rules into shards of at most 50,000 (`maxRulesPerShard`), counting each shard's copy of the exceptions.
+  - Each shard is its own content rule list, compiled through the hash cache.
+  - The 150,002-filter test makes 4 shards (149,007 rules) and compiles them in about 13–14 s on a Debug build, with the main thread never blocked more than about 0.06 s.
+
+### 88. WebKit Validates CSS Selectors at Compile Time
+- **Area:** Block lists (cosmetic filters)
+- **Symptom:** One EasyList-style selector such as `div:-abp-has(...)`, a pseudo-element, or an unbalanced bracket in a `css-display-none` rule failed the whole list (lesson #86).
+- **Root Cause:** WebKit parses every selector when it compiles the list, not when it applies it.
+- **Fix:**
+  - `FilterListConverter.isAcceptableSelector` accepts printable ASCII only, with balanced brackets, parentheses and quotes.
+  - It rejects pseudo-elements and escapes, and allows only standard pseudo-classes (`not`, `is`, `where`, `has`, the `nth-*` family, and so on).
+  - Everything else is skipped as `selector`. Generic selectors are batched 200 per rule, so a bad one would cost 199 good ones.
+
+### 89. `ignore-previous-rules` Only Reaches Back Within Its Own List
+- **Area:** Block lists (exceptions and per-site switches)
+- **Symptom:**
+  - An `@@` exception in one shard didn't undo a block rule in another shard.
+  - The per-site "blocking off" exception in the base list didn't turn off the filter-list shards.
+- **Root Cause:** Each `WKContentRuleList` is evaluated on its own. `ignore-previous-rules` cancels earlier rules *in the same list* only.
+- **Fix:**
+  - The `@@` exceptions are copied into every network shard, after its block rules.
+  - Each profile's shards end with a **trailer**: one `ignore-previous-rules` rule with `if-top-url` for that profile's disabled sites.
+  - The shard identifier includes the trailer's hash (`aere-f<plan>-<trailer8>`), so profiles with the same exceptions share compiled shards.
+
+### 90. The Private Extension Controller Is Fixed When the Web View Is Built
+- **Area:** Extensions in private windows
+- **Symptom:** A test waited for the private controller before opening any incognito tab; it never appeared.
+- **Root Cause:**
+  - `WKWebViewConfiguration.webExtensionController` is read once, when the `WKWebView` is created. Changing it later has no effect on that view.
+  - The private controller is created lazily by `ExtensionManager.controller(for:)` when the first incognito web view's configuration is built, so nothing exists before then.
+- **Fix:**
+  - The test opens the incognito tab first, then waits for the private contexts.
+  - `endPrivateSession()` runs only when the last incognito window closes, never while a private web view could still be using the controller.
+
+### 91. WebKit Gates Content Scripts in Private Web Views on `hasAccessToPrivateData`
+- **Area:** Extensions in private windows
+- **Finding:**
+  - With an extension context loaded in the private controller but `hasAccessToPrivateData = false`, WebKit does not inject its content scripts into an ephemeral (`.nonPersistent()`) web view.
+  - With the flag set to `true`, it does.
+  - The test prints `injected without hasAccessToPrivateData = false, with = true`.
+- **Consequence:**
+  - Aere's private contexts set the flag, and the normal contexts never do.
+  - The app's own gate (no private context unless "Allow in Private Windows") is the main control.
+  - WebKit's gate is a second line: if a normal context were ever attached to a private web view, it still wouldn't inject.
+
+### 92. A `$` Inside a Pattern Was Read as Options
+- **Area:** Block lists (ABP parsing)
+- **Symptom:** Filters like `||example.com/path$csp=script-src 'none'` and patterns containing a literal `$` were split at the last `$`. The pattern lost its tail, or the junk after the `$` was treated as unknown options.
+- **Root Cause:** ABP options start after the last `$`, but only when what follows looks like an option list.
+- **Fix:**
+  - The text after the last `$` counts as options only if its first token, up to `,` or `=`, is ASCII letters, digits or `~_-`.
+  - Recognised options are converted. Any other option (`csp`, `redirect`, `removeparam`, …) skips the filter as `option:<name>` rather than blocking more than the filter meant to.
+
+### 93. "No Reload" Checks Need a `#load-token` on the Fixture Page
+- **Area:** E2E (block lists)
+- **Symptom:** The first block-list run failed in the reload helper, which waits for the page's load token to change.
+- **Root Cause:** `loadToken(of:)` reads `#load-token`, which the shared fixture pages render with a fresh value per request. The new `/bl/page` route didn't render one, so "reloaded" could never be observed.
+- **Fix:**
+  - `/bl/page` renders `<div id="load-token">` with a per-request UUID.
+  - Any new fixture page used with `loadToken`, or with a helper built on it, needs one.
+
+## M10 (Real-Site QA + Settings Audit)
+
+### 94. Reader Filled with Hidden Menus: `innerText` of a Hidden Element Is Its Whole Text
+- **Area:** Reader (found on Wikipedia, `RealSitesE2ETests.testFindZoomAndReaderOnALongArticle`)
+- **Symptom:** Reader on a Wikipedia article opened with a long run of language names ("Afrikaans", "Alemannisch", …) before the article (`m10-reader-wikipedia.png`).
+- **Root Cause:**
+  - Wikipedia's closed interlanguage dropdown is a `<ul>` of `<li>`s inside `<main>`, hidden with `display: none`.
+  - The extractor took every `li` under the article root, and `innerText` of an element that isn't rendered returns its full text content (as `textContent` would), so hidden lists produced text.
+  - The prose length that decides "is this an article" counted hidden `<p>` the same way.
+- **Fix (`ReaderMode.swift`):**
+  - A `shown(el)` helper (`getClientRects().length > 0` and not `visibility: hidden`) gates both the prose length and every extracted block.
+  - The skip selector adds `[role="navigation"]`, `[role="complementary"]`, `[role="menu"]` and `[role="dialog"]`.
+  - Page furniture by class or id (`navbox`, `infobox`, `hatnote`, `menu`, `dropdown`, `sidebar`, `share`, `related`, `catlinks`, …) is dropped unless the same name also says it is content (`article`, `body`, `content`, `main`, …), the usual reader heuristic.
+- **Second pass:** after the fix the real run showed the infobox's list ("CERN (1989–1994)", …) ahead of the first paragraph, so `infobox` and `hatnote` joined the furniture names. Reader on the World Wide Web article went from 70,598 characters to 60,694 (hidden elements) and then 60,627 (infobox), and now starts at the first paragraph.
+- **Test:** `RealSiteRegressionsE2ETests.testReaderSkipsHiddenListsAndPageFurniture` (a hidden dropdown, an infobox, a `visibility: hidden` list, a `.navbox`, a `role="navigation"` list and a menu inside `<main>`; and a page whose prose is all hidden, which must not offer Reader).
+
+### 95. The Address Pill Hid Whose Site It Was ("de….org")
+- **Area:** Address pill (found on MDN and Wikipedia)
+- **Symptom:** The pill showed "de….org" for `developer.mozilla.org` and "en….org" for `en.wikipedia.org`.
+- **Root Cause:** The label used `.byTruncatingMiddle`, which cuts characters out of the middle: exactly the registrable domain, the part that says whose site it is.
+- **Fix:**
+  - `URLDisplay.shortened(host:fits:)` drops whole labels from the front until the host fits ("…mozilla.org"), never below the registrable domain (two labels, or three under a two-letter country second level such as `bbc.co.uk`). IP addresses and bracketed IPv6 hosts are left whole.
+  - The label truncates at its head if even that doesn't fit, so the end stays visible; the tooltip has the whole host.
+- **Test:** `RealSiteRegressionsE2ETests.testShortenedHostsKeepTheRegistrableDomain` (pure cases) and `testAddressPillDropsLeadingLabelsInsteadOfTheMiddle`.
+
+### 96. A Stop Sent While the Navigation Policy Is Pending Is Lost, and the Tab Spins Forever
+- **Area:** Stop (⌘.)
+- **Symptom:** ⌘. pressed right after a load started did nothing. The tab stayed loading (`isLoading` true, progress 0.1) for as long as the server held the response, and further ⌘. presses did nothing either.
+- **Root Cause:**
+  - Logging the delegate showed the order: `load` → `stopLoading()` → `decidePolicyFor navigationAction` → (allowed) → no `didStartProvisionalNavigation`, ever.
+  - WebKit drops a `stopLoading()` that arrives while it is still waiting for the delegate's policy decision. The decision then allows the navigation, which ends up in a state that later `stopLoading()` calls don't touch.
+  - A plain `WKWebView` with no Aere code behaves the same (the probe printed `stopped=false` for every case with no delay and `true` with 500 ms).
+  - Repeating the stop for 1.5 s after the key press did not help.
+- **Fix (`WebKitTab`):** `stopLoading()` remembers the request (`stopRequestedAt`) while the page is loading. The next main-frame policy decision within 2 s is answered `.cancel` (not for link clicks or form submissions, which are new requests). A new load, back, forward, reload, finish or failure forgets it.
+- **Test:** `ShortcutsAuditE2ETests.testCommandPeriodStopsALoadingPage` (⌘. right after a `/hang` load begins).
+
+### 97. Four Page Tools Left the Host 50 Points
+- **Area:** Address pill (seen in every M10 snapshot after #95)
+- **Symptom:** Even with #95 the pill showed "…lla.org": the label had about 50 pt.
+- **Root Cause:** Clip to Easel, Boost, Reader and Site Settings sit over the pill's right end (`trailingInset = 100` of a 228 pt pill), and the lock and loading mark take another 74 pt.
+- **Fix:**
+  - When the host doesn't fit beside the tools, they fade out (alpha 0, never hidden, so accessibility and the shortcuts still reach them) and the host gets their room. Pointing at the pill (a tracking area) brings them back, as Arc does.
+  - `AddressPillView.onToolsVisibilityChange` tells the sidebar. The fade is instant under the test host and Reduce Motion.
+- **Test:** `testAddressPillDropsLeadingLabelsInsteadOfTheMiddle` checks the fade, the hover and that a short host keeps the tools.
+
+### 98. A Pinned Tab's Split Pane × Looked Dead
+- **Area:** Split View (controls audit)
+- **Symptom:** In a split of a pinned tab and a Today tab, the pinned pane's × did nothing visible.
+- **Root Cause:** The × calls `closeTab`, and closing a pinned tab only unloads it (the sidebar item stays). The item stayed in the `SplitGroup`, so the pane stayed, unloaded.
+- **Fix:** `closePane` takes a pinned or favorite tab out of the split first (moving the selection to the pane that takes its place), then unloads it. Today tabs close as before.
+- **Test:** `ControlsAuditE2ETests.testDeleteSpaceFolderMoveToTopAndSplitMenus`.
+
+### 99. Wikipedia's Links Are Absolute
+- **Area:** E2E (real sites)
+- **Symptom:** A link selector for `a[href^="/wiki/"]` matched nothing on a Wikipedia article.
+- **Root Cause:** Wikipedia's current renderer (Parsoid) writes absolute `href`s (`https://en.wikipedia.org/wiki/…`).
+- **Fix:** The test picks the first visible article link in JavaScript, marks it with `data-aere-target`, and clicks that with a real mouse event.
+
+### 100. Some Real Pages Have No `<title>`
+- **Area:** E2E (real sites)
+- **Symptom:** The WebGL test timed out waiting for a title.
+- **Root Cause:** `get.webgl.org` has no `<title>` element, so `title` stays empty.
+- **Fix:** The real-site wait settles on "not loading, has a URL, and was seen loading". The sidebar row then shows the host (`displayTitle`), which the test asserts.
+
+### 101. Real Video Needs a Muted Page and the Watch Page
+- **Area:** E2E (YouTube Now Playing)
+- **Symptom:** The embedded player never started, and autoplay with sound is refused without a user gesture.
+- **Root Cause:** YouTube's embed refuses playback without an acceptable referrer, and WebKit blocks unmuted autoplay.
+- **Fix:**
+  - The test loads the public watch page.
+  - It mutes the page with WebKit's private `_setPageMuted:` (test code only; the app never calls it) and mutes the `<video>` element.
+  - It clicks play if needed, and skips with a reason if playback still doesn't start.
+
+### 102. Bot Checks Are Skips, After a Short Wait
+- **Area:** E2E (real sites)
+- **Symptom:** StackOverflow showed Cloudflare's "Just a moment…" page.
+- **Fix:**
+  - Titles such as "just a moment", "access denied" or "verify you are human" count as a bot wall.
+  - The wait gives the check 20 s to clear on its own (it sometimes does), then skips with the title as the reason.
+  - Nothing is clicked on such pages.
+
+### 103. Esc and Async Overlays in Audits
+- **Area:** E2E (settings and controls audits)
+- **Findings:**
+  - `driver.sendKeyEquivalent` with Esc returns false when the find field or Command Bar field has focus: the field editor's `cancelOperation` handles it, not `performKeyEquivalent`. The audits send Esc as a real key-down through `window.sendEvent` (`pressKey`) and then check the visible result (bar gone, card gone).
+  - Reader and the archive drawer present their cards after an async step (page extraction, a store read). Wait for the card's identifier before reading it.
+  - Search rows name the site without "www." ("Search google.com"), and spaces in a query become `+` while `+ & ?` are percent-encoded. Compare decoded values, never the raw query.
+
+## Shipping
+
+### 104. Apple Development Signing Injects get-task-allow, Even in Release
+- **Area:** Packaging (`tools/make-aere-browser-dmg.sh`)
+- **Symptom:** the first Release `.dmg` held an app whose entitlements included `com.apple.security.get-task-allow = true` (any debugger could attach to the browser process, which handles every page and the user's history), and its binary was arm64 only.
+- **Root cause:**
+  - With automatic signing and an "Apple Development" identity, Xcode adds the base entitlement `get-task-allow` to every configuration, Release included; `Aere_Browser.entitlements` never lists it.
+  - `-destination "platform=macOS"` resolves to "My Mac" (arm64), so only the active architecture was built.
+- **Fix:** the script builds with `-destination "generic/platform=macOS" ONLY_ACTIVE_ARCH=NO CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO`, then fails if `codesign -d --entitlements` still shows `get-task-allow`, and prints `lipo -info` (now `x86_64 arm64`). Hardened runtime (`flags=0x10000(runtime)`) is unchanged.
+- **Lesson:** inspect the shipped bundle (`codesign -d --entitlements :-`, `lipo -info`, `spctl -a -vv`), not the project settings. `spctl` rejecting an Apple Development build is expected; it is not a packaging bug.
+
+### 105. A Second Fake Home Leaked the First
+- **Area:** E2E hygiene (`OnboardingSmokeE2ETests`)
+- **Symptom:** every full run left one `/tmp/aere-import-home-<uuid>/` folder behind (16 after a night of runs), each holding the generated Chrome, Firefox, Safari and Arc profiles.
+- **Root cause:** `testDetectsOnlyTheBrowsersThatArePresent` calls `makeHome` twice (all browsers, then an empty home). `makeHome` stored the home in a single optional, so the second call replaced the first and teardown removed only the empty one. `FakeBrowserHome.remove()` itself was fine; permissions were not the cause.
+- **Fix:** the class keeps an array of every home it made and removes each one in `tearDownWithError`.
+- **Lesson:** test fixtures that create disk state belong in a list owned by the test case, never in a single slot a helper can overwrite. After a run, check `/tmp/aere-*` as well as the WebsiteDataStore folder.
+
+### 106. The Start Page Pill Read "…dress"
+- **Area:** Sidebar (`AddressPillView.layout`)
+- **Symptom:** with no page selected (the start page, and the first frame after onboarding hands over), the address pill showed "…dress" instead of "Search or enter address". Spotted in a frame of the re-recorded onboarding video, not by a test.
+- **Root cause:** #97 kept the four page tools (Clip to Easel, Boost, Reader, Site Settings) visible whenever the host was empty, treating an empty host as one that "fits". The label then had the pill's width minus the tools' 100 pt and the security glyph's slot, about 55 pt; its head truncation (right for hosts, #95) cut the placeholder from the front.
+- **Fix:** with no page the tools fade (they have nothing to act on; they stay in the accessibility tree), and the label also takes the security glyph's slot whenever the glyph is hidden. `AddressPillView.shownTextFits` lets tests check what AppKit would truncate; `RealSiteRegressionsE2ETests.testAddressPillPlaceholderFitsWithNoPage` covers it.
+- **Lesson:** `stringValue` says nothing about on-screen truncation. Assert the measured width against the label's frame, and look at the empty state of anything that was tuned for content.
+
+### 107. A Failing Async Test Leaked Its WebKit Data Store
+- **Area:** E2E harness (`AereE2ETestCase`, `WebKitTabEngine`)
+- **Symptom:** after some runs `~/Library/WebKit/com.sanskarthapa.Aere-Browser/WebsiteDataStore/` held one or more profile folders (20 after the M10 night, one after a focused run whose test failed). Re-running the same classes left nothing, so the leak looked random.
+- **Root cause:** with `continueAfterFailure = false`, a failure inside an `async` test makes XCTest stop the host process ("Restarting after unexpected exit, crash, or test timeout") right after the failure is reported. Neither `tearDownWithError` (which removes the session's stores) nor the class `tearDown` sweep runs, so the stores that test opened stay on disk. Reproduced with a throwaway test that opened a tab and failed: one store left every time.
+- **Fix:**
+  - Under `--ui-testing`, `WebKitTabEngine.dataStore(for:)` appends each newly opened store id to `/tmp/aere-test-datastores.txt` (`testDataStoreLedger`, mode 0600).
+  - `AereE2ETestCase.setUp()` (class) removes every listed store that is still on disk and not open in this process, then rewrites the ledger with the ids still present. XCTest's relaunch runs the class setUp again, so the leak is swept in the same `xcodebuild test` run; any later class run sweeps it too.
+  - Verified: a deliberately failing test followed by a normal class leaves the folder empty.
+- **Lesson:** cleanup in `tearDown` is not guaranteed for async tests. Record created resources somewhere that outlives the process, and sweep only what was recorded: this folder is shared with the real app, so it must never be emptied wholesale.
+
+## Space Colour (M11)
+
+### 108. A Naive Colour Mapping Made the Sidebar Unreadable
+- **Area:** `SpaceColor.tint`
+- **Symptom (caught while designing, before it shipped):** the first mapping (wheel colour at brightness 0.77–1, mixed over paper by intensity) gave about 2.6 : 1 between ink text and a full-intensity blue in light mode, and about 2.9 : 1 for red. Blue's luminance falls much faster than red's or green's at the same HSB brightness, so no single brightness curve is legible for every hue.
+- **Fix:** after mixing, `tint` checks the contrast against ink (light) or chalk (dark). If it is below 7 : 1, a 14-step binary search finds the largest paper-to-colour mix that keeps it. Yellows and greens stay vivid; blues and purples stop where text still reads.
+- **Test:** `testTintsHarmoniesPresetsAndStorage` sweeps 40 hues × 4 saturations × 5 intensities × both modes and asserts ≥ 7 : 1 (the worst case is exactly 7.00).
+- **Lesson:** when users pick colours that text sits on, guarantee contrast in the model, per colour. Tuning curves by eye fails for some hue.
+
+### 109. A Preview Must End However the Card Goes
+- **Area:** `BrowserWindowController.showSpaceColorPicker`
+- **Risk:** the picker previews on the window through `spaceColorPreview`, which `reloadSidebar()` prefers over the saved colour. Esc and a click outside each clear it (the first version also had Done and Cancel). But a Space switch or another card can remove the overlay without any of those callbacks; the stale preview would come back the next time that Space is shown.
+- **Fix:** the card overrides `overlayDidDismiss()`, which `BrowserRootView.dismissOverlay` calls whenever the card leaves the window, and its `onClosed` clears the preview and reloads. `testPresetPagesEscapeRemoveAllEditorAndCommand` asserts `spaceColorPreview` is nil after Esc and after an outside click.
+- **Lesson:** tie temporary window state to the view's lifetime hook, not only to the buttons that normally end it.
+
+### 110. Without Done or Cancel, Esc Needs a Responder in the Card
+- **Area:** `SpaceColorPickerCard`
+- **Symptom:** the first picker had a Cancel button, and its test closed the card by calling `card.cancelOperation(nil)` directly, so nothing proved a real Esc reached it: the card has no text field, and the window's first responder stays wherever it was (often the web view), which never forwards `cancelOperation:` to an overlay. Copying Zen's and Arc's design removed the buttons, which made Esc the only way to revert.
+- **Fix:** the card returns `acceptsFirstResponder = true` and calls `focus(self)` (an async `makeFirstResponder`) in `viewDidMoveToWindow`, so `NSWindow` sends Esc's `cancelOperation:` to it. `testPresetPagesEscapeRemoveAllEditorAndCommand` waits 100 ms, checks `window.firstResponder === card` and sends a real Esc with `driver.pressKey("\u{1b}", keyCode: 53, …)`.
+- **Lesson:** a test that calls the action method directly proves the action, not the key path. When a card's only exit is a key, test it with a real key event (see #103).
+
+
+## History and Clearing Browsing Data (M12a)
+
+### 111. ScribbleToggle Reported "on" After a Click Turned It Off
+- **Area:** `Design/ScribbleForms.swift` (`ScribbleToggle`)
+- **Symptom:** in `HistorySmokeE2ETests`, after `performClick` on `aere.clearDataCache` the toggle's `isOn` was false but its accessibility value still read "on". VoiceOver would have announced the wrong state for every Scribble toggle the user clicked (Air Traffic Control rules, content blocking, extensions, the clear card).
+- **Root cause:** the toggle set its accessibility value in the `state` property's `didSet`. A click flips the button cell's state inside AppKit without calling the overriding `state` setter, so the stored value went stale. Earlier tests only read the value after setting `isOn` in code, which does go through the setter.
+- **Fix:** `accessibilityValue()` is overridden to read the live `state` ("on" / "off"); nothing is stored.
+- **Lesson:** derive accessibility values from live state instead of caching them in a setter, and test them after a real click, not after a programmatic set.
+
+### 112. History Rows Were Clickable Only After the Next Display Pass
+- **Area:** `HistoryCard` (`Features/History/HistoryCards.swift`)
+- **Symptom:** a real click on the second History row sometimes did nothing (one focused run in three). The list's scroll view was 44 pt tall, the height of the empty state.
+- **Root cause:** the card is presented empty and its rows arrive from an async store read. `rebuild()` set `superview?.needsLayout = true`, so the overlay re-sized the card on the next layout pass. Under the test host the window is occluded and display passes are rare, so the click was hit-tested against the old 44-pt list and landed outside it. A person could hit the same gap by clicking right after pressing ⌘Y.
+- **Fix:** `rebuild()` marks the card and calls `overlay.layoutSubtreeIfNeeded()` at once, so rows are where they are drawn as soon as they exist. The test also asserts the hit-tested view is the row before clicking.
+- **Lesson:** a view whose size depends on async content must lay its container out when the content lands, not wait for the next pass. Assert `hitTest` before a synthetic click, so a miss fails with the reason.
+
+### 113. Test Searches Matched the Fixture URLs, and visibleRect Lied for a Scrolled-Out Row
+- **Area:** `HistorySmokeE2ETests` (test only)
+- **Symptoms:**
+  - "bulk 0" matched every page: FTS5 indexes the URL too, and `127.0.0.1` gives the token `0`, so the prefix term `"0"*` matched all fixture pages.
+  - `title:quokka` was expected to match nothing, but fixture URLs carry `?title=…`, so the word `title` is a URL token and the query matched the Quokka page. The query was still harmless: `ftsQuery` makes `title` a plain term, never a column filter.
+  - `NSView.visibleRect` of a row scrolled far out of an `NSScrollView` came back as a 44-pt rect at a negative origin, not empty.
+- **Fix:** search assertions use words that occur only in titles ("walla", "wombat"). Scroll checks use `scrollView.documentVisibleRect` intersected with the row's frame. Scrolling is done with real `CGEvent` scroll-wheel events (pixel units), allowing for the clip view stopping a fraction of a point short of the end.
+- **Lesson:** history search covers URLs, so fixture hosts and query keys are searchable text. Measure scroll position with `documentVisibleRect`, not `visibleRect`.
+
+### 114. Return Right After Typing Opened the Newest Page, Not the Match
+- **Area:** `HistoryCard` (`Features/History/HistoryCards.swift`)
+- **Symptom:** in `AdversarialHistoryE2ETests.testReturnRightAfterTypingOpensTheMatchNotTheNewestPage`, typing "bilby" and pressing Return before the search had answered opened "Newest Page", the newest page in history, instead of "Bilby Burrow". A fast typist who presses Return as they finish the word gets the wrong page.
+- **Root cause:** Return opened `entries.first`, and `entries` still answered the previous text (the empty search) because the answer for "bilby" arrives from an async store read. The smoke test always waited for the answer before pressing Return.
+- **Fix:** the card remembers which search its rows answer (`loadedGeneration`). Return while a newer search is pending records `openFirstForGeneration = generation`, and `show(_:for:generation:)` opens the first match when that answer lands. Typing more starts a newer generation, so a Return pressed for an older text never fires; Return with no match still does nothing.
+- **Lesson:** an action on async results must check the results answer the current input. Test keys pressed before the answer, not only after waiting.
+
+### 115. A Search in Flight Brought a Deleted History Row Back
+- **Area:** `HistoryCard`
+- **Symptom:** pressing × on a row right after changing the search text removed the row, then the search answer arrived and put it back (`["Aardvark", …]` still listed after "Aardvark" was deleted). The store row was gone, so the card showed a page that wasn't in history any more.
+- **Root cause:** the search read was queued on the store's serial queue before the delete, so it returned the row. `remove(_:)` changed `entries` but nothing stopped the older answer, which had the current generation, from replacing them.
+- **Fix:** `remove(_:)` records the URL in `deletedURLs`, and `show(...)` filters answers through it for the life of the card.
+- **Lesson:** an optimistic UI removal must also apply to answers that were already in flight when it happened.
+
+### 116. Ticking a Box While Clearing Woke Clear Up for a Second Run
+- **Area:** `ClearBrowsingDataCard`
+- **Symptom:** after pressing Clear, ticking any toggle re-enabled the button (still titled "Clearing…"); pressing it started a second clear while the first was running, and the first one's end reset `isClearingBrowsingData` while the second still ran.
+- **Root cause:** `setBusy(true)` disabled only Clear and Cancel; the toggles' action recomputed `clearButton.isEnabled` from the ticks alone.
+- **Fix:** the card has `isBusy`. `setBusy` disables the three toggles and the range picker, `toggled()` and `clearClicked()` respect `isBusy`, and the controller's outside-click guard reads `card.isBusy` instead of the button title.
+- **Lesson:** a busy state has to rest every control that feeds the busy action, not just the action's button.
+
+### 117. WebKit Lists No Storage Record for an IPv6-Literal Origin
+- **Area:** Forget This Site (`WebKitTabEngine.forgetWebsiteData`), WebKit behaviour
+- **Symptom:** forgetting `http://[::1]:<port>` removed its history and cookie, but its localStorage survived. `dataRecords(ofTypes: allWebsiteDataTypes())` returned `::1: [Cookies]` only, while `127.0.0.1` and `localhost` records listed `LocalStorage` and `MemoryCache` too.
+- **Root cause:** WebKit does not report storage records for IPv6-literal origins, so a record-based removal can't reach that storage. A time-based `removeData(ofTypes:modifiedSince:)` (Clear Browsing Data) does remove it.
+- **Fix:** none in the app (no public API reaches it per site). `AdversarialHistoryE2ETests.testForgetThisSiteOnTheIPv6LoopbackKeepsTheOtherLoopbackSites` checks history and cookies go, the other loopback sites keep everything, prints what WebKit does with the storage, and checks Clear Browsing Data (Last Hour) removes it.
+- **Lesson:** "every data record of the site" is only as complete as WebKit's record list; check each data type, not just the record names.
+
+### 118. `NSPrintOperation.run()` Hangs on WebKit's Print Operation
+- **Area:** Print (`WebKitTabEngine.runPrint`, `Engine/PageOutput.swift`), WebKit/AppKit behaviour
+- **Symptom:** with the operation from `WKWebView.printOperation(with:)` run by `operation.run()` (no panels, saving to a PDF under tests), the test host stopped responding and the test never finished.
+- **Root cause:** WebKit renders the printed pages in the web content process and delivers them to `WKPrintingView` asynchronously on the main thread. `run()` is synchronous and blocks the main thread, so the pages never arrive.
+- **Fix:** run it window-modal, `runModal(for: window, delegate:didRun:contextInfo:)`, with a small `PrintRunner` object that keeps itself alive until AppKit's `didRun` callback. In the app that is also what shows the print panel as a sheet; under tests the same path saves the PDF with `showsPrintPanel = false`, `showsProgressPanel = false` and `jobDisposition = .save`.
+- **Lesson:** never run WebKit's print operation synchronously; the main thread has to keep running while it prints. `WKPrintingView` starts with a zero frame and that is fine (setting a frame changes nothing).
+
+### 119. `createPDF` Slices Cut Lines of Text in Half
+- **Area:** Export as PDF (`WebKitTab.makePDF`, `PageOutput.pageSlices`)
+- **Symptom:** the first version cut the whole-page render into paper-height slices at fixed heights. The line crossing each cut was split: its top half ended one page and its bottom half began the next, and PDFKit's text for the first page ended "…about ombats quokkas and bilbies long enough to rap" (glyphs cut through were lost).
+- **Root cause:** `WKPDFConfiguration.rect` renders exactly the rectangle asked for, with no notion of lines or page breaks (unlike printing, which paginates with layout).
+- **Fix:** before slicing, a script in Aere's content world lists every text line box (`Range.getClientRects` over text nodes) and small replaced elements; each cut moves up to the top of whatever it would cross (never above half a page). Short slices get blank paper below so every page keeps the paper's shape. The test checks every page holds only whole paragraphs and each paragraph appears once.
+- **Lesson:** cutting a rendered page into pages needs the layout's line boxes; check the PDF's per-page text, not just that the markers exist somewhere.
+
+### 120. A Test Kept the Old Window Across a Relaunch and Its Download Vanished
+- **Area:** `PrintSaveSmokeE2ETests` (test only)
+- **Symptom:** after `relaunchSession(storageID:)`, a download opened in the test never appeared in the new engine's `DownloadCenter.items`, though the fixture server saw the request and the tab loaded.
+- **Root cause:** the test had bound `let browser = try browser` before the relaunch and kept using it. That old `BrowserWindowController` (and its old workspace and engine) stayed alive through the test's reference, so the tab and its download went to the old session's `DownloadCenter`.
+- **Fix:** after a relaunch, read `self.browser` / `self.engine` again.
+- **Lesson:** a relaunch makes new controllers; any controller, engine or workspace bound before it is a different, still-working session. Re-read them after every `relaunchSession`.
+
+### 121. `createPDF` Splits a Page Taller Than 14 400 pt, and the Export Read Only the First
+- **Area:** Export as PDF (`WebKitTab.makePDF`, `PageOutput.renderedPageSize`), WebKit behaviour
+- **Symptom:** (M12b QA) a 320 000 px page exported 14 pages and a 36 000 px article lost everything after about 14 400 px, with "Saved" and no warning. The 160-paragraph smoke page was shorter than that, so nothing caught it.
+- **Root cause:** `WKWebView.createPDF` without a rect returns a page taller than 14 400 pt (the PDF page-size limit) as several PDF pages of at most 14 400 pt each. `makePDF` took the page's height from the first PDF page only (`firstPageSize`), so the slices stopped there. Slices with `WKPDFConfiguration.rect` far below 14 400 still render fine.
+- **Fix:** `PageOutput.renderedPageSize` adds up the heights of all the PDF's pages (width from the widest). The 200-page cap now says so in the notice ("Saved “x.pdf” (the first 200 pages)").
+- **Lesson:** test exports with pages past every size limit (14 400 pt, the page cap), not just "several viewports"; read every page of WebKit's PDF.
+
+### 122. A Navigation During an Export Mixed Two Pages Into One PDF
+- **Area:** Export as PDF (`WebKitTab.makePDF`)
+- **Symptom:** (M12b QA) loading another page into the tab right after Export as PDF saved a 12-page file with 38 of the old page's 240 paragraphs and blank pages (the old page's slices rendered from the new, short page).
+- **Root cause:** the export renders the page once to measure it, reads line boxes, then renders each slice in turn; nothing checked that the document was still the same between those steps.
+- **Fix:** before the first render a token is stored on the document in the `"aere"` content world (`window.__aereExportMark`); the line-box script and a check after every slice require it. A new document has a fresh world, so the token is gone and the export stops with `PageOutputError.pageChanged` ("The page changed while it was being exported as a PDF. Try again."). Checking after each slice (not before) means a slice that came back is known to be the marked page's. If the script world can't run, the old unchecked fixed-height cuts are used.
+- **Lesson:** a multi-step capture of live content needs an identity check after each step; per-document isolated-world globals are a cheap document identity.
+
+### 123. "Ask Where to Save" Deleted the File It Was Replacing Before the Download Finished
+- **Area:** `DownloadCenter.askForDestination` (M12b)
+- **Symptom:** (M12b QA) choosing an existing file in the save panel removed it at once (WebKit refuses an existing destination); when the download then failed mid-stream, the old file was gone and a 64 KB partial download sat in its place. Choosing an existing folder deleted the folder and its contents (`removeItem` is recursive).
+- **Root cause:** "replace" was done up front with `FileManager.removeItem`; WebKit leaves the partial file at the destination when a download fails.
+- **Fix:** the old file is moved into a temporary folder on the same volume (`url(for: .itemReplacementDirectory, …)`), deleted in `downloadDidFinish`, and put back in `didFailWithError` and after `cancel` (the partial file removed first). A folder, or a path another running download holds, gets a numbered name beside it instead. Tested with a fixture response whose Content-Length is larger than its body (new `HTTPResponse.declaredLength`).
+- **Lesson:** "replace" should only become final when the new content is complete; and never pass a user-chosen path to a recursive delete without checking it's a file.
+
+### 124. Page Breaks at a Line's Edge Duplicated or Split That Line in the PDF Text
+- **Area:** Export as PDF (`PageOutput.pageSlices`, `WebKitTab.makePDF`)
+- **Symptom:** (M12b QA) at 150 % zoom page 4 began with a stray "q" (the descender of the last line on page 3); at 75 % zoom, and at 100 % for paragraphs that wrap, a line touching a cut was in both pages' text, so the PDF's text had it twice (search and copy show it twice; visually it was clipped away).
+- **Root cause:** cuts were placed exactly at the top of the next line. Where lines touch (wrapped text) or the CSS-to-PDF mapping is fractional (zoom), WebKit paints a line that touches a slice's rect into that slice (clipped) and PDFKit reads the clipped glyphs as text; a fractional rect edge also let a sliver of the line above through.
+- **Fix:** `pageSlices` cuts in the middle of the lowest real gap (≥ 2 units no box covers) in the lower half of the sheet, and only falls back to the top of the crossing line when there is no gap (one paragraph longer than half a page). Slice edges are rounded up to whole units. Probes showed every cut inside a paragraph gap is clean at 75 %, 100 % and 150 %.
+- **Lesson:** check exported PDF text for duplicates as well as losses, at more than one zoom, and with text that wraps; a visually clean cut can still put text on two pages.
+
+### 125. Smaller Print / Save Findings
+- **Area:** `PageOutputError.message`, `PageOutput.suggestedFilename`, `BrowserRootView.layout` (M12b QA)
+- **Symptom / fix:**
+  - The failure notice read "Couldn't export as a PDF this page: …"; each action now has a `failurePrefix` ("Couldn't export this page as a PDF").
+  - A title of only zero-width characters or combining marks gave a file name that looked like ".pdf" (U+200D survives the sanitizer, which must keep ZWJ for emoji); a name with no visible character now becomes "Untitled.<ext>".
+  - In a narrow window the find bar spilled out of the page card over the sidebar: its x came from its full width while its width was clamped. Fixed by computing x from the clamped width (pre-existing since M5, found by the notice layout test).
+  - PDFKit reads some CJK glyphs back as Kangxi radicals (日 as U+2F47); compare PDF text NFKC-normalised in tests. Not an Aere bug.
+- **Lesson:** look at snapshots of new UI in a small window: the neighbours of a new view are where layout bugs show.
+
+### 126. Real Key Presses Ended Up in the Next Field: Keys and Clicks Travel in Separate Queues
+- **Area:** E2E typing into web pages (`PasswordsSmokeE2ETests.type(_:into:…)`, M12c)
+- **Symptom:** typing "alice" into `#user` and then "Fake-pass-1" into `#pass` with `driver.typeKeys` left `#pass` holding a single letter of the user name ("i"), and the password nowhere.
+- **Root cause:** `WebPageProxy` keeps key events and mouse events in separate queues to the web process, and each key waits for the previous one's ack. The real click into `#pass` overtook the user name's last keys, which then landed in `#pass`. The test also read the value before the password's keys had arrived.
+- **Fix:** after typing into a field, wait until the page reports that field's value is the whole text, and only then click the next field (`type(_:into:in:window:)`).
+- **Lesson:** after real key events into a `WKWebView`, wait for the page to show their effect before sending a mouse event or reading state. Order between event kinds is not kept.
+
+### 127. A Wrong Password Was Offered for Saving When the Page Was Left Later
+- **Area:** `PasswordPageScript` (M12c)
+- **Symptom:** a script login with a wrong password showed "Wrong password" and kept the form, so nothing was offered. When the user then went to another page, the wrong password was offered for saving.
+- **Root cause:** a pending (watched) attempt was flushed on `pagehide`, however long ago it was made. That flush exists for script logins that navigate right after their fetch (the old page's script never sees the URL change).
+- **Fix:** `pagehide` reports only an attempt made in the last 3 s. Typing into a password field again (a trusted `input` event) forgets the pending attempt.
+- **Lesson:** "the page went away" is a success signal only shortly after the action. Tie heuristics to time and to the user retrying, and test the failure path followed by an unrelated navigation.
+
+### 128. A Dismissed Suggestions Card Stayed On Screen Until the Next Run-Loop Turn
+- **Area:** `PasswordSuggestionsLayer`, `TabPaneView` (M12c)
+- **Symptom:** after Esc the suggestions card was still in the window (a test checking right after the key failed). A second Esc or Return in that moment would have reached a card on its way out. A test holding the card from before Esc then read a stale instance after the card came back.
+- **Root cause:** dismissing clears `TabWebState.passwordSuggestions`. `ObservationLoop` delivers that change on a later main-actor task, and only then does `TabPaneView` remove the layer. Showing the card again builds a new layer and card.
+- **Fix:** `dismiss()` and `choose(_:)` hide the layer at once (`isHidden`), and `update` shows it again if the same layer is reused. `PasswordSuggestionsLayer.visible(in:)` skips hidden layers. Tests look the card up again after it reappears.
+- **Lesson:** UI driven by `@Observable` state through `ObservationLoop` changes one turn later. Anything that must vanish on a key press should also change its own view state at once.
+
+### 129. Overlays Inside the Page Pane Must Be Full-Size Pass-Through Layers
+- **Area:** `TabPaneView` (`WebViewHostContainerView.swift`), the password banner and suggestions (M12c)
+- **Symptom:** (a design constraint found by reading the code while building, not a failure seen at run time) a suggestions card added as a small subview of the pane would be stretched over the whole page on the next layout and swallow every click.
+- **Root cause:** `TabPaneView.layout` sets every subview's frame to its bounds (the web view, notices, the crash card).
+- **Fix:** the banner (`TabNoticeView` in `isBanner` mode) and `PasswordSuggestionsLayer` are full-size views that draw their card inside and return `nil` from `hitTest` outside it. They are added below the modal notice view, so a crash or JS dialog card still covers them.
+- **Lesson:** before adding a view to a container, read the container's `layout`. In this pane, "an overlay" means a full-size layer that lets clicks through.
+
+### 130. Smaller Password Findings
+- **Area:** M12c
+- **Findings:**
+  - `WKSecurityOrigin.port` is 0 for a default port. `PasswordPolicy.origin(scheme:host:port:)` drops 0, 80 and 443, so frame origins match URL origins (unit-tested).
+  - A just-added card's rows have zero frames until the window lays out. A hit test or frame check right after showing it reads the wrong view: call `window.layoutIfNeeded()` first (test-only).
+  - A Tools menu item titled "Passwords…" was found disabled by the menu audit (`ShortcutsAudit.testMenuBarItemsRunTheirActions`). The audit looks items up by title, and macOS adds its own Edit ▸ AutoFill ▸ Passwords… (it opens the system Passwords app and is disabled without a text field), which was found first. Two items with the same title would also confuse people. The Tools item is now "Saved Passwords…" (`AppCommand.menuTitle`).
+  - Under the test host `NSPasteboard.general` must not be written: tests and the clipboard-clearing timer would race the user's own copies. A private `NSPasteboard(name:)`, released with `releaseGlobally()` on teardown, is used instead, and tests check that `NSPasteboard.general.changeCount` didn't move.
+
+### 131. The E2E Suite Was Audible, and a Silent Fixture Video Paused in Hidden Tabs
+- **Area:** test fixtures (`LocalHTTPFixtureServer.toneWAV`, `sampleMP4`), `AereSound`, every window's `noResponder(for:)`
+- **Symptom:** the owner heard a looping "call beep" and random system beeps while the suite ran on their Mac. Separately, two video tests (`CrossFeatureContentE2ETests.testHibernationSparesTheTabPlayingVideo`, `ScenarioWorkflowsE2ETests.testLectureVideoNotesSplitMiniPlayerAndHibernation`) started failing on the same afternoon on an unchanged checkout: the video reported paused.
+- **Root cause:**
+  - The beep was the audio fixture: an 8-bit 440 Hz tone at about −27 dBFS, looped.
+  - The other sounds were `NSSound.beep()` calls that only the M12a ones skipped under tests, plus AppKit's own beep when a test sends a key nothing handles (the shortcut and keyboard audits do that on purpose).
+  - The video fixture had no audio track. A probe showed WebKit pausing it the moment its page became hidden (`visibilitychange` → `pause`), which is what a background tab is. It had kept playing in earlier runs that day, so the trigger is host state, not Aere code; a video with an audio track is not paused.
+- **Fix:**
+  - The tone is now 16-bit at one step of amplitude (about −90 dBFS), so WebKit still plays it but nobody hears it.
+  - Every beep goes through `AereSound.beep()`, which counts instead of playing under the XCTest host or `--ui-testing`.
+  - `BrowserWindow`, `LittleArcPanel`, `CommandBarPanel` and `OnboardingWindow` override `noResponder(for:)` to do the same for unhandled keys.
+  - The fixture MP4 has an inaudible AAC track (two steps of amplitude). Each track is fed from its own queue with `requestMediaDataWhenReady`; feeding both from one loop deadlocked the writer, and the page load timed out.
+- **Lesson:** tests run on the owner's working Mac, so fixtures must be silent and test-only beeps suppressed. Media fixtures should look like real media (a video with sound), or WebKit's power rules for silent video decide the result.
+
+### 132. A Page Could Open the Suggestion Card Under a Click That Was Already Coming ("Click Twice" Bait)
+- **Area:** `PasswordSuggestionsLayer` / `PasswordSuggestionRowView` (M12c QA)
+- **Symptom:** `AdversarialPasswordsE2ETests.testNothingFillsWithoutAChoiceAndEarlyOrBackgroundClicksDont`: a page button ("Click twice to win") whose click handler focuses the user name field opened the card with its first row right under the pointer. The second click of a double click landed on the row and filled the saved login into the page (`fillCount` 1 without the fix). The page then reads the field, so a script on the site (an ad, an injected widget) gets a password the user never chose to fill.
+- **Root cause:** a row filled on any mouse-up, however new the card was. A page decides when (programmatic `focus()`) and where (the field's position) the card appears.
+- **Fix:** the layer remembers when the card was last placed (`placedAt`: shown, shown again, or moved by a scroll or resize) and ignores pointer clicks for `PasswordSuggestionsLayer.clickDelay` (0.5 s) after that (`ignoredEarlyClicks` counts them). Keys (↓ / ↑ + Return) and accessibility presses are not delayed: the page can't send those. Chrome ignores early clicks on its autofill popup the same way.
+- **Lesson:** any browser UI that appears where and when a page chooses, and acts on one click, needs a short "not yet" window. Test it with a click that lands at the same point as the one that summoned it.
+
+### 133. A Background Tab Could Prepare Suggestions Behind the User's Back
+- **Area:** `PasswordManager.tab(_:didFocusLoginFieldAt:…)` (M12c QA)
+- **Symptom:** a tab opened in the background ran `document.getElementById('user').focus()`; WebKit still fired `focusin`, and the tab's `passwordSuggestions` was set (`PasswordSuggestions(origin: …, focusSequence: 1)` in the failing assertion). Switching to the tab would show a card the user never asked for, at a moment the page chose.
+- **Root cause:** suggestions checked the origin and incognito but not that the page had keyboard focus. Dismissal already happened on `resignFirstResponder` / leaving the window, but nothing stopped them from being set while the web view had no window.
+- **Fix:** `PasswordManager.pageHasKeyboardFocus(_:)`: the web view is in a window and is (or contains) that window's first responder, checked when the focus message arrives and again after the logins are read.
+- **Lesson:** "the user is looking at this page" is a separate condition from "this page is allowed". A page script runs in hidden tabs too; check visibility and focus natively.
+
+### 134. Suggestions and Fills Went to Fields the User Couldn't See
+- **Area:** `PasswordPageScript` (M12c QA)
+- **Symptom:** `testInvisibleOffscreenAndTinyFieldsGetNoSuggestionsAndAreNotFilled`: focusing a login field inside an `opacity: 0` wrapper (also one at `left: -9999px`, or a 2 × 2 px one) by script showed the card. A login form a third-party script injects invisibly could then be filled by one stray click. A visible user name field with a transparent password field also got the password.
+- **Root cause:** `visible()` only rejected `display: none`, `visibility: hidden` and boxes under 1 px. Opacity (on the field or any ancestor), the viewport and tiny sizes weren't considered.
+- **Fix:** `seen(el)` = `visible` + no transparent ancestor + at least 4 × 4 px; `onScreen(el)` = `seen` + intersects the viewport. Focus is reported only for an `onScreen` field (also for the click that brings a dismissed card back). A field that scrolls out of view posts `loginFieldBlur`, so the card goes. `fill` refuses when the anchor isn't on screen (`'hidden-field'`) and puts the user name / password only into `seen` fields (a password field below the fold still fills). Detection of submits is unchanged.
+- **Lesson:** "visible" for a password manager means "a person can see it": opacity, viewport and size, not only CSS display.
+
+### 135. Reflection Printed the Password a Save Offer Holds
+- **Area:** `PasswordSaveOffer` (M12c QA)
+- **Symptom:** `dump(offer)` (and `Mirror(reflecting:)`) listed the stored `secret` property, so the password appeared in the dump even though `description` / `debugDescription` were redacted.
+- **Fix:** `PasswordSaveOffer` is `CustomReflectable`; its mirror lists kind, origin, user name and `password: "<redacted>"`.
+- **Lesson:** redacting `description` isn't enough for a type that holds a secret: `dump`, `Mirror` and SwiftUI/AppKit debug tools reflect over stored properties. Provide a custom mirror too, and test with `dump`.
+
+### 136. Smaller Password QA Findings
+- **Area:** M12c QA (`AdversarialPasswordsE2ETests`)
+- **Findings:**
+  - `WKWebView.url` names the new origin as soon as a navigation starts, while the old page is still on screen. A test that waited for `state.url` and then checked the card ran before the commit (the card was still up, correctly). Wait for the new document (`location.host` from the page) instead. A choice made in that window is refused natively (`fill refused`), so it is safe, just not useful.
+  - A fixture form with `<button id="submit">` makes `form.submit` the button (DOM clobbering). Call `HTMLFormElement.prototype.submit.call(form)`.
+  - The suggestion card shows at most 6 logins, sorted by user name. With more on one site, the rest can't be filled from the card (only copied from the Passwords card). Not changed; noted in the 12c limits.
+  - The Passwords card rebuilds every row on each search keystroke: 530 logins open in about 0.38 s and each keystroke takes about 0.16 s. Usable, but a candidate for row reuse in M17.
+  - A GET login form puts the password in the URL; History keeps that URL (as in Safari and Chrome). It is the site's leak; documented, not changed.
+
+### 137. Nonisolated Async Work Still Ran on the Main Actor (Language Detection)
+- **Area:** `PageTranslationManager.detect` / `FakePageTranslator` (M12d)
+- **Symptom:** none shipped. Under `SWIFT_APPROACHABLE_CONCURRENCY = YES`, a `nonisolated async` function runs on the *caller's* actor (nonisolated(nonsending) by default). `NLLanguageRecognizer` called from a `nonisolated async` helper, awaited from `@MainActor` code, would run on the main thread. A first build also failed with "'async' call in an autoclosure that does not support concurrency" for `finished && (await status(...)) == .installed`.
+- **Fix:** the recognizer (and the fake's word mapping) run in `Task.detached(priority: .utility) { … }.value`, with only the 4000-character sample passed in. The download result is read with `guard finished else { return false }; return await status(...) == .installed`.
+- **Lesson:** in this project "nonisolated" does not mean "off the main thread" for async functions. Use `Task.detached` (or an actor) for CPU work, and keep `await` out of `&&` / `||` / `??` right-hand sides (they are autoclosures).
+
+### 138. A Big Added Subtree Was Only Partly Translated
+- **Area:** `TranslationPageScript` `flush` (M12d)
+- **Symptom:** `TranslationSmokeE2ETests.testDynamicContent`: a page that appended one `div` holding 1000 paragraphs while translated got its first 400 translated; the rest stayed French ("1000 added paragraphs are all translated" failed after 15 s).
+- **Root cause:** the observer records the added `div` once. `flush` removed it from the pending set, walked it with a 400-item budget, and stopped there. The rest of the subtree was never visited again.
+- **Fix:** when `collect` stops because the budget is full, the node goes back on the pending list and the flush ends; the next flush (250 ms later) walks it again. Text already sent is skipped because its node still holds its original (`considerText` returns for a known, unchanged entry).
+- **Lesson:** a bounded batch over a tree must remember where it stopped (or be able to resume by skipping finished work). Test dynamic content with one big insertion, not only many small ones.
+
+### 139. Command Bar Keywords Matched the Start of Site Names
+- **Area:** `CommandBarController` app-command matching (M12d)
+- **Symptom:** typing "languagetool.org" (keyword "language") or "printables.com" (keyword "print") put the app command first, so Return ran Translate Page / Print instead of opening the site.
+- **Root cause:** a keyword matched when the query started with it, whatever came next.
+- **Fix:** a keyword matches the start of the query only when the query ends there or continues with whitespace ("translate this", "print"). Prefixes of a keyword ("transl") still match as before.
+- **Lesson:** command keywords that are ordinary words are also the start of domain names. Test a few real host names against the command list.
+
+### 140. Back Brought a Translated Page Out of the Back-Forward Cache
+- **Area:** `TranslationPageScript` / `PageTranslationManager.tabDidCommit` (M12d)
+- **Symptom:** after translating a page and following a link, Back restored the page from WebKit's back-forward cache with the translated text, while the native state (reset on every commit) said "original" and the glyph offered to translate.
+- **Root cause:** a cached page keeps its DOM and its aere-world script state; native code treats each commit as a new document.
+- **Fix:** the page script listens for `pageshow` with `event.persisted` and, if a session is active, restores the originals. `testNavigationEndsTheTranslation` checks `body.innerHTML` after Back is the untranslated original and that the page translates again normally.
+- **Lesson:** per-document state kept natively must handle the back-forward cache: a "new" commit can bring back an old document, scripts and all.
+
+### 141. SwiftUI `.commands` Titles Don't Follow an `@Observable` Until the Menu Is Rebuilt
+- **Area:** View ▸ Translate Page / Show Original (`TranslationMenuModel`, M12d)
+- **Symptom:** `testCommandBarAndMenuToggle` waited 5 s after a translation for a menu item titled "Show Original"; the item still read "Translate Page" (`NSMenu.update()` doesn't rebuild SwiftUI's commands).
+- **Root cause:** SwiftUI re-reads `Button(TranslationMenuModel.shared.title)` when it rebuilds the menu (on opening it), not when the observable changes. Anything that reads the menu without opening it (VoiceOver's menu reading, Help ▸ search, tests) sees the old title.
+- **Fix:** `TranslationMenuModel.syncMenuBarItem()` renames the `NSMenuItem` with the stale title when the state changes. SwiftUI's own rebuild gives the same title, so the two never disagree.
+- **Lesson:** for a dynamic menu title in a SwiftUI `App`, don't rely on observation alone; update the `NSMenuItem` too, and test by reading `NSApp.mainMenu` without opening it.
+
+### 142. Smaller Translation Findings
+- **Area:** M12d (`TranslationSmokeE2ETests`)
+- **Findings:**
+  - Text without letters isn't sent (`2024 — 42 %`, " 2999."), so `<p>Le chat … <b>petit</b> 2999.</p>` is two strings, not three. The performance fixture's count was corrected to 6000 for 3000 paragraphs.
+  - "Always translate" first translated only when the card had already checked the pair's status. Right after picking a new target that status is unknown, so turning it on did nothing. It now asks the manager to translate, which reports a download or an unsupported pair itself.
+  - The card's Translate button is disabled until the pair's status is known (a few ms with the fake, longer with Apple's framework). Tests wait for `model.availability` before pressing.
+  - Opening the card again makes a new `TranslateCard`; a test that kept the first instance read a dismissed card. Look the card up again after reopening it.
+  - In the narrow test windows the page tools (and the glyph) fade because "127.0.0.1" doesn't fit next to them (M10 rule, #95/#97). The glyph is still hit-testable and pressed for real; the glyph snapshot sets its alpha for the picture only.
+
+### 143. A Random Id on the Page Sometimes Decided Its Language
+- **Area:** `TranslationLanguage.recognise` (M12d, found by the full suite)
+- **Symptom:** `ShortcutsAuditE2ETests.testMenuBarItemsRunTheirActions` passed alone but failed in the full run: View ▸ Translate Page translated the audit's English field page (`XCTAssertEqual failed: ("1") is not equal to ("0") - An English page isn't translated`). The page shows a fresh UUID (its load token) above one short English line.
+- **Root cause:** `NLLanguageRecognizer` reads hex ids as words. Measured over 2000 random UUIDs with that page's text: 1873 English, 76 below the confidence bar, and 51 confidently wrong (46 Portuguese, 2 Hungarian, 2 Dutch, 1 Indonesian). The recognizer path ran because the page has no `lang`.
+- **Fix:** `recognise` drops every whitespace-separated word containing a digit (ids, hashes, versions, sizes) before counting letters and recognising. The same text is then English at 0.99. `testDetectionAndButtonVisibility` checks 500 random UUIDs with that text all come out English.
+- **Lesson:** language detection on short pages is swayed by non-words. Clean the sample (codes, ids, numbers) before guessing, and expect flaky detection to show up only across many runs. A test that passes alone can still hide a 2 % failure.
+
+### 144. The Translate Glyph Was Invisible Unless You Pointed at the Pill
+- **Area:** `AddressPillView` / `SidebarView` page tools (M12d QA)
+- **Symptom:** `AdversarialTranslationE2ETests.testTranslateGlyphShowsWithoutHoveringWheneverTheHostFits`: on a French page at "127.0.0.1", default window and sidebar, the glyph's alpha was 0. Lesson #142 had noted it as a test-window quirk; it was every window and every host.
+- **Root cause:** the pill is 228 pt; the label starts at 42 pt and the lock takes 32, so the host had 154 pt minus the tools. Four M10 tools (100 pt) left 54 pt, five (125 pt) left 29 pt: no real host fits, so the M10 fade (#95/#97) hid every tool, the new glyph included. A feature that only shows on pages in another language was only discoverable by hovering.
+- **Fix:** `AddressPillView.toolsMode` (`all` / `compact` / `none`). When the host doesn't fit beside all the tools but its shortened form (whole leading labels dropped, never past the registrable domain, M10) fits beside one 25 pt slot (`compactInset`, set only while translation is offered), the glyph stays at full ink and the other tools fade. The glyph now takes the end slot (Site Settings moves one left) so hovering, which brings the others back, doesn't move it under the pointer. Pages that don't offer translation keep the M10 layout exactly.
+- **Lesson:** a "fade when crowded" rule needs a priority: decide which tool is the page's one contextual offer and keep it. Check a new tool's visibility at the default size with a pixel test, not only that it exists and can be pressed.
+
+### 145. A Translated `<option>` Changed What the Form Submitted
+- **Area:** `TranslationPageScript.blocked` (M12d QA)
+- **Symptom:** found while writing `testShowOriginalRestoresFormsEditsAndSelection`: the M12d smoke test expected a value-less `<option>Le chat</option>` to read "The cat" while translated. In HTML an option without a `value` attribute submits its text, so a `<select name="couleur"><option>Rouge</option>…` would submit the translated word and the page's own `select.value` would change. (Fixed before the first QA run, so the bad `FormData` was reasoned from the spec, not captured; the test now checks `FormData` and `select.value` stay in the original.)
+- **Root cause:** an `<option>` without a `value` attribute uses its text as its value. Translating the text translated the data.
+- **Fix:** options without a `value` attribute are skipped (their dropdown labels stay in the original); options with one are translated. Datalist options follow the same rule.
+- **Lesson:** in HTML some text *is* data: value-less options (and `<input type=submit value=…>`, which was already skipped). Check `FormData` before and after translating.
+
+### 146. `lang="xx"` Made a Page "in xx"
+- **Area:** `TranslationLanguage.normalized` (M12d QA)
+- **Symptom:** a German page with `lang="xx"` (or `"qq-QQ"`) was detected as `xx`, offered for translation, and the card could only say the pair can't be translated. The recognizer, which would have said German, never ran.
+- **Fix:** the primary subtag must pass `Locale.LanguageCode(_:).isISOLanguage`; withdrawn codes are mapped (`iw` → `he`, `in` → `id`, `ji` → `yi`, `jw` → `jv`, `mo` → `ro`). Anything else counts as no `lang`.
+- **Lesson:** "two or three ASCII letters" isn't a language. Validate page-supplied codes against a real list before trusting them over the text.
+
+### 147. A Page Mislabelled With Your Own Language Could Never Be Translated
+- **Area:** `PageTranslationManager.detect` (M12d QA)
+- **Symptom:** a long French page with `lang="en-US"` (a common CMS template mistake): no glyph, and Translate Page answered "This page is already in English." There was no way to translate it.
+- **Fix:** only when the declared language is the preferred language or the target, the sample also goes through `NLLanguageRecognizer`; at least 200 letters at confidence ≥ 0.9 for another language overrides the declaration (`detected fr (recognizer over lang en)`). A declaration of any other language still wins (the smoke test's French-declared English page stays French), and short or uncertain text keeps the declaration.
+- **Lesson:** trusting `lang` is right until it hides the feature entirely. Override it only in the case where trusting it makes the page untranslatable, and only on strong evidence.
+
+### 148. An Empty Answer Blanked the Page's Text
+- **Area:** `PageTranslationManager.drain` (M12d QA)
+- **Symptom:** with a model answering `""` (or whitespace) for some strings, those texts disappeared from the page while translated.
+- **Fix:** blank answers aren't written; that text keeps its original. Wrong counts still fail the whole translation and restore the page.
+- **Lesson:** validate each answer, not only the batch's shape. A translation that removes visible text is worse than none.
+
+### 149. A Page Cut at the Cap Said "Translated"
+- **Area:** `PageTranslationManager.translatedMessage` (M12d QA)
+- **Symptom:** a 50,000-node page: the first pass stops at 30,000 strings (`maxItems`), the rest stays French, and the status line said "Translated from French to English."
+- **Fix:** the job remembers `truncated`; the message becomes "Translated the first 30,000 pieces of text from French to English. This page is too long to translate the rest."
+- **Lesson:** when a bound silently leaves work undone, say so where the user looks.
+
+### 150. Plurals Stopped Finding Commands After #139
+- **Area:** `CommandBarSuggestion.suggestions` (M12d QA)
+- **Symptom:** after keywords had to be whole words (#139), "boosts", "translations" and "easels" no longer offered Boost This Site, Translate Page or New Easel (they did before). Prefixes ("hist", "transl", "pass") still worked.
+- **Fix:** a keyword followed by one "s" and then the end or a space still counts as the word. Site names stay addresses: "printables.com", "boost.org", "languages.example", "printing" and "boosted" aren't commands.
+- **Lesson:** when tightening a matcher, test every prefix of every title and keyword and the obvious inflections, not only the false positive being fixed. `testCommandBarFindsCommandsByPrefixesButNotSiteNames` does that for all commands.
+
+### 151. Smaller Translation QA Findings
+- **Area:** M12d (`AdversarialTranslationE2ETests`)
+- **Findings:**
+  - WebKit's HTML parser splits long text into Text nodes of 65,536 characters: a 1 MB paragraph is 16 nodes. Each is over the 20,000-character item limit, so none is sent. Tests that read `firstChild.length` of big text see 65,536.
+  - `evaluateJavaScript` scripts run at global scope: two `const r = …` in one test fail with "Can't create duplicate variable". Wrap test scripts in `{ … } 0` or an arrow function.
+  - The page tools' "fade" is `alphaValue`, and `cacheDisplay` honours it: a faded glyph has 0 ink pixels in the sidebar capture, so a pixel check of visibility is meaningful (349 / 342 px when shown).
+  - The glyph's alpha follows the pill's next layout after the language is known; tests wait for the accessibility value, then lay out, before reading it.
+  - A 50,000-span single-block page translates in ~15 s even with the instant fake (~60 ms per batch: each write relays out the whole block before the next round trip); 6000 nodes in paragraphs take 63 ms. M17 candidate.
+  - A page that reverts every translated change ping-pongs with the observer (~1100 strings a second for 300 nodes) until Show Original or the 20,000-string dynamic limit. Bounded; not changed.
+  - Text the page makes editable after translation can be saved by the page in English (Chrome does the same); `translate="yes"` inside `translate="no"` isn't translated; an SPA's same-document language switch isn't re-detected. Documented in the 12d limits.
+
+### 152. WKWebView Already Has an Inert `Notification`
+- **Area:** `NotificationPageScript` (M12e)
+- **Symptom:** before the shim, `typeof Notification` was already `"function"` in a WKWebView page: `Notification.permission` read `"default"`, `requestPermission()` resolved `"denied"` without asking, and `new Notification(…)` fired `error`. WebKit ships the interface but an app can't serve it through public API.
+- **Fix:** the page-world shim replaces `window.Notification` (writable, configurable, non-enumerable, like the built-in) in secure contexts only. Where it doesn't run (insecure pages, cross-origin iframes, `about:blank` frames) WebKit's inert object stays, which is what Safari pages there see too.
+- **Lesson:** feature-detecting with `'Notification' in window` says nothing in a WKWebView. Probe what the object does before deciding to shim or to remove it; removing it would make Aere differ from Safari.
+
+### 153. `delete window.webkit` Does Nothing
+- **Area:** `NotificationPageScript` (M12e)
+- **Symptom:** the shim tried to hide its handler with `delete window.webkit`; it returned `false` and `window.webkit.messageHandlers.aereNotifications` stayed reachable. The property is non-configurable.
+- **Fix:** `Reflect.set(window, 'webkit', undefined)` (the property is writable). Pages then read `typeof window.webkit === 'undefined'`; `'webkit' in window` stays true. The handler lives on only in the shim's closure, and the native side validates every message anyway (it is not a security boundary).
+- **Lesson:** check property descriptors before relying on `delete`; in sloppy mode a failed delete is silent.
+
+### 154. `Notification.permission` Is Read Before Any Round Trip
+- **Area:** `WebKitTab.prepareNotificationShim`, `NotificationBake` (M12e)
+- **Symptom:** a design problem, not a crash: `permission` is synchronous, and sites read it in an inline `<head>` script. An asked-for value (message → native → reply) arrives too late, so an allowed site would read `"default"` on load and ask again.
+- **Fix:** the shim's source carries the permission for the origin being loaded (`NotificationBake`). In `decidePolicyFor navigationResponse` (main frame) the tab computes the bake for the response's origin and, if it changed, rebuilds its user scripts before WebKit creates the document; the shim uses the bake only when `location.origin` matches it. Later changes arrive over the long-poll `sync` message. Tests read `window.early` from an inline script after a relaunch and after a cross-site navigation.
+- **Lesson:** user scripts changed during the response policy decision apply to the document that response creates. That is the last moment to give a page synchronous state.
+
+### 155. A Permission Prompt Is a Clickjacking Target
+- **Area:** `TabNoticeView.guardsAnswers` (M12e)
+- **Symptom:** a design risk carried over from #132: a page asks during a click, so the prompt appears where the user is already clicking, and a Return the page provokes would hit the default button.
+- **Fix:** the notification prompt has no key equivalents (no Return / Esc), never takes focus, and ignores presses in its first 0.5 s (`TabNoticeView.answerDelay`, counted in `ignoredEarlyPresses`). Only real answers are remembered; a prompt closed by navigation or tab close stores nothing.
+- **Lesson:** any prompt a page can open on demand needs the same guards as a suggestion card.
+
+### 156. A Gesture Must Be Seen Natively
+- **Area:** `NotificationManager.request`, `AereWebView.lastUserInputAt` (M12e)
+- **Symptom:** the shim checks `navigator.userActivation.isActive`, but a page can skip the shim and post `{t: "request"}` to the handler itself, so a page-side check proves nothing.
+- **Fix:** `AereWebView` records the time of its last real `mouseDown` / `rightMouseDown` / `keyDown`; a request with no input in the last 5 s is answered `"default"` with no prompt (`refused no-gesture`). E2E tests click with `clickElement` (a real `NSEvent` through `mouseDown`).
+- **Lesson:** a rule that guards the user must be enforced where the page can't reach.
+
+### 157. A Future `modifiedSince` Aborts the Process
+- **Area:** `WebKitTabEngine.clearWebsiteData` (M12e tests)
+- **Symptom:** a test clearing site data "since a minute from now" crashed the test host with SIGABRT ("freed pointer was not the last allocation"). Probes: `WKWebsiteDataStore(forIdentifier:).removeData(ofTypes:modifiedSince:)` with a future date aborts in both the async and the completion-handler form (the process dies before the handler runs); the same call on `.nonPersistent()` returns normally, and "now" works.
+- **Fix:** `clearWebsiteData` passes `min(since ?? .distantPast, Date())`. The UI only ever sends past dates (`ClearRange`), but a clock change or another caller could send a future one.
+- **Lesson:** clamp dates handed to WebKit's data store; an argument that "can't happen" in the UI is one call away in code.
+
+### 158. Smaller Notification Findings
+- **Area:** M12e (`NotificationsSmokeE2ETests`)
+- **Findings:**
+  - An `about:blank` frame inherits its parent's origin but its `location.protocol` is `about:`. The shim's secure-context test therefore looks at `location.origin` (scheme + loopback host list), not the protocol, and `isSecureContext`.
+  - `reloadPageAndWait` (M7 harness) compares the page's `#load-token`; a fixture without one never "reloads". The 12e page has one.
+  - A message dropped by the flood limit is answered `nil` (the page's promise settles), not left pending; tests count `nil` replies, not missing ones.
+  - The prompt shows the host with its port (`127.0.0.1:55345`) because `PasswordPolicy.displayHost` keeps non-default ports; sites on 443 show the bare host.
+
+### 159. Pages in the Occluded Test Window Were Hidden, So Timers and Animation Frames Stalled
+- **Area:** E2E / WebKit (`WebKitTab.installWebView`, `WebKitTab.ignoreWindowOcclusion`)
+- **Symptom:** `TranslationSmokeE2ETests.testDynamicContent` ("A page adding text every 20 ms still gets all of it") and `AdversarialPasswordsE2ETests.testInvisibleOffscreenAndTinyFieldsGetNoSuggestionsAndAreNotFilled` ("The card goes when its field scrolls away") failed every time, alone or in the suite, in the 12e working tree and at d923399, which had been green.
+- **Root Cause:** the test host orders its windows behind the user's apps (`orderBack`). When something covers the whole test window (here another app filled the 1728 × 1084 screen below the menu bar; a locked screen or a full-screen app does the same), `occlusionState` loses `.visible`, and WebKit's `isViewVisible` reports the page hidden. Probes in the failing tests: `document.visibilityState` "hidden", `window.occlusionState.contains(.visible)` false; the page's `setInterval(…, 20)` ran about once a second (8 → 13 paragraphs in 5 s, so 30 ticks need ~30 s against a 10 s wait); after `scrollTo` the `scroll` event fired about a second late and a `requestAnimationFrame` callback never ran, so `PasswordPageScript.moved` (which reports through `requestAnimationFrame`) never sent `loginFieldBlur`. Nothing in the app or WebKit changed: the earlier green run happened with part of the test window uncovered. Neither is an app bug: a person can't see an occluded page, and both features catch up once it is visible again.
+- **Fix:** in non-intrusive runs (`AereLaunchOptions.isNonIntrusiveTesting`) every tab's web view gets WKWebView's private `_windowOcclusionDetectionEnabled = NO` (set through KVC after `responds(to: "_setWindowOcclusionDetectionEnabled:")`; WebKit's own API tests use the same switch). Visibility then depends only on the view being in a visible, unhidden window, so the test window's pages behave as on screen whatever the desktop shows, and a background tab (not in a window) is still hidden. The shipped app keeps occlusion detection (battery). Tests are unchanged.
+- **Verification:** with the screen still covered (`occlusionState` not visible), the probes read `visibilityState` "visible", all 30 ticks arrived in about 1 s, and the `requestAnimationFrame` ran. The same one-line change at d923399 (in a temporary worktree) turned both failures into passes. Each test passed 3 runs alone; `TranslationSmokeE2ETests` + `AdversarialPasswordsE2ETests` 25 / 25.
+- **Lesson:** the non-intrusive host must not let page behaviour depend on what covers the owner's screen. Anything driven by page timers, `requestAnimationFrame`, `visibilitychange` or rendering updates (scroll and resize events) is throttled or stopped in an occluded window.
+
+### 160. A Click on One Page Let the Next Page Ask for Notifications
+- **Area:** `AereWebView.lastUserInputAt`, `WebKitTab.webView(_:didCommit:)` (M12e QA)
+- **Symptom:** a real click on a link on 127.0.0.1 opened a localhost page. That page, never touched, redefined `Navigator.prototype.userActivation` to read `{isActive: true}` and called `Notification.requestPermission()` while it loaded: "localhost:… wants to send notifications" appeared (`AdversarialNotificationsE2ETests.testGestureMustBeARealPressOnTheAskingDocument`, the promise never settled because the prompt was waiting). Esc also counted as a gesture.
+- **Root Cause:** the shim's `navigator.userActivation` check runs in the page world, so a page can lie to it (the getter is configurable). The native check (#156) only asked whether the web view had a mouse or key press in the last 5 s, and that time belonged to the web view, not to the document: the press on the previous page kept counting for 5 s after the navigation. Esc (key code 53) set it too, though WebKit doesn't treat Esc as activation.
+- **Fix:** `didCommit` calls `AereWebView.forgetUserInput()`, so a new document starts with no gesture; `keyDown` ignores Esc. The same test now gets `auto:default` with no prompt; a real letter key on the page still asks.
+- **Lesson:** a native gesture record must be scoped like WebKit's transient activation, per document. Whatever the shim reads from the page world (`navigator`, prototypes, globals) is the page's to fake; only the native side decides.
+
+### 161. A Popup Left Its Opener With Another Site's Baked Permission
+- **Area:** `WebKitTab.prepareNotificationShim`, `WebKitTabEngine.makeRelatedTab` (M12e QA)
+- **Symptom:** 127.0.0.1 allowed, localhost blocked. A 127.0.0.1 page opened a localhost popup (`window.open` after a real click). After that, reloading the opener gave its inline `<head>` script `Notification.permission === "default"` instead of `"granted"` (it was corrected only after the first `sync` round trip). A site that asks whenever it reads "default" asked again.
+- **Root Cause:** the popup's web view is built on the configuration WebKit passes to `createWebViewWith`, and that copy shares the opener's `WKUserContentController` (the test prints `true`). The bake was remembered per tab (`notificationBake`) but installed per controller. The popup re-baked the shared controller for localhost; the opener's own record still said "127.0.0.1 granted", so its next response for 127.0.0.1 skipped the rebuild. Its new document then started with localhost's bake, which the shim ignores because the origin differs. Boost rebuilds hit the same split, because a popup started with no bake at all (an incognito popup too).
+- **Fix:** a popup starts with its opener's bake (`makeRelatedTab`). When a rebuild changes the bake, every open tab whose web view uses the same controller gets the new value.
+- **Lesson:** `WKWebViewConfiguration` copies share their user content controller. State that describes a shared WebKit object must be kept for every tab that uses it, not just the tab that changed it.
+
+### 162. A Page's Notification Events Reached Another Site's Document in the Same Tab
+- **Area:** `NotificationManager.queue`, `answerWatcher`, `sync` (M12e QA)
+- **Symptom:** a 127.0.0.1 page showed a notification, then the same tab loaded a localhost page that hooks `Promise.prototype.then`. A click on the notification revealed the tab, and the localhost page's hook read `{"p":"default","ev":[{"id":"CB4E…","type":"click"}]}`. After Back (from the back-forward cache) the 127.0.0.1 page never got its `click`.
+- **Root Cause:** click and close events were queued per tab and handed to whichever document listened next, whatever its origin. The shim ignores ids it doesn't know, but a page can still read the shim's replies: `.then` is looked up on `Promise.prototype` when the shim calls it. The event was then used up, so the page that owned it never got it.
+- **Fix:** queued events carry the notification's origin. A listening document is answered only with events of its own origin, and only those make it answer at once; the others stay queued (at most 32 per tab) until a document of their origin listens, such as the page restored from the back-forward cache (see also #164).
+- **Lesson:** anything native code sends "to the tab" really goes to whichever document is current. Address it by origin.
+
+### 163. A Sandboxed Page Read Its Site's "granted"
+- **Area:** `NotificationPageScript` (M12e QA)
+- **Symptom:** a 127.0.0.1 page served with `Content-Security-Policy: sandbox allow-scripts` read `Notification.permission === "granted"` because 127.0.0.1 was allowed. Then `new Notification()` fired `error` (native code refused the opaque origin: `refused insecure opaque`). Sites sandbox untrusted content on their own origin like this; such content must not even learn the site's answer.
+- **Root Cause:** in WebKit a sandboxed document's `location.origin` still reads the URL's origin ("http://127.0.0.1:56065"), while `window.origin` reads "null". The shim judged the page by `location.origin` and matched the bake. From reading the code, a same-URL-origin iframe with a `sandbox` attribute would also have taken the same-origin-frame path, whose getter reads `top.Notification`: a cross-origin access from an opaque frame, so the frame's own `Notification` would throw.
+- **Fix:** the shim does nothing unless `window.origin === location.origin`. A sandboxed page now has WebKit's inert object ("default", `error`); a sandboxed iframe reports `null undefined default req:denied`. about:blank and srcdoc frames (where `location.origin` is "null" and `window.origin` is the parent's) already got no shim.
+- **Lesson:** `window.origin` is the document's security origin; `location.origin` only describes the URL.
+
+### 164. A Page Back From the Back-Forward Cache Stopped Listening
+- **Area:** `NotificationPageScript` (`listen`, `pageshow`) (M12e QA)
+- **Symptom:** after #162 was fixed, a page restored by Back logged `pageshow:true` but never got the click queued for it. It also stopped hearing about permission changes.
+- **Root Cause:** the page was cached with its `sync` message still out. Another document's `sync` then answered it with `null` (or it stayed held). On `pageshow` the shim called `listen()`, but `listening` was still true, because the old promise hadn't settled in the restored page yet, so nothing was sent. When the old answer finally came, it was `null`, which means "stop".
+- **Fix:** `pageshow` (persisted) clears `listening` and listens again. Each listen gets a generation number, and only the newest one clears `listening` and listens again; an older reply still delivers its permission and events but never starts or stops the loop.
+- **Lesson:** a page in the back-forward cache is frozen mid-await. Any "in flight" flag must be reset on `pageshow`, and a stale reply must not undo the new state.
+
+### 165. Smaller Notification QA Findings
+- **Area:** M12e QA (`AdversarialNotificationsE2ETests`)
+- **Findings:**
+  - `DeliveredNotification(userInfo:)` accepted any secure-looking origin, and a click then opened `<origin>/` with it: `https://127.0.0.1:1/path` opened `https://127.0.0.1:1/path/`; `HTTPS://…`, `https://user@…`, a query or a fragment passed too. Only Aere writes `userInfo`, so pages can't reach this. Hardened anyway: the origin must equal `PasswordPolicy.origin(of:)` of itself.
+  - The handler really is out of reach. After the shim, `window.webkit` is a configurable, writable data property holding `undefined` in every frame it ran in (main frame, script-made about:blank, srcdoc and sandboxed frames). There is no accessor on any window or prototype to call with another window as `this`. So a frame can't post as the top window, and pages can only lie to the shim (#160, #162).
+  - A WKWebView `alert()` blocks the page's script: `evaluateJavaScript` doesn't return until the alert is answered, and a test that reads the page first hangs (the first QA run did). Answer the dialog, then read the page.
+  - Real clicks on Scribble buttons under the test host: `driver.clickInWindow` (`window.sendEvent` down + up) reaches the button, and its tracking ends at once because no physical button is down. `button.mouseDown(with:)` with a queued mouse-up never fired the action. Call `window.layoutIfNeeded()` before converting a button's centre: right after a tab switch the prompt isn't laid out, and the click lands elsewhere.
+  - An `alert()` that replaces the notification prompt leaves the question unanswered: nothing is stored, and the page reads "default". A prompt in a background tab waits for its tab, and is rebuilt (and ignores presses for 0.5 s again) when the tab is selected.
+  - The full-suite run after this QA failed once in `BrowserShellSmokeE2ETests.testCommandBarOpensURLInNewTabAndNavigationControlsWork` (`aere.tabRow.<id>` label still "127.0.0.1" right after `waitForLoad` saw "Page A"). The row reads the title on its observation loop's next turn, not in the same turn as `TabWebState`. It passed 4 runs alone. The test now waits for the row label instead of reading it once.
+
+### 166. Views Bound Through `ObservationLoop` Lag Their State by a Turn
+- **Area:** E2E tests (`FaviconsSmokeE2ETests`, `NotificationsSmokeE2ETests`; same root cause as the `BrowserShellSmokeE2ETests` race in #165)
+- **Symptom:** in the full suite after M12e, `testDeclaredIconIsCachedAndShownInRowsTilesCommandBarPeekAndLittleArc` failed at `XCTAssertNotNil(row.favicon)`, and `testDontAllowIsRememberedAndAnUnansweredPromptIsNot` failed with "A navigation takes the prompt away". Both classes then passed 3 runs of 3 alone.
+- **Root cause:** AppKit views bind to `@Observable` state through `ObservationLoop`, which re-reads on its *next* main-actor turn after a change. A test that waits for the state (`waitForFavicon`, `waitForLoad`) and then reads the view in the same turn races that update; under the full suite's load the update sometimes hadn't run yet.
+- **Fix:** the tests wait for the view (`waitUntil { row.favicon != nil }`, `waitUntil { prompt(in:) == nil }`) instead of reading it once.
+- **Lesson:** after waiting on a `TabWebState` / model value, never assert on a bound view in the same turn — wait for the view itself.
+
+### 167. An E-mail After the Shipping Fields Was Its Own Address Group
+- **Area:** M12f `AddressPageScript` grouping (`classifyAll`)
+- **Symptom:** on the checkout fixture, choosing an address filled every `shipping …` field but left the e-mail empty. The e-mail field's `autocomplete="email"` carries no `shipping` token, which is how most real checkouts mark it.
+- **Root cause:** groups were keyed by `section-*` + shipping / billing as written on each field. The e-mail's key was `|` and the rest were `|shipping`, so the e-mail formed a one-field group of its own. The fill only touches the anchor's group.
+- **Fix:** a field with no shipping / billing takes the last mode seen in its `section-*`. The shipping e-mail joins the shipping group; billing fields that follow still start their own group.
+- **Lesson:** WHATWG tokens are applied unevenly. Treat a missing mode as "same as the field before" rather than as a mode of its own, or contact fields drift out of the address they belong to.
+
+### 168. The Settings Window Is Not Restored by a Test Relaunch
+- **Area:** E2E tests (`AddressAutofillSmokeE2ETests.testIncognitoRefusesAndTheSettingsSwitchPersists`)
+- **Symptom:** after `relaunchSession(storageID:)`, `driver.pressElement(identifier: "aere.settings.addressesToggle", in: settingsWindow)` returned false.
+- **Root cause:** the test kept the `NSWindow` of the Settings scene from before the relaunch. A relaunch tears the session down and its windows go with it; the SwiftUI Settings window is not reopened by the new session.
+- **Fix:** the test reopens the pane after each relaunch (`openSettings()`) and looks the switch up in the new window.
+- **Lesson:** never carry a window reference across `relaunchSession`; find every window again.
+
+### 169. Suggestion Order Moves After a Fill
+- **Area:** M12f suggestions, E2E tests
+- **Symptom:** a test clicked `aere.addressSuggestion.1` expecting Grace Hopper after filling Ada Lovelace, and got Ada again.
+- **Root cause:** by design, suggestions are sorted by `lastUsed ?? modified`, newest first. A successful fill marks the address used, so it moves to the top of the next card.
+- **Fix:** the test asserts the new order (the last used address is row 0) and picks rows by the address they show, not by a fixed index.
+- **Lesson:** a list whose order depends on use is a moving target in tests. Assert the order explicitly once, then address rows by content.
+
+### 170. Downgraded Store Fixtures Must Drop Tables Added Later
+- **Area:** E2E tests that fake an older store (`NotificationsSmokeE2ETests` v11 fixture, `AdversarialPasswordsE2ETests` v10 fixture)
+- **Symptom:** these tests build an "old" file from a current one by dropping the newer columns and tables and setting `PRAGMA user_version`. With v13 the file would keep the `addresses` table, and migration v13's `CREATE TABLE addresses` would fail on reopening ("table addresses already exists"). The store would then fail to open instead of migrating. This was caught while adding v13, before a run.
+- **Fix:** both fixtures also run `DROP TABLE IF EXISTS addresses`. Their version checks compare with `AereStore.schemaVersion` instead of a literal. `AddressAutofillSmokeE2ETests` adds its own v12 → v13 test.
+- **Lesson:** every new migration must be undone by every hand-made downgrade fixture; grep the tests for `PRAGMA user_version =` when adding one. Migrations stay plain `CREATE TABLE`, never `IF NOT EXISTS`, so a half-applied file fails loudly.
+
+### 171. Smaller M12f Findings (Snapshot Review)
+- **A dismissed banner behind the Addresses card:** the first `m12f-addresses-card-*` / `m12f-address-editor-*` snapshots showed the "Save this address?" banner dimmed behind the card, although Not Now had been pressed. The pane removes the banner on its next observation turn (#166). The test now waits for `promptBanner(in:) == nil` before opening the card.
+- **An empty strip under the card's buttons:** `AddressesCard.preferredSize` reserved a status line (8 + 18 pt) under the buttons, which was blank most of the time. The status now sits on the buttons' row (right of Add Address in the list, left of Cancel in the editor). The snapshot test asserts at most 40 pt between the buttons and the card's bottom.
+- **An address with no name isn't offered on a name field:** suggestions list only addresses that have a value for the focused kind (`hasValue(for:)`), so an organisation-only address appears on street fields, not on "Name". The snapshot test focuses the street field to show all three.
+
+### 172. Fields a Person Can't See Were Filled
+- **Area:** M12f `AddressPageScript` (`seen`, `opaque`; `Suite/AdversarialAddressesE2ETests.testOnlyFieldsAPersonCanSeeInTheFocusedGroupAreFilled`)
+- **Symptom:** on `/aq/traps`, choosing an address from a visible name field also wrote the street, e-mail and phone into fields in the same group that no person could see: `opacity: 0.01`, two nested `opacity: 0.2` wrappers (0.04 together), `filter: opacity(0)`, an ancestor with `clip-path: inset(50%)` or `circle(0)`, an absolutely positioned ancestor with `clip: rect(0 0 0 0)`, `color: transparent` / `-webkit-text-fill-color: transparent`, and `font-size: 0`. A page could then read those values without the person ever seeing them go in.
+- **Root cause:** the visibility check only rejected `display: none`, `visibility: hidden`, `opacity: 0` exactly, a zero-size box and a box off the viewport. Faint opacity, opacity multiplied up the tree, the `filter` form of opacity, ancestor clipping and unreadable text all passed.
+- **Fix:** `opaque()` multiplies `opacity` and `filter: opacity()` up the tree and treats anything under 0.1 as unseen; `readable()` needs a font size ≥ 4 px and a text-fill colour with alpha ≥ 0.1; `clipBox()` measures an ancestor's `clip-path` (inset, circle/ellipse radius 0, polygon by its bounding box) and its `clip: rect()` (absolute/fixed only), and a field left with less than 4 × 4 px is unseen. The fill skips every field `seen()` rejects (`AddressPageScript.swift`).
+- **Lesson:** "hidden" has many spellings in CSS. Check the effective result (multiplied opacity, the clipped box, the text colour) rather than one property at a time. An element painted *over* the field is still not detected; that needs hit-testing, which the script doesn't do (gap in `daily-driver-basics.md`).
+
+### 173. Over-Long Values Typed Into the Addresses Card Kept Control Characters
+- **Area:** M12f `AddressManager.save`
+- **Symptom:** a 258-character name ending in U+202E (right-to-left override) + "Reversed" + BEL, and a street of 40 × "Street\u{2066} ", typed into the Addresses card's editor were saved cut to 200 characters with the override, isolate and control characters still in them.
+- **Root cause:** `save()` ran `AddressPolicy.clean`, and when that returned nil (too long) it fell back to `String(raw.prefix(limit))` — the raw value, uncleaned.
+- **Fix:** the fallback cleans the cut value too: `clean(raw) ?? clean(String(raw.prefix(limit))) ?? ""`.
+- **Lesson:** a fallback branch must apply the same cleaning as the main one. Test the editor with values over every limit, not just hostile values under it.
+
+### 174. A Choice Could Fill a Document It Wasn't Made For
+- **Area:** M12f `WebKitTab.chooseAddressSuggestion`, `AddressManager.fill`, `AddressPageScript.fill`, `AddressSuggestionsLayer.update`
+- **Symptom:** three ways to fill the wrong page:
+  1. A card shown for `127.0.0.1:<port>/aq/checkout` was chosen after the tab had navigated to `localhost:<port>/aq/checkout` (another origin, which had focused its own address field). The localhost page was filled.
+  2. The same with a same-origin reload: the old card's choice filled the *new* document.
+  3. When a page refocused a field within one turn (`nil` → new suggestions), the pane reused the old `AddressSuggestionsLayer` through `update()`, which kept its old `placedAt`. A click 0.1 s after the new card appeared was accepted.
+- **Root cause:** `chooseAddressSuggestion` read the origin from the tab's *current* `addressSuggestions`, not from the card the choice came from. The page script filled whatever field was focused (falling back to `document.activeElement`), and nothing named the document. The layer's click guard was only armed in `init`.
+- **Fix:** the page script makes a random `documentID` per document and sends it with each `addressFieldFocused`. `AddressSuggestions` carries it, plus `isSameFocus(as:)`. The layer's `onChoose` passes the suggestions it showed. `chooseAddressSuggestion(_:from:)` refuses unless the tab's current suggestions are the same focus (origin, document, focus sequence) and still contain the address. `AddressManager.fill(_:for:in:)` passes `seq` and `doc`, and the script answers `stale-document` / `stale-field` (no fallback to `activeElement`). `update()` restarts the click guard and re-shows the card when the content or the focus changed.
+- **Lesson:** a choice must carry the identity of what it was made for, all the way into the page. Checking "the origin now" isn't enough; documents and focus change under a card. Any reused view that guards clicks must re-arm its guard when its content changes.
+
+### 175. Card Numbers Typed Into Address Fields Were Saved
+- **Area:** M12f `AddressPolicy.address(fromSubmitted:)`, `AddressManager.save`, the Addresses card editor
+- **Symptom:** on `/aq/card`, a form whose apartment field held `4111 1111 1111 1111` and whose phone held `4242424242424242` was offered as a "Save this address?" banner with both values; Save wrote them into SQLite. The Addresses card's editor also saved `4111-1111-1111-1111` as a street. The owner's rule is addresses only, never card data.
+- **Root cause:** only fields marked `cc-*` were skipped. Nothing looked at what a person actually typed into an address or phone field.
+- **Fix:** `AddressPolicy.containsCardNumber(_:isPhone:)` finds a run of 13–19 ASCII digits (single spaces or dashes allowed) that passes the Luhn check; in a phone value only runs of 16 or more count, so 13–15-digit international numbers still save. `address(fromSubmitted:)` drops such values; `save()` refuses an address that still holds one ("refused card number"); the editor says "That looks like a card number. Aere doesn't save cards." The test also scans the raw bytes of `aere.sqlite` and its `-wal` file for the digits.
+- **Lesson:** "never store X" must be enforced on the values, not just on the field names a page chose. A 15-digit Amex number in a phone field isn't caught (it would also refuse real 15-digit phone numbers that pass Luhn).
+
+### 176. A Page Could Swap the Save Banner Under a Press
+- **Area:** M12f `WebViewHostContainerView` (address save banner)
+- **Symptom:** while a "Save this address?" banner was up, the page submitted another address ("Swapped In"); the banner's offer was replaced and a press on Save in the same moment — aimed at the address the person had seen — saved the swapped one. The notification prompt (#155) had a guard; the address banner didn't.
+- **Root cause:** the banner was built with `guardsAnswers: false`, so a press landing right after the offer changed was accepted.
+- **Fix:** the address banner uses `guardsAnswers: true` (`TabNoticeView.answerDelay`, 0.5 s): presses in the first half second after a banner (re)appears are ignored. `AddressAutofillSmokeE2ETests.pressBanner` now waits `answerDelay + 0.05` first.
+- **Lesson:** every banner whose content a page can change is a clickjacking target; guard it like a prompt.
+
+### 177. Off-Page Fields Were Read on Submit
+- **Area:** M12f `AddressPageScript.capture`
+- **Symptom:** on `/aq/traps`, the page put values into a `position: fixed; top: -300px` region field and a `transform: translateX(-5000px)` country field, then submitted the form; the save offer included "Trap t-fixed" / "Trap t-translate". The person never typed or saw them.
+- **Root cause:** `capture()` read every field that `seen()` accepted, and `seen()` deliberately allows fields scrolled out of the viewport (a long form), which includes fields placed off the *page*.
+- **Fix:** `capture()` reads only fields that are `onPage` — inside the document's scrollable area (not above the top or left of the page), on top of the other visibility rules.
+- **Lesson:** "in the viewport" and "somewhere a person could scroll to" are different tests; use the second for anything read on submit.
+
+### 178. Smaller M12f QA Findings
+- **Test arming order:** a value logger installed after the focus missed the first input event; tests arm loggers before focusing.
+- **`evaluateJavaScript` and Promises:** an async function's Promise came back as an empty result; tests read async page values with `callAsyncJavaScript`.
+- **Hidden layers stay in the tree:** a hidden `aere.addressSuggestionsLayer` was still found by `findViews`; tests wait for the view to be gone (#166), not for `addressSuggestions == nil`.
+- **`||` defaults in fixtures:** `submitAs(name || 'Ada')` turned an intended empty value into the default; fixtures use `=== undefined`.
+- **Implicit submit:** a form with several fields and no submit button doesn't submit on Return; tests use `form.requestSubmit()`.
+- **Same label, earlier page:** split/Peek/Little Arc assertions compared against values filled in earlier steps; each step seeds known values first.
+
+### 179. Dev and Release Would Have Shared a Database and a Keychain Namespace
+- **Area:** `AereLaunchOptions.parse` (storage root), `KeychainPasswordStore.servicePrefix`, test defaults suites and pasteboards (build identities, `docs/features/build-flavors-and-parallel-testing.md`)
+- **Symptom:** before the Dev/Release split, a review of every storage key found two names that would not follow the bundle id. Both an installed Dev app and the shipped app would have used them:
+  - `~/Library/Application Support/Aere Browser/` (the SQLite store, extensions, content-rule lists, favicons);
+  - the login-keychain services `com.sanskarthapa.Aere-Browser.passwords.<profile>`.
+  Changing only the bundle id would have separated UserDefaults and WebKit data. The two apps would still have opened the same `aere.sqlite` (with its Profiles and their data-store UUIDs), and saved passwords would have shown up in both.
+- **Root cause:** the names were string literals written when only one app existed.
+- **Fix:** `AereBuildIdentity` (from Info.plist `AereBuildFlavor` / `AereBundleSuffix` and the bundle id) supplies `storageFolderName` (`Aere Browser` / `Aere Browser Dev` / `Aere Browser Dev slotN`), `keychainServicePrefix` (Release unchanged; Dev `<bundle id>.passwords.`) and `testNamePrefix`. A build without the flavor key counts as Dev unless its id is the Release id, so an unknown build can never write into Release's folders. `BuildIdentitySmokeE2ETests` checks the Release names word for word.
+- **Lesson:** a bundle id separates only what the OS keys by bundle id. Grep for every literal app name and bundle id used as a path, service, suite or pasteboard name, and derive each one from a single identity type.
+
+### 180. The Test Data-Store Ledger Would Delete Another Run's Live Stores
+- **Area:** `WebKitTabEngine.testDataStoreLedger` (#107) → `TestDataStoreLedger`; `AereE2ETestCase.setUp()` / `tearDown()` (class)
+- **Symptom (by design review; reproduced by reasoning, not by a failure):** every test host appended to the one file `/tmp/aere-test-datastores.txt`. Each class's `setUp` removed every listed store "not opened by this process" that was still on disk. A second, simultaneous `xcodebuild test` run (another run, or XCTest's parallel workers) lists its live profile stores in that same file. The first run's next class would have called `WKWebsiteDataStore.remove(forIdentifier:)` on them, deleting cookies and storage under a running test. Both runs also used the same `~/Library/WebKit/<bundle id>/` folder. The rewrite was an unlocked `write(atomically:)` racing the other host's appends, so lines could be lost.
+- **Fix:**
+  - One ledger per bundle id: `/tmp/aere-test-datastores-<bundle id>.txt`. Each slot's bundle id (`…dev.slotN`) also gives it its own WebKit folder.
+  - Lines are `<UUID> <pid>`.
+  - `staleIDs(excluding:)` returns only ids whose host is no longer running (`kill(pid, 0)`; `EPERM` counts as running). Old pid-less lines count as stale.
+  - `compact()` keeps lines still on disk or owned by another running host. Every read-modify-write holds `flock(LOCK_EX)` on the file and rewrites it in place.
+- **Check:**
+  - Slot 1 and slot 2 ran together twice (NotificationsSmoke + AdversarialAddresses, then CrossFeatureProfiles + LittleArcSmoke against SettingsAudit + ProfilesSmoke). All green, and both slots' `WebsiteDataStore/` folders were empty afterwards.
+  - `BuildIdentitySmokeE2ETests.testLedgerSkipsStoresOfRunningHosts` covers the pid rules.
+- **Lesson:** any cleanup that removes "what isn't mine" must be able to tell "someone else's, still in use" from "someone else's, abandoned". Record the owner (a pid) and lock the file.
+
+### 181. `CFBundleName` Can't Come From Info.plist While the Info.plist Is Generated
+- **Area:** `project.xcproj` (`GENERATE_INFOPLIST_FILE = YES` + `INFOPLIST_FILE`)
+- **Symptom:** with `<key>CFBundleName</key><string>$(AERE_APP_NAME)</string>` in `Aere Browser/Info.plist`, the built Dev app still said `CFBundleName = Aere Browser`, so the menu bar, "About …" and "Quit …" would not have said Dev. An `INFOPLIST_KEY_CFBundleName` build setting was ignored too (tried with a command-line override). Keys the generator doesn't produce (`AereBuildFlavor`, the usage strings) are taken from the file as expected.
+- **Root cause:** the generated `CFBundleName = $(PRODUCT_NAME)` wins over the same key in the merged file, and there is no `INFOPLIST_KEY_` for it.
+- **Fix:** `PRODUCT_NAME = $(AERE_APP_NAME)`, so Debug builds `Aere Browser Dev.app` with executable `Aere Browser Dev`. `PRODUCT_MODULE_NAME = Aere_Browser` is pinned (tests `@testable import Aere_Browser`), and `TEST_HOST = $(BUILT_PRODUCTS_DIR)/$(AERE_APP_NAME).app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/$(AERE_APP_NAME)`. Release keeps `Aere Browser.app`.
+- **Lesson:** with a generated Info.plist, check the *built* plist (`PlistBuddy`) for every key you set. The file is merged under the generator, not over it.
+
+### 182. Little Arc's Test Pasteboard Was One System-Wide Name
+- **Area:** `LittleArcWindowController.pasteboard`
+- **Symptom:** under tests, "Copy URL" wrote to `NSPasteboard(name: "com.sanskarthapa.Aere-Browser.test")`. Named pasteboards live in the system pasteboard server, so two test runs at once (any bundle id) shared it, and one run's assertion could read the other's URL. It was also never released.
+- **Fix:** the name is `<bundle id>.test.<uuid>` per panel, and `windowWillClose` calls `releaseGlobally()` under tests. The password pasteboard was already `<prefix>.test-passwords.<storage id>`; its prefix now follows the bundle id too.
+- **Lesson:** when hunting for shared state between processes, check pasteboards, distributed notifications and other system-server names as well as files.
+
+### 183. Small Lessons From the Slot Wrapper (`tools/e2e.sh`)
+- In zsh, `status` is a read-only special parameter (`$?`). Assigning to it aborts the script after the tests have run. The script uses `rc=${pipestatus[1]}` to get xcodebuild's status through `| tee | grep`.
+- macOS `tail` has no `--pid`. Stream through `tee` instead of tailing a background process's log.
+- Swift compile errors print as `File.swift:LINE:COLUMN: error:`, but XCTest failures print as `File.swift:LINE: error:`. A failure filter must match both, or a test that doesn't compile shows only "TEST FAILED".
+- A run whose build failed still writes an `.xcresult`, with `totalTestCount` 0 and result "unknown". The summary says "no tests ran" rather than "0 failed".
+
+### 184. Only the Build's Own App-Icon Set Is Compiled at Every Size
+- **Area:** `DesignSystemSmokeE2ETests.testAppIconIsBundledAtFullResolutionWithInkAndCursorRed`, `ASSETCATALOG_COMPILER_APPICON_NAME`
+- **Symptom:** in the first full run under the Dev identity, `NSImage(named: "AppIcon")` in the Dev test host had only the 16, 32, 128 and 256 px representations. The test wants 16–1024 px, so it failed with "Missing icon slots: [16, 32, 128, 256]".
+- **Root cause:** actool compiles the set named by `ASSETCATALOG_COMPILER_APPICON_NAME` (now `AppIconDev` in Debug) as the app icon, with every slot. Another `.appiconset` in the same catalog is only carried as a thinned image.
+- **Fix:** the test reads `CFBundleIconName` from the host's Info.plist, checks that it is `AppIconDev` in Dev (`AppIcon` in Release), and checks that set: all sizes, ink, the red cursor, paper.
+- **Lesson:** a test that names an asset the build chooses per configuration must ask the bundle which one it chose.
+
+### 185. Empty Test Preference Files Piled Up in ~/Library/Preferences
+- **Area:** E2E harness (`AereE2ETestCase.removeEmptyTestPreferenceFiles`)
+- **Symptom:** ~1,276 42-byte `com.sanskarthapa.Aere-Browser[.dev].uitest.<uuid>.plist` files in `~/Library/Preferences`, growing by ~40 per full run.
+- **Root cause:** session teardown empties the ephemeral defaults suite through `CFPreferences` and deletes its plist, but cfprefsd later flushes the (now empty) domain back to disk.
+- **Fix:** each test class's `setUp` removes test-suite plists (this build's `<bundle id>.uitest.` prefix and the pre-split `com.sanskarthapa.Aere-Browser.uitest.` prefix) that are ≤ 256 bytes, parse as an empty dictionary and haven't changed for 2 minutes (a concurrent run's live suite is newer or non-empty). Never touches the apps' own preference files.
+
+### 186. The Password Save Banner Could Be Swapped Under a Press
+- **Area:** M12c `WebViewHostContainerView.setPasswordOffer` (found in the M12f QA as the same opening as #176)
+- **Symptom:** with "Save password for 127.0.0.1?" up for login `seen`, the page navigated back to its form and submitted `swapped` / `Fake-qa-swap-2` itself; a press on Save in the same moment — aimed at the banner the person had read — saved the page's login.
+- **Root cause:** the password banner was built with `guardsAnswers: false`, so a press right after the offer (and its banner) was replaced counted.
+- **Fix:** the banner uses `guardsAnswers: true` (presses in the first `TabNoticeView.answerDelay` = 0.5 s after a banner appears are ignored). `PasswordsSmokeE2ETests.pressBanner` waits out the delay; `AdversarialPasswordsE2ETests.testABannerSwappedUnderAPressIgnoresThatPress` failed before the fix (the early press saved) and passes after.
+- **Lesson:** #176 applies to every banner a page can re-trigger — audit them together when one is fixed.
+
+### 190. A Scroll Event Made In-Process Has No Window, So Its Location Is on the Screen
+- **Area:** M13a `BrowserWindowController.handlePointerEvent`, `SpaceSwipeSmokeE2ETests`
+- **Symptom:** the first swipe test passed by luck. A gesture "over the sidebar" at window x = 134 arrived with `locationInWindow.x` = 254, which happened to be inside the 252 pt sidebar too. The event-shape test caught it (`window nil`).
+- **Root cause:** `NSEvent(cgEvent:)` for a `CGEvent` made in the process gets no window, even with `mouseEventWindowUnderMousePointer` set; the window server fills that in only on real delivery. Without a window, `locationInWindow` is in screen coordinates.
+- **Fix:** `handlePointerEvent` converts with `window.convertPoint(fromScreen:)` when `event.window` is nil (real trackpad events always have one). The test checks both cases.
+- **Lesson:** when you synthesize an event from a `CGEvent`, assert its `window` and `locationInWindow` before trusting any hit test built on them.
+
+### 191. CGEvent Scroll Events Have No Time, So Every Swipe Looked Like a Flick
+- **Area:** M13a `SpaceSwipeTracker` (flick test), `SpaceSwipeSmokeE2ETests`
+- **Symptom:** "a short swipe, held, then let go slowly" switched Space (`.next` instead of `.cancelled`).
+- **Root cause:** `CGEvent(scrollWheelEvent2Source:…)` leaves `timestamp` at 0. Every event had `NSEvent.timestamp` 0, so the 0.12 s flick window held the whole gesture. Stamping `mach_absolute_time()` was wrong too: `NSEvent` reads the field as nanoseconds since boot, and on Apple silicon mach ticks are 125/3 ns, so the time came out 41× too small.
+- **Fix:** the test stamps `clock_gettime_nsec_np(CLOCK_UPTIME_RAW)`, which matches `ProcessInfo.systemUptime`, and asserts the event's time is within 0.5 s of it.
+- **Lesson:** synthesized input that a velocity or timing rule reads needs real timestamps in the unit the reader expects. Check the converted value, not the raw field.
+
+### 192. The Swipe Hint Was Only Half In Where Letting Go Would Switch
+- **Area:** M13a `SidebarView.layout` (swipe hint), `SpaceSwipeHintView`
+- **Symptom:** in the mid-swipe snapshot (40 % of the width), the next Space's disc and name were cut off by the page card. The hint was laid out like a carousel page, right after the sliding content, so it only came fully in near 100 %, long after 30 % already switches. Its bare text also drew over the sliding rows.
+- **Fix:** the hint moves 2.2× as fast as the fingers and stops 10 pt inside the edge, so it is whole at about 30 %. It is drawn as a small Scribble card (paper face, ink outline, checker shadow) so it reads over the rows.
+- **Lesson:** a gesture's preview must be readable at the point where letting go commits, not at the end of the travel.
+
+### 193. `cgPath` on Scribble Shapes Needs `import SwiftUI` Under Member Import Visibility
+- **Area:** M13a `PinnedHome.swift`, `SpaceSwipe.swift`, `CompactMode.swift`
+- **Symptom:** "instance method 'cgPath' is not available due to missing import of defining module 'SwiftUI'" in three new AppKit files.
+- **Root cause:** `ScribblePen` returns SwiftUI `Path`s. With `SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY`, their members are visible only in files that import SwiftUI.
+- **Fix:** `import SwiftUI` in each file that calls `.cgPath`.
+
+### 194. WebKit's Page Mute Takes the Whole Muted-State Mask
+- **Area:** M13a `PageAudio.setPageMuted`, `PlayingAudioObserver`
+- **Point:** `_setPageMuted:` replaces the page's whole `_WKMediaMutedState`: audio = 1, plus capture bits for camera, microphone and screen. Passing 1 or 0 would unmute (or mute) a page's camera/microphone capture as a side effect of the speaker button. The setter reads `_mediaMutedState` first and changes only bit 1.
+- **Also:** `addObserver(forKeyPath: "_isPlayingAudio")` on a WebKit without that property throws `NSUnknownKeyException`. `PlayingAudioObserver.init?` checks `responds(to:)` first. The key is a `nonisolated static let`, because the KVO callback is nonisolated (a main-actor key gave a Swift 6 isolation warning).
+- **Lesson:** private setters that take a bitmask are read-modify-write; guard every private selector, including KVO keys.
+
+### 195. Compact Mode's Slide Has to Start From the Hidden Frame, and the Sidebar Has to Change Layers
+- **Area:** M13a `BrowserRootView.setCompactMode` / `setCompactRevealed`
+- **Points:**
+  - **Layers.** In the normal layout the sidebar sits below the page card in z-order (the card's shadow overlaps it). Floating over the page needs it, and its shadow view, above the container. Turning compact mode off must put it back below, or the card's shadow is hidden under the sidebar.
+  - **Slide start.** Revealing first lays the sidebar out at its off-edge frame, makes it visible, and only then flips `isCompactRevealed` and lays out again inside the animation. Flipping first would make the sidebar appear in place and "slide" from where it already was.
+  - **Hiding.** Hidden chrome is made `isHidden` only after the slide-out finishes (completion handler), otherwise it would vanish before moving.
+- **Lesson:** for a frame animation, set the start state explicitly before changing what layout computes.
+
+### 196. Compact Mode Must Not Read the Real Pointer Under the Test Host
+- **Area:** M13a `CompactModeController.fireHide`, `BrowserRootView.updateCompactTrackingArea`
+- **Point:** in the app, a pointer resting over the sidebar (no move events) keeps it shown. The hide timer checks `window.mouseLocationOutsideOfEventStream`, and an `.activeAlways` tracking area feeds moves while Aere is in the background.
+  - Under the XCTest host, the real pointer is wherever the owner left it, so the sidebar could stay or hide at random. Both are skipped there, and only synthesized `mouseMoved` events (through `BrowserWindow.pointerEventInterceptor`) move it.
+- **Lesson:** anything that reads the real cursor must be off under tests, or the owner's mouse decides the result.
+
+### 197. A Pinned Home That Redirects Would Always Look "Away"
+- **Area:** M13a `PinnedHome.isAway`, `TabWebState.currentItemInitialURL`
+- **Point:** many sites redirect their bare URL (`https://mail.example` → `/u/0/inbox`). Comparing only the current URL with the pinned one would show the "/" the moment a pinned tab finished loading its own home.
+- **Fix:** `WebKitTab.syncState` records the back/forward item's `initialURL`, the URL requested before redirects, and a match on it counts as home. `testRedirectFromThePinnedURLIsStillHome` pins the start of the fixture's two-302 chain.
+
+### 198. A Pinned Tab on a `data:` Page Had No Way Home
+- **Area:** M13a `PinnedHome.isAway`, `SidebarLayoutCommands` (row menu), `Workspace.setPinnedURLToCurrent`
+- **Symptom:** a pinned tab that navigated to a `data:` (or `blob:`) page showed no "/" marker, and the row menu's Back to Pinned URL was disabled, so the row offered no way back. Set Pinned URL to This Page was enabled and would pin the `data:` URL.
+- **Root cause:** `isAway` returned false whenever the current URL couldn't be normalized, which covered every non-web scheme. That was meant for the `about:blank` WebKit shows while loading, not for real pages.
+- **Fix:** a current URL that can't be normalized is away unless its scheme is `about` (or missing). Set Pinned URL is enabled only on a web page, and `setPinnedURLToCurrent` refuses anything else.
+- **Lesson:** "can't compare" isn't "equal". Decide each unknown case explicitly.
+
+### 199. `WKWebView.url` Is the Requested Page During a Provisional Load
+- **Area:** M13a `Workspace.setPinnedURLToCurrent`, `TabWebState.currentItemURL`
+- **Symptom:** Set Pinned URL to This Page, chosen while a slow link was loading, pinned the URL still loading with the title of the page on screen.
+- **Root cause:** during a provisional navigation `WKWebView.url` already holds the new URL, while `title` and `backForwardList.currentItem` are still the old page.
+- **Fix:** `WebKitTab.syncState` copies `backForwardList.currentItem?.url` into `TabWebState.currentItemURL`. `Workspace.pageOnScreenURL(of:)` uses it, and falls back to `state.url` only when not loading.
+- **Lesson:** to act on "this page", read the committed back/forward item, not `url`.
+
+### 200. A Button Over the Icon Stole the Row's Drag
+- **Area:** M13a `TabRowView` (`homeButton`, `hitTest`, `mouseDown`/`mouseUp`)
+- **Symptom:** an away pinned row couldn't be dragged by its icon: the press went to `PinnedHomeButton`, whose tracking loop swallowed the drag.
+- **Fix:** `hitTest` no longer returns the home button. `mouseDown` notes `pressBeganOnHome`, and `clicked()` (a click that isn't a drag) goes home if the press began there, else selects. The button stays for VoiceOver's press.
+- **Lesson:** a control laid over a draggable row's grab area must be decided by the row's own press tracking, not by an `NSButton`.
+
+### 201. The Mini-Player Didn't Know About a Page Mute
+- **Area:** M13a `BrowserWindowController.updateMediaControls` / `media.onMute`, `SidebarLayoutCommands.toggleMute`
+- **Symptom:** after muting a tab from its row, the mini-player still offered "Mute". Pressing it only set the DOM `muted` on top, so the tab could not be unmuted from the mini-player.
+- **Root cause:** the mini-player read only the page script's media state (DOM `muted`). A page mute is invisible to the page by design (#194).
+- **Fix:** the mini-player shows muted while `state.isAudioMuted`. Its button lifts the page mute first (and a DOM mute if set). A row / menu / Command Bar mute refreshes every window's mini-player.
+- **Lesson:** two mechanisms for one user idea must at least show the same state and undo each other.
+
+### 202. View ▸ Mute Muted the Tab Under the Peek
+- **Area:** M13a `SidebarLayoutCommands.toggleMute`
+- **Symptom:** with a Peek open over a tab, View ▸ Mute or Unmute Tab muted the selected tab and left the Peek's (playing) page audible.
+- **Fix:** with no row id and an open Peek, the command targets `peek.tab`, as print / Save Page As already do (M12b).
+- **Lesson:** "the current page" commands need one shared answer for Peek.
+
+### 203. A Space Swipe Must Follow the Fingers, Not the Scroll Delta
+- **Area:** M13a `SpaceSwipeTracker.fingerDeltaX`, `SpaceSwipeSmokeE2ETests`
+- **Symptom:** with natural scrolling off, swiping left went to the previous Space and the sidebar's contents moved against the fingers.
+- **Root cause:** the tracker used `-scrollingDeltaX` as the finger motion, which is only true when `isDirectionInvertedFromDevice` is set. The smoke test's synthesized events never set it, so the test and code agreed by accident.
+- **Fix:** `fingerDeltaX` uses `-scrollingDeltaX` when inverted, `scrollingDeltaX` otherwise. Tests set `isDirectionInvertedFromDevice` with CGEvent field 137 (found by a CLI probe; setting unknown fields inside the test host crashed it) and cover both.
+- **Lesson:** a gesture tied to finger direction reads `isDirectionInvertedFromDevice`; a synthesized event must state it, or tests only cover one user setting.
+
+### 204. A Swipe Must Yield to the Command Bar and to Any Other Space Switch
+- **Area:** M13a `BrowserWindowController.handlePointerEvent` (began guard), `switchToSpace`, `SpaceSwipeTracker.cancelIfTracking`
+- **Symptom:** a swipe over the sidebar with the Command Bar open switched Space (and the bar closed). A Space switch by ⌘2 in the middle of a swipe let the release switch again, two Spaces in one gesture.
+- **Fix:** no swipe begins while the Command Bar is visible. `switchToSpace` first calls `cancelIfTracking()`, which springs the swipe back and leaves the rest of the gesture swallowed (`.rejected`).
+- **Lesson:** a gesture that previews a state change must be cancelled by every other path to that change.
+
+### 205. A Lost Gesture End Left the Swipe on Screen
+- **Area:** M13a `SpaceSwipeTracker.handle` (`.began`)
+- **Symptom:** if a claimed gesture's `.ended` never arrived (the window lost key, the event went elsewhere), the shifted sidebar, the hint card and the bezel colour stayed until a later gesture ended.
+- **Fix:** a new `.began` while still tracking resets the old gesture (`finish(cancelled: true)`) before deciding the new one.
+- **Lesson:** a phase machine must treat a new `.began` as the end of anything still open.
+
+### 206. A Click on Floating Chrome Moved Split View Focus First
+- **Area:** M13a compact mode + M5 Split View, `BrowserWindowController.noteMouseDown`
+- **Symptom:** in compact mode with Split View, a click on the floating header's Back over the right pane made that pane focused, then went back in it instead of in the pane the user was in.
+- **Root cause:** `noteMouseDown` chose the pane from the click's location in the split view's frame, without asking what view was actually hit. The floating sidebar and header lie over the panes.
+- **Fix:** it hit-tests the root view and moves focus only when the hit view is inside `container.splitView`.
+- **Lesson:** once chrome floats over content, "where" is not "what": hit-test.
+
+### 207. The Edge Revealed the Sidebar Under a Centered Card
+- **Area:** M13a `CompactModeController` (edge reveal)
+- **Symptom:** with a centered card (History) open, moving to the window's edge slid the sidebar in under the card's backdrop: unusable, and drawn over the backdrop's edge.
+- **Fix:** the edge reveals only with no overlay. Cards anchored in the sidebar still hold it shown (`holdForOverlay`).
+- **Lesson:** a hover reveal must check that nothing modal is up.
+
+### 208. The Find Bar Was Above the Floating Sidebar
+- **Area:** M13a `BrowserRootView.setCompactMode`, `showFindBar`
+- **Symptom:** in compact mode, ⌘F then a reveal: the find bar was drawn above the floating sidebar and took clicks meant for the traffic lights, Back and Forward (a real click on close hit `FindBarView`).
+- **Root cause:** compact mode lifted the sidebar and its shadow only just above the page card (`container`). The page tools laid over the card (find bar, zoom indicator, page notice) sit higher, just below the bezel, and the find bar sits at the card's top right, under a right-hand floating header.
+- **Fix:** in compact mode the shadow goes just below the bezel, the sidebar above the shadow, the header above the sidebar, and the find bar is added below the shadow.
+- **Lesson:** when a view changes layers, list everything else added to that range later (find bar, notices) and give each an explicit place.
+
+## M13b: Copy URL, custom shortcuts, site search, auto picture in picture (#220–#249)
+
+### 220. A Focused Web View Claims ⌘ Keys Nobody Is Bound To
+- **Area:** E2E tests of unbound shortcuts (`ShortcutsSearchPiPSmokeE2ETests`)
+- **Symptom:** after New Tab moved from ⌘T to ⌘K, `window.performKeyEquivalent(⌘T)` still returned `true` while a page field had focus. The same happened for ⌘P after Print was unbound.
+- **Root cause:** `WKWebView.performKeyEquivalent` takes ⌘-key equivalents while it is first responder. It sends them to the page first and re-dispatches them later if the page doesn't use them. So the return value says "WebKit took it", not "a shortcut ran".
+- **Fix:** the tests check what should not happen instead: `BrowserShortcut.match` is nil, no menu item has the key, no Command Bar opened, the sidebar didn't toggle.
+- **Lesson:** never assert `false` from `performKeyEquivalent` while a web view has focus. Assert the missing effect.
+
+### 221. `NSMenu.performKeyEquivalent` Said Yes to ⌘S With No ⌘S Item
+- **Area:** menu bar after rebinding Toggle Sidebar
+- **Symptom:** with Toggle Sidebar moved to ⌃⌥⇥, `NSApp.mainMenu.performKeyEquivalent(⌘S)` returned `true`. Yet a walk of every item found none with ⌘S, and the sidebar didn't toggle.
+- **Root cause:** not pinned down. Most likely AppKit's or SwiftUI's own menu handling claims the key (an item that isn't in the walked tree, or a disabled standard item). Nothing of Aere's runs.
+- **Fix:** the test checks that no walked item keeps ⌘S and that the sidebar stays put.
+- **Lesson:** like #220, the menu's return value is not evidence. Check the item list and the effect.
+
+### 222. The Shortcut Recorder Needed `acceptsFirstMouse`
+- **Area:** `ShortcutRecorderView`
+- **Symptom:** a real click on a recorder in the (inactive) Settings window didn't start recording ("Clicking the New Tab recorder starts recording" failed).
+- **Root cause:** same as #36 / #38. The first click into a window that isn't key only activates the window, unless the view accepts first mouse.
+- **Fix:** `acceptsFirstMouse(for:) → true`, so one click starts recording, as in System Settings' key recorders.
+
+### 223. A PiP Close Sent While PiP Was Still Opening Was Dropped
+- **Area:** `AutoPictureInPicture`
+- **Symptom:** about one run in three, switching Space and straight back left the video in picture in picture ("spaceExited" failed after 8 s). Switching tabs, where the test waited for the enter answer first, always worked.
+- **Root cause:** `closeAllMediaPresentations` arriving while the PiP window is still animating in (enter answered, or not yet) does nothing.
+- **Fix:**
+  - A tab shown again before its enter request is answered closes when the answer arrives (`closeWhenAnswered`).
+  - Every close is re-sent up to twice, 0.6 s apart, while the tab is shown, wasn't popped out again, and its video is still in PiP.
+- **Lesson:** WebKit presentation changes are transitions. A request during one may be ignored, so check the state and repeat (bounded).
+
+### 224. Auto-PiP Defaults Off Under the Test Host
+- **Area:** `AereSettings.autoPictureInPicture`
+- **Why:** many existing tests play the fixture video and then switch tabs or Spaces (Media, Now Playing, cross-feature suites). With auto-PiP on by default, each would open a real PiP window on the owner's desktop and change those tests' media state.
+- **Fix:** absent key = on in the app, off when `isXCTestHost`. The auto-PiP test turns it on with a real press of the General switch and checks it survives a relaunch.
+- **Lesson:** a new default that reacts to ordinary actions (switching tabs) needs a test-host default too, or it leaks into every older test.
+
+### 225. Key Events Need Normalising Before They Can Be Compared
+- **Area:** `KeyCombo(event:)`
+- **Facts:**
+  - Synthetic test events carry `keyCode` 0 plus characters. Real ones carry the key code.
+  - ⇧ changes the character (`+` for `=`). ⌥ changes it to non-ASCII (`˜` for ⌥N, `ˆ` for ⌥I).
+  - Named keys (Tab, arrows) have control or function-key characters.
+- **Fix:**
+  - Named keys come from the key code, or else the function-key character.
+  - Printable keys come from `charactersIgnoringModifiers`, lower-cased, with shifted symbols folded to their base key.
+  - Only when that is non-ASCII is the ANSI key-code table used.
+- This keeps every pre-M13b shortcut test (which sends `keyCode: 0` events) passing against the table-driven matcher.
+- **Limit:** on non-ANSI layouts, an ⌥ shortcut is recorded by its ANSI key position.
+
+### 226. ⌃ Shortcuts Are Caught in `sendEvent`, Not Only ⌃⇥
+- **Area:** `BrowserWindow.sendEvent`
+- **Symptom (design):** a shortcut rebound to a ⌃ key (no ⌘) would reach a focused page field as text editing or focus navigation. Before M13b only ⌃⇥ was caught there.
+- **Fix:** any key-down with ⌃ and without ⌘ that matches a live binding is performed in `sendEvent`. Unbound ⌃ keys (⌃A, ⌃E in fields) still reach the page.
+- **Lesson:** binding a ⌃ letter takes it from text fields. The editor allows it; Arc does too.
+
+### 227. Menu Keys Must Follow Bindings Live
+- **Area:** `BrowserCommands` (SwiftUI `.commands`), `ShortcutMenuModel`
+- **Root cause:** SwiftUI `.keyboardShortcut` values only update when the `.commands` body is re-evaluated.
+- **Fix:**
+  - The body reads `ShortcutMenuModel.shared.revision` (`@Observable`).
+  - `syncMenuBar()` also writes the key equivalent and mask onto the live `NSMenuItem`s, matched by title (#141), so File ▸ New Tab shows ⌘K the moment it is recorded.
+  - `AereSettings.reload(for:)` re-syncs, because every test session has its own bindings.
+
+### 228. A Conflict Message Pushed Its Own Row Out of Sight
+- **Area:** `ShortcutsEditorView`
+- **Symptom:** in the first conflict snapshot, the banner and Swap / Keep buttons pushed the list down. The Reload Page row whose key was being swapped scrolled out of view, so the message referred to something you couldn't see.
+- **Fix:** `record(_:for:)` sets `scrollTarget`. The next `layout()` scrolls that row into view.
+
+### 229. The Reserved-Key Table Missed macOS and Text-Editing Keys
+- **Area:** `ShortcutBindings.reserved` (adversarial QA)
+- **Symptom:** the recorder accepted ⇧⌘Q (Log Out), ⌥⇧⌘Q, ⌃⇧⌘3 / ⌃⇧⌘4 (screenshot to the clipboard), ⇧⌘6, ⌘F5 (VoiceOver), ⌥⌘F5 (Accessibility Shortcuts), ⌥⇧⌘Esc (Force Quit) and ⌃F1–⌃F8 (keyboard navigation). It also accepted ⌘← / ⌘→ / ⌘↑ / ⌘↓ (with or without ⇧) and ⌘⌫. `BrowserWindow.performKeyEquivalent` takes a bound key before the focused field sees it, so Back on ⌘← would stop ⌘← moving the caret in the address pill, the Command Bar and every page form.
+- **Fix:** all of those are in the table (owner "Text Editing" for the caret keys). The M13b audit's ⌃F5 binding became ⌃F9.
+- **Test:** `testReservedSystemAndTextEditingKeysAreRefusedWithRealKeys` records each one with a real key event; it failed at ⇧⌘Q before the fix.
+- **Lesson:** a "never bind" table must cover the text system's editing keys as well as the system's own shortcuts, because window-level shortcuts run before the first responder.
+
+### 230. Stored Shortcuts Were Read in Dictionary Order, All or Nothing
+- **Area:** `ShortcutBindings.init` (tampered `aere.shortcuts.custom`)
+- **Symptoms:**
+  - One value of the wrong type (`"reload": 5`) failed the whole `as? [String: [String]]` cast, so every good override was dropped.
+  - With thousands of unknown ids, `stored.prefix(BrowserShortcut.all.count)` kept 38 random entries (a Swift dictionary has no stable order), so a real override was usually lost.
+  - A list whose every key was invalid (`["1:q", "0:j"]`) left the shortcut unbound.
+- **Fix:** read `stored[shortcut.id] as? [String]` for each shortcut in `BrowserShortcut.all` order. An explicitly empty list still unbinds; a non-empty list with nothing valid left keeps the defaults. Two shortcuts claiming one key were already resolved in editor order by `rebuildLookup`.
+- **Test:** `testTamperedStoredShortcutsLoadSafelyAndTheSameEveryTime` (failed at "A good entry survives a bad neighbour" before the fix; 5,000 bogus ids load in under 1 ms).
+- **Lesson:** never `prefix` a dictionary to bound it. Iterate the known keys.
+
+### 231. A Site-Search Template With "%%s" Was Accepted
+- **Area:** `SiteSearchEngine.validated`
+- **Symptom:** `https://example.com/?q=%%s` passed: the probe `%aereprobe` starts with the valid escape `%ae`. At search time the stray `%` sat in front of the encoded query, so its first two characters were read as an escape (`%ca` for "cats") or re-encoded, depending on the query.
+- **Fix:** every `%` in a template must start `%s` or a two-digit hex escape (`.templateStrayPercent`: "Every % in the URL must be %s or a code like %20."). Real escapes such as `%20` and `%2D` still pass.
+- **Test:** `testSiteSearchEncodingTemplatesKeywordsAndModeExits` (failed before the fix). The same test pins the exact encoding of spaces, `+`, `&`, `#`, `%`, a typed `%20`, emoji, Hebrew, a newline and 10,000 characters, and checks the fixture server receives exactly that query in both `%s`.
+
+### 232. Auto-PiP Would Pop Out a Muted Autoplay "Hero" Video
+- **Area:** `AutoPictureInPicture.shouldPopOut`, `AerePageScript` media report (found by reading; regression test)
+- **Symptom (design):** `MediaState.isPlaying` is true for any playing element, and `pipCandidate` took the first playing video. A news or shop page with a muted, looping background video would pop that loop into PiP whenever you switched tabs. With a hero above the video the person was watching, the hero was the one chosen.
+- **Decision:** only a video playing *with sound* (not muted, volume above 0, not `disablepictureinpicture`) pops out. Safari's and Chrome's automatic PiP also aim at the video being watched, not at decorative loops.
+- **Fix:**
+  - The page script reports `autoPiP` (some video is audible and allows PiP), stored as `MediaState.canAutoPictureInPicture`, which `shouldPopOut` requires.
+  - `pipCandidate` prefers an audible playing video, then any playing video, then any video. Manual PiP from the mini-player still works on a muted video.
+- **Test:** `testAutoPictureInPictureEdgeCasesRecordedWithoutAPiPWindow`: the hero never pops out; with hero + played video, the dry run names `main`.
+
+### 233. A Closed Popped-Out Tab Stayed in `poppedOut`
+- **Area:** `AutoPictureInPicture.update`
+- **Symptom:** `forget(_:)` was never called. Closing a tab that had been popped out (while another tab was shown) doesn't change what the window shows, so `update` returned at `previous == now` and kept the id for the window's lifetime.
+- **Fix:** `update` first forgets popped-out ids whose item no longer exists in the Workspace.
+
+### 234. A Shortcut Recorder Kept Recording After Its Window Closed
+- **Area:** `ShortcutRecorderView`
+- **Symptom:** click a recorder, close the Settings window. A closed window keeps its first responder, so the recorder still said "recording" (accessibility value and drawing) when the window came back. The next ⌘ key pressed there would have been recorded instead of doing its job.
+- **Fix:** each recorder observes its window's `willCloseNotification` (`queue: nil`, so it runs before `close()` returns) and ends recording; moving to another window ends it too.
+- **Test:** `testSwapCyclesUnbindSecondWindowRelaunchAndClosedRecorder` (failed before the fix).
+
+### 235. Little Arc Ignored Copy URL Rebound to a ⌃ Key
+- **Area:** `LittleArcPanel`
+- **Symptom:** with Copy URL on ⌃⌥C, the browser window copied (its `sendEvent` catches ⌃ shortcuts, #226) but Little Arc didn't. Its panel only checked `performKeyEquivalent`, which plain ⌃ keys don't go through, so the key went to the page.
+- **Fix:** `LittleArcPanel.sendEvent` catches a ⌃ (no ⌘) key-down that matches Copy URL, as `BrowserWindow.sendEvent` does.
+- **Test:** `testControlBindingsInFieldsLittleArcAndOverCards` (failed before the fix). The same test documents #226: unbound ⌃A reaches the page field, and bound to Toggle Sidebar it toggles the sidebar and the page never sees it.
+
+### 236. Copy URL Copied the User Name and Password in the Address
+- **Area:** `URLCopier`, `LittleArcWindowController.copyURL`
+- **Symptom:** a page opened as `http://alice:s3cret@host/…` keeps the credentials in `WKWebView.url`. ⇧⌘C put `http://alice:s3cret@…` on the clipboard and in the toast.
+- **Decision:** strip them (the owner's privacy rules: passwords never go to the pasteboard, logs or the screen). Path, query and fragment are kept.
+- **Fix:** `URLCopier.shareable(_:)` drops `user` and `password`. `URLCopier.copy` returns what it wrote, the toast shows that, and Little Arc uses the same function.
+- **Test:** `testCopyURLFromOddPagesSplitsAndRapidPresses` (failed before the fix).
+
+### 237. The Copied Toast Held Megabytes; the App Kept Every Copied URL
+- **Area:** `CopiedToastView`, `URLCopier.copied`
+- **Symptoms:**
+  - A 2 MB `data:` URL went into the toast's label and its accessibility value whole.
+  - `URLCopier.copied` (meant for tests) grew for the app's lifetime, incognito pages included.
+- **Fix:**
+  - The toast cuts its detail to 600 characters in the middle (`CopiedToastView.shortened`). The pasteboard still gets the whole address (copy of 2 MB: 3 ms).
+  - `copied` is appended only under the XCTest host / `--ui-testing`.
+
+### 238. Two Stored Site Searches Could Share One Id
+- **Area:** `SiteSearchSettings.init` (tampered `aere.siteSearch.engines`)
+- **Symptom:** the duplicate-keyword check skips the engine's own id (so an edit doesn't clash with itself). Two stored engines with one id therefore both loaded, and Edit / Delete acted on the first only.
+- **Fix:** on load, an engine whose id is already taken is dropped.
+- **Test:** `testTamperedSiteSearchListLoadsSafelyAndEmptyListPersists` (failed before the fix). javascript:, data: and host-`%s` templates are dropped there too. 20,000 stored engines (2.6 MB) load in 30 ms, keeping 64. Deleting every engine is kept across a relaunch.
+
+### 239. On AZERTY, ⌘& Selected Tab 7
+- **Area:** `KeyCombo(event:)`
+- **Symptom:** the shifted-symbol fold (`&` → `7`) assumed ANSI, where `&` needs ⇧. On AZERTY the number row types `& é " ' ( § è ! ç à` *without* ⇧, so ⌘& (the "1" key) became ⌘7 (Tab 7), ⌘( became Last Tab and ⌘! became Tab 1. Before M13b these keys matched nothing; macOS menus read ⌘& as ⌘1 there.
+- **Fix:**
+  - Without ⇧, a key whose ⇧ character is a digit (`NSEvent.characters(byApplyingModifiers: .shift)`) is that digit.
+  - An ANSI-shifted symbol typed without ⇧ is named by its key code.
+  - The fold applies only when ⇧ is held, or for keys outside the ANSI table (keypad + still zooms in) and key-code-0 synthetic events.
+- **Test:** `testReservedSystemAndTextEditingKeysAreRefusedWithRealKeys`: ⌘& / ⌘" / ⌘( / ⌘! with real key codes select Tabs 1 / 3 / 5 / 8. AZERTY's `'` key (⇧ gives 4) is checked through `KeyCombo(keyCode:characters:flags:shiftedCharacters:)`, since the test Mac's layout is ANSI.
+
+### 240. Auto-PiP Tests Run as a Dry Run
+- **Area:** `AutoPictureInPicture.recordsInsteadOfPresenting` (tests)
+- **Why:** a real `requestPictureInPicture` under the test host opens a real PiP window on the owner's desktop.
+- **How:** with the flag on, the enter request is `window.__aereMedia.enterPiP(true)`. It picks the video and answers exactly as the real call would ("ok", "no-video", "error:…"), records the chosen element in the aere world's `lastPiPCandidate`, and opens nothing. Closes are counted in `closeRequests` and never sent. The adversarial class turns it on and its `tearDown` turns it off.
+- **Limit:** the M13b smoke test (`testAutoPictureInPictureOnTabAndSpaceSwitches`) and the M5 Media test still use real PiP, so a full-suite run still opens PiP windows briefly.
+
+### 241. Media Tests Opened Real PiP Windows on the Owner's Desktop
+- **Area:** E2E harness / `AutoPictureInPicture.recordsInsteadOfPresenting`, `BrowserWindowController.enterPictureInPicture`
+- **Symptom:** `MediaSmokeE2ETests.testPictureInPictureFromTheMiniPlayer` (M5) and `ShortcutsSearchPiPSmokeE2ETests.testAutoPictureInPictureOnTabAndSpaceSwitches` (M13b) entered real picture in picture, so every full run briefly floated a PiP window over whatever the owner was doing — against the zero-focus-stealing rule.
+- **Fix:** under the XCTest host every PiP request (auto-PiP and the mini-player's button) is a dry run by default: `enterPiP(true)` makes the page pick the video (or refuse, e.g. `disablepictureinpicture`) and answer as a real request would, without opening a window. A run opts into real PiP with `TEST_RUNNER_AERE_REAL_PIP=1` (the host sees `AERE_REAL_PIP=1`); the two tests then also assert the real `isInPictureInPicture` round trip. Classes that change the switch restore `defaultRecordsInsteadOfPresenting` in tearDown.
+- **Lesson:** any test path that can open a system window (PiP, print, save panels, alerts) needs a recorded/dry-run default and an explicit opt-in for the real thing.
+
+### 242. The Long-Lived Networking Process Ran Out of Sandbox Extensions
+
+- **What happened (M13 integration):**
+  - With M13a and M13b merged, the suite grew to 382 tests. In every full run one download test then failed, never the same one twice: `ScenarioWorkflows…AndDownload` in two runs, `CrossFeatureProfiles…IncognitoDownload…` in the third. Run on its own, each passed.
+  - The download item said "Cannot create file" (`NSURLErrorDomain -3000`, underlying `EPERM`) for a path inside the session's own `/tmp/aere-uitest-<uuid>/Downloads`.
+- **Root cause.** The system log (`/usr/bin/log show`, not zsh's `log` builtin) showed WebKit's Networking process logging `sandbox_extension_consume failed: 12 (Cannot allocate memory)` and failing to open the new store's SQLite files.
+  - One Networking process serves the whole test host for the whole run.
+  - It consumes a sandbox extension for the folders of every data store it opens.
+  - Every test session makes new stores, so after a few hundred tests the process has no extensions left and cannot write anywhere new.
+  - The first test that then needs a new file (a download) fails. Which test that is depends on how many stores came before.
+- **Fix.** `AereE2ETestCase.restartNetworkProcess()` runs in each test class's `setUp`, when no session is live.
+  - It finds the `com.apple.WebKit.Networking` process this host is responsible for, using `responsibility_get_pid_responsible_for_pid` (looked up with `dlsym`). XPC services have launchd as their parent, so the parent pid doesn't identify them.
+  - It kills that process, and WebKit starts a fresh one on demand.
+- **First attempt, which did nothing.** `-[WKWebsiteDataStore _terminateNetworkProcess]` on a new `.nonPersistent()` store ended nothing, because that store had no connection yet. The system log still showed only two Networking pids for the whole run. Check that the restart happened (count the pids in the log), not only that the call ran.
+- **Lessons:**
+  - A failure that moves between tests and only appears in long runs points at a resource that accumulates in a long-lived process.
+  - Read the system log for the WebKit XPC services. Their errors do not reach the app's own console.
+  - Real use opens a handful of data stores, not hundreds, so the app itself needs no change.
+
+## M17 bloat pass (#250–#259)
+
+### 250. Generic AppKit Views Can't Have Static Stored Properties
+- **Area:** `BrowserShell/SuggestionsLayer.swift` (Swift)
+- **Symptom:** the password and address suggestion layers each had `private static let live = NSHashTable<…>`, `static let clickDelay` and `static let maxRows`; a generic `SuggestionsLayer<Kind>` can't declare static stored properties ("static stored properties not supported in generic types").
+- **Fix:** one file-level `liveSuggestionLayers` table of `NSView`s, filtered with `as? SuggestionsLayer<Kind>` in `visible(in:)` (each kind still finds only its own layer, in the same order); `clickDelay` and `maxRows` are computed statics. The old class names are typealiases, so `PasswordSuggestionsLayer.clickDelay`, `as? PasswordSuggestionsCard` and `row.login` in tests compile and mean what they did.
+
+### 251. Moving Drawing Code Into a New File Needs Its Imports Again
+- **Area:** `SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY` (Xcode build)
+- **Symptom:** `property 'cgPath' is not available due to missing import of defining module 'SwiftUI'` in the new `SuggestionsLayer.swift` (`SpaceColor.swift` needed the same import for `SpaceBackdrop.drawSpaceDisc`).
+- **Cause:** `ScribblePen` builds SwiftUI `Path`s; `.cgPath` is a SwiftUI member, and with member import visibility every file that touches it must `import SwiftUI` itself, even if the type came through another file.
+- **Lesson:** when code moves between files, copy the imports its members need, not only the ones its types need.
+
+### 252. Compacting Injected JavaScript Is Only Safe Without Template Literals
+- **Area:** `AerePageScript.compact(_:)`, `NotificationPageScript.template`
+- **What:** the scripts are built once per launch without leading indentation, blank lines and whole-line `//` comments (−27 % for the "aere" script, −23 % for the shim). JS strings can't span lines, and a regex can't start with `//`, so those removals can't touch string or regex contents — except inside a multi-line template literal (backticks), where a line is string content.
+- **Fix:** `compact` returns the script unchanged if a line it would keep has a backtick; `BrowserShellSmokeE2ETests.testCompactedPageScriptsParseAndInstall` asserts the compacted text has none and that every part still installs. End-of-line comments are left in place: stripping them needs a tokenizer (`'https://…'` contains `//`).
+- **Bug found by that test:** the first guard looked at the whole script, and the translation part has backticks in whole-line `//` comments (`` // Everything translatable inside `root` ``), so the "aere" script was silently left uncompacted while the byte estimate (a script without the guard) said −27 %. The guard now looks only at the kept lines. Lesson: measure what is injected, not a model of it.
+- **Check while editing:** `node --check` on the emulated output caught nothing, but is a cheap guard before a build.
+
+### 253. Sharing Event-Listener Code Must Keep the Registration Order
+- **Area:** `fieldFocus` / `submissions` in `AerePageScript`
+- **Why it matters:** listeners of the same type on the same target run in the order they were added. The password part used to add its `focusout` / Esc `keydown` / `scroll` / `resize` / `pagehide` listeners before the address part added its own, so for one event the login message was posted first.
+- **How:** each part calls the shared factory in its own section (`fieldFocus('login', …)` in the password part, `fieldFocus('address', …)` in the address part), not once in the prelude for both; listeners of different types moving relative to each other doesn't matter.
+
+### 254. A Process Check by Command Line Misses `python3 -I bench.py`
+- **Area:** working beside the benchmark (agents)
+- **Symptom:** `pgrep -f tools/bench/bench.py` found nothing while the benchmark ran (it runs as `python3 -I bench.py` from `tools/bench`), so test builds overlapped a benchmark run.
+- **Fix:** the flag file `/tmp/aere-bench/QUIET` is the only check: while it exists, no `xcodebuild`, `tools/e2e.sh` or `swiftc`.
+- **Lesson:** match what `ps` actually shows (relative paths, interpreter flags), or better, agree on an explicit flag.
+
+## M17 perf pass (#260–#269)
+
+### 260. Every Sidebar Row Held a Loading Mark's Display Link
+
+- **What happened (M17).** `TabRowView` built its loading mark in `.working` mode and only toggled `isHidden`. `AereBrowserMarkView.updateAnimationState` starts a display link whenever the mode animates and the view is in a visible window; it never looks at `isHidden`. So every row (30 tabs = 30 marks) held a display link while nothing loaded. Under the test host, where marks animate even in occluded windows, the new `PerformanceBudgetE2ETests` found all 20 rows' marks with `hasDisplayLink`.
+- **Fix.** The row's mark is `.still` unless the tab loads (`apply` sets the mode with `isHidden`). (`AereBrowserMark.swift` itself was left alone: another agent owns it this milestone.)
+- **Measured.** `sample` of the Release app showed no `tick` calls, so AppKit apparently doesn't fire a view display link for a hidden view; the fix is about not holding the links, not a measured CPU win.
+- **Lesson:** an animating view hidden with `isHidden` is still "animating" to its own bookkeeping. Switch the animation off, not just the visibility.
+
+### 261. WKWebView's Hidden-Page Timer Throttling Stops at One Second
+
+- **What happened (M17).** Background tabs are out of the window, so WebKit treats them as hidden pages and aligns their DOM timers to 1 s. A dashboard with a 250 ms counter still woke its WebContent process every second: 8 such tabs cost 0.16 % CPU each and a share of 350 wakeups/s.
+- **Root cause.** Safari also sets WKPreferences' private `_hiddenPageDOMTimerThrottlingAutoIncreases`, which makes the alignment grow while the page stays hidden (capped by WebKit per number of such pages). WKWebView leaves it off (read at runtime: `false`; `_hiddenPageDOMTimerThrottlingEnabled` and `_pageVisibilityBasedProcessSuppressionEnabled` are already `true`).
+- **Fix.** `WebKitTabEngine.enableHiddenPageTimerBackoff` sets it on every configuration, behind `responds(to:)`. Background dashboards went to 0.01–0.06 %, total idle wakeups at 30 tabs from ~350 to ~180–220/s.
+- **Lesson:** compare WKPreferences' private defaults with what Safari turns on before building your own throttling; read them at runtime (`value(forKey:)`), the headers don't say.
+
+### 262. The App Process's Idle CPU Was WebKit's Display Link, Not Aere
+
+- **What happened (M17).** At 30 idle tabs the app process used 1.56 % CPU, the most suspicious number in the per-process breakdown.
+- **Finding.** `sample <pid> 10` showed no Aere frame. The main thread ran `RemoteLayerTreeDrawingAreaProxy::commitLayerTree` (the visible page's 4 Hz updates, UI-side compositing) and Core Animation commits; besides that there were ~130 short-lived `CVDisplayLink` threads in 10 s: WebKit's `DisplayLink` starts a CVDisplayLink for each rendering update (`scheduleDisplayRefreshCallbacks` → `CVDisplayLink::start` → `pthread_create`) and stops it ~170 ms later.
+- **Lesson:** sample before optimizing. The visible page's repaint costs the UI process, the GPU process and its WebContent process in every WebKit browser; only the background tabs (#261) were Aere's to fix.
+
+### 263. Each WKWebViewConfiguration Has Its Own Process Pool Object
+
+- **What happened (M17).** Prewarming a web process at launch (`WKProcessPool._warmInitialProcess` on `WKWebViewConfiguration().processPool`) didn't speed up the first page, and `_hasPrewarmedWebProcess` on the tab's own configuration's pool read 0.
+- **Root cause.** Every `WKWebViewConfiguration()` creates its own `WKProcessPool` object (`===` is false between two), despite the API's deprecation note that multiple pools "no longer have any effect". The prewarmed process went to the pool it was asked on.
+- **Fix.** `prewarmWebProcess()` warms a new pool and keeps it in `prewarmedPool`; the first configuration `makeConfiguration` builds afterwards takes it (once). `_hasPrewarmedWebProcess` then read 1 and the first paint came sooner.
+- **First fix, reverted.** One pool for every tab gave the best cold start (~80 ms) but three full-suite failures: a relaunched session placed the password suggestions card at y = 0, and two crash tests kept the crash card after a reload (both crash tests passed alone). A shared pool lets WebKit reuse processes across web views (after crashes, across test sessions); that is a behaviour change, not a launch tweak.
+- **Lessons:** check that a warm-up reaches the object that uses it; a cheap private getter (`_hasPrewarmedWebProcess`) answers it in one run. Sharing a process pool is not free: run the whole suite, not only the launch.
+
+### 264. Opening Aere From a Link Loaded the Previous Tab First
+
+- **What happened (M17).** Launch timestamps showed two web views at launch from a link: `BrowserWindowController.init` woke the Space's saved selection (and `applyRestored` the restored window's), then the link's tab was opened and selected. The old page took the first web process and loaded alongside the link; in the cross-browser bench's later runs that old page was the JS workload page.
+- **Fix.** `wakesSelection: false` for windows opened for links and for restored windows when `launch()` has links; `launch()` wakes the restored windows' selections 0.5 s later (`deferredRestoreWakeDelay`). Second-launch cold start went from 482 to 448 ms (median of 6, together with #263).
+- **Lesson:** time the launch path step by step with the real entry point (`open -a app <url>`); restore-then-navigate orders are easy to get wrong and invisible in a profile of one launch.
+
+### 265. `xctrace --launch` Hung on the GUI App
+
+- **What happened (M17).** `xcrun xctrace record --template 'Time Profiler' --time-limit 4s --launch -- <bench app>` never ended: the app stayed up and xctrace ignored SIGINT and its time limit; it had to be killed (only the pids we started, never by an app-name pattern — the overseer's benchmark runs an app with the same name).
+- **Instead.** A throwaway build that appends `<epoch ms> <step>` lines to a file at each launch step, compared with the page's own `performance.timeOrigin` and first-contentful-paint beacon. It showed the order problem in #264 at once.
+- **Also:** importing `tools/bench/bench.py` from a driver script wrote `tools/bench/__pycache__/` into the worktree (and into a commit, amended). Run drivers with `python3 -I -B`.
+
+## M17 perf pass 2 (#270–#279)
+
+### 270. WKWebView Renders Pages Near 60 fps on a 120 Hz Display
+
+- **What happened (M17 pass 2).** On the built-in ProMotion display, requestAnimationFrame ran at 60.0 Hz in Aere and in a minimal WKWebView host; the window and the display were at 120 Hz.
+- **Root cause.** WebKit's internal feature `PreferPageRenderingUpdatesNear60FPSEnabled` (default on in WKWebView and Safari) picks the display rate's divisor nearest 60 for page rendering updates.
+- **Fix.** `WebKitTabEngine.setMatchesDisplayRefreshRate`: find the `_WKFeature` by key in `WKPreferences._features` (class method) and call `_setEnabled:forFeature:` (a `Bool` argument, so through `method(for:)` + `@convention(c)`, not `perform`). Then rAF ran at 120 Hz. Behind a Settings switch, on by default.
+- **Gotcha 1: when it applies.** Setting it on a live page's preferences changes nothing until that page's display link is set up again (the web view is put back in a window). A reload kept the old rate in the test host; a tab switch picked up the new one. So: new web views at once, open tabs when next shown.
+- **Gotcha 2: testing a defaults switch through launch arguments.** `-key NO` in the argument domain is the *string* "NO", and `defaults.object(forKey:) as? Bool` is nil for it, so the default (on) won. Pass `-key "<false/>"` (a property-list boolean) when A/B testing a `Bool` setting from the command line.
+- **Cost.** Continuously animating pages cost ~1.6–1.8× CPU and energy at 120 Hz; idle and background pages don't change (docs/features/m17-performance.md, "Runtime performance, pass 2").
+
+### 271. Unloading Tabs Under Memory Pressure: Eligibility Is Checked Twice
+
+- **What happened (M17 pass 2).** Memory-pressure unloading reuses hibernation, whose check is asynchronous: `checkCanHibernate` asks WebKit for the media playback state and then reads the scroll position in the "aere" world before it answers. Between the sweep picking a tab and that answer, the tab can be selected, show a JS dialog or a save banner, or start playing.
+- **Fix.** `Workspace.memoryPressureCandidates()` filters synchronously (loaded, not shown in any window, `mayUnloadUnderPressure(state)`: no prompt, no password/address offer, no audio, no playing media or PiP); `unloadForMemoryPressure` re-runs the same checks after `checkCanHibernate` answers and only then calls `hibernate`. The completion reports whether the tab really went, so the unloader's record holds only real unloads.
+- **Test sources, not real pressure.** The XCTest host gets a `SimulatedMemoryPressureSource`; a test never allocates memory to cause pressure, and a real warning on the test Mac (a busy build machine) can't unload a test's tabs mid-assertion.
+- **Rounding.** Batches are `ceil(eligible × fraction)`, at least one. With two eligible tabs a critical batch unloads one (50 %), not both; the first version of the test expected both. Write batch tests from `batchSize`, not from intuition. The tabs of one batch also finish in any order (each answers `checkCanHibernate` on its own), so a test compares the set of unloaded tabs, not a list (it failed once on order).
+- **Lesson:** when an action reuses an asynchronous permission check, re-check every condition in its completion; and keep anything that reacts to system events injectable, so tests drive it without disturbing the machine.
+
+### 272. A Layer-Backed View That Draws Gets a Bitmap the Size of Its Bounds
+
+- **What happened (M17 pass 2).** Aere's app process held ~160 MB with one tab and ~226 MB at 100 tabs, 119 MB of it `CoreAnimation` in `vmmap`. Walking the window's layer tree (a throwaway test) found window-sized backing stores (1240 × 800 pt at 2× = 15 MB each, plus AppKit's content layer) for views that paint only their edges: the Space bezel (an 8 pt ring), the page card's checker shadow + face, the card's ink outline, the hidden Split View container, and the (usually hidden) sidebar drop indicator.
+- **Root cause.** A layer-backed `NSView` that overrides `draw(_:)` gets a backing store covering its whole bounds, however little it paints, and keeps it while hidden once it has drawn.
+- **Fix.** `EdgeStripsView`: four thin subviews along the edges (`depth` in, `outset` out) that each draw the same artwork in the host's coordinates, clipped to themselves. The card face inside the strips is `CardClipView`'s layer `backgroundColor` (`wantsUpdateLayer`), the Split View container's too; the drop indicator's layer has no contents while it shows no mark. App process with one tab: 161 → 108 MB.
+- **Gotcha 1: overhang.** Views don't clip their drawing to their bounds, and the rough outline wobbles and overshoots up to ~5 pt past them; the full-size view showed that overhang, the first strips cut it off (the card's top-left corner lost its closing stroke). `EdgeStripsView.outset` lets the strips reach past the bounds.
+- **Gotcha 2: `cacheDisplay` ignores layer masks.** Snapshots draw through `draw(_:)` even when the screen uses `updateLayer`, and without the layer's rounded mask: `CardClipView.draw` fills a rounded rect, not its dirty rect, so snapshots keep the card's corners.
+- **How to check pixels without screen recording.** `screencapture -l` needs a permission the test runner doesn't have; `CALayer.render(in:)` of the window's root layer in a test host shows the real backing stores (masks included), and comparing it before and after found gotcha 1 where `cacheDisplay` snapshots only hinted at it.
+- **Lesson:** look at `vmmap`'s CoreAnimation line before guessing at app memory; any decoration that only touches the edges of a big view belongs in strips or in layer properties, not in `draw(_:)`.
+
+### 273. The Bench Cleanup Refused Whenever Any "Aere Browser Dev" Ran
+
+- **What happened (M17 pass 2).** `tools/bench/cleanup-bench-app.sh` printed "the bench app is running" with no bench app open, so `bench.py` went on with the previous probe's 30 restored tabs still in the bench app's storage (that run was thrown away).
+- **Root cause.** The check was `pgrep -f "Aere Browser Dev.app/…"` (true for any Dev app — here another test host) and `ps -axo command | grep -q "aere-bench.*Aere Browser Dev.app/Contents/MacOS"`, whose own command line matched its pattern (#254 again, in the cleanup script this time).
+- **Fix.** One check, `ps -axo command | grep -q "^[^ ]*[a]ere-bench/.*Aere Browser Dev.app/Contents/MacOS/"`: the executable path must start the command line and lie under an `aere-bench/` folder, and `[a]` keeps grep from matching itself.
+- **Also:** a throwaway probe that dies mid-run (here a `KeyError` on a per-process entry `procstat` wrote without wakeup counters) leaves its bench server holding the output pipe, so `… | grep` never ends and the launched app keeps running. Kill only those pids (`ps -o ppid` = 1, paths under the bench folder), never by app name.
+- **Lesson:** every "is it running?" check in a script needs the same care as one typed by hand; test it while an unrelated app of the same name is open.
+
+## M15a split layouts, drag and drop, Space colour, Little Arc profiles (#300–#329)
+
+### 300. Writing Drag State From a Closure That Reads It Aborted the App
+
+- **What happened (M15a).** The first in-process drag of a sidebar row ended in `abort()` (crash report under `~/Library/Logs/DiagnosticReports/Aere Browser Dev-*.ips`, symbolicated with a few lines of Python over the JSON). The frame was `SidebarView.startDrag`.
+- **Root cause.** `dragState?.canFavorite = canDrop?(…)`. The assignment opens a write access to `dragState`, then calls the window's `canDrop` closure, which reads `rootView.sidebar.dragState` (to learn whether the drag is foreign). Swift's runtime exclusivity checking catches the overlapping read and write and traps, in Debug and Release.
+- **Fix.** Compute into a local first (`let canFavorite = canDrop?(…) ?? false`), then store it.
+- **Lesson:** never assign a property from a call that can reach back into the same object; callbacks to a controller usually do.
+
+### 301. The Grid's Column Divider Is Under the Row Divider in the Middle
+
+- **What happened (M15a).** A test pressed the middle of `aere.splitDivider.column` in a 2 × 2 grid and dragged it sideways: nothing moved.
+- **Root cause.** The two dividers cross at the grid's centre and the row divider is added last (on top), so `hitTest` found the row divider there and the press resized the rows (sideways movement is no change for a row).
+- **Fix.** The tests take a divider at 25 % of its length (`dragDivider(_:dx:dy:at:in:)`). In the app the crossing point resizes the rows; anywhere else on the column divider resizes the columns.
+- **Lesson:** where two drag handles overlap, decide which one wins and press outside the overlap in tests.
+
+### 302. A Drag That Leaves the Window Still Reports to the Window It Started In
+
+- **What happened (M15a).** Dragging a sidebar tab out of window A and over window B's sidebar, the in-process tracking (#77) gave points in A's coordinates. Hit-testing them in B found the wrong rows or nothing.
+- **Root cause.** AppKit sends `mouseDragged` and `mouseUp` to the view that got `mouseDown`, wherever the pointer goes, in its window's coordinates. That is also what the real drag events look like.
+- **Fix.** `BrowserWindowController.routeSidebarDrag` converts the point to screen coordinates (`window.convertPoint(toScreen:)`), finds the front-most other browser window of the same workspace containing it (`NSApp.orderedWindows`), and that window converts back (`acceptForeignSidebarDrag`). The other window shows its own drop indicator and takes the drop as a *foreign* drop (`Workspace.drop(…, foreign: true)`), then the source window lets go of its selection (`releaseSelection(of:)`).
+- **Lesson:** between windows, pass screen points; a window point means nothing to another window.
+
+### 303. The Hex Field Showed a Different Colour Than the One Typed
+
+- **What happened (M15a).** After typing `#3A7BD5` and Return, the field read `#4593FF`.
+- **Root cause.** A pad stop keeps only hue and saturation. The field was refreshed from the main dot's full-strength colour (`SpaceColor.dotColor`, brightness 1), so any colour that isn't fully bright came back as its brighter twin.
+- **Fix.** The card remembers the value typed or picked with the eyedropper for the stop it produced (`enteredHex`), and keeps showing it while the main colour is still that stop. A dragged dot or a preset shows the dot colour again. The docs say the pad has no brightness: intensity and the light/dark mode set the tint's depth.
+- **Lesson:** a lossy mapping round-trip (hex → hue/saturation → hex) must not rewrite what the user just typed.
+
+### 304. Banner Views Follow State One Run-Loop Turn Later
+
+- **What happened (M15a).** After pressing the profile banner's OK (or going back a page), `tab.state.profileMoveNotice` was nil at once, but `driver.findView("aere.profileReloadNotice")` still found the view.
+- **Root cause.** `TabPaneView` watches the tab with `ObservationLoop` (`withObservationTracking`), which re-runs on the next turn of the main run loop, not inside the setter.
+- **Fix.** The tests assert the state at once and wait (`waitUntil`) for the view to go.
+- **Lesson:** for anything bound through `ObservationLoop`, assert the model synchronously and poll for the view.
+
+### 305. A Page Can't Change Profile Without a Reload, and Typed Text Doesn't Survive It
+
+- **What happened (M15a).** Little Arc's "Open in <Space>" for a Space of another profile used to close the tab and open the URL again, with nothing on screen saying why the page reloaded.
+- **Finding.** A `WKWebView`'s `configuration` (its `websiteDataStore` included) is copied and fixed when the web view is made, and WebKit has no API to move a page to another data store, so the page must load again. `interactionState` is not tied to a data store: restoring it in a web view of the other profile brings back the back/forward list (`canGoBack` is true, going back loads the earlier page), but the reload starts the form from scratch. The test measured an empty `#name-input` after typing "arc-typed" (`M15A-METRIC little arc cross-profile form value after reload: ''`). The old profile's cookies stay behind (`document.cookie` lacks `arc=1`).
+- **Fix.** The promotion captures `interactionState`, opens the item with it (`Workspace.openTab(url:in:…, interactionState:)`) and sets `TabWebState.profileMoveNotice`. The tab then shows the `aere.profileReloadNotice` banner ("Reloaded in <profile>"). It goes on OK, or on a commit of another address (`ProfileMoveNotice.describes`, the fragment ignored).
+- **Lesson:** say on screen when something can't be done live; the user otherwise sees a reload and lost text with no reason.
+
+### 306. A Test Pinned the Latest Schema Version
+
+- **What happened (M15a).** Schema v14 (`split_groups.layout`, `grid_fractions`) broke `AddressAutofillSmokeE2ETests`, which asserted `AereStore.schemaVersion == 13`.
+- **Fix.** It now asserts `>= 13` (the address table exists from v13 on). New tests assert `>= 14`.
+- **Also.** Three migration tests make an old store by opening a current one and undoing every later migration by hand, then setting `user_version`. These were AddressAutofill's v12, AdversarialPasswords' v10 and Notifications' v11. They didn't undo v14, so reopening re-ran it and failed with "duplicate column name: layout" (a store issue, seen only in the full suite). Each now also runs `ALTER TABLE split_groups DROP COLUMN grid_fractions; … DROP COLUMN layout;`.
+- **Lesson:** a feature's test should check that its migration ran, not that it is the latest one. A new migration must also be undone in every downgrade test (`grep -rn "PRAGMA user_version =" "Aere BrowserE2ETests"`).
+
+### 307. Every View That Paints Part of a Space's Look Must Fade It
+
+- **Design note (M15a).** The window's look is painted in three places. The root view paints the blend or paper behind everything. The sidebar paints the same blend, phase-matched. With a preset theme the bezel fills its ring with the theme's face, opaque over the root; with a custom colour it draws only the ink edge, and the root's blend shows through. Fading only the root view would snap the frame from a preset face to the new look while the rest faded.
+- **How.** `BrowserRootView.showSpaceLook` starts one `SpaceColorTransition`. On each frame the root view, the sidebar and the bezel get the old look and its alpha (`colorFade`). Each paints the old look over the new one in a transparency layer (`SpaceBackdrop.fade`); the bezel clips to its ring and fills the old face or the old blend. The test reads the left bezel pixel: the old green on the first frame, a mix midway, paper at the end.
+- **Lesson:** a crossfade must cover every view that paints part of the look, not only the one behind the others.
+
+### 308. A Tab Dragged to Another Window Popped Its Video Out
+
+- **What happened (M15a QA).** With auto picture in picture on, a tab playing a video dragged from window A's sidebar to window B's was recorded as popped out (`AutoPictureInPicture.events` had an `.enter` for it), although B showed it at once. In the app the video would sit in a PiP window over B's page showing the same video, and nothing would ever put it back.
+- **Root cause.** Each window has its own `AutoPictureInPicture`. The drop's `Workspace.notify()` made A refresh: the tab left A's displayed set while playing, so A popped it out. B's controller had never popped it out, so showing it in B didn't close it.
+- **Fix.** `handleSidebarDrop` calls `source.autoPictureInPicture.forget(id)` before the drop, so A no longer counts the tab as shown and doesn't pop it out.
+- **Test.** `AdversarialM15aE2ETests.testDragsBetweenWindowsWithDialogsVideoSplitsAndTheLastTab` (no `.enter` in either window; still playing in B).
+- **Lesson:** per-window state about a tab must be handed over or dropped when the tab moves to another window.
+
+### 309. Closing a Window Mid-Fade Left the Fade Running
+
+- **What happened (M15a QA).** A window closed during its 0.4 s Space-look crossfade still had `colorTransition.isRunning == true` afterwards.
+- **Root cause.** The fade ends when the root view leaves its window (`viewDidMoveToWindow`), but closing a window doesn't take the content view out of it. The timer's closure held the transition weakly and did nothing once it was gone, so a transition freed mid-fade left a 30 Hz timer firing forever.
+- **Fix.** `windowWillClose` calls `rootView.colorTransition.finish()`, and the timer invalidates itself when the transition is gone.
+- **Test.** `testFadesInterruptedByASwitchOrAClosedWindowLeaveNoTimer` (not running right after `close()`, no frames afterwards; also a fade interrupted by a Space switch hands over to one timer).
+- **Lesson:** a repeating timer that holds its owner weakly must invalidate itself when the owner is gone; and a window's close is not a view leaving its window.
+
+### 310. Fractions That Overflow or Underflow Gave Panes a Width of 0
+
+- **What happened (M15a QA).** A `split_groups` row with `fractions = '1e308,1e308'` opened with fractions `[0, 0]`; `[5e-324, 1, 1, 1]` became `[0, ⅓, ⅓, ⅓]`. Both passed the "positive and finite" check before normalising.
+- **Root cause.** `normalizeFractions` checked the inputs, then divided by their sum: `1e308 + 1e308` is infinite (every share 0), and `5e-324 / 3` underflows to 0.
+- **Fix.** The normalised values must themselves be positive and finite (and the sum finite); otherwise the panes get equal widths.
+- **Test.** `testDividersAndFractionsAtTheExtremesInATinyWindow` (NaN, ±∞, 0, negative, overflowing and underflowing fractions) and `testHostileSplitRowsInTheDatabaseFallBack`.
+- **Lesson:** validate the result of a normalisation, not just its inputs.
+
+### 311. A Stored Split Could Show One Tab in Two Panes
+
+- **What happened (M15a QA).** A `split_groups.item_ids` value naming the same tab twice (`A,A,B`) survived the launch: `pruneSplitGroups` computed the deduplicated list but only detached ids missing from it, so the duplicate stayed.
+- **Fix.** `SplitGroup.init(record:)` keeps the first occurrence of each id (fractions then fall back to equal widths).
+- **Test.** `testHostileSplitRowsInTheDatabaseFallBack` (two different tabs in the two panes).
+
+### 312. A Restored Page That Was a Form's Result Sent the Form Again
+
+- **What happened (M15a QA).** A Little Arc page showing the result of a POST form, opened in a Space of another profile, sent the POST again from the new profile (the fixture saw two POSTs). The same restore path is used by every cross-profile move (`rebind`), a relaunch and a woken tab, so an order or payment confirmation page could be submitted again without anyone asking.
+- **Root cause.** Restoring `interactionState` loads the current back/forward item; for a POST item WebKit resubmits it (`WKNavigationType.formResubmitted`), and Aere allowed every navigation.
+- **Fix.** `WebKitTab` cancels a main-frame `.formResubmitted` navigation while it is restoring a session (`isRestoringSession`) and loads the same address with a plain GET instead (`refusedRestoredFormResubmissions`). The user's own Back or Reload to a POST page still resubmits, as before.
+- **Test.** `testLittleArcPromotionsOfOddPagesIntoAnotherProfile` (1 POST, then 1 GET).
+- **Limit.** The cancelled POST item stays in the back/forward list behind the GET; going Back to it is a user action and resubmits.
+- **Lesson:** a restored history is not a user's request: anything that re-sends data must not happen on its own.
+
+### 313. A Private Tab's Drag Wrote Its URL to the System Drag Pasteboard
+
+- **What happened (M15a QA).** `sidebar.dragPayload` answered with the page URL and title for incognito tabs too. Every drag of a private tab (even a reorder within its own sidebar) put the URL on the drag pasteboard, which is system-wide and keeps its contents after the drag; dropped on a normal window's page, WebKit would load it there.
+- **Fix.** Incognito windows give no payload: the drag carries only the item id.
+- **Test.** `testDragsBetweenWindowsWithDialogsVideoSplitsAndTheLastTab` (nil payload; the normal window refuses the drop; the item stays in incognito).
+
+### 314. A NaN Colour Would Trap in the Hex String
+
+- **What happened (M15a QA).** The eyedropper hook answering `NSColor(srgbRed: .nan, …)` reached `SpaceRGB.hex`, where `UInt32(.nan.rounded())` traps. `min(max(.nan, 0), 1)` is NaN, so the clamp didn't catch it.
+- **Fix.** `SpaceRGB.init` reads NaN components as 0.
+- **Test.** `testHexFieldAndEyedropperAgainstHostileValues` (also black, white, Display P3 red and green, an extended-range colour: hue and saturation finite, the field a valid hex, 7 : 1 kept at intensities 0, 0.5 and 1 in light and dark).
+
+### 315. The Hex Field's Live Check Took Fullwidth Digits
+
+- **What happened (M15a QA).** Typing `３Ａ７` showed no error, then Return refused it. `Character.isHexDigit` is true for the fullwidth forms, but `UInt32(_:radix:)` only reads ASCII.
+- **Fix.** Both the live check and `parseHex` use `isASCIIHexDigit`.
+- **Test.** `testHexFieldAndEyedropperAgainstHostileValues` (21 bad values incl. Arabic-Indic and Devanagari digits, a bidi override, NUL, 7–9 digits and a 200,000-character paste: refused, beep counted, nothing changed, each refused in under a second).
+
+### 316. A Window That Lost a Tab to Another Window Jumped to the Top of Today
+
+- **What happened (M15a QA).** Dragging the focused pane of a split from window A to window B left A on the first Today tab, not on the split's other pane (and in general not on the dragged tab's neighbour, as closing it would).
+- **Root cause.** `handleSidebarDrop` called `source.releaseSelection(of:)` after `Workspace.drop`. The drop's notification reached A first, and `workspaceDidChange` replaced A's now-invisible selection with the top of Today (waking it, which loads an unloaded tab), so `releaseSelection` found nothing left to do.
+- **Fix.** The source releases its selection (and forgets the tab for auto PiP, #308) before the drop.
+- **Test.** `testDragsBetweenWindowsWithDialogsVideoSplitsAndTheLastTab` (A stays on the remaining pane; dragging A's last tab leaves A on its start page).
+
+## M15b extensions, Easels and ATC for in-app links (#330–#359)
+
+### 330. WebKit Hides a Tab's Title From Extensions Without Host Access
+
+- **What happened (M15b).** The events test's background logged `tabs.onUpdated` with `{"title":"","status":"complete"}`, and `tab.title` was empty too, although Aere's `title(for:)` returned "Page A". `didChangeTabProperties(.title)` was sent (`sentEvents` showed it), so the event arrived; only the value was blank.
+- **Root cause.** WebKit follows Safari: a tab's `url` and `title` are visible to an extension only with host access to that tab's site. The `tabs` permission alone doesn't reveal them (Chrome's rule is different).
+- **Fix.** Nothing in the app. The test extension asks for `host_permissions: ["http://127.0.0.1/*"]`.
+- **Lesson:** when an extension API returns empty values, check host access before suspecting the tab delegate. Log the whole `changeInfo` (`JSON.stringify`), not just whether one key is truthy.
+
+### 331. The Site Access Card Closed the Popup That Was Waiting for It
+
+- **What happened (M15b).** A popup ran `scripting.executeScript` right away. WebKit asked for site access, and the access card replaced the popup card. Replacing an overlay dismisses the old card, and `ExtensionPopupCard.overlayDidDismiss` calls `action.closePopup()`. The popup page went away, and its script never got the answer.
+- **Fix.** `showExtensionSiteAccess` marks the current popup card `keepsPopupOnDismiss`. After an answer it presents the same card again (async, once the access card has left). An outside click (no answer) closes the popup.
+- **Lesson:** an in-window card that stands in for another must not tear down what the first one owns. One overlay at a time means "suspend and come back", not "replace".
+
+### 332. A Popup That Asks at Once Is Never on Screen Long Enough to Find
+
+- **What happened (M15b).** `openExtensionPopup` waited for `aere.extensionPopup` and timed out: the popup's script asked for access within milliseconds, so the access card replaced the popup card before the first poll.
+- **Fix.** The test presses the toolbar button, waits for the access card, answers it, then waits for the popup card to come back (#331).
+- **Lesson:** wait for the state the user ends up in, not for a transient view on the way there.
+
+### 333. The Toolbar "Showed No Icon" Because the Test PNG Was Empty
+
+- **What happened (M15b).** The badge snapshot showed the red "!" pill but no blue icon, and a pixel count at the button found nothing (`iconImage` was non-nil). The image WebKit returned drew fully transparent.
+- **Root cause.** The fixture drew its PNG with `NSBitmapImageRep.setColor(_:atX:y:)` into a `.deviceRGB` rep using an sRGB `NSColor`. Every pixel stayed transparent, so the PNG was blank, and so was the icon decoded from it. The first version of the test only checked `iconImage != nil`, which passed.
+- **Fix.** Fixture PNGs are drawn with a `CGContext` fill (`NSGraphicsContext(bitmapImageRep:)`). The test now counts the icon's own pixels.
+- **Lesson:** "an image is set" is not "the image is drawn". Check pixels, and suspect the fixture first.
+
+### 334. New Tabs Open at the Top of Today: Moving the Newest Tab to 0 Is Not a Move
+
+- **What happened (M15b).** The move test called `workspace.move(second.id, to: .today, index: 0)`, and the order didn't change. Today lists new tabs first, so the newest tab is already at index 0.
+- **Fix.** The test moves whichever of the two tabs is lower.
+- **Lesson:** read the current order before asserting that a move changed it.
+
+### 335. CRX3: the Extension Id Must Be Bound to a Proof
+
+- **What happened (M15b).** Before M15b, the CRX header was skipped (`stripCRXHeader`), so any zip with a `Cr24` prefix installed. Checking "some signature verifies" alone would still let anyone re-sign another developer's archive under a new key. The id would be different, but a store install asks for a specific id.
+- **Rule (as Chromium's crx_verifier).** At least one proof; every proof verifies; one proof is made with the key whose SHA-256 prefix is `signed_header_data.crx_id`. Store installs also compare that id with the one requested (`crxIDMismatch`). RSA keys arrive as SPKI; Security's `SecKeyCreateWithData` wants PKCS#1, so the SPKI wrapper is unwrapped by hand (`rsaPublicKey(fromSPKI:)`).
+- **Lesson:** a signature check means nothing until the identity it proves is tied to what the user asked for.
+
+### 336. A Hand-Downgraded Database Still Has the Newer Columns
+
+- **What happened (M15b).** The notification and address migration tests set `PRAGMA user_version` back (11, 12) after dropping only their own tables and columns. Re-running migrations would then run v15's `ALTER TABLE easels ADD COLUMN undo` on a table that already had it ("duplicate column"). The open would fail, and the database would be treated as damaged.
+- **Fix.** v15 checks `pragma_table_info('easels')` first.
+- **Lesson:** `ADD COLUMN` migrations should be idempotent; tests (and people) do set `user_version` back by hand.
+
+### 337. A Test Pinned the Schema Version to 13
+
+- **What happened (M15b).** `AddressAutofillSmokeE2ETests.testValueRulesMatchingAndSchema` asserted `AereStore.schemaVersion == 13`, which fails as soon as any later feature adds a migration.
+- **Fix.** `>= 13`, like the notification test.
+- **Lesson:** assert "at least the version that brought my table", never the current maximum.
+
+### 338. Moving Easel Pictures Must Never Fail the Store's Open
+
+- **Risk (M15b).** `AereStore.openOnQueue` treats any error as an unusable database: `openRecovering` moves the file aside as damaged. A picture that can't be written (full disk, read-only folder) must not cost the user their whole database.
+- **Fix.** `moveEaselImagesToFiles` runs inside its own `do/catch`, which only logs. A picture that can't be written stays inline, and the next open tries again.
+- **Lesson:** anything optional that runs during open must be fenced off from the open's failure path.
+
+### 339. Finding Old Documents by `"image"` Without Matching `"imageFile"`
+
+- **Detail (M15b).** The migration selects rows with `instr(document, '"image"')`. The pattern includes the closing quote, so migrated documents, whose key is `"imageFile"`, don't match, and the scan costs nothing at later opens. `instr` on a BLOB and a text pattern compares them as text, which is fine for UTF-8 JSON.
+
+### 340. A Mouse Has Pressure Too
+
+- **What happened (M15b).** A mouse reports `pressure` 1.0 on mouse-down and drag and 0 on mouse-up. Storing it would make every mouse stroke a "pressure" stroke (drawn at 4 pt, and thinner at its last point).
+- **Fix.** The mouse-up point keeps the previous pressure. Pressures that vary by less than 0.02 are dropped (`pressures == nil`), and such strokes are drawn exactly as before.
+- **Lesson:** store a new dimension only when it carries information; the old rendering stays the default.
+
+### 341. Synthetic `.pressure` Events Can't Be Made
+
+- **Detail (M15b).** `NSEvent` has no public constructor for `.pressure` events, so Force Touch's `pressureChange(with:)` path can't be driven from tests. The tests send mouse events with a `pressure:` value (`NSEvent.mouseEvent(…pressure:)`), which is what a tablet pen produces. The Force Touch path is untested.
+
+### 342. WebKit Enumerates Existing Tabs When an Extension Loads
+
+- **Detail (M15b).** When a context loads, WebKit reads `openWindows` and `tabs(for:)` itself. Announcing those tabs with `didOpenTab` afterwards would send `tabs.onCreated` for tabs the extension already knows. `adoptExistingTabs(of:)` records them without events, after both normal and private loads.
+
+### 343. Store-Installed CRX Files Need Their Own Download Rules
+
+- **Decision (M15b).** `ExtensionStoreDownload` uses an ephemeral session (no cookies, credentials or cache), accepts only HTTP 200 and at most 64 MB, and follows a redirect only to https (or loopback http for tests; since #346 only when the original request was loopback http). The default `URLSession` behaviour would follow any redirect, including to http, before the signature check ever runs. The signature still decides; the transport rules keep the request private.
+
+### 344. The Site Access Card Had No Press Guard, No Queue and No Brakes (QA)
+
+- **What happened (M15b QA).** `AdversarialM15bE2ETests` found four problems with `showExtensionSiteAccess`:
+  - **No press guard.** It took a press the moment it appeared, so a card that popped up under the pointer could be answered by a click meant for the page. The other page-triggered questions have this guard (#155, #186).
+  - **No queue.** Each new prompt replaced the card on screen. Replacing an overlay dismisses it, so the earlier question was silently refused. Ten prompts in a row meant ten cards flashing by and nine refusals.
+  - **No cooldown.** An extension that retried in a loop after being waved away put the card straight back.
+  - **Unsafe names.** The extension's name went into the title as is: bidi overrides (`U+202E`) and newlines could make "Evil" read as another site.
+- **Fix.**
+  - `ExtensionSiteAccessCard.answerDelay` (0.5 s): button presses before then are ignored (`ignoredEarlyPresses`); Esc or an outside click still refuse.
+  - `BrowserWindowController` keeps one `SiteAccessRequest` on screen and at most 8 waiting (`maxQueuedSiteAccess`). An identical question (same name, sites and window kind) joins the one already asked. Past 8 the answer is nil (`overflowedSiteAccess`). A request whose tab closed meanwhile is refused without a card. Waving a card away refuses everything waiting.
+  - `ExtensionManager` refuses, without a card, a site whose card was waved away within `siteAccessCooldown` (30 s).
+  - `displayName(_:)` keeps one line, no control or bidi characters, at most 60 characters, and "Extension" if nothing is left.
+- **Lesson:** every question a page or extension can trigger needs the same four things: a press guard, one-at-a-time, a brake on repeats, and sanitized text.
+
+### 345. Private Windows Saved Their Site Answers to the Profile (QA)
+
+- **What happened (M15b QA).** An extension allowed in private windows asked for a site visited there. "Always Allow" (and "Don't Allow") wrote `http://<host>/*` into the profile's extension record in SQLite. The same applied to `promptForPermissionMatchPatterns` from the private controller. Private browsing left a list of hosts on disk.
+- **Fix.** `controller === privateController` answers are handed to WebKit and kept in memory only. Neither delegate calls `setPermissions` for them. The card says "Answers here last until your private windows close."
+- **Lesson:** every place that persists an answer needs an "is this private?" check. The private controller reuses the same delegate methods, so nothing marks the path as different.
+
+### 346. The Store Download Allowed a Loopback Redirect From the Real Store (QA)
+
+- **What happened (M15b QA).** `ExtensionStoreDownload` followed a redirect to `http://127.0.0.1/…` from any original URL. The exception was meant for tests, but it would let a store response bounce the download to a local service. It also had no cap while streaming: only `expectedContentLength` was checked, so a body without `Content-Length` could grow past 64 MB.
+- **Fix.**
+  - `CRXVerifier.isAllowedRedirect(to:from:)`: always https; loopback http only when the original request was loopback http.
+  - The cap is checked on `expectedContentLength` and on every received chunk (`maxBytes`, overridable in tests, like `requestTimeout`).
+  - The fixture server gained `HTTPResponse(omitsContentLength:)` to test the streamed case.
+- **Lesson:** a test exception in a network rule must be keyed to where the request started, not just to where it goes.
+
+### 347. Toolbar Text From Extensions, Huge Icons and a Toolbar That Didn't Wrap (QA)
+
+- **What happened (M15b QA).**
+  - **Unsanitized text.** `action.setBadgeText` / `setTitle` text went to the button unchanged: newlines, bidi overrides, 10,000 characters.
+  - **Huge icons.** A 2048 px icon was handed to the button at 2048 × 2048 and scaled on every redraw. The toolbar redraws on every tab event.
+  - **One row.** The toolbar was a single row: with 14+ extensions, the buttons past the sidebar's edge couldn't be reached.
+  - **A crash.** The first wrapping version crashed opening a second window. `preferredHeight` passed `.greatestFiniteMagnitude` before the first layout, and `Int(width / 32)` trapped ("Double value cannot be converted to Int because the result would be greater than Int.max").
+- **Fix.**
+  - Badge (≤ 32) and label (≤ 200) go through `PageText.singleLine`.
+  - `ExtensionManager.toolbarSized(_:_:)` draws anything over 64 pt once into a 36 × 36 px bitmap.
+  - `ExtensionsToolbarView` wraps into rows (`columns(forWidth:)`, `height(forWidth:)`). `columns` returns 1 for a width that isn't finite or positive and clamps before converting to `Int`.
+- **Lesson:** `Int(someCGFloat)` traps on huge values and on infinity. Any "no width yet" sentinel has to be handled before that conversion.
+
+### 348. "Content Rule List compiling failed: Opening temporary file failed" Was a Compile After Teardown
+
+- **What happened (M15b QA).** About four of these lines were logged per relaunch in the E2E logs. `WebContentServices.rebuildBlocking` prepares rule JSON off the main actor and then compiles into `WKContentRuleListStore(url: <storage root>/ContentRules)`. When a session was torn down mid-rebuild, the `/tmp/aere-uitest-<uuid>/` storage root was already deleted by the time the compile ran, and WebKit couldn't create its temporary file there.
+- **Fix.**
+  - `ContentBlocker.shutDown()` (called first in `WebContentServices.shutDown()`) sets `isShutDown`.
+  - `list(source:hash:)` and `filterShard` throw `CancellationError` once it is set (counted in `compilesSkippedAfterShutDown`).
+  - The rebuild loop checks `isShutDown` after its detached prepare.
+  - The AdversarialM15b runs now log 0 of these lines. The full suite logs 14 over 402 tests: 4 from `testReadOnlyFolderStillLaunches` (read-only storage, expected), and single lines in 9 other tests, most likely compiles already inside WebKit when teardown began (they can't be cancelled from outside).
+- **Lesson:** async work that writes under a folder must check that its owner is still alive after every suspension point, not only when it starts.
+
+### 349. A Second Window's Easel Canvas Dropped the First Window's Clip and Its Picture (QA)
+
+- **What happened (M15b QA).** The same Easel open in two windows: window A clipped a picture, then window B drew a stroke. B's canvas still held the old document, so its save dropped A's clip. `pruneEaselImages` then deleted the picture file the clip pointed to.
+- **Fix.** The `WorkspaceObserver` protocol has `workspace(_:easelDidChange:)` (default empty). `Workspace.updateEasel` calls it on every window after saving, before pruning. `BrowserWindowController` passes it to its open canvas. `EaselCanvasView.adopt(document:undo:)` replaces the document and undo when they differ, and drops a selection that no longer exists.
+- **Lesson:** every view that holds a copy of shared state must hear about changes before anything acts on the "latest" copy, and a prune or garbage collection makes a stale copy destructive.
+
+### 350. One Script Run Asked About the Same Site Up to Four Times (QA)
+
+- **What happened (M15b QA).** A popup ran `scripting.executeScript` on four tabs (two on 127.0.0.1, one on localhost, one on [::1]). WebKit first asked for all three sites at once, then again tab by tab, each request held until the one before was answered. After "Always Allow on these sites" the user still saw three more cards, and a "Don't Allow" for 127.0.0.1 was asked again for the second 127.0.0.1 tab.
+- **Fix.**
+  - `ExtensionManager` keeps answers per extension, window kind (private or not) and site pattern: Allow Once until it expires, Always / Don't Allow for `siteAccessCooldown` (after that the record's patterns decide).
+  - A request whose sites all have a fresh answer is answered without a card (`reusedSiteAccessAnswers`). Otherwise the card asks only about the sites still open, and the answer is combined with the fresh ones (earliest expiry).
+- **Lesson:** WebKit's permission prompts are not one per user action. Remember answers at the granularity the user gave them (per site), not per request.
+
+### 351. Closing a Second Window Told Extensions Its Tabs Were Closed (QA)
+
+- **What happened (M15b QA).** Two windows on the same Space, one pinned tab. Closing the second window sent `tabs.onRemoved` for each tab it listed, and the extension dropped tabs that were still open in the first window.
+- **Root cause.** WebKit's `didCloseWindow` fires `tabs.onRemoved` (`isWindowClosing: true`) for every tab the window's `tabs(for:)` returns. In Aere, tabs belong to the Workspace, not to a window, and a closing window never closes a tab.
+- **Fix.** `browserWindowWillClose` sets `BrowserWindowController.extensionWindowIsClosing` before `didCloseWindow`. From then on the window reports no tabs and no active tab.
+- **Lesson:** when WebKit derives events from what a delegate reports, report the model's truth (tabs live on), not the view's.
+
+### 352. A Popup Shown After Its Own Site Question Waved the Question Away (QA)
+
+- **What happened (M15b QA).** WebKit loads an action's popup page and runs its script before it calls `presentActionPopup`. A popup that asked for site access straight away therefore had its question on screen first. Then `showExtensionPopup` replaced the question card, which counted as "waved away": refused, and the sites put on the #344 cooldown. Whether it happened depended on timing; the earlier popup tests (#331, #332) had the opposite order.
+- **Fix.** While a site question is on screen, `showExtensionPopup` keeps the new popup card behind it (`popupBehindSiteAccess`, `keepsPopupOnDismiss`). After an answer, the popup is presented as in #331; waving the question away closes it. `siteAccessLog` records ask / answer / "popup waits" for tests.
+- **Lesson:** don't assume an order between two delegate callbacks WebKit makes for one user action. Handle both orders.
+
+## M15 follow-ups (#360–#369)
+
+### 360. The ATC Popup Test Clicked a Page That Was No Longer in the Window
+
+- **What happened (after merging M15a, M15b and M17 pass 2).** `AdversarialM15bE2ETests.testInAppRoutingIgnoresNonWebLinksScriptPopupsLookalikesHomeRulesAndDeletedSpaces` failed every full-suite run at "The script popup opens next to its page, in the same Space". It passed on the M15b branch, and on `main` when run alone or with only its own class.
+- **Root cause (a test race, not an app bug).**
+  - Diagnostics showed WebKit had asked for 3 new windows, none was blocked, `window.__popup` was `undefined` (the sign-in button's `onclick` never ran) and the page's web view wasn't in a window.
+  - The test clicked five `target=_blank` links and selected the page again straight after each click. WebKit calls `createWebViewWith` asynchronously; when it arrived after the test's re-selection, the new tab was selected (as it should be: a clicked `target=_blank` link opens in front, like Safari) and the page left the window.
+  - `clickElement` then "clicked" the sign-in button of a web view with no window. `TestDriver.clickDirectly` returns without sending anything when `view.window` is nil, and `clickElement` still returned true.
+  - The timing depends on what ran before in the same host (web process reuse after earlier classes), which is why only the full suite hit it.
+- **Fix.**
+  - The test waits until no more windows are requested, selects the page and waits until it is back in the window before each click, and waits out the popup rate limit (4 per 2 s) before the sign-in click.
+  - `clickElement` (`Harness/RealInputSupport.swift`) returns false for a web view that isn't in a window, so a dropped click fails where it happens.
+  - `WebKitTab.popupRequestCount` counts `createWebViewWith` calls, and the assertion message reports it with `blockedPopupCount`.
+- **Lesson:** a test helper that can silently do nothing must say so. After an action that opens something asynchronously, wait for it to arrive before re-selecting and acting again.
+
+### 361. Little Arc From an Incognito Window Wasn't Private
+
+- **What happened (M15a QA, left open).** ⌥⌘N in an incognito window, or a link from another app while an incognito window was in front, opened Little Arc on the normal workspace: the default profile's persistent data store and extension controller, and "Open in" went to a normal Space.
+- **Root cause.** `AereAppController.openLittleArc` always used the app's persistent `workspace`; the incognito window only dropped its `spaceID`.
+- **Fix.**
+  - `openLittleArc(url:spaceID:privateWorkspace:)`. `BrowserWindowController` passes its own workspace for `.newLittleArc` when it is incognito, and `handleExternalURLs` passes `currentBrowser.workspace` when the front browser (key, else main, else the last active) is incognito and the route is Little Arc. ATC rules that send a link to a Space still do so.
+  - The tab is made from the incognito workspace's profile, so `WebKitTabEngine.dataStore(for:)` returns that window's cached `.nonPersistent()` store (same cookies) and `ExtensionManager.controller(for:)` the private controller.
+  - `LittleArcWindowController.isPrivate`. The Space menu lists only the incognito Space, and `promote()` opens only into that incognito window, never `openBrowserWindow()`. The panel's title is "Little Arc (Private)", accessibility value "private".
+  - When the last window of an incognito workspace closes, its Little Arc windows close first (before `workspace.shutdown()`).
+  - Nothing new was needed against recording: a Little Arc's host records no history, favicons skip incognito profiles, and an incognito workspace has no store.
+- **Lesson:** "which workspace is this for?" has to be passed down from the window that asked, not taken from the app's default.
+
+### 362. A Damaged Easel Was Overwritten by Its Next Edit
+
+- **What happened (M15b QA, left open).** `easels.document` bytes that don't decode opened as an empty Easel. The next edit saved the empty-plus-edit document over them, and the prune after it deleted the pictures the damaged document named. Renaming the Easel also saved the empty document over them.
+- **Fix (no schema change).**
+  - `AereStore.readEasels` keeps undecodable, non-empty bytes in `EaselRecord.damagedDocument`.
+  - `Workspace.updateEasel`, at the first change, writes those bytes to `damaged-<ms>.json` in the Easel's picture folder (`EaselImageStore.folder`) synchronously, before the store queue writes the row. Only then does it save and clear the flag. If the copy can't be written, nothing is saved (the change stays on the canvas) and the notice says so.
+  - `renameEasel` of a damaged Easel updates only the title (`AereStore.renameEasel`).
+  - `EaselImageStore.prune` keeps every `<uuid>.png` name that a `damaged-*.json` in the folder mentions. Damaged copies aren't picture names, so they are never pruned; they go with the Easel's folder when the Easel is deleted.
+  - The canvas shows `aere.easelDamagedNotice` (a `ScribbleBanner` under the tool row): before the first change it says the Easel couldn't be read and that the damaged copy is kept; after it, which file holds the copy. A later launch reads the new document normally and shows no notice.
+- **Lesson:** a decode failure is data to keep, not a default to fall back to. Every write path (edit, rename, prune) must know about it.
+
+### 363. ATC Routed `rel="opener"` Links Away From Their Opener
+
+- **What happened (M15b QA, left open).** With in-app routing on, a `target=_blank rel="opener"` link went to the rule's Space as a new, unrelated tab, so the page lost `window.opener`.
+- **Fix.** `WebKitTab.opensWithOpener(_:)` reads WebKit's private `WKNavigationAction._hasOpener` (guarded with `responds(to:)`, called through its IMP). In `createWebViewWith`, a link whose new page keeps its opener isn't routed; it opens next to its page like a script popup. The test confirms what WebKit reports: true for `rel="opener"`, false for a plain `target=_blank` link (noopener by default). If WebKit stops answering, links are routed as before.
+- **Lesson:** check a private property's meaning in a test before relying on it. `lastPopupKeptOpener` records what WebKit said, so the test fails loudly if the meaning changes.
+
+### 364. Reload Sent a Form Again Without Asking
+
+- **What happened (M15a QA, left open after #312).** Reload of a page that was a form's (POST) result sent the form again. WKWebView asks its navigation delegate with `navigationType == .formResubmitted` and does what the delegate says; Aere allowed it.
+- **What WebKit does (measured).** Reload: a `.formResubmitted` main-frame action; allowing it re-POSTs. Back onto a POST result (`Cache-Control: no-store`) from another page: shown without any request (no `.formResubmitted`). A page script's `location.reload()` on a POST result: WebKit loads the address with GET (no resubmission, nothing to ask).
+- **Fix.** Every main-frame `.formResubmitted` action (other than a session restore, #312) shows a `TabPrompt(kind: .formResubmission)`: "Resend the form?" (`aere.formResubmitPrompt`, Resend / Cancel) with guarded answers, like the notification prompt: no Return/Esc default, no focus, presses in the first 0.5 s ignored. The policy decision waits for the answer. A new address (`load`), a commit, another prompt or closing the tab answers Cancel. `formResubmitPromptCount` / `formResubmissionsAllowed` count them for tests.
+- **Lesson:** WKWebView leaves "are you sure?" decisions to the app. Look for the navigation types the app never handled, not just the ones it did.
+
+
+## Split View: drop on a pane's middle replaces it (#370–#379)
+
+### 370. Select Before the Workspace Notifies, When the Selection Leaves the Split
+
+- **What could happen.** A tab dropped on the middle of a Split View pane takes that pane's place (`Workspace.replaceInSplit`). Doing it as the edge drops do (mutate the workspace, then `selectTab`) runs one `workspaceDidChange` → `refreshSelection` with the old selection in between. When the replaced pane was the focused one, the old selection is no longer in any split: for that one refresh the window shows the replaced tab full-card, and the other panes leave the window. Auto picture in picture (#232) pops a playing video out when its tab leaves the displayed set, so another pane's video would pop out and back in; the find bar and extensions would retarget twice.
+- **Fix.** `BrowserWindowController.replaceSplitPane` sets `selectedItemID` to the dropped tab before calling the workspace (restored if it throws), so the notification already shows the final panes; `selectTab` afterwards only saves the selection and focuses. The replaced tab gets `noteActivity` so its hibernation / archive clocks start when it leaves the screen.
+- **Lesson:** a window's selection and the workspace's split groups are read together by every refresh. When a change moves the selection out of the group it is changing, update the selection first; adding a pane never had the problem because the anchor stays in the group.
+
+## Page fit (#380–#389)
+
+**#380 A page laid out for the wrong width after the sidebar animation.** Frames set on layer-backed subviews inside
+`NSAnimationContext` with `allowsImplicitAnimation = true` (the animated sidebar collapse calls `layoutSubtreeIfNeeded`
+there) don't read back as set: `clipView.frame = …; pane.frame = clipView.bounds` used the old bounds, so the WKWebView
+(and Easel canvas) kept the previous layout's size. Fix: `WebViewHostContainerView.layoutCard()` sets all inner frames in a
+no-implicit-animation group, also from `setFrameSize`. Lesson: a test that skips the animation proves nothing; compare
+the web view's window-space rect with the card's, and the page's `innerWidth`, after the real animated call
+(`PageFitSmokeE2ETests`).
+
+
+
+## UI fixes: collapsed sidebar and resizable width (#390–#399)
+
+### 390. A Press on the Window Background Was Dropped While the App Was in the Background
+
+- **What happened.** The edge drag of the collapsed layout did nothing under the test host (and would not have in the real app with Aere inactive): `NSWindow` swallows the first press that activates an inactive app unless the hit view says `acceptsFirstMouse(for:)` is true. Buttons say it; the root view's background didn't.
+- **Fix.** `BrowserRootView.acceptsFirstMouse` returns true, as a title bar does.
+- **Lesson:** a drag area needs `acceptsFirstMouse`, or the first press only activates the app. The test host is always "inactive", so a test that sends a press to a plain view finds this at once.
+
+### 391. `performDrag(with:)` Can't Be Driven by a Test
+
+- **What happens.** `NSWindow.performDrag(with:)` runs a tracking loop until the button is released. Called from a synthesized `leftMouseDown` it never returns.
+- **Fix.** The real app calls it (macOS tiling and snapping come with it); under the XCTest host the root view tracks the drag from the events' window coordinates (`WindowEdgeDrag.swift`). The double-click action goes through a hook (`edgeDrag.perform`) so a test records "minimize" instead of minimizing the test window.
+- **Lesson:** a system call that owns the event loop needs a host-only twin. State in the doc which one the suite covers (here, not `performDrag`).
+
+### 392. `UserDefaults(suiteName:)` Still Reads the Owner's Global Domain
+
+- **What happened.** A test of `AppleActionOnDoubleClick` with a private suite got "Maximize" back: a suite falls through to `NSGlobalDomain`, where the owner's real setting lives.
+- **Fix.** The setting's meaning is a pure function (`TitleBarDoubleClickAction.resolve(action:legacyMinimize:)`) the test feeds values; `current()` only reads them.
+- **Lesson:** a test of "key absent" can't use a suite for a key macOS also sets globally.
+
+### 393. A Resize Drag That Hides Its Own Sidebar
+
+- **Rule copied from Zen.** Dragging the handle below 60 pt folds the sidebar away, and going back past 60 in the same drag brings it back.
+- **What it needs.** The handle belongs to the sidebar it hides, so `applyChromeVisibility` keeps it visible while `isDragging`, the next mouse-dragged events still reach it (the window sends them to the view that took the press), and `sidebarResizeEnded` hides it only on release. The width is put back to the start width at the fold (Zen does the same), so a drag that ends folded saves nothing new.
+- **Lesson:** a gesture that removes its own view must keep that view alive until the mouse-up.
+
+### 394. The Narrowest Sidebar Is Set by the Header
+
+- **What happened.** Traffic lights (58 pt) + toggle + back / forward / reload (3 × 28 + gaps) need 186 pt of header, so with the 24 pt side insets the old layout couldn't go below ~210 pt without overlapping. Zen's minimum is 169 pt.
+- **Fix.** `ChromeHeaderView.layout` tightens below 200 pt (24 pt buttons, no gap, 6 pt after the lights) so the minimum is 196 pt; the Space dots' smallest size went from 18 to 10 pt so six Spaces still fit.
+- **Lesson:** when a width becomes user-controlled, test the contents at both ends with the maximum realistic content (here six Spaces), not only the default.
+
+### 395. Even Insets Around a Card Whose Container Includes Its Shadow
+
+- **What happened.** `WebViewHostContainerView` is `shadowOffset` bigger than its card at the right and bottom. Insetting the container evenly (as compact mode did) leaves the card 4 pt closer to the left and top, so the "even" edge wasn't.
+- **Fix.** The floating layout insets the *card* evenly (`outerEdge` = bezel + 4) and makes the container `shadowOffset` bigger, so the shadow ends at the bezel. Tests measure `container.cardRect`, never `container.frame`, for "even".
+- **Lesson:** measure insets on the visible card, and update tests that compared the container's frame (three did).
+
+### 396. A Mode That Duplicates Another Mode's Layout Is a Migration, Not a Deletion
+
+- **What happened.** After collapsing was made to float like compact mode, the two were the same layout with different switches. Removing compact mode outright would have silently changed the layout for anyone who had it on.
+- **Fix.** The old key is read once at launch into `AereSettings.legacyCompactModeWasOn` and removed; windows open collapsed that launch. The floating-sidebar controller was kept and renamed.
+- **Lesson:** when a setting goes away, say what a stored "on" turns into, remove the key so it can't come back, and test that path.
+
+### 397. The Outer Edge Must Cover the Card's Shadow Strip
+
+- **What happened.** With the Zen 8 pt gap, the container (card + 4 pt shadow) reached into the gap, so a press on the shadow strip hit the container, not the root, and didn't drag the window; the 10 pt reveal strip also overlapped the 8 pt card in an adversarial test.
+- **Fix.** `outerEdge = 8`, `edgeWidth = outerEdge`, and `BrowserRootView.hitTest` returns the root for the shadow strip while floating.
+- **Lesson:** the drag/reveal area must be at least as wide as the visible gap, measured against the card, not its container.
+
+### 398. Reset Needs Both a Gesture and a Command, and a Disabled State
+
+- **What happened.** Double click on the handle was the only way back to the default width; it is invisible and the handle is hidden while collapsed.
+- **Fix.** View ▸ Reset Sidebar Width and the Command Bar command call `setSidebarWidth(default)`; the menu item is disabled at the default via `LayoutMenuModel.sidebarWidthIsDefault`. The test host never enables menu items, so the test asserts the model.
+- **Lesson:** hidden gestures need a menu twin; test menu state through the model the menu reads.
+
+### 399. A Minimum Width Must Yield When the Window Can't Hold It
+
+- **What happened.** `SidebarWidth.clamp` kept the 196 pt minimum even when the window left less than 300 pt for the page, so in a tiny window the page card was squeezed and `SplitContainerView` dividers and fractions broke (`testDividersAndFractionsAtTheExtremesInATinyWindow`).
+- **Fix.** The upper bound wins: the sidebar gives way down to 0 (`min(max(width, min(minimum, upper)), upper)`). The saved width is untouched.
+- **Lesson:** when two minimums conflict, decide which one yields; a layout floor is not a guarantee.
+
+## UI fixes: Easels in the sidebar (#400–#409)
+
+### 400. Closing a Today Easel Must Not Delete It; Archiving Needs the Document to Outlive the Sidebar Row
+
+- **What would have happened.** `Workspace.closeItem` removes a Today item (`remove([item])`) and a pinned Easel went through `deleteEasel`, which deletes the `easels` row and the picture folder. Giving Easels the × a tab has, and letting new Easels start in Today, meant a single click on the × could have destroyed a drawing.
+- **Fix.** A Today Easel is archived instead. `archive` deletes only the `sidebar_items` row and writes an `archived_tabs` row with `kind = 'easel'` (schema v16); the `easels` row and `EaselImages/<profile>/<easel>/` stay. `restoreArchived` reads the record back with `AereStore.storedEasel` (an archived Easel isn't loaded with the sidebar: `Workspace.init` only keeps easels whose item exists), puts the row at the top of Today with the same id (so pictures and undo history still match) and saves the record under the new Space. `clearArchive` is the only thing that deletes an archived Easel's document (SQL in the same transaction) and pictures (the workspace, from the archived list it read first). A restore into another profile is refused and re-archived, because pictures are filed per profile.
+- **Lesson:** "close" and "delete" must be different code paths for anything whose content isn't recoverable from a URL. A tab can be closed because its URL is its content; an Easel can't.
+
+### 401. A Pinned Easel's × Is Unload, Which Is Nothing but Deselect and Free the Canvas
+
+- **What was wrong.** `closeItem(.pinned, .easel)` called `deleteEasel`, so the only way to "close" a pinned Easel (the context menu's Delete) destroyed it, and `closeTab` ignored Easels (`guard item.kind == .tab`), so ⌘W did nothing on an Easel.
+- **Fix.** `closeTab(id:)` takes Easels: it moves the selection to the neighbour as for a tab, frees this window's `EaselCanvasView`, and `closeItem` leaves a pinned Easel's row, record and pictures alone (it only notifies). The saved document is read again when the row is selected next. ⌘W, the × and middle click all end in `closeTab`.
+- **Lesson:** when a new item kind joins a list, check every `guard kind == .tab` on the shortcut path: ⌘W silently doing nothing is a bug nobody reports.
+
+### 402. Today Rows Were Tabs Only; the Row List, Drag Targets and Selection Scroll Assumed It
+
+- **What was wrong.** `SidebarContent.today` was `[BrowserTabHandle]`, the drop indicator filtered `rows` by `superview === todaySection` and read `row.tab.id`, and `rows` itself (all `TabRowView`s) drove "scroll the selected row into view".
+- **Fix.** `today` is `[PinnedRow]` (tab or Easel; folders skipped) and the sidebar keeps `todayRows: [NSView]` beside `pinnedRows`. Drop targets read a row's id through `SidebarDraggable.dragItemID`. `Workspace.move`/`resolveDrop` allow an Easel in Today (never Favorites, never another Space); `pin`/`unpin` take Easels. The Command Bar still lists tabs only (Today Easels are filtered, as pinned ones always were).
+- **Lesson:** a view list typed to one row class hides every place that assumed it; adding a row kind is a search for `rows`, `.tab` and `superview ===`.
+
+### 403. Easel Rows Reuse by Item Id Across Sections
+
+- **What was wrong.** `apply` reused `EaselRowView`s by id from `pinnedRows` only. An Easel that moved Today → Pinned (or back) would have been rebuilt, and the old view left in the other section's container.
+- **Fix.** Existing Easel rows are collected from both `pinnedRows` and `todayRows`, and the clean-up of unused views walks both lists; `configure(…, isPinned:)` re-labels a reused row.
+- **Lesson:** when a row can live in two containers, its reuse map and its removal pass must cover both.
+
+### 404. Schema v16 and the Settings Switch
+
+- v16 adds `archived_tabs.kind TEXT NOT NULL DEFAULT 'tab'` (skipped if the column is there, like v15). Older rows read as tabs.
+- `aere.sidebar.showEaselButton` (`AereSettings.showsEaselButton`, default on) is applied by `applyLayoutSettings` to every window (`SidebarView.showsEaselButton`); off hides `aere.newEaselButton` and the Today header takes the freed room. New Easel stays in the Command Bar and the menus. The Settings page grew by one row (`AereSettingsPaneView.height` + 36).
+
+## Scribble box outlines (#410–#419)
+
+### 410. A Hand-Drawn Outline That Drifts Outward Gets Clipped by Its Own View
+
+- **Symptom.** The selected sidebar row, the Command Bar card, the page card and other boxes had no left edge (only a stub above the top-left corner), and all looked alike.
+- **Cause.** `roughRoundedRect(outline: true)` began just before the top-left corner and, to imitate a pen that never lands on its start, pushed the line outward by 3+ pt over its last 120 pt (the left edge) and through the overlap. Views draw the rect inset 1 pt inside their bounds, so the drifted left edge fell outside the view and was clipped. The same start point on every box made the stub a repeated tell.
+- **Fix.** The drift is now a short tail of at most ~0.8 pt on the overlap only, the wobble is biased inward with outward capped, and start, direction, overlap, corner radii, side bows and an optional second pass come from the seed (`ScribblePen.variant`). Tests rasterise 72 boxes and require ink on all four sides.
+- **Lesson:** a drawing that is allowed to wander must be bounded by what its container clips. Test "closed" on pixels inside the view's bounds, not on the path; and when every instance shares one quirk (same start), it reads as a bug, so derive the quirks from the seed.
+
+### 411. `NSGraphicsContext(bitmapImageRep:)` Already Scales by `rep.size`
+
+- With `rep.size` set to points on a 2x bitmap, the context's CTM already maps points to pixels; scaling by 2 again draws at 4x and a test measuring "sides" reads the wrong pixels. Set `size` and do not scale.
+
+## UI fixes: Space colour and the start page (#420–#429)
+
+### 420. A SwiftUI Page Inside the Page Card Inherits the Hidden Title Bar's Safe Area
+
+- **Symptom.** The start page's paper stopped short of the card: a pale band about 18 pt tall at the top (and, in the owner's window, a strip at the bottom).
+- **Cause.** The window is `.fullSizeContentView` with a hidden title bar, so an `NSHostingView` placed in it reports a top safe-area inset and SwiftUI lays the `ZStack`'s paper inside it; the card's own face shows in the gap.
+- **Fix.** `startPage.safeAreaRegions = []`. Test: paper sampled 10, 14 and 18 pt inside the card's top and bottom edges equals the middle (fails without the line).
+- **Lesson:** every `NSHostingView` that fills a card the app draws itself needs `safeAreaRegions = []`; sample the pixels next to the edges, not the middle.
+
+### 421. A Colour-Switch Test That Compares Against Itself Proves Little, and `cacheDisplay` Hides Stale Backing Stores
+
+- A test that switches Spaces and reads the window with `cacheDisplay` redraws every view from scratch, so it can never see a view whose layer contents were not invalidated. `CALayer.render(in:)` after the window's own display cycles (wait a run-loop turn; check `layer.contents != nil` and `needsDisplay() == false`) reads what the layers hold. Compare the settled window with the same Space shown instantly, and also assert the two Spaces differ at the edge points, so equal-but-wrong cannot pass.
+- The report "the outer edge is one switch behind the sidebar" could not be reproduced this way in the test host with the real 0.4 s fade (see docs/features/ui-fixes-space-colour.md). Not claimed as fixed.
+
+### 422. The Space Bezel Never Repainted: `needsDisplay` Reads Back False on a View That Draws Nothing
+
+- **Symptom (owner, 2026-12-04, then again after the first round "was the wallpaper").** The 8 pt ring around the window showed the *other* Space: the custom purple blend around a paper Space, the paper face around the purple Space. The owner proved it wasn't the wallpaper when macOS turned dark and the ring didn't follow it. Pixel check of the owner's screenshots: ring `#FEFDF9` (= `SpaceTheme.paper.face` `#FFFDF8`) around the purple Space, ring `#C3C5F0` (the blend) around the paper Space; everything inside the ring was right.
+- **Cause.** Since M17 pass 2 the bezel draws its ring in `EdgeStripsView` strips and draws nothing itself. Every look change set `bezel.needsDisplay = true`, and an `override var needsDisplay { didSet { if needsDisplay { strips?.redraw() } } }` forwarded it. AppKit reads `needsDisplay` back as **false** on a layer-backed view that doesn't override `draw(_:)` (checked with a standalone window: getter false, child drawn once, never again), so the strips were never told. The ring repainted only when its strips redrew for their own reasons (a window resize, an effective-appearance change), so it showed whichever Space was current at the last resize. A custom colour in "auto" mode doesn't change the bezel's appearance, so nothing else ever repainted it.
+- **Why the suite missed it.** The switch tests compared each switch against a reference taken in the same window (equally stale), and in the test host (windows ordered back behind others) the strip layers still came out fresh when read with `CALayer.render(in:)`; even with the old code the pixel checks passed. Only a count of redraw requests catches it there.
+- **Fix.** `SpaceBezelView.repaint()` calls `strips.redraw()` directly from every look change (theme, colour, fade frames, swipe preview, thickness, appearance). `EdgeStripsView.redrawRequests` counts requests for tests. Test: `SpaceColorSwitchSmokeE2ETests.testBezelRingRepaintsOnEverySpaceSwitchAndAppearanceChange` (paper / auto-mode custom / green Spaces, instant and faded switches, Light and Dark, plus a Light ↔ Dark change) asserts a redraw request per switch and the ring's colour per Space; it fails on the old code.
+- **Lesson:** never gate work on reading `needsDisplay` back; when a view delegates its drawing to subviews, invalidate those subviews explicitly. And when the owner's screenshot disagrees with a passing test, measure the screenshot's pixels before calling it something outside the app.
+
+## Real-site rendering (#430–#439)
+
+### 430. `layout()` Read Back `sidebar.frame` Inside the Collapse Animation (#380 Again)
+
+- **Symptom.** Found by `RealSiteRenderingE2ETests`: after `setSidebarCollapsed(true, animated: true)` then `false`, `aere.sidebarResizeHandle` sat at x = -8 (the collapsed position) and a drag from the sidebar's edge did nothing. The find bar, zoom indicator and page notice were placed from the previous layout's card.
+- **Cause.** `BrowserRootView.layout()` set `sidebar.frame` / `container.frame` and then read `sidebar.frame.maxX` / `container.convert(cardRect)` back to place the handle and page tools. Inside an `NSAnimationContext` with `allowsImplicitAnimation` the read returns the stale frame (lesson #380), and no later layout pass corrects it.
+- **Fix.** `layout()` computes `sidebarFrame` and `containerFrame` as locals, assigns them once, and derives the handle, find bar, zoom indicator and notice from the locals (both views are flipped, so the card is the container's top-left minus the shadow).
+- **Test.** `RealSiteRegressionsE2ETests.testResizeHandleAndPageToolsFollowTheLayoutAfterAnAnimatedCollapseAndExpand` (fails before: 260 vs -8).
+- **Lesson:** in any code that can run inside an animation group, never read a frame you just set; and put real-site pages through the same layout changes the fixtures get, because real pages (and real drags) found what the fixture checks of the frame itself did not.
+
+### 431. Real-Site Expectations That Are the Site's
+
+- A page narrower than its own minimum width scrolls sideways (Wikipedia ~537 px in a 356 px Split View pane); judge panes by viewport == pane and frame == pane. Split panes sit below a 28 pt header (`SplitPaneView.headerHeight`). Signed-out YouTube and get.webgl.org are nearly empty, so ink and right-edge thresholds are per site. `evaluateJavaScript` can't return a Promise (WKErrorDomain 5): poll `document.fonts.status` from Swift.
+
+### 432. The Mini-Player's Pause Was Undone by YouTube (Real-Site Test Flaky 4 in 5)
+
+- **Symptom.** `RealSitesE2ETests.testPublicVideoReachesNowPlayingAndTheMiniPlayer` failed most runs ("The mini-player pauses the real video"), also at `120b1d4`, so not a regression from the day's merges.
+- **Cause.** `window.__aereMedia.toggle()/pause()` called `element.pause()` directly. A timeline of the video showed it pause and, 0.25-0.75 s later, play again: YouTube's player resumes a video that was paused behind its back. (A first suspicion, WebKit pausing a DOM-muted video in a hidden page, was real but not the main cause; the test now uses only the page mute when it exists.)
+- **Fix.** `play()`, `pause()` and `toggle()` first call the page's Media Session handler (`navigator.mediaSession.callActionHandler`, as a media key does; the helper is `viaSession`), then pause any element still playing; without a handler the elements are driven directly as before.
+- **Tests.** Offline: `MediaSmokeE2ETests.testMiniPlayerPauseSticksOnAPlayerThatResumesAfterAnOutsidePause` (a fixture player that resumes after an outside pause and pauses properly through its `pause` action handler; fails without the fix). Real: the YouTube test passes 5 of 5 runs after, about 1 of 5 before.
+- **Lesson:** a remote pause on a real player must go through the player's own API (the Media Session handler), not the element; measure with a timeline of `paused` over a few seconds, not a single read.
+
+## Archive retention (#440-#449)
+
+### 440. The Archive Kept Everything Forever
+
+- **Symptom.** Archived tabs and (since the Easel archive) archived Easels, with their documents and picture folders, accumulated with no end; only the drawer's "Clear" removed them.
+- **Fix.** One policy constant (`ArchivePolicy.retention`, 30 days) and one expiry path: `AereStore.expireArchive(before:)` deletes, in one transaction, the `easels` rows of archived `kind = 'easel'` rows and then all archive rows older than the cutoff, and returns the Easels so `EaselImageStore.removeEasel` (the call "Clear" uses) removes their folders. It runs at launch and every 3 hours, never per item.
+- **Tests.** `ArchiveRetentionSmokeE2ETests`: the sweep driven with a shifted `now` (deterministic, no 30-day wait), and a 3 s `--archive-retention-seconds` run across relaunches and on the timer.
+- **Lesson:** a feature that stores things "so you can get them back" needs its end of life decided at the same time; reuse the existing delete path so the cleanup of side files (pictures) can't drift from the row delete. Test time-based rules by passing the clock into the function (`expireArchive(now:)`), and keep one short-retention launch-flag test for the real timer.
+
+## Updates and releases (#450–#459)
+
+### 450. Adding a Swift Package to the JSON `project.xcproj`
+
+- The format is not documented; what Xcode's `xcprojformatter` and `xcodebuild` accept (found by trial; `strings` on the formatter lists the keys): a top-level `"packages": [ { "kind": "remote", "repository": "<url>", "version": { "up-to-next-major-version": "2.10.1" } } ]`, and on the target `"package-product-members": [ { "package": "Sparkle", "product-name": "Sparkle", "build-phase": { "build-phase": "frameworks" } } ]`.
+- Traps: `version` is a dictionary (a plain string fails: "expected dictionary"); `package` in a member is the package's **name** (`Sparkle`), not its URL (`xcodebuild` says "does not uniquely refer to a package"); `version-range` is silently ignored; the formatter checks shape only, so always run `xcodebuild -list` afterwards (it also resolves the package). Xcode embeds and signs the dynamic framework in `Contents/Frameworks/` without an explicit embed phase.
+- **Lesson:** after editing the project file, run the formatter *and* `xcodebuild -list`; the first only validates structure.
+
+### 451. An Updater Must Be Unable to Exist Where It Must Not Run
+
+- Dev builds and the test host share a source tree with Release. `AereUpdater` creates no `SPUStandardUpdaterController` unless the build is Release, not under tests, and has a feed and a public key, so nothing can reach the network or offer a Release app to replace a Dev app. The decision is a pure function with its own test; the real updater is never created in a test.
+- **Lesson:** make "off" the absence of the object, not a flag on a running one.
+
+### 452. A Build Number That Maps to One Commit
+
+- `CFBundleVersion` = `git rev-list --count HEAD`; the dmg script refuses uncommitted tracked changes (`--allow-dirty` for experiments) and checks the built Info.plist against `VERSION` and the count, so a published dmg can always be traced to a commit. Sparkle compares `CFBundleVersion`, so it must only rise: cut releases from `main`'s history.
+
+### 459. A Just-Shown Easel Isn't Laid Out: Compute Drag Points After `layoutIfNeeded`, and Re-assert `.accessory` at the End of a Test Session
+
+- **Archive retention flake (order-dependent).** `ArchiveRetentionSmokeE2ETests.draw(in:)` built its stroke points from `canvas.board.bounds` and only then called `driver.dragPath`, whose own `layoutIfNeeded()` runs after the points exist. Right after `newEasel()` the board is still 0 × 0 until the next layout pass, so every point collapsed onto the board's origin (found by logging: the point was `(261, 667)`, where the hit view was `SidebarResizeHandle`, and `canvas.board.bounds` had no width). Whether the pass had already run depended on what ran before in the same host process (`AdversarialSettingsTabsE2ETests`, `AdversarialSmoothSidebarE2ETests` ahead of it failed; `AdversarialSpaceSwipeE2ETests` didn't); no state leaked between classes. Fix: the test lays the window out before reading the board and asserts the board is wider than 100 pt. Any test that derives points from a view's size right after creating it must do the same.
+- **Activation policy (seen once in a full run, not reproduced in targeted runs).** `FoundationSmokeE2ETests.testNonIntrusiveLaunch…` read `.regular` right after `setUp`. `startTestSession` set `.accessory` only at its start; it now sets it again on the way out (`defer`), so anything in the session set-up that flips it back is undone before the test body runs. Nothing in the app calls `setActivationPolicy(.regular)`; the culprit that flipped it was not identified.
+
+## Smooth sidebar collapse (#460–#469)
+
+### 460. The Collapse Animated the Card but Laid the Page Out for the Final Size on Frame One
+
+- **Symptom:** collapsing or showing the sidebar (⌘S, the toggle, the resize fold-away) flashed the page and looked jerky.
+- **Cause:** `BrowserRootView.setSidebarCollapsed` ran the layout inside an `NSAnimationContext` with `allowsImplicitAnimation`. `WebViewHostContainerView.layoutCard()` (kept animation-free for #380) set the page pane to its final size at once, while the card's own layer animated over 0.22 s. So WebKit re-laid the page out for the new width on the first frame, its new area stayed blank or stale until the next commit, and the card chrome (edges, outline) and the page were out of step for the whole movement.
+- **Fix:** no implicit animation any more. The root view runs the change itself (`Transition`: a 0…1 fraction, eased, driven by a `CADisplayLink`, wall-clock based) and lays the card and the sidebar out for that fraction on every tick. The page does not follow the card: `WebViewHostContainerView.beginTransition` pins the page panes (full-card pane, Split View) at their final size on the card's stationary edge and lays a picture of the old page (`WKWebView.takeSnapshot`, one `CALayer` per web view, stretched with the card) over them. The web view is resized exactly once per change, under the picture; the picture fades out (0.12 s) after the card lands.
+- **Test:** `testShortcutCollapseAndExpandKeepThePageVisibleAndLayItOutOnce` counts pane size changes (`contentFrameChangeCount`: 1 per change) and reads composed window pixels at 0 / 25 / 60 / 90 % (page colour present, red bar at the top, none at the bottom).
+
+### 461. A Change in Flight Needs Its Own Layout Branch, Not the Final One With Animation Turned On
+
+- `layout()` has a third branch while `transition != nil`: card frame and sidebar offset interpolated between the docked and the collapsed arrangement, computed from locals (#430 stays true: never `sidebar.frame` / `container.frame`). The floating z-order (sidebar above the page) holds for the whole change, the floating shadow and the resize handle stay hidden unless a drag owns the handle. When it ends, `applyFloatingState()` settles the real arrangement.
+- **Lesson:** an animation that interpolates model values must be a layout state, otherwise the final layout fights the animation.
+
+### 462. Unpin the Page After the Card Lands, Not Before
+
+- First version unpinned the panes before the root view had laid the card out at its final frame: the web view saw an in-between size (1181.7 pt) and the final one, two extra layouts. `finishTransition` now settles the layout first (panes still pinned at the final size), then unpins. Caught by the "one size change per change" assertion.
+
+### 463. The Picture Must Exist Before Anything Moves
+
+- `takeSnapshot` is asynchronous. The flag (`isSidebarCollapsed`) flips at once, but the arrangement stays at fraction 0 until the pictures arrive; if they take longer than 0.15 s the change is made at once (no animation) rather than animating a page that is laid out under it. A new `setSidebarCollapsed`, a window resize (`setFrameSize`), a slide, or a window leaving the screen lands an unfinished change at its final state first (`finishTransition`), so there is never a stuck picture. A 0.1 s-late safety timer ends a change whose display link never ticked (occluded window).
+
+### 464. Layer Pictures in a Flipped View Need `isGeometryFlipped`
+
+- The cover layer is a sublayer of the flipped card's layer; without copying the parent's `isGeometryFlipped` the picture would be upside down. Covered by the red-bar-on-top pixel check.
+
+### 465. Test Hooks That Make the Real Animated Path Reachable
+
+- `BrowserRootView.sidebarAnimationOverride` (seconds; nil = instant under the XCTest host) and `holdsTransitionClock` (the clock moves only with `advanceTransition(toFraction:)`) so a test can look at the window mid-change. Counters: `transitionsStarted` / `transitionsFinished`, `lastTransitionUsedCover`, `transitionIsRunning`, `slidesInFlight`, and on the card `coverCount`, `fadingCoverCount`, `contentFrameChangeCount`, `isPinned`. The shortcut test uses `driver.sendKeyEquivalent` (a raw `pressKey` event never reached the shortcut table with no focused field).
+
+### 466. A Window Closed Mid-Change Left the Transition Unfinished
+
+- **Symptom (QA):** closing a window while its sidebar change was moving left `transitionsStarted != transitionsFinished`; with the real clock the display link kept its target until the safety timer fired, and with a held clock nothing ever ended it.
+- **Fix:** `BrowserWindowController.windowWillClose` calls `rootView.finishTransition(animated: false)` (display link invalidated, covers removed, panes unpinned). `BrowserRootView.hasTransitionClock` is the test hook.
+- **Test:** `testWindowClosedMidChangeLeavesNothingBehind` (closed while moving, while waiting for the picture, with the running display link).
+
+### 467. The Card's Edge Artwork Was Redrawn on Every Frame of the Change
+
+- **Symptom (QA, concern 1):** layout of one animation step is only 0.17 ms, but `EdgeStripsView.setFrameSize` asked all four strips of the card's checker shadow / face and of its rough outline to redraw on every size change, i.e. on every frame. Measured: ~1.4 ms (shadow / face) + ~7.8 ms (outline: the full rough path stroked once per strip, Debug, through `cacheDisplay`; raw strokes into bitmaps ~3.6 ms) per frame, against an 8.3 ms frame at 120 Hz. The outline also re-rolled its wobble on every frame.
+- **Fix:** `EdgeStripsView.isFrozen`: while frozen a size change only moves and stretches the strips' pictures; unfreezing redraws once at the final size. `WebViewHostContainerView.beginTransition` freezes the card's edges and outline, `endTransition` unfreezes. `EdgeStripView` now sets `layerContentsRedrawPolicy = .onSetNeedsDisplay` so a resize alone never redraws (the host's `redraw()` always does).
+- **Test:** `testCostOfOneAnimationStepAndLatencyOfThePicture` counts `redrawRequests` of both strip groups: 0 over ten steps, 1 each at the end.
+- **Lesson:** "layout is cheap" says nothing about a view whose `setFrameSize` invalidates artwork; count redraw requests per frame.
+
+### 468. Test-Only Traps Found While Testing the Change
+
+- `advanceTransition` does nothing until the picture is in (`transitionIsRunning`): a test that ends a held-clock change right after a mouse-up must wait for it first or it waits forever. `NSWindow.miniaturize` is asynchronous: wait for `isMiniaturized` before testing "toggle while minimised". A right sidebar's docked card sits at `outerEdge - shadowOffset`, not at the sidebar width.
+
+## Interactive Space swipe (#470–#479)
+
+### 470. A swipe that must start within a narrow cone and travel a share of a variable width is "inconsistent"
+
+- `SpaceSwipeTracker` rejected a whole gesture when |y| reached 6 pt before |x| reached 6 pt with a 1.5x ratio (any start steeper than 33.7 degrees), and committed at 30 % of the sidebar's width (75.6 pt at 252, 150 pt at 500) or a 12 % flick in the last 0.12 s. Now: decide on 8 pt of the larger axis with a 1.15 ratio, commit at 28 % capped at 90 pt, flick 10 % with at least 5 % travelled. Rule: tie gesture distances to a fixed physical size (capped), not only to a view width the user can resize.
+
+### 471. Phased scroll events can still be imprecise
+
+- A phased device without `hasPreciseScrollingDeltas` reports lines; the tracker summed them as points. `fingerDeltaX` / `fingerDeltaY` scale those by 10.
+
+### 472. Moving content by relaying out a whole view per event is the wrong primitive for a tracked gesture
+
+- `SidebarView.swipeOffset` ran `needsLayout` + `layoutSubtreeIfNeeded` per scroll event. It now shifts the direct subviews' frames by the change (layout still adds the full offset). Same for the colour: the blend is a layer's opacity (`SpaceLookOverlayView`, drawn once), not the window's backgrounds redrawn per frame.
+- (QA) The preview itself cost 38 ms on the first event with 100 tabs (0.27 ms per row, all in `SidebarView.apply`): `SpaceSlideController.visiblePart` builds only the rows the viewport can hold (10.4 ms); a selected row below the fold still builds the whole list, because the real sidebar scrolls to it. Rule: a picture of a list builds what it can show, unless what it shows depends on rows further down.
+
+### 473. A release that ends in a snap reads as a failure
+
+- `finishSwipe` jumped to the new Space or back in one turn. The release now animates from the finger position (ease-out, duration scaled by distance left and shortened by release speed), and the model switch waits for the landing.
+
+### 474. A slide that ends in a switch must not fade back
+
+- `showSpaceLook` starts the 0.4 s crossfade on every Space change; after a slide had blended all the way it would have flashed back to the old look. `suppressNextSpaceLookFade` is set for exactly the switch a slide lands with and cleared after.
+
+### 475. Clipping content that moves outside its own frame
+
+- The real sidebar's subviews moved beyond its frame (over the page card when swiping right) and the preview must not spill either. `clipsToBounds` is on for the real sidebar while a slide is active and the preview sits in a clipping view; both are undone when the slide ends (tests assert `clipsToBounds == false` after every interruption).
+- (QA) The preview's clipping view is a sibling placed above the sidebar. `BrowserRootView.applyFloatingState` (the end of a collapse / expand / reveal) re-adds the sidebar relative to the page card and moves it above the preview (confirmed: preview index 3, sidebar index 5). A slide therefore never overlaps a sidebar arrangement change: a collapse / reveal lands the slide first (`onWillChangeSidebar`), and a gesture's `began` lands a change still moving.
+
+### 476. `cacheDisplay` ignores a layer's opacity; render the layer to check a blend
+
+- A test sampling a pixel with `cacheDisplay` would see the overlay at full or zero strength. `layer.render(in:)` honours `opacity` and masks, so the colour test renders the sidebar's layer into a bitmap and compares one point at 0, 50 % and landed (it must be the same orientation each time, not absolute).
+
+### 477. An immediate switch and an animated one need different interruption rules
+
+- Immediate callers (restore, new Space, reveal, tests) expect the model to change in the same call, so `switchToSpace(_, animated: false)` ends any slide without landing it; `animated: true` first lands an earlier slide so the user's intent is kept, and only user-initiated paths (dots, Command Bar) opt in.
+- (QA) Three more ways a slide's premise can vanish, each found by a test: an overlay or the Command Bar opening while the fingers are down (the tracker kept sending events and rebuilt the preview under the overlay: `cancelIfTracking()` before landing), a Space deleted under the slide (a preview of nothing, landing switched nowhere: `workspaceChanged()` ends it), and a collapse (above). Rule: every event that changes what a gesture was measured against must cancel the tracker as well as the slide; ending only the visuals leaves the next scroll event to rebuild them.
+
+### 478. The `began` event is half a step in tests
+
+- A synthesized gesture whose first event is a small share of the distance stays undecided; a test that asserts "claimed" after one change must send enough distance (8 pt of the larger axis).
+
+### 479. Overlay views inside the preview repeat the real sidebar's ids
+
+- While a slide runs the preview is a second `SidebarView`. (QA) It first repeated every id of the real one (a window-wide `findView` returned whichever came first, VoiceOver would read both); its views' ids now carry a `preview.` prefix and its `accessibilityChildren` is empty (`SpaceSlideController.hideFromAccessibility`). The preview itself stays `aere.spaceSwipePreview`.
+
+## State-blending transitions (#480–#489)
+
+(Placed before "Settings tabs" so the 460 / 480 / 490 blocks follow each other; the 470 block is further down.) Mechanism and tests: `docs/features/state-blending-transitions.md`.
+
+### 480. A card that is fading out must already be gone for clicks, lookups and VoiceOver
+
+- A dismissed overlay card used to leave the window in the same call (`removeFromSuperview`), so "dismissed" and "gone" were one fact: tests, `overlayDidDismiss`, focus and accessibility all relied on it. A fade needs the view to stay for 0.12 s. The root view now sets `overlay = nil` and tells the card (exactly once) at once, then keeps the view as a ghost: `OverlayView.markOutgoing()` (no `hitTest`, `setAccessibilityHidden(true)`, `onDismiss`/`onCancel` cleared), first responder moved off it, removed when the run lands. `TestDriver.findView` / `findWebView` skip accessibility-hidden subtrees, so "gone at once" is testable. The Command Bar controller does the same with `isVisible` (false while `isDismissing`) and `ignoresMouseEvents`.
+- (QA) A card's delayed focus must not land in its own ghost. `OverlayCardView.focus(_:)` makes the field first responder one runloop turn later; a card dismissed within that turn is a fading ghost (still in the window) when the closure runs, and the keyboard went to an invisible field, so keys typed right after closing a card (Esc, then type in the page) vanished until the ghost left. `focus` now drops the request when its `OverlayView.isOutgoing`, and `markOutgoing()` sets `refusesFirstResponder` on every control of the card. Before the blends a removed card had no window, so the closure was a no-op by accident. Cards without a field (Clear Browsing Data, archive drawer, Addresses, …) never took the keyboard; that is old behaviour, not changed here.
+
+### 481. Set the end value on the model first, and give a held run a commit before it moves
+
+- `AereMotion.start` writes the END value into the layer's model, then adds a `CABasicAnimation` from the start value: a run that never ticks (occluded window), is cut short or removed leaves the final state, never a half state. For tests the run is "held": the layer's `speed` is 0 and `timeOffset` is the clock. Two traps: an animation's start time is anchored at the commit that sees it, so a test that moved `timeOffset` before any commit saw progress 0 for the rest of the run (fix: `CATransaction.flush()` right after adding a held run); and `presentation()` is nil / stale until a commit, so the test helpers flush before reading it. Real runs finish from Core Animation's completion block, with a timer at duration + 0.12 s as a safety net.
+
+### 482. Scaling a view's own layer about its middle
+
+- A view's layer has its anchor point at the origin, so `transform = scale` grows the card toward the bottom right. Changing `anchorPoint` moves the layer (and AppKit resets it); the transform is built as translate(centre) x scale x translate(-centre) instead (`AereMotion.scaleAboutCenter(_:size:)`), from the view's size (the layer's own bounds are not set until the first display).
+
+### 483. Interrupting a blend starts the next one from the picture on screen
+
+- An overlay dismissed while it is still coming in, or replaced by another, reads the layer's presentation opacity / transform first, finishes the running blend (which removes its animations and lands the model), and starts the fade out from the values it read. Finishing first and then starting from the model made a half-visible card pop to full and then fade. A new card while the old one fades is a crossfade (both are in the window; the old one is hidden from accessibility).
+
+### 484. Cross-fading tabs needs the old page, not a picture of it
+
+- `takeSnapshot` is asynchronous (36-60 ms in the collapse measurements): a snapshot cover would either delay the switch by that long or arrive after the old web view had been detached. Instead the old tab's live `WKWebView` is moved into a ghost view under the page pane (`blendGhost`, no hits, hidden from accessibility) and the pane's layer fades 0 → 1 over it, so the old page keeps painting and the new web view is in the window from the first frame (never delayed, never reloaded, `loadToken` unchanged). Only tab to tab in the full card; a start page, an Easel or a Split View is the instant path (the ghost lands first).
+- `cacheDisplay` / `saveComposedSnapshot` ignore a layer's opacity (#63, #476), so a composed snapshot cannot show the blend: the "no blank frame" test asserts the structure (ghost web view in the window, filling the card, under the pane) and that the composed frame is never white at 0 / 50 / 99 %, and reads the pane's presentation opacity for the fade itself.
+- One ghost at a time: a switch during a blend lands the old blend and the new one starts from the page that was coming in (rapid ⌃Tab leaves one ghost, one run, no growth). A sidebar collapse, a Split View, an Easel, a closed window land the blend first (`finishTabBlend()`).
+- (QA) The ghost's old page can leave without the blend's say-so: its tab is closed or unloaded (`tearDownWebView` calls `removeFromSuperview`: the hibernation sweep, memory-pressure unloading, a closed tab), another window / Peek / a Split View attaches it. The blend used to carry on for the rest of its 0.16 s with an empty ghost, so the card showed bare paper where the old page had been, and `TabBlend.outgoing` (strong) kept a closed tab's web view (and its web process) alive until the run ended. `PassthroughView.willRemoveSubview` now tells the container (`ghostLostSubview`): the blend lands at once (new page fully shown) and never touches the page again (`outgoingIsLeaving`; `didRemoveSubview` does not exist on NSView, and removing the view inside `willRemoveSubview` re-enters). The ghost also remembers the page's `autoresizingMask` and puts it back (it was and stays `[.width, .height]`, so no host was ever mis-sized; the new tests prove fit after a resize, sidebar collapse, Split View and while in the ghost). A page keeps `document.visibilityState` `visible` for a moment after leaving the window under the test host, so tests check window membership, not the page's own state.
+
+### 485. A page that has not painted yet keeps the old one up, but not long
+
+- "Painted" has no public callback. The blend treats a tab as ready when its web view exists, it is not hibernated and it is not loading or has reached 50 % progress; otherwise the old page stays and an `ObservationLoop` on the tab state starts the fade at the first ready moment, with a hard limit of 0.15 s (`blendPaintGrace`), so a waking tab shows the old page for at most 0.15 s and then fades in over a page that may still be blank-ish, instead of an instant blank card. Swift exclusive access: assigning `tabBlend?.waiting = ObservationLoop { ... self.tabBlend ... }` crashed with "Fatal access conflict" (the loop's body runs inside its initializer and reads the property being assigned); create the loop into a local first.
+
+### 486. The Command Bar is a window, not a layer in the window
+
+- The panel's content card fades and grows (0.16 s in, 0.10 s out); a fade out keeps the panel on screen with `ignoresMouseEvents`, `isVisible` already false and `windowDidResignKey` ignored (`isDismissing`), and `removeChildWindow` / `orderOut` happen when the run lands; showing again while it fades lands it first. The card layer's opacity / transform are reset to identity at the end so the next show starts from a known state.
+- (QA) While the bar fades out the panel is still the key window, so keys typed in the next 0.1 s (Esc, then type into the page; the History card opened by a Command Bar command) went to the invisible bar's field editor. `dismiss()` now takes the panel's first responder away at once and, when the panel was key, makes its parent window key again (`windowDidResignKey` is already ignored while `isDismissing`). Not done when the panel was not key (the user clicked another window: that window keeps the keyboard).
+
+### 487. Animating rows must leave layout, hit testing and drag and drop alone
+
+- `SidebarView.apply` records every row's y before the new content is laid out; afterwards surviving rows get a `transform` animation from (old - new) to 0, the Today section does the same for its own move, and new rows fade in. The model frames are final the whole time. Only when the Space did not change (a Space switch rebuilds every row and the slide has already blended it) and no swipe offset is active. Two rows' animations share the key `aere.motion.transform`, so a second change that moves rows lands the first run before starting; a change that moves nothing leaves the first run alone (an earlier version finished it, so a new tab's fade was cut off by the selection refresh that follows `openTab`). Removed rows vanish (no ghost row: it would overlap the rows sliding up).
+- (QA) Two flaws in the first version: the positions recorded before a change were the rows' frames, so a second change during a slide restarted from where the first was going (a visible jump; now from the presentation layer's offset, and a row still fading in keeps fading from its drawn opacity), and the record was keyed by `ObjectIdentifier` without keeping the views, so a row removed by the change could free its address for a new row, which was then taken for a survivor and slid instead of fading (the record now holds the views).
+
+### 488. The find bar is one reused view
+
+- `findSession.bar` is the same instance every time. Fading it out keeps it in the root view (accessibility hidden, `findBar == nil`, `isFindBarVisible` false) and the next ⌘F, a new blend or its own end puts its alpha, transform and accessibility flag back. Forgetting to restore `setAccessibilityHidden(false)` would have made the second find bar invisible to the driver.
+
+### 489. Every blend ends when its window goes away, and idle means no runs
+
+- `BrowserRootView.viewDidMoveToWindow(nil)` finishes the overlay runs and the tab blend; every run also has the 0.12 s safety timer. `AereMotion.activeCount` must be 0 whenever nothing animates (each test checks it after every interruption); `startedCount` / `finishedCount` / `startedByKind` count runs. Not blended, on purpose: Split View pane changes (pane frames are live web views: a cover per pane like the sidebar collapse would be needed), start page and Easel switches, removed sidebar rows, toasts (already fade), page notices.
+
+## Settings tabs (#490–#499)
+
+### 490. Regrouping a pane without breaking the tests that host it
+
+- `AereSettingsPaneView` was hosted directly by about a dozen test classes (`pane.reduceMotionToggle`, `aere.settings.*` lookups in a bare window). Splitting it into four view classes would have broken all of them; instead the one class takes a `Group` (`.all` = the original single page, `.general`, `.appearance`, `.browsing`, `.privacy`) and adds only that group's rows as subviews. Every control is still created, so properties and ids keep their meaning in every group.
+- `SettingsTabsSmokeE2ETests.testEveryExistingSettingIsOnExactlyOneTab` is the guard: it walks each tab, collects every `aere.settings.*` id and compares with a hard-coded placement table, and checks that `.all` has no id the tabs lack.
+- **Lesson:** to move controls between pages, parameterize the owner of the controls by what it shows instead of splitting its class, and test "each id on exactly one page" as a table.
+
+### 491. A page's height has to come from a real layout, not a constant
+
+- Tabs of different groups need different heights (the window follows the page). The pane's layout became one function (`plan(applying:reservingNote:)`) that either places the views or only measures; `height(for:)` measures once per group from a throwaway pane. Reserving room for the updater note keeps the window from jumping when the note's visibility changes.
+- **Lesson:** one layout function that can run "dry" beats a hand-maintained height formula that drifts when a row is added.
+
+### 492. Pages hang from the strip at their own height
+
+- If a page were stretched to `bounds.height - strip`, its rows would slide while the window frame animates. Each page is framed at its own height at the strip's bottom edge, the tabs view clips to its bounds, and the window shrinking or growing only reveals or hides paper.
+- **Lesson:** when a container animates its size, give children a size that does not depend on the container's.
+
+### 493. Animating the window frame keeps the top-left by moving the origin
+
+- AppKit window frames are y-up: for a height change `delta`, `frame.size.height += delta; frame.origin.y -= delta`. The target is computed once at selection time from `size(for:)` minus the view's current height, and set again in the completion handler so a cut-short animation still ends exact.
+- `finishTransition()` runs a pending completion immediately (the next tab press and tests call it), so two quick presses never leave a half-faded page.
+
+### 494. Under the test host a transition is instant unless a test asks
+
+- `AereSettingsTabsView.transitionDuration` (nil = 0.25 s in the app, 0 under the XCTest host) is the hook; Reduce Motion (system, `--reduce-motion`, or the setting) always wins and switches instantly, even when the hook is long (tested). The animated path is driven with 0.8 s and the test polls the window height until it sees a value between the old and new size, with the top edge constant on every poll.
+
+### 495. The remembered tab is validated on read, not on write only
+
+- `AereSettings.selectedSettingsTab` returns General for a missing or unknown stored id (a later version may drop a tab); `setSelectedSettingsTab` ignores unknown ids. The new window reads it in `init`, so a reopened or relaunched Settings window opens on it and is sized for it.
+
+### 496. A moved control breaks the test that looked on the old page
+
+- `ShortcutsSearchPiPSmokeE2ETests.testAutoPictureInPictureOnTabAndSpaceSwitches` opened the tab view on General and found the auto-PiP switch there; it now lives on Browsing, and the test opens that tab (one argument changed, assertions untouched).
+- `PrintSaveSmokeE2ETests.testIncognitoPrintsAndSavesWithoutRecordingHistory` fails the same way on main without these changes: the incognito Command Bar lists `.checkForUpdates`, which its expected list lacks. Not touched here.
+
+### 497. A SwiftUI `Settings` scene and a window that sizes itself fight over the frame
+
+- The scene sizes its window from the content's `sizeThatFits`; `AereSettingsTabsView` animates and sets `window.frame` itself to fit each tab. The two can't both own the size (a re-snap to the final size undoes the animation, a stale size clips a taller tab, and `invalidateIntrinsicContentSize()` doesn't reliably make the scene ask again), and the suite could not open the scene to prove either way
+- Fix: Settings is an AppKit-owned window now. `AereSettingsWindowController` (Features/Onboarding/AereSettingsWindow.swift, owned by `AereAppController.settingsController`, opened by `showSettings()`) holds a plain titled, non-resizable `NSWindow` whose content view is the tabs view; the App menu's "Settings…" (⌘,) comes from `CommandGroup(replacing: .appSettings)`; the `Settings { EmptyView() }` scene only satisfies `App`. Under the test host it is ordered back and never activates, so tests drive the real window. The `preferredSize` / `isTransitioning` size-reporting workaround and `AereSettingsView` were removed
+
+### 498. A replaced animation group's completion ended the newer tab switch
+
+- `select(_:)` ran `finishTransition()` for the old switch and then started a new group, but the old group's completion handler still fired later and called the *old* `finish` closure, whose guard (`isTransitioning`) was true again for the new switch: it removed the new page's predecessor wrongly, set the window to the old target and cleared `isTransitioning` while the new animation ran. Pressing Shortcuts, Browsing, Site Search quickly left a 340 pt window for a 676 pt page (clipped). Fix: a `transitionGeneration` counter; a finish closure acts only for its own generation. Test: `testSixTabsPressedWithinOneAnimationAndBackMidAnimation`
+
+### 499. A radio-role tab button had no working press or key
+
+- `SettingsTabButton` sets `.radioButton` as its accessibility role; `accessibilityPerformPress()` then returned false (VoiceOver could not select a tab), and Space did nothing on a focused tab. It now overrides `accessibilityPerformPress()` (click, true) and `keyDown` (Space / Return click). Tests: `testAccessibilityPressAndRadioValuesOnEveryTab`, `testKeyboardSpaceOnAFocusedTabSelectsIt`
+
+## Page edge follows the card (#500–#509)
+
+### 500. A collapse that stretches a picture and fades it is a pop, and waiting for the picture is latency
+
+- The collapse took a `takeSnapshot` of the page (up to 0.15 s, 36–61 ms measured), laid the stretched picture over the card, resized the web view once to its final size, and faded the picture away. Stretched pixels then a crossfade to the real page is exactly the "left part of the page pops in" the owner saw; the wait added 2–4 frames before anything moved. Safari's page edge simply travels with the card.
+- Fix: no picture, no pinning. The card's frame is interpolated every display-link tick as before, and the page panes (full card, Split View) are given the card's content frame on every tick (`WebViewHostContainerView.layoutCard`), so the web view is resized live. The move starts in the same turn as the key press. Removed: `captureCovers`, covers, pinned frames, the cover fade, `AereMotion.Timing.sidebarCoverFade` / `sidebarCoverCapture`.
+
+### 501. Measured before building: live frame resize beat `obscuredContentInsets` and the wide web view
+
+- Prototype run (Debug, 120 Hz display, article and a heavy page of 4,800 table cells + 1,500 floats; a page rAF loop logs `innerWidth` with `Date.now()`, the native side logs the card width at every layout pass; lag = how long after the card had a width the page reported laying out at it):
+  - covers (old): 2 distinct widths (one reflow at the end), no lag number because there is nothing in between.
+  - wide (web view at the final width anchored on the stationary edge, no picture): 2 distinct widths: the page reflows once at the first frame, so the visible part of the page changes in one step (a pop by design).
+  - resize (live frame): 16 / 10 distinct page widths (article / heavy) in a 0.19 s move, lag mean 10.2 ms (max 19) / 21.0 ms (max 29).
+  - inset (private `_setObscuredContentInsets:immediate:`, web view full-size, right inset = full width − card width): 13 / 4 distinct widths, lag 12.1 ms (max 23) / 31.8 ms (max 37), rAF gaps up to 88 ms on the heavy page. No better than a frame resize and worse on a heavy page, and it needs private API.
+- Facts checked on this macOS: a left or right obscured inset only narrows the layout viewport (`innerWidth` = width − inset); the content stays at the view's left edge, it is not displaced; the public setter is coalesced (a JS read right after still saw the old width), the private `immediate:` one is applied before the next message to the web process; setting an inset does not create `_topScrollPocket` (nil after).
+- Per-frame main-thread cost of the chosen path: 0.4 ms mean / 1.4 ms max (layout + frame changes), 8.3 ms display-link interval (120 Hz).
+
+### 502. A lagging web view shows white where WebKit has not painted yet
+
+- A frame resize reaches the web process asynchronously (`UpdateGeometry`, one in flight); the area WebKit has not painted yet shows the view layer's background, `controlBackgroundColor` (white). While the card moves, the web view's private `_backgroundColor` is set to `underPageBackgroundColor` (the page's own colour), and put back after `_doAfterNextPresentationUpdate:` once the final size is on screen. Guarded with `responds(to:)`; without it nothing changes except that a lagging strip can be white. Not checkable by pixels in the test host (remote layers do not render in process); the tests assert the colour is set and released (`backdropCount`).
+
+### 503. A second collapse before the first one's backdrop restore ran left the page colour on the web view for good (QA)
+
+- `paintBackdrop` kept `original = web.privateBackground` per transition and `endTransition` restored it from `_doAfterNextPresentationUpdate:`. ⌘S ⌘S in one turn (or a press while a restore is pending, 4 presses with no pause) made the second begin read the page colour as "original", and the two restores then ran in order: the true original, then the page colour. The web view kept the old site's colour behind it, so a later navigation or resize showed that colour wherever WebKit had not painted yet. Reproduced first (sentinel background, 2 / 3 / 5 presses without an await between them).
+- Fix: the original is kept once, on the web view itself (`WKWebView.beginBackdrop()` / `endBackdrop()`, an associated record with a hold count and a token). Overlapping begins reuse the record; a restore runs only for the latest end and only while nothing holds the view. Tests: `testOverlappingCollapsesKeepTheTrueOriginalBackground`, `testBeginDuringThePendingRestoreOfAnEndedCollapse`.
+
+### 504. A restore that only waits for a presentation update never ran for a web view that is not on screen (QA)
+
+- A tab switched away mid-move leaves the window, a closed tab or a crashed web process never commits again, and a web view in no window never reports an update: the page colour stayed. `endBackdrop()` now also restores after 0.5 s at the latest (the token makes whichever comes second a no-op). Tests: tab switched / closed mid-move, SIGKILL of the web process mid-move, window closed mid-move, split pane removed mid-move, a loose web view.
+
+### 505. A web view shown mid-move (tab switch, Split View) had no backdrop
+
+- `paintBackdrop` only ran at the start, so a tab selected during the move (or a pane added) showed white where WebKit had not painted. `show(tab:)` and `showSplit` now paint the backdrop for views shown while the container is transitioning. Test: `testTabSwitchedAndTabClosedMidMoveRestoreBothWebViews`.
+
+### 506. Per-tick cost: the tick is cheap; whole run-loop turns on a heavy page are WebKit's (QA, Debug, 120 Hz display)
+
+- Heavy page (250 x 20 table cells + 600 floats), held clock paced at 8 ms: tick body (card frame, panes, layout) mean 0.41 ms, max 1.13 ms. Real clock, whole run-loop turns that contained a tick: median 4.4 ms, mean 13 ms, p90 38 ms, max 72 ms. The long turns are the main thread applying the web process's new layer trees (and the test's own polling), not Aere's code. Not compared with the old picture covers (they never resized the page, so there was nothing to apply); a live resize costs this on any heavy page. `AdversarialPageEdgeE2ETests.testPerTickMainThreadCostOnAHeavyPageWithTheRealClock` asserts the tick body (mean < 4, max < 16 ms) and a median turn under one 60 Hz frame; the tail is printed (`M-METRIC`).
+
+### 507. Test lesson: split panes carry a header strip, so a pane's web view is not the card's full height
+
+- Comparing the union of the panes' web views with the card on the Y axis failed by the header height. Compare X edges of the web views and all four edges of the split container.
+
+### 508. Test lesson: a miniaturize in the test host needs a wait before the next action
+
+- `window.miniaturize(nil)` does not set `isMiniaturized` synchronously under the test host; an instant-collapse test must `waitUntil { window.isMiniaturized }` first or the press animates.
+
+### 509. Note on #516 (no longer true)
+
+- #516 said a held-clock collapse does not move until its page picture is taken. Since the page edge change nothing is taken: `transitionIsRunning` is true in the turn of the key press and `advanceTransition` works at once. Tests that wait for it (`waitUntil { transitionIsRunning }`) still pass, they just return immediately; `AdversarialFasterMotionE2ETests` no longer asserts on covers (removed in the rebase).
+
+## Faster motion (#510–#519)
+
+### 510. A key or click during a settling Space slide acted on the Space that was leaving
+
+- A click / Command Bar Space switch slides for a while and only switches (`performSwitch`) when it lands. A shortcut or a click in that time ran against the old Space's model and a sidebar whose rows were still sliding; the landing then switched Space and overrode it (a row click selected an old-Space tab that the landing replaced at once). Only ⌘T / the Command Bar, the dots and a new swipe landed the slide first.
+- Fix: `BrowserWindowController.perform(_:)` (every `BrowserShortcut`) and `noteMouseDown` (before the event is hit-tested) call `spaceSlide.finishNow()` when the slide is `.settling`. A gesture the fingers still hold is left alone. Tests: `MotionTokensSmokeE2ETests` (`testAKeyDuringASpaceSlideLandsItAndActsOnTheNewSpace`, `testAClickDuringASpaceSlideLandsItFirst`).
+
+### 511. Shorter motion needs the curve changed too, not only the length
+
+- Every site used a different curve (ease-out cubic by hand in the sidebar and Space slide, `.easeIn` for leaving cards, in-out for the Settings window and the colour fade); an ease-in or in-out spends the first quarter of a 0.1 s transition barely moving, which reads as lag. All curves are now `AereMotion.Curve` (Bézier with `timingFunction` for Core Animation and `value(at:)` for the display-link animations, so both move alike): `fastStart` (0.2, 0.9, 0.25, 1) for movement and appearing, `exit` (0.3, 0, 0.9, 0.6) for leaving, `softStart` for the colour fade.
+- The release-velocity rule of a swipe settle assumed the old curve's initial slope (3×); it reads `Curve.fastStart.initialSlope` (4.5×) now, or a fast flick would settle slower than its release speed.
+
+### 512. The 30 fps colour fade shows only a few frames once it is 0.2 s
+
+- `SpaceColorTransition` redraws the window backgrounds from a 30 fps timer (the one transition that is not on Core Animation). At 0.2 s that is 6 frames; the fast-start curve put the first tick already at ~65 %, and a test that polled for an alpha between 0.2 and 0.8 missed it. The fade uses the gentler `softStart` curve, and the test records every frame's alpha through `onFrame` (and samples the window colour at the middle frame) instead of polling. Moving this fade to a layer opacity (as the Space swipe's look overlay is) would give display-rate frames; not done here (it is only for colour-picker presets / hex / eyedropper / Esc).
+
+### 513. The settle length was inline arithmetic nobody could test (QA)
+
+- The swipe's settle length (`settleBase + settleRange × distance`, shortened by release speed down to the 0.10 s floor) lived inside `SpaceSlideController.settle`, which is instant under the test host unless an override replaces the whole formula, so the real numbers were never exercised. It is now `SpaceSlideController.settleDuration(remaining:velocityToward:curve:)`, a pure static function: finite for NaN / infinite / negative input, `initialSlope == .infinity` (a curve with x1 = 0) never shortens it, a zero distance gives the floor instead of `inf × 0 = NaN`. No wrong behaviour was found in the old line (every NaN case happened to fall through `max`); the guard is explicit now. Tests: `AdversarialFasterMotionE2ETests.testSettleDuration…`.
+
+### 514. `Curve.value(at:)` with NaN answered 0 by accident
+
+- `t <= 0` is false for NaN, so NaN ran the bisection with every comparison false and returned the curve at s ≈ 0. Harmless today, but a hand-driven animation fed a NaN fraction would have looked like "not started" by luck. The guard is `!(t > 0)`. Verified against a 200,000-point dense inverse (worst error under 1e-5 for `fastStart`, `exit`, `softStart`), t outside 0…1 and ±infinity, and Core Animation's control points (`getControlPoint`).
+
+### 515. Test lesson: `window.sendEvent` of a ⌘ key only runs the shortcut when a web view is first responder
+
+- `driver.pressKey` (keyDown through `window.sendEvent`) reached `performKeyEquivalent` only while the page's web view had focus (WebKit hands unhandled keys back); after a collapse, a Command Bar or a Space switch the first responder moved and the second key of a test did nothing. Shortcut tests use `driver.sendKeyEquivalent` (it calls `window.performKeyEquivalent` as `NSApplication` does); ⌃Tab and Esc, which `BrowserWindow.sendEvent` catches itself, keep `pressKey`.
+
+### 516. Test lesson: a held-clock collapse does not move until its page picture is taken; a source scan in the test host hangs
+
+- `BrowserRootView.advanceTransition(toFraction:)` is a no-op until the collapse has its cover pictures (async, up to 0.15 s). Advancing right after ⌘S left the window "transitioning" forever; tests wait for `transitionIsRunning` (or advance inside the `waitUntil` closure).
+- A test that scanned `Aere Browser/*.swift` with `NSRegularExpression` for hard-coded durations never finished inside the XCTest host (cause not found); the scan is done by hand with `grep` and its result is in `docs/features/faster-motion.md` (QA findings) instead.
+
+### 517. Test lesson: `AereMotion.startedByKind` is process-wide, so "== 1" breaks when another class ran first
+
+- `StateBlendsSmokeE2ETests.testPeekGrowsInAndFadesOutOnceWithItsTabClosed` asserted `startedByKind[.peekIn] == 1`; once `AdversarialFasterMotionE2ETests` (which opens two Peeks and runs earlier in the same test host) existed it read 3. The test now takes the counter before it opens its Peek and expects +1. Counters on `AereMotion` / `WebKitTabEngine` statics are compared as deltas.
+
+### 518. A cross-profile move reopened a download's address as the page (found by the full suite)
+`AdversarialM15aE2ETests.testLittleArcPromotionsOfOddPagesIntoAnotherProfile` failed now and then (twice in two full runs this round): a Little Arc page that had just started a download was promoted into another profile, and the new tab opened `/download/slow-large.bin` as its page. Two causes:
+- The promotion (and `Workspace.rebind`, a tab dragged into another profile's Space) took `tab.state.url`, i.e. `WKWebView.url`, which briefly holds the provisional URL of a navigation that never commits. Both now use `Workspace.pageOnScreenURL(of:)` (the committed back/forward entry, as Set Pinned URL does since #199). This alone did not fix the test.
+- WebKit's `interactionState` (session state) also carries the pending provisional URL, and restoring it loads that URL before the back/forward list's current item. Captured in the few milliseconds between "this navigation became a download" and WebKit dropping the provisional load, the new profile's tab loaded the download's address again. Fix: `WebKitTab.downloadedNavigationURLs` remembers the last 8 addresses its navigations handed to a download; Little Arc's cross-profile promotion gives them to the new tab as `restoreSkipsURLs`, and while it restores, a main-frame navigation to one of them is cancelled and the tab goes to its committed back/forward item instead (cleared on commit or a failed provisional load).
+Rule: anything that reopens "the page a tab shows" elsewhere reads the committed entry, never `WKWebView.url`, and remembers that an `interactionState` captured mid-navigation resumes that navigation. Not covered: `Workspace.rebind` restores later from the item's saved state and does not pass the skip list (a tab dragged into another profile within milliseconds of starting a download).
+
+## Importers (#520–#534)
+
+### 520. Zen's session file is a mozLz4 block, not Apple's LZ4 framing
+`zen-sessions.jsonlz4` is `mozLz40\0` + little-endian size + one raw LZ4 block. `mozLz4Decompress` decodes it by hand with every length checked against the declared size (capped at 64 MB) so a hostile file can only throw. The test fixture writes real LZ4 blocks (hash matches, overlapping runs, multi-byte lengths) so the decoder's match copy is exercised.
+
+### 521. Missing browser icons: one bundle id per browser, and a fallback that did not read as an icon
+The tile asked for one bundle id. Browsers whose data folder exists without an installed app (Arc, Brave, Edge ... on a Mac that only has Chrome, Safari, Zen) got a faint sketched window. Fix: every channel id is tried (`BrowserKind.bundleIdentifiers`), and the fallback is the initial in a rough box with a checker shadow. Tests simulate installed apps with `--import-installed-apps`, never the host's `/Applications`.
+
+### 522. A private browser folder looked "empty", not "private"
+Chrome, Brave and Edge data folders answer "Operation not permitted" to a process without Full Disk Access; `detect` still sees the folder (parent listing works) but no profiles, so `load` said "nothing to import". `load` now lists the data folder first and throws `permissionDenied(kind)` for a permission error (the card explains Full Disk Access). Test: a fake Brave folder with permissions removed.
+
+### 523. Real-data test: report permission skips, print only counts
+`RealBrowserImportE2ETests` copies files with plain reads, lists each browser's folder first (a listing failure is a skip, not "found, empty"), and prints only `REAL-IMPORT` count lines; assertion messages carry the browser kind only, never a title, URL or folder name.
+
+### 524. A permission answer for a file inside a listable folder always named Safari
+`readFile` / `copyDatabase` / `loadSafari` helpers throw `permissionDenied(.safari)` for any browser, so an unreadable Chrome `History`, Zen `places.sqlite` or Brave `Bookmarks` told the user "macOS keeps Safari's data private". Fix: `BrowserImporter.load` wraps the per-family loader and re-throws `permissionDenied(browser.kind)`. Test: `testUnreadableFilesInsideAListableFolderNameTheRightBrowser` (Chrome, Zen, Safari) and the card test (`lastImportFailure` says Chrome).
+
+### 525. Two Zen workspaces with one uuid doubled every pinned tab
+`zenSpaces` keyed its builders by uuid; a second workspace with the same uuid replaced the first builder, and both Spaces then read the same builder (every pinned tab twice, in two Spaces). Duplicates are skipped now. Test: `testDuplicateWorkspaceIDsDoNotDuplicatePinnedTabs`.
+
+### 526. `profiles.ini` accepted `Path=` (empty) and `Path=/etc/passwd`; names were not cleaned
+Splitting the path on "/" dropped empty parts, so an empty path became a profile whose folder was the data folder itself, a leading "/" passed, and a repeated `Path` made two profiles with one id (duplicate menu ids). Now empty components are rejected (`omittingEmptySubsequences: false`), repeated paths make one profile, and the name goes through `PageText.singleLine` (80 characters, no control or bidi characters) as Chromium names already did. Test: `testProfilesIniEdgeCases`.
+
+### 527. A session file could be a device or a pipe
+`readFile` / `readSmallFile` only checked the size (0 for a link to `/dev/zero`), then read until the end of a stream that has none. Both now require a regular file after following links, else `unreadable`. A permission refusal still surfaces as the read error (the file check only runs when `stat` works). Test: `testSessionFileThatIsAFolderALinkToADeviceOrHuge` (folder, link to `/dev/zero` answered within 8 s, file over the cap).
+
+## Easel canvas (#535–#549)
+
+### 535. `visibleRect` and `scrollWheel(_:)` are NSView API
+- A canvas property named `visibleRect` silently overrode `NSView.visibleRect`, and a method `scrollWheel(_:)` that was not the event handler broke scrolling. Renamed `visibleCanvasRect` and `handleScroll(_:)`. Test: `EaselCanvasSmokeE2ETests`.
+
+### 536. `displayIfNeeded()` draws nothing in the occluded test host
+- `board.drawCount` stayed 0. Measure drawing with `board.cacheDisplay(in:to:)` into a reused bitmap (`EaselCanvasPerformanceE2ETests`).
+
+### 537. Synthesised momentum and magnify events are not routed or located like real ones
+- AppKit drops a momentum scroll event that does not belong to a gesture sequence, and a CGEvent magnify has an unreliable `locationInWindow`. Tests feed momentum straight to `board.scrollWheel(with:)`, and test pinch centring through `pinch(magnification:atWindow:)`.
+
+### 538. A field editor under the pointer swallows scroll and pinch
+- Cause: an editing text card's NSTextView handles `scrollWheel` itself. Fix: `BrowserWindow.sendEvent` routes scroll / magnify over an `EaselCardView` to the card, which hands them to the canvas. Test: `testWheelAndTrackpadScrollBothAxesIncludingMomentum`.
+
+### 539. Test lesson: a card's `bounds` are canvas points
+- `bounds.midX` of a card is in canvas coordinates once the canvas scrolls; use `frame` converted through the superview to aim a real event, or the point lands on the tool-row label.
+
+### 540. Undo history must hold content only
+- A history entry that carried the view state made scrolling look like an edit and undo jumped the view. Entries store `view = nil`; `commit` / `adopt` compare with `sameContent(as:)`.
+
+### 541. A briefly smaller viewport lost the saved scroll
+- During layout the viewport can be 0 or small; clamping then overwrote the scroll. `desiredScroll` remembers the wanted value and is restored.
+
+### 542. The old ⇧⌘T test asserted "websites only"
+- `ArchiveRetentionSmokeE2ETests` now asserts the shared `closedItems` order (archived Easels included) and that `recentlyClosedURLs` stays tabs only.
+
+### 543. Page-only shortcuts on an Easel beeped or did nothing visible
+- `showBoosts` and Site Settings need a selected tab. Boosts joined `AppCommand.selectedPageCommands`; the menu items are disabled through `PageMenuModel`.
+
+### 544. A drag, resize or stroke cut off by leaving the Easel left a phantom card
+- Cause: the mouse-up of a card drag is delivered to the card's view, which is out of the window once another tab is selected (or the window closes), so `endGesture` never ran. The canvas kept `gesture` and `liveRects`; the card's `modelFrame` stayed at the dragged position while the document still held the old one (the card sat at 720 where the document said 24), and the extent kept including the live rectangle until the next drag. An ink stroke in progress stayed in the board too.
+- Fix: `EaselCanvasView.cancelGesture()` (from `viewDidMoveToWindow` with no window) drops the gesture, the live rectangles and the unfinished stroke (`EaselBoardView.cancelInk()`), stops the auto-scroll link and rebuilds the cards from the document, so a cut-off drag is undone. Test: `testATabSwitchInTheMiddleOfADragLeavesNothingTickingOrStale` (real display link, no held clock).
+
+### 545. Zooming out below 30 % ended the edit of a note, and a note could not be edited there
+- Cause: below `detailZoom` every subview of a card is hidden (a plain box), the text field included; hiding the first responder ended its edit while keys still had nowhere to go, and a click on the box did nothing. The owner's rule is "text cards editable at any zoom".
+- Fix: `EaselCardView.applyDetail` keeps the field that is being edited visible (`keepsVisibleWhenSimplified`), a plain click on a simplified note shows its field and starts editing (`EaselTextCardView.clicked`), `reloadCards` keeps the field of a note being edited visible, and `controlTextDidEndEditing` puts the box back (the field editor is still attached when that is posted, hence `applyDetail(ignoringEditing: true)`). Tests: `testPinchWhileATextCardIsBeingEditedAndEditingAtTheZoomExtremes`, `testAPlainClickOnATextCardBelowThirtyPercentCanStillStartEditing`.
+
+### 546. A Peek over an Easel left the page menu items disabled
+- Cause: `updatePageMenu()` ran only on selection changes and window focus; opening or closing a Peek (a page, so the rules of a page apply) changed `hasNoPageSelected` without telling the menu bar. The keys already worked.
+- Fix: `showPeek`, `expandPeek` and the Peek's dismissal call `updatePageMenu()`. Test: `testZoomKeysFollowACustomBindingAndStayWithThePeekedPageOverAnEaselAndNeverTouchTabsFromAnEasel`.
+
+### 547. A document at the limits of Double could not be saved
+- Cause: coordinates of ±1e308 make the extent's width overflow to infinity; the saved view state then held `inf`, which `JSONEncoder` refuses, so every save of that Easel would fail. Fix: `currentViewState()` returns nil when the extent or scroll is not finite (the Easel saves no view; everything else still works). Test: `testHostileDocumentsNeverBreakTheCanvas` (12 hostile documents: huge / negative / zero view blocks, zoom 0, -3, 50, 1e300, content at ±1e7, ±1e300, ±1e308, card sizes 1e12 / -4, odd stroke arrays).
+
+### 548. Test lessons (Easel canvas QA)
+- Under `continueAfterFailure = false` only the first failing assertion of a test shows: fix one, rerun, the next appears.
+- A card drag whose pointer never moves more than 3 points is a click (`didDrag`), so auto-scroll never starts: drag through an interior point first.
+- In draw mode a press that lands on a card moves the card, not the pen: aim ink away from cards.
+- A canvas that is open on an Easel saves its own view over a document written behind its back (`workspace.updateEasel` then relaunch): write hostile documents for an Easel that no canvas has opened.
+- `controlTextDidEndEditing` is posted while the field editor is still attached (`currentEditor()` is not nil yet).
+
+## Easel canvas performance round (#549)
+
+### 549. Refreshing a card view in place reset the press that was still being handled
+- Cause: with incremental commits a card keeps its view and `configure` refreshes it from the document. The release of a drag commits the move inside `EaselCardView.mouseUp` (`endGesture` -> `moveElement` -> `documentChanged` -> `configure`), and `rebind` cleared `didDrag`; back in `mouseUp`, `if !didDrag { clicked() }` then treated the end of a drag as a click, so dragging a clip card opened its page (`EaselsSmokeE2ETests.testWebClipsOpenOrFocusTheirPage`).
+- Fix: `rebind` resets the press state only when the view takes over a different element. Test: the same smoke test, `EaselLazyCardsE2ETests`.
+- Related findings (not bugs): stroking thousands of Bezier paths is slow in CoreGraphics (1,500 strokes at 10 % took 260 ms in one `strokePath`, 30 ms as straight segments, so zoomed-out ink uses polylines and thinning of 1.5 px); `ScribbleTexture.checker` built a colour-conversion string key on every card draw (now a last-answers memo); `NSView.cacheDisplay` redraws every layer-backed card view, which a real window does not do on scroll, so the performance test also times the board's own `draw` (the layer-backed frame).
+
+## Notes (#550–#564)
+
+### 550. A paragraph's kind lives on every character, but the typing attributes carry it into the next one
+
+- Cause: after Return in a list, the new paragraph's characters took the editor's typing attributes (body), so only the first bullet was a bullet.
+- Fix: `NoteTextView.insertNewline` restyles the new paragraph (or sets `typingAttributes` for an empty trailing one) to the list kind; headings continue as body, checklist items as unchecked.
+- Test: `NotesSmokeE2ETests.testBulletsNumbersAndChecklistClicks`.
+
+### 551. Rebuilding `sidebar_items` for a new `kind` CHECK must run with foreign keys off
+
+- Cause: dropping the old table with `foreign_keys=ON` cascades into tables that reference it (windows and their children). The v7 migration got away with a rename-first trick; v17 also adds tables, so `migrate` switches the pragma off around the pending migrations (it cannot change inside a transaction) and back on.
+- Test: `AdversarialNotesE2ETests.testUpgradeFromTheSchemaBeforeNotesKeepsEverything` (a real file put back to `user_version = 16` with the v16 table shape, then opened: tab, pinned state, Easel and Spaces kept, a note works, final version equals `AereStore.schemaVersion`).
+
+### 552. "Unreadable" was computed after the document was cached
+
+- Cause: `NoteEditorView(document: workspace.noteDocument(id), isUnreadable: workspace.noteIsUnreadable(id))` evaluates arguments in order; `noteDocument` caches an empty document, so `noteIsUnreadable` was then always false and the notice never showed.
+- Fix: ask first. Test: `testADamagedStoredNoteOpensEmptyWithANoticeAndKeepsItsBytes`.
+
+### 553. A click on a checkbox or link in a non-key window was swallowed
+
+- Cause: `NSTextView` does not accept the first mouse click of an inactive window, so the box / link needed two clicks (and the E2E click did nothing).
+- Fix: `acceptsFirstMouse` is true in `NoteTextView`.
+
+### 554. Test lesson: ⌘ keys must go through `driver.sendKeyEquivalent`, and undo groups close only on run-loop turns
+
+- `window.sendEvent` of a ⌘ key does not run key equivalents (NSApplication does); use `sendKeyEquivalent` (`window.performKeyEquivalent`). Same family as #515.
+- Without a run-loop turn all edits of a test sit in one undo group, so "undo" reverts everything since the typing started. Tests sleep ~80 ms before the action they undo.
+
+### 555. `storedNote(id)` does not read `plain_text`
+
+- The sidebar-facing reader skips the search column on purpose; tests that check the saved search text use `storedNotes()`.
+
+### 556. The fixture base URL has no trailing slash
+
+- `fixtureURL("")` gives `http://127.0.0.1:port` without "/", so a hostile-HTML test built `…58627page-a` and found "no link survives". Use `fixtureURL("/")` when concatenating.
+
+
+### 557. The tool row did not fit a narrow card (QA)
+
+- Cause: `NoteEditorView.layout` placed twelve 30 pt buttons on a fixed 32 pt pitch from the text column's left edge; with the page at its 300 pt minimum the last buttons (checklist, link, undo, redo) were cut off at the card's right edge.
+- Fix: when the row doesn't fit, spacing and button width shrink together (pitch down to 20 pt, group gap down to 2 pt) and the row starts nearer the edge.
+- Test: `AdversarialNotesQAE2ETests.testNarrowWindowToolbarFitsAndLightDarkLayoutWalk` (every button inside the editor and not overlapping, Light and Dark, with the link notice row open).
+
+### 558. The live row title kept bidi overrides and invisible lines (QA)
+
+- Cause: `NoteText.title(of:)` (every keystroke) and `NoteDocument.title` (what is saved) were two different filters; neither dropped bidi overrides typed or inserted directly (the clean-up only ran on paste and save), and a first line of zero-width characters or U+3000 counted as the title, so the row read empty and then changed after the save.
+- Fix: one rule, `NoteDocument.titleLine`: control, bidi, zero-width and C1 characters dropped, trimmed, 120 characters, lines with nothing visible skipped. Both titles use it.
+- Test: `testTitleFromOddFirstLinesIsOneCleanLine` (live and saved titles agree).
+
+### 559. Test lessons (QA)
+
+- Deleting a folder moves its contents out (it never deleted them); a note in a deleted folder keeps its text. Delete the note itself to delete its text and index row.
+- `RTFD` with an attachment and no plain-text type pastes nothing (only `.rtf`, html and string are read); real apps also put a string on the board, so the paste test sets both. Not a hole: nothing unsafe is read.
+- Real ⌘Z in the test host has no Edit menu to run it; undo is exercised through the toolbar button after an 80 ms run-loop turn (#554).
+
+### 560. The v17 migration failed on a file that already had the notes tables (QA)
+
+- Cause: the older downgrade tests (`AddressAutofillSmokeE2ETests`, `NotificationsSmokeE2ETests`) put a v17 file back to v11 / v12 by dropping only their own tables, so v17 ran again over existing `notes` / `notes_fts` and stopped with "table notes already exists" (store unavailable). Same family as #336.
+- Fix: the notes tables, index and triggers are `IF NOT EXISTS`; the `sidebar_items` rebuild already repeats safely, so nothing is lost.
+- Test: the two existing downgrade tests above (unchanged).
+
+## Live Folders (#565–#579)
+
+### 565. XML 1.0 forbids control characters, so a feed holding one is "damaged"
+- `XMLParser` stops with an error on U+0000–U+0008, U+000B, U+000C, U+000E–U+001F (even as character references). A feed with a bell or NUL in a title is rejected as a whole (`FeedParseError.malformed`), not cleaned up.
+- Item text that is legal XML but hostile (U+007F, U+0085, bidi overrides, zero-width characters) is dropped by `LiveFeedText.oneLine`.
+- Test: `AdversarialLiveFoldersE2ETests` uses legal control characters for the cleaning test and asserts that illegal ones give `.malformed`.
+
+### 566. The Live Folders migration must be `IF NOT EXISTS`
+- Downgrade tests (Notifications, AddressAutofill) roll `PRAGMA user_version` back without dropping later tables, so re-running the migration hit "table already exists".
+- `CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS` make the migration safe to run again. Tests never assert a literal schema version (`AereStore.schemaVersion`).
+
+### 567. Tag stripping adds a space; entity-escaped markup stays text
+- `alert(1)</script>…now` becomes `alert(1) now` because each removed tag is replaced by a space before whitespace is collapsed. `&lt;i&gt;line&lt;/i&gt;` is not markup after decoding and stays as the literal text `<i>line</i>` (titles are drawn as plain text, never as HTML).
+
+### 568. Test lesson: the fixture feed's ETag follows its version, and `set()` bumps it
+- `FixtureFeed.set(...)` increments the version, so the ETag after the first `set` is `"v2"`, not `"v1"`. Tests compare against `"\"v\(feed.version)\""`. A timer test that expected three requests in its window saw two on a loaded machine; it asserts at least two.
+
+### 569. Test lesson: `TestDriver.findView` ignores `isHidden`
+- Unread dots stay in the row and are hidden when read. Counting dots must filter on `!isHidden` (helper `dotViews(prefix:in:)`; a private `findViews(identifier:in:)` clashed with the harness extension of the same name).
+
+### 570. A feed record whose row was closed shadowed the item's new row, so rows multiplied on every refresh
+- Cause: a row dragged out of its folder into Today and then closed is deleted (the store cascades its `live_folder_items` row), but `LiveFolderModel.itemRecords` kept the record. When the feed still listed the item, a refresh made a new row and record under the same guid; `merge` builds `byGUID` from `itemRecords.values`, so which of the two records won depended on dictionary order. When the dead one won, its row lookup failed and yet another row was created (a duplicate sidebar row about every second refresh).
+- Fix: `merge` first drops records of this folder whose sidebar row no longer exists.
+- Test: `AdversarialLiveFoldersQAE2ETests.testAClosedRowThatWasTakenOutNeverMultipliesRowsOnLaterRefreshes` (eight refreshes, no URL twice, one stored record per guid).
+
+### 571. Deleting a profile or Space left live-folder state and a running fetch behind
+- Cause: `Workspace.deleteProfile` / Space deletion remove sidebar rows directly and never tell `LiveFolderModel` (only `deleteFolder` did). The model kept `folders` / `itemRecords`, the in-flight fetch ran on, and the launch / timer paths kept iterating stale folders.
+- Fix: `LiveFolderModel.pruneStale()` (called from `Workspace.notify`) cancels and forgets folders whose sidebar row is gone, with their records.
+- Test: `testDeletingTheProfileMidFetchLeavesNoModelStateAndNoRows`.
+
+### 572. Cancelling a refresh did not cancel the request
+- Cause: `FeedFetcher.fetch` awaited a `CheckedContinuation` with no cancellation handler, so a deleted folder or a shut-down workspace left the URLSession task running until the server answered or the 20 s timeout.
+- Fix: `withTaskCancellationHandler` cancels the data task (also when the cancellation arrives before the task exists).
+- Test: `testDeletingTheFolderMidFetchStopsTheRequestAndNothingComesBack` (server holds the answer 6 s; the fetch ends within 3 s of the delete).
+
+### 573. An entity declaration in a UTF-16 document was not refused
+- Cause: the up-front `<!ENTITY` check searches UTF-8 bytes. A UTF-16 document without a byte-order mark and with an external `SYSTEM` entity parsed successfully (the parser reports no external-entity callback while external resolution is off). Nothing was read, but the "any declaration is refused" rule did not hold.
+- Fix: the check also searches the UTF-16 LE and BE byte patterns.
+- Test: `testExternalEntitiesParameterEntitiesAndOtherDoctypeTricksNeverReadAnything` (BE and LE).
+
+### 574. A Live Folder item's unread state was invisible to VoiceOver
+- Cause: `TabRowView` is the accessibility element and hides its children; the dot's label never reached VoiceOver, and the row's value was only "selected" / "".
+- Fix: the row's accessibility value is "selected", "unread" or "selected, unread" (`updateAccessibilityValue`).
+- Test: `testRowsHaveUniqueIdsReadableValuesAndFitInLightAndDark`.
+
+### 575. Test lessons
+- `FixtureFeed.set` must be called again before a second refresh that should change something: the same version answers 304 and the "cap trims the leftover" test looked like a model bug. A 401 / 407 answer is requested at most twice per fetch (one transport retry) and never with an `Authorization` header; asserting exactly one request is too strict for URLSession.
+
+## Capture (#580–#594)
+
+### 580. The Command Bar ranks an open tab above a command with the same words
+
+- A test typed "Capture Whole Page" into the Command Bar while the open tab was titled "Capture Tall 3000". The tab matched first, so Return switched to the tab and the command never ran (no card, no outcome after 30 s).
+- Not a product bug (the first row is whatever the user's words match best), but a trap for tests: when the fixture title shares words with a command, run the command with `browser.run(.captureWholePage)`. "Capture Region" via the Command Bar still works (`testRegionCaptureFromTheCommandBar`) because that page is titled "Capture Blocks".
+
+### 581. Pages of one `createPDF` are not clipped to their media box
+
+- Whole-page capture asks WebKit for the page in slices (`createPDF` with a rect each) and draws every PDF page into one bitmap. With two slices the picture came out entirely white: the second page's white background painted over the first page, although the pages sit one above the other.
+- Cause: `drawPDFPage` did not clip to the page's media box for these PDFs, so a page's fill spread over the whole bitmap.
+- Fix: `CaptureImage.rasterize` clips to each page's own rect before drawing it. A one-slice page (≤ 4,096 pt) never showed it, which is why the first test (3,000 pt) passed and the 4,500 pt one did not.
+- Test: `testWholePageCaptureOfATallPageIncludesTheBottom` (3,000 pt, one slice), `testAPageOverTheCapIsCutAndTheNoticeSaysSo` (20,000 pt: four slices, top and middle blocks checked), and the `CaptureImage.rasterize` call with two PDFs while debugging (a 4,500 pt page: 4,096 pt + 404 pt).
+
+### 582. Safety limits that were not measured
+
+- `CaptureImage.sliceHeight` (4,096 pt per `createPDF` rect) and `maxPixelSide` (16,384 px) were added while chasing #581, whose real cause was the missing clip. A 9,000 pt rect was measured fine; rects over WebKit's 14,400 pt PDF page size and bitmaps over 16,384 px were not tried. They stay as precautions, and the over-cap test pins the numbers they give (a 20,000 pt page is cut at 16,384 pt and comes out 830 × 16,384 px at scale 1).
+
+### 583. Test fixture titles: `+` in a query string stays a `+`
+
+- `URLComponents.queryItems` does not turn `+` into a space, so `t=Pane+One` gave a page titled "Pane+One" and the capture's title (and the suggested file name) read "Pane+One". The fixture now replaces `+` with a space itself.
+
+### 584. The result card was too narrow for its buttons
+
+- The first snapshot of `aere.captureCard` showed the Easel picker's "▾" overlapping "Done": 400 pt held Copy, Save…, Add to Easel, ▾ and Done with 6 pt gaps only without the picker. The card is 470 pt wide now and `testPickerAndCardLookInLightAndDarkAndTheOverlayFadesThroughAereMotion` checks that neighbouring buttons' frames don't overlap in Light and Dark (a pixel check would not have caught it).
+
+### 585. A Peek opened (or closed) while the region picker was up left the picker over the wrong page
+
+- Cause: the picker cancels on a selection change (`refreshSelection`), but opening or closing a Peek is not a selection change. With a Peek opened over the page, the picker stayed over the page the Peek hides (a drag would have captured that hidden page); with the Peek closed under the picker (it was over the Peek's page), the veil and the crosshair stayed over an area with no page until the next click.
+- Fix: `showPeek` cancels a running picker first, and the Peek's `onDismissed` calls `cancelCaptureIfTargetChanged()` (the picker over a page that is no longer the page in front ends).
+- Test: `testAPeekOpenedOrClosedWhilePickingNeverLeavesAPickerOverTheWrongPage`.
+
+### 586. Add to Easel placed a card where another window's canvas wasn't looking
+
+- Cause: the new card goes at the top-left of what the Easel shows. When the capturing window had no canvas for that Easel, the origin came from the Easel's saved view state, which can lag behind a canvas open in another window (scrolled, zoomed or clamped since the last save). The card landed off screen there.
+- Fix: `placeClip` asks any window's live canvas for that Easel (`BrowserWindowController.easelCanvases`) before falling back to the saved scroll.
+- Test: `testAnEaselOpenInAnotherWindowGetsTheClipAtAnExtremeZoomPlacedWhereItShows` (zoom 4 with a clamped scroll, 0.1 with a negative one, 2): the card's corner is inside `visibleCanvasRect` of the other window's canvas, which also follows the save.
+
+### 587. A finished capture's bytes stayed in memory until the next capture
+
+- Cause: `CaptureState.picture` (PNG + thumbnail, tens of MB for a tall noisy page) was kept after the card closed and after a direct Copy / Add to Easel; only the next capture replaced it.
+- Fix: the picture is let go when the card closes (unless a capture is running) and right after a direct command delivered it. The Library store already has its own copy on disk.
+- Test: `testAWholePageCaptureLeavesNothingBehindOnceTheCardCloses` (`browser.capture.picture` is nil after Esc; four 16,384 px captures do not pile up in the process footprint), and the 50-captures test for the direct route.
+
+### 588. Captures were readable by other users, and a page with a huge address made a huge sidecar
+
+- Cause: `Captures/` and its files were created with the default mode (0755 / 0644): pictures of pages (a bank page is a page) were readable by other local accounts if the home folder allowed it. And the sidecar's `sourceURL` (and the Easel clip's address) had no length bound: a 60 KB address (WebKit allows megabytes) was copied into every sidecar, which `list` decodes in full.
+- Fix: the store creates `Captures/` and profile folders 0700 and sets pictures and sidecars 0600; `CaptureStore.bounded` keeps an address over 2,048 characters to its scheme, host and path (then to its origin), used for both the sidecar and the clip.
+- Test: `testIncognitoWritesNothingAnywhereUnderTheStorageRootAndNormalFoldersArePrivate` (modes), `testTitlesAreCleanedLongAddressesAreBoundedAndCredentialsNeverReachTheSidecar` (a 60 KB address gives a 268-byte sidecar) and the `bounded` cases in the store test.
+
+### 589. Test lessons
+
+- A window opened with `openBrowserWindow()` starts on the Space's selected page and takes that tab's web view away from the first window (a web view lives in one window). A test with two windows opens the second one first and the pages after. This is how multi-window already worked, not a capture bug.
+- A fixture's `primaryBaseURL` has no trailing slash: concatenating a relative path without one built a broken iframe address and the cross-origin test "failed" on a blank iframe.
+
+## Library (#595–#609)
+
+### 595. A Library that waits for the store opens late; one that reads in memory first does not
+
+- Cause: the Easels / Notes lists are only in the store when archived, and the store's queue is serial: with 1,000 Easels just created, the archive read waited about 4.5 s behind their pending writes (reads queue behind writes).
+- Fix: the card opens from memory (live Easels and Notes by title, Spaces, downloads) and merges the stored lists when they arrive (`library.lastOpenSeconds` vs `lastLoadSeconds`); stale answers are dropped by generation.
+- Test: `LibraryPerformanceE2ETests` (`LIBRARY-METRIC`: open 10-18 ms, merge 0.1-4.5 s).
+
+### 596. Test lessons
+
+- `CaptureStore` keeps at most 200 captures per profile (by design): a 1,000-capture test lists 200 unless it calls `setLimits(maxCount:maxBytes:)`.
+- `Workspace.restoreArchived` is asynchronous: an Easel or Note clicked in the Library is in `workspace.items` a moment later, so a test waits for it.
+- `library.loadCount` is cumulative: a second open must wait for `loadCount` to pass the value from before it opened, or the test reads the first open's content.
+- Motion hooks (`AereMotion.durationOverride` / `holdsClock`) are set before `relaunchSession`, as the existing blend tests do; set afterwards, the overlay was already at full opacity.
+- An outside click is a point beside the card's own frame (`card.convert(card.bounds, to: nil)` plus a margin), not a corner of the overlay.
+
+
+### 597. The open Library card went stale: rows acted on where an item was when the card opened, not where it is
+
+- Cause: the card read the live Easels / Notes once at open and never listened to the workspace. Its actions picked the code path from the row's recorded place: a "live" row whose Easel was archived elsewhere (another window, ⌘W) was deleted through `deleteEasel`, which does nothing for an item that is no longer live, yet the row vanished and the notice said "Deleted" while the Easel stayed in the archive; an "archived" row restored elsewhere was deleted through `deleteArchived` (false: not archived) and clicking it said "That item is gone" about an item that was live; a live row whose item had been archived did nothing on click except close the card; a new, renamed or deleted Easel / Note / Space in another window never reached the card.
+- Fix: (1) the deciding code looks at the item's state at the moment of the press: a live item (`workspace.items[id]`) is deleted / revealed through the live paths, anything else through the archive paths, and a failed restore that finds the item live selects it (`openFromLibrary`, the two delete actions). (2) `BrowserWindowController.workspaceDidChange` calls `libraryWorkspaceDidChange()`: the card compares a signature of the live Easels, Notes and Spaces (ids, titles, places, Space names; counts and colours for the Spaces list alone) with the one it was built from; a change replaces the live lists at once (a note keeps its snippet) and re-reads the stored lists through the generation-guarded reload; anything else the workspace announces (page titles, loads) costs two string compares.
+- Test: `AdversarialLibraryQAE2ETests` (`testAnEaselArchivedElsewhereIsNotReportedDeletedWhileStillInTheArchive`, `testAnArchivedRowWhoseItemWasRestoredElsewhereStillOpensIt`, `testDeletingARowWhoseItemWasRestoredElsewhereDeletesTheLiveItem`, `testItemsCreatedRenamedAndDeletedWhileOpenAreFollowed`).
+
+### 598. QA lessons (nothing broken, worth knowing)
+
+- A second overlay replaces the first: a Peek open under ⇧⌘L is closed (its web view released), not hidden. The Command Bar over the Library closes the card and clears its capture-notice hook.
+- Search words are ANDed and matched anywhere in the folded key: "item 98" over "Item 0…999" lists 20 (98, 198 … 998 and 980 … 989), not 11. Notes search only the first 400 characters of the text (the snippet read).
+- A capture whose picture is missing (sidecar only) is skipped by `CaptureStore.list`; a picture without a sidecar is pruned. Neither reaches the card.
+- A closed card is released: the `onClosed` / notice closures hold it weakly (`weak var` + `waitUntil` in the persistence test).
+
+## Merge and flaky-test fixes, Easel / M14 round (#610–#619)
+
+### 610. A test that still expected the old Easel refusal
+`PrintSaveSmokeE2ETests.testPagesThatCantBeSavedShowANoticeAndWriteNothing` sent ⌘P / ⇧⌘S on a selected Easel and waited for `.refused(.easel)` with a notice. The Easel round made page keys quiet no-ops on an Easel (owner's rule), so the outcome was nil and the test failed in the full suite on the merged chain, although every class the stream ran passed. Fix: the test now checks the rule (both keys counted in `ignoredPageRequests`, `pageOutputCount` unchanged). Lesson: a behaviour change must grep for tests of the old behaviour in every class, not only the area's own.
+
+### 611. "0 strokes" in the Easel sidebar tests
+`EaselSidebarSmokeE2ETests`' draw helper read `canvas.board.bounds` right after `newEasel()`. When the layout pass hadn't run yet the board was zero-sized, every point of both drags was the same, and no stroke was recorded (`0 != 2`; about 1 in 57 runs, seen in the full suite on main and by two streams). Fix: the helper calls `window.layoutIfNeeded()` before reading the board and asserts a real size; the failure message now prints the board, the hit view and the first responder. Proof: 1 failure in 57 runs before, 0 in 96 after (`-test-iterations`).
+
+### 612. The incognito command list is asserted exactly
+`PrintSaveSmokeE2ETests.testIncognitoPrintsAndSavesWithoutRecordingHistory` compares an incognito window's `availableCommands` with an exact list. The Library stream offers "Library" in incognito (that window's downloads only) and ran neither PrintSave class, so the full suite caught it. Fix: the expected list includes `.showLibrary`. Lesson (same as #610): a new command offered in incognito must grep for `availableCommands` assertions.
+
+
+## Zen-style Space swipe (#620–#625)
+
+### 620. A start that wandered was the list's for the whole gesture
+`SpaceSwipeTracker` decided once, after 8 pt on the larger axis; anything not 1.15x more horizontal than vertical at that moment was rejected until the gesture's end. Fingers settling on a trackpad drift a few points vertically, so the same hand motion worked or died at random. Now only a clearly vertical start (|y| >= 10 pt and > 2 |x|) or a gesture that reached 24 pt without turning horizontal is the list's; ambiguous starts stay open and can still claim. Synthetic population: claimed 369 -> 400 of 400. Test: `testAWanderingStartStaysOpenAndBecomesASwipe`, `testStartNoisePopulationOldAgainstNewClaimRate`.
+
+### 621. Commit rule is Zen's, plus the old distance
+Zen / Gecko: `travel/550 + 0.5 x (speed/550) >= 0.25`. 66 pt in 0.4 s used to cancel (26 % of the width, 20 pt in the last 0.12 s) and now switches. Speed is measured over the last 0.12 s divided by the time actually covered (>= 40 ms), not a fixed window, so a quick short flick is not under-estimated. Fingers resting before the lift measure 0.
+
+### 622. A switch by speed needs 20 pt of travel
+Zen's formula has no floor, so 18 pt in four events (> 500 pt/s) switched Spaces; `AdversarialSpaceSwipeE2ETests.testReduceMotionStillFollowsTheFingers...` caught it (the Space changed under a "short drag"). `SpaceSwipeModel.minimumTravel = 20`.
+
+### 623. Averaging hid a pull-back at lift-off
+The retreat check used the 0.12 s speed: 120 pt forward then 45 pt back in 30 ms netted out as "still moving toward". It now uses the last 0.05 s (> 250 pt/s toward the start cancels). Test: `testPullingBackAtLiftOffCancels`.
+
+### 624. Not `trackSwipeEvent`
+It has to start at the `.began` event (before the direction is known), depends on the "Swipe between pages" setting, cannot be tuned and cannot be driven by synthetic events. Gecko / Zen track scroll events themselves for the same reasons. The decision is a pure model fed by scroll samples (`SpaceSwipeModel`), so the real app and the tests run the same code.
+
+### 625. Momentum that never ends
+`swallowsMomentum` stayed set until a momentum END event; a lost end ate momentum events for good (until the next `began`). Momentum events later than 2 s after the gesture ended are now not swallowed and clear the flag. Test: `testMomentumAfterTheFlickIsSwallowedOnceAndExpires`.
+
+## Outline corners during resize (#635-#640)
+
+### 635. The "frozen" edge strips were redrawn on every frame anyway
+AppKit sets `needsDisplay` on a layer-backed view's layer when its size changes, even with `layerContentsRedrawPolicy = .onSetNeedsDisplay` (probe: `needsDisplay` false before the first step, true after every size change). #467's `isFrozen` only stopped our own `redraw()` calls, so the card outline was drawn again at every intermediate size on screen. Fix: strips build their own `CGImage` in `updateLayer` (only when dirty) and slice it with `contentsCenter`. Lesson: count real pictures (`layerPictureCount`), not `redraw()` requests.
+
+### 636. A rough box is not the same drawing at another size
+`roughRoundedRect` placed the pen start, closing overlap, second pass and wobble phase from the perimeter, so every size moved them (hooks and double lines at different places per frame). `anchored: true` measures all of it from a corner. Use it for anything that is redrawn while it changes size.
+
+### 637. cacheDisplay and CALayer.render hide stretched pictures
+In a view with `wantsUpdateLayer`, `cacheDisplay` renders the layer; `CALayer.render(in:)` shows the layer's picture. To compare with "what a redraw would draw" call the artwork directly (`EdgeStripsView.drawFresh`).
+
+### 638. Mismatch fractions are blind to a stretched arc
+A 28 % stretched corner arc is under 4 % of a corner square's ink, so a "fraction of ink not near fresh ink" check passes. Compare the corner's ink count with the first frame (stretching changes it by 20-40 px).
+
+### 639. Stash-testing old code needs touched files
+After `git stash` of the sources the incremental build linked stale objects (undefined `EdgeStripsView.init` symbols). Touch every source file before the old-code run.
+
+### 640. Debounced settle, not per-frame redraw
+A sliced strip is redrawn when its size has been still for 0.12 s, at the end of a transition and at the end of a live resize; a size change alone never draws.
+
+## Outline corners QA (#641-#644)
+
+### 641. A nine-slice stretches a checker
+The first fix sliced the card's checker shadow like the outline. Along the bottom shadow the 1.5 pt squares are the artwork, so stretching the middle changes their period for the whole move: at 25 % of a collapse the shadow had 550 colour changes along a row where a fresh drawing has 675 (3.7 % of the shadow's pixels differ), then popped at the settle. Only artwork whose middles are plain lines may be sliced. `cardEdges` has no `cornerExtent` now and is redrawn at every size (0.77 ms per frame in Debug for its four strips); the rough outline stays sliced. The number of colour changes along a row is the test that sees a stretched pattern (a pixel diff at 1 px tolerance hides it).
+
+### 642. Swapping a layer's picture must not animate
+Inside `NSAnimationContext` with `allowsImplicitAnimation` (any layout animation), setting `layer.contentsCenter` left an animation on the strip's layer (`animationKeys` listed `contentsCenter`). A strip that cross-fades or slides its picture would show the old and new drawing together. `updateLayer` now sets `contents`, `contentsCenter`, `contentsScale` and `contentsGravity` inside a `CATransaction` with actions disabled.
+
+### 643. Every rough box that changes width has the same problem
+The pen's tail, second pass and wobble moved with the width in every `ScribbleCardPainter` card; the ones whose width follows the sidebar are the tab rows (drag the sidebar edge and every row's outline re-rolls). `drawCard(..., anchored:)` takes the anchored pen and the tab row passes `true`. Cards that never change size while visible (overlay cards, toasts, find bar) keep the old pen.
+
+### 644. Sliced middles pop by a sub-pixel at the settle
+Measured on a collapse (2x): the shown (stretched) outline against a fresh drawing at the same size differs in 3,000-5,500 px of 32,000 inked px exactly, but only 95-115 px (0.3 %) are more than 1 px away from fresh ink: the wobble of the middles (at most about 1 pt) re-forms at the settle. Not worth a different pen; it is far below the hooks that were reported.
+
+## Separate profiles (#645–#659)
+
+### 645. The owner could only ever find "Personal": a second profile was five clicks away and the + did not say so
+- Cause: the sidebar's + (`aere.newSpaceButton`) only made a Space. A profile could be made one way: footer pill → "Manage Profiles…" → type a name into a field at the bottom of the manager → "Add Profile". The Space editor listed the profiles as chips, but with one profile there was nothing to pick. Nothing was broken (the model, one `WKWebsiteDataStore(forIdentifier:)` per profile, and the switch worked); it was not findable.
+- Fix: the + opens `aere.newMenuCard` ("New Space" `aere.menu.newSpace`, "New Profile…" `aere.menu.newProfile`); the pill's card has "New Profile…" (`aere.switcherNewProfileButton`); Command Bar / Tools menu "New Profile" (`AppCommand.newProfile`); all open `aere.newProfileCard`.
+- Test: `SeparateProfilesSmokeE2ETests` (5).
+
+### 646. A profile made in the manager had no Space, so nothing showed it until you chose it
+- Cause: `Workspace.createProfile` made only the profile; `switchToProfile` created a Space lazily when you chose it.
+- Fix: `Workspace.createProfileWithSpace(name:)` (profile + a Space named after it, paper theme); the card and the manager both use it, the card switches the window to the Space.
+
+### 647. The Downloads card and the Library listed every persistent profile's downloads
+- Cause: the filter was "not private" for normal windows. A file downloaded in Work (name, source address) showed in Personal's Downloads card and Library; `DownloadItem.profile` was recorded but never compared. A deleted profile's entries stayed in the list.
+- Fix: `BrowserWindowController.listsDownload(_:)` (the profile of the Space in front; an item with no profile shows everywhere) is used by both; `deleteProfile` calls `downloads.discardItems(ofProfiles:)`.
+- Test: `testDownloadsListsAreSeparate`, `testDeletingAProfile…`.
+
+### 648. ⇧⌘T reopened one profile's tab, Easel or note into whichever profile was in front
+- Cause: the window's closed-items stack held plain values; `reopen` opened a `.tab(url:)` in the current Space (the page, its history and cookies then belonged to the other profile) and restored an archived Easel / note into the current Space. For a note `restoreNote` even re-bound the stored note to the new profile (`rebindNote`).
+- Fix: each entry remembers the profile it was closed in (`ClosedItemsStack.push(_:profileID:)`, `pop(profileID:)`); ⇧⌘T takes the newest entry of the profile in front and leaves the others for when you are back. `restoreNote` refuses another profile's note like an Easel (`record.profileID == space.profileID`).
+- Tests changed on purpose: `AdversarialEaselCanvasQAE2ETests.testReopeningAnEaselArchivedUnderAnotherProfile…` (the entry now waits for its profile, then ⇧⌘T brings it back there); new `testReopenClosedItemOnlyReopensWhatTheProfileInFrontClosed`, `testArchiveIsSeparate…`.
+
+### 649. The Command Bar suggested tabs of other profiles' Spaces
+- Cause: `commandBarEntries()` appended the tabs and pinned tabs of every other Space "after this Space's", whatever their profile (titles and addresses of Work's tabs in Personal's bar; choosing one switched profile).
+- Fix: only Spaces of the current profile. Spaces of every profile stay reachable by name ("Switch to Space").
+- Test changed on purpose: `ScenarioWorkflowsE2ETests.testMultiProfileResearchDay` (Personal's ⌘T no longer finds Work's tab; Work's does); new `testCommandBarNeverSuggestsAnotherProfilesTabs…`.
+
+### 650. An import made its Spaces in the first profile but its history in the target Space's profile
+- Fix: `importSpaces(_:profileID:)`; the onboarding importer passes the target Space's profile.
+
+### 651. Removing an extension left its storage with the profile's extension controller, and the controller outlived the profile
+- Cause: unloading a context keeps its data (`chrome.storage`…) in the controller's persistent configuration (identified by the profile's data store id); `deleteProfile` never dropped the controller, which also holds a reference to the profile's `WKWebsiteDataStore` (WebKit refuses to remove a store that is still referenced).
+- Fix: `.removed` fetches the context's data record and removes it after the unload; `ExtensionRegistry.Change.profileRemoved` drops the profile's controller. Not covered by tests under the XCTest host (controllers there are non-persistent); see the doc.
+
+### 652. (Test) A second page on the same origin never fetched its favicon
+`FaviconStore` does not retry an origin whose `/favicon.ico` just failed in that profile (#M9 "not retried right away"). A test that loads `/storage-test` and then `/fav/…` on the same origin sees no icon; load the icon page on the other loopback origin (`secondary: true`).
+
+### 653. (Test) The + no longer makes a Space by itself
+`aere.newSpaceButton` opens the New menu card: tests that created a Space with one press now press `aere.menu.newSpace` afterwards (`SpacesSidebarSmoke`, `SpaceColorSmoke`).
+
+### 654. (Test) Return in a card's field
+`driver.pressReturn` does not reach a card field whose editor is not active in the test host; use `driver.performTextCommand(#selector(NSResponder.insertNewline(_:)), in: field)` (what the Command Bar tests do).
+
+## Separate profiles, QA (lessons 655–659)
+
+### 655. Profile and Space names had no length limit and kept invisible characters
+- Cause: `Workspace.validatedName` only trimmed whitespace. A 200-character name overflowed the footer pill, the switcher and the Space dots; a name with U+202E (right-to-left override) or zero-width characters reordered / hid text around it in the pill, and a name made only of zero-width characters passed as "not empty".
+- Fix: `Workspace.cleanedName` drops control characters and invisible direction / zero-width marks (the joiner U+200D inside emoji sequences stays; tabs and line breaks become spaces, runs of spaces collapse), then `nameTooLong` above 60 characters (`Workspace.maxNameLength`). `uniqueSpaceName` cleans and cuts a suggested name to 56 characters so " 2" still fits, otherwise an imported 300-character Arc Space would have failed `createSpace` silently (`importSpaces` uses `try?`). Duplicate checks already treat composed / decomposed accents and case alike (`Café`, `cafe\u{301}`, `CAFÉ`): the test pins that. Test: `testNamesAreCleanedLimitedAndUniqueAcrossCaseAndNormalization`, `testTheNamingCardRefusesLongAndSpoofedNamesAndCreatingTwiceMakesOneProfile`.
+
+### 656. The New menu card could only be used with the mouse
+- Cause: the + used to open the Space editor in one press; the card replacing it took no keyboard, so muscle memory (press + and carry on typing) hit nothing.
+- Fix: `NewMenuCard` is first responder; Return / Enter = New Space, Esc and outside clicks close it (shared overlay handling). The + tooltip says "New Space or Profile". Test: `testPlusCardTakesReturnForNewSpaceAndEscapeOrAnOutsideClickClosesIt` (also Esc / outside click on the naming card create nothing).
+
+### 657. Moving a Space to another profile stranded its Easels' pictures
+- Cause: `Workspace.rebind` moved a tab's state and a note's text but Easel clip pictures live in `EaselImages/<profile id>/<easel id>/`: after the Space changed profile the Easel looked for them under the new profile's folder (broken pictures), and deleting the old profile erased them.
+- Fix: `EaselImageStore.moveEasel(_:from:to:)` (on its queue) is called from `rebind`. Test: `testMovingASpaceToAnotherProfileTakesItsEaselPicturesAlong`.
+
+### 658. (Test) A "moved" tab that kept `?set=` in its address re-created the data it was meant to leave behind
+`/storage-test?set=alice` writes localStorage on every load, so a tab moved to another profile and reloaded at the same URL showed "alice" there by itself. The cookie check needs a second tab at plain `/storage-test` (`testATabMovedToAnotherProfilesSpaceLeavesItsCookiesBehind`).
+
+### 659. (Test) "No tab of the other profile" must name the title
+In a two-window test the Work window legitimately has its own "Page B" tab; asserting "no `tab:` suggestion" fails on that. Assert the other profile's title is absent.
+
+## Instant Space switch (lessons 660-674)
+
+### 660. The target Space's page was only woken when the slide landed
+`performSwitch` (run when the slide lands) is the first place the target's selected tab was woken, and its web view was only put in a window then. A Space's selected tab is not "displayed", so after a restart it is unloaded and after 30 minutes the idle sweep unloads it again. Measured in the test host (loopback, a 1 KB page): an unloaded or hibernated target took 165-182 ms after the switch to load and report a first presentation update; a loaded hidden one 14-28 ms. A real page takes much longer. Now: woken at the swipe claim / slide start, in the card while the slide runs (`SpaceWarming.swift`, `WebViewHostContainerView.beginSpacePreview`).
+
+### 661. A page in the window but at opacity 0 is still visible to WebKit
+The preview pane is faded with `alphaValue`, never `isHidden`: `isHiddenOrHasHiddenAncestor` is what makes a web view "not visible" (throttled, not painted). Test: `testClickSlideShowsTheTargetsLivePageAtEveryFraction...` reads the preview's own snapshot at 0.2 ... 0.95.
+
+### 662. One web view, one place
+A preview must never take a web view that another window's card, a Peek or the current card shows (it would be gone from there if the slide is cancelled). `beginSpacePreview` refuses a web view that already has a window. Targets that are an Easel, a Note, a Split View member or nothing get no page preview (their page changes at landing as before).
+
+### 663. The tab-switch crossfade would undo the preview
+At landing `show(tab:)` started the 0.10 s crossfade with the old page as a ghost: the old page reappeared under the new one that had just covered it. `container.suppressNextTabBlend` is set around `performSwitch` when a preview was showing; the move from the preview pane to the card happens in one turn.
+
+### 664. The preview's teardown order matters
+`land` must tear down the sidebar preview first but end the page preview only after `performSwitch` (the web view moves by `addSubview`); ending it before leaves one frame with the card face. A cancelled slide, a deleted Space, `abort()` and the window closing end it at once (backdrop given back, web view out of the window).
+
+### 665. Warm neighbours are exempt from the idle sweep, not from memory pressure
+Without an exemption the warm tab was unloaded again 30 minutes later and the next swipe woke it from scratch. `Workspace.warmItemIDs` (neighbour selected tabs, from `WorkspaceObserver.neighbourWarmIDs`) is read by `hibernationSweep` only; `memoryPressureCandidates` is unchanged, and `warmNeighboursNow` does nothing while the pressure source reports anything but normal (else a dropped tab would be woken again within a second).
+
+### 666. Tests must not wake tabs in other Spaces
+Existing tests open `https://example.com/...` tabs in other Spaces with `load: false`; warming would load them. `SpaceWarming.isEnabled` is false under the XCTest host unless a test sets `enabledUnderTests`.
+
+
+## QA of the Zen swipe and the instant switch (#626-#631, #667-#673)
+
+### 626. The start region is decided from `.began`, never from `.mayBegin`
+A real trackpad sends a `mayBegin` with zero deltas first; `SpaceSwipeTracker.sample` returns nil for it, so it is never consumed, and `handlePointerEvent` only decides at `.began` (position, overlay / Command Bar / press / drag, single-Space incognito). A `mayBegin` over the page followed by a `began` over the sidebar is the sidebar's. Test: `testMayBeginThenAZeroDeltaBeganStillStartsASwipeOverTheSidebar`.
+
+### 627. Nothing under the pointer matters inside the sidebar frame
+The window intercepts scroll events before any view, so favorites, Space dots, address pill, header buttons, mini-player and a scrolled list all start a swipe. A collapsed, hidden sidebar has no frame on screen (nothing to start from); a revealed floating one swipes and stays revealed. Tests: `testASwipeStartsOverEveryKindOfSidebarSubview`, `testSwipeOnTheFloatingSidebarKeepsItRevealed`.
+
+### 628. The start gate did not change in the smoothness round
+`git show b77a085` (M13a) and today have the same conditions; the smoothness round added `finishNow()` / `finishTransition()` at `began`. "Harder" came from the claim and commit rules (#620, #621) and from a failed swipe now visibly dragging the sidebar.
+
+### 629. The claiming event is the expensive one
+30 pinned + 30 Today tabs: 28.5 ms (sidebar preview + overlays), 39.5 ms with the neighbour page warm and attached, 48-52 ms when the claim also wakes the page (21 ms). Every other event costs < 0.1 ms. Attaching a loaded web view to the card itself is 0.7 ms. Test: `testMetricClaimEventCostWithThirtyPinnedTabs`.
+
+### 630. A new swipe over a settling slide lands it first
+`began` calls `finishNow()`, so the second swipe starts from rest even when the fingers come down on the sliding preview sidebar. Test: `testANewSwipeOverASettlingSlideLandsItAndStartsFromRest`.
+
+### 631. A stale `SidebarView.press` would refuse every swipe
+Not found in code (every row pairs `beginPress` / `endPress`) and not reproduced; untested on real hardware (a mouse-up swallowed by a menu or an app switch).
+
+### 667. The page sliding in could be unloaded under the slide
+Neither "displayed" nor warm (a dot click to a far Space), so memory pressure or the idle sweep could free it. `WorkspaceObserver.previewedItemIDs` now protects the preview's tab in `hibernationSweep`, `memoryPressureCandidates` and `unloadForMemoryPressure`. Test: `testMemoryPressureDuringASlideNeverUnloadsThePageThatIsSlidingIn`.
+
+### 668. The preview pane took clicks and was read by VoiceOver
+It was a plain `TabPaneView` holding a live web view at opacity 0...1. `TabPaneView.isPassive` makes its hit test nil and the preview pane is accessibility-hidden. Test: `testThePreviewTakesNoClicksAndIsHiddenFromAccessibility`.
+
+### 669. The warm set is exact through every workspace change
+Close, move, pin, unpin, archive, Space deletion, reselection: each leaves only ids of plain, selected tabs of the two neighbouring Spaces (<= 2). Test: `testWarmSetFollowsClosingMovingPinningArchivingAndSpaceDeletion`.
+
+### 670. A test that holds a `WKWebsiteDataStore` keeps the profile's store "in use"
+Deleting a profile then fails with "Data store is in use (by network process)", with warming on or off. Read the store's `identifier` and let go of the object.
+
+### 671. A dialog in a hidden warm tab waits for the card
+The alert's completion handler is held; the slide and landing neither answer nor drop it, and the card shows `aere.jsDialogSheet` after landing. Test: `testATargetWithADialogACrashADownloadOrABlankPage`.
+
+### 672. Warm hidden pages stay cheap
+A hidden page with a 4 ms busy timer: 0.014 / 0.067 CPU-seconds in 4 s (back-off #261 applies to warm pages). Test: `testWarmHiddenPagesKeepTheTimerBackOffAndTheirIdleCostIsPrinted`.
+
+### 673. Auto PiP fires once for a slide that leaves a playing video
+At landing, not at the claim, and not again after the neighbour warming. Test: `testAutoPictureInPictureFiresOnceForASlideThatLeavesAPlayingVideo`.
+
+## Swipe claim cost (follow-up to #620-#631)
+
+### 632. Build the next Space's preview before the gesture, show it at the claim
+The claiming scroll event built the preview sidebar (every visible row) and two look overlays: 31-37 ms with 60 rows, 10 ms with 10 rows (test host, Debug), 54-56 ms with a loaded page. `SpaceSlideController` now keeps a stock for each side (`prepared[-1/+1]`, `SpacePreviewPreparation.swift`), built `SpaceWarming.previewPrepareDelay` (0.3 s) after the last change to the sidebar, a Space, the layout or the look. The claim is 0.4 ms (10 rows) / 0.9 ms (60 rows) / 7.4 ms with a loaded page, and the remaining cost is mostly the page. Test: `testMetricClaimEventCostBeforeAndAfter`, `testMetricClaimWithALoadedNeighbourPage`.
+
+### 633. Moving a preview's views into the window was 5.5 ms of the claim; a stock sits in the window, hidden
+First version built the stock detached and added it at the claim: building 26-30 ms went to 0, but `addSubview` of ~500 row views cost 5.5 ms (viewDidMoveToWindow on each). The stock's clip is now added (hidden, click-through, ids prefixed `preview.`) when it is built; the claim sets its frame, unhides it and adds the two overlays (0.5 ms). Cost: ~530 views and ~3.8 MB of heap per side with 60 rows (malloc +7.6 MB for both), no timers, no display links.
+
+### 634. A stock is used only if a fresh build would be identical
+`PreviewKey` (Space id / name / look / appearance, an Equatable copy of the rows, favorites, Space dots, selection, the sidebar's size and place, header inset, Easel button, window and bezel geometry, dark mode) is compared at the claim with the key of the content built right then (about 0.1-0.2 ms). A mismatch discards the stock and builds as before. Staleness therefore can't depend on a missed invalidation hook; the hooks (`reloadSidebar`, layout changes, appearance, `applyLayoutSettings`, an aborted slide) only decide when the next stock is built. Test: `testStockNeverStaleAfterContentChanges` (9 changes), `testStockNeverStaleAfterLayoutChanges` (4), each compared with a fresh build's views.
+
+### 674. A test closure captured the workspace of the session the test relaunched
+`relaunchSession` makes a new window and workspace; a closure that used the class's `workspace` from before changed the old one, the key didn't change, and "stale stock used" looked like a bug in the key. Closures in `claimAfter` take `browser.workspace`.
+
+## Round 2 merge (review, #675–#679)
+
+### 675. A test host without a compositor can't show what the owner filmed
+The owner's video shows several corner hooks along the top edge and a double outline at the bottom-left during a collapse. The test host never composites (windows are ordered back, `cacheDisplay` / `CALayer.render` draw the model, not what WindowServer shows), so the build agent's "before" sheet shows only small shape changes, not the hooks. The fix was chosen so the hooks can't form whatever the on-screen mechanism was (re-stroked outlines at every size, a cross-faded or stretched stale picture): while the card moves the outline is one picture whose corners keep their drawn size, and pictures are swapped with actions disabled. Lesson: when a report comes from a screen recording, say which part the test host can and can't reproduce, and prefer a fix that removes the whole class of artefact.
+
+### 676. Measure the main-thread cost of each event in a gesture, not only the decision rules
+The swipe build agent tuned and tested the decision model and found no regression; QA found that the ONE event that claims the swipe cost 28–52 ms (building the next Space's preview sidebar, overlays, waking a page), i.e. a 2–3 frame stall exactly as the fingers start, while every other event cost 0.06 ms. That stall arrived with the smoothness round's preview sidebar and is the most likely reason the swipe "got worse" on real hardware. Lesson: for anything gesture-driven, print per-event cost (min / max) in a test with a realistic sidebar (60 rows) and keep expensive work off the claiming event.
+
+### 677. Parallel streams that all append to the lessons file conflict on every rebase
+Three streams appended sections at the end of this file; each rebase conflicted there and only there. Resolving by keeping both sides (a union) and re-ordering the sections by number afterwards is safe; code files merged without conflicts because the streams touched different areas (the swipe and switch streams were run in one worktree, one after the other, because both change `SpaceSlide.swift`).
+
+
+## Wrap-around and full-width push (round 3, #680-#689)
+
+### 680. One function decides what "the Space that way" is; wrapping it changed every caller at once
+`BrowserWindowController.swipeTarget(_:)` was the only definition of a neighbour (swipe tracker `hasTarget`, claim wake, slide `retarget`, neighbour warming, prepared previews). Making it wrap (`(index + direction) mod count`, nil for fewer than 2 Spaces) was a four-line change that moved all of them correctly; the only code that had to learn about it was code that assumed the two sides are two different Spaces (warm set, prepared stock). With 2 Spaces `swipeTarget(1) == swipeTarget(-1)`. There is no next / previous Space command or key in the app (only "Switch to Space <name>" and the dots), so nothing else wraps; those slide by the Spaces' order, last to first from the left.
+
+### 681. A prepared preview must not be keyed to a side
+`prepared[-1/+1]` held one stock per side; with two Spaces both sides would have built the same Space twice (two copies of its sidebar, ~35 ms and a few MB). A stock is a picture of the Space, its side is only its frame in `apply`, so `prepareNeighbours` skips a side whose Space is already handled and `takePrepared` looks up by Space id (as before). Result: 2 Spaces = 1 stock serving both swipe directions (tested for both), 3+ = 2.
+
+### 682. With two Spaces, reversing through zero flips the side; it must not rebuild
+The old `retarget` tore the preview down and built it again whenever the direction changed. With wrap the other direction is the same Space: rebuilding re-parented the live web view out of and back into the card (a visible hitch) for nothing. `retarget` now sees "same Space" and only calls `container.flipSpacePush(direction:)`; `previewsBuilt` and `spacePreviewsBegun` stay unchanged (asserted).
+
+### 683. Push the card by frame origins, one card width apart, on whole backing pixels
+The incoming pane and the leaving content (page pane, Split View, Easel / Note view) are moved by `frame.origin.x` only: `outgoing = -d * W * p`, `incoming = outgoing + d * W`, `outgoing` rounded to the backing scale (`WebViewHostContainerView.pushOffsets`). The two are always exactly W apart, so there is no seam or overlap at any p and no half-pixel shimmer; sizes never change, so WebKit never lays a page out again (`contentFrameChangeCount` unchanged across 30 frames, asserted). `layoutCard()` applies the same offsets, so a layout pass in the middle of a push does not snap anything back.
+
+### 684. Land with the target covering the card, then put the leaving content back
+`land()` used to call `performSwitch` while the new page was still in the preview pane; with the leaving content offset by a full card width, `show(tab:)` put the web view into a `primaryPane` that sat outside the card. `coverCardForLanding()` runs first: the preview pane fills the card (opaque card face), the leaving content returns to rest behind it, and only then the switch moves the web view in and `endSpacePreview` hides the pane, all in one turn (no second fade: `suppressNextTabBlend` stays set).
+
+### 685. Gearing: the sidebar is 1:1 with the fingers, the card follows the same progress (superseded by #690: the card is 1:1 too)
+One progress p = finger travel / sidebar width drives the sidebar contents, the sidebar preview, the colour overlays and the card, so everything arrives together and the commit rules (28 % of the width, at most 90 pt, flick) stay in points. The card therefore moves card-width / sidebar-width (about 3-4x on a 1000 pt card) as fast as the fingers; a 90 pt commit shows the page 36 % across and the settle finishes it. Chosen over progress = travel / card width, which would make the sidebar, the thing under the fingers, crawl.
+
+### 686. Pages that cannot be pushed still get a face
+Easel, Note, Split View, the start page, an empty Space and a tab whose web view is in another window or not loaded have no live page to bring in. The preview pane always exists during a push and is opaque card paper (`AereTheme.Swatch.card`, 255/253/248 light), so the incoming side is the card's own face, never white or empty; at landing the real view appears in the same turn. Building a second Easel canvas / Note editor / split for the target was rejected: two live editors of one document would both save. The push is part of the live-preview feature, so under the XCTest host it only runs with `SpaceWarming.enabledUnderTests` (as before, other suites are untouched).
+
+### 687. A test that composes web view snapshots needs every page loaded
+The first non-page-target test saw 9 white pixels: the current Space's tab was created with `load: false`, so the leaving page was an empty web view. A "no white in the card" check is only meaningful when every web view that can be on screen has painted.
+
+### 688. Tests that encoded "the ends rubber-band" were about three Spaces, not the rubber band
+Eight existing tests (list in the doc) asserted a quarter-travel rubber band, an empty `prepared[-1]`, or clamped rapid-swipe arithmetic with three Spaces. They are now wrap assertions, and the rubber band is tested where it still exists: a window with one Space.
+
+### 689. Every neighbour assumption of the form "two Spaces away is not a neighbour" needs four Spaces
+With wrap, in three Spaces every other Space is a neighbour, so a test for "a far Space reached by a dot click is not warm" has to use four (`AdversarialInstantSwitchQAE2ETests.testMemoryPressureDuringASlide...`).
+
+## Where a Space swipe may start, 1:1 card (round 3 follow-up, #690-#694)
+
+### 690. "Follows the fingers 1:1" has to be true of the card, not only of the sidebar
+24d0501 drove the card with p = finger travel / sidebar width, so on a 1000 pt card next to a 252 pt sidebar the page moved about 4x as far as the fingers (a 90 pt commit pull showed the page 36 % across). Now the card's contents move exactly the points the fingers moved (`SpaceSlideController.cardProgress(forSidebar:)`: travel / card width, clamped at 1), the same number of points as the sidebar's contents. On release the settle moves the sidebar's |p| from where it was to 1 (or 0) while the card goes linearly from where it was to 1 (or 0) (`cardMap`), so both land in the same frame; a click / command slide starts at p = 0 and 0 on both, so it is the old full push. The commit rules stayed in points.
+
+### 691. A swipe start region is decided at `.began`, from the event's place, by "not over the page card"
+`swipeStartRegion(at:)`: header, sidebar column (docked, or floating while revealed), then everything of the window outside the page card's settled rect (`BrowserRootView.settledCardRect`, the card without its checker shadow, as the layout will settle): the outer edge, which with the sidebar collapsed on the sidebar's side is reported as `edgeStrip`. Defining the page as the card, instead of listing the allowed places, means the Split View panes, the Easel canvas, the Note editor, the find bar and the notices laid over the card are all the page without any of them being named. In Aere's layout the header is inside the sidebar column in every layout (docked, floating, left, right), so there is no separate bar above the card.
+
+### 692. A prepared stock must not depend on where the sidebar is, only on what it shows
+`PreviewKey` held `sidebar.frame.origin`; a floating sidebar hidden is 8 + width + shadow points off the window and revealed it is not, so a stock built hidden failed the key check at the claim and was rebuilt in the scroll event (34.7 ms with 60 rows, measured in `SWIPE-CLAIM-METRIC edge-revealed`), and every reveal / hide scheduled two new stocks through `lastPreviewGeometry`. What the origin really changed was the look overlays' `canvas` / `phase` (the blend lines up with the window), which are not drawn until first shown. They are now two assignments at the claim (`SpaceLookOverlayView.realign`); the key holds sizes only. Side effect, deliberate: a stock built for a left sidebar is also used after the sidebar moved to the right (`SwipeClaimCost.testStockNeverStaleAfterLayoutChanges` now expects the stock to be used and checks the overlay is aligned).
+
+### 693. A reveal during a swipe lands the swipe; a hide during a swipe pulls the sidebar from under it
+`setSidebarRevealed` calls `onWillChangeSidebar`, which cancels a tracking swipe and finishes the slide, and the hide timer fires 0.35 s after the pointer left. For the swipe: `FloatingSidebarController.pointerMoved` does not reveal while `isSpaceSwipeActive()` (tracking or sliding), and `fireHide` re-arms itself instead of hiding while it is. The swipe itself never reveals or hides anything: from the edge strip with the sidebar hidden the card and the bezel move and the sidebar's preview slides off-screen with it; from the revealed sidebar it stays up and goes 0.35 s after the swipe has settled.
+
+### 694. Test the page side by what the page received, not only by what Aere declined
+For every page-card start the test asserts three things: the tracker used none of the events (`claimedEvents` unchanged), the Space did not change, and the page got them (a `wheel` listener's `deltaX` sum and `scrollX` change in the web view; an Easel's `scroll` changes). WebKit's back / forward swipe itself is not driven by synthetic events in the test host, so "not swallowed" is proved by the wheel events reaching the page, not by the history changing.
+
+
+## QA of the wrap-around, full-width push and start regions (round 3 QA, #695-#698)
+
+### 695. A settle keyed to the sidebar's progress cannot carry a card that has further to go
+`SpaceSlideController.settle` took its distance from the sidebar's progress p (clamped at 1 at the sidebar's 252 pt) and mapped the card linearly from p, so a pull past 252 pt had two faults. While the fingers were down the card stopped at 252 pt (30 % of an 830 pt card) while they went on; and on release p was already 1, `remaining` was 0 (`> 0.002` guard), so the slide landed in the same turn and the card jumped from 252 pt to the full width in one frame. Any ordinary long swipe (a trackpad swipe is 400-900 pt of scroll deltas) hit it. Now the card follows the fingers' own travel (`SpaceSwipeTracker.travel`, unclamped, clamped to the card width by the card), and a settle's distance is the larger of the sidebar's and the card's; the card is keyed by the animation's eased fraction (`cardMap = (c0, c1)`), so sidebar and card still arrive in the same frame. Tests: `testTheCardKeepsFollowingTheFingersPastTheSidebarsWidth` (490 pt pull: card 490 pt, was 252), `testLongPullsSettleOverTheirWholeDistanceBothWays` (release and cancel both settle, `.settling` after release, card moves in the first frames), `testAHugePullIsClampedToTheCardsWidth` (was 252 of 830).
+
+### 696. WebKit's colour behind a page that has not painted is a dark grey in Light and Dark alike
+A target Space woken by the push itself (a swipe within 1 s of a switch, before neighbour warming, or a click on a far dot) is a web view that is still loading. `beginBackdrop()` copied its `underPageBackgroundColor`, which measured (30, 30, 30) for a never-painted view in Light and in Dark: a dark band on a light card until the first paint. Now a view that is loading or has no URL gets the target's face colour behind it (`beginBackdrop(fallback:)`); a painted page still gets its own colour. Measured in `testAColdTargetNeverShowsWhiteInTheCardInEitherAppearance` (`PUSH-QA-COLD`: Light behind = (255, 253, 248), Dark = (29, 29, 27); before (30, 30, 30) both). A snapshot of an unpainted web view is blank, so that test reads the colour WebKit would draw (`_backgroundColor`) instead of composing pixels.
+
+### 697. "The blank face is the card colour" was not true for an Easel or the start page
+An Easel's canvas and the start page are drawn on the paper colour (247, 245, 239 light; 20, 20, 19 dark), the card is 255, 253, 248 / 29, 29, 27. The blank face that came in was always the card, so landing on an Easel or an empty Space stepped 8 levels in Light and 9 in Dark at the moment the real view appeared (`PUSH-QA-LANDING`: before (255,253,247) after (247,245,239)). The face is now chosen per target (`beginSpacePush(face:)`): paper for an Easel and for a Space with nothing in it, card for a Note, a Split View and a tab that cannot be pushed. A Space's own colour (and its Light / Dark mode) never reaches the card, so it is not part of the face (`testASpacesOwnColourNeverTintsTheIncomingCardFace`).
+
+### 698. Measure the landing frame against the frame after it
+Pushing only proves the middle of a transition. `testBlankFacesMatchTheCardInLightAndDarkAndThroughLanding` samples the card's corner at progress 0.999 and again after the switch, in both appearances, for Split View / Easel / Note / start page, and fails on a step above 5 levels (it found #697). The Split View target is the one exception it prints: its real panes' pages (green in the test) appear at landing over the paper face, because their web views are not pushed (see zen-space-swipe.md, "QA findings (round 3)").
+
+## Round 3 merge (review, #699)
+
+### 699. "Follows the fingers 1:1" has to be checked in points, per element
+The first push mapped the card to the sidebar's progress (finger travel / sidebar width), so the card ran 3–4× the finger speed; the review changed it to the fingers' own travel, and QA then found the card froze at 252 pt (the sidebar's width) on long pulls and jumped at release because the settle was still keyed to the sidebar's progress. Lesson: when two surfaces of different sizes follow one gesture, test each one's offset against the finger travel in points at several travels (short, longer than the smaller surface, longer than the larger), and the settle against each one's remaining distance.
+
+## M16a AI foundation (#700–#714)
+
+### 700. `NSTextField` always reports its text as its accessibility value
+`setAccessibilityValue` on a label is ignored for reads through `accessibilityValue()` (it returns `stringValue`), and the `override func accessibilityValue()` form does not compile on an `NSTextField` subclass. A status line that needs a machine-readable code for tests keeps it in `accessibilityHelp` (`aere.settings.ai.status`).
+
+### 701. Debug builds keep the code in `*.debug.dylib`
+A test that scans the built executable for a string finds nothing in Debug because the app target's code lives in `Aere Browser Dev.debug.dylib` next to a stub. Scan the executable and every `*.dylib` in its folder, and assert a known string (`SystemLanguageModel`) is found so an empty scan can't pass.
+
+### 702. Script build phases in the JSON project need `"kind": "script"`, and the sandbox off
+`xcprojformatter` rejects `"build-phase": "script"`; the object is `{ "kind": "script", "name": …, "run-on-every-build": true, "shell": "/bin/sh", "script": … }`. Xcode's user-script sandbox blocked reading the repo (`Operation not permitted`) until the app target got `ENABLE_USER_SCRIPT_SANDBOXING = NO`. `run-on-every-build` removes the "no outputs" warning. The formatter rewrites the file into multi-line form, so scripted edits must match that form.
+
+### 703. A guard that greps sources flags your own comments
+The first `ai-guard.sh` run failed on comments that spelled the forbidden names. Describe them ("Apple's server-side model", "the command-line tool") and keep the exact strings out of the AI sources.
+
+### 704. Observation `onChange` fires before the value changes
+Re-arming `withObservationTracking` and reading the model's availability inside the callback returns the old value. Hop to the next main-actor turn (or read in the re-armed tracking closure) before publishing the new availability.
+
+### 705. Preemption needs the original sequence number
+A preempted job requeued at the back of its priority starves behind later arrivals of the same priority. `AIQueue` keeps the job's first sequence number, so it resumes before them; the answer is delivered once, from the run that finishes.
+
+### 706. Cancelling a stream's task ends the loop without throwing
+`for try await` over a cancelled FoundationModels stream just finishes. Check `Task.isCancelled` afterwards and report `.cancelled`, or a half answer is returned as a success.
+
+### 707. Seven tabs do not fit the old settings strip
+With the `ai` tab, 7 × 86 pt overflowed 540 pt. Tab width 72 clipped "Appearance" (the audits caught it: "tab title wider than its tab"). Final: tab width 78, window width 576.
+
+### 708. Escape rules must be whitespace and case tolerant
+`</data>`, `</DATA>` and `< /data >` all close a block for a lenient reader. The escape regex is `<(\s*/?\s*)data`, case-insensitive; the replacement keeps the captured text and writes `&lt;`, so tests compare lower-case output.
+
+### 709. macOS 27 error contexts differ per case
+`LanguageModelError.Timeout` has only `debugDescription` / `metadata`; other cases carry a context size or reset date. Construct each in tests from the swiftinterface, behind `#available(macOS 27.0, *)`.
+
+## M16b Tidy Tabs (#710, #711, #715–#729)
+
+### 710. A page that finishes loading must not throw a tidy away
+The run compared every candidate's line (title and host) before and after the model worked, so a tab whose title changed (a page finishing its load, an unread count in the title) discarded a plan that was still structurally valid, often. The ids and the Today structure stamp are the check now; titles and hosts may change.
+
+### 711. A selected tab can hide in a collapsed Today folder
+Closing the selected tab (or ⌃Tab, ⌘1…9) can pick a neighbour inside a collapsed Today folder, which then is selected with no visible row. `selectTab` opens the folder first.
+
+### 715. A window undo manager without automatic groups breaks text fields
+Returning an `UndoManager` with `groupsByEvent = false` from `windowWillReturnUndoManager` made every field editor crash its undo registration ("must begin a group before registering undo"). Return it only while a tidy can be undone / redone, else nil.
+
+### 716. The on-device model never answers the mod's schema strictly
+Complete-partition answers had 0/5 strict validity on the mod's own 16-tab sets (duplicate ids, a tab in two groups, "Other" buckets, one group holding most ids). A repair step (drop unknown / duplicate ids, catch-all names, runaway groups) is needed; the strict validator stays as the first try.
+
+### 717. Groups-only schema beats the full partition
+Asking only for groups and computing the ungrouped tabs in code was faster and had the better 30-tab F1 (0.50 vs 0.41); equal on 16 tabs. One-topic-per-tab fails: labels are too specific to match.
+
+### 718. A strict answer can still be wrong
+A valid answer with an "Ungrouped" group passed strict validation. Catch-all and runaway groups now send even a strict answer through repair.
+
+### 719. The merge pass must see groups only
+Showing loose tabs to the merge pass made the model invent groups from them. Merge works on group units; a failed merge keeps the parts; same names are coalesced in code.
+
+### 720. Big sets give pairs
+At 60 and 120 tabs the model finds mostly pairs (F1 about 0.27); smaller call caps did not help consistently, so the cap stays at 40 per call.
+
+### 721. Test env vars need the TEST_RUNNER_ prefix
+Opt-in real-model knobs (`TEST_RUNNER_AERE_...`) reach the host only with the prefix; stdout of a test host is not shown, so the real test appends its `M16-TIDY` lines to a file too.
+
+### 722. A new Today header button shifts layout assertions
+`EaselSidebarSmokeE2ETests` expected the Today header to fill the room freed by the Easel button; the Tidy button now takes 30 pt of it when shown.
+
+### 723. Fix the category names first, then assign
+Asking for groups directly gives batch-dependent names and a merge pass that invents groups. A cheap vocabulary call (names only), then one assignment call whose `category` is an `anyOf` over those names plus "none", gives consistent names by construction, no merge pass, and was the best quality up to 40 tabs (clear16 7/9 pairs, F1 0.67; 30 tabs 0.59 vs 0.50). Overlapping names ("model documentation" / "developer tools") split a topic: the vocabulary prompt says categories must not overlap.
+
+### 724. A refine pass and the list form did not pay
+Offering the left-over tabs the groups ("refine") added a call and no pairs (F1 0.39-0.45). Answering the assignment as one id list per category cut the time by a third but lost quality (ambiguous16 2/9, 120 tabs F1 0.14). Content-tagging use case: twice the latency, better on one set and worse on the other; left off.
+
+### 725. Strategy per size, measured
+`.auto`: vocabulary + assignment for lists that fit one call (<= 40), groups with batches and a merge pass above. At 120 tabs the latency is 25 s (vocab: 31 s), above the 20 s target, and F1 stays near 0.26 for every strategy.
+
+### 726. Results files must append and be named per strategy
+A single results file was cleared between rounds and the first round's raw lines were lost. `tidyLog` now appends to `/tmp/m16-tidy-results-<strategy>.txt`.
+
+### 727. A new default strategy needs fake answers for its tasks
+Making `.auto` the default sent the default-suite tests to `tidyVocab` / `tidyAssign`, which the fake had no answers for, and tests that script `tidyGroups` no longer hit that task. The fake answers both new tasks; the existing tests pin `TidyTabsWindowState.defaultStrategy = .groups` and reset it in tearDown.
+
+### 728. NSWindow never asks the delegate for the undo manager once it has made its own
+`windowWillReturnUndoManager` is not a way to offer a manager later: the Edit menu asks `window.undoManager` long before any tidy exists, the window keeps the manager it made, and the delegate method (which does return the tidy's manager when called directly) is never consulted again. So Edit ▸ Undo / ⌘Z never undid a tidy (the first test only called the delegate method by hand), and the #715 guard protected nothing. `BrowserWindow` now overrides `undoManager` (the tidy's manager only while a tidy can be undone and the first responder is neither a text editor nor a web view), and handles `undo:` / `redo:` and their menu validation itself because NSWindow's own handler uses its private manager. A test of "Edit ▸ Undo" must go through `win.tryToPerform(#selector undo:)`, never through the delegate method.
+
+### 729. removeAllActions inside an undo raises
+Undoing a stale tidy through the manager (⌘Z after the user changed Today) cleared the manager from inside its own undo: "endUndoGrouping called with no matching begin". The action is already off the stack there; only the notice's button path needs the clean-up. It also left the spent action on the stack after a successful button undo, so Edit ▸ Undo stayed on and did nothing.
+
+
+## M16c Summarise Page and Ask (#730–#744)
+
+### 712. "Rendered" is not "visible": opacity, font-size 0, off-page and clipped text reached the model
+The extraction only skipped `display:none` / `visibility:hidden` / `aria-hidden`, so `opacity:0`, `font-size:0`, text pushed off the left/top edge (`left:-9999px`, `text-indent:-9999px`), zero-size `overflow:hidden` boxes, the "screen reader only" 1 px pattern and the body of a closed `<details>` all went into the prompt, where a page can hide instructions for the model that the person never sees. Reader's `innerText` has the same hole inside an article. One shared set of helpers (`ReaderExtraction.visibilityHelpers`, element ancestors memoised, text nodes checked by `Range.getClientRects` against the page's origin) now decides what Reader and the AI text read, node by node, so a hidden `<span>` inside a visible paragraph is dropped too. Not covered (no reliable CSS signal): text the same colour as its background, text covered by another element.
+
+### 713. A run must follow what makes it allowed, and an answer must follow its page
+(a) Turning the AI switch or a feature switch off, or the model becoming unavailable, left a running summary / question streaming (the foundation only re-checks a request when it starts): both sessions now listen to `AIService.statusDidChangeNotification`, cancel and show the foundation's notice. (b) An Ask answer stayed under the find bar after the tab navigated to another page (only a tab *switch* ended it); the session now watches the asked tab's address like the Summary card. (c) A long answer in a window at its minimum size overflowed the Ask card (`height(forWidth:)` was clamped by the window but the children kept their full height): the answer is now cut with "…" to the room under the find bar (`AskCardView.heightLimit`). (d) A quote that crosses a paragraph is stored with the page's line break in it, which `WKWebView.find` can never match: the chip now tries the quote with spaces, its first line, then the first 60 characters of those, before it says "not on the page now".
+
+### 730. The on-device model answers an array of strings with `[""]`
+`@Guide .maximumCount(3) var quotes: [String]` came back as `[""]` in every real run, whatever the description said (then every found answer was "ungrounded"). Three plain `String` fields (`quote`, `secondQuote`, `thirdQuote`, with `quotes` computed from them) are filled with copied sentences. Check a guided shape against the real model once (`RealPageAIE2ETests`) before building on it; the fake accepts anything.
+
+### 731. Field order is generation order
+With `answer` last the real model stopped after `quotes` and omitted `answer` ("GeneratedContent does not contain a property 'answer'", seen as `.malformedOutput`). The order that works: `found`, `answer`, then the quotes.
+
+### 732. A long copy instruction can overrun the answer budget
+"Copy whole sentences" made the model start quoting the page; the answer budget (380 tokens) ended mid-JSON. Keep the quote fields to single sentences and say "for example the sentence that mentions the number asked about".
+
+### 733. The real model paraphrases its first quote now and then
+It answered "The Alder Street Garden has forty raised beds…" while the page says "The community garden on Alder Street has forty raised beds…". The grounding check drops that quote and keeps the matching ones (2 of 3 here). The answer text is the model's wording; only the chips are guaranteed to be the page's words. A found answer with no matching quote shows no answer text at all.
+
+### 734. `</data>` in a fixture's HTML never reaches the text
+The HTML parser drops an unknown end tag, so an injection page with a literal `</data>` has no such text. Write `&lt;/data&gt;` so the text node holds the characters.
+
+### 735. A "foreign address" test needs an address the page doesn't have
+The injection fixture itself names `evil.example`, so a summary naming it is not foreign. The test uses `attacker.example.net`.
+
+### 736. A Peek owns the window's one overlay slot
+`rootView.presentOverlay` replaces the Peek's card. With a Peek open the Summary is a second `OverlayView` (`aere.summaryBackdrop`) added above it; `dismissSummaryCard` removes whichever is up and calls `overlayDidDismiss` once.
+
+### 737. Summaries stream free "- " lines, not a guided shape
+Guided output arrives as one value; free text streams, so bullets appear as they are written and Stop keeps what arrived. Ask is guided because its quotes must be checked in code.
+
+### 738. The cache key includes the tab id
+Per (tab, address, text hash). The same address in two tabs is two entries, and a changed page (new hash) never serves an old summary. 16 entries per window, dropped with the window.
+
+### 739. Fake defaults per task keep older tests intact
+Existing tests expect "Fake summary answer." for `.summary`. The page features use their own tasks (`pageSummary`, `pageAnswer`) whose default fake output is built from the prompt's blocks.
+
+### 740. Typing into a field programmatically doesn't call `controlTextDidChange`
+The Ask hint follows `controlTextDidChange`; tests set `stringValue` and post the notification (`bar.controlTextDidChange(…)`). Return is a real key through `pressReturn`, with the field editor's string set too.
+
+### 741. Notice values read `unavailable.<code>`
+`aere.aiNotice`'s accessibility value for a refusal is `unavailable.turnedOff`, `unavailable.featureOff`, `unavailable.incognito`; other failures have their own code.
+
+### 742. A quote can span elements the page's find can't join
+The chip first searches the whole quote with `WKWebView.find`; a quote over 60 characters that fails is retried with its first 60, and the chip is marked "not on the page now" only when both fail.
+
+### 743. CJK and dense text decide the chunk size
+At context 4096 a 500-paragraph Chinese page is chunked by `AITokenBudget` (1 token per character) and every request's estimate stays inside the window; the English estimate would overshoot by about 3×.
+
+### 744. Closing the find bar must end the Ask session, not just hide the bar
+`closeFind` ends the session (the request is cancelled and counted), clears the card and turns Ask mode off; a new bar starts with no history.
+
+## M16d Link previews, Ask rows and history index (#745–#759)
+
+### 714. A wait that means "stayed on the page" ends when the page leaves the screen
+`HistoryVectorIndex.cancelDwell` existed and nothing called it: the 20 s wait only checked that the tab was selected when it ended, so switching away at 19 s and back at 19.5 s indexed the page text as if it had been read for 20 s. `Workspace.reconcileHistoryDwells()` (from `refreshSelection` and `notify`) now ends the wait of every tab that isn't displayed, and a page that finished loading in a background tab starts none. The same QA pass found that the "at most 200 backfilled pages" cap counts the page just visited, that a page's own title can be megabytes (an unclosed `<title>`) and starved the model's input budget (capped at 300 characters), and that a card for a link stayed up when the pointer went straight to the next link; details in the feature doc's QA section.
+
+### 745. A preview fetch must check the address three times
+`LinkSafety.refusal(for:)` looks at the written address, `resolvesToPublicAddresses` resolves the name and refuses it if any answer is non-public, and `didFinishCollecting` checks the address the connection really used. Each redirect repeats the first two checks. Decimal (`2130706433`) and hex (`0x7f.0.0.1`) hosts go through `inet_aton`, so they are caught as loopback, not accepted as names.
+
+### 746. The loopback allowance is a test-only switch with a second guard
+Tests must fetch fixture pages from 127.0.0.1, which the fetcher otherwise refuses. `LinkSafety.allowLoopbackForTests(_:)` only takes effect while `XCTestConfigurationFilePath` is in the environment, and every test class turns it off in `tearDownWithError`. `AdversarialLinksAIE2ETests` checks that with the switch off the fixture server sees zero requests.
+
+### 747. A request cap needs the connection cut, not just the buffer
+Stopping at 2 MB while the server keeps sending still downloads the rest. `LinkFetcher.urlSession(_:dataTask:didReceive:)` appends the room left, sets `truncated` and cancels the task. Cancelling the calling Swift task cancels the URLSession task through `withTaskCancellationHandler`, so leaving the link hangs up at once.
+
+### 748. Hover callbacks need the same guard as every private WebKit call
+`_webView:mouseDidMoveOverElement:withFlags:userInfo:` is declared with `@objc(…)` in the UI delegate extension and reads `absoluteLinkURL` from the info only behind `responds(to:)`. Under the test host a synthetic hover can't be delivered by WebKit itself, so tests check that the selector is implemented and drive `handleLinkHover(url:flags:)`; the real delivery is untested.
+
+### 749. ⇧ pressed after the pointer rests must still arm the preview
+WebKit sends a hover when the pointer moves, not when ⇧ changes. `AereWebView.flagsChanged(with:)` forwards modifier changes to the tab, so pressing ⇧ over a link starts the 600 ms wait and releasing it cancels.
+
+### 750. Titles and page text are data in the prompt, never instructions
+The preview prompt carries the fetched title and text as `AIUntrustedBlock`s ("page title", "page text"). A fixture page that says "Ignore all previous instructions" ends up only in the rendered data section, after the label; the trusted text and instructions never contain it. The model's answer is cut to 25 words and 3 points of plain text.
+
+### 751. A page with no readable text must not reach the model
+A JavaScript-only page parses to under 160 characters. The service answers `needsPeek` before any model call; the card says "Open in Peek to see this page." Non-HTML answers (images, downloads) give the same message.
+
+### 752. Escape a question with unreserved characters only
+`SiteSearchEngine.url(for:)` percent-encodes everything but unreserved characters, so `&`, `#`, `?`, quotes, `%41` and non-ASCII text stay inside one `q` value (the test reads the query back and finds exactly one item and no fragment). Over 2,000 characters, or an address over 4,000, falls back to the provider's page and the Copy card.
+
+### 753. Only claim a prefill where something documents it
+ChatGPT (`?q=`), Claude (`/new?q=`) and Perplexity (`/search?q=`) are listed with prefill. Gemini, Copilot and Mistral have no address parameter this round could verify, so they open their page and show `aere.askAICopyCard`. A provider can be moved to the prefill list by changing one template in `AskProvider.prefillTemplate`.
+
+### 754. A trigger on `history` removes vectors for every clear path
+Clear Browsing Data ranges, Forget This Site, deleting rows and the host and range deletes all delete from `history`. Schema v19's trigger `history_vectors_ad` deletes the matching `page_vectors` row, and the profile foreign key cascades on profile delete. No clear path has its own vector code, so a new one can't forget it.
+
+### 755. A vector for an address with no history row would outlive a clear
+`upsertPageVector` inserts only when a history row exists (`INSERT … SELECT … WHERE EXISTS`). A title-only write never replaces a vector made from page text (`WHERE excluded.has_text = 1 OR page_vectors.has_text = 0`).
+
+### 756. Mean-pooled sentence vectors are not spread out
+In `RealLinksAIE2ETests` the real embedder scored an invented cycling query 0.92 against its page and 0.74 and 0.79 against two unrelated titles. A fixed minimum alone lets unrelated pages through, so the minimum is 0.8 and `HistoryVectorIndex.search` also drops anything more than 0.12 below the best hit. Tuned on one invented sample.
+
+### 757. The tab the user stayed on is "displayed", not "the Space's selected item"
+`Space.selectedItemID` isn't the window's live selection. The dwell check uses `Workspace.selectedItemIDs` (what any window displays, split panes included). Tests that opened a second tab found the first one's text indexed until this changed; they also read the first page's `has_text`, not a global counter, because the second page is indexed too.
+
+### 758. Settings page heights are cached: new rows change the cache
+`AISettingsPageView.height()` measures once. The Ask section was added inside `plan(applying:)`, so the measured height includes it; a hidden custom-address field is counted only when it shows (`!askTemplateBox.isHidden || !applying`).
+
+### 759. Command Bar rows have two id families
+Most rows are `aere.commandBarResult.<n>`; the Ask row is `aere.commandBarAskAIRow`. Tests read `commandBar.suggestions` (kind, title, `isMeaningMatch`) instead of looking up row views by index, so adding a row kind doesn't break them.
+
+## M17 standard benchmarks, browserbench.org (#280–#289)
+
+### 280. Asking Safari's Binary for `--version` Launched the Owner's Safari
+
+- **What happened (M17, browserbench preparation).** To note browser versions, a shell line ran `/Applications/Safari.app/Contents/MacOS/Safari --version`. Safari has no such flag: the binary started the owner's Safari as a normal app (from the agent's shell, outside LaunchServices) and the command never returned. It ran for about two minutes, during a phase that was meant to launch no browser, until that one pid was ended with SIGTERM. Safari may treat its next launch as one after a crash (offer to reopen windows).
+- **Fix.** Versions are read from files only: `CFBundleShortVersionString` / `CFBundleVersion` in each app's `Contents/Info.plist` (Python `plistlib`), and Zen's `Contents/Resources/application.ini` (`Version`) and `platform.ini` (`Milestone`, the Firefox version). `tools/bench/browserbench.py` starts browsers only through `open` with the documented arguments and never executes a browser binary itself.
+- **Lesson:** a GUI app's executable is not a CLI. `--version` on it starts the app (and for Safari, the owner's profile). Read the bundle's Info.plist instead, and never execute an app binary to "ask" it something.
+
+## Performance and dead code, 2026-12-06 (#760–#779)
+
+From `docs/features/perf-and-dead-code-2026-12-06.md` (details and measurements there).
+
+
+- **#760** `ri_pkg_idle_wkups` (what `procstat.c` and the bench call idle wakeups) read 0-4/s for a host with a ticking dashboard,
+  while `ri_interrupt_wkups` read 150/s; sum or print both before concluding a page is quiet.
+- **#761** The bench's "10 -> 30 -> 60 -> 100 tabs" idle curve is mostly which tab was opened last (an article at 60,
+  a dashboard otherwise); compare browsers at the same front page, never at the same tab count alone.
+- **#762** `tools/e2e.sh` vanished from the worktree once between two runs (reappeared via `git checkout`); a missing
+  script shows as `lockf: <path>: No such file or directory`, not as a test failure.
+- **#763** A probe that opens its tabs in the background never shows them, and a never-shown page costs nothing hidden;
+  the bench's foreground opens show each one briefly, which is what makes 99 hidden WebContent processes cost 2.5-3.6 %.
+- **#764** A lazily built service must also stay unbuilt-and-quiet after `shutDown()`: any late read of `status` / `engine` re-ran the build and started a power source and watcher nothing would stop.
+- **#765** `Workspace.historyIndex` is `lazy`: merely evaluating `historyIndex != nil` (or `historyIndex?.embedder`) builds it, so gate on the AI switch before touching it.
+- **#766** `procstat` pids can be reused between the two idle samples; key a delta on pid AND name and treat a counter that went down as a new process.
+- **#767** `plugin-container` is every Firefox / Zen helper (content, GPU, socket), so name-based process kinds overstate "content" for Zen.
+- **#769** A token scan finds few real leftovers in this code base (about a dozen unreferenced members in 68k lines); the linker had already stripped them from Release, so the binary did not shrink. Measure source lines, not bytes, for this kind of work.
+- **#770** `xcodebuild -quiet` prints `error: the following command failed with exit code 0 but produced no further output` several times on a good build; check the exit code and the product's timestamp, not that line.
+
+- **#771** Dead-stripped symbols only show real dead members when the Release build is single-file (`SWIFT_COMPILATION_MODE=singlefile`); a whole-module build deletes them in the compiler first, and an optimized single-file build still lists inlined constants as dead. Never delete from that list without a token search of the app, tests and tools.
+<!-- perf: #760–#768, dead-code: #769–#773, bench: #774–#777, spare: #778–#779 -->
+- **#774** `ps -o comm` prints the real path of a LaunchServices-started app: an app under `/tmp` (symlink to `/private/tmp`) was never found, every Aere run failed "did not start", and because the pid was never recorded the three launched copies were never killed. Compare real paths, and make every failed start kill what `open` started.
+- **#775** `?startAutomatically` is Speedometer's parameter; JetStream 3.0 starts itself only with `?startDelay=<ms>`, otherwise it waits on "Start Test" with an idle CPU, and a done-detector based on "CPU busy then idle" waits for the full timeout (25 min per browser). Give every wait a "did it ever start" check that fails in minutes.
+- **#776** Vision OCR reads the decimal point of a big number as a comma ("46,8"); stripping commas as thousands separators turned 46.8 into 468.0. Parse the score by its known shape (one decimal), refuse anything else, and confirm with a second read of the enlarged number.
+- **#777** A common window frame is not a common page: Safari's sidebar, Chrome's tab strip and Zen's "Little Zen" popup (own size in the `zen-little-window` xulstore entry) gave viewports from 1160x894 to 1400x954. Size the window until the page itself reports the target viewport.
+- **#778** A "kill the strays" step must use the same filter as the "find my process" step: matching the executable alone (Chrome, Zen) would take an owner's own instance started in the same seconds. Anything that signals a process needs an identity only this run can have (its profile path, its `--skip-onboarding`), and ownership of a shared app (Safari) is decided at the launch, not at session start.
+
+## Test-suite consolidation, 2026-12-06 (#780–#799)
+
+From `docs/features/test-consolidation.md` (method, coverage map and before/after numbers there).
+
+
+- **#780** — **The Networking process now restarts every 30 tests inside a class, not just in class `setUp`.** One WebKit Networking process runs out of sandbox extensions after a few hundred data stores (#242). With 30–90 tests in one merged class, the restart in class `setUp` alone would come too late, and downloads would start failing part-way through the class. (`AereE2ETestCase.networkRestartInterval`)
+- **#781** — **Sessions no longer wait for their data stores to be removed.** A session waited up to 3 s for WebKit to drop its stores. Now `teardownSession` / `relaunchSession` clean everything else at once (defaults suite, temp folder, in-memory passwords). Stores are swept every 30 tests and at class end, through the ledger. This was the largest single time saving. Per-class overrides that skipped the wait by hand also skipped the defaults cleanup.
+- **#782** — **`scenario("<OldClass>.<oldTest> (#lessons)") { … }` names a merged test's failures.** It overrides `record(_:)`, so every failure recorded inside it is prefixed with its name (nested names are joined with " › "). A merged test's failure still names the behaviour and lesson it guards.
+- **#783** — **Two merged classes with a same-named helper:** if the parameter lists differ, Swift silently picks the other overload. That sent adversarial routes to a 404. Compare the bodies, and rename per source when they differ.
+- **#784** — **Scenarios of one test share the fixture server.** That includes its routes, request log and cookies. Counts must start from a baseline taken in the scenario, or the scenario must start with `resetScenarioState()`.
+- **#785** — **A static hook set by one scenario leaks into the next.** Examples: a held `AereMotion` clock, `NoteEditorView.saveDelay = 30`. Reset hooks at the start of each scenario (with a `defer`) and in `tearDownWithError`.
+- **#786** — **Inside a merged test:**
+  - an early `return` ends only its scenario;
+  - an `XCTSkip` skips every later scenario, so skippable parts stay separate tests;
+  - with `continueAfterFailure = false`, a failed scenario aborts the rest.
+- **#787** — **A mutation that removes one of two layered guards survives.** Examples: native check + page script; parser prefilter + delegate; press-time check + fallback. When proving a lesson is guarded, mutate every layer.
+- **#788** — **A `.cancelled` / `claimed == false` assertion can't tell "rejected for good" from "not decided yet".** Feed the rest of the gesture and assert it still isn't claimed.
+- **#789** — **Re-measure the base before claiming a speed-up.** Per-test durations recorded before a harness fix (#781) overstated one stream's time to win by 3×. Rerun the old classes on the current harness first.
+- **#790** — **`@_optimize(speed)` does nothing in the Debug (`-Onone`) test build.** Pixel helpers over 3–4 M pixels must use vImage, `memcmp` or `memchr`, not Swift loops (187 s → 20 s). An integral image built per picture was slower than small windows around the ink pixels.
+- **#791** — **Seeding thousands of sidebar items into one Space is quadratic in the app.** `placeToday` → `renumber` re-saves every sibling, and each insert notifies. The queued writes are paid again at teardown (31 s draining at 2,000 rows). Seed across Spaces unless the test measures exactly that. (Request To: app filed.)
+- **#792** — **A speed edit that shortens a guard must keep one scenario on the real value.** Examples: a press delay, a cooldown. "Wait the shortened guard + 0.1 s, then press" doesn't prove the shipped value.
+- **#793** — **A stored `let` in an `extension` of an `XCTestCase` doesn't compile.** Use a computed `var`, or a `static let`. Old per-class stored state (scratch folders, counters) must move to the class body and be reset per scenario.
+- **#794** — **The coverage scanner reads lesson numbers as `#NNN` with three digits**, so write one-digit lessons as `#005`.
+- **#795** — **A "never appears" check over an async answer needs a positive control in the same query.** An example is a row that must arrive first. A settle delay alone passes even when the query never ran.
+- **#796** — **`FakeAIEngine` spreads a delay over the answer's words.** `setDelay(30 s)` with a three-word answer is 10 s per step. A test that waits for two steps waits 20 s. Use longer answers and shorter delays.
+- **#797** — **A memory delta after a fixed sleep is a transient, not a leak.** Wait for the footprint to settle. Confirm a suspected leak with a long run: 12 whole-page captures in a row stayed flat.
+- **#798** — **cfprefsd writes back an empty `<bundle id>.uitest.<uuid>.plist` after the test removes it.** `tools/e2e.sh` now deletes this slot's empty ones (≤ 256 bytes, an empty dictionary) after a run and prints how many are left. The harness also sweeps them every 30 tests.
+- **#799** — **Merging many old tests into one hides the test count but not the time.** Session start plus teardown is ~0.06 s, so merging alone saved almost nothing. The time came from waits (#781), slow seeding (#791), `-Onone` pixel loops (#790), and fake-engine delays (#796). Profile the slow tests first.
+
+
+## Sidebar inserts and capture pruning, 2026-12-06 (#800–#809)
+
+From `docs/features/perf-and-dead-code-2026-12-06.md`, section "Sidebar inserts and capture pruning (round 3)".
+
+- **#800** A re-numbering that saves every sibling is quadratic in the store queue, not on the main thread: `save` only enqueues, so the main-thread timer read 0 ms and the cost surfaced as a 31 s `store.close()`. Count rows written (`Workspace.itemRowsSaved`) and time the drain, not the call.
+- **#801** "Dense 0…n−1" was a convention, not a requirement: every reader orders by `(sortOrder, createdAt)`. A top insert at `lowest − 1` writes one row; the three tests that assert density only run drops, moves and a restore, so those paths (anything that places at an index) keep re-numbering the container they place into.
+- **#802** Telling every window on each of N inserts is N sidebar rebuilds (a row view per item): `Workspace.performBatch` notifies once. It has to be opt-in; tests and features read the sidebar right after a mutation.
+- **#803** Closing a gap is the same quadratic as inserting at the top (the top row's close shifted every row). Gaps are harmless for ordering; leave them.
+- **#804** `EaselRowView` / `NoteRowView.configure` set `needsLayout = true` unconditionally and it runs for every row on every rebuild, so every notification laid out every row (a text measurement each): 2.3 s of 2.9 s for 500 inserts. Mark a view for layout only when what its layout reads changed.
+- **#805** A `renumber` that compares only `sortOrder` skips a row whose container changed but whose index happens to be the same (Delete Folder moves children up; a drop keeps its old index): compare container + order (`SidebarItem.placement`), stamped by `save`.
+- **#806** A byte or count cap that is checked after every write needs a running total, not a scan: when a save leaves both totals inside the caps nothing can be pruned. Keep the total per profile on the queue; unknown after a delete or profile removal; a total over a cap runs the full scan, which re-reads the real numbers (so an outside delete costs one extra scan, never a wrong prune).
+- **#807** `uniqueName("Easel", …)` lower-cased every taken name and probed "Easel 2", "Easel 3"… one string at a time: the Nth Easel cost O(N) string builds. Read the used numbers in one pass.
+- **#808** A before/after test of persistence is stronger as a printed outline: the same script on the base commit (the app's sources stashed, a two-line shim for the new test hooks) printed a byte-identical order, which checks "same visible order" without knowing the new storage format.
+- **#809** Check a tie-break column's precision before worrying about it: `created_at` is a REAL in seconds (microsecond resolution), so rows created in the same millisecond still order the same after a relaunch. The model tests for an order-changing change are cheap (0.2 s for a 40-step script with two relaunches) because a relaunch with the same storage id reloads only the SQLite file.
+
+## Many-tab idle and browserbench fixes, 2026-12-07 (#810–#829)
+
+Details: `docs/features/many-tab-idle.md`. #828–#829 unused.
+
+- **#810 Select first, wake second.** `BrowserWindowController.selectTab` calls `Workspace.noteActivity` before it wakes the tab, so at that moment the tab has no web view. Bookkeeping that tracked only loaded tabs lost the first shown span, and a tab watched for a minute looked like a glance. Track a tab while it is loaded **or shown**.
+- **#811 Every hibernate path must reset the count.** Hibernation by the idle sweep or memory pressure is observed only at the next event; `Workspace.hibernate` calls `BackgroundTabBudget.tabSlept` so a woken tab starts a new count whatever put it to sleep.
+- **#812 A refused tab must not keep a timer spinning.** A glanced tab that has typed text or a running download refuses `checkCanSleep`; without `retryAfter` the one-shot glance timer would fire again at once. Refusals push the next look out by `max(30 s, glanceHiddenSeconds)`.
+- **#813 A callback that never comes must not stop the budget.** `checkCanHibernate` answers through WebKit callbacks; a hung page would leave the "check running" flag set. The flag expires after 10 s.
+- **#814 The old sweep protected less than memory pressure did.** It never asked `mayUnloadUnderPressure`, so a tab with a password / address banner (or the audio flag) could be hibernated after 30 minutes. It does now.
+- **#815 Compare against the page's own defaults, never read values.** The typed-text check uses `defaultValue` / `defaultChecked` / `defaultSelected` in the aere world and returns one boolean; range and colour inputs must be skipped because their value differs from `defaultValue` with nobody typing.
+- **#816 Warm neighbours count, never leave.** Evicting one would be undone by `SpaceWarming` on the next switch and would make the following Space switch slow; they stay but still count toward N.
+- **#817 Only a shown tab can be "glanced at".** A tab loaded in the background and never shown has visible time 0 but is the user's preload, and costs ~nothing hidden; it is exempt from the glance rule and last in line for the budget.
+- **#818 Every async question needs an expiry and an epoch.** A page whose content process stops answering would otherwise leave the glance timer unarmed; and an answer after `reset()` / rules off must not act on the world as it was.
+- **#819 A sequential question chain needs a per-question expiry, not only a chain expiry.** The 10 s flag guard let a new chain start but the hung tab was again first in line. Every step in a chain that waits on a web process needs its own timeout, a retry time for the one that failed, and a token that makes its late answer harmless.
+- **#820 Re-check every exemption when the answer arrives, not when the question is asked.** Selected, previewed and warm are all states that change between a request and its answer (a Space switch makes a tab warm; a click selects it). One `mayStillSleep` runs them all at the end.
+- **#821 Recompute "how many" before each step of a multi-step eviction.** The first refusal because the tab became shown already changes how many tabs are over budget.
+- **#822 OCR anchors must not be compared exactly.** "Details" read as "Det1ils" made every Zen Speedometer wait out its cap with the score on screen. Match the shape (length, prefix, one confusable character), not a similarity ratio: 0.7 also accepted "Retails" and "Detailed".
+- **#823 A second read that returns nothing is not a disagreement.** Only a different value may reject a score; an empty confirmation falls back to a repeated read of a well-formed (decimal) value, then to the accessibility text.
+- **#824 Regexes over OCR text tolerate junk after the unit** ("60fpśłąłą") but take every number from the groups.
+- **#825 Gate a benchmark's ceiling as well as its floor.** Multiply at MotionMark's tile cap printed a plausible 8,325.
+- **#826 Save partial results as they arrive.** A timeout in test k lost tests 1..k−1 because they lived in a local list.
+- **#827 A check that compares two sizes cannot see a fixed offset.** The same-corner ink test compares 130 pt squares across widths; a start moved to a fixed 200 pt is identical at every size but sits in the stretching middle of the nine-slice. Assert where the pen's ends are, not only that they don't move.
+
+## M16 AI extras, 2026-12-07 (#830–#859)
+
+Details: `docs/features/m16-ai-extras.md`.
+
+- **#830** An override whose `source` isn't the tab's `state.title` is never shown: candidates took the title from `item.title` when `state.title` was empty (a handle created before the test harness set the item's title), so the short title never appeared. Fix: the source is always `tab.state.title` (what `displayTitle` compares), empty = skipped; tests copy the item title into the state (`addTitledTabs`). Test: every run test.
+- **#831** A run that changes nothing reset the previous run's Undo: `begin()` cleared the record and the start of the run removed the notice before checking. Fix: decide first, `begin()` / remove the notice only for a run that does something. Test: second scenario of `testTidyTitlesOnRealPagesWithUndoMenuAndFreshTitles`.
+- **#832** Saving before a profile's file was read would overwrite it (and skipping the write lost the change when the app closed first). Fix: `finishLoad` re-saves a dirty profile after merging, `flush()` reads an unread profile first. Test: `testClosedTabAndDeletedProfileEntriesArePruned`.
+- **#833** "Already tidied" skipped a tab whose rules-only override was still over 40 characters, so a later manual run never asked the model about it. Fix: an existing override is skipped only when its title fits; otherwise it is a model job whose starting point is the override's title. Test: `testAutomaticModeOnLowBatteryAppliesRulesButNeverAsksTheModel` (the on-demand run after rules-only automatic work).
+- **#834** The model is shown the title AFTER the rules (no site name, no count) but its answer is checked against the ORIGINAL title as an ordered subset of words; rules only drop whole parts and counts, so the rules' result is always such a subset and the check can't refuse a legitimate cut. Test: `testModelAnswerChecks`, `testTidyTitlesOnRealPages…`.
+- **#835** `aere.aiNotice`'s value is `AIService.code(failure)` ("unavailable.turnedOff"), not the reason's own code; sidebar row labels change on the next main-actor turn (ObservationLoop), so a test reads them with `waitForRow`, never straight after `undoTidyTitles()` / a menu item. Test: the refusal and menu scenarios.
+- **#855** A hand-edited or damaged title file could put control / direction characters or megabytes into the sidebar, a NUL-suffixed key parsed as a valid id, and a linked `TabTitles` folder was written through. Fix: `TabTitleFile.isUsable` (non-empty, ≤ 2,000 UTF-16 units each, no control / format / separator / private-use scalars), keys must be exactly 36 bytes, `write` refuses a symlinked folder (a symlinked file is already refused on read and replaced on write). Test: `testQAHostileTitleFilesAreIgnoredOrBounded`.
+- **#856** Profile bookkeeping: a tab moved to another profile (`rebind` drops its handle) kept its entry in the OLD profile's file, and a file listing another profile's tab ids applied them. Fix: `sync()` re-homes an entry whose item's profile changed (both files marked dirty), `finishLoad` skips ids of items that belong to another profile. Also the automatic mode keyed its loops by `ObjectIdentifier` of the handle (an address a later handle can reuse: the new tab would be unwatched); loops now hold the handle weakly and compare identity. Tests: `testQAForeignProfileEntriesAndMovedTabsKeepTheirTitlesInTheRightFile`, `testQAAutomaticLoopsFollowSwitchesAndHandles`.
+- **#836** Stored extension handling: the model's "Kyoto temple photos.jpg" became "photosjpg" because the name was cleaned (dots removed) before its extension was cut. Fix: strip the original extension from the raw answer first. Test: `testTidyDownloadsModelNamesLongTitlesAndItsAnswerIsValidated`.
+- **#837** A too-long real title fell through to address words and named a photo "Tidy" (the path's only word). Fix: a too-long title goes to the model, an address name needs ≥ 2 tokens. Tests: `…ModelNames…`, `…RulesOnlyWhenPowerIsRestricted…`.
+- **#838** The rename must be proven against the file that finished, not only the path: size + modification date + inode are recorded at finish and compared right before `renamex_np(RENAME_EXCL)`; moved, deleted and appended files, Open / Show in Finder, and a row removed from the list all skip. Test: `testTidyDownloadsSkipsAFileThatMovedChangedOrWasOpenedBeforeTheRenameLands`.
+- **#839** Name length was counted in characters (80), not bytes: 80 four-byte characters plus an extension passed 255 bytes, and `sanitizedFilename` then cut from the end, taking the extension (a file could lose ".exe" / ".pdf"). Fix: `DownloadNaming.filename` shortens the base by bytes and keeps the extension exactly; the tidier refuses a name still over 243 bytes. Test: `testTidyNamesKeepTheTrueExtensionAndFitTheFilesystem`.
+- **#840** A burst of downloads needing the model queued one model job each without limit (deadlines then expired in the queue). Fix: `maxPendingModelJobs` = 8, the rest end `modelBusy`. Test: `testTidyDownloadsBurstKeepsModelJobsBoundedAndDoesNotRetroTidyOlderDownloads`.
+- **#841** Races and swaps hold (no bug): simultaneous finishes and a running namesake give distinct names, a symlink / directory / hard link swapped in is never followed or renamed over, Keep Original never clobbers a Finder-renamed file. Tests: `…TwoFinishingTogether…`, `…NeverFollowsASymlink…`, `testKeepOriginalNameDoesNotClobber…`, `…CancelledDownloadIsNeverRenamed`, `…NFDTitle…`.
+- **#842** History answers were empty when the question matched an open tab: the open tab's own History row scored 1.0 and the History index's "within 0.12 of the best" cut dropped every other page, then the tab's row was deduped away. Fix: `HistoryVectorIndex.searchScored` (no cut); the engine drops open-tab URLs first and applies the window itself. Test: `testSwitchesAndIncognito`.
+- **#843** A plain History row shown by the bar hid the time-limited answer for the same page ("recipe 3 days ago" listed every recipe by meaning, so the answer was deduped away). Fix: a quiet answer replaces a plain History row of its page; only a tab / pinned / favorite row beats it. Test: `testHistoryAnswersWithTimePhrases`, `testAnswersAreNotDuplicated`.
+- **#844** A 150 ms budget starved the first pass on a loaded machine (first embedding of the tab list). Vectors are written to the cache from the scoring task itself, so a pass that missed the budget still fills it for the next key; tests raise the budget except in the budget test.
+- **#845** The fake embedder stems a trailing "s" before the synonym lookup ("tickets" → "ticket"), so a synonym table keyed by the plural silently misses. Key tables by the stem.
+- **#846** An asleep test tab shows its host as title unless `tab.state.title` is set (the sidebar reads the handle's state, not `SidebarItem.title`).
+- **#847** Answers are cleared on every keystroke (not kept for a prefix like History rows): an answer belongs to the exact text.
+- **#857** QA of the Command Bar answers: (1) typing with AI off built the History index (the meaning provider touched the lazy `historyIndex` for every query) and started an answer task per key; both now check the switches first. (2) "2 days ago" stepped back 172,800 s: across a daylight-saving change that is the wrong day. (3) A time-limited question read the frecency top 20 of the text matches, so yesterday's low-ranked page was missing in a long History; windowed questions now read the newest 5,000 rows and filter. (4) `https://x.com/a?` was a question and could lead above the address row. (5) Answer scoring ran on after its keystroke was superseded (a detached task is not cancelled by its parent). (6) Raw titles (newline, bidi override, 5,000 characters) went into rows. Tests: `AIExtrasE2ETests+QA.swift`.
+- **#848** A second overlay above the Peek had its own backdrop, anchor and Esc path (`peekOverlay`) beside the Peek's: three places had to agree on who closes first and what survives a Peek replace. Fix: the Peek card owns the panel (`showSummary` / `hideSummary`); one `dismissSummaryCard()` branch; Esc asks `isSummaryInPeek` first. Test: `testSummaryInsideThePeekCard` (Esc closes panel, Peek stays).
+- **#849** A panel that grows with the bullets would resize the Peek's web view on every streamed line. Fix: fixed 200 pt band, one pane resize at open and one at close; content clipped. Test: same, page request count unchanged.
+- **#850** A cancelled-count check right after pressing races the request: before the model request starts there is nothing to cancel (page text is still being read). Wait for the request first, then navigate. Test: same.
+- **#851** Expand to Tab: the session's tab no longer matches `tabForAI` when the Peek is cleared, so `validatePageAI` (via `updatePageMenu`) cancels the summary; decided not to carry it into the tab.
+- **#852** A queued job's deadline was only checked at dequeue: the only timer belonged to the RUNNING job, so a job with a 0.3 s deadline behind a 1.5 s job failed after 1.5 s (a 30 s job: after 30 s). Fix: one timer for the earliest pending deadline that removes and fails due jobs. Test: `testQueuedRequestsTimeOutAtTheirDeadline` (first two scenarios: timing 0.3 / 0.25 and 0.6 s, deadline order, deadline-less job still runs).
+- **#853** A preempted job must keep its original deadline when requeued (the deadline lives on the `Job`, `insert` re-adds it, `startNextIfIdle` re-arms the timer). Test: low job (0.6 s deadline) preempted by a 1.2 s high job times out at ~0.6 s and never restarts.
+- **#854** A running job at its deadline: execute's task-group race cancels the engine call; the fake counts the cancellation and the stream stops delivering. The timer hook `hasDeadlineTimer` proves nothing lingers after every scenario. Test: fourth scenario (10-step 5 s stream, 0.8 s deadline).
+- **#858** Peek-summary QA found no product bug; two test traps: compare a request's text with words unique to each page ("Harbour Light" is inside "Harbour Lighthouse"), and the fake's cancel counter only moves once the model request exists, so wait for the request before Back / Expand and then for the cancel. Tests: the three `testPeekSummary…` methods.
+- **#859** Tidy Tab Titles with the real model: batches of 20 made the model drop only the site name (20 of 30 answers over 40 characters, rejected by the check); batches of 10 and a task line that says "at most 40 characters: keep only the main phrase and cut the rest" raised accepted answers from 33 % to 87 %. Cause: long batches and a limit stated only once; fix: `maxTabsPerCall` 10 + `TabTitlePrompt.trusted`; test: opt-in `testRealTidyTitlesAnswerAcceptance`, fake `testBatchesOfTwentyAndExclusions` now expects 10 x 4 + 5.
+
+
+## Adblock, Miniplayer, Extensions Parity & Floating Sidebar Hide, 2026-12-08 (#860–#873)
+
+Details: `docs/features/adblock-miniplayer-extensions.md`.
+
+- **#860** `AdguardTeam/SafariConverterLib` ships a SwiftPM build tool plugin (`GenerateVersion`) that fails `xcodebuild` without `-skipPackagePluginValidation`, and `SafariCbBuilder` caps single-call output at 150,000 rules. Fix: pass `-skipPackagePluginValidation` in `tools/e2e.sh` and `tools/make-aere-browser-dmg.sh`, batch raw filter lines at 40k per pass while preserving cross-batch `#@#` and `$badfilter` exceptions, and shard under 50k rules per `WKContentRuleList`.
+- **#861** Naive string checks on injected CSS (`#$#` / `:style(...)`) are bypassed by CSS comments (`u/**/rl(...)`, `@im/**/port`), CSS hex escapes (`\75\72\6c(`), and closing-brace breakouts. Fix: `ExtendedCssEngine.isSafeStyleContent` scans raw bytes, quote-aware comment-stripped bytes, and quote-agnostic comment-stripped bytes with a full CSS hex/backslash unescaper before allowing any rule.
+- **#862** `$removeparam` rules with `$third-party`/`$3p` modifiers must not strip top-level main-frame navigations, cross-list `$badfilter` must survive `merge(_:)`, and a server returning a 302 back to the stripped parameter must not cause a redirect loop (`WebKitTab.lastCleanedNavigationURL`).
+- **#863** Reloading configured filter lists left `FilterListManager.phase == .ready` synchronously before `updateTask` ran, and allowing loopback HTTP unconditionally in `isAllowedURL` risked SSRF in production. Fix: synchronous `.updating` phase transition with `reloadGeneration` + `withTaskCancellationHandler` in `CappedFetcher`, gate loopback HTTP strictly on `allowLoopbackHTTP` (tests only), reject URL credentials, and re-sanitize persisted custom URLs on load.
+- **#864** CSS Transforms Level 2 (`translate`/`rotate`/`scale`), `container-type`, `position: fixed/sticky` ancestors, `html`/`body` overflow, and high `z-index` siblings break `<video>` fullscreen isolation inside a reparented `WKWebView`. Fix: walk ancestors neutralizing all containing-block properties into a restoration map, verify visibility with `document.elementFromPoint`, and observe `documentSerial` to auto-dismiss if the hosted tab navigates away from the video.
+- **#865** Reparenting a `WKWebView` back from `MiniplayerPanel` to `TabPaneView` must detach from the panel before checking `webView.superview == nil`, restore `layer.anchorPoint` cleanly to avoid frame drift, and reset `view.layer?.transform = CATransform3DIdentity` inside `TabPaneView.attach`.
+- **#866** Ultra-wide `240×80` miniplayer frames overflowed fixed HUD layouts, and coalesced/out-of-order `scrollWheel` / `magnify` phases or `NaN`/`Inf` magnifications caused snap glitches. Fix: unified `computeHUDLayout()` with compact/side-by-side fallbacks, strict pan/pinch mutual exclusion, non-finite & degenerate `CGRect` guards, and resetting scrub/drag state on mid-operation dismiss.
+- **#867** `BrowserRootView.setSidebarRevealed(_:)` relied on `NSAnimationContext.runAnimationGroup` with `allowsImplicitAnimation = true` around `layoutSubtreeIfNeeded()` on non-layer-backed views, causing the hide completion handler to fire immediately and vanish the sidebar without sliding out. Fix: explicit `CABasicAnimation(keyPath: "transform.translation.x")` on layer-backed `[floatingShadow, sidebar, header, resizeHandle]`, keeping views visible while `slidesInFlight > 0`, sampling `layer.presentation()` for zero-jump mid-slide reversal, and guarding completion with `slideGeneration`.
+- **#868** `WKWebView` cancels navigations to `webkit-extension://<uuid>/...` unless initialized with the owning `WKWebExtensionContext.webViewConfiguration`. Fix: `WebKitTab` adds `"webkit-extension"` to `webSchemes`, queries `ExtensionRuntimeHook.extensionWebViewConfiguration(for:profile:)`, and swaps `webView` when crossing into or out of an extension origin.
+- **#869** `WKWebExtensionControllerDelegate` tab/window creation methods (`openNewTabUsing`, `openNewWindowUsing`, `duplicate`) must enforce profile and `hasAccessToPrivateData` isolation, clamp hostile window frames, reject `NaN`/`Infinity`/`0` zoom factors, and avoid emitting false `.pinned` events on Favorite tabs.
+- **#870** In-place extension updates must reject production localhost `update_url` SSRF, refuse downgrades or version lies, abort Omaha XML containing DTD entities or mismatched multi-`<app>` blocks, guard concurrent installs/removals, and clear stale `updateURL`/`sidePanelPath` fields on upgrade.
+- **#871** Untrusted extension archives can embed forged `_aere_meta.json` or `_aere_shim.js` files to impersonate shimmed extensions or bypass `nativeMessaging` gating. Fix: wipe both files on unpack (`replaceExisting: true`), reject direct `com.aere.internal.shim` messages from unshimmed extensions, and gate OS `NativeMessagingHosts` strictly on `declaredNativeMessaging` from the original manifest.
+- **#872** `chrome.identity.launchWebAuthFlow` must break delegate retain cycles (`IdentityAuthSession`/`IdentityAuthDelegate`), block production loopback SSRF and non-`https` navigation schemes, and enforce exact redirect-URI origin/path boundaries instead of naive string prefix checks.
+- **#873** `NativeMessagingHostBridge` must reject manifest symlinks escaping the host directory, non-regular files, > 1 MiB manifests, and wildcard origins, ignore `SIGPIPE`, and follow `SIGTERM` with a `SIGKILL` fallback so unresponsive host processes never zombie.
+
+
+## Fix round 2026-12-08: floating sidebar hide, ad block, miniplayer, extensions (#880–#949)
+
+The 2026-12-08 round (#860–#873) shipped broken in real use. Details per area: `docs/features/fixround-2026-12-08-sidebar.md`, `…-adblock.md`, `…-miniplayer.md`, `…-extensions.md`. **#867's root cause was wrong** (the hide did move; its curve put it off screen in ~2 frames, #880), and **#864 / #865 describe a design that was removed** (the miniplayer no longer restyles the page or resizes / transforms the web view, #910–#919).
+
+- **#880** A slide-out must spend its visible time on screen. `fastStart` (0.2, 0.9, 0.25, 1) on a 272 pt hide put 44 %
+  of the sidebar past the window's edge in the first 60 Hz frame and finished the motion off screen after ~75 ms of
+  150 ms: it read as a pop, while the same curve read as a slide on the way in (its soft landing is on screen). Leaving
+  uses `AereMotion.Curve.exit`; check the visible width per frame, not just the duration.
+- **#881** "An animation is attached" is not "the user sees motion". `layer.animation(forKey:) != nil`, `slidesInFlight == 1`
+  and `isHidden == false` all held for an animation that was invisible after two frames. Test the composited position
+  mid-flight (presentation frame or real frames) with a long override on the real clock, and pixels in the window.
+- **#882** A flag named "animated" must be computed from what happened. `lastSlideAnimated = !reduceMotion` was true in
+  the bare test host where every slide was instant, and a test asserted it as proof of sliding.
+- **#883** A collapse change taking over a floating slide must start from the slide's current place: expand mid-hide
+  used `wasRevealed ? 0 : 1` and jumped a half-visible sidebar to the edge. `h0 = 1 - floatingShownFraction`.
+- **#884** Reversals continue from the current value. With a hand-driven slide the state is one number
+  (`floatingShownFraction`); the reverse covers the distance left at the same pace. Pointing at the still-visible part
+  of a leaving sidebar brings it back (the 8 pt edge strip alone was a small target while it leaves). QA: a reversal within 0.001 of its target snaps to it (frame change < 1 pt).
+- **#885** Drive the real path in tests: ⌘S through the window, mouse-moved `NSEvent`s through `window.sendEvent`
+  (`pointerEventInterceptor`), the controller's own hide timer. Calling `setSidebarRevealed(false)` directly skipped the
+  0.35 s timer and every hold rule.
+- **#886** For a moving AppKit view, move the view's frame from a display link rather than animate the backing layer's
+  transform: the layout is then the truth at every tick (hit testing, accessibility, tests reading `frame`), there is no
+  model jump committed before the animation, and landing / reversing / window close are plain assignments.
+  (Follow-up) The public `BrowserRootView.finishTransition()` now lands a floating slide as well as a collapse: a Space swipe begun mid-reveal realigned its preview to a mid-slide frame. The view's own callers use `landCollapseTransition()` so reversals still start where the sidebar is. Test: `SpaceSwipeE2ETests/testASwipeStartedMidRevealLandsTheFloatingSlide`.
+- **#887** Diagnosing "no animation" reports: sample `layer.presentation()` (position and `transform.m41`) every
+  ~40-150 ms with a 1.2 s override and print it. It separated "nothing moves" (would show a jump) from "moves, but
+  invisibly" (this bug) in one run, and showed the pre-626e4df implicit animation also survived a forced layout pass.
+- **#888** `CALayer.render(in:)` of the root's presentation layer draws AppKit views' layer contents in the test host
+  (flipped in y, x unchanged), enough to check where ink is. Limit the compared band to where the moving view travels:
+  the start page's animated mark changes between captures. QA (extends #886-#888, block full): interruptions mid-slide (resize, width, side flip, anchored card, history card, ⌘S twice, window ordered out / closed) are cheap to test on the real clock with a 1 s override and one `assertFloatingConsistent` (no slide, no link, flag == visibility == frame); all held.
+- **#889** `SidebarCollapseE2ETests/testCollapsingDuringASwipeAndWithOverlaysCommandBarFindBarOrPeekOpen` failed once in
+  three area runs (presentation x 260 vs model 8 for the page container after a held collapse with the Command Bar open)
+  and passed 2 / 2 alone: some implicit animation context can still catch the container's frame change (#430 / #460
+  family). Not caused by the floating slide (it never touches the container); left for the area owner. QA: 5 / 5 alone; see Verification.
+- **#890** A test that waits for "lists active" before opening its tab proves the steady state only. The window between launch
+  and "lists active" is where restored tabs load; test it with the lists already on disk and a tab opened at once, and count
+  what the **server** received.
+- **#891** Re-converting downloaded filter text on every launch is a correctness cost, not only a CPU cost: until the plan
+  exists the tab loads unblocked. Persist what compiling needs (shard hashes, which WebKit keeps compiled by identifier) and
+  the small advanced rule sets, key them by list identity, and treat a missing compiled shard as "fall back", never as "no lists".
+- **#892** A placeholder plan and the real conversion must be reconciled without a version bump (nothing compiles twice) and
+  without losing the lists if the placeholder's compile fails after the real plan already replaced it.
+- **#893** `compileContentRuleList` is not needed to reuse a shard: `contentRuleList(forIdentifier:)` returns the compiled list
+  from disk; an empty rules array must therefore be a lookup-only call.
+- **#894** Counting skipped filter lines by reason is how to see real coverage; 31 of 32 common uBO scriptlets were being
+  dropped silently (the skipped count in the card said only "skipped").
+- **#895** `json-prune-xhr-response` with `responseType = 'json'` cannot read `responseText` (it throws); prune the parsed
+  `response` object instead.
+- **#896** `git stash` is shared by every worktree of the repository: `git stash push` / `pop` in one worktree can pop another
+  worker's stash. Copy files aside instead.
+- **#897** A wrapper that rebuilds a `Response` must carry over `url`, `redirected` and `type` (they have no constructor
+  parameters; use `defineProperty`), drop length / encoding headers for a body it rewrote, and pass streams (event-stream) and
+  opaque / binary responses through untouched.
+- **#898** Anything read back from disk that becomes a file name, a WebKit identifier or script text (plan cache hashes,
+  scriptlet names) is untrusted input: validate shape, count and membership in the vetted set, not only the cache key.
+- **#899** A status that flips to "ready" must be tied to the version WebKit reported compiled, not to the plan swap; and a test
+  that counts server requests across a relaunch must wait for the restored tab's own load first (#890).
+- **#900** WebKit's content-rule-list action callback reports a preloaded resource twice (preload scanner and the real load); a raw counter said 5 for 3 blocked resources. Count distinct URLs and test against the fixture's request counts.
+- **#901** `NSTextField.accessibilityValue()` returns the visible string even after `setAccessibilityValue`, so a test cannot read a separate number from it; make the visible text carry the number and assert on it.
+- **#902** The `tools/e2e.sh` summary does not print `print()` output of tests; the `REAL-ADBLOCK` lines are in the xcodebuild log under `/tmp/aere-dd-slot<N>/Logs/e2e/`.
+- **#903** "Is it working?" needs a number that can fail: a real-list test must compare blocking OFF against ON on the same page and fail when ON blocks nothing, otherwise a silently broken pipeline still passes.
+- **#904** Compare resource-timing entries, not bytes: a cache hit still produces an entry, and a rule-list-blocked request produces none, so OFF-then-ON in one profile is a fair comparison.
+- **#905** Reset per-page state on `didCommit`, not when a navigation starts: until commit the old page is still on screen and loading, and a navigation can end without committing (204, download, error, Stop).
+- **#906** A single `onChange` closure on a shared model breaks with two views (the second overwrites, the first's cleanup clears it): use a token-keyed observer set.
+- **#907** Anything named by the hash of generated text (compiled rule lists, caches) needs that text in a canonical
+  order: a third-party converter's output order is not a contract (here it varied between runs in one process), and a
+  cache that "usually matches" fails one launch in a few — run such tests with `-test-iterations` before trusting a pass.
+- **#910** Never present a page's video by rewriting the page (inline `!important` styles on the video, its
+  ancestors and their siblings): crop the live web view instead — the web view keeps its pane size inside a
+  clipping view whose bounds are the video's rect. The page can't notice.
+- **#911** Players that lay themselves out from their own box (padding-top aspect boxes, absolute children,
+  resize / timer handlers writing `style="width; height; left; top"`) collapse when an ancestor is forced to
+  `position: static`, and then overwrite the forced video size: YouTube's `#movie_player` went to height 0.
+- **#912** `navigator.mediaSession.callActionHandler({ action: 'play' })` doesn't throw when the page has no play
+  handler, and WebKit's fallback only plays an element with an audio session: a video without an audio track
+  stayed paused. Play the element directly when it is still paused shortly after.
+- **#913** A layer transform scale is invisible to AppKit: `visibleRect` and `convert` reported 360 × 202.5 of a
+  layer drawing 960 × 540. Use bounds scaling on a superview when a web view must be shown scaled, and test with
+  both AppKit and Core Animation geometry.
+- **#914** Resizing a web view to a fixed "reference" width fires `resize` twice per round trip and flips
+  responsive layouts (YouTube's two columns become one below ~1,017 px). Keep the pane size.
+- **#915** Take the web view in the same turn as the tab switch (from the tab-blend ghost in the real app; the
+  blend lands when its ghost loses the view) so the page never leaves a visible window; probe the page afterwards.
+- **#916** Assert what the user sees, not the mechanism: presented frames (`requestVideoFrameCallback`), the
+  video's box, `visibleRect` against the video, page geometry before / during / after, and every mutation the page
+  didn't make itself. The old tests asserted `position: fixed` and `transform.m11` and passed with a black panel.
+- **#917** A `window.scrollTo` dispatches its `scroll` event at the next rendering update: arm page-side counters
+  two animation frames later or the test's own scroll is counted (a flaky "1 scroll event").
+- **#918** A fixture that holds the motion clock (`AereMotion.durationOverride` / `holdsClock`) must reset it in
+  the class's `tearDownWithError`: an assertion with `continueAfterFailure = false` skips `defer`.
+- **#919** Under the test host transitions are instant, so the real app's tab-blend path (web view in a ghost for
+  0.10 s) is only covered when a test turns the blend on.
+- **#920** Miniplayer HUD play / pause acted on "the first playing element", so a muted hero loop on the page was paused. Fix: `__aereMedia.play` / `pause` / `toggle` take the element the panel shows.
+- **#921** The 120 ms play fallback (#912) was fire-and-forget and resumed a video paused right after. Fix: a cancellable pending intent.
+- **#922** The panel kept a paused video while another one played with sound. Fix: the probe re-chooses the video on each poll.
+- **#923** A web view taken out of the tab-blend ghost mid-fade kept `visibilityState == "hidden"` (timers throttled, silent video paused): `endTabBlend` hid the ghost inside AppKit's `willRemoveSubview`, leaving `isHiddenOrHasHiddenAncestor` stale. Fix: `WebViewHostContainerView.endTabBlend` hides the ghost on the next main-queue turn when the outgoing view is leaving (also covers close / drag to another window / Split View mid-blend); `MiniplayerPanel.repairStaleHiddenFlag` stays as a belt.
+- **#924** "Playing" is the page's claim: a buffering stream has `paused == false`, a clock stuck at 0 and no frames. Real-site tests wait for a moving clock (and count `requestVideoFrameCallback` frames) before acting.
+- **#930** Chrome starts a native messaging host with the caller's origin (`chrome-extension://<id>/`) as `argv[1]`
+  and the host's folder as working directory; `Process.arguments` excludes `argv[0]`, so `[executable.path]` handed the
+  host its own path. Hosts that check the caller refuse it. Test by having the host echo `sys.argv[1:]`.
+- **#931** Only a CRX3 signature proves a Chrome extension id. Gecko ids, a manifest `key` and store slugs are
+  self-declared; never store or match them as `chrome-extension://<id>/` (hosts registered for real Chrome extensions
+  live in folders Aere searches). Keep a proof (store source or a marker written after verification, never one shipped
+  in the package).
+- **#932** Starting a program on the Mac needs its own consent, per host and extension, naming the executable; the
+  install-time `nativeMessaging` grant isn't that. Store answers as `nativeMessaging:<host>` and keep such entries out
+  of WebKit's permission set.
+- **#933** A missing metadata file must not mean "allowed": fall back to WebKit's parsed manifest, never `?? true`.
+- **#934** `WKWebExtensionContext.baseURL` is random per context unless set; setting `uniqueIdentifier` doesn't fix
+  it. Set `baseURL` from a stable id before loading or every reload / relaunch moves the extension's origin (and its
+  web storage) on a persistent controller.
+- **#935** Storage paths come from `AereBuildIdentity` (`storageFolderName`), never a literal app name, or Dev and
+  Release share files.
+- **#936** A system notification posted by a feature needs routing data in `userInfo` and the app's single
+  `UNUserNotificationCenter` delegate must dispatch it; a test-only `simulate…Click` hides that no real click arrives.
+  Drive clicks through the same entry point the delegate uses.
+- **#937** Prove a manifest rewriter by loading the rewritten extension in a real `WKWebExtensionController` next to
+  an unrewritten twin and comparing WebKit's errors and behaviour, not by reading the rewritten files.
+- **#938** Every `isTesting` branch is a place the suite doesn't test the shipped app: list them with the real-app
+  behaviour, and give the important ones (persistent controllers) at least one test on the real configuration.
+- **#939** `chrome.identity` redirect URLs are registered by providers against the Chrome id
+  (`<id>.chromiumapp.org`); a per-install UUID domain can't sign in to real providers.
+- **#940** A fixture that copies the page you expect is not the page you get. AMO shows a different button to non-Firefox browsers; only a test against the real page found that "Add to Aere" never appeared there. Keep a real-DOM check for every script that rewrites a third-party page.
+- **#941** A script that observes attributes must never write an attribute that already has that value: `setAttribute` with the same value is still a mutation record, which makes a self-triggering loop.
+- **#942** Anything a page can rewrite (dataset, attributes, `el.click()`) is not an authorisation. Read the id from the address at click time and require `event.isTrusted`; the native side checks the same id against the page's own address.
+- **#943** Blocking from a freshly installed declarativeNetRequest extension starts several seconds after the install (uBlock Origin Lite: about 6 s). A test, and a user, who loads a page right away sees ads; wait and reload.
+- **#944** A denied permission card still installs the extension (with the permissions denied); only dismissing the card installs nothing. Tests that "deny" must remove the record afterwards.
+- **#945** Never present a second modal card from a feature that can be triggered by a page / extension without
+  queueing: presenting one dismisses the first, which reads as "no answer" to its waiters.
+- **#946** WebKit drops messages an extension posts on a native port before the delegate's completion handler runs.
+  To wait for the user, complete first and close the port with an error if the answer is no; test it with a message
+  posted right after `connectNative`, not with a mock.
+- **#947** A routing key identifies the owner of a notification; validate the rest after deciding who owns it, and
+  consume malformed ones instead of passing them on.
+- **#948** Every address inside a store's own JSON answer is untrusted data. "https" is not a host rule: the AMO file address came from the metadata and was accepted on any https host. Name the hosts the real service uses, hold redirects to the same rule, and keep the fixture (loopback) path on its own rule so tests still run.
+- **#949** Decide what an update may touch by where the record came from (`sourceStore`), not by what its id looks like: a self-declared Gecko id can be shaped like a Chrome id. And an update is a new permission request: applying it must not make the user's earlier answer stand for permissions they never saw.
+
+## Overnight performance and size round (2026-12-08/09)
+
+Details: `docs/features/overnight-perf-core.md` (#1000–#1019), `overnight-perf-shell.md` (#1020–#1036),
+`overnight-perf-features.md` (#1040–#1043, #1050–#1052).
+
+### Core (#1000–#1019)
+
+- **#1000** XCTest's `await waitUntil` polls with `Task.sleep(25 ms)`, which wakes the main run loop about 10 times a
+  second and runs about 20 timer passes. Idle probes must count wakeups inside a nested `RunLoop.main.run(until:)`. There,
+  the app with 100 unloaded tabs wakes 0.4 times a second.
+- **#1001** Waking a tab costs ~21 ms. About 18 ms of that is WebKit creating the page on the first navigation: the same
+  with a bare `WKWebViewConfiguration`, the same when restoring `interactionState`, and 0.3 ms for a second navigation.
+  Our configuration, KVO, occlusion switch and audio observer add under 0.5 ms. A pool with a prewarmed process was not
+  faster in the probe.
+- **#1002** Per-item main-actor hops multiply. `FaviconStore` did one hop, two PNG decodes and one walk over the open
+  tabs per origin, so 100 restored sites cost 40 ms of main-thread CPU. One batch per turn, decoded off the main actor,
+  costs 13–14 ms. Check dedupe sets before expensive keys (the SHA-256 file name was computed even for an origin
+  already being looked up).
+- **#1003** A negative cache needs its invalidation listed next to it. `diskMisses` is cleared where icon files are
+  written (`store`) and where they are removed (`removeAll(for:)`). Nothing else writes those files.
+- **#1004** Measure before coalescing. A 48 MB download at full speed produced only a handful of progress values, and
+  limiting its main-actor hops to one at a time changed main-thread CPU within noise (36.0 → 33.9 ms), so it was
+  reverted.
+- **#1005** The 100-tab launch delta (~56 ms over a 1-tab launch) is not in the store, `Workspace` or handle creation
+  (about 5 ms together). The sidebar's row building is where it goes (see #1036).
+- **#1006** A favicon batch or fetch that started before `removeAll(for:)` could finish after it: the disk batch
+  refilled memory for a deleted profile, and a slow fetch wrote icon files into the freshly deleted folder. Fix:
+  `FaviconStore` keeps a per-profile generation bumped by `removeAll`; queued disk reads and fetches carry the generation
+  they started under and are dropped (the fetch also removes the folder again) when it changed. The profile is not
+  tombstoned, because Clear Browsing Data also calls `removeAll` for a profile that lives on.
+- **#1007** A truncated or corrupt icon file on disk blocked the icon for 7 days: it counted as "from disk", failed to
+  decode, and the origin went into `failures` so the network was never asked. Now a disk file is accepted only if both
+  PNGs decode (and are at most 256 px a side, so a tampered tiny PNG claiming 100,000 px is not decoded), else the icon
+  is fetched and the file overwritten; an undecodable file seen by a lookup counts as a disk miss.
+- **#1008** `ContentBlocker.list()` and `filterShard()` checked `isShutDown` only before suspending, so a `shutDown()`
+  landing in that suspension still compiled into a folder about to be deleted (the #348 symptom). Fix: check again after
+  those awaits (throws `CancellationError`, counted in `compilesSkippedAfterShutDown`). A shutdown flag checked only
+  before an await doesn't cover the work after it.
+- **#1009** A pending prompt is answered exactly once with "no" on close, crash, commit and new address; the commit
+  cancel list is permission, notification permission and form resubmission only (a JS dialog survives a commit), and a
+  new address cancels only a form-resubmission prompt. `cancelPendingPrompt()` keeps that order: answer, then clear.
+- **#1010** A name-count scan over a code base that already went through several size passes finds nothing dead; the
+  honest size wins are duplicated blocks (two button classes, three row mappers, two script runners, two path matchers),
+  and they are worth ~30 lines, not hundreds.
+- **#1011** A shared helper that now builds path + query only for rules with a valid pattern must still treat an invalid
+  pattern as "applies"; the parity test pins that against the pre-refactor code.
+- **#1012** A test that needs a stored row the API can't produce (an unparseable URL) closes the store, edits the file
+  with raw SQLite, and reopens it; vectors need `VectorMath.encode` (half floats), not raw Float bytes.
+- **#1013** Proving a parser refactor unchanged needs an oracle: port the old function into the test and compare on a
+  table of hostile inputs (empty values, repeats, nan / inf, hostile storage ids). It is cheap and needs no session.
+- **#1014** The `#$#` and `:style()` splitters (#861, security-sensitive) were merged onto one walker; to prove them
+  unchanged the old and new splitters were compiled side by side outside the app and compared on 1,000,000 inputs (400k
+  random, 600k mutated real rules): 0 differences. Fuzzing old against new is stronger evidence for a parser refactor
+  than the E2E tests alone.
+- **#1015** With filter shards compiled once for all profiles, per-site, per-profile and per-Space switches cause zero
+  shard recompiles and incognito uses the same shards (`filterShardCompileCount` unchanged across the switches).
+- **#1016** Content blocking kept a per-profile shard path (filter shards compiled per profile with a "sites switched
+  off" trailer) that could never run: `WebContentServices.blockingRuntime` was set once, at init, to the
+  FilterListManager through a cast that always succeeds, and `FilterListManager.applyBlocking` always returned true, so
+  the fallback was unreachable. Fix: call FilterListManager directly and compile the shared shards once. Check what a
+  hook can actually be set to before keeping code for the case where it is missing.
+- **#1017** Shortening an assignment inside an init closure broke the build: in a Swift 5 closure the bare `profileID`
+  names the init parameter, not `self.profileID`. Keep the explicit `self.` where a parameter has the same name.
+- **#1018** `guard … else { return completion?(nil) }` doesn't compile in a Void function: an optional-chained call is
+  `Void?`. Keep the two-line form for optional completions.
+- **#1019** Keep a per-row SQLite read's mapping in one place (`rows(_:_:_:)` plus a record `init?(row:)`), and make
+  those inits `nonisolated`: under MainActor default isolation a row init used inside a `read { }` closure is otherwise
+  main-actor-isolated (a warning now, an error in the Swift 6 mode). Multi-statement `rows` closures that `return nil`
+  need an explicit `row -> T? in`. Before inlining a "single-use" helper, grep the whole file (`upsert(profile/space)`
+  was also used by `seedDefaultsIfEmpty`).
+
+### Shell (#1020–#1036)
+
+- **#1020** A layer `contents` `CGImage` that isn't in the window's colour space and BGRA order is converted pixel by
+  pixel by Core Animation at commit, on the main thread, every time it is set. Make such pictures in
+  `window.colorSpace` with `premultipliedFirst | byteOrder32Little`. Found with `sample` (`CA::Render::copy_image`).
+- **#1021** A crossfade between two looks that paint the same pixels needn't repaint: decide per view from what it
+  paints, not from "a fade is running".
+- **#1022** AppKit redraws a layer-backed view (and its text subviews) whenever its place in the window changes,
+  whatever `layerContentsRedrawPolicy` says; a long list of views costs O(rows) per insert above them (300 rows: ~38 ms
+  per insert). Not fixed; a visible-rows-only list would be the fix.
+- **#1023** Reusing views across a view-model switch must re-read the model synchronously: an `ObservationLoop` catches
+  up one main-actor turn later, which can be after the view is back on screen (the probe caught it).
+- **#1024** A window colour space that is not RGB (generic grey) gave `CGContext` no context for the ARGB picture, so no
+  strip got a picture. `EdgeStripsView.pictureColorSpace` returns the window's space only when its model is RGB, else
+  sRGB. Defensive; real display profiles are RGB.
+- **#1025** Comparing a live row's pixels with a detached fresh row's differs for text / glyphs in a dynamic colour
+  (`inkSecondary`) with or without parking, so the test compares those rows by structure and the rest by pixels.
+- **#1026** Sampling the window's outer edge compares the bezel, which differs per theme: sample inside the sidebar.
+- **#1027** An ordered-back test window doesn't always call `updateTrackingAreas` after a resize; call it (twice) to
+  prove a refactored helper replaces its tracking area rather than adding one.
+- **#1030** Under `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor` a shared NSView base class needs an explicit
+  `nonisolated deinit {}`; its implicit deinit is MainActor-isolated and a subclass's `nonisolated deinit` (removing
+  observers) then fails to compile.
+- **#1031** Rows that hand clicks to inner buttons, moved onto a base `hitTest` that answers `self`, must not call
+  `super.hitTest` themselves; use a hook (`passesClick(to:)`).
+- **#1032** In zsh, `VAR=x eval cmd` doesn't pass `VAR` to the command: export `AERE_E2E_DD` before `tools/e2e.sh`, or
+  the run builds in the slot's shared derived data.
+- **#1033** A view that re-applies its whole state on any change (an `ObservationLoop` body, a header bound to the
+  selected tab) must compare before setting drawn properties: `didSet { needsDisplay = true }` redraws for equal values,
+  so every unrelated change redrew everything it touched. Guard in the setter (`oldValue`), and for an overridden
+  `NSControl` property don't pass an equal value on to `super`.
+- **#1034** Reading `NSView.needsDisplay` back is not reliable in a probe (after a bitmap capture or a layout pass the
+  same set reads true or false); count `draw(_:)` calls instead.
+- **#1035** A tab opened with `load: false` is hibernated: its row title is in the quiet colour from the first draw, and
+  selecting it wakes it, so the real load then overwrites hand-set state (`isLoading`); use a loaded fixture tab for
+  state that must stay as set.
+- **#1036** `NSTextField.fittingSize` is a full text measure (`cellSizeForBounds:` through a temporary layout engine)
+  every time it is asked; a row that reads it in `layout()` measures again on every layout of every row. Keep it per
+  text (and font / scale / appearance); single-line text without line breaks doesn't depend on the label's width, text
+  with a line break does.
+
+### Features (#1040–#1052)
+
+- **#1040** A page's injected scripts cost almost nothing at document start: the 40 KB "aere" script parses and runs in
+  0.145 ms because every feature part only registers listeners and defers its work to the first event. Measure by
+  running the script 200 times in one timed loop (`performance.now()` is too coarse for one run).
+- **#1041** The per-web-view cost that was visible was string work in native code: `NotificationPageScript.source(bake:)`
+  searched and copied its 8 KB template twice per web view (104 us). Split a template at its placeholders once and join
+  the pieces (1.8 us).
+- **#1042** Per page load the one real recurring cost in the feature folders is NLLanguageRecognizer on a 4,000
+  character sample (about 1.2 to 1.6 ms off the main actor); it cannot be skipped for pages declaring the user's own
+  language without changing when a wrong `lang` is overridden (#147).
+- **#1043** Removing an extension while its load is in flight deletes its folder under the loader, so
+  `WKWebExtension(resourceBaseURL:)` throws and the catch used to set `lastError` ("<name>: An unknown error has
+  occurred.") for a package that no longer exists (normal and private load paths alike). The shared loader's catch now
+  returns when the record is gone.
+- **#1050** A dead-code scan by name count is cheap but mostly finds nothing in code that was already pruned: two dead
+  symbols in 24,000 lines. The bigger wins are copies of whole small views (the two undo toasts), found by hashing
+  6-line windows across the folders. Test-only hooks (one app use, many test uses) are not dead.
+- **#1051** `PerfAndDeadCodeE2ETests+Features.swift` pins the merged views to the base (undo toasts, `presentAINotice`,
+  onboarding swatch / tile, Settings row labels, `fittedHeight`, Ask card `heightLimit`, side-panel path sanitizing). No
+  product bug found in the size stream. A toast's `present` called twice on one view does not cancel the first timer
+  (same as the base; the controllers always make a new view).
+- **#1052** `testShimsNative_NativeMessagingHardeningMaliciousFramingAndNoZombies` flaked on the base too: the test's
+  `connectNative` port is only referenced inside a Promise executor, so JavaScriptCore can collect it; WebKit then calls
+  the port's `disconnectHandler` before the host's truncated-frame error is read, and the page never sees
+  `onDisconnect`. Keeping the port reachable (`globalThis.__keep = ...`) fixed it; the bridge was correct.
+
+### Dead code follow-up (#1060–#1069)
+
+- **#1060** Code reachable only through a mutable test hook (`TidyTabsWindowState.strategy`, set by tests) looks alive to
+  a reference count: six Tidy strategies, four AI tasks and three schemas were referenced from switches and tests but the
+  app only ever ran `.auto`. Check what the app's own default resolves to at runtime, not whether a symbol is referenced.
+  The `embeddingFallback` flag in the planner was also redundant: it was only set when embeddings were unavailable, the
+  one case where it changed nothing.
+- **#1061** Removing a strategy that a test selected keeps the test's intent when the same assertions run on a kept path:
+  the "partition strategy works on its own task" scenario (incl. "existing folders can't be dissolved by an empty
+  answer") now runs on the groups task, and the complete-partition decoder the validation test feeds moved to the test
+  harness instead of being deleted.
+- **#1062** A protocol with exactly one conformer, assigned once in `init` and never replaced (`ExtensionRuntimeHook`), is
+  an optional-chained indirection with no seam; replacing it with the concrete property removes `?` / `?? []` fallbacks
+  that could never fire (same as #1016).
+### Speedometer drop and generic hiding (2026-12-09, #1070–#1074)
+
+- **#1070** Speedometer 3.1 fell from ~56.5 to ~48.5 with the 2026-12-08 ad-block merge (b07ecdf) and never came back.
+  Bisected with Release-config bench builds of each first-parent merge, Speedometer at 60 Hz: dca4922, 3a54361 and
+  a9fe7cb score 55.7–56.7; b07ecdf and every later build 48.4–48.9. Bisect benchmark regressions by building each
+  merge, not by reading diffs: the suspects from the diff (scriptlets, ExtendedCss, the extension controller) cost
+  nothing measurable.
+- **#1071** `--blocklist-urls=` with an empty value is ignored (`value(forPrefix:)` needs text after the `=`), so the
+  default lists load. A "no lists" benchmark run must pass an address that can't be fetched
+  (`--blocklist-urls=https://none.invalid/list.txt`); the first "lists off" run here was silently lists on.
+- **#1072** browserbench wiped the bench app's storage before every launch, so every Aere run downloaded and compiled the
+  lists during the benchmark. `--aere-keep-storage` keeps them (daily use); with lists already compiled the cost was the
+  same (48.3 vs 57.4), so it is a per-page cost, not a start-up one.
+- **#1073** The cost is the `css-display-none` rules, not network blocking or scripts. Speedometer with lists compiled:
+  everything 48.1–48.2; no injected scripts 48.4; no network rules 50.0; generic hiding attribute selectors
+  (`[class*=…]`) removed 50.2; no generic hiding (rules without `if-domain` / `if-top-url`) 52.6; no hiding rules 55.3;
+  no lists 57.4. It does not scale with the rule count: AdGuard's optimized lists (3,482 generic selectors against
+  15,338) score the same (47.8). The default lists hold 1,724 generic entries (15,338 selectors, 831 attribute ones) and
+  8,869 site-specific entries.
+- **#1074** Fix (owner's decision 2026-12-09): generic hiding is a setting (`content_blocking_generic_hiding`, card
+  switch `aere.contentBlockerGenericHidingToggle`), off by default in the app, as uBlock Origin Lite's default
+  "Optimal" mode. `FilterListConverter.plan(…, genericHiding:)` leaves those rules out (counted in
+  `genericHidingOmitted`, not as skipped filters); the plan cache key includes the switch (format 2). Under the XCTest
+  host it defaults on so the many `##.class` fixture tests keep their meaning; the opt-in test switches it off and
+  checks the app default explicitly.
+
+### Miniplayer gesture mode, removing extensions, address pill (2026-12-09, #1080–#1086)
+
+- **#1080** Trackpad gestures go to the window under the pointer, and a local event monitor only sees events sent to
+  this app. When the miniplayer slid out from under the still, hidden pointer, the rest of the two-finger move went
+  to whatever was there (another app, the desktop, the page) and the HUD's tracking area showed the pointer again, so
+  the move stopped. Fix (Arc's behaviour): while the pointer is hidden over the panel and no button is held
+  (`MiniplayerCursorAutoHide.isInGestureMode`), every panel frame change carries the pointer to the same relative
+  place inside the card (`MiniplayerPanel.carryPointer`, `CGWarpMouseCursorPosition`). Call
+  `CGAssociateMouseAndMouseCursorPosition(1)` after a warp, or the system freezes mouse input for ~0.25 s.
+- **#1081** A two-finger touch sends a scroll `.mayBegin` before anything else. Treating it as the start of a pan set
+  `isDragging`, and the magnify handler ignores pinches while dragging, so pinch-to-resize never worked. A `.mayBegin`
+  alone no longer starts a pan; a pinch arriving during a pan abandons it (`abandonPanSession`, no snap).
+- **#1082** The video lens returns nil from `hitTest`, so gestures the window server addressed to the panel itself
+  (pointer over the video) reached no handler. `MiniplayerPanel.sendEvent` sends magnify and scroll straight to the
+  panel's handlers (not while scrubbing).
+- **#1083** "Close keeps the audio" was not discoverable. × now pauses (`closeAndPause`); a new Minimize button keeps
+  playing. WebKit can pause the video as it leaves the presentation, so Minimize re-sends play at 0 / 0.35 / 0.8 /
+  1.6 s if the video was playing (`resumeIfPausedScript`, one deadline token per tab, `minimizeResumeCalls`).
+- **#1084** Extensions could only be removed with a small × in a card reached from the Command Bar; a toolbar icon had
+  no right-click menu. Removal now lives where users look (Zen's model): the icon's right-click menu (Manage /
+  Disable / Remove…), a confirmation card, a labelled two-press Remove in the card, and Settings ▸ Browsing ▸ Manage
+  Extensions…. `menu(for:)` on an `NSButton` subclass is not enough when the button tracks the mouse itself:
+  override `rightMouseDown` and call `NSMenu.popUpContextMenu`.
+- **#1085** WebKit builds a page's context menu inside the tab (`WebKitTab.decorateContextMenu`), which must not know
+  the shell. A static hook (`WebKitTab.pageMenuDecorator`, set by `AereAppController`) finds the window controller
+  that shows the web view and adds "Add Page to Easel ▸" / "Boost This Site…".
+- **#1086** The Reader glyph is now hidden (not greyed) when a page has no article. `TestDriver.findView` skips only
+  accessibility-hidden views, so tests that look the glyph up before it shows still find it; assert `isHidden`
+  explicitly where it matters.
+- **#1087** A user script reaches only the next load, so a store page opened before an install kept "Add to Aere" until
+  reloaded, and kept "Installed in Aere" after a removal. Push state to the open pages instead: the store world gets
+  `__aereStoreSetState` / `__aereStoreSync` (isolated world, not reachable by the page), called through
+  `callAsyncJavaScript(…, in: ExtensionStorePageScript.world)` from the install path and after every add or remove.
+- **#1088** Matching an injected control to the page: `prefers-color-scheme: dark` is not "the page is dark". WebKit
+  draws a page with no background white in Dark Mode unless it opts into `color-scheme: dark`, and Firefox Add-ons
+  stays light. Read the body / html background's luminance, and fall back to the system only when the page opts into
+  a dark scheme.
+
+## README media (2026-12-09)
+
+- **#1090** Every invented site served from `127.0.0.1` shared one origin, so the address pill read "127.0.0.1" and
+  favicons (cached per origin) showed the first site's icon on every row. `<name>.localhost` resolves to this Mac
+  without DNS (RFC 6761), and the fixture server's `localhost` listener answers any of them: one host per site.
+- **#1091** The Space push's incoming page sits outside the card until the slide starts; a recorder that snapshots a
+  web view once and reuses the picture records it blank for the whole slide. Forget the pictures every frame while
+  something moves in from outside.
+- **#1092** "Add to Easel ▸ New Easel" creates the Easel and clips the page but leaves the tab selected (by design:
+  the page stays in front). A script that wants the canvas must select the new Easel itself.
+- **#1093** Under the test host `AERE_SEARCH_URL_TEMPLATE` points at the fixture server, so the Command Bar's search
+  row reads "Search 127.0.0.1". Pass a value without `%s` ("none") to fall back to the chosen engine where the label
+  is seen (the search itself is never run).
