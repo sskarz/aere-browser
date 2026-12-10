@@ -43,6 +43,18 @@ Each release:
    Mark it as the latest release (it is by default); the appcast's enclosure URL must point at the dmg's release download URL (`generate_appcast --download-url-prefix https://github.com/sskarz/aere-browser/releases/download/v<version>/` does that).
 5. Install the previous build, open it and choose Check for Updates… to see the round trip once.
 
+## Beta releases today (owner's rule, 2026-12-10)
+
+Every Release build is pushed and published; releases are **pre-releases (beta)** until the owner says otherwise. Builds come from the local `public` branch (squashed history, pushed to remote `aere` = `sskarz/aere-browser`), never from `main`:
+
+1. Commit everything on `main`.
+2. Put `main`'s tree on `public` as one commit: `git commit-tree <main>^{tree} -p public -m "Aere Browser <version> beta <n>: …"`, then `git branch -f public <new>`; `git diff --quiet public main` must succeed (the trees are identical; nothing is kept out of the public tree, check new changes for secrets or personal paths first).
+3. Build in a worktree of `public`: `git worktree add ../browser-public public`, `tools/make-aere-browser-dmg.sh` there (build number = commit count + 576), move the `.dmg` into `main`'s `dist/` and delete the older one, remove the worktree.
+4. `git push aere public:main`.
+5. `gh release create v<version>-beta.<n> dist/Aere-Browser-<version>-<build>.dmg -R sskarz/aere-browser --target main --prerelease --title "Aere Browser <version> beta <n> (build <build>)" --notes-file …` (notes: what's new, Open Anyway steps, known limits, SHA-256).
+
+Published: beta 1 (build 579, 2026-12-09), beta 2 (build 581, 2026-12-10: both gap rounds and the Settings window fix).
+
 ## Not verified
 
 A real update round trip (needs the key and a published release), notarization, and a Developer ID signature.

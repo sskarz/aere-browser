@@ -102,7 +102,7 @@ Three areas ran in parallel (core ce1d377, features 5b6b71d, shell 77e541a merge
 
 ## 4y. Open-source prep (2026-12-09)
 
-Published: public repo `sskarz/aere-browser` (squashed history; the local `public` branch pushes to remote `aere`), prerelease `v1.0.0-beta.1` with `Aere-Browser-1.0.0-579.dmg` (Apple Development-signed, not notarized; notes explain Open Anyway). Release builds come from `public` only.
+Published: public repo `sskarz/aere-browser` (squashed history; the local `public` branch pushes to remote `aere`), prerelease `v1.0.0-beta.1` with `Aere-Browser-1.0.0-579.dmg` (Apple Development-signed, not notarized; notes explain Open Anyway). Release builds come from `public` only. Beta 2 (`v1.0.0-beta.2`, `Aere-Browser-1.0.0-581.dmg`, 2026-12-10) adds both gap rounds and the Settings window fix; steps for every release: `docs/features/updates-and-releases.md` "Beta releases today".
 
 GPLv3 chosen (SafariConverterLib is GPLv3 and linked in): `LICENSE`, `THIRD_PARTY_NOTICES.md` (Sparkle, PunycodeSwift, swift-psl licence texts; Public Suffix List MPL-2.0; filter lists downloaded at runtime), `TRADEMARKS.md`, `CONTRIBUTING.md` (DCO sign-off), `SECURITY.md`; the `.dmg` carries the licence and notices. The project guide moved to `docs/development.md` (the local agent-instructions file is git-ignored). README rewritten in the Scribble look with a drawn banner (`tools/make-readme-banner.py`), two hero stills and seven GIFs recorded by the opt-in `ReadmeMediaE2ETests` (`docs/features/readme-media.md`, lessons #1090–#1093).
 
