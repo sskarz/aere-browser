@@ -36,7 +36,7 @@ extension BrowserWindowController {
             // what was written after the drag ends (a reorder inside the sidebar included).
             guard let self, !self.isIncognito, let item = self.workspace.items[id], item.kind == .tab,
                   let url = item.tab?.state.url ?? item.url else { return nil }
-            return (url, item.displayTitle)
+            return (url, item.displayTitle, item.tab?.profile ?? self.workspace.profile(item.profileID)?.tabProfile)
         }
         let zone = rootView.container.dropZone
         zone.onUpdate = { [weak self] id, point in

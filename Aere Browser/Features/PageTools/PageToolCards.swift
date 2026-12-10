@@ -256,6 +256,116 @@ final class SitePermissionsCard: OverlayCardView {
 
     @objc private func blockerToggled() { onToggleBlocking?(blockerToggle.isOn) }
 
+    // MARK: Privacy and media answers (privacy round 2026-12-10)
+
+    /// One switch per protection: id `aere.sitePrivacy.<column>` (httpsUpgrade, linkCleaning, cookieBanners,
+    /// forceDark), value "on" / "off" = what applies to this site now (its answer, else the global switch).
+    private var privacyToggles: [(column: PrivacySiteColumn, toggle: ScribbleToggle, label: NSTextField)] = []
+    /// Auto-play for this site: `aere.sitePrivacy.autoplay` (items `aere.sitePrivacy.autoplay.<allow|blockAudio|block>`).
+    private(set) var autoplayPicker: ScribbleMenuButton?
+    private let autoplayLabel = ScribbleLabels.body("Auto-Play", size: 13, swatch: .ink, weight: .medium)
+    private var privacyProfile: TabProfile?
+    private var privacyURL: URL?
+    /// Called after the user changes one of the answers (the shell may reload or re-apply).
+    var onPrivacyChange: ((PrivacySiteColumn) -> Void)?
+
+    static let privacyToggleOrder: [(PrivacySiteColumn, String)] = [
+        (.httpsUpgrade, "Upgrade to HTTPS"),
+        (.linkCleaning, "Remove tracking from links"),
+        (.cookieBanners, "Reject cookie banners"),
+        (.forceDark, "Dark appearance"),
+    ]
+
+    /// `aere.sitePrivacy.<httpsUpgrade|linkCleaning|cookieBanners|forceDark>` (camel case, as documented; the column's
+    /// raw value is its SQL name, `https_upgrade`, and was used by mistake at first).
+    static func privacyToggleIdentifier(_ column: PrivacySiteColumn) -> String {
+        let name = switch column {
+        case .httpsUpgrade: "httpsUpgrade"
+        case .linkCleaning: "linkCleaning"
+        case .cookieBanners: "cookieBanners"
+        case .forceDark: "forceDark"
+        case .autoplay: "autoplay"
+        }
+        return "aere.sitePrivacy.\(name)"
+    }
+
+    /// Shows the per-site privacy and media answers for `url` (an http or https page) in `profile`.
+    func attachPrivacyControls(profile: TabProfile, url: URL?) {
+        guard PrivacySiteSettings.siteKey(for: url) != nil, PrivacySiteSettings.current != nil else { return }
+        privacyProfile = profile
+        privacyURL = url
+        if privacyToggles.isEmpty {
+            for (column, title) in Self.privacyToggleOrder {
+                let toggle = ScribbleToggle(identifier: Self.privacyToggleIdentifier(column), label: title, target: self,
+                                            action: #selector(privacyToggled(_:)))
+                let label = ScribbleLabels.body(title, size: 13, swatch: .ink, weight: .medium)
+                addSubview(toggle)
+                addSubview(label)
+                privacyToggles.append((column, toggle, label))
+            }
+            let picker = ScribbleMenuButton(identifier: "aere.sitePrivacy.autoplay", title: "")
+            picker.menuProvider = { [weak self] in self?.autoplayMenu() ?? NSMenu() }
+            addSubview(picker)
+            addSubview(autoplayLabel)
+            autoplayPicker = picker
+        }
+        refreshPrivacyControls()
+    }
+
+    /// Re-reads the answers (after a change here or elsewhere).
+    func refreshPrivacyControls() {
+        guard let settings = PrivacySiteSettings.current, let profile = privacyProfile else { return }
+        for entry in privacyToggles {
+            entry.toggle.isOn = settings.effectiveFlag(entry.column, profile: profile, url: privacyURL)
+        }
+        let policy = settings.effectiveAutoplay(profile: profile, url: privacyURL)
+        autoplayPicker?.title = policy.label
+        autoplayPicker?.button.setAccessibilityValue(policy.rawValue)
+        superview?.needsLayout = true
+        needsLayout = true
+    }
+
+    @objc private func privacyToggled(_ sender: ScribbleToggle) {
+        guard let entry = privacyToggles.first(where: { $0.toggle === sender }), let profile = privacyProfile,
+              let settings = PrivacySiteSettings.current else { return }
+        settings.setFlag(sender.isOn, entry.column, profile: profile, url: privacyURL)
+        refreshPrivacyControls()
+        onPrivacyChange?(entry.column)
+    }
+
+    private func autoplayMenu() -> NSMenu {
+        let menu = NSMenu()
+        let current = privacyProfile.flatMap { PrivacySiteSettings.current?.effectiveAutoplay(profile: $0, url: privacyURL) }
+        for policy in AutoplayPolicy.allCases {
+            let item = NSMenuItem(title: policy.label, action: #selector(autoplayChosen(_:)), keyEquivalent: "")
+            item.target = self
+            item.identifier = NSUserInterfaceItemIdentifier("aere.sitePrivacy.autoplay.\(policy.rawValue)")
+            item.representedObject = policy.rawValue
+            item.state = policy == current ? .on : .off
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    @objc private func autoplayChosen(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let policy = AutoplayPolicy(rawValue: raw),
+              let profile = privacyProfile, let settings = PrivacySiteSettings.current else { return }
+        // The global default is stored as "no answer", so the site follows a later change of the default.
+        settings.setAutoplay(policy == AereSettings.shared.autoplayDefault ? nil : policy, profile: profile, url: privacyURL)
+        refreshPrivacyControls()
+        onPrivacyChange?(.autoplay)
+    }
+
+    /// Until the shell passes the page explicitly, the card finds it itself: the Site Settings card is always about
+    /// the window's selected tab (`BrowserWindowController.showSiteSettings`).
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard privacyProfile == nil, let tab = (window?.windowController as? BrowserWindowController)?.selectedTab else { return }
+        attachPrivacyControls(profile: tab.profile, url: tab.state.url)
+    }
+
+    private var privacyHeight: CGFloat { privacyToggles.isEmpty ? 0 : CGFloat(privacyToggles.count) * 30 + 36 }
+
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     func setRows(_ rows: [Row]) {
@@ -304,7 +414,7 @@ final class SitePermissionsCard: OverlayCardView {
     private var forgetHeight: CGFloat { forgetButton.isHidden ? 0 : forgetButton.intrinsicContentSize.height + 12 }
 
     override func preferredSize(maxWidth: CGFloat) -> NSSize {
-        var h = 16 + titleLabel.fittingSize.height + 14 + blockerHeight
+        var h = 16 + titleLabel.fittingSize.height + 14 + blockerHeight + privacyHeight
         h += rows.isEmpty ? 30 : CGFloat(rows.count) * rowHeight
         h += forgetHeight
         h += Self.padding + AereTheme.shadowOffset + 2
@@ -320,6 +430,24 @@ final class SitePermissionsCard: OverlayCardView {
             blockerLabel.frame = NSRect(x: rect.minX + 28, y: rect.minY + (24 - height) / 2, width: rect.width - 28,
                                         height: height)
             rect.origin.y += blockerHeight
+        }
+        if !privacyToggles.isEmpty {
+            for (index, entry) in privacyToggles.enumerated() {
+                let y = rect.minY + CGFloat(index) * 30
+                entry.toggle.frame = NSRect(x: rect.minX - 3, y: y, width: 24, height: 24)
+                let height = entry.label.fittingSize.height
+                entry.label.frame = NSRect(x: rect.minX + 28, y: y + (24 - height) / 2, width: rect.width - 28, height: height)
+            }
+            let y = rect.minY + CGFloat(privacyToggles.count) * 30
+            if let picker = autoplayPicker {
+                let size = picker.button.intrinsicContentSize
+                picker.frame = NSRect(x: rect.maxX - size.width, y: y, width: size.width, height: size.height)
+                picker.button.frame = NSRect(origin: .zero, size: size)
+                let height = autoplayLabel.fittingSize.height
+                autoplayLabel.frame = NSRect(x: rect.minX, y: y + (size.height - height) / 2,
+                                             width: max(0, picker.frame.minX - 8 - rect.minX), height: height)
+            }
+            rect.origin.y += privacyHeight
         }
         emptyLabel.frame = NSRect(x: rect.minX, y: rect.minY, width: rect.width, height: emptyLabel.fittingSize.height)
         for (index, views) in rowViews.enumerated() {

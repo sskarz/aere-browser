@@ -1,0 +1,117 @@
+//
+//  AereSettingsExtraRows.swift
+//  Aere Browser
+//
+//  (Gap round 2026-12-10) Settings rows added by feature areas, appended to their tab's page by
+//  `AereSettingsPaneView`: a switch (id, label, read, write, optional enabled check), a row of buttons, or a note
+//  (a line of text read on every refresh). One entry here is all a feature needs to appear in Settings.
+//
+
+import AppKit
+
+struct AereSettingsExtraToggle {
+    let identifier: String
+    let label: String
+    let group: AereSettingsPaneView.Group
+    let isOn: @MainActor () -> Bool
+    let set: @MainActor (Bool) -> Void
+    var isEnabled: @MainActor () -> Bool = { true }
+}
+
+struct AereSettingsExtraButton {
+    let identifier: String
+    let title: String
+    let action: @MainActor () -> Void
+}
+
+enum AereSettingsExtraRow {
+    case toggle(AereSettingsExtraToggle)
+    /// Buttons side by side on one line.
+    case buttons(AereSettingsPaneView.Group, [AereSettingsExtraButton])
+    /// A secondary line of text (empty hides it).
+    case note(AereSettingsPaneView.Group, identifier: String, text: @MainActor () -> String)
+
+    var group: AereSettingsPaneView.Group {
+        switch self {
+        case let .toggle(toggle): toggle.group
+        case let .buttons(group, _): group
+        case let .note(group, _, _): group
+        }
+    }
+}
+
+enum AereSettingsExtraRows {
+    /// Every extra row, in page order within each tab.
+    static var all: [AereSettingsExtraRow] {
+        [
+            // Shell (2026-12-10)
+            .toggle(.init(identifier: "aere.settings.devModeToggle", label: "Developer mode for local pages",
+                          group: .browsing, isOn: { AereSettings.shared.devModeEnabled },
+                          set: { AereSettings.shared.setDevModeEnabled($0) })),
+            .toggle(.init(identifier: "aere.settings.handoffToggle", label: "Allow Handoff with your other devices",
+                          group: .privacy, isOn: { AereSettings.shared.handoffEnabled },
+                          set: { AereSettings.shared.setHandoffEnabled($0) })),
+            // System (2026-12-10): backups (General), Spotlight (Privacy). Space suggestions are an AIFeature
+            // (Settings ▸ AI, `aere.settings.ai.feature.spaceSuggest`).
+            .toggle(.init(identifier: "aere.settings.autoBackupToggle", label: "Back up Aere every day",
+                          group: .general, isOn: { AereSettings.shared.backupsAutomatic },
+                          set: { AereSettings.shared.setBackupsAutomatic($0) })),
+            .buttons(.general, [
+                .init(identifier: "aere.settings.backupNowButton", title: "Back Up Now",
+                      action: { SystemServices.backUpNow() }),
+                .init(identifier: "aere.settings.restoreBackupButton", title: "Restore from Backup…",
+                      action: { SystemServices.showRestoreBackups() }),
+            ]),
+            .note(.general, identifier: "aere.settings.backupStatusLabel", text: { SystemServices.backupStatusText }),
+            .toggle(.init(identifier: "aere.settings.spotlightToggle",
+                          label: "Show pinned tabs, Favorites and Notes in Spotlight",
+                          group: .privacy, isOn: { AereSettings.shared.spotlightEnabled },
+                          set: { AereSettings.shared.setSpotlightEnabled($0) })),
+            .toggle(.init(identifier: "aere.settings.spotlightOpenTabsToggle", label: "Include open tabs",
+                          group: .privacy, isOn: { AereSettings.shared.spotlightIncludesOpenTabs },
+                          set: { AereSettings.shared.setSpotlightIncludesOpenTabs($0) },
+                          isEnabled: { AereSettings.shared.spotlightEnabled })),
+            .toggle(.init(identifier: "aere.settings.readingListRemoveAfterReadingToggle",
+                          label: "Remove Reading List items after reading",
+                          group: .browsing, isOn: { AereSettings.shared.readingListRemovesAfterReading },
+                          set: { AereSettings.shared.setReadingListRemovesAfterReading($0) })),
+            // (Round 2 2026-12-10) apps: search suggestions, private window lock, web apps.
+            .toggle(.init(identifier: "aere.settings.searchSuggestionsToggle", label: "Show search suggestions as you type",
+                          group: .privacy, isOn: { AereSettings.shared.searchSuggestionsEnabled },
+                          set: { AereSettings.shared.setSearchSuggestionsEnabled($0) })),
+            .note(.privacy, identifier: "aere.settings.searchSuggestionsNote",
+                  text: { AereSettings.shared.searchSuggestionsExplanation }),
+            .toggle(.init(identifier: "aere.settings.privateLockToggle", label: AereSettings.privateLockLabel,
+                          group: .privacy, isOn: { AereSettings.shared.privateLockEnabled },
+                          set: { AereSettings.shared.setPrivateLockEnabled($0) })),
+            .buttons(.browsing, [
+                .init(identifier: "aere.settings.manageWebAppsButton", title: "Manage Web Apps…",
+                      action: { AereAppController.shared.currentBrowser?.run(.manageWebApps) }),
+            ]),
+            // Privacy (2026-12-10)
+            .toggle(.init(identifier: "aere.settings.passwordsCheckCompromisedToggle",
+                          label: "Check saved passwords against known data breaches",
+                          group: .privacy, isOn: { AereSettings.shared.passwordsCheckCompromised },
+                          set: { AereSettings.shared.passwordsCheckCompromised = $0 })),
+            .toggle(.init(identifier: "aere.settings.httpsUpgradeToggle", label: "Upgrade connections to HTTPS",
+                          group: .privacy, isOn: { AereSettings.shared.httpsUpgradeEnabled },
+                          set: { AereSettings.shared.httpsUpgradeEnabled = $0 })),
+            .toggle(.init(identifier: "aere.settings.linkCleaningToggle", label: "Remove tracking from links",
+                          group: .privacy, isOn: { AereSettings.shared.linkCleaningEnabled },
+                          set: { AereSettings.shared.linkCleaningEnabled = $0 })),
+            .toggle(.init(identifier: "aere.settings.cookieBannersToggle", label: "Reject cookie banners",
+                          group: .privacy, isOn: { AereSettings.shared.cookieBannerRejectionEnabled },
+                          set: { AereSettings.shared.cookieBannerRejectionEnabled = $0 })),
+            .note(.browsing, identifier: "aere.settings.autoplayNote",
+                  text: { "Auto-play on sites without their own answer: \(AereSettings.shared.autoplayDefault.label)" }),
+            .buttons(.browsing, AutoplayPolicy.allCases.map { policy in
+                .init(identifier: "aere.settings.autoplay.\(policy.rawValue)", title: policy.label,
+                      action: { AereSettings.shared.autoplayDefault = policy })
+            }),
+        ]
+    }
+
+    static func rows(for group: AereSettingsPaneView.Group) -> [AereSettingsExtraRow] {
+        all.filter { $0.group == group }
+    }
+}

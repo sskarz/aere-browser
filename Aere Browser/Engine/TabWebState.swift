@@ -207,6 +207,9 @@ final class TabWebState {
     var canGoBack = false
     var canGoForward = false
     var hasOnlySecureContent = false
+    /// (Privacy 2026-12-10) What HTTPS-First did for the page on screen: `.upgraded` (asked for over http, loaded
+    /// over https) or `.fellBack` (https failed or isn't offered; the page is plain http). Set at each commit.
+    var httpsUpgradeStatus = HTTPSUpgradeStatus.none
     var isCrashed = false
     var navigationFailure: NavigationFailure?
     var pendingPrompt: TabPrompt?

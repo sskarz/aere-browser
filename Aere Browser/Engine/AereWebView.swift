@@ -77,6 +77,21 @@ final class AereWebView: WKWebView {
         super.viewWillMove(toWindow: newWindow)
         if newWindow == nil { tab?.webViewDidLoseFocus() }
     }
+
+    // MARK: Banner inside the page (2026-12-10 round 2)
+
+    /// A banner drawn over the page inside the web view itself (the "Pop-up blocked" notice), so it moves with the page
+    /// wherever the shell shows it and goes with it. It covers the web view; a banner view takes clicks only on its card.
+    private(set) var overlayBanner: NSView?
+
+    func setOverlayBanner(_ banner: NSView?) {
+        overlayBanner?.removeFromSuperview()
+        overlayBanner = banner
+        guard let banner else { return }
+        banner.frame = bounds
+        banner.autoresizingMask = [.width, .height]
+        addSubview(banner)
+    }
 }
 
 /// Aere's isolated script world and the script installed into every tab's configuration.

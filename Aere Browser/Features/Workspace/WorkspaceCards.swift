@@ -98,12 +98,20 @@ final class SpaceEditorCard: OverlayCardView {
         var profileID: UUID
         /// A theme chip was pressed (so a custom colour blend gives way to it).
         var choseTheme = false
+        /// (2026-12-10) The chosen icon (an emoji or `sf:<symbol>`), nil for the plain dot.
+        var icon: String?
     }
 
     let nameBox = ScribbleFieldBox(identifier: "aere.spaceNameInput", placeholder: "Space name")
     let themeRow = ChipRowView(identifier: "aere.spaceThemePicker", label: "Theme")
     let profileRow = ChipRowView(identifier: "aere.spaceProfilePicker", label: "Profile")
     private let themeCaption = caption("Colour")
+    private let iconCaption = caption("Icon")
+    /// (2026-12-10) Type or paste one emoji (⌃⌘Space opens the system Character Viewer); empty = no emoji.
+    let iconField = ScribbleFieldBox(identifier: "aere.spaceIconEmojiField", placeholder: "Emoji")
+    let iconGrid = SpaceIconGridView()
+    private(set) var iconClearButton: ScribbleNSButton!
+    private var chosenSymbol: String?
     private let profileCaption = caption("Profile")
     let errorLabel = ScribbleLabels.body("", size: 11.5, swatch: .warningText)
     private(set) var saveButton: ScribbleNSButton!
@@ -119,8 +127,8 @@ final class SpaceEditorCard: OverlayCardView {
     /// (Space colour) "Custom…": save, then open the colour picker.
     var onCustomColour: ((Result) -> Void)?
 
-    init(title: String, name: String, theme: SpaceTheme, hasCustomColour: Bool = false, profileID: UUID,
-         profiles: [(id: UUID, name: String)], canDelete: Bool) {
+    init(title: String, name: String, theme: SpaceTheme, hasCustomColour: Bool = false, icon: String? = nil,
+         profileID: UUID, profiles: [(id: UUID, name: String)], canDelete: Bool) {
         self.profiles = profiles
         self.theme = theme
         self.profileID = profileID
@@ -137,12 +145,34 @@ final class SpaceEditorCard: OverlayCardView {
         themeRow.onSelect = { [weak self] index in
             guard let self else { return }
             guard SpaceTheme.allCases.indices.contains(index) else {
+                // Not with text in the icon field that isn't an emoji: saving it would clear the Space's icon.
+                guard self.iconChoice.valid else {
+                    self.showError("The icon must be a single emoji, or pick a symbol.")
+                    return
+                }
                 self.onCustomColour?(self.result)
                 return
             }
             self.theme = SpaceTheme.allCases[index]
             self.choseTheme = true
         }
+
+        iconField.field.delegate = self
+        if let icon {
+            if let symbol = SpaceIcon.symbolName(of: icon) {
+                chosenSymbol = symbol
+                iconGrid.selected = symbol
+            } else {
+                iconField.field.stringValue = icon
+            }
+        }
+        iconGrid.onChoose = { [weak self] symbol in
+            guard let self else { return }
+            self.chosenSymbol = symbol
+            self.iconGrid.selected = symbol
+            self.iconField.field.stringValue = ""
+        }
+        iconClearButton = .make("Dot", identifier: "aere.spaceIconClear", target: self, action: #selector(clearIconClicked))
 
         profileRow.setChips(profiles.map { ($0.name, "aere.spaceProfileOption.\($0.name)", nil, nil) })
         profileRow.select(profiles.firstIndex { $0.id == profileID })
@@ -159,8 +189,8 @@ final class SpaceEditorCard: OverlayCardView {
                                  action: #selector(deleteClicked))
         }
         onSubmit = { [weak self] in self?.saveClicked() }
-        [nameBox, themeCaption, themeRow, profileCaption, profileRow, errorLabel, saveButton, cancelButton]
-            .forEach(addSubview)
+        [nameBox, themeCaption, themeRow, iconCaption, iconField, iconClearButton, iconGrid, profileCaption, profileRow,
+         errorLabel, saveButton, cancelButton].forEach(addSubview)
         if let deleteButton { addSubview(deleteButton) }
         focus(nameBox.field)
     }
@@ -173,11 +203,41 @@ final class SpaceEditorCard: OverlayCardView {
         needsLayout = true
     }
 
-    private var result: Result {
-        Result(name: nameBox.field.stringValue, theme: theme, profileID: profileID, choseTheme: choseTheme)
+    /// The icon the fields hold: a typed emoji wins over a chosen symbol; nil for none. `valid` is false for text that
+    /// is not exactly one emoji.
+    private var iconChoice: (value: String?, valid: Bool) {
+        let typed = iconField.field.stringValue
+        if !Workspace.cleanedName(typed).isEmpty {
+            let cleaned = SpaceIcon.clean(typed)
+            return (cleaned, cleaned != nil)
+        }
+        return (chosenSymbol.map(SpaceIcon.symbolValue), true)
     }
 
-    @objc private func saveClicked() { onSave?(result) }
+    private var result: Result {
+        Result(name: nameBox.field.stringValue, theme: theme, profileID: profileID, choseTheme: choseTheme,
+               icon: iconChoice.value)
+    }
+
+    @objc private func saveClicked() {
+        guard iconChoice.valid else {
+            showError("The icon must be a single emoji, or pick a symbol.")
+            return
+        }
+        onSave?(result)
+    }
+
+    @objc private func clearIconClicked() {
+        chosenSymbol = nil
+        iconGrid.selected = nil
+        iconField.field.stringValue = ""
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        guard (obj.object as? NSTextField) === iconField.field else { return }
+        // Typing an emoji replaces a chosen symbol.
+        if !iconField.field.stringValue.isEmpty { chosenSymbol = nil; iconGrid.selected = nil }
+    }
 
     @objc private func cancelClicked() { onCancel?() }
     @objc private func deleteClicked() { onDelete?() }
@@ -187,7 +247,8 @@ final class SpaceEditorCard: OverlayCardView {
     override func preferredSize(maxWidth: CGFloat) -> NSSize {
         let inner = width - 2 * Self.padding - AereTheme.shadowOffset - 2
         var h: CGFloat = 16 + titleLabel.fittingSize.height + 14
-        h += 38 + 14 + 18 + themeRow.height(forWidth: inner) + 12 + 18 + profileRow.height(forWidth: inner) + 14
+        h += 38 + 14 + 18 + themeRow.height(forWidth: inner) + 12 + 18 + 34 + 6 + SpaceIconGridView.height + 12
+        h += 18 + profileRow.height(forWidth: inner) + 14
         if !errorLabel.isHidden { h += 22 }
         h += 36 + Self.padding + AereTheme.shadowOffset + 2
         return NSSize(width: min(width, maxWidth), height: h)
@@ -204,6 +265,15 @@ final class SpaceEditorCard: OverlayCardView {
         let themeHeight = themeRow.height(forWidth: r.width)
         themeRow.frame = NSRect(x: r.minX, y: y, width: r.width, height: themeHeight)
         y += themeHeight + 12
+        iconCaption.frame = NSRect(x: r.minX, y: y, width: r.width, height: 16)
+        y += 18
+        iconField.frame = NSRect(x: r.minX, y: y, width: 84, height: 34)
+        let clear = iconClearButton.intrinsicContentSize
+        iconClearButton.frame = NSRect(x: iconField.frame.maxX + 10, y: y + (34 - clear.height) / 2, width: clear.width,
+                                       height: clear.height)
+        y += 34 + 6
+        iconGrid.frame = NSRect(x: r.minX, y: y, width: r.width, height: SpaceIconGridView.height)
+        y += SpaceIconGridView.height + 12
         profileCaption.frame = NSRect(x: r.minX, y: y, width: r.width, height: 16)
         y += 18
         let profileHeight = profileRow.height(forWidth: r.width)
@@ -615,15 +685,20 @@ final class RenameCard: OverlayCardView {
 final class NewMenuCard: OverlayCardView {
     private(set) var spaceButton: ScribbleNSButton!
     private(set) var profileButton: ScribbleNSButton!
+    private(set) var sharedButton: ScribbleNSButton!
     var onNewSpace: (() -> Void)?
     var onNewProfile: (() -> Void)?
+    /// (2026-12-10) "Open Shared Space…": add a Space from a file shared by Aere.
+    var onOpenShared: (() -> Void)?
 
     init() {
         super.init(identifier: "aere.newMenuCard", title: "New")
         spaceButton = .make("New Space", identifier: "aere.menu.newSpace", target: self, action: #selector(spaceClicked))
         profileButton = .make("New Profile…", identifier: "aere.menu.newProfile", target: self,
                               action: #selector(profileClicked))
-        [spaceButton, profileButton].forEach(addSubview)
+        sharedButton = .make("Open Shared Space…", identifier: "aere.menu.openSharedSpace", target: self,
+                             action: #selector(sharedClicked))
+        [spaceButton, profileButton, sharedButton].forEach(addSubview)
         focus(self)
     }
 
@@ -639,11 +714,13 @@ final class NewMenuCard: OverlayCardView {
 
     @objc private func spaceClicked() { onNewSpace?() }
     @objc private func profileClicked() { onNewProfile?() }
+    @objc private func sharedClicked() { onOpenShared?() }
 
     private let width: CGFloat = 230
 
     override func preferredSize(maxWidth: CGFloat) -> NSSize {
-        let buttons = spaceButton.intrinsicContentSize.height + 8 + profileButton.intrinsicContentSize.height
+        let buttons = spaceButton.intrinsicContentSize.height + 8 + profileButton.intrinsicContentSize.height + 8
+            + sharedButton.intrinsicContentSize.height
         let h = 16 + titleLabel.fittingSize.height + 14 + buttons + Self.padding + AereTheme.shadowOffset + 2
         return NSSize(width: min(width, maxWidth), height: h)
     }
@@ -652,7 +729,7 @@ final class NewMenuCard: OverlayCardView {
         super.layout()
         let r = contentRect
         var y = r.minY
-        for button in [spaceButton!, profileButton!] {
+        for button in [spaceButton!, profileButton!, sharedButton!] {
             let size = button.intrinsicContentSize
             button.frame = NSRect(x: r.minX, y: y, width: r.width, height: size.height)
             y += size.height + 8

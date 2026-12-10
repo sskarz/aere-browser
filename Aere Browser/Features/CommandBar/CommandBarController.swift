@@ -22,6 +22,8 @@ struct CommandBarSuggestion: Equatable {
         /// (AI extras) Answers about the user's own tabs and History ("which tab had the flight booking"); the raw value is
         /// the row's accessibility help.
         case tabAnswer = "answer.tab", historyAnswer = "answer.history"
+        /// (Apps 2026-12-10) A search engine's suggestion for the typed text (Features/SearchSuggestions/).
+        case searchSuggestion
     }
     enum Action: Equatable {
         case open(URL)
@@ -66,7 +68,8 @@ struct CommandBarSuggestion: Equatable {
                             history: [HistoryHit], searchTemplate: String,
                             commands: [AppCommand] = [], siteSearches: [SiteSearchEngine] = [],
                             notes: [NoteHit] = [], askDestination: AskAIDestination? = nil,
-                            meaning: [HistoryHit] = [], answers: TabsHistoryAnswers? = nil) -> [CommandBarSuggestion] {
+                            meaning: [HistoryHit] = [], answers: TabsHistoryAnswers? = nil,
+                            webSuggestions: [String] = []) -> [CommandBarSuggestion] {
         let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if query.isEmpty {
             return entries.filter { $0.kind == .tab && $0.spaceName == nil }.prefix(6).map {
@@ -199,7 +202,32 @@ struct CommandBarSuggestion: Equatable {
                 results.insert(contentsOf: fresh, at: at)
             }
         }
-        return Array(results.prefix(maxRows))
+        // (Apps 2026-12-10) The search engine's suggestions go under everything else; they keep up to
+        // `minWebSuggestionRows` of the rows when the others would fill the card, and are first only when nothing else is.
+        let web = webSuggestionRows(webSuggestions, query: query, template: searchTemplate, shown: results)
+        guard !web.isEmpty else { return Array(results.prefix(maxRows)) }
+        let webCount = min(web.count, max(minWebSuggestionRows, maxRows - results.count))
+        return Array(results.prefix(maxRows - webCount)) + web.prefix(webCount)
+    }
+
+    /// (Apps 2026-12-10) Rows a search-suggestion answer may take when the other rows would fill the card.
+    static let minWebSuggestionRows = 4
+
+    /// (Apps 2026-12-10) One "search for this" row per suggestion not already on the card.
+    private static func webSuggestionRows(_ suggestions: [String], query: String, template: String,
+                                          shown: [CommandBarSuggestion]) -> [CommandBarSuggestion] {
+        guard !suggestions.isEmpty else { return [] }
+        var seen = Set(shown.map { $0.title.lowercased() })
+        seen.insert(query.lowercased())
+        var rows: [CommandBarSuggestion] = []
+        for text in suggestions where !seen.contains(text.lowercased()) {
+            guard let url = AddressResolver.searchURL(for: text, template: template) else { continue }
+            seen.insert(text.lowercased())
+            let engine = url.host()?.replacingOccurrences(of: "www.", with: "") ?? "the web"
+            rows.append(CommandBarSuggestion(kind: .searchSuggestion, title: text, subtitle: "Search \(engine)",
+                                             action: .open(url)))
+        }
+        return rows
     }
 
     /// URLs compared without fragment / trailing slash.
@@ -267,6 +295,8 @@ enum AppCommand: String, CaseIterable, Equatable {
     case checkForUpdates
     /// (M14) Live Folders: a pinned folder filled from an RSS / Atom feed.
     case newLiveFolder
+    /// (2026-12-10) A Live Folder of a GitHub repository's pull requests.
+    case newGitHubLiveFolder
     /// (M14) A Live Folder from the feed the selected page advertises (offered only when it advertises one).
     case makeLiveFolder
     case refreshLiveFolders
@@ -275,27 +305,54 @@ enum AppCommand: String, CaseIterable, Equatable {
     case showLibrary
     /// (Separate profiles) A new profile with its own first Space (not offered in incognito windows).
     case newProfile
+    /// (2026-12-10) A copy of the selected tab with its back / forward history, right after it.
+    case duplicateTab
+    /// (2026-12-10) Share the current Space as a web page, Markdown or a list of links (not offered in incognito windows).
+    case shareSpace
+    /// (2026-12-10) Add a Space from a file shared by Aere (not offered in incognito windows).
+    case openSharedSpace
+    /// (2026-12-10) Developer mode on or off for the page's site (the pill's quick actions and full address).
+    case developerMode
+    /// (2026-12-10 privacy) The selected page's site shown dark on or off (View menu has the same item).
+    case darkAppearance
+    // (Apps 2026-12-10) web apps: the page as an app in its own window with a Dock launcher; the profile's apps.
+    case addToDock
+    case manageWebApps
+    // (Apps 2026-12-10) Private window lock: covers every incognito window until Touch ID or the password unlocks it.
+    case lockPrivateWindows
+    // (Round 2 2026-12-10) security: the 30-day tracker report; passwords from a CSV file; breach / reuse / weak check.
+    case privacyReport
+    case importPasswords
+    case checkPasswords
+    // (Round 2 2026-12-10) reading: read the page aloud; save it for later; highlights on the page in front.
+    case listenToPage
+    case addToReadingList
+    case showHighlights
+    case highlightSelection
 
     /// (M12b) Commands about the page itself (File and View menus; also offered in incognito windows). (M12d)
     /// Translate Page translates on this Mac and records nothing, so incognito windows offer it too.
     static let pageCommands: [AppCommand] = [.printPage, .exportPDF, .savePageAs, .translatePage, .copyURL, .summarisePage, .captureRegion,
-                                             .captureWholePage, .captureToClipboard]
+                                             .captureWholePage, .captureToClipboard, .listenToPage, .showHighlights,
+                                             .highlightSelection]
 
     /// (M13a) Commands about the window and its tabs (View menu; also offered in incognito windows, as they record
     /// no browsing).
     static let windowCommands: [AppCommand] = [.backToPinnedURL, .muteTab, .sidebarSide, .resetSidebarWidth, .splitSideBySide,
-                                               .splitStacked, .splitGrid]
+                                               .splitStacked, .splitGrid, .duplicateTab, .developerMode, .darkAppearance]
 
     /// (Easel canvas round) Commands that act on the page of the selected tab: with an Easel or a note (M14) selected
     /// they are not offered, and running one does nothing.
     static let selectedPageCommands: [AppCommand] = [.clipToEasel, .boosts, .printPage, .exportPDF, .savePageAs, .translatePage, .copyURL, .summarisePage,
                                                     .captureRegion, .captureWholePage, .captureToClipboard, .captureToEasel,
-                                                    .backToPinnedURL, .muteTab, .splitSideBySide, .splitStacked, .splitGrid]
+                                                    .backToPinnedURL, .muteTab, .splitSideBySide, .splitStacked, .splitGrid, .duplicateTab, .developerMode, .darkAppearance,
+                                                    .addToDock, .listenToPage, .addToReadingList, .showHighlights, .highlightSelection]
 
     /// The commands the Tools menu lists (History and the page commands have their own menus).
     static var toolsMenuCommands: [AppCommand] {
         allCases.filter {
-            ![.showHistory, .clearBrowsingData, .checkForUpdates, .showLibrary, .tidyTabs].contains($0) && !pageCommands.contains($0) && !windowCommands.contains($0)
+            ![.showHistory, .clearBrowsingData, .checkForUpdates, .showLibrary, .tidyTabs, .addToDock, .lockPrivateWindows,
+              .addToReadingList].contains($0) && !pageCommands.contains($0) && !windowCommands.contains($0)
                 && !captureMenuCommands.contains($0)
         }
     }
@@ -312,6 +369,9 @@ enum AppCommand: String, CaseIterable, Equatable {
         case .showLibrary: return "Library"
         case .tidyTabs: return title
         case .tidyTabTitles: return title
+        case .duplicateTab, .developerMode, .darkAppearance: return title
+        case .lockPrivateWindows: return title  // (Apps 2026-12-10) acts at once: no ellipsis
+        case .checkPasswords: return title  // (Round 2) opens Passwords and starts the check at once
         case .makeLiveFolder, .refreshLiveFolders, .markLiveFoldersRead: return title
         default: return "\(title)…"
         }
@@ -354,11 +414,28 @@ enum AppCommand: String, CaseIterable, Equatable {
         case .splitGrid: "Split Grid"
         case .checkForUpdates: "Check for Updates"
         case .newLiveFolder: "New Live Folder"
+        case .newGitHubLiveFolder: "New Live Folder from GitHub"
         case .makeLiveFolder: "Make Live Folder from This Page"
         case .refreshLiveFolders: "Refresh Live Folders"
         case .markLiveFoldersRead: "Mark All Live Folder Items Read"
         case .showLibrary: "Library"
         case .newProfile: "New Profile"
+        case .duplicateTab: "Duplicate Tab"
+        case .shareSpace: "Share Space"
+        case .openSharedSpace: "Open Shared Space"
+        case .developerMode: "Developer Mode for This Site"
+        case .darkAppearance: "Dark Appearance for This Site"
+        // (Apps 2026-12-10) web apps
+        case .addToDock: "Add to Dock"
+        case .manageWebApps: "Manage Web Apps"
+        case .lockPrivateWindows: "Lock Private Windows"  // (Apps 2026-12-10)
+        case .privacyReport: "Privacy Report"
+        case .importPasswords: "Import Passwords"
+        case .checkPasswords: "Check Passwords"
+        case .listenToPage: "Listen to Page"
+        case .addToReadingList: "Add to Reading List"
+        case .showHighlights: "Show Highlights"
+        case .highlightSelection: "Highlight Selection"
         }
     }
 
@@ -411,13 +488,33 @@ enum AppCommand: String, CaseIterable, Equatable {
                              "split layout", "split rows"]
         case .checkForUpdates: ["check for updates", "updates", "update", "software update", "new version", "update aere"]
         case .newLiveFolder: ["new live folder", "live folder", "rss", "atom", "feed", "subscribe", "rss feed"]
+        case .newGitHubLiveFolder: ["new live folder from github", "github", "pull requests", "prs", "live folder github", "github live folder"]
         case .makeLiveFolder: ["make live folder from this page", "live folder from page", "subscribe to this page", "follow this site",
                                "rss", "feed"]
         case .refreshLiveFolders: ["refresh live folders", "refresh feeds", "update feeds", "refresh rss", "reload feeds"]
         case .markLiveFoldersRead: ["mark all live folder items read", "mark feeds read", "mark all read", "read all feeds"]
         case .showLibrary: ["library", "show library", "open library", "downloads", "captures", "screenshots", "my easels", "my notes"]
         case .newProfile: ["new profile", "add profile", "create profile", "profile", "profiles", "separate profile"]
+        case .duplicateTab: ["duplicate tab", "duplicate", "copy tab", "clone tab", "duplicate this tab"]
+        case .shareSpace: ["share space", "share this space", "export space", "export this space", "share tabs", "send space"]
+        case .developerMode: ["developer mode", "developer mode for this site", "dev mode", "dev tab", "dev tools"]
+        case .darkAppearance: ["dark appearance for this site", "dark", "dark mode", "night", "invert", "appearance"]
+        case .lockPrivateWindows: ["lock private windows", "lock private", "lock incognito", "lock incognito windows",
+                                   "lock private browsing", "touch id"]  // (Apps 2026-12-10)
+        case .openSharedSpace: ["open shared space", "import shared space", "add shared space", "import space", "open space file"]
         case .splitGrid: ["split grid", "grid split", "grid layout", "split layout", "split in four", "four panes"]
+        // (Apps 2026-12-10) web apps
+        case .addToDock: ["add to dock", "web app", "make web app", "install app", "install as app", "dock"]
+        case .manageWebApps: ["manage web apps", "web apps", "dock apps", "installed apps"]
+        // (Round 2 2026-12-10)
+        case .privacyReport: ["privacy report", "tracker report", "trackers blocked", "blocked trackers"]
+        case .importPasswords: ["import passwords", "import passwords from csv", "csv passwords", "passwords from csv"]
+        case .checkPasswords: ["check passwords", "password check", "compromised passwords", "breached passwords",
+                               "reused passwords", "weak passwords"]
+        case .listenToPage: ["listen to page", "listen", "read aloud", "read page aloud", "text to speech", "speak page"]
+        case .addToReadingList: ["add to reading list", "reading list", "read later", "save for later"]
+        case .showHighlights: ["show highlights", "highlights", "my highlights"]
+        case .highlightSelection: ["highlight selection", "highlight text", "mark text"]
         }
     }
 }
@@ -469,6 +566,12 @@ final class CommandBarController: NSObject {
     var faviconProvider: ((URL) -> NSImage?)? {
         get { card.faviconProvider }
         set { card.faviconProvider = newValue }
+    }
+
+    /// (2026-12-10) A Space's icon for its "Switch to Space" row (nil: the disc).
+    var spaceIconProvider: ((UUID) -> String?)? {
+        get { card.spaceIconProvider }
+        set { card.spaceIconProvider = newValue }
     }
 
     private(set) var mode: Mode = .newTab
@@ -526,6 +629,10 @@ final class CommandBarController: NSObject {
     private(set) var discardedHistoryResults = 0
     var onCommit: ((CommandBarSuggestion, Mode) -> Void)?
     var onDismiss: (() -> Void)?
+    /// (Apps 2026-12-10) Search suggestions as you type (Features/SearchSuggestions/), and whether this window may
+    /// ask for them (false for incognito windows).
+    let webSuggestions = SearchSuggestionsController()
+    var webSuggestionsAllowed: () -> Bool = { true }
 
     /// (#486) The bar is up and not on its way out (a dismissed bar fades for 0.1 s, takes no clicks and counts as gone).
     var isVisible: Bool { panel.isVisible && !isDismissing }
@@ -544,6 +651,10 @@ final class CommandBarController: NSObject {
         card.onRowClicked = { [weak self] index in
             self?.selectedIndex = index
             self?.commitSelection()
+        }
+        webSuggestions.onChange = { [weak self] in
+            guard let self, self.panel.isVisible, !self.isDismissing else { return }
+            self.render(self.input.stringValue, keepingSelection: true)
         }
     }
 
@@ -639,6 +750,7 @@ final class CommandBarController: NSObject {
     }
 
     func dismiss() {
+        webSuggestions.cancel()
         historyTask?.cancel()
         historyTask = nil
         answerTask?.cancel()
@@ -693,6 +805,10 @@ final class CommandBarController: NSObject {
             noteHits = []
             meaningHits = []
         }
+        // (Apps 2026-12-10) Restarts the suggestion debounce (the only per-keystroke work) and drops rows that no
+        // longer answer a prefix of the text, before the rows are drawn.
+        webSuggestions.textDidChange(text, allowed: siteSearch == nil && AereSettings.shared.searchSuggestionsEnabled
+                                     && webSuggestionsAllowed())
         // (AI extras) An answer belongs to the exact text it was made for.
         answers = nil
         answerTask?.cancel()
@@ -791,7 +907,7 @@ final class CommandBarController: NSObject {
                                                            commands: commandsProvider(),
                                                            siteSearches: siteSearchProvider(), notes: noteHits,
                                                            askDestination: askProvider(text), meaning: meaningHits,
-                                                           answers: answers)
+                                                           answers: answers, webSuggestions: webSuggestions.results)
         }
         // Late history rows append below; keep the cursor on the row the user had. New text starts at the top.
         if keepingSelection, let previous, let index = suggestions.firstIndex(of: previous) {
@@ -889,6 +1005,7 @@ final class CommandBarCardView: ScribbleDrawnView {
     var onRowClicked: ((Int) -> Void)?
     /// (M9) Site icons for rows that stand for a page.
     var faviconProvider: ((URL) -> NSImage?)?
+    var spaceIconProvider: ((UUID) -> String?)?
 
     /// (M13b) "Search <site>" mode: the site's name in a chip before the field (nil: no chip).
     var siteChipTitle: String? {
@@ -958,9 +1075,18 @@ final class CommandBarCardView: ScribbleDrawnView {
             results.addSubview(row)
             rows.append(row)
         }
+        var webOrdinal = 0
         for (index, suggestion) in suggestions.enumerated() {
+            // (Apps 2026-12-10) Suggestion rows are numbered among themselves: aere.commandBarSuggestion.<n>.
+            if suggestion.kind == .searchSuggestion {
+                rows[index].suggestionOrdinal = webOrdinal
+                webOrdinal += 1
+            } else {
+                rows[index].suggestionOrdinal = nil
+            }
             rows[index].configure(suggestion, selected: index == selected,
-                                  favicon: suggestion.pageURL.flatMap { faviconProvider?($0) })
+                                  favicon: suggestion.pageURL.flatMap { faviconProvider?($0) },
+                                  spaceIcon: { if case .switchSpace(let id) = suggestion.action { spaceIconProvider?(id) } else { nil } }())
         }
         needsLayout = true
         needsDisplay = true
@@ -1062,10 +1188,15 @@ final class CommandBarRowView: NSView {
 
     /// (M9) The row's site icon (tabs, pinned items, favorites, history), drawn instead of its glyph.
     private(set) var favicon: NSImage?
+    /// (2026-12-10) The icon of the Space this row switches to, drawn instead of the disc.
+    private(set) var spaceIcon: String?
+    /// (Apps 2026-12-10) The row's number among the search-suggestion rows (nil: not one).
+    var suggestionOrdinal: Int?
 
-    func configure(_ suggestion: CommandBarSuggestion, selected: Bool, favicon: NSImage? = nil) {
+    func configure(_ suggestion: CommandBarSuggestion, selected: Bool, favicon: NSImage? = nil, spaceIcon: String? = nil) {
         self.suggestion = suggestion
         self.favicon = favicon
+        self.spaceIcon = spaceIcon
         isSelected = selected
         titleLabel.stringValue = suggestion.title
         subtitleLabel.stringValue = suggestion.subtitle
@@ -1073,7 +1204,8 @@ final class CommandBarRowView: NSView {
         setAccessibilityValue(selected ? "selected" : "")
         setAccessibilityHelp(suggestion.isMeaningMatch ? "history.meaning" : suggestion.kind.rawValue)
         // (M16d) The Ask row has its own id.
-        let id = suggestion.kind == .askAI ? "aere.commandBarAskAIRow" : "aere.commandBarResult.\(index)"
+        let id = suggestion.kind == .askAI ? "aere.commandBarAskAIRow"
+            : suggestionOrdinal.map { "aere.commandBarSuggestion.\($0)" } ?? "aere.commandBarResult.\(index)"
         ScribbleLabels.identify(self, id)
         needsLayout = true
         needsDisplay = true
@@ -1121,6 +1253,7 @@ final class CommandBarRowView: NSView {
         case .askAI: .forward
         case .tabAnswer: .sidebar
         case .historyAnswer: .back
+        case .searchSuggestion: .reload
         }
         let glyphRect = CGRect(x: 16, y: bounds.midY - 9, width: 18, height: 18)
         if let favicon {
@@ -1128,11 +1261,15 @@ final class CommandBarRowView: NSView {
                          hints: [.interpolation: NSImageInterpolation.high.rawValue])
             return
         }
+        if suggestion.kind == .space, let spaceIcon {
+            SpaceIcon.draw(spaceIcon, in: glyphRect, dark: dark)
+            return
+        }
         if suggestion.kind == .space {
             // A Space: a small hand-drawn disc.
             ctx.addPath(ScribblePen.loop(in: glyphRect.insetBy(dx: 3, dy: 3), seed: seed, extraTurn: 0.08, tilt: 0,
                                          drift: 0.02, wobble: 0.03).cgPath)
-        } else if suggestion.kind == .search {
+        } else if suggestion.kind == .search || suggestion.kind == .searchSuggestion {
             // A hand-drawn magnifier: loop + handle.
             let lens = CGRect(x: glyphRect.minX + 1, y: glyphRect.minY + 1, width: 11, height: 11)
             ctx.addPath(ScribblePen.loop(in: lens, seed: seed, extraTurn: 0.08, tilt: 0, drift: 0.02, wobble: 0.03).cgPath)

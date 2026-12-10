@@ -3,6 +3,9 @@
 //  Aere Browser
 //
 //  (M14 Live Folders) The in-window card that makes a Live Folder from a feed address (`aere.liveFolderCard`).
+//  (2026-12-10) An address that is a GitHub repository (`owner/repo`, `github.com/owner/repo`) turns it into a GitHub
+//  pull requests folder: a state chooser (`aere.liveFolderGitHubState`) and an optional token field
+//  (`aere.liveFolderGitHubToken`, hidden characters) appear.
 //
 
 import AppKit
@@ -15,6 +18,15 @@ final class LiveFolderCard: OverlayCardView {
     private(set) var createButton: ScribbleNSButton!
     /// The address typed; return true when it became a folder (the card closes), false to keep it open.
     var onCreate: ((String) -> Bool)?
+    /// (GitHub) The repository and the token typed (nil = none); true when it became a folder.
+    var onCreateGitHub: ((GitHubSource, String?) -> Bool)?
+    let stateButton = ScribbleMenuButton(identifier: "aere.liveFolderGitHubState", title: GitHubSource.State.open.label + " ▾")
+    let tokenBox = GitHubTokenBox()
+    let tokenHint = ScribbleLabels.body("Optional. A fine-grained token with read-only Pull requests access, kept in the Keychain "
+                                        + "for this profile. Needed for \"review requested\" and \"assigned\", and for private repositories.",
+                                        size: 11, swatch: .inkSecondary)
+    private(set) var githubState: GitHubSource.State = .open
+    var isGitHubMode: Bool { GitHubSource(typed: urlBox.field.stringValue) != nil }
 
     init(initialAddress: String = "") {
         urlBox = ScribbleFieldBox(identifier: "aere.liveFolderURLField", placeholder: "https://example.com/feed.xml")
@@ -27,8 +39,43 @@ final class LiveFolderCard: OverlayCardView {
         createButton = .make("Create", identifier: "aere.liveFolderCreateButton", style: .primary, target: self,
                              action: #selector(createClicked))
         onSubmit = { [weak self] in self?.createClicked() }
-        [urlBox, hintLabel, errorLabel, createButton].forEach(addSubview)
+        tokenHint.maximumNumberOfLines = 4
+        tokenHint.lineBreakMode = .byWordWrapping
+        stateButton.menuProvider = { [weak self] in self?.stateMenu() ?? NSMenu() }
+        [urlBox, hintLabel, stateButton, tokenBox, tokenHint, errorLabel, createButton].forEach(addSubview)
+        updateMode()
         focus(urlBox.field)
+    }
+
+    private func stateMenu() -> NSMenu {
+        let menu = NSMenu()
+        for state in GitHubSource.State.allCases {
+            menu.addAction(state.label, "aere.liveFolderGitHubState.\(state.rawValue)") { [weak self] in self?.choose(state) }
+            if state == githubState { menu.items.last?.state = .on }
+        }
+        return menu
+    }
+
+    func choose(_ state: GitHubSource.State) {
+        githubState = state
+        stateButton.title = state.label + " ▾"
+    }
+
+    func controlTextDidChange(_ notification: Notification) {
+        updateMode()
+    }
+
+    /// Shows the GitHub rows only while the address reads as a repository.
+    private func updateMode() {
+        let github = isGitHubMode
+        stateButton.isHidden = !github
+        tokenBox.isHidden = !github
+        tokenHint.isHidden = !github
+        hintLabel.stringValue = github ? "A GitHub repository. Its pull requests appear as rows, newest first."
+            : "An RSS or Atom address. New items appear as rows, newest first."
+        if github { errorLabel.isHidden = true }
+        needsLayout = true
+        superview?.needsLayout = true
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -45,6 +92,20 @@ final class LiveFolderCard: OverlayCardView {
             showError("Type the feed's address first.")
             return
         }
+        if let source = GitHubSource(typed: address, state: githubState) {
+            let typedToken = tokenBox.field.stringValue
+            let token = GitHubTokens.cleaned(typedToken)
+            if !typedToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, token == nil {
+                showError("That doesn't look like a GitHub token.")
+                return
+            }
+            if source.state.needsToken, token == nil, !hasSavedToken {
+                showError("\(source.state.label) needs a token: paste one below.")
+                return
+            }
+            _ = onCreateGitHub?(source, token)
+            return
+        }
         guard LiveFeedText.link(address, relativeTo: nil) != nil else {
             showError("That isn't a web address (http or https).")
             return
@@ -52,8 +113,12 @@ final class LiveFolderCard: OverlayCardView {
         if onCreate?(address) == false { return }
     }
 
+    /// A token is already saved for the profile the folder will belong to (set by the window).
+    var hasSavedToken = false
+
     override func preferredSize(maxWidth: CGFloat) -> NSSize {
-        let h = 16 + titleLabel.fittingSize.height + 14 + 38 + 8 + 32 + (errorLabel.isHidden ? 0 : 22) + 8 + 30
+        let github = isGitHubMode ? 30 + 8 + 38 + 8 + 56 : 0
+        let h = 16 + titleLabel.fittingSize.height + 14 + 38 + 8 + 32 + CGFloat(github) + (errorLabel.isHidden ? 0 : 22) + 8 + 30
             + Self.padding + AereTheme.shadowOffset + 2
         return NSSize(width: min(380, maxWidth), height: h)
     }
@@ -64,11 +129,48 @@ final class LiveFolderCard: OverlayCardView {
         urlBox.frame = NSRect(x: r.minX, y: r.minY, width: r.width, height: 38)
         hintLabel.frame = NSRect(x: r.minX, y: urlBox.frame.maxY + 8, width: r.width, height: 32)
         var y = hintLabel.frame.maxY
+        if isGitHubMode {
+            let size = stateButton.intrinsicContentSize
+            stateButton.frame = NSRect(x: r.minX, y: y + 4, width: min(r.width, size.width), height: 30)
+            tokenBox.frame = NSRect(x: r.minX, y: stateButton.frame.maxY + 8, width: r.width, height: 38)
+            tokenHint.frame = NSRect(x: r.minX, y: tokenBox.frame.maxY + 8, width: r.width, height: 56)
+            y = tokenHint.frame.maxY
+        }
         if !errorLabel.isHidden {
             errorLabel.frame = NSRect(x: r.minX, y: y, width: r.width, height: 18)
             y = errorLabel.frame.maxY + 4
         }
         let size = createButton.intrinsicContentSize
         createButton.frame = NSRect(x: r.maxX - size.width, y: y + 8, width: size.width, height: size.height)
+    }
+}
+
+
+/// A boxed field whose characters are hidden (a token). Same look as `ScribbleFieldBox`.
+final class GitHubTokenBox: ScribbleDrawnView {
+    let field = NSSecureTextField(string: "")
+
+    init() {
+        super.init(frame: .zero)
+        ScribbleLabels.makePlain(field, font: AereTheme.nsBodyFont(size: 14), multiline: false, placeholder: "ghp_… or github_pat_…")
+        ScribbleLabels.identify(field, "aere.liveFolderGitHubToken", label: "GitHub token (optional)")
+        addSubview(field)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+
+    override func layout() {
+        super.layout()
+        let height = field.fittingSize.height
+        field.frame = NSRect(x: 10, y: (bounds.height - height) / 2, width: bounds.width - 20, height: height)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        ScribbleCardPainter.drawCard(ctx, rect: bounds.insetBy(dx: 1, dy: 1), seed: AereTheme.seed(for: "aere.liveFolderGitHubToken"),
+                                     dark: dark, radius: 8, offset: 0, face: .paper, lineWidth: AereTheme.hairline, wobble: 0.4)
     }
 }

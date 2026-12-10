@@ -25,6 +25,8 @@ final class BrowserRootView: NSView {
     let zoomIndicator = ZoomIndicatorView()
     /// (M12b) "Saved …" / why a page couldn't be printed or saved, at the bottom of the page card.
     let pageNotice = PageNoticeView()
+    /// (2026-12-10) "Add as Space" over a shared-Space file shown in the selected tab.
+    let sharedSpaceOffer = SharedSpaceOfferView()
     /// The find bar while it is open (⌘F).
     private(set) var findBar: FindBarView?
     /// (M16c) The Ask on Page answer card, under the find bar while it is open.
@@ -192,7 +194,7 @@ final class BrowserRootView: NSView {
         bezel.thickness = Self.bezelThickness
         bezel.theme = .paper
         floatingShadow.isHidden = true
-        [sidebar, container, floatingShadow, header, zoomIndicator, pageNotice, resizeHandle, bezel].forEach(addSubview)
+        [sidebar, container, floatingShadow, header, zoomIndicator, pageNotice, sharedSpaceOffer, resizeHandle, bezel].forEach(addSubview)
         setAccessibilityValue(layoutDescription)
     }
 
@@ -836,6 +838,11 @@ final class BrowserRootView: NSView {
         let noticeWidth = pageNotice.preferredWidth(maxWidth: max(120, card.width - 40))
         pageNotice.frame = NSRect(x: card.midX - noticeWidth / 2, y: card.maxY - PageNoticeView.height - 16,
                                   width: noticeWidth, height: PageNoticeView.height)
+        if !sharedSpaceOffer.isHidden {
+            let offerWidth = sharedSpaceOffer.preferredWidth(maxWidth: max(120, card.width - 40))
+            sharedSpaceOffer.frame = NSRect(x: card.midX - offerWidth / 2, y: card.minY + 14, width: offerWidth,
+                                            height: SharedSpaceOfferView.height)
+        }
         onLayoutPass?()
         // (Claim cost) The sidebar's size / place or the window's size changed: the neighbours' previews are rebuilt.
         // (Round 3) Not its position: a floating sidebar hidden / revealed is the same stock.

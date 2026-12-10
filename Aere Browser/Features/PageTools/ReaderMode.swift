@@ -101,12 +101,22 @@ nonisolated enum ReaderExtraction {
       }
       return false;
     };
+    // (Reading round 2026-12-10, #1350) A breadcrumb / link row: a short block of two or more links with nothing
+    // but separators between them ("NPR > Economy", "Home | World"), whatever its class is called.
+    const linkRow = (el, text) => {
+      if (text.length > 160) { return false; }
+      const links = Array.from(el.querySelectorAll('a')).filter((a) => visibleText(a));
+      if (links.length < 2) { return false; }
+      let rest = text;
+      for (const a of links) { rest = rest.replace(visibleText(a), ''); }
+      return /^[\s>›»\/|·•:,-]*$/.test(rest);
+    };
     const blocks = [];
     for (const el of root.querySelectorAll('h1, h2, h3, h4, p, li, blockquote, pre')) {
       if (el.closest(skip) || !shown(el) || furniture(el)) { continue; }
       if (el.tagName === 'P' && el.closest('li, blockquote')) { continue; }
       const text = visibleText(el);
-      if (!text) { continue; }
+      if (!text || (el.tagName === 'P' && linkRow(el, text))) { continue; }
       const kind = /^H[1-4]$/.test(el.tagName) ? 'heading' : (el.tagName === 'LI' ? 'item' : 'text');
       blocks.push({ kind, text });
     }
@@ -151,6 +161,21 @@ nonisolated struct ReaderContent: Equatable, Sendable {
         }
     }
 
+    /// (Listen to Page) Where each block's own text sits in `attributedBody` (UTF-16), so a sentence being read
+    /// aloud can be marked: the byline line comes first, an item's text follows its "–  " prefix, every block ends
+    /// with a line break.
+    func blockRanges() -> [NSRange] {
+        var offset = byline.isEmpty ? 0 : (byline as NSString).length + 1
+        var ranges: [NSRange] = []
+        for block in blocks {
+            let prefix = block.kind == .item ? ("–  " as NSString).length : 0
+            let length = (block.text as NSString).length
+            ranges.append(NSRange(location: offset + prefix, length: length))
+            offset += prefix + length + 1
+        }
+        return ranges
+    }
+
     /// The text as one attributed string: New York for reading, SF Rounded for headings' small caps feel.
     func attributedBody(dark: Bool) -> NSAttributedString {
         let result = NSMutableAttributedString()
@@ -186,10 +211,19 @@ nonisolated struct ReaderContent: Equatable, Sendable {
     }
 }
 
-/// The Reader card: the article's title, then the text in a scroll view.
+/// The Reader card: the article's title, then the text in a scroll view. (Reading round 2026-12-10) A Listen button
+/// (`aere.readerListenButton`) reads the article aloud; while its page is being read, the sentence being spoken is
+/// underlined in red (`markedRange`).
 final class ReaderCard: OverlayCardView {
     let content: ReaderContent
     let closeButton = ScribbleIconButton(glyph: .close, identifier: "aere.readerCloseButton", label: "Close Reader")
+    let listenButton = ScribbleIconButton(glyph: .speaker, identifier: "aere.readerListenButton", label: "Listen to Page")
+    /// The range of the card's text marked as being read aloud (nil: none).
+    private(set) var markedRange: NSRange?
+    /// The tab whose page the card shows (the window's selected tab when the card appeared).
+    private(set) var tabID: UUID?
+    private var listenBinding: ObservationLoop?
+    private lazy var blockRanges = content.blockRanges()
     let textView = NSTextView()
     private let scrollView = NSScrollView()
 
@@ -201,6 +235,8 @@ final class ReaderCard: OverlayCardView {
         titleLabel.maximumNumberOfLines = 2
         closeButton.target = self
         closeButton.action = #selector(closeAction)
+        listenButton.target = self
+        listenButton.action = #selector(listenAction)
         textView.isEditable = false
         textView.isSelectable = true
         textView.drawsBackground = false
@@ -214,7 +250,7 @@ final class ReaderCard: OverlayCardView {
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
         scrollView.scrollerStyle = .overlay
-        [scrollView, closeButton].forEach(addSubview)
+        [scrollView, closeButton, listenButton].forEach(addSubview)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -229,8 +265,9 @@ final class ReaderCard: OverlayCardView {
         super.layout()
         let face = faceRect
         closeButton.frame = NSRect(x: face.maxX - Self.padding - 28, y: face.minY + 12, width: 28, height: 28)
+        listenButton.frame = closeButton.frame.offsetBy(dx: -34, dy: 0)
         var title = titleLabel.frame
-        title.size.width = closeButton.frame.minX - 8 - title.minX
+        title.size.width = listenButton.frame.minX - 8 - title.minX
         title.size.height = titleLabel.sizeThatFits(NSSize(width: title.width, height: 200)).height
         titleLabel.frame = title
         let rect = contentRect
@@ -244,7 +281,77 @@ final class ReaderCard: OverlayCardView {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         textView.textStorage?.setAttributedString(content.attributedBody(dark: AereTheme.Swatch.isDark(effectiveAppearance)))
+        let marked = markedRange
+        markedRange = nil
+        mark(marked)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window else {
+            listenBinding?.cancel()
+            listenBinding = nil
+            return
+        }
+        if tabID == nil {
+            let browser = AereAppController.shared.browserControllers.first { $0.window === window }
+            tabID = (browser?.peek?.tab ?? browser?.selectedTab)?.id
+        }
+        ListenToPage.shared.bringPlayerToFront()
+        listenBinding?.cancel()
+        listenBinding = ObservationLoop { [weak self] in self?.followListening() }
+    }
+
+    override func overlayDidDismiss() {
+        listenBinding?.cancel()
+        listenBinding = nil
     }
 
     @objc private func closeAction() { onClose?() }
+
+    /// Reads the card's own content aloud (no second extraction), or pauses / resumes when this page is being read.
+    @objc private func listenAction() {
+        guard let window, let browser = AereAppController.shared.browserControllers.first(where: { $0.window === window }),
+              let tab = (browser.peek?.tab ?? browser.selectedTab) as? WebKitTab, tab.id == tabID,
+              ListenToPage.canListen(to: tab) else { return AereSound.beep() }
+        let listen = ListenToPage.shared
+        if listen.speakingTabID == tab.id {
+            listen.togglePlayPause()
+        } else {
+            listen.start(tab: tab, in: browser, reader: content)
+            listen.bringPlayerToFront()
+        }
+    }
+
+    /// Marks the sentence being read when it belongs to this card's page and text.
+    private func followListening() {
+        let listen = ListenToPage.shared
+        let speaking = listen.speakingTabID != nil && listen.speakingTabID == tabID
+        listenButton.glyph = speaking && listen.status == .playing ? .pause : .speaker
+        guard speaking, let plan = listen.plan, let sentence = listen.currentSentence, let block = sentence.block,
+              block < content.blocks.count, block < plan.readerBlocks.count,
+              plan.readerBlocks[block] == content.blocks[block].text else {
+            return mark(nil)
+        }
+        let blockRange = blockRanges[block]
+        guard NSMaxRange(sentence.range) <= blockRange.length else { return mark(nil) }
+        mark(NSRange(location: blockRange.location + sentence.range.location, length: sentence.range.length))
+    }
+
+    /// Underlines `range` in the accent colour (the reading "cursor") and scrolls it into view; nil clears.
+    private func mark(_ range: NSRange?) {
+        guard range != markedRange, let storage = textView.textStorage else { return }
+        if let old = markedRange, NSMaxRange(old) <= storage.length {
+            storage.removeAttribute(.underlineStyle, range: old)
+            storage.removeAttribute(.underlineColor, range: old)
+        }
+        markedRange = nil
+        guard let range, NSMaxRange(range) <= storage.length else { return }
+        storage.addAttributes([
+            .underlineStyle: NSUnderlineStyle.thick.rawValue,
+            .underlineColor: AereTheme.Swatch.accent.nsColor,
+        ], range: range)
+        markedRange = range
+        textView.scrollRangeToVisible(range)
+    }
 }

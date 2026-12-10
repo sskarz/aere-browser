@@ -34,12 +34,12 @@ nonisolated struct ImportSources: Sendable {
 }
 
 nonisolated enum BrowserFamily: Sendable {
-    case chromium, firefox, safari, arc, zen
+    case chromium, firefox, safari, arc, zen, dia
 }
 
 /// The browsers Aere can import from.
 nonisolated enum BrowserKind: String, CaseIterable, Sendable, Identifiable {
-    case safari, chrome, arc, brave, edge, firefox, zen, vivaldi, opera, chromium
+    case safari, chrome, arc, dia, brave, edge, firefox, zen, vivaldi, opera, chromium
 
     var id: String { rawValue }
 
@@ -48,6 +48,7 @@ nonisolated enum BrowserKind: String, CaseIterable, Sendable, Identifiable {
         case .safari: "Safari"
         case .chrome: "Chrome"
         case .arc: "Arc"
+        case .dia: "Dia"
         case .brave: "Brave"
         case .edge: "Edge"
         case .firefox: "Firefox"
@@ -69,6 +70,8 @@ nonisolated enum BrowserKind: String, CaseIterable, Sendable, Identifiable {
         case .safari: ["com.apple.Safari", "com.apple.SafariTechnologyPreview"]
         case .chrome: ["com.google.Chrome", "com.google.Chrome.beta", "com.google.Chrome.dev", "com.google.Chrome.canary"]
         case .arc: ["company.thebrowser.Browser"]
+        // Dia (The Browser Company, Chromium-based); not installed on the dev Mac, so the ids are unconfirmed (#1224).
+        case .dia: ["company.thebrowser.dia", "company.thebrowser.dia.beta"]
         case .brave: ["com.brave.Browser", "com.brave.Browser.beta", "com.brave.Browser.dev", "com.brave.Browser.nightly"]
         case .edge: ["com.microsoft.edgemac", "com.microsoft.edgemac.Beta", "com.microsoft.edgemac.Dev",
                      "com.microsoft.edgemac.Canary"]
@@ -87,6 +90,7 @@ nonisolated enum BrowserKind: String, CaseIterable, Sendable, Identifiable {
         case .firefox: .firefox
         case .zen: .zen
         case .arc: .arc
+        case .dia: .dia
         default: .chromium
         }
     }
@@ -97,6 +101,7 @@ nonisolated enum BrowserKind: String, CaseIterable, Sendable, Identifiable {
         case .safari: "Library/Safari"
         case .chrome: "Library/Application Support/Google/Chrome"
         case .arc: "Library/Application Support/Arc"
+        case .dia: "Library/Application Support/Dia"
         case .brave: "Library/Application Support/BraveSoftware/Brave-Browser"
         case .edge: "Library/Application Support/Microsoft Edge"
         case .firefox: "Library/Application Support/Firefox"
@@ -214,7 +219,7 @@ nonisolated enum BrowserImporter {
             let profiles: [BrowserProfile]
             switch kind.family {
             case .chromium: profiles = chromiumProfiles(at: data, flat: kind == .opera)
-            case .arc: profiles = chromiumProfiles(at: data.appendingPathComponent("User Data", isDirectory: true), flat: false)
+            case .arc, .dia: profiles = chromiumProfiles(at: data.appendingPathComponent("User Data", isDirectory: true), flat: false)
             case .firefox, .zen: profiles = firefoxProfiles(at: data)
             case .safari: profiles = []
             }
@@ -325,6 +330,8 @@ nonisolated enum BrowserImporter {
             try loadChromium(folder: folder, into: &payload, scratch: scratch, now: now)
         case .arc:
             try loadArc(browser, profile: profile, into: &payload, scratch: scratch, now: now)
+        case .dia:
+            try loadDia(browser, profile: profile, into: &payload, scratch: scratch, now: now)
         case .firefox, .zen:
             guard let profile else { throw BrowserImportError.nothingFound(browser.kind.displayName) }
             let folder = browser.dataURL.appendingPathComponent(profile.id, isDirectory: true)
@@ -406,6 +413,33 @@ nonisolated enum BrowserImporter {
             payload.problems += chromium.problems
             // Arc keeps its pinned tabs in the sidebar file; a Bookmarks file there is rarely used but kept.
             payload.bookmarks = chromium.bookmarks
+        }
+    }
+
+    /// Dia: Chromium profile data under `User Data/<profile>` (bookmarks, history, search engine) plus the tabs Dia
+    /// has open from its own `StorableProfileContainers.json`, brought over as one Space of pinned links (#1224).
+    private static func loadDia(_ browser: DetectedBrowser, profile: BrowserProfile?, into payload: inout BrowserImportPayload,
+                                scratch: URL, now: Date) throws {
+        let folder = browser.dataURL.appendingPathComponent("User Data", isDirectory: true)
+            .appendingPathComponent(profile?.id ?? "Default", isDirectory: true)
+        if FileManager.default.fileExists(atPath: folder.path) {
+            try loadChromium(folder: folder, into: &payload, scratch: scratch, now: now)
+        }
+        let tabsURL = browser.dataURL.appendingPathComponent("StorableProfileContainers.json")
+        // (#1236) Dia's own tab file is read only from inside Dia's data folder: a link to a file elsewhere is not followed.
+        let dataRoot = browser.dataURL.resolvingSymlinksInPath().path + "/"
+        if FileManager.default.fileExists(atPath: tabsURL.path), tabsURL.resolvingSymlinksInPath().path.hasPrefix(dataRoot) {
+            do {
+                let tabs = capped(try BrowserImportFormats.diaOpenTabs(try readFile(tabsURL)))
+                if !tabs.isEmpty { payload.spaces = [ImportedSpace(name: "Dia tabs", pinned: tabs)] }
+            } catch let error as BrowserImportError {
+                // (#1236) Only a privacy refusal stops the import; an unreadable or oversized tab file is a note, so the
+                // bookmarks and history still come over.
+                if case .permissionDenied = error { throw error }
+                payload.problems.append("Dia's open tabs")
+            } catch {
+                payload.problems.append("Dia's open tabs")
+            }
         }
     }
 

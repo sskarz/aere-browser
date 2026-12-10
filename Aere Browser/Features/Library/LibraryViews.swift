@@ -318,14 +318,17 @@ final class LibraryGlyphView: ScribbleDrawnView {
     }
 }
 
-/// A Space's colour: an inked dot filled with its theme (or the first stop of its own colour).
+/// A Space's colour: an inked dot filled with its theme (or the first stop of its own colour). (2026-12-10) A Space
+/// with an icon (`SpaceIcon`) shows the icon instead, as in the sidebar's Space dots.
 final class LibrarySpaceDot: ScribbleDrawnView {
     private let theme: SpaceTheme
     private let color: SpaceColor?
+    private let icon: String?
 
-    init(theme: SpaceTheme, color: SpaceColor?) {
+    init(theme: SpaceTheme, color: SpaceColor?, icon: String? = nil) {
         self.theme = theme
         self.color = color
+        self.icon = SpaceIcon.clean(icon)
         super.init(frame: NSRect(x: 0, y: 0, width: 28, height: 28))
         setAccessibilityElement(false)
     }
@@ -339,6 +342,10 @@ final class LibrarySpaceDot: ScribbleDrawnView {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         let circle = bounds.insetBy(dx: 5, dy: 5)
+        if let icon {
+            SpaceIcon.draw(icon, in: bounds.insetBy(dx: 4, dy: 4), dark: dark)
+            return
+        }
         let fill: CGColor
         if let stop = color?.stops.first {
             fill = SpaceColor.dotColor(stop, dark: dark).cgColor

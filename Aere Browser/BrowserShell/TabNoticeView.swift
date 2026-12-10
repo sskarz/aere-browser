@@ -66,6 +66,15 @@ final class TabNoticeView: ScribbleDrawnView {
     private let tertiaryButton: ScribbleNSButton?
     private var cardRect: NSRect = .zero
 
+    /// (#1404) Changes the title and message of a shown notice in place (its buttons and press guard stay as they are).
+    func updateText(title: String, message: String) {
+        guard titleLabel.stringValue != title || messageLabel.stringValue != message else { return }
+        titleLabel.stringValue = title
+        messageLabel.stringValue = message
+        setAccessibilityLabel(title)
+        needsLayout = true
+    }
+
     init(content: Content) {
         self.content = content
         input = content.inputDefault.map { NSTextField(string: $0) }

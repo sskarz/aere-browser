@@ -19,6 +19,16 @@
 				<string>https</string>
 			</array>
 		</dict>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLName</key>
+			<string>Aere Web App</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>aere-webapp</string>
+			</array>
+		</dict>
 	</array>
 	<key>SUEnableAutomaticChecks</key>
 	<true/>

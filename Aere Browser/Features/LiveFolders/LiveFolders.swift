@@ -54,8 +54,11 @@ final class LiveFolderModel {
         var isRefreshing = false
         /// Named after the feed once its first fetch succeeds (until the user renames it).
         var autoNamed = false
+        /// (#1234) The profile a GitHub folder's token is saved under, kept so the token can follow a deleted profile.
+        var profileID: UUID?
 
-        init(record: LiveFolderRecord, feedURL: URL) {
+        init(record: LiveFolderRecord, feedURL: URL, profileID: UUID?) {
+            self.profileID = profileID
             self.feedURL = feedURL
             etag = record.etag
             lastModified = record.lastModified
@@ -63,8 +66,9 @@ final class LiveFolderModel {
             lastError = record.lastError
         }
 
-        init(feedURL: URL) {
+        init(feedURL: URL, profileID: UUID? = nil) {
             self.feedURL = feedURL
+            self.profileID = profileID
         }
     }
 
@@ -79,6 +83,12 @@ final class LiveFolderModel {
     private var tasks: [UUID: Task<Void, Never>] = [:]
     private var catchUp: Task<Void, Never>?
     private var isShutDown = false
+    /// (2026-12-10) GitHub's API said "slow down" until this moment: no GitHub folder fetches before it (#1224 area).
+    private(set) var githubBackoffUntil: Date?
+    /// GitHub requests that actually went out this session (tests prove "no hammering").
+    private(set) var githubRequestsStarted = 0
+    /// Profiles of GitHub folders that went away: checked on each change, their token is removed once the profile is gone.
+    private var tokenProfilesToCheck: Set<UUID> = []
 
     init(workspace: Workspace, folders records: [LiveFolderRecord], items: [LiveFolderItemRecord],
          refreshInterval: TimeInterval, fetchTimeout: TimeInterval) {
@@ -87,8 +97,11 @@ final class LiveFolderModel {
         self.fetchTimeout = fetchTimeout
         guard !workspace.isIncognito else { return }
         for record in records where workspace.items[record.folderID]?.kind == .folder {
-            if let url = URL(string: record.feedURL), LiveFeedText.link(record.feedURL, relativeTo: nil) != nil {
-                folders[record.folderID] = Folder(record: record, feedURL: url)
+            // (#1226) A stored address is an http(s) feed or an `aere-github:` source.
+            if let url = URL(string: record.feedURL),
+               LiveFeedText.link(record.feedURL, relativeTo: nil) != nil || GitHubSource(stored: url) != nil {
+                folders[record.folderID] = Folder(record: record, feedURL: url,
+                                                  profileID: workspace.items[record.folderID]?.profileID)
             }
         }
         for item in items where folders[item.folderID] != nil && workspace.items[item.itemID] != nil {
@@ -141,6 +154,24 @@ final class LiveFolderModel {
         return folder
     }
 
+    /// A live folder for a GitHub repository's pull requests (`aere-github:owner/repo?state=…`). `token` (optional,
+    /// already cleaned) is saved for the Space's profile. Nil when live folders aren't available (incognito).
+    @discardableResult
+    func createGitHub(_ source: GitHubSource, token: String? = nil, in space: Space) -> SidebarItem? {
+        guard isEnabled, let url = URL(string: source.storedAddress) else { return nil }
+        if let token { GitHubTokens.store.setToken(token, for: space.profileID) }
+        let folder = workspace.newFolder(in: space, name: source.folderTitle)
+        folders[folder.id] = Folder(feedURL: url, profileID: space.profileID)
+        workspace.store?.saveLiveFolder(record(folder.id))
+        refresh(folder.id)
+        return folder
+    }
+
+    /// The folder's GitHub source, nil for an ordinary feed folder.
+    func githubSource(of folderID: UUID) -> GitHubSource? {
+        folders[folderID].flatMap { GitHubSource(stored: $0.feedURL) }
+    }
+
     private func record(_ id: UUID) -> LiveFolderRecord {
         let folder = folders[id]!
         return LiveFolderRecord(folderID: id, feedURL: folder.feedURL.absoluteString, etag: folder.etag,
@@ -172,6 +203,11 @@ final class LiveFolderModel {
         workspace.notify()
     }
 
+    private func rememberTokenProfile(of folderID: UUID) {
+        guard let folder = folders[folderID], let profileID = folder.profileID, GitHubSource(stored: folder.feedURL) != nil else { return }
+        tokenProfilesToCheck.insert(profileID)
+    }
+
     func renamedByUser(_ folderID: UUID) {
         folders[folderID]?.autoNamed = false
     }
@@ -181,6 +217,7 @@ final class LiveFolderModel {
     /// Called before a folder is deleted: its feed rows go with it (rows the user moved out stay, as pinned tabs).
     func willDelete(folder folderID: UUID) {
         guard folders[folderID] != nil else { return }
+        rememberTokenProfile(of: folderID)
         let rows = liveItemIDs(in: folderID).compactMap { workspace.items[$0] }
         tasks[folderID]?.cancel()
         tasks[folderID] = nil
@@ -206,6 +243,10 @@ final class LiveFolderModel {
         let url = folder.feedURL
         let etag = folder.etag, lastModified = folder.lastModified
         let timeout = fetchTimeout
+        if let source = GitHubSource(stored: url) {
+            refreshGitHub(folderID, source: source, etag: etag, timeout: timeout)
+            return
+        }
         let agent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) "
             + WebKitTabEngine.safariApplicationName
         tasks[folderID] = Task { [weak self] in
@@ -214,6 +255,46 @@ final class LiveFolderModel {
             guard let self, !self.isShutDown else { return }
             self.apply(result, to: folderID)
         }
+    }
+
+    private func refreshGitHub(_ folderID: UUID, source: GitHubSource, etag: String?, timeout: TimeInterval) {
+        let now = Date()
+        if let until = githubBackoffUntil, until > now {
+            // No request: GitHub asked us to wait. Say so in the folder instead of hammering.
+            tasks[folderID] = nil
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.isShutDown else { return }
+                self.apply(.failed(Self.backoffMessage(until)), to: folderID)
+            }
+            return
+        }
+        let profileID = workspace.items[folderID]?.profileID
+        githubRequestsStarted += 1
+        tasks[folderID] = Task { [weak self] in
+            // (#1234) The Keychain read happens off the main actor (a locked keychain can take a while to answer).
+            let token = await Task.detached { profileID.flatMap { GitHubTokens.store.token(for: $0) } }.value
+            let result = await GitHubPullFetcher.fetch(source, token: token, etag: etag, timeout: timeout)
+            guard let self, !self.isShutDown else { return }
+            switch result {
+            case .updated(let feed, let etag): self.apply(.updated(feed, etag: etag, lastModified: nil), to: folderID)
+            case .notModified: self.apply(.notModified, to: folderID)
+            case .notFound:
+                self.apply(.failed(token == nil ? "Repository not found. (A private repository needs a token.)"
+                                                : "Repository not found."), to: folderID)
+            case .needsToken: self.apply(.failed("\(source.state.label) needs a GitHub token."), to: folderID)
+            case .rateLimited(let until):
+                self.githubBackoffUntil = until
+                self.apply(.failed(Self.backoffMessage(until)), to: folderID)
+            case .failed(let message): self.apply(.failed(message), to: folderID)
+            }
+        }
+    }
+
+    private static func backoffMessage(_ until: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.timeStyle = .short
+        formatter.dateStyle = .none
+        return "GitHub's rate limit is reached; Aere will try again after \(formatter.string(from: until))."
     }
 
     /// Folders not refreshed for a whole interval (or never): fetched shortly after launch.
@@ -237,8 +318,14 @@ final class LiveFolderModel {
     /// Forgets folders whose sidebar row is gone (a deleted profile or Space removes rows without asking the model):
     /// cancels their fetch and drops their state.
     func pruneStale() {
+        // (#1234) A GitHub folder's token follows its profile: once the profile is gone, so is the token.
+        for id in tokenProfilesToCheck where workspace.profile(id) == nil {
+            GitHubTokens.store.setToken(nil, for: id)
+            tokenProfilesToCheck.remove(id)
+        }
         guard !folders.isEmpty || !itemRecords.isEmpty else { return }
         for id in Array(folders.keys) where workspace.items[id]?.kind != .folder {
+            rememberTokenProfile(of: id)
             tasks[id]?.cancel()
             tasks[id] = nil
             folders[id] = nil

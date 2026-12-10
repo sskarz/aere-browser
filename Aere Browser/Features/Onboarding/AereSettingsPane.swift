@@ -46,7 +46,18 @@ final class AereSettingsPaneView: NSView {
         case defaultBrowser
         case importReplay
         case version
+        /// (2026-12-10) A row from `AereSettingsExtraRows`, by index into `extraViews`.
+        case extra(Int)
     }
+
+    /// The views of this page's `AereSettingsExtraRows` entries.
+    private enum ExtraViews {
+        case toggle(ScribbleToggle, NSTextField, AereSettingsExtraToggle)
+        case buttons([ScribbleNSButton], [AereSettingsExtraButton])
+        case note(NSTextField, @MainActor () -> String)
+    }
+
+    private var extraViews: [ExtraViews] = []
 
     let group: Group
     private let titleLabel = ScribbleLabels.title("Settings", size: 26)
@@ -162,6 +173,26 @@ final class AereSettingsPaneView: NSView {
         manageExtensionsButton = ScribbleNSButton.make("Manage Extensions…", identifier: "aere.settings.manageExtensionsButton",
                                                        target: self, action: #selector(manageExtensions))
         ScribbleLabels.identify(manageExtensionsNote, "aere.settings.manageExtensionsNote")
+        if group != .all {
+            for entry in AereSettingsExtraRows.rows(for: group) {
+                switch entry {
+                case let .toggle(spec):
+                    let toggle = ScribbleToggle(identifier: spec.identifier, label: spec.label, target: self,
+                                                action: #selector(extraToggled(_:)))
+                    extraViews.append(.toggle(toggle, AereSettingsPaneView.rowLabel(spec.label), spec))
+                case let .buttons(_, specs):
+                    let buttons = specs.map {
+                        ScribbleNSButton.make($0.title, identifier: $0.identifier, target: self,
+                                              action: #selector(extraButtonPressed(_:)))
+                    }
+                    extraViews.append(.buttons(buttons, specs))
+                case let .note(_, identifier, text):
+                    let label = ScribbleLabels.body("", size: 12)
+                    ScribbleLabels.identify(label, identifier)
+                    extraViews.append(.note(label, text))
+                }
+            }
+        }
         addSubview(titleLabel)
         for row in rows {
             switch row {
@@ -174,6 +205,12 @@ final class AereSettingsPaneView: NSView {
             case .defaultBrowser: [defaultBrowserButton, defaultNote].forEach(addSubview)
             case .importReplay: [importButton, replayButton].forEach(addSubview)
             case .version: addSubview(versionLabel)
+            case let .extra(index):
+                switch extraViews[index] {
+                case let .toggle(toggle, label, _): [toggle, label].forEach(addSubview)
+                case let .buttons(buttons, _): buttons.forEach(addSubview)
+                case let .note(label, _): addSubview(label)
+                }
             }
         }
         if group == .all || group == .general { addSubview(buildLabel) }
@@ -206,6 +243,13 @@ final class AereSettingsPaneView: NSView {
         let pip = Row.toggle(autoPiPToggle, autoPiPLabel), rate = Row.toggle(refreshRateToggle, refreshRateLabel)
         let easel = Row.toggle(showEaselButtonToggle, showEaselButtonLabel)
         let update = Row.toggle(autoUpdateToggle, autoUpdateLabel)
+        let extras: [Row] = extraViews.isEmpty ? [] : [.gap(8)] + extraViews.indices.map { Row.extra($0) }
+        return baseRows(blocking: blocking, filters: filters, motion: motion, ask: ask, notifications: notifications,
+                        addresses: addresses, side: side, pip: pip, rate: rate, easel: easel, update: update) + extras
+    }
+
+    private func baseRows(blocking: Row, filters: Row, motion: Row, ask: Row, notifications: Row, addresses: Row,
+                          side: Row, pip: Row, rate: Row, easel: Row, update: Row) -> [Row] {
         switch group {
         case .all:
             return [.search, blocking, filters, motion, ask, notifications, addresses, side, pip, rate, easel, update,
@@ -263,7 +307,28 @@ final class AereSettingsPaneView: NSView {
             contentBlockingToggle.isEnabled = false
             filterListsToggle.isEnabled = false
         }
+        for views in extraViews {
+            switch views {
+            case let .toggle(toggle, _, spec):
+                toggle.isOn = spec.isOn()
+                toggle.isEnabled = spec.isEnabled()
+            case .buttons: break
+            case let .note(label, text): label.stringValue = text()
+            }
+        }
         needsLayout = true
+    }
+
+    @objc private func extraToggled(_ sender: ScribbleToggle) {
+        for case let .toggle(toggle, _, spec) in extraViews where toggle === sender { spec.set(toggle.isOn) }
+        refresh()
+    }
+
+    @objc private func extraButtonPressed(_ sender: ScribbleNSButton) {
+        for case let .buttons(buttons, specs) in extraViews {
+            if let index = buttons.firstIndex(where: { $0 === sender }) { specs[index].action() }
+        }
+        refresh()
     }
 
     private func searchMenu() -> NSMenu {
@@ -392,6 +457,26 @@ final class AereSettingsPaneView: NSView {
             case .version:
                 put(versionLabel, NSRect(x: x + 2, y: y, width: bounds.width - 2 * x, height: versionLabel.fittingSize.height))
                 y += versionLabel.fittingSize.height
+            case let .extra(index):
+                switch extraViews[index] {
+                case let .toggle(toggle, label, _):
+                    put(toggle, NSRect(x: x - 3, y: y, width: 24, height: 24))
+                    let height = label.fittingSize.height
+                    put(label, NSRect(x: x + 28, y: y + (24 - height) / 2, width: bounds.width - x - 56, height: height))
+                    y += 24 + 12
+                case let .buttons(buttons, _):
+                    var bx = x
+                    for button in buttons {
+                        put(button, NSRect(x: bx, y: y, width: button.intrinsicContentSize.width + 6, height: 34))
+                        bx = button.frame.maxX + 12
+                    }
+                    y += 34 + 14
+                case let .note(label, _):
+                    guard !label.stringValue.isEmpty || reservingNote else { break }
+                    let height = max(label.fittingSize.height, 16)
+                    put(label, NSRect(x: x + 2, y: y - 6, width: bounds.width - 2 * x, height: height))
+                    y += height + 8
+                }
             }
         }
         return y

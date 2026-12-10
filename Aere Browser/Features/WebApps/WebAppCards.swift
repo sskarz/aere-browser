@@ -1,0 +1,367 @@
+//
+//  WebAppCards.swift
+//  Aere Browser
+//
+//  (Apps 2026-12-10) The two web-app cards, drawn in Scribble:
+//  - `aere.webAppCard` ("Add to Dock"): the icon (`aere.webAppCard.icon`, value = where it came from), Site Icon /
+//    Initial / Choose… buttons, the name (`aere.webAppCard.name`, prefilled, editable), the start address
+//    (`aere.webAppCard.address`, read only), Add / Cancel. Its value is "loading" until the site has been read, then
+//    "ready"; a name typed meanwhile is kept.
+//  - `aere.webAppsCard` ("Manage Web Apps"): the current profile's apps, each with its icon, an editable name
+//    (`aere.webApps.name.<id>`, Return renames), Open, Icon…, Show in Finder and Remove (`aere.webApps.remove.<id>`,
+//    two presses: the first arms it, value "armed").
+//
+
+import AppKit
+import Foundation
+
+/// A square icon picture with a Scribble frame; clicking it runs `onPress`.
+final class WebAppIconView: ScribbleDrawnView {
+    var image: NSImage? { didSet { needsDisplay = true } }
+    var onPress: (() -> Void)?
+
+    init(identifier: String, label: String) {
+        super.init(frame: .zero)
+        ScribbleLabels.identify(self, identifier, label: label)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { onPress?() }
+    }
+    override func accessibilityPerformPress() -> Bool {
+        onPress?()
+        return true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let face = bounds.insetBy(dx: 1, dy: 1)
+        ScribbleCardPainter.drawCard(ctx, rect: NSRect(x: face.minX, y: face.minY, width: face.width - 4, height: face.height - 4),
+                                     seed: AereTheme.seed(for: identifier?.rawValue ?? "webAppIcon"), dark: dark, radius: 10,
+                                     offset: 3, face: .paper)
+        guard let image else { return }
+        let inner = NSRect(x: face.minX + 6, y: face.minY + 6, width: face.width - 16, height: face.height - 16)
+        image.draw(in: inner, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
+    }
+}
+
+/// "Add to Dock": what the app will be called and look like.
+final class WebAppCard: OverlayCardView {
+    let iconView = WebAppIconView(identifier: "aere.webAppCard.icon", label: "App icon")
+    let nameBox = ScribbleFieldBox(identifier: "aere.webAppCard.name", placeholder: "App name")
+    let addressLabel = ScribbleLabels.body("", size: 11.5)
+    private let note = ScribbleLabels.body("Opens in its own window, without the sidebar. It goes in Applications ▸ Aere Web Apps, so you can keep it in the Dock.",
+                                           size: 11.5)
+    private(set) var siteIconButton: ScribbleNSButton!
+    private(set) var initialButton: ScribbleNSButton!
+    private(set) var chooseButton: ScribbleNSButton!
+    private(set) var addButton: ScribbleNSButton!
+    private(set) var cancelButton: ScribbleNSButton!
+    private(set) var draft: WebAppDraft
+    private(set) var isReady = false
+    /// The user typed a name: discovery no longer replaces it.
+    private(set) var nameEdited = false
+    /// The user picked an icon (Site Icon / Initial / Choose…): discovery no longer replaces it.
+    private(set) var iconEdited = false
+    /// Add was pressed: one app per card (a second Return or press does nothing), and while the site is still being
+    /// read the app is made as soon as it has been.
+    private(set) var addRequested = false
+    var onAdd: ((WebAppDraft, String) -> Void)?
+    var onChooseIcon: (() -> Data?)?
+
+    init(draft: WebAppDraft, ready: Bool) {
+        self.draft = draft
+        super.init(identifier: "aere.webAppCard", title: "Add to Dock")
+        nameBox.field.delegate = self
+        nameBox.field.stringValue = draft.name
+        ScribbleLabels.identify(addressLabel, "aere.webAppCard.address")
+        addressLabel.lineBreakMode = .byTruncatingMiddle
+        ScribbleLabels.identify(note, "aere.webAppCard.note")
+        note.lineBreakMode = .byWordWrapping
+        note.maximumNumberOfLines = 3
+        siteIconButton = .make("Site Icon", identifier: "aere.webAppCard.useSiteIcon", target: self, action: #selector(siteIconClicked))
+        initialButton = .make("Initial", identifier: "aere.webAppCard.useInitial", target: self, action: #selector(initialClicked))
+        chooseButton = .make("Choose…", identifier: "aere.webAppCard.chooseIcon", target: self, action: #selector(chooseClicked))
+        addButton = .make("Add", identifier: "aere.webAppCard.add", style: .primary, target: self, action: #selector(addClicked))
+        cancelButton = .make("Cancel", identifier: "aere.webAppCard.cancel", target: self, action: #selector(cancelClicked))
+        iconView.onPress = { [weak self] in self?.chooseClicked() }
+        onSubmit = { [weak self] in self?.addClicked() }
+        [iconView, nameBox, addressLabel, note, siteIconButton, initialButton, chooseButton, addButton, cancelButton].forEach(addSubview)
+        apply(draft, ready: ready)
+        focus(nameBox.field)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    /// Shows what discovery found (a name the user typed stays).
+    func apply(_ draft: WebAppDraft, ready: Bool) {
+        let typed = nameBox.field.stringValue
+        let chosen = (self.draft.iconPNG, self.draft.iconSource)
+        self.draft = draft
+        if nameEdited { self.draft.name = typed } else { nameBox.field.stringValue = draft.name }
+        if iconEdited { (self.draft.iconPNG, self.draft.iconSource) = chosen }
+        isReady = ready
+        setAccessibilityValue(ready ? "ready" : "loading")
+        addressLabel.stringValue = draft.startURL.absoluteString
+        showIcon()
+        siteIconButton.isEnabled = draft.siteIconPNG != nil
+        needsLayout = true
+        if ready, addRequested { submit() }
+    }
+
+    /// The app couldn't be made: Add works again.
+    func addFailed() {
+        addRequested = false
+        addButton.isEnabled = true
+    }
+
+    private func showIcon() {
+        iconView.image = draft.iconPNG.flatMap(NSImage.init(data:))
+        iconView.setAccessibilityValue(draft.iconSource.rawValue)
+    }
+
+    @objc func controlTextDidChange(_ obj: Notification) {
+        nameEdited = true
+    }
+
+    @objc private func siteIconClicked() {
+        guard let site = draft.siteIconPNG else { return }
+        draft.iconPNG = site
+        draft.iconSource = draft.siteIconSource ?? .page
+        iconEdited = true
+        showIcon()
+    }
+
+    @objc private func initialClicked() {
+        let name = WebAppManifestParser.cleanName(nameBox.field.stringValue) ?? draft.name
+        draft.iconPNG = WebAppCenter.initialPNG(for: name)
+        draft.iconSource = .initial
+        iconEdited = true
+        showIcon()
+    }
+
+    @objc private func chooseClicked() {
+        guard let png = onChooseIcon?() else { return }
+        draft.iconPNG = png
+        draft.iconSource = .chosen
+        iconEdited = true
+        showIcon()
+    }
+
+    @objc private func addClicked() {
+        guard !addRequested else { return }
+        addRequested = true
+        addButton.isEnabled = false
+        if isReady { submit() }
+    }
+
+    private func submit() {
+        var final = draft
+        let typed = nameBox.field.stringValue
+        // An initial follows the name the app ends up with.
+        if final.iconSource == .initial, let name = WebAppManifestParser.cleanName(typed) { final.iconPNG = WebAppCenter.initialPNG(for: name) }
+        onAdd?(final, typed)
+    }
+    @objc private func cancelClicked() { onCancel?() }
+
+    private let width: CGFloat = 420
+    private let iconSide: CGFloat = 100
+
+    override func preferredSize(maxWidth: CGFloat) -> NSSize {
+        let h: CGFloat = 16 + titleLabel.fittingSize.height + 14 + iconSide + 12 + 48 + 10 + 36 + Self.padding
+            + AereTheme.shadowOffset + 2
+        return NSSize(width: min(width, maxWidth), height: h)
+    }
+
+    override func layout() {
+        super.layout()
+        let r = contentRect
+        iconView.frame = NSRect(x: r.minX, y: r.minY, width: iconSide, height: iconSide)
+        let x = iconView.frame.maxX + 14
+        nameBox.frame = NSRect(x: x, y: r.minY, width: r.maxX - x, height: 38)
+        addressLabel.frame = NSRect(x: x + 2, y: nameBox.frame.maxY + 4, width: r.maxX - x - 2, height: 16)
+        var bx = x
+        for button in [siteIconButton!, initialButton!, chooseButton!] {
+            let size = button.intrinsicContentSize
+            button.frame = NSRect(x: bx, y: addressLabel.frame.maxY + 6, width: size.width, height: size.height)
+            bx += size.width + 6
+        }
+        note.frame = NSRect(x: r.minX, y: max(iconView.frame.maxY, siteIconButton.frame.maxY) + 12, width: r.width, height: 48)
+        let y = note.frame.maxY + 10
+        let add = addButton.intrinsicContentSize, cancel = cancelButton.intrinsicContentSize
+        addButton.frame = NSRect(x: r.maxX - add.width, y: y, width: add.width, height: add.height)
+        cancelButton.frame = NSRect(x: addButton.frame.minX - 8 - cancel.width, y: y, width: cancel.width, height: cancel.height)
+    }
+}
+
+/// "Manage Web Apps": the profile's apps.
+final class WebAppsCard: OverlayCardView {
+    struct Row {
+        let id: UUID
+        let iconView: WebAppIconView
+        let nameBox: ScribbleFieldBox
+        let buttons: [ScribbleNSButton]
+    }
+
+    private let emptyLabel = ScribbleLabels.body("No web apps yet. Open a site and choose Add to Dock… from the Command Bar or the tab's menu.",
+                                                 size: 12)
+    private let scrollView = NSScrollView()
+    private let listView = FlippedDrawnView()
+    private(set) var rows: [Row] = []
+    private var actions: [String: () -> Void] = [:]
+    /// Remove buttons pressed once (a second press removes).
+    private(set) var armed: Set<UUID> = []
+    private(set) var closeButton: ScribbleNSButton!
+
+    var onOpen: ((UUID) -> Void)?
+    var onRename: ((UUID, String) -> Bool)?
+    var onChangeIcon: ((UUID) -> Void)?
+    var onReveal: ((UUID) -> Void)?
+    var onRemove: ((UUID) -> Void)?
+
+    init() {
+        super.init(identifier: "aere.webAppsCard", title: "Web Apps")
+        ScribbleLabels.identify(emptyLabel, "aere.webApps.empty")
+        emptyLabel.lineBreakMode = .byWordWrapping
+        emptyLabel.maximumNumberOfLines = 3
+        scrollView.drawsBackground = false
+        scrollView.hasVerticalScroller = true
+        scrollView.autohidesScrollers = true
+        scrollView.borderType = .noBorder
+        scrollView.documentView = listView
+        closeButton = .make("Done", identifier: "aere.webApps.done", style: .primary, target: self, action: #selector(doneClicked))
+        [emptyLabel, scrollView, closeButton].forEach(addSubview)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    static let rowHeight: CGFloat = 64
+
+    /// Rebuilds the list (after a change).
+    func reload(_ apps: [WebAppRecord], icon: (WebAppRecord) -> NSImage?) {
+        rows.forEach { row in
+            row.iconView.removeFromSuperview()
+            row.nameBox.removeFromSuperview()
+            row.buttons.forEach { $0.removeFromSuperview() }
+        }
+        rows = []
+        actions = [:]
+        armed = armed.intersection(apps.map(\.id))
+        for app in apps {
+            let id = app.id
+            let iconView = WebAppIconView(identifier: "aere.webApps.iconImage.\(id.uuidString)", label: "Icon of \(app.name)")
+            iconView.image = icon(app)
+            iconView.onPress = { [weak self] in self?.onChangeIcon?(id) }
+            let nameBox = ScribbleFieldBox(identifier: "aere.webApps.name.\(id.uuidString)", placeholder: "App name")
+            nameBox.field.stringValue = app.name
+            nameBox.field.delegate = self
+            let open = button("Open", "aere.webApps.open.\(id.uuidString)") { [weak self] in self?.onOpen?(id) }
+            let iconButton = button("Icon…", "aere.webApps.icon.\(id.uuidString)") { [weak self] in self?.onChangeIcon?(id) }
+            let reveal = button("Show in Finder", "aere.webApps.reveal.\(id.uuidString)") { [weak self] in self?.onReveal?(id) }
+            reveal.isEnabled = app.launcherPath != nil
+            let remove = button(armed.contains(id) ? "Remove" : "Remove…", "aere.webApps.remove.\(id.uuidString)") { [weak self] in
+                self?.removeClicked(id)
+            }
+            remove.setAccessibilityValue(armed.contains(id) ? "armed" : "")
+            if armed.contains(id) { remove.labelSwatch = .accent }
+            let row = Row(id: id, iconView: iconView, nameBox: nameBox, buttons: [open, iconButton, reveal, remove])
+            [iconView, nameBox].forEach(listView.addSubview)
+            row.buttons.forEach(listView.addSubview)
+            rows.append(row)
+        }
+        emptyLabel.isHidden = !apps.isEmpty
+        scrollView.isHidden = apps.isEmpty
+        needsLayout = true
+        superview?.needsLayout = true
+    }
+
+    private func button(_ title: String, _ identifier: String, _ action: @escaping () -> Void) -> ScribbleNSButton {
+        actions[identifier] = action
+        return .make(title, identifier: identifier, target: self, action: #selector(rowButtonClicked(_:)))
+    }
+
+    @objc private func rowButtonClicked(_ sender: NSButton) {
+        guard let id = sender.identifier?.rawValue else { return }
+        actions[id]?()
+    }
+
+    private func removeClicked(_ id: UUID) {
+        if armed.contains(id) {
+            armed.remove(id)
+            onRemove?(id)
+        } else {
+            armed.insert(id)
+            if let row = rows.first(where: { $0.id == id }), let remove = row.buttons.last {
+                remove.title = "Remove"
+                remove.labelSwatch = .accent
+                remove.setAccessibilityValue("armed")
+                needsLayout = true
+            }
+        }
+    }
+
+    @objc private func doneClicked() { onCancel?() }
+
+    /// Return in a name field renames that app (an empty or unchanged name puts the old one back).
+    override func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if commandSelector == #selector(NSResponder.insertNewline(_:)), let row = rows.first(where: { $0.nameBox.field === control }) {
+            commit(row)
+            return true
+        }
+        return super.control(control, textView: textView, doCommandBy: commandSelector)
+    }
+
+    @objc func controlTextDidEndEditing(_ obj: Notification) {
+        guard let field = obj.object as? NSTextField, let row = rows.first(where: { $0.nameBox.field === field }) else { return }
+        commit(row)
+    }
+
+    private func commit(_ row: Row) {
+        let text = row.nameBox.field.stringValue
+        if onRename?(row.id, text) != true {
+            row.nameBox.field.stringValue = WebAppCenter.shared.app(row.id)?.name ?? text
+        } else if let cleaned = WebAppCenter.shared.app(row.id)?.name {
+            row.nameBox.field.stringValue = cleaned
+        }
+    }
+
+    private let width: CGFloat = 600
+
+    override func preferredSize(maxWidth: CGFloat) -> NSSize {
+        let listHeight = rows.isEmpty ? 48 : min(CGFloat(rows.count), 5) * Self.rowHeight
+        let h = 16 + titleLabel.fittingSize.height + 14 + listHeight + 12 + 36 + Self.padding + AereTheme.shadowOffset + 2
+        return NSSize(width: min(width, maxWidth), height: h)
+    }
+
+    override func layout() {
+        super.layout()
+        let r = contentRect
+        let listHeight = rows.isEmpty ? 48 : min(CGFloat(rows.count), 5) * Self.rowHeight
+        emptyLabel.frame = NSRect(x: r.minX, y: r.minY, width: r.width, height: 48)
+        scrollView.frame = NSRect(x: r.minX, y: r.minY, width: r.width, height: listHeight)
+        listView.frame = NSRect(x: 0, y: 0, width: r.width, height: CGFloat(rows.count) * Self.rowHeight)
+        for (index, row) in rows.enumerated() {
+            let y = CGFloat(index) * Self.rowHeight + 4
+            row.iconView.frame = NSRect(x: 0, y: y, width: 52, height: 52)
+            var bx = r.width - 4
+            for button in row.buttons.reversed() {
+                let size = button.intrinsicContentSize
+                bx -= size.width
+                button.frame = NSRect(x: bx, y: y + 10, width: size.width, height: size.height)
+                bx -= 4
+            }
+            row.nameBox.frame = NSRect(x: 60, y: y + 8, width: max(80, bx - 64), height: 36)
+        }
+        let done = closeButton.intrinsicContentSize
+        closeButton.frame = NSRect(x: r.maxX - done.width, y: r.minY + listHeight + 12, width: done.width, height: done.height)
+    }
+}

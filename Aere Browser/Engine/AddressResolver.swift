@@ -18,7 +18,8 @@ nonisolated enum AddressResolver {
     ///
     /// - `scheme://…` → as typed (`aere-invalid://x` too; the navigation layer explains it can't open it).
     /// - `localhost`, IPv4, `[::1]` (optionally with `:port` / path) → `http://`.
-    /// - `host.tld[/…]` with an alphabetic TLD of 2+ letters → `https://`.
+    /// - `host.tld[/…]` with an alphabetic TLD of 2+ letters → `https://` (remembered in `SchemelessAddresses`, so
+    ///   the tab can fall back to http when https fails).
     /// - anything with spaces, single words, numbers like `3.14` → search.
     static func url(from input: String) -> URL? {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -47,7 +48,11 @@ nonisolated enum AddressResolver {
             return nil
         }
         if let port = hostPart.port, Int(port) == nil { return nil }
-        return URL(string: "https://\(text)")
+        // (Privacy 2026-12-10) No scheme was typed: https first, and the tab may fall back to http if https fails
+        // (`SchemelessAddresses`, `PrivacyNavigation.userDidLoad`).
+        guard let url = URL(string: "https://\(text)") else { return nil }
+        SchemelessAddresses.note(url)
+        return url
     }
 
     static func searchURL(for query: String, template: String = defaultSearchTemplate) -> URL? {

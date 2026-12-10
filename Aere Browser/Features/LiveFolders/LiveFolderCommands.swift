@@ -9,6 +9,12 @@
 import AppKit
 
 extension BrowserWindowController {
+    /// (2026-12-10) "New Live Folder from GitHub…": the same card, opened for a repository. The Command Bar entry that
+    /// calls this belongs to the shell area.
+    static func showNewGitHubLiveFolder(in window: BrowserWindowController) {
+        window.showNewLiveFolder(initialAddress: "github.com/")
+    }
+
     /// The selected page's feed address (from its `<link rel="alternate">`), if it advertises one.
     var discoveredFeedURL: URL? { (selectedTab as? WebKitTab)?.state.discoveredFeedURL }
 
@@ -40,6 +46,17 @@ extension BrowserWindowController {
         guard !refuseInIncognito() else { return }
         commandBar.dismiss()
         let card = LiveFolderCard(initialAddress: initialAddress)
+        card.hasSavedToken = GitHubTokens.store.token(for: currentSpace.profileID) != nil
+        card.onCreateGitHub = { [weak self, weak card] source, token in
+            guard let self else { return false }
+            guard self.workspace.liveFolders.createGitHub(source, token: token, in: self.currentSpace) != nil else {
+                card?.showError("That repository couldn't be used.")
+                self.rootView.overlay?.needsLayout = true
+                return false
+            }
+            self.dismissOverlay()
+            return true
+        }
         card.onCreate = { [weak self, weak card] address in
             guard let self else { return false }
             guard self.workspace.liveFolders.create(feedURL: address, in: self.currentSpace) != nil else {

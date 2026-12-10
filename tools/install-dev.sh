@@ -36,6 +36,7 @@ xcodebuild -project "Aere Browser.xcodeproj" \
   -configuration Release \
   -destination "platform=macOS,arch=$(uname -m)" \
   -derivedDataPath "$DD" \
+  -skipPackagePluginValidation \
   AERE_FLAVOR=dev \
   AERE_BUNDLE_SUFFIX= \
   ONLY_ACTIVE_ARCH=YES \

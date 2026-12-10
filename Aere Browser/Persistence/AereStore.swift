@@ -629,6 +629,111 @@ nonisolated final class AereStore: @unchecked Sendable {
                 try db.execute("ALTER TABLE extensions ADD COLUMN \(col) TEXT;")
             }
         },
+        // v21: a Space's icon (an emoji or an SF Symbol name; NULL = the coloured dot).
+        { db in
+            var existing = Set<String>()
+            try db.query("SELECT name FROM pragma_table_info('spaces')") { row in
+                if let name = row.string(0) { existing.insert(name) }
+            }
+            if !existing.contains("icon") { try db.execute("ALTER TABLE spaces ADD COLUMN icon TEXT;") }
+        },
+        // v22: per-site media and appearance answers: `autoplay` ('allow' | 'blockAudio' | 'block', NULL = default)
+        // and `force_dark` (1 = force a dark look on this site, 0 = never, NULL = default).
+        { db in
+            var existing = Set<String>()
+            try db.query("SELECT name FROM pragma_table_info('site_settings')") { row in
+                if let name = row.string(0) { existing.insert(name) }
+            }
+            if !existing.contains("autoplay") { try db.execute("ALTER TABLE site_settings ADD COLUMN autoplay TEXT;") }
+            if !existing.contains("force_dark") { try db.execute("ALTER TABLE site_settings ADD COLUMN force_dark INTEGER;") }
+        },
+        // v23: per-site privacy switches `https_upgrade`, `link_cleaning`, `cookie_banners`
+        // (NULL = follow the global switch, 0 = off for this site, 1 = on for this site).
+        { db in
+            var existing = Set<String>()
+            try db.query("SELECT name FROM pragma_table_info('site_settings')") { row in
+                if let name = row.string(0) { existing.insert(name) }
+            }
+            for col in ["https_upgrade", "link_cleaning", "cookie_banners"] where !existing.contains(col) {
+                try db.execute("ALTER TABLE site_settings ADD COLUMN \(col) INTEGER;")
+            }
+        },
+        // v24 (2026-12-10 round 2): per-site pop-up answer `popups` (1 = allow pop-ups, 0 = block, NULL = default).
+        { db in
+            var existing = Set<String>()
+            try db.query("SELECT name FROM pragma_table_info('site_settings')") { row in
+                if let name = row.string(0) { existing.insert(name) }
+            }
+            if !existing.contains("popups") { try db.execute("ALTER TABLE site_settings ADD COLUMN popups INTEGER;") }
+        },
+        // v25: Reading List per profile. `archive_path` is a saved copy for offline reading (relative to the storage
+        // root), `read_at` NULL = unread.
+        { db in
+            try db.execute("""
+            CREATE TABLE IF NOT EXISTS reading_list (
+                id TEXT PRIMARY KEY,
+                profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+                url TEXT NOT NULL,
+                title TEXT NOT NULL DEFAULT '',
+                excerpt TEXT NOT NULL DEFAULT '',
+                added_at REAL NOT NULL,
+                read_at REAL,
+                archive_path TEXT
+            );
+            CREATE INDEX IF NOT EXISTS reading_list_profile ON reading_list(profile_id, added_at);
+            """)
+        },
+        // v26: Highlights per profile and page. `page_key` is the normalized page address the highlight belongs to;
+        // `prefix` / `suffix` are a few characters around `text` so it can be found again (text-quote anchoring).
+        { db in
+            try db.execute("""
+            CREATE TABLE IF NOT EXISTS highlights (
+                id TEXT PRIMARY KEY,
+                profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+                page_key TEXT NOT NULL,
+                url TEXT NOT NULL,
+                page_title TEXT NOT NULL DEFAULT '',
+                text TEXT NOT NULL,
+                prefix TEXT NOT NULL DEFAULT '',
+                suffix TEXT NOT NULL DEFAULT '',
+                color TEXT NOT NULL DEFAULT 'yellow',
+                note TEXT NOT NULL DEFAULT '',
+                created_at REAL NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS highlights_page ON highlights(profile_id, page_key);
+            """)
+        },
+        // v27: Privacy Report: blocked trackers per profile, day ('yyyy-MM-dd', local), first-party site and tracker
+        // host. Kept 30 days.
+        { db in
+            try db.execute("""
+            CREATE TABLE IF NOT EXISTS privacy_report (
+                profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+                day TEXT NOT NULL,
+                site TEXT NOT NULL,
+                tracker TEXT NOT NULL,
+                count INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (profile_id, day, site, tracker)
+            );
+            """)
+        },
+        // v28: Web apps ("Add to Dock"): a site saved as its own app, per profile. `icon_path` is relative to the
+        // storage root; `launcher_path` is the generated launcher app's location, if one was made.
+        { db in
+            try db.execute("""
+            CREATE TABLE IF NOT EXISTS web_apps (
+                id TEXT PRIMARY KEY,
+                profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+                name TEXT NOT NULL,
+                start_url TEXT NOT NULL,
+                scope TEXT NOT NULL,
+                theme_color TEXT,
+                icon_path TEXT,
+                launcher_path TEXT,
+                created_at REAL NOT NULL
+            );
+            """)
+        },
     ]
 
     private static func migrate(_ db: SQLiteConnection) throws {
@@ -775,7 +880,8 @@ nonisolated final class AereStore: @unchecked Sendable {
 
     // MARK: Queue helpers
 
-    private func write(_ label: StaticString, _ body: @escaping @Sendable (SQLiteConnection) throws -> Void) {
+    /// Internal (not private) so feature areas can keep their store methods in `AereStore+<Area>.swift` files.
+    func write(_ label: StaticString, _ body: @escaping @Sendable (SQLiteConnection) throws -> Void) {
         queue.async { [self] in
             guard let db else { return }
             do {
@@ -786,7 +892,7 @@ nonisolated final class AereStore: @unchecked Sendable {
         }
     }
 
-    private func read<T: Sendable>(_ fallback: T, _ body: @escaping @Sendable (SQLiteConnection) throws -> T) async -> T {
+    func read<T: Sendable>(_ fallback: T, _ body: @escaping @Sendable (SQLiteConnection) throws -> T) async -> T {
         await withCheckedContinuation { continuation in
             queue.async { [self] in
                 guard let db else {
@@ -1001,8 +1107,19 @@ nonisolated final class AereStore: @unchecked Sendable {
     func saveSiteSettings(_ record: SiteSettingsRecord) {
         write("saveSiteSettings") { db in
             if record.isEmpty {
-                try db.run("DELETE FROM site_settings WHERE profile_id = ? AND origin = ?",
-                           [.uuid(record.profileID), .text(record.origin)])
+                // Only the generic answers are empty: the v22 / v23 columns (written by AereStore+Privacy) may still
+                // hold answers, so clear the generic columns and drop the row only when nothing at all is left.
+                let key: [SQLiteValue] = [.uuid(record.profileID), .text(record.origin)]
+                try db.run("""
+                    UPDATE site_settings SET zoom = NULL, camera = NULL, microphone = NULL, location = NULL,
+                        content_blocking = NULL, notifications = NULL, notifications_at = NULL
+                    WHERE profile_id = ? AND origin = ?
+                    """, key)
+                try db.run("""
+                    DELETE FROM site_settings WHERE profile_id = ? AND origin = ? AND autoplay IS NULL
+                        AND force_dark IS NULL AND https_upgrade IS NULL AND link_cleaning IS NULL
+                        AND cookie_banners IS NULL AND popups IS NULL
+                    """, key)
                 return
             }
             func value(_ permission: SitePermission) -> SQLiteValue {

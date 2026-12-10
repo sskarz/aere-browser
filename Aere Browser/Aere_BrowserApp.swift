@@ -287,6 +287,8 @@ final class AereAppController {
             else { return }
             controller.decoratePageMenu(menu, for: tab)
         }
+        // (2026-12-10 round 2) Listen to Page, Reading List and Highlights: page scripts and page-menu items.
+        ReadingFeatures.install()
         let initialOptions = AereLaunchOptions.current
         self.launchOptions = initialOptions
         self.engine = Self.makeEngine(for: initialOptions)
@@ -323,7 +325,13 @@ final class AereAppController {
     }
 
     /// The browser window that menu commands and external URLs go to.
+    /// Tests only (the XCTest host): the window to treat as the one in front. Under the non-intrusive test host no
+    /// window becomes key or main on request, so a test of "a link arrives while window X is in front" sets this.
+    @ObservationIgnored weak var frontBrowserForTests: BrowserWindowController?
+
     var currentBrowser: BrowserWindowController? {
+        if launchOptions.isXCTestHost, let front = frontBrowserForTests,
+           browserControllers.contains(where: { $0 === front }) { return front }
         if let key = browserControllers.first(where: { $0.window?.isKeyWindow == true }) { return key }
         if let main = browserControllers.first(where: { $0.window?.isMainWindow == true }) { return main }
         if let last = lastActiveBrowser, browserControllers.contains(where: { $0 === last }) { return last }
@@ -473,11 +481,16 @@ final class AereAppController {
         Task {
             // Never fails: a damaged file is moved aside, a newer or unreadable one leaves this session unsaved
             // (M7), and the first window says so.
+            // (2026-12-10) A pending backup restore is applied before the store opens.
+            SystemServices.storeWillOpen(storageRoot: self.launchOptions.isolatedStorageRoot,
+                                         arguments: ProcessInfo.processInfo.arguments)
             let opened = await AereStore.openRecovering(at: url)
             self.storeIssue = opened.issue
             self.store = opened.store
             self.workspace = self.makeWorkspace(store: opened.store, snapshot: opened.snapshot)
             self.contentServices = self.makeContentServices()
+            SystemServices.workspaceDidOpen(self, arguments: ProcessInfo.processInfo.arguments)
+            WebAppCenter.shared.workspaceDidOpen()
             self.isOpeningStore = false
             let urls = self.pendingURLs
             self.pendingURLs.removeAll()
@@ -523,6 +536,8 @@ final class AereAppController {
         workspace?.shutdown()
         // (M12c) A copied password still on the clipboard doesn't outlive the app.
         passwords?.shutDown()
+        PrivacyReportRecorder.shared.flush()
+        SystemServices.willClose(self)
         store?.close()
     }
 
@@ -812,7 +827,9 @@ final class AereAppController {
     /// "Open in" only into that incognito window.
     @discardableResult
     func openLittleArc(url: URL?, spaceID: UUID? = nil, privateWorkspace: Workspace? = nil) -> LittleArcWindowController? {
+        // (#1401) Never a private Little Arc on a session whose window is locked: a normal one instead.
         if let privateWorkspace, privateWorkspace.isIncognito,
+           !browserControllers.contains(where: { $0.workspace === privateWorkspace && $0.privateLock.isLocked }),
            let browser = browserControllers.last(where: { $0.workspace === privateWorkspace }) {
             return presentLittleArc(workspace: privateWorkspace, space: browser.currentSpace, url: url,
                                     relativeTo: browser.window)
@@ -921,11 +938,14 @@ final class AereAppController {
             aiService = AIService.make(for: parsed)
             // XCTest's setUp is synchronous and needs the window now, so the simulated launch waits for the
             // store queue (the real app opens it asynchronously in `launch()`).
+            SystemServices.storeWillOpen(storageRoot: parsed.isolatedStorageRoot, arguments: arguments)
             let opened = AereStore.openRecoveringWaiting(at: parsed.databaseURL)
             storeIssue = opened.issue
             store = opened.store
             workspace = makeWorkspace(store: opened.store, snapshot: opened.snapshot)
             contentServices = makeContentServices()
+            SystemServices.workspaceDidOpen(self, arguments: arguments)
+            WebAppCenter.shared.workspaceDidOpen()
 
             if wantsOnboarding(databaseExisted: databaseExisted),
                let onboarding = presentOnboarding(replay: false, startAt: onboardingStartScene),
@@ -1033,6 +1053,8 @@ final class AereAppController {
         contentServices?.shutDown()
         contentServices = nil
         aiService.shutDown()
+        PrivacyReportRecorder.shared.flush()
+        SystemServices.willClose(self)
         store?.close()
         store = nil
         lastTeardownDataStoreRemovals = []
@@ -1142,7 +1164,9 @@ final class AereAppController {
                 ?? workspace?.airTraffic.route(url) ?? .littleArc(spaceID: nil) {
             case .littleArc(let spaceID):
                 // (#361) A link from another app while an incognito window is in front opens a private Little Arc.
-                if let front = currentBrowser, front.isIncognito {
+                // (#1401) Not while that window is locked: it would show the locked session's pages and cookies
+                // without Touch ID, so the link opens as if no private window were in front.
+                if let front = currentBrowser, front.isIncognito, !front.privateLock.isLocked {
                     openLittleArc(url: url, privateWorkspace: front.workspace)
                 } else {
                     openLittleArc(url: url, spaceID: spaceID)
@@ -1154,7 +1178,9 @@ final class AereAppController {
             }
         }
         guard !openable.isEmpty else { return }
-        if let browser = currentBrowser {
+        // (#1401) A locked private window never takes a link (it would load, unseen, in the locked session).
+        let target = currentBrowser.map { $0.privateLock.isLocked ? browserControllers.last(where: { !$0.isIncognito }) : $0 }
+        if let browser = target ?? nil {
             for url in openable { browser.openTab(url: url) }
             if !launchOptions.isNonIntrusiveTesting { browser.window?.makeKeyAndOrderFront(nil) }
         } else if !launchOptions.isXCTestHost {
@@ -1268,8 +1294,16 @@ final class AereAppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
+    /// (2026-12-10) Spotlight results (and other activities the system area understands) open here.
+    func application(_ application: NSApplication, continue userActivity: NSUserActivity,
+                     restorationHandler: @escaping ([any NSUserActivityRestoring]) -> Void) -> Bool {
+        SystemServices.continueUserActivity(userActivity)
+    }
+
     func application(_ application: NSApplication, open urls: [URL]) {
-        AereAppController.shared.handleExternalURLs(urls)
+        // (Round 2 2026-12-10) A web app's Dock launcher opens aere-webapp://open?id=<uuid>.
+        let rest = urls.filter { !WebAppCenter.shared.handle(url: $0) }
+        if !rest.isEmpty { AereAppController.shared.handleExternalURLs(rest) }
         AereAppController.shared.enforceNonIntrusiveWindowState()
     }
 
@@ -1336,6 +1370,11 @@ struct BrowserCommands: Commands {
                 .disabled(!PageMenuModel.shared.pageActionsEnabled)
             Button("Export as PDF…") { AereAppController.shared.currentBrowser?.exportPDF() }
                 .disabled(!PageMenuModel.shared.pageActionsEnabled)
+            // (Round 2 2026-12-10) Reading List (not in private windows) and web apps.
+            Button("Add to Reading List") { AereAppController.shared.currentBrowser?.run(.addToReadingList) }
+                .disabled(!PageMenuModel.shared.pageActionsEnabled || NotesMenuModel.shared.isIncognito)
+            Button("Add to Dock…") { AereAppController.shared.currentBrowser?.run(.addToDock) }
+                .disabled(!PageMenuModel.shared.pageActionsEnabled || NotesMenuModel.shared.isIncognito)
         }
         CommandGroup(replacing: .printItem) {
             Button("Print…") { perform(.print) }
@@ -1380,6 +1419,13 @@ struct BrowserCommands: Commands {
             Button("Summarise Page") { perform(.summarisePage) }
                 .keyboardShortcut(key(.summarisePage))
                 .disabled(!PageMenuModel.shared.pageActionsEnabled)
+            // (Round 2 2026-12-10) Listen to Page (pauses / resumes the page being read) and Highlights.
+            Button("Listen to Page") { AereAppController.shared.currentBrowser?.run(.listenToPage) }
+                .disabled(!PageMenuModel.shared.pageActionsEnabled)
+            Button("Highlight Selection") { AereAppController.shared.currentBrowser?.run(.highlightSelection) }
+                .disabled(!PageMenuModel.shared.pageActionsEnabled)
+            Button("Show Highlights…") { AereAppController.shared.currentBrowser?.run(.showHighlights) }
+                .disabled(!PageMenuModel.shared.pageActionsEnabled)
             // (M13a) Sidebar and layout. No shortcuts yet (the shortcut system is being rebuilt; see the M13a doc).
             Divider()
             Toggle("Sidebar on the Right", isOn: Binding(get: { LayoutMenuModel.shared.sidebarOnRight },
@@ -1389,6 +1435,11 @@ struct BrowserCommands: Commands {
             Button("Back to Pinned URL") { AereAppController.shared.currentBrowser?.backToPinnedURL() }
                 .disabled(!PageMenuModel.shared.pageActionsEnabled)
             Button("Mute or Unmute Tab") { AereAppController.shared.currentBrowser?.toggleMute() }
+                .disabled(!PageMenuModel.shared.pageActionsEnabled)
+            // (2026-12-10) Forced dark per site (privacy area): toggles this site's answer and redraws the page.
+            Button("Dark Appearance for This Site") {
+                if let browser = AereAppController.shared.currentBrowser { _ = ForceDark.toggle(in: browser) }
+            }
                 .disabled(!PageMenuModel.shared.pageActionsEnabled)
             // (M15a) The Split View's layout.
             Divider()
@@ -1421,6 +1472,8 @@ struct BrowserCommands: Commands {
             // (M14 Library) Window ▸ Library.
             Button("Library") { perform(.showLibrary) }
                 .keyboardShortcut(key(.showLibrary))
+            // (Round 2 2026-12-10) Covers every private window until Touch ID or the password unlocks them.
+            Button("Lock Private Windows") { PrivateLockController.shared.lockAll(trigger: .command) }
             Divider()
             Button("Next Tab") { perform(.nextTab) }
                 .keyboardShortcut(key(.nextTab))

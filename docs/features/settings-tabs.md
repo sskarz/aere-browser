@@ -68,6 +68,17 @@ Real on-screen animation smoothness and 120 Hz, hover states, VoiceOver, real Sp
 
 **Results (slot 2):** SettingsTabsSmoke 10, AdversarialSettingsTabs 15, SettingsAudit, ControlsAudit, OnboardingSmoke, UpdatesSmoke, BuildIdentitySmoke, ShortcutsSearchPiPSmoke, PerformanceBudget: 74 of 74 pass together; 0 data stores left.
 
+## Pages taller than the screen (2026-12-10, #1406)
+
+The owner could not see the bottom of the AI tab: the window took each page's full height and could not be resized or scrolled. Now:
+
+- Each page sits in an `NSScrollView` below the tab strip (`aere.settings.pageScroll.<id>`, `AereSettingsTabsView.currentPageScroller`); pages keep their own height inside it.
+- The window opens and resizes on a tab switch to `fittedSize(for:)`: the page's height, or the screen's visible height minus the title bar and 12 pt (`screenMargin`) when the page is taller; it is moved up if its bottom would leave the screen.
+- The window is resizable in height only: width fixed at 576 pt, shortest strip + 200 pt (`minimumContentHeight`), tallest the page's own height. No full screen.
+- A tab switch shows the new page from its top.
+
+Test: `SettingsTabsE2ETests.testATallPageFitsTheScreenScrollsAndTheWindowResizesInHeight` (AI tab stays on the screen, a short window keeps the page's height, trackpad scroll events reach "Ask AI with", switching back to General fits again and opens at the top). The older Settings tests now expect `fittedSize` instead of the page's full height and a `.resizable` window.
+
 ## Untested (after QA)
 
 Real on-screen animation smoothness, the real ⌘, menu item and menu bar (the app calls `showSettings()` directly in tests), VoiceOver speech, hover states, real Sparkle and default-browser calls.

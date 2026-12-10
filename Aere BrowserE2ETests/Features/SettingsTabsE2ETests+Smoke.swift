@@ -36,6 +36,10 @@ extension SettingsTabsE2ETests {
         window.animationBehavior = .none
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         window.contentView = view
+        // At the top of the screen, so a tall page fits below the fixed top edge (#1406).
+        if let visible = (window.screen ?? NSScreen.main)?.visibleFrame {
+            window.setFrameTopLeftPoint(NSPoint(x: visible.minX + 40, y: visible.maxY - AereSettingsTabsView.screenMargin))
+        }
         window.orderBack(nil)
         view.layoutSubtreeIfNeeded()
         return (window, view)
@@ -105,7 +109,7 @@ extension SettingsTabsE2ETests {
         var previousTop = window.frame.maxY, previousLeft = window.frame.minX
         for tab in ["privacy", "shortcuts", "appearance", "general", "browsing"] {
             press(tab, in: window, view)
-            XCTAssertEqual(contentHeight(window), AereSettingsTabsView.size(for: tab).height, accuracy: 0.5, "Height of \(tab)")
+            XCTAssertEqual(contentHeight(window), view.fittedSize(for: tab).height, accuracy: 0.5, "Height of \(tab)")
             XCTAssertEqual(window.contentRect(forFrameRect: window.frame).width, AereSettingsTabsView.width, accuracy: 0.5)
             XCTAssertEqual(window.frame.maxY, previousTop, accuracy: 0.5, "Top edge fixed at \(tab)")
             XCTAssertEqual(window.frame.minX, previousLeft, accuracy: 0.5)
@@ -122,7 +126,7 @@ extension SettingsTabsE2ETests {
         defer { window.orderOut(nil) }
         AereSettingsTabsView.transitionDuration = 0.5
         let startFrame = window.frame
-        let target = AereSettingsTabsView.size(for: "shortcuts").height
+        let target = view.fittedSize(for: "shortcuts").height
         XCTAssertTrue(driver.pressElement(identifier: "aere.settings.tab.shortcuts", in: window))
         XCTAssertTrue(view.isTransitioning)
         XCTAssertEqual(view.selectedPageID, "shortcuts")
@@ -150,7 +154,7 @@ extension SettingsTabsE2ETests {
         AereSettingsTabsView.transitionDuration = 5
         XCTAssertTrue(driver.pressElement(identifier: "aere.settings.tab.shortcuts", in: window))
         XCTAssertFalse(view.isTransitioning)
-        XCTAssertEqual(contentHeight(window), AereSettingsTabsView.size(for: "shortcuts").height, accuracy: 0.5)
+        XCTAssertEqual(contentHeight(window), view.fittedSize(for: "shortcuts").height, accuracy: 0.5)
     }
 
     func selectedTabSurvivesReopeningAndRelaunch() async throws {
@@ -163,7 +167,7 @@ extension SettingsTabsE2ETests {
         window.orderOut(nil)
         (window, view) = openSettings()
         XCTAssertEqual(view.selectedPageID, "privacy", "A new Settings window opens on the last tab")
-        XCTAssertEqual(contentHeight(window), AereSettingsTabsView.size(for: "privacy").height, accuracy: 0.5)
+        XCTAssertEqual(contentHeight(window), view.fittedSize(for: "privacy").height, accuracy: 0.5)
         window.orderOut(nil)
 
         relaunchSession(storageID: storage, arguments: ["-AppleInterfaceStyle", "Light"])

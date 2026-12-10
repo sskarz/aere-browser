@@ -39,6 +39,8 @@ struct SidebarContent {
         let theme: SpaceTheme
         /// The custom colour blend, if the Space has one.
         var color: SpaceColor? = nil
+        /// (2026-12-10) The Space's icon (`SpaceIcon`), drawn instead of the dot.
+        var icon: String? = nil
     }
 
     var favorites: [BrowserTabHandle] = []
@@ -90,6 +92,8 @@ final class SidebarView: FlippedDrawnView {
     var onTranslate: (() -> Void)?
     /// (M16c) The AI glyph over the address pill (Summarise Page).
     var onAI: (() -> Void)?
+    /// (2026-12-10) The pointer entered a Favorite tile (nil: it left, or pressed one).
+    var onFavoriteHover: ((FavoriteTileView?) -> Void)?
     /// Context menus for rows, tiles and Space dots.
     var menuProvider: ((SidebarMenuTarget) -> NSMenu?)?
 
@@ -97,6 +101,8 @@ final class SidebarView: FlippedDrawnView {
     var headerInset: CGFloat = 46 { didSet { needsLayout = true } }
 
     let addressPill = AddressPillView()
+    /// (2026-12-10) Developer mode: the port and the quick actions under the pill (hidden on other pages).
+    let devModeBar = DevModeBarView()
     let logoMark = AereBrowserMarkView()
     let favoritesGrid = FavoritesGridView()
     /// (M6) One button per enabled extension of the window's profile; hidden when there are none.
@@ -161,6 +167,8 @@ final class SidebarView: FlippedDrawnView {
     var canDrop: ((UUID, SidebarDropTarget) -> Bool)?
     /// Performs a drop; returns false if it was refused.
     var onDrop: ((UUID, SidebarDropTarget) -> Bool)?
+    /// (2026-12-10) A shared-Space file (.html / .htm) dropped on the sidebar: the window reads it and previews it.
+    var onDropSharedSpaceFile: ((URL) -> Bool)?
     let dropIndicator = SidebarDropIndicatorView()
     /// (#470) The next Space's look, laid over this sidebar's background while it slides in (its opacity is the blend).
     private(set) var lookOverlay: SpaceLookOverlayView?
@@ -178,7 +186,7 @@ final class SidebarView: FlippedDrawnView {
     /// (M15a) A drag from this sidebar started (the item) or ended (nil): the window arms its page card's drop zone.
     var onDragActivity: ((UUID?) -> Void)?
     /// (M15a) What a dragged item carries to other apps: its page's URL and title (nil = only the item id).
-    var dragPayload: ((UUID) -> (url: URL, title: String)?)?
+    var dragPayload: ((UUID) -> (url: URL, title: String, profile: TabProfile?)?)?
 
     static let defaultWidth: CGFloat = SidebarWidth.default
     static let footerHeight: CGFloat = 84
@@ -246,6 +254,7 @@ final class SidebarView: FlippedDrawnView {
         profileSelector.target = self
         profileSelector.action = #selector(profileClicked)
         favoritesGrid.onSelect = { [weak self] id in self?.onSelectTab?(id) }
+        favoritesGrid.onHover = { [weak self] tile in self?.onFavoriteHover?(tile) }
         favoritesGrid.menuProvider = { [weak self] id in self?.menuProvider?(.item(id)) }
         extensionsToolbar.menuProvider = { [weak self] id in self?.menuProvider?(.extensionAction(id)) }
 
@@ -271,12 +280,12 @@ final class SidebarView: FlippedDrawnView {
         [todayHeader, newEaselButton, tidyTabsButton, tidyCancelButton, tidyStatusLabel, newTabButton].forEach(todaySection.addSubview)
         [pinnedSection, todaySection].forEach(listView.addSubview)
         extensionsToolbar.isHidden = true
-        [addressPill, readerModeButton, sitePermissionsButton, translateButton, aiButton, extensionsToolbar, favoritesGrid, scrollView, profileSelector, archiveButton,
+        [addressPill, devModeBar, readerModeButton, sitePermissionsButton, translateButton, aiButton, extensionsToolbar, favoritesGrid, scrollView, profileSelector, archiveButton,
          downloadsButton, logoMark, spaceSwitcher, newSpaceButton, mediaControls]
             .forEach(addSubview)
         mediaControls.isHidden = true
         addSubview(dropIndicator)
-        registerForDraggedTypes([.aereSidebarItem])
+        registerForDraggedTypes([.aereSidebarItem, .fileURL])
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -681,6 +690,18 @@ final class SidebarView: FlippedDrawnView {
         needsLayout = true
     }
 
+    /// (2026-12-10) The pill's developer face and the bar under it. The bar's port badge shows the address's explicit port.
+    func setDevMode(active: Bool, url: URL?) {
+        addressPill.setDeveloper(active, url: url)
+        let port = active ? DevMode.port(of: url) : nil
+        devModeBar.portBadge.setPort(port)
+        if devModeBar.isHidden == active {
+            devModeBar.isHidden = !active
+            needsLayout = true
+        }
+        devModeBar.needsLayout = true
+    }
+
     @objc private func spaceClicked(_ sender: SpaceDotButton) { onSelectSpace?(sender.entry.id) }
 
     // MARK: Layout
@@ -703,8 +724,11 @@ final class SidebarView: FlippedDrawnView {
         sitePermissionsButton.frame = aiButton.isHidden ? afterTranslate : afterTranslate.offsetBy(dx: -(toolSize + 1), dy: 0)
         readerModeButton.frame = sitePermissionsButton.frame.offsetBy(dx: -(toolSize + 1), dy: 0)
 
+        let devBarShown = !devModeBar.isHidden
+        devModeBar.frame = NSRect(x: inset, y: addressPill.frame.maxY + 4, width: innerWidth, height: DevModeBarView.height)
+        let belowPill = devBarShown ? devModeBar.frame.maxY : addressPill.frame.maxY
         let toolbarHeight = extensionsToolbar.height(forWidth: innerWidth - 8)
-        extensionsToolbar.frame = NSRect(x: inset + 4, y: addressPill.frame.maxY + (toolbarHeight > 0 ? 8 : 0),
+        extensionsToolbar.frame = NSRect(x: inset + 4, y: belowPill + (toolbarHeight > 0 ? 8 : 0),
                                          width: innerWidth - 8, height: toolbarHeight)
         let gridHeight = favoritesGrid.height(forWidth: innerWidth)
         favoritesGrid.frame = NSRect(x: inset, y: extensionsToolbar.frame.maxY + (gridHeight > 0 ? 12 : 0), width: innerWidth,

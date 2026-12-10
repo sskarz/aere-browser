@@ -258,6 +258,9 @@ extension ContentBlockingE2ETests {
     func testPerSiteReloadCrossOriginTransitionsIncognitoAndRapidToggles() async throws {
         try resetBlockListServers()
         _ = launch()
+        // (Privacy round 2026-12-10) This test is about the filter lists' `$removeparam` and the per-site blocking
+        // switch; Aere's own tracking-parameter list (on by default, its own switch) would strip utm_* too.
+        AereSettings.shared.linkCleaningEnabled = false
         registerLists()
 
         let png = IconBytes.png(side: 4, color: .systemGreen)

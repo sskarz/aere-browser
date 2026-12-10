@@ -20,13 +20,19 @@ extension SettingsTabsE2ETests {
     private func openRealSettings() throws -> (NSWindow, AereSettingsTabsView) {
         let controller = AereAppController.shared.showSettings()
         let window = try XCTUnwrap(controller.window)
+        // At the top of the screen, so a tall page fits below the fixed top edge (#1406).
+        if let visible = (window.screen ?? NSScreen.main)?.visibleFrame {
+            window.setFrameTopLeftPoint(NSPoint(x: visible.minX + 40, y: visible.maxY - AereSettingsTabsView.screenMargin))
+        }
         controller.tabsView.layoutSubtreeIfNeeded()
         return (window, controller.tabsView)
     }
 
     private func contentSize(_ window: NSWindow) -> NSSize { window.contentRect(forFrameRect: window.frame).size }
 
-    private func pageViews(in view: AereSettingsTabsView) -> [NSView] { view.subviews.filter { $0 is AereSettingsPage } }
+    private func pageViews(in view: AereSettingsTabsView) -> [NSView] {
+        view.subviews.compactMap { ($0 as? NSScrollView)?.documentView }.filter { $0 is AereSettingsPage }
+    }
 
     private func pressTab(_ tab: String, in window: NSWindow) {
         XCTAssertTrue(driver.pressElement(identifier: "aere.settings.tab.\(tab)", in: window), "Tab \(tab)")
@@ -36,7 +42,7 @@ extension SettingsTabsE2ETests {
                                file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertFalse(view.isTransitioning, file: file, line: line)
         XCTAssertEqual(view.selectedPageID, tab, file: file, line: line)
-        XCTAssertEqual(contentSize(window).height, AereSettingsTabsView.size(for: tab).height, accuracy: 0.5, "Height of \(tab)", file: file, line: line)
+        XCTAssertEqual(contentSize(window).height, view.fittedSize(for: tab).height, accuracy: 0.5, "Height of \(tab)", file: file, line: line)
         XCTAssertEqual(contentSize(window).width, AereSettingsTabsView.width, accuracy: 0.5, file: file, line: line)
         XCTAssertEqual(window.frame.maxY, top, accuracy: 0.5, "Top edge fixed", file: file, line: line)
         let pages = pageViews(in: view)
@@ -59,7 +65,7 @@ extension SettingsTabsE2ETests {
         XCTAssertFalse(NSApp.isActive, "Opening Settings never activates the app under tests")
         XCTAssertTrue(window.contentView === view)
         XCTAssertNotNil(driver.findView(identifier: "aere.settingsWindow", in: window))
-        XCTAssertFalse(window.styleMask.contains(.resizable), "Sized by the tab, like a Settings window")
+        XCTAssertTrue(window.styleMask.contains(.resizable), "Sized by the tab, and resizable in height (a page taller than the screen scrolls, #1406)")
         XCTAssertEqual(window.title, "Settings")
         var top = window.frame.maxY
         for tab in ["privacy", "shortcuts", "appearance", "siteSearch", "general", "browsing"] {
@@ -82,7 +88,7 @@ extension SettingsTabsE2ETests {
         AereSettingsTabsView.transitionDuration = 0.6
         let top = window.frame.maxY
         let start = contentSize(window).height
-        let target = AereSettingsTabsView.size(for: "shortcuts").height
+        let target = view.fittedSize(for: "shortcuts").height
         pressTab("shortcuts", in: window)
         XCTAssertTrue(view.isTransitioning)
         var sawMiddle = false
@@ -126,7 +132,7 @@ extension SettingsTabsE2ETests {
         assertSettled("general", window, view, top: top)
         for tab in tabIDs {
             let alive = view.page(tab)
-            if tab != "general" { XCTAssertNil(alive?.superview, "\(tab) is not in the view") }
+            if tab != "general" { XCTAssertFalse(alive?.isDescendant(of: view) ?? false, "\(tab) is not in the view") }
         }
         // And the end of a fast run on another tab.
         for tab in ["shortcuts", "browsing", "siteSearch"] { pressTab(tab, in: window) }
@@ -166,7 +172,7 @@ extension SettingsTabsE2ETests {
         let (_, again) = try openRealSettings()
         XCTAssertTrue(again === view)
         XCTAssertEqual(view.selectedPageID, "privacy")
-        XCTAssertEqual(contentSize(window).height, AereSettingsTabsView.size(for: "privacy").height, accuracy: 0.5)
+        XCTAssertEqual(contentSize(window).height, view.fittedSize(for: "privacy").height, accuracy: 0.5)
         XCTAssertEqual(pageViews(in: view).count, 1)
     }
 
@@ -331,7 +337,7 @@ extension SettingsTabsE2ETests {
                 view.finishTransition()
                 view.layoutSubtreeIfNeeded()
                 XCTAssertEqual(layoutProblems(in: view), [], "\(tab) (\(mode))")
-                let page = try XCTUnwrap(view.currentPage, tab)
+                let page = try XCTUnwrap(view.currentPageScroller, tab)
                 XCTAssertGreaterThanOrEqual(page.frame.minY, AereSettingsTabsView.stripHeight - 0.5, "\(tab) page below the strip (\(mode))")
                 XCTAssertLessThanOrEqual(page.frame.maxY, view.bounds.height + 0.5, "\(tab) page inside the window (\(mode))")
                 for button in view.tabButtons {
@@ -389,9 +395,9 @@ extension SettingsTabsE2ETests {
             view.finishTransition()
             view.layoutSubtreeIfNeeded()
             XCTAssertGreaterThan(contentSize(window).height, 0)
-            XCTAssertEqual(contentSize(window).height, AereSettingsTabsView.size(for: tab).height, accuracy: 0.5, "\(tab) after a shrink")
+            XCTAssertEqual(contentSize(window).height, view.fittedSize(for: tab).height, accuracy: 0.5, "\(tab) after a shrink")
             XCTAssertEqual(window.frame.maxY, top, accuracy: 0.5)
-            XCTAssertGreaterThanOrEqual(view.currentPage?.frame.minY ?? -1, AereSettingsTabsView.stripHeight - 0.5)
+            XCTAssertGreaterThanOrEqual(view.currentPageScroller?.frame.minY ?? -1, AereSettingsTabsView.stripHeight - 0.5)
         }
     }
 

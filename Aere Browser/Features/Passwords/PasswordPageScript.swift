@@ -142,9 +142,22 @@ nonisolated enum PasswordPageScript {
 
         // Focus on login fields (suggestions).
         const focus = fieldFocus('login', onScreen);
+        // (Privacy round) A field for a NEW password: marked autocomplete="new-password", or in a sign-up shape: two
+        // visible password fields (password + confirmation), or in a form of three or more every one after the
+        // first (current, new, confirm). A field marked current-password never is.
+        const isNewPassword = (el) => {
+          if (!isPassword(el) || hint(el, 'current-password')) { return false; }
+          if (hint(el, 'new-password')) { return true; }
+          const fields = passwordFields(scopeOf(el)).filter(seen);
+          const index = fields.indexOf(el);
+          if (index < 0) { return false; }
+          return fields.length === 2 || (fields.length >= 3 && index >= 1);
+        };
+        const newTargets = (anchor) => passwordFields(scopeOf(anchor))
+          .filter((el) => seen(el) && !el.disabled && !el.readOnly && isNewPassword(el));
         const fieldKind = (el) => {
           if (!(el instanceof HTMLInputElement) || el.disabled || el.readOnly) { return null; }
-          if (isPassword(el)) { return hint(el, 'new-password') ? null : 'password'; }
+          if (isPassword(el)) { return isNewPassword(el) ? 'newPassword' : 'password'; }
           if (!isTextLike(el)) { return null; }
           if (hint(el, 'username') || hint(el, 'email')) { return 'username'; }
           const scope = scopeOf(el);
@@ -168,7 +181,59 @@ nonisolated enum PasswordPageScript {
           }
         }, true);
 
+        // The new-password field the card was shown for, still focused, on screen and of the same focus and origin.
+        const newAnchor = (origin, seq) => {
+          if (location.origin !== origin || focus.seq !== seq) { return null; }
+          const anchor = focus.el;
+          if (!anchor || !anchor.isConnected || !isPassword(anchor) || !isNewPassword(anchor) || !onScreen(anchor)) { return null; }
+          return anchor;
+        };
         window.__aerePasswords = {
+          // Limits of the new-password fields the card would fill (attributes the page set: bounded, never trusted).
+          newFieldInfo(origin, seq) {
+            const anchor = newAnchor(origin, seq);
+            if (!anchor) { return null; }
+            const targets = newTargets(anchor);
+            if (!targets.includes(anchor)) { return null; }
+            let max = -1, min = 0, rules = '';
+            for (const el of targets) {
+              if (el.maxLength >= 0) { max = max < 0 ? el.maxLength : Math.min(max, el.maxLength); }
+              if (el.minLength > 0) { min = Math.max(min, el.minLength); }
+              if (!rules) { rules = String(el.getAttribute('passwordrules') || '').slice(0, 512); }
+            }
+            return { count: targets.length, maxlength: max, minlength: Math.min(min, 512), rules };
+          },
+          // Fills every new-password field with the first candidate all of them accept (length limits and pattern).
+          fillNew(candidates, origin, seq) {
+            const anchor = newAnchor(origin, seq);
+            if (!anchor) { return 'no-field'; }
+            const targets = newTargets(anchor);
+            if (!targets.includes(anchor)) { return 'no-field'; }
+            const accepts = (el, value) => {
+              if (el.maxLength >= 0 && value.length > el.maxLength) { return false; }
+              if (el.minLength > 0 && value.length < el.minLength) { return false; }
+              const pattern = el.getAttribute('pattern');
+              if (pattern) {
+                // An invalid pattern is ignored by the browser's own validation; so is it here.
+                let re = null;
+                for (const flags of ['v', 'u', '']) {
+                  try { re = new RegExp('^(?:' + pattern + ')$', flags); break; } catch (e) { re = null; }
+                }
+                if (re && !re.test(value)) { return false; }
+              }
+              return true;
+            };
+            const chosen = (Array.isArray(candidates) ? candidates : []).find((value) => typeof value === 'string' && value &&
+              targets.every((el) => accepts(el, value)));
+            if (!chosen) { return 'constraint'; }
+            const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+            for (const el of targets) {
+              setter.call(el, chosen);
+              el.dispatchEvent(new Event('input', { bubbles: true }));
+              el.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+            return 'password:' + targets.length;
+          },
           fill(username, password, origin) {
             if (location.origin !== origin) { return 'origin-mismatch'; }
             const active = document.activeElement instanceof HTMLInputElement ? document.activeElement : null;

@@ -69,6 +69,8 @@ final class BlockedContentCounter {
         guard entry.seen.count < 5000, entry.seen.insert(url).inserted else { return }
         entry.count += 1
         totalRecorded += 1
+        // (2026-12-10 round 2) The Privacy Report counts it too (batched; never incognito).
+        PrivacyReportRecorder.shared.record(tab: tab, blockedURL: url)
         entry.recent.append(url)
         if entry.recent.count > 40 { entry.recent.removeFirst(entry.recent.count - 40) }
         if let host = url.host?.lowercased(), !host.isEmpty {

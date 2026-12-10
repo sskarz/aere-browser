@@ -31,6 +31,10 @@ final class WebContentServices: WebContentConfigurator {
     let extensions: ExtensionManager
     /// (M9) EasyList & EasyPrivacy (opt-in).
     let filterLists: FilterListManager
+    /// (Privacy round 2026-12-10) Per-site HTTPS upgrade / link cleaning / cookie banner / auto-play / dark answers.
+    let privacySettings: PrivacySiteSettings
+    /// (Privacy round 2026-12-10) Cookie-banner rejection: handler script, answers, per-tab result.
+    let cookieBanners = CookieBannerManager()
 
     /// The compiled list per persistent profile; `sharedList` (built-in + custom, no site exceptions) serves
     /// incognito and any profile without its own list yet.
@@ -60,6 +64,7 @@ final class WebContentServices: WebContentConfigurator {
          filterListUpdateInterval: TimeInterval = FilterListManager.defaultUpdateInterval) {
         self.engine = engine
         self.workspace = workspace
+        privacySettings = PrivacySiteSettings(store: workspace?.store)
         blocker = ContentBlocker(directory: storageRoot.appendingPathComponent("ContentRules", isDirectory: true))
         extensions = ExtensionManager(engine: engine, workspace: workspace,
                                       root: storageRoot.appendingPathComponent("Extensions", isDirectory: true),
@@ -91,6 +96,8 @@ final class WebContentServices: WebContentConfigurator {
         applyBlocking(to: configuration.userContentController, for: tab, topURL: tab.state.url)
         addBoostScripts(to: configuration.userContentController, profileID: tab.profile.id)
         addDynamicUserScripts(to: configuration.userContentController, for: tab, url: tab.state.url)
+        cookieBanners.install(in: configuration.userContentController)
+        for feature in AerePageFeatures.all { feature.install(in: configuration.userContentController, for: tab) }
         extensions.installExtensionScriptHandlers(in: configuration.userContentController, for: tab)
     }
 
@@ -110,6 +117,8 @@ final class WebContentServices: WebContentConfigurator {
 
     func tabDidCommitMainFrame(_ tab: WebKitTab) {
         filterLists.blockedCounter.pageDidCommit(tab: tab)
+        cookieBanners.pageDidCommit(tab: tab)
+        for feature in AerePageFeatures.all { feature.pageDidCommit(tab: tab) }
     }
 
     func tab(_ tab: WebKitTab, willNavigateTo url: URL) {
@@ -135,6 +144,10 @@ final class WebContentServices: WebContentConfigurator {
             for script in filterLists.userScripts(for: tab, url: url) { controller.addUserScript(script) }
         }
         for script in extensions.extensionUserScripts(for: tab) { controller.addUserScript(script) }
+        controller.addUserScript(CookieBannerManager.userScript())
+        for feature in AerePageFeatures.all {
+            for script in feature.userScripts(for: tab, url: url) { controller.addUserScript(script) }
+        }
     }
 
     // MARK: Boosts

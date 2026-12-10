@@ -184,6 +184,28 @@ final class AereSettingsTabsView: NSView {
         return NSSize(width: width, height: stripHeight + height)
     }
 
+    /// The shortest the window's content may be made by hand: the strip and a few rows of the page.
+    static let minimumContentHeight: CGFloat = stripHeight + 200
+    /// Space left free above and below a window that fills the screen's height.
+    static let screenMargin: CGFloat = 12
+
+    /// (#1406) The content size page `id` is shown at on `screen`: its full height, or as tall as the screen allows
+    /// (a page taller than that scrolls). A page used to size the window past the bottom of a laptop display, with no
+    /// way to scroll or resize to the rest (the AI page, with its 13 feature switches).
+    static func fittedSize(for id: String, on screen: NSScreen?, titleBarHeight: CGFloat = 28) -> NSSize {
+        let natural = size(for: id)
+        guard let visible = (screen ?? NSScreen.main)?.visibleFrame else { return natural }
+        let available = max(minimumContentHeight, visible.height - titleBarHeight - 2 * screenMargin)
+        return NSSize(width: natural.width, height: min(natural.height, available))
+    }
+
+    /// The content size page `id` is shown at in this view's window (its screen and title bar).
+    func fittedSize(for id: String) -> NSSize {
+        guard let window else { return Self.fittedSize(for: id, on: nil) }
+        let titleBar = window.frame.height - window.contentLayoutRect.height
+        return Self.fittedSize(for: id, on: window.screen, titleBarHeight: max(0, titleBar))
+    }
+
     /// The tallest page (a window that has to hold any of them).
     static var size: NSSize {
         NSSize(width: width, height: stripHeight + pages.map { $0.height() }.max()!)
@@ -192,6 +214,8 @@ final class AereSettingsTabsView: NSView {
     private(set) var selectedPageID: String
     private(set) var tabButtons: [SettingsTabButton] = []
     private var pageViews: [String: AereSettingsPage] = [:]
+    /// (#1406) Each page sits in a scroll view below the strip, so a page taller than the window scrolls.
+    private var pageScrollers: [String: NSScrollView] = [:]
     /// A tab switch is animating.
     private(set) var isTransitioning = false
     private var pendingFinish: (() -> Void)?
@@ -210,7 +234,7 @@ final class AereSettingsTabsView: NSView {
             tabButtons.append(button)
             addSubview(button)
         }
-        if let view = page(selectedPageID) { addSubview(view); view.refresh() }
+        if let view = page(selectedPageID) { addSubview(scroller(for: selectedPageID, page: view)); view.refresh() }
         updateTabs()
     }
 
@@ -228,6 +252,36 @@ final class AereSettingsTabsView: NSView {
         let view = page.make()
         pageViews[id] = view
         return view
+    }
+
+    /// The scroll view that holds page `id` (made with the page).
+    private func scroller(for id: String, page view: AereSettingsPage) -> NSScrollView {
+        if let scroller = pageScrollers[id] { return scroller }
+        let scroller = NSScrollView(frame: NSRect(x: 0, y: Self.stripHeight, width: bounds.width,
+                                                  height: max(0, bounds.height - Self.stripHeight)))
+        scroller.drawsBackground = false
+        scroller.contentView.drawsBackground = false
+        scroller.borderType = .noBorder
+        scroller.hasVerticalScroller = true
+        scroller.hasHorizontalScroller = false
+        scroller.autohidesScrollers = true
+        scroller.scrollerStyle = .overlay
+        scroller.horizontalScrollElasticity = .none
+        scroller.verticalScrollElasticity = .allowed
+        scroller.setAccessibilityIdentifier("aere.settings.pageScroll.\(id)")
+        view.frame = pageFrame(id)
+        scroller.documentView = view
+        pageScrollers[id] = scroller
+        return scroller
+    }
+
+    /// The scroll view holding the page on screen.
+    var currentPageScroller: NSScrollView? { pageScrollers[selectedPageID] }
+
+    /// Scrolls the page on screen so `view` (inside it) is visible.
+    func scrollToVisible(_ view: NSView) {
+        guard let scroller = currentPageScroller, let page = scroller.documentView, view.isDescendant(of: page) else { return }
+        page.scrollToVisible(page.convert(view.bounds, from: view).insetBy(dx: 0, dy: -12))
     }
 
     private func updateTabs() {
@@ -254,14 +308,19 @@ final class AereSettingsTabsView: NSView {
         selectedPageID = id
         AereSettings.shared.setSelectedSettingsTab(id)
         updateTabs()
-        addSubview(view)
+        let newScroller = scroller(for: id, page: view)
+        let oldScroller = old.flatMap { $0 === view ? nil : $0.enclosingScrollView }
+        addSubview(newScroller)
         view.refresh()
         view.frame = pageFrame(id)
+        newScroller.frame = scrollerFrame
+        view.scroll(.zero)
         let target = targetWindowFrame(for: id)
         let length = duration
         guard animated, length > 0, let window, window.isVisible else {
-            if old !== view { old?.removeFromSuperview() }
+            oldScroller?.removeFromSuperview()
             if let target { window?.setFrame(target, display: true) }
+            updateWindowLimits()
             needsLayout = true
             layoutSubtreeIfNeeded()
             return
@@ -270,13 +329,14 @@ final class AereSettingsTabsView: NSView {
         transitionGeneration += 1
         let generation = transitionGeneration
         view.alphaValue = 0
-        let finish: () -> Void = { [weak self, weak old, weak view] in
+        let finish: () -> Void = { [weak self, weak old, weak view, weak oldScroller] in
             guard let self, self.isTransitioning, self.transitionGeneration == generation else { return }
             self.isTransitioning = false
             self.pendingFinish = nil
-            if let old, old !== view { old.removeFromSuperview(); old.alphaValue = 1 }
+            if let old, old !== view { oldScroller?.removeFromSuperview(); old.alphaValue = 1 }
             view?.alphaValue = 1
             if let target { self.window?.setFrame(target, display: true) }
+            self.updateWindowLimits()
             self.needsLayout = true
         }
         pendingFinish = finish
@@ -293,21 +353,39 @@ final class AereSettingsTabsView: NSView {
     /// Ends a running switch at once (the next switch, or a test, does not wait for it).
     func finishTransition() { pendingFinish?() }
 
-    /// The window frame that fits page `id`, with the window's top-left corner where it is. Nil when the view is
-    /// in no window or the height already fits.
+    /// The window frame that fits page `id` (no taller than its screen allows), with the window's top-left corner
+    /// where it is, moved up if needed so it stays on the screen. Nil when the view is in no window or the frame
+    /// already fits.
     private func targetWindowFrame(for id: String) -> NSRect? {
         guard let window else { return nil }
-        let delta = Self.size(for: id).height - bounds.height
-        guard abs(delta) > 0.5 else { return nil }
+        let delta = fittedSize(for: id).height - bounds.height
         var frame = window.frame
         frame.size.height += delta
         frame.origin.y -= delta
+        if let visible = (window.screen ?? NSScreen.main)?.visibleFrame {
+            if frame.minY < visible.minY { frame.origin.y = visible.minY }
+            if frame.maxY > visible.maxY { frame.origin.y = max(visible.minY, visible.maxY - frame.height) }
+        }
+        guard abs(delta) > 0.5 || abs(frame.origin.y - window.frame.origin.y) > 0.5 else { return nil }
         return frame
     }
 
+    /// (#1406) The window can be made shorter by hand (the page scrolls) and no taller than the page on screen.
+    func updateWindowLimits() {
+        guard let window else { return }
+        window.contentMinSize = NSSize(width: Self.width, height: min(Self.minimumContentHeight, Self.size(for: selectedPageID).height))
+        window.contentMaxSize = NSSize(width: Self.width, height: Self.size(for: selectedPageID).height)
+    }
+
+    /// The area below the strip that pages scroll in.
+    private var scrollerFrame: NSRect {
+        NSRect(x: 0, y: Self.stripHeight, width: bounds.width, height: max(0, bounds.height - Self.stripHeight))
+    }
+
+    /// Page `id`'s frame inside its scroll view: the view's width, the page's own height.
     private func pageFrame(_ id: String) -> NSRect {
         let height = Self.pages.first { $0.id == id }?.height() ?? 0
-        return NSRect(x: 0, y: Self.stripHeight, width: bounds.width, height: height)
+        return NSRect(x: 0, y: 0, width: bounds.width, height: height)
     }
 
     /// Re-reads the visible page (the Settings window was shown again).
@@ -327,9 +405,15 @@ final class AereSettingsTabsView: NSView {
             button.frame = NSRect(x: x, y: 8, width: Self.tabWidth, height: 58)
             x += Self.tabWidth + gap
         }
-        // Pages hang from the strip at their own height (the window may be mid-resize), never stretched to the window.
+        // Pages keep their own height inside a scroll view that fills the space below the strip (#1406): a page
+        // taller than the window scrolls, a shorter one hangs from the strip.
         for page in Self.pages {
-            if let view = pageViews[page.id], view.superview === self { view.frame = pageFrame(page.id) }
+            guard let scroller = pageScrollers[page.id], scroller.superview === self, let view = pageViews[page.id] else { continue }
+            scroller.frame = scrollerFrame
+            let natural = pageFrame(page.id)
+            if view.frame.size != NSSize(width: natural.width, height: natural.height) {
+                view.frame = NSRect(origin: .zero, size: natural.size)
+            }
         }
     }
 

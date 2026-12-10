@@ -73,6 +73,15 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [faster motion](features/faster-motion.md) ·
 [smoothness demo video](features/smoothness-demo-video.md)
 
+**Gap rounds (2026-12-10)**
+[shell](features/shell-2026-12-10.md) ·
+[privacy](features/privacy-2026-12-10.md) ·
+[system](features/system-2026-12-10.md) ·
+[sync design (not built)](features/sync-design.md) ·
+[security: pop-ups, Privacy Report, password checks, CSV import](features/security-2026-12-10.md) ·
+[reading: Listen to Page, Reading List, Highlights](features/reading-2026-12-10.md) ·
+[apps: web apps, search suggestions, private window lock](features/apps-2026-12-10.md)
+
 **Performance**
 [benchmarks vs Safari / Chrome / Zen](features/m17-performance.md) ·
 [many-tab idle](features/many-tab-idle.md) ·

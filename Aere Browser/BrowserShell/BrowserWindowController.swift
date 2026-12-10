@@ -29,7 +29,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     var recentlyClosedURLs: [URL] { closedItems.tabURLs }
     private var titleBinding: ObservationLoop?
     /// The open Peek card, if any.
-    private(set) var peek: PeekSession?
+    private(set) var peek: PeekSession? { didSet { HandoffController.shared.selectionChanged(in: self) } }
     /// Find in page (⌘F); its bar is shown in the root view while open.
     let findSession = FindSession()
     /// (M16c) Summarise Page and Ask on Page: the open cards, the summary cache and the counters tests read
@@ -43,6 +43,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     let tidy = TidyTabsWindowState()
     /// (AI extras) Tidy Tab Titles state of this window (Features/AIExtras/TidyTitlesCommands.swift).
     let titles = TidyTitlesWindowState()
+    /// (Apps 2026-12-10) Private window lock (Features/PrivateLock/).
+    let privateLock = PrivateLockWindowState()
 
     var engine: TabEngine { workspace.engine }
     var isIncognito: Bool { workspace.isIncognito }
@@ -87,8 +89,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     var pagePreviewCount = 0
     /// (M13a) Requests refused because they didn't apply (Back to Pinned URL on a tab that isn't pinned, …).
     var refusedLayoutRequests = 0
+    /// (2026-12-10) The window's selection history and the ⌃Tab switcher over it (BrowserShell/TabSwitcher.swift).
+    let recentTabs = RecentTabsList()
+    let tabSwitcher = TabSwitcherController()
     /// (M14) Live Folder commands an incognito window turned down.
     var refusedLiveFolderRequests = 0
+    /// (2026-12-10) Developer mode (pill face, quick actions; Features/DevMode/).
+    let devMode = DevModeWindowState()
+    /// (2026-12-10) Favorite hover previews and unread badges (Features/Sidebar/FavoritePreview.swift).
+    let favoritePreviews = FavoritePreviewController()
 
     /// (M9) The window as it should be restored (nil for incognito windows, which are never saved).
     func windowRecord() -> WindowRecord? {
@@ -158,10 +167,16 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         window.delegate = self
         window.shortcutHandler = self
         window.mouseDownObserver = { [weak self] event in self?.noteMouseDown(event) }
-        window.escapeHandler = { [weak self] in self?.handleEscape() ?? false }
+        window.escapeHandler = { [weak self] in
+            guard let self, !self.privateLock.isLocked else { return false }
+            return self.handleEscape()
+        }
+        tabSwitcher.owner = self
+        window.tabSwitcherFlagsHandler = { [weak self] flags in self?.tabSwitcher.flagsChanged(flags) }
+        window.tabSwitcherKeyHandler = { [weak self] event in self?.tabSwitcher.handleKey(event) ?? false }
         window.undoManagerProvider = { [weak self] responder in self?.tidyUndoManager(forResponder: responder) }
         window.keyDownInterceptor = { [weak self] event in
-            guard let self else { return false }
+            guard let self, !self.privateLock.isLocked else { return false }
             return self.handleSuggestionKey(event, in: PasswordSuggestionsLayer.visible(in: self.window))
                 || self.handleSuggestionKey(event, in: AddressSuggestionsLayer.visible(in: self.window))
                 || (AereAppController.shared.contentServices?.extensions.performCommand(for: event, in: self) ?? false)
@@ -169,7 +184,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         autoPictureInPicture.hostWindowProvider = { [weak self] in self?.window }
         autoPictureInPicture.onJumpToTab = { [weak self] id in self?.jumpToTab(id: id) }
         autoPictureInPicture.onRestoreTabView = { [weak self] _ in self?.refreshSelection() }
-        window.pointerEventInterceptor = { [weak self] event in self?.handlePointerEvent(event) ?? false }
+        window.pointerEventInterceptor = { [weak self] event in
+            guard let self, !self.privateLock.isLocked else { return false }
+            return self.handlePointerEvent(event)
+        }
         rootView.sidebar.extensionsToolbar.onAction = { [weak self] id in
             guard let self else { return }
             AereAppController.shared.contentServices?.extensions.performAction(id, in: self)
@@ -183,6 +201,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             guard let self, let profile = self.currentProfile?.tabProfile else { return nil }
             return self.workspace.engine.favicon(for: url, profile: profile)
         }
+        commandBar.spaceIconProvider = { [weak self] id in self?.workspace.space(id)?.icon }
         commandBar.spacesProvider = { [weak self] in
             guard let self else { return [] }
             return self.workspace.spaces.filter { $0.id != self.currentSpaceID }.map { ($0.id, $0.name) }
@@ -218,6 +237,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             commandBar.answersEnabled = { AereSettings.shared.aiFeatureEnabled(.askTabsHistory) }
         }
         commandBar.commandsProvider = { [weak self] in self?.availableCommands ?? [] }
+        // (Apps 2026-12-10) Search suggestions never leave an incognito window.
+        commandBar.webSuggestionsAllowed = { [weak self] in self?.isIncognito == false }
+        // (Apps 2026-12-10) Private windows lock when the Mac locks or sleeps.
+        if workspace.isIncognito { PrivateLockController.shared.register(self) }
         commandBar.onCommit = { [weak self] suggestion, mode in self?.commit(suggestion, mode: mode) }
         commandBar.onDismiss = { [weak self] in self?.focusSelectedContent() }
 
@@ -271,9 +294,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                                           foreign: self.rootView.sidebar.dragState?.isForeign == true)
         }
         sidebar.onDrop = { [weak self] id, target in self?.handleSidebarDrop(id, on: target) ?? false }
+        sidebar.onDropSharedSpaceFile = { [weak self] url in self?.openSharedSpace(file: url) ?? false }
         setUpSplitDragAndDrop()
         findSession.bar.onClose = { [weak self] in self?.closeFind() }
         setUpPageAI()
+        setUpDevMode()
+        setUpFavoritePreviews()
         let media = sidebar.mediaControls
         media.onSelect = { [weak self] in self?.jumpToMediaTab() }
         media.onPlayPause = { [weak self] in self?.mediaTab?.callInAereWorld("return window.__aereMedia.toggle();") }
@@ -512,7 +538,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
     /// An Easel or a note is selected and no Peek is open: there is no page for page commands to act on. The one
     /// rule behind the disabled menu items (`PageMenuModel`), the quiet shortcuts and the commands not offered.
-    var hasNoPageSelected: Bool { (selectedEaselID != nil || selectedNoteID != nil) && peek == nil }
+    var hasNoPageSelected: Bool { privateLock.isLocked || ((selectedEaselID != nil || selectedNoteID != nil) && peek == nil) }
 
     /// Detaches the window from its tabs (they stay in the Workspace).
     func deselectAll() {
@@ -825,6 +851,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                                   secondaryTitle: decision == nil ? nil : "Reset",
                                   secondaryIdentifier: decision == nil ? nil : "aere.sitePermissionRevoke.notifications"))
             }
+            // (Round 2 2026-12-10) Pop-up Windows: Block and Notify / Block / Allow for this site.
+            if let row = PopupSitePolicy.siteSettingsRow(profile: tab.profile, url: tab.state.url) { rows.append(row) }
             card.setRows(rows)
         }
         if !isIncognito {
@@ -850,6 +878,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
         card.onAction = { [weak self, weak card] key in
             guard let self, let card else { return }
+            // (Round 2 2026-12-10) The Pop-up Windows row's buttons.
+            if PopupSitePolicy.handleSiteSettingsAction(key, profile: tab.profile, url: tab.state.url) { refresh(card); return }
             if key == "zoom" {
                 if let url = tab.state.url { self.workspace.setPageZoom(1, for: url, profileID: profileID) }
             } else if key == SitePermission.notifications.rawValue {
@@ -887,6 +917,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// else switches at once (and ends a slide or swipe in progress without switching to its Space).
     func switchToSpace(_ id: UUID, animated: Bool = false) {
         guard workspace.space(id) != nil else { return }
+        favoritePreviews.dismiss()
         // (M13a QA, #204) A swipe in progress was measured from the old Space: it ends here without switching.
         spaceSwipe.cancelIfTracking()
         if animated {
@@ -964,6 +995,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                 selectedTab?.wake()
             }
         }
+        recentTabs.prune(in: workspace)
+        tabSwitcher.workspaceChanged()
         syncTidyTitles()  // (AI extras) saved short titles reach new handles; the automatic mode wires new tabs
         reloadSidebar()
         refreshSelection()
@@ -1163,6 +1196,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         content.selectedID = selectedItemID
         content.splitIDs = Set(currentSplitGroup?.itemIDs ?? [])
         rootView.sidebar.apply(content)
+        favoritePreviews.sidebarDidReload(favorites: Set(content.favorites.map(\.id)))
         refreshTidyButton()
         let preview = spaceColorPreview?.spaceID == space.id ? spaceColorPreview : nil
         rootView.showSpaceLook(spaceID: space.id, theme: preview?.theme ?? space.theme,
@@ -1207,9 +1241,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
         content.spaces = workspace.spaces.map { space in
             if let preview = spaceColorPreview, preview.spaceID == space.id {
-                return .init(id: space.id, name: space.name, theme: preview.theme, color: preview.color)
+                return .init(id: space.id, name: space.name, theme: preview.theme, color: preview.color, icon: space.icon)
             }
-            return .init(id: space.id, name: space.name, theme: space.theme, color: space.color)
+            return .init(id: space.id, name: space.name, theme: space.theme, color: space.color, icon: space.icon)
         }
         content.currentSpaceID = space.id
         content.profileName = workspace.profile(space.profileID)?.name ?? ""
@@ -1219,11 +1253,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
     func refreshSelection() {
         defer { updatePageMenu() }
+        recentTabs.noteSelected(selectedItemID)
+        HandoffController.shared.selectionChanged(in: self)
         linkPreviews.selectionDidChange()
         workspace.reconcileHistoryDwells()
         cancelCaptureIfTargetChanged()
         updateNotesMenu()
         let selected = selectedTab
+        favoritePreviews.selectionChanged(to: selected)
         if let group = currentSplitGroup, let selectedItemID {
             let tabs = group.itemIDs.compactMap { workspace.items[$0] }.compactMap { workspace.tab(for: $0) }
             tabs.forEach { $0.wake() }
@@ -1261,15 +1298,20 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             // (M12d) Reads the tab's language and translation state, so the button follows both.
             self.updateTranslateButton(for: selected)
             self.updatePageAIControls()
+            self.updateSharedSpaceOffer(for: selected)
+            // (2026-12-10) Reads the address, so a navigation re-evaluates developer mode.
+            self.updateDevMode()
         }
         titleBinding?.cancel()
         if let selected {
             titleBinding = ObservationLoop { [weak self] in
-                self?.window?.title = selected.state.displayTitle
+                let title = selected.state.displayTitle
+                guard self?.privateLock.isLocked != true else { return }  // (Apps 2026-12-10) a locked window names no page
+                self?.window?.title = title
             }
         } else {
             titleBinding = nil
-            window?.title = isIncognito ? "Aere — Incognito" : "Aere"
+            if !privateLock.isLocked { window?.title = isIncognito ? "Aere — Incognito" : "Aere" }
         }
     }
 
@@ -1288,7 +1330,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     enum CommandBarIntent { case newTab, currentTab, splitPane }
 
     func showCommandBar(_ intent: CommandBarIntent) {
-        guard let window else { return }
+        guard let window, !privateLock.isLocked else { return }
         flushNoteEdits()  // (M14) the bar's note search sees what was just typed
         // (#480) A swipe the fingers still hold ends here (landing it would close the bar again), as an overlay does.
         spaceSwipe.cancelIfTracking()
@@ -1377,10 +1419,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         let all = isIncognito ? AppCommand.pageCommands + AppCommand.windowCommands + [.checkForUpdates, .showLibrary]
             : AppCommand.allCases.filter { $0 != .makeLiveFolder || discoveredFeedURL != nil }
         // (Easel canvas round) An Easel or a Note has no page: the commands about the page in front aren't offered.
-        return hasNoPageSelected ? all.filter { !AppCommand.selectedPageCommands.contains($0) } : all
+        let offered = (hasNoPageSelected ? all.filter { !AppCommand.selectedPageCommands.contains($0) } : all)
+            .filter { $0 != .lockPrivateWindows }
+        // (Apps 2026-12-10) "Lock Private Windows" only while a private window is open and unlocked.
+        return PrivateLockController.shared.hasUnlockedPrivateWindows ? offered + [.lockPrivateWindows] : offered
     }
 
     func run(_ command: AppCommand) {
+        // (Apps 2026-12-10) A locked private window runs nothing but the lock itself.
+        if privateLock.isLocked, command != .lockPrivateWindows { return }
         if hasNoPageSelected, AppCommand.selectedPageCommands.contains(command) {
             commandBar.dismiss()
             ignoredPageRequests += 1
@@ -1402,6 +1449,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         case .showHistory: showHistory()
         case .showLibrary: showLibrary()
         case .newProfile: showNewProfile()
+        case .shareSpace: showShareSpace(spaceID: currentSpace.id)
+        case .openSharedSpace: openSharedSpace()
         case .clearBrowsingData: showClearBrowsingData()
         case .printPage: printPage()
         case .exportPDF: exportPDF()
@@ -1409,6 +1458,33 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         case .passwords: showPasswords()
         case .addresses: showAddresses()
         case .translatePage: toggleTranslation()
+        case .duplicateTab:
+            commandBar.dismiss()
+            duplicateSelectedTab()
+        case .lockPrivateWindows:  // (Apps 2026-12-10)
+            commandBar.dismiss()
+            PrivateLockController.shared.lockAll(trigger: .command)
+        case .darkAppearance:
+            commandBar.dismiss()
+            _ = ForceDark.toggle(in: self)
+        case .developerMode:
+            commandBar.dismiss()
+            toggleDeveloperModeForSite()
+        // (Apps 2026-12-10) web apps
+        case .addToDock: addToDock()
+        case .manageWebApps: showWebApps()
+        // (Round 2 2026-12-10) security and reading
+        case .privacyReport: PrivacyReport.perform(in: self)
+        case .importPasswords: PasswordImport.perform(in: self)
+        case .checkPasswords: showPasswords(startingCheck: true)
+        case .listenToPage:
+            commandBar.dismiss()
+            ListenToPage.perform(in: self)
+        case .addToReadingList: ReadingList.perform(in: self)
+        case .showHighlights: Self.showHighlights(in: self)
+        case .highlightSelection:
+            commandBar.dismiss()
+            Self.highlightSelection(in: self)
         case .backToPinnedURL, .muteTab, .sidebarSide, .resetSidebarWidth: runWindowCommand(command)
         case .splitSideBySide, .splitStacked, .splitGrid: runSplitCommand(command)
         case .copyURL: copyURL()
@@ -1419,6 +1495,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         case .captureToEasel: captureRegion(to: .easel)
         case .checkForUpdates: AereAppController.shared.updater.checkForUpdates()
         case .newLiveFolder, .makeLiveFolder, .refreshLiveFolders, .markLiveFoldersRead: runLiveFolderCommand(command)
+        case .newGitHubLiveFolder: Self.showNewGitHubLiveFolder(in: self)
         }
     }
 
@@ -1578,6 +1655,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             if self.selectedItemID != tab.id { self.selectTab(id: tab.id) }
             self.showBoosts()
         }
+        addWebAppPageMenuItem(to: menu, for: tab)  // (Apps 2026-12-10) web apps
     }
 
     /// A clip card was clicked: select a tab of this Space already showing `url`, else open it.
@@ -1870,9 +1948,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         case .space(let id):
             guard let space = workspace.space(id), !isIncognito else { return nil }
             menu.addAction("Edit Space…", "aere.menu.editSpace") { [weak self] in self?.showSpaceEditor(editing: space.id) }
+            menu.addAction("Change Icon…", "aere.menu.editSpaceIcon") { [weak self] in self?.showSpaceEditor(editing: space.id) }
             menu.addAction("Edit Theme Colour…", "aere.menu.editSpaceColor") { [weak self] in
                 self?.showSpaceColorPicker(for: space.id)
             }
+            menu.addAction("Share Space…", "aere.menu.shareSpace") { [weak self] in self?.showShareSpace(spaceID: space.id) }
             if workspace.spaces.count > 1 {
                 menu.addAction("Delete Space", "aere.menu.deleteSpace") { [weak self] in
                     try? self?.workspace.deleteSpace(space.id)
@@ -1909,6 +1989,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                 let isPinned = item.section != .today
                 if isPinned { addLiveFolderMenuItems(to: menu, folderID: id) }
                 menu.addAction("Rename Folder…", "aere.menu.renameFolder") { [weak self] in self?.showRenameFolder(id) }
+                if !isIncognito, !workspace.liveFolders.isLiveFolder(id) {
+                    menu.addAction("Share Folder…", "aere.menu.shareFolder") { [weak self] in self?.showShareFolder(folderID: id) }
+                }
                 if isPinned, !workspace.liveFolders.isLiveFolder(id) {
                     menu.addAction("New Folder Inside", "aere.menu.newSubfolder") { [weak self] in
                         self?.newFolder(parentID: id)
@@ -1922,6 +2005,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                 menu.addAction("Remove from Split View", "aere.menu.removeFromSplit") { [weak self] in
                     self?.workspace.removeFromSplit(id)
                 }
+                if !isIncognito {
+                    menu.addAction("Share Split View…", "aere.menu.shareSplit") { [weak self] in self?.showShareSplit(groupID: group.id) }
+                }
                 menu.addItem(.separator())
             } else if let selectedItemID, selectedItemID != id, workspace.items[selectedItemID]?.kind == .tab {
                 let full = (currentSplitGroup?.itemIDs.count ?? 1) >= SplitGroup.maxPanes
@@ -1931,6 +2017,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             }
             addTabSoundAndHomeItems(to: menu, for: item)
             addTidyTitleMenuItems(to: menu, for: item)
+            if item.kind == .tab {
+                menu.addAction("Duplicate Tab", "aere.menu.duplicateTab") { [weak self] in self?.duplicateTab(id: id) }
+                addWebAppMenuItem(to: menu, for: item)  // (Apps 2026-12-10) web apps
+            }
             // (2026-12-09) Clip to Easel moved here (and to the page's menu) from the address pill.
             if item.kind == .tab, !isIncognito, Workspace.origin(of: item.tab?.state.url ?? item.url) != nil {
                 menu.addSubmenu("Add to Easel", "aere.menu.addToEasel", addToEaselSubmenu(itemID: id))
@@ -2044,7 +2134,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                                    theme: editing?.theme ?? SpaceTheme.allCases.first { theme in
                                        !workspace.spaces.contains { $0.theme == theme }
                                    } ?? .paper,
-                                   hasCustomColour: editing?.color != nil,
+                                   hasCustomColour: editing?.color != nil, icon: editing?.icon,
                                    profileID: editing?.profileID ?? currentSpace.profileID, profiles: profiles,
                                    canDelete: editing != nil && workspace.spaces.count > 1)
         /// Saves the editor's fields; returns the Space (new or edited), or nil after showing the error.
@@ -2054,11 +2144,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                 if let editing {
                     try self.workspace.updateSpace(editing.id, name: result.name, theme: result.theme,
                                                    profileID: result.profileID, clearsColor: result.choseTheme)
+                    self.workspace.updateSpaceIcon(editing.id, icon: result.icon)
                     self.dismissOverlay()
                     return editing.id
                 }
                 let space = try self.workspace.createSpace(name: result.name, theme: result.theme,
                                                            profileID: result.profileID)
+                self.workspace.updateSpaceIcon(space.id, icon: result.icon)
                 self.dismissOverlay()
                 self.switchToSpace(space.id)
                 return space.id
@@ -2133,6 +2225,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         let card = NewMenuCard()
         card.onNewSpace = { [weak self] in self?.showSpaceEditor(editing: nil) }
         card.onNewProfile = { [weak self] in self?.showNewProfile() }
+        card.onOpenShared = { [weak self] in self?.openSharedSpace() }
         presentCard(card, besides: rootView.sidebar.newSpaceButton)
     }
 
@@ -2372,7 +2465,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// Tools ▸ Passwords…, "Passwords" in the Command Bar: the current profile's saved logins (search, copy
     /// user name, copy password after "confirm it's you", delete) and its "never saved" sites. Incognito windows
     /// never save or fill: nothing opens.
-    func showPasswords() {
+    func showPasswords(startingCheck: Bool = false) {
         guard !isIncognito, let manager = AereAppController.shared.passwords else {
             refusedPasswordRequests += 1
             AereSound.beep()
@@ -2429,6 +2522,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             reload()
         }
         presentCard(card, .centered, identifier: "aere.passwordsOverlay")
+        // (Round 2) Command Bar "Check Passwords": the same as pressing the card's Check button.
+        if startingCheck { card.checkClicked() }
         reload()
     }
 
@@ -2531,8 +2626,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     func windowWillClose(_ notification: Notification) {
         // (M15b) Extensions hear windows.onRemoved.
         AereAppController.shared.contentServices?.extensions.browserWindowWillClose(self)
+        PrivateLockController.shared.windowWillClose(self)  // (Apps 2026-12-10)
         dismissExtensionSidePanel()
         autoPictureInPicture.tearDownAll()
+        favoritePreviews.tearDown()
+        if isIncognito {
+            DevMode.forgetSession(profileID: currentSpace.profileID)
+            PrivacyHousekeeping.profileRemoved(currentSpace.profileID)  // (2026-12-10) its answers and http fallbacks
+        }
         commandBar.dismiss()
         endPageAI()
         rootView.dismissOverlay()
@@ -2552,6 +2653,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         flushNoteEdits()
         workspace.saveSession()
         workspace.removeObserver(self)
+        HandoffController.shared.windowClosed(self)
         deselectAll()
         AereAppController.shared.browserWindowWillClose(self)
     }
@@ -2564,7 +2666,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         updateNotesMenu()
     }
 
+    func windowDidBecomeKey(_ notification: Notification) {
+        HandoffController.shared.windowBecameKey(self)
+    }
+
     func windowDidResignKey(_ notification: Notification) {
+        HandoffController.shared.windowResignedKey(self)
+        tabSwitcher.cancel()
         rootView.sidebar.clearPress()
     }
 
@@ -2583,6 +2691,7 @@ extension BrowserWindowController: BrowserShortcutHandling {
     func perform(_ shortcut: BrowserShortcut) -> Bool {
         // (#510) A Space slide still settling lands first: a key never acts on the Space that is leaving.
         if spaceSlide.mode == .settling { spaceSlide.finishNow() }
+        if privateLock.isLocked { return performWhileLocked(shortcut) }  // (Apps 2026-12-10)
         // (Easel canvas round) An Easel has no page: a key about the page does nothing, quietly (no beep, no notice).
         if hasNoPageSelected, shortcut.actsOnSelectedPage {
             ignoredPageRequests += 1
@@ -2642,6 +2751,9 @@ extension BrowserWindowController: BrowserShortcutHandling {
         case .stop: selectedTab?.stopLoading()
         case .back: selectedTab?.goBack()
         case .forward: selectedTab?.goForward()
+        case .recentTabs: tabSwitcher.begin(step: 1)
+        case .recentTabsBackward: tabSwitcher.begin(step: -1)
+        case .duplicateTab: duplicateSelectedTab()
         case .nextTab, .previousTab:
             let order = workspace.visibleTabItems(in: currentSpace)
             guard !order.isEmpty else { return true }

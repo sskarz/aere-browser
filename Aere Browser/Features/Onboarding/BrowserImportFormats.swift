@@ -376,6 +376,32 @@ nonisolated enum BrowserImportFormats {
         return result
     }
 
+    // MARK: Dia
+
+    /// Dia's own `StorableProfileContainers.json` (#1224): `containers[*].tabs[*].contents[*].variant.webContent._0`
+    /// holds `{title, url}` for each tab Dia has open. Dia keeps no Spaces or pinned list in a readable plain file
+    /// (its sidebar state is in the app's own store), so these open tabs are the only Dia-specific data; they are
+    /// returned as one list of links, web addresses only, each address once. Every shape problem skips that entry.
+    static func diaOpenTabs(_ data: Data) throws -> [ImportedBookmark] {
+        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let containers = json["containers"] as? [Any] else { throw FormatError() }
+        var seen = Set<String>()
+        var result: [ImportedBookmark] = []
+        for case let container as [String: Any] in containers.prefix(64) {
+            for case let tab as [String: Any] in (container["tabs"] as? [Any] ?? []).prefix(2_000) {
+                for case let content as [String: Any] in (tab["contents"] as? [Any] ?? []).prefix(16) {
+                    let variant = content["variant"] as? [String: Any]
+                    guard let web = (variant?["webContent"] as? [String: Any])?["_0"] as? [String: Any],
+                          let raw = web["url"] as? String, raw.count <= 8_192,
+                          let url = URL(string: raw), isWeb(url), seen.insert(url.absoluteString).inserted else { continue }
+                    let title = PageText.singleLine((web["title"] as? String) ?? "", limit: 200)
+                    result.append(ImportedBookmark(title: title.isEmpty ? (url.host() ?? raw) : title, url: url))
+                }
+            }
+        }
+        return result
+    }
+
     // MARK: Netscape bookmarks HTML
 
     /// The `<!DOCTYPE NETSCAPE-Bookmark-file-1>` format: `<DT><H3>Folder</H3><DL><p> … </DL>` and

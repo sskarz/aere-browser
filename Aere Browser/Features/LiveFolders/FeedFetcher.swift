@@ -15,6 +15,11 @@ nonisolated enum FeedFetchResult: Sendable, Equatable {
     case failed(String)
 }
 
+nonisolated enum RawFetchResult: Sendable {
+    case response(Data, HTTPURLResponse)
+    case failed(String)
+}
+
 nonisolated final class FeedFetcher: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let original: URL
     private let cap: Int
@@ -26,6 +31,7 @@ nonisolated final class FeedFetcher: NSObject, URLSessionDataDelegate, @unchecke
     private var continuation: CheckedContinuation<(Data, HTTPURLResponse)?, Never>?
     private var dataTask: URLSessionDataTask?
     private var cancelled = false
+    fileprivate var sameHostOnly = false
 
     private init(url: URL, cap: Int) {
         original = url
@@ -36,6 +42,36 @@ nonisolated final class FeedFetcher: NSObject, URLSessionDataDelegate, @unchecke
     static func fetch(_ url: URL, etag: String?, lastModified: String?, userAgent: String,
                       timeout: TimeInterval = LiveFeedLimits.defaultTimeout,
                       maxBytes: Int = LiveFeedLimits.maxBytes) async -> FeedFetchResult {
+        var headers = ["User-Agent": userAgent,
+                       "Accept": "application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.8, */*;q=0.5"]
+        if let etag { headers["If-None-Match"] = etag }
+        if let lastModified { headers["If-Modified-Since"] = lastModified }
+        switch await fetchRaw(url, headers: headers, timeout: timeout, maxBytes: maxBytes) {
+        case .failed(let message): return .failed(message)
+        case .response(let data, let http):
+            switch http.statusCode {
+            case 304: return .notModified
+            case 200..<300: break
+            default: return .failed("The server answered HTTP \(http.statusCode).")
+            }
+            if data.isEmpty { return .failed("The feed is empty.") }
+            let parsed = await Task.detached(priority: .utility) { FeedParser.parse(data, base: http.url ?? url) }.value
+            switch parsed {
+            case .success(let feed):
+                return .updated(feed, etag: http.value(forHTTPHeaderField: "ETag"),
+                                lastModified: http.value(forHTTPHeaderField: "Last-Modified"))
+            case .failure(let error):
+                return .failed(error.message)
+            }
+        }
+    }
+
+    /// One GET with every safety rule above and no interpretation of the status code: the caller decides what 304, 403,
+    /// 404 mean. `sameHostRedirectsOnly` (a request carrying a token) refuses a redirect to another host, so a token
+    /// can never follow a redirect away from its API (2026-12-10, GitHub folders).
+    static func fetchRaw(_ url: URL, headers: [String: String], timeout: TimeInterval = LiveFeedLimits.defaultTimeout,
+                         maxBytes: Int = LiveFeedLimits.maxBytes,
+                         sameHostRedirectsOnly: Bool = false) async -> RawFetchResult {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https", url.host() != nil else {
             return .failed("Only http and https feeds are supported.")
         }
@@ -49,15 +85,12 @@ nonisolated final class FeedFetcher: NSObject, URLSessionDataDelegate, @unchecke
         configuration.timeoutIntervalForRequest = timeout
         configuration.timeoutIntervalForResource = timeout
         let fetcher = FeedFetcher(url: url, cap: maxBytes)
+        fetcher.sameHostOnly = sameHostRedirectsOnly
         let session = URLSession(configuration: configuration, delegate: fetcher, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
         var request = URLRequest(url: url)
         request.httpShouldHandleCookies = false
-        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-        request.setValue("application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.8, */*;q=0.5",
-                         forHTTPHeaderField: "Accept")
-        if let etag { request.setValue(etag, forHTTPHeaderField: "If-None-Match") }
-        if let lastModified { request.setValue(lastModified, forHTTPHeaderField: "If-Modified-Since") }
+        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
         // Cancelling the calling task (a deleted folder, shutdown) hangs up at once instead of waiting for the server.
         let outcome = await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<(Data, HTTPURLResponse)?, Never>) in
@@ -79,20 +112,7 @@ nonisolated final class FeedFetcher: NSObject, URLSessionDataDelegate, @unchecke
         }
         if let message = fetcher.lock.withLock({ fetcher.failure }) { return .failed(message) }
         guard let (data, http) = outcome else { return .failed("The feed couldn't be reached.") }
-        switch http.statusCode {
-        case 304: return .notModified
-        case 200..<300: break
-        default: return .failed("The server answered HTTP \(http.statusCode).")
-        }
-        if data.isEmpty { return .failed("The feed is empty.") }
-        let parsed = await Task.detached(priority: .utility) { FeedParser.parse(data, base: http.url ?? url) }.value
-        switch parsed {
-        case .success(let feed):
-            return .updated(feed, etag: http.value(forHTTPHeaderField: "ETag"),
-                            lastModified: http.value(forHTTPHeaderField: "Last-Modified"))
-        case .failure(let error):
-            return .failed(error.message)
-        }
+        return .response(data, http)
     }
 
     // MARK: URLSessionDataDelegate
@@ -140,6 +160,8 @@ nonisolated final class FeedFetcher: NSObject, URLSessionDataDelegate, @unchecke
         let allowed = lock.withLock { () -> Bool in
             redirects += 1
             guard redirects <= LiveFeedLimits.maxRedirects, let url = request.url else { return false }
+            // (#1227) A request carrying a token never follows a redirect to another host.
+            if sameHostOnly, url.host()?.lowercased() != original.host()?.lowercased() { return false }
             return ChromeWebStore.isAllowedRedirect(to: url, from: original)
         }
         guard allowed else {
@@ -147,7 +169,14 @@ nonisolated final class FeedFetcher: NSObject, URLSessionDataDelegate, @unchecke
             task.cancel()
             return completionHandler(nil)
         }
-        completionHandler(request)
+        // (#1235) URLSession drops `Authorization` on a redirect; a token request that stays on its own host (a renamed
+        // repository answers 301) must keep it, or a private repository would answer 404 after the move.
+        var next = request
+        if sameHostOnly, next.value(forHTTPHeaderField: "Authorization") == nil,
+           let token = task.originalRequest?.value(forHTTPHeaderField: "Authorization") {
+            next.setValue(token, forHTTPHeaderField: "Authorization")
+        }
+        completionHandler(next)
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {

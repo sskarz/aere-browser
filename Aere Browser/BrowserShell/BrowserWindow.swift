@@ -41,12 +41,16 @@ enum BrowserShortcut: Hashable {
     case showLibrary
     /// (M16c) ⌥⌘S: the page's summary, on this Mac (needs Settings ▸ AI).
     case summarisePage
+    /// (2026-12-10) ⌃Tab / ⌃⇧Tab: the recently-used tab switcher (hold ⌃ to see the card, release to open).
+    case recentTabs, recentTabsBackward
+    /// (2026-12-10) Duplicate Tab (no default key).
+    case duplicateTab
 
     /// (Easel canvas round) Shortcuts that act on the page of the selected tab. While an Easel is selected they do
     /// nothing (quietly) and their menu items are disabled.
     var actsOnSelectedPage: Bool {
         switch self {
-        case .reload, .stop, .back, .forward, .find, .findNext, .findPrevious, .toggleInspector, .reader, .print, .savePageAs, .copyURL, .captureRegion, .summarisePage, .addSplitPane, .removeSplitPane: true
+        case .reload, .stop, .back, .forward, .find, .findNext, .findPrevious, .toggleInspector, .reader, .print, .savePageAs, .copyURL, .captureRegion, .summarisePage, .addSplitPane, .removeSplitPane, .duplicateTab: true
         default: false
         }
     }
@@ -78,6 +82,10 @@ final class BrowserWindow: NSWindow {
     /// (M13a) Sees mouse-moved and scroll-wheel events before the view under the pointer (the collapsed sidebar's edge,
     /// swiping between Spaces over the sidebar); returns true if it used the event.
     var pointerEventInterceptor: ((NSEvent) -> Bool)?
+    /// (2026-12-10) The ⌃Tab switcher: sees every flags change (⌃ released opens the highlighted tab) and, while a
+    /// session runs, key-downs before anything else (Esc, arrows, Return); returns true if it used the event.
+    var tabSwitcherFlagsHandler: ((NSEvent.ModifierFlags) -> Void)?
+    var tabSwitcherKeyHandler: ((NSEvent) -> Bool)?
 
     /// (M16b QA) The undo manager of something the window itself can undo (Tidy Tabs), for the responder chain's Edit ▸
     /// Undo / ⌘Z; asked with the current first responder. NSWindow ignores `windowWillReturnUndoManager` once it has
@@ -152,6 +160,8 @@ final class BrowserWindow: NSWindow {
     }
 
     override func sendEvent(_ event: NSEvent) {
+        if event.type == .flagsChanged { tabSwitcherFlagsHandler?(event.modifierFlags) }
+        if event.type == .keyDown, tabSwitcherKeyHandler?(event) == true { return }
         if !isReplayingScroll, event.type == .mouseMoved || event.type == .scrollWheel, pointerEventInterceptor?(event) == true { return }
         // Scroll and pinch over an Easel card belong to the canvas, even when a field editor sits under the pointer.
         if event.type == .scrollWheel || event.type == .magnify, let content = contentView,

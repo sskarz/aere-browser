@@ -7,6 +7,7 @@
 //  working either way. The per-site switch lives in the site settings card.
 //  (M9) Filter lists: runtime HTTPS filter lists (never bundled), per-list toggles, custom subscription URLs,
 //  update status (rule count, last update, skipped filters), runtime protection summary, and "Update Now".
+//  (2026-12-10 round 2) "Privacy Report…" (`aere.privacyReportButton`) opens the 30-day report card.
 //
 
 import AppKit
@@ -28,6 +29,11 @@ final class ContentBlockingCard: OverlayCardView {
     // (2026-12-08) What was actually blocked on the page the focused tab shows.
     let blockedLabel = ScribbleLabels.body("", size: 12.5, swatch: .ink, weight: .semibold)
     let blockedHosts = ScribbleLabels.body("", size: 11, swatch: .inkSecondary)
+    // (Privacy round 2026-12-10) The cookie banner rejected / hidden on that page.
+    let cookieBannerLabel = ScribbleLabels.body("", size: 11, swatch: .inkSecondary)
+    private var cookieObserver: UUID?
+    /// (2026-12-10 round 2) Opens the 30-day Privacy Report (`PrivacyReport.perform(in:)`).
+    private(set) var privacyReportButton: ScribbleNSButton!
     /// The tab whose count is shown; defaults to the window's selected tab (a test can replace it).
     var focusedTab: () -> WebKitTab? = { nil }
     private var refreshQueued = false
@@ -89,9 +95,11 @@ final class ContentBlockingCard: OverlayCardView {
         }
         ScribbleLabels.identify(blockedLabel, "aere.contentBlockerBlockedCount")
         ScribbleLabels.identify(blockedHosts, "aere.contentBlockerBlockedHosts")
+        ScribbleLabels.identify(cookieBannerLabel, "aere.cookieBannersHandled")
+        cookieBannerLabel.setAccessibilityElement(true)
         blockedLabel.setAccessibilityElement(true)
         blockedHosts.setAccessibilityElement(true)
-        for label in [blockedLabel, blockedHosts] {
+        for label in [blockedLabel, blockedHosts, cookieBannerLabel] {
             label.lineBreakMode = .byTruncatingTail
             label.maximumNumberOfLines = 1
         }
@@ -117,6 +125,8 @@ final class ContentBlockingCard: OverlayCardView {
         genericNote.lineBreakMode = .byWordWrapping
         genericNote.maximumNumberOfLines = 3
 
+        privacyReportButton = .make("Privacy Report…", identifier: "aere.privacyReportButton", target: self,
+                                    action: #selector(privacyReportClicked))
         updateButton = .make("Update Now", identifier: "aere.contentBlockerFilterListsUpdateButton", target: self,
                              action: #selector(updateClicked))
 
@@ -143,7 +153,7 @@ final class ContentBlockingCard: OverlayCardView {
         saveButton = .make("Save Rules", identifier: "aere.contentBlockerSaveButton", style: .primary, target: self,
                            action: #selector(saveClicked))
 
-        [spaceToggle, spaceLabel, builtInLabel, blockedLabel, blockedHosts,
+        [spaceToggle, spaceLabel, builtInLabel, blockedLabel, blockedHosts, cookieBannerLabel, privacyReportButton,
          filterToggle, filterLabel, filterStatus, runtimeStatus, filterNote, updateButton,
          genericToggle, genericLabel, genericNote, filterBanner,
          perListCaption,
@@ -152,6 +162,7 @@ final class ContentBlockingCard: OverlayCardView {
 
         services.onBlockingRebuilt = { [weak self] in self?.showStatus() }
         blockedObserver = services.filterLists.blockedCounter.addObserver { [weak self] in self?.scheduleBlockedRefresh() }
+        cookieObserver = services.cookieBanners.addObserver { [weak self] in self?.scheduleBlockedRefresh() }
         showStatus()
     }
 
@@ -166,6 +177,8 @@ final class ContentBlockingCard: OverlayCardView {
         services.onBlockingRebuilt = nil
         services.filterLists.blockedCounter.removeObserver(blockedObserver)
         blockedObserver = nil
+        services.cookieBanners.removeObserver(cookieObserver)
+        cookieObserver = nil
     }
 
     /// Coalesces bursts of blocked loads into one label update.
@@ -186,8 +199,13 @@ final class ContentBlockingCard: OverlayCardView {
             blockedLabel.setAccessibilityValue("")
             blockedHosts.stringValue = ""
             blockedHosts.isHidden = true
+            cookieBannerLabel.stringValue = ""
+            cookieBannerLabel.setAccessibilityValue("none")
             return
         }
+        let cookies = services.cookieBanners.results(for: tab.id)
+        cookieBannerLabel.stringValue = services.cookieBanners.summary(for: tab.id)
+        cookieBannerLabel.setAccessibilityValue(cookies.first.map { $0.outcome.rawValue } ?? "none")
         let n = counter.count(for: tab.id)
         blockedLabel.setAccessibilityValue(String(n))
         if !BlockedContentCounter.isSupported {
@@ -340,6 +358,11 @@ final class ContentBlockingCard: OverlayCardView {
         showStatus()
     }
 
+    @objc private func privacyReportClicked() {
+        guard let controller = window?.windowController as? BrowserWindowController else { return }
+        PrivacyReport.perform(in: controller)
+    }
+
     @objc private func updateClicked() {
         services.filterLists.checkForUpdates(force: true)
     }
@@ -416,7 +439,11 @@ final class ContentBlockingCard: OverlayCardView {
         }
         row(builtInLabel, x: x, width: contentWidth, gap: 6)
         row(blockedLabel, x: x, width: contentWidth, gap: 2)
-        row(blockedHosts, x: x, width: contentWidth, gap: 10)
+        row(blockedHosts, x: x, width: contentWidth, gap: 2)
+        row(cookieBannerLabel, x: x, width: contentWidth, gap: 6)
+        let reportSize = privacyReportButton.intrinsicContentSize
+        place(privacyReportButton, NSRect(x: x, y: y, width: reportSize.width, height: reportSize.height))
+        y += reportSize.height + 10
 
         place(filterToggle, NSRect(x: x - 3, y: y, width: 24, height: 24))
         let filterLabelHeight = filterLabel.fittingSize.height

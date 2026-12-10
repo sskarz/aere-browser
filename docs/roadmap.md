@@ -85,9 +85,27 @@ Owner's requests, run together with M14 as six streams (build → review → adv
 
 | Feature | Decision needed | Status |
 |---|---|---|
-| Sync between Macs | CloudKit (no server, Apple ID) or our own backend. What syncs: Spaces, pinned tabs, Boosts, Easels, Notes, settings. | Needs a decision |
-| Shared Spaces and folders | Needs sync first, plus sharing rules. | Needs a decision |
+| Sync between Macs | CloudKit (no server, Apple ID) or our own backend. What syncs: Spaces, pinned tabs, Boosts, Easels, Notes, settings. | Design written 2026-12-10 (`docs/features/sync-design.md`); **nothing built**, waits on the owner's CloudKit decision |
+| Shared Spaces and folders | Needs sync first, plus sharing rules. | A first step without a server is **done 2026-12-10**: share a Space, folder or Split View as a web page / Markdown / links and add it from a file or a shared page (gap round, shell). Live shared Spaces still need sync |
 | AI features (Arc Max style) | Decided 2026-12-04: on-device Apple Foundation Models only, off by default, never Private Cloud Compute (build check), battery rule for automatic work; the local MLX model deferred | **Done 2026-12-05** (M16a–d + Tidy quality round; `docs/features/m16-*.md`, architecture section 31, lessons #700–#759): AI foundation (engine seam, fake, queue, policy, budget, Settings ▸ AI, onboarding toggle, `tools/ai-guard.sh`); Tidy Tabs into Today folders (⌃⌘T, embeddings + one naming call, the Zen mod's validation / staleness / rollback, undo); Summarise Page (⌥⌘S); Ask in the find bar (grounded quotes); ⇧-hover link previews (credential-less, no local hosts); Command Bar "Ask <provider>" rows; history meaning index (schema v19). Extras done 2026-12-07 (`docs/features/m16-ai-extras.md`): Tidy Tab Titles, Tidy Downloads, Command Bar answers about tabs / History (retrieval only), Peek summary, AIQueue pending deadlines. Still open: the local MLX model (deferred by the owner) |
+
+## Gap round (2026-12-10)
+
+Done, three areas (`docs/features/shell-2026-12-10.md`, `privacy-2026-12-10.md`, `system-2026-12-10.md`; lessons #1100–#1249; schema v21–v23):
+- **Shell:** ⌃Tab recently-used switcher, Duplicate Tab, Handoff, Space icons, Space sharing without a server, developer mode for local pages, Favorites previews + unread badges, privacy surfaces (View ▸ Dark Appearance for This Site, "Not secure" caption, cleaned shared links).
+- **Privacy:** HTTPS-First with fallback, tracking-parameter stripping, reject-only cookie banners, per-site auto-play, per-site forced dark, Use Strong Password.
+- **System:** App Intents / Shortcuts, Focus filter, Spotlight (off by default), local profile backups with restore at next launch, Dia import, GitHub pull requests in Live Folders, on-device Space suggestions (off by default).
+- **Not built:** sync between Macs. Still a design only (`docs/features/sync-design.md`), waiting on the owner's CloudKit decision. Live shared Spaces and a "Hide other Spaces" Focus mode depend on it / on sidebar work and are open.
+
+## Gap round 2 (2026-12-10)
+
+Done, items 2–11 of the gap list in three areas (`docs/features/security-2026-12-10.md`, `reading-2026-12-10.md`, `apps-2026-12-10.md`; lessons #1250–#1399; schema v24–v28; architecture section 37):
+- **Security:** pop-ups per site (Block and Notify / Block / Allow, in-page notice, Site Settings row); Privacy Report (30 days, third-party trackers only); compromised / reused / weak password checks with Change Password (Have I Been Pwned range API, k-anonymity); import passwords from a CSV file.
+- **Reading:** Listen to Page; Reading List with offline web-archive copies and a Library section; Highlights (CSS Custom Highlight API, text-quote anchors, notes, Send to Note / Add to Easel).
+- **Apps:** web apps / Add to Dock (launcher app in `~/Applications/Aere Web Apps/`, own window, `aere-webapp://` scheme); opt-in search suggestions as you type (off by default); Touch ID lock for private windows (on by default).
+- **Built later by the Lead's wiring:** Command Bar commands, File / View / Window / Tools menu items, Settings rows and launch hooks for all of the above.
+- **Left open (optional hooks):** a sidebar speaker indicator for Listen to Page, Pause / Resume in the View menu item, Listen in the never-sleep set, an Engine tab-closed callback; a Settings switch for the highlight button. Defaults to confirm are in `docs/current-state.md` 7a item 8.
+- **Still not built:** sync between Macs (design only).
 
 ## UI fixes from the owner's report (2026-12-04)
 
@@ -200,3 +218,4 @@ Source: Apple's entitlement page, read 2026-12-03 (https://developer.apple.com/d
 6. **What the form actually asks (opened 2026-12-03 from the owner's individual account, team UK7W47N4TX — it was accessible, so an individual Account Holder can at least file it):** name, email and organisation are prefilled; App Name; App Store URL (optional); App Apple ID (optional); Bundle ID; "Is your app a web browser on macOS?"; "Does your web browser support WebAuthn for web content?"; "Do you plan to integrate your WebAuthn implementation with passkeys saved in iCloud Keychain?"; and a **required public link** where Apple can learn about and download the browser (plus evaluation credentials if a download needs an account). Nothing was submitted.
 7. **Public download (2026-12-09):** beta 1 (build 579, signed with Apple Development, not notarized; first launch needs Open Anyway) is at https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.1, and the repo is public. That is the link for the form.
 8. **Earlier note:** the repository is private and there is no public download (the only signing identity is "Apple Development", so a `.dmg` is rejected by Gatekeeper on other Macs). File it once a Developer ID-signed, notarised `.dmg` is downloadable from a public page. Draft answers: App Name "Aere Browser"; Bundle ID `com.sanskarthapa.Aere-Browser`; web browser: Yes; WebAuthn: Yes (WKWebView's WebAuthn for web content, through the system passkey sheet); iCloud Keychain: Yes (required by the entitlement — sign in with existing passkeys and save new ones); link: the public download page, with one sentence describing Aere (a native macOS browser on WebKit with Spaces, a sidebar, Split View and a Command Bar, registered for http/https, opening to an address field).
+9. **Submitted 2026-12-09 — request ID `BGKZA2A528`.** The first try was refused with "The provided bundle id is not valid or associated with your account": the form needs the bundle ID registered first, so step 2's App ID `com.sanskarthapa.Aere-Browser` (explicit, description "Aere Browser", no capabilities beyond Apple's default In-App Purchase) was registered on team UK7W47N4TX, then the form went through. Answers: the draft in step 8, with the repo and beta 1 release links. Waiting on Apple; when granted, continue at step 4.

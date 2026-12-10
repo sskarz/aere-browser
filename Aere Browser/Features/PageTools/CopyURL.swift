@@ -44,7 +44,16 @@ enum URLCopier {
     /// (M13b QA, #236) The address as it may be shared: a user name and password in it (`https://alice:pw@host/`)
     /// are dropped, so Copy URL never puts a password on the clipboard (or in the toast). Everything else (path,
     /// query, fragment) stays.
-    static func shareable(_ url: URL) -> URL {
+    /// (Privacy 2026-12-10) With a `profile`, tracking parameters are removed too (`LinkCleaner`), unless link
+    /// cleaning is off globally or for the page's site in that profile. Without one only the credentials go.
+    static func shareable(_ url: URL) -> URL { shareable(url, profile: nil) }
+
+    static func shareable(_ url: URL, profile: TabProfile?) -> URL {
+        var url = url
+        if let profile, PrivacyNavigation.isEnabled(.linkCleaning, for: url, profile: profile),
+           let cleaned = LinkCleaner.clean(url) {
+            url = cleaned
+        }
         guard url.user != nil || url.password != nil,
               var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
         parts.user = nil
@@ -52,10 +61,11 @@ enum URLCopier {
         return parts.url ?? url
     }
 
-    /// Writes `url` (without credentials) as text and as a URL (one pasteboard item). Returns what was written.
+    /// Writes `url` (without credentials, and without tracking parameters when `profile` is given) as text and as a
+    /// URL (one pasteboard item). Returns what was written.
     @discardableResult
-    static func copy(_ url: URL) -> URL {
-        let shared = shareable(url)
+    static func copy(_ url: URL, profile: TabProfile? = nil) -> URL {
+        let shared = shareable(url, profile: profile)
         let board = pasteboard
         board.clearContents()
         let item = NSPasteboardItem()
@@ -202,6 +212,12 @@ extension BrowserWindowController {
         return selectedTab?.state.url
     }
 
+    /// The profile of the page `urlToCopy` comes from (its link-cleaning switch applies).
+    var profileToCopy: TabProfile? {
+        if let peek { return peek.tab.profile }
+        return selectedTab?.profile
+    }
+
     /// ⇧⌘C / Edit ▸ Copy URL / the Command Bar.
     func copyURL() {
         let anchor = rootView.container.convert(rootView.container.cardRect, to: rootView)
@@ -211,7 +227,7 @@ extension BrowserWindowController {
                                  anchor: anchor)
             return
         }
-        let shared = URLCopier.copy(url)
+        let shared = URLCopier.copy(url, profile: profileToCopy)
         CopiedToastView.show("Copied", detail: shared.absoluteString, in: rootView, anchor: anchor)
     }
 

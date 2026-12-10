@@ -16,10 +16,12 @@ final class AereSettingsWindowController: NSWindowController, NSWindowDelegate {
     let tabsView: AereSettingsTabsView
 
     init(nonIntrusive: Bool) {
-        let size = AereSettingsTabsView.size(for: AereSettings.shared.selectedSettingsTab)
+        // (#1406) No taller than the screen (a taller page scrolls), and resizable in height.
+        let size = AereSettingsTabsView.fittedSize(for: AereSettings.shared.selectedSettingsTab, on: NSScreen.main)
         tabsView = AereSettingsTabsView(frame: NSRect(origin: .zero, size: size))
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
-                              styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        window.collectionBehavior.insert(.fullScreenNone)
         window.title = "Settings"
         window.isReleasedWhenClosed = false
         window.contentView = tabsView
@@ -30,6 +32,7 @@ final class AereSettingsWindowController: NSWindowController, NSWindowDelegate {
         }
         super.init(window: window)
         window.delegate = self
+        tabsView.updateWindowLimits()
         window.center()
     }
 

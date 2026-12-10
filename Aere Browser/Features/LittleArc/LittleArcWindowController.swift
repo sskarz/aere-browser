@@ -269,7 +269,7 @@ final class LittleArcWindowController: NSWindowController, NSWindowDelegate, Tab
                                  anchor: anchor)
             return
         }
-        let shared = URLCopier.shareable(url)
+        let shared = URLCopier.shareable(url, profile: tab.profile)
         pasteboard.clearContents()
         pasteboard.setString(shared.absoluteString, forType: .string)
         CopiedToastView.show("Copied", detail: shared.absoluteString, in: rootView, anchor: anchor)

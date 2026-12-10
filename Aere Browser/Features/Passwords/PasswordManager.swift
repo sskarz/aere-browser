@@ -81,6 +81,8 @@ nonisolated struct PasswordSuggestions: Equatable, Sendable {
     var fieldRect: CGRect
     /// The page's focus counter for the field (a blur or another focus with another number ends these).
     var focusSequence: Int
+    /// (Privacy round) A new-password field: the card offers "Use Strong Password" (and no saved logins).
+    var offersStrong = false
 }
 
 /// Copies to the pasteboard. Passwords carry `org.nspasteboard.ConcealedType` (clipboard managers skip them) and
@@ -157,6 +159,14 @@ final class PasswordManager {
     /// Fills done, with what the page script reported ("username,password", "origin-mismatch", …).
     private(set) var lastFillResult: String?
     private(set) var fillCount = 0
+    /// (Privacy round) "Use Strong Password": what the page script reported ("password:2", "constraint", …; never the
+    /// password) and how many fills worked.
+    var lastStrongResult: String?
+    var strongFillCount = 0
+    /// (Security round) Compromised / reused / weak state per profile (PasswordHealth.swift).
+    let health = PasswordHealthState()
+    /// Why the last compromised-password check failed ("you seem to be offline", …).
+    var lastHealthError: String?
 
     init(backend: PasswordStore, store: AereStore?, exceptions: [PasswordExceptionRecord], isTesting: Bool,
          pasteboardName: String) {
@@ -165,13 +175,15 @@ final class PasswordManager {
         self.isTesting = isTesting
         pasteboard = PasswordPasteboard(testing: isTesting, name: pasteboardName)
         for record in exceptions { self.exceptions[record.profileID, default: [:]][record.origin] = record.createdAt }
+        // (Security round) The weekly compromised-password check (never under the XCTest host unless a test opts in).
+        PasswordHealthScheduler.start()
     }
 
     func shutDown() {
         pasteboard.shutDown()
     }
 
-    private func record(_ event: String) {
+    func record(_ event: String) {
         events.append(event)
         if events.count > 200 { events.removeFirst(events.count - 200) }
     }
@@ -259,6 +271,7 @@ final class PasswordManager {
     /// A profile was deleted: its logins go (its exceptions go with its SQLite rows).
     func profileWasDeleted(_ profileID: UUID) {
         exceptions[profileID] = nil
+        forgetHealth(profileID: profileID)
         let backend = backend
         Task { await backend.removeAll(profileID: profileID) }
         record("profile deleted")
@@ -334,10 +347,16 @@ final class PasswordManager {
     /// A user name or password field got focus in `tab`'s main frame. Shows suggestions if the exact origin has
     /// saved logins (never in incognito, never on plain http other than loopback, never when the page has
     /// moved to another origin meanwhile).
-    func tab(_ tab: WebKitTab, didFocusLoginFieldAt rect: CGRect, origin: String, sequence: Int) {
+    func tab(_ tab: WebKitTab, didFocusLoginFieldAt rect: CGRect, origin: String, sequence: Int, isNewPassword: Bool = false) {
         guard !tab.profile.isIncognito, PasswordPolicy.allowsPasswords(origin: origin),
               PasswordPolicy.origin(of: tab.webView?.url) == origin, Self.pageHasKeyboardFocus(tab) else {
             tab.state.passwordSuggestions = nil
+            return
+        }
+        if isNewPassword {
+            tab.state.passwordSuggestions = PasswordSuggestions(origin: origin, logins: [], fieldRect: rect,
+                                                                focusSequence: sequence, offersStrong: true)
+            record("suggested strong \(origin)")
             return
         }
         let profileID = tab.profile.id

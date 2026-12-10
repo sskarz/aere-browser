@@ -27,7 +27,7 @@ extension BrowserShortcut {
     /// Every shortcut, in the editor's order (sections in `section`).
     static let all: [BrowserShortcut] = [
         .newTab, .newNote, .tidyTabs, .newWindow, .newIncognitoWindow, .newLittleArc, .openLocation, .closeTab, .closeWindow,
-        .reopenClosedTab, .nextTab, .previousTab, .showLibrary,
+        .reopenClosedTab, .nextTab, .previousTab, .recentTabs, .recentTabsBackward, .duplicateTab, .showLibrary,
         .selectTab(1), .selectTab(2), .selectTab(3), .selectTab(4), .selectTab(5), .selectTab(6), .selectTab(7),
         .selectTab(8), .selectTab(9),
         .back, .forward, .reload, .stop, .copyURL, .captureRegion, .summarisePage, .showHistory, .print, .savePageAs, .reader, .toggleInspector,
@@ -46,7 +46,7 @@ extension BrowserShortcut {
     var section: Section {
         switch self {
         case .newTab, .newNote, .tidyTabs, .newWindow, .newIncognitoWindow, .newLittleArc, .openLocation, .closeTab, .closeWindow,
-             .reopenClosedTab, .nextTab, .previousTab, .showLibrary: .tabsAndWindows
+             .reopenClosedTab, .nextTab, .previousTab, .recentTabs, .recentTabsBackward, .duplicateTab, .showLibrary: .tabsAndWindows
         case .selectTab: .selectTab
         case .back, .forward, .reload, .stop, .copyURL, .captureRegion, .summarisePage, .showHistory, .print, .savePageAs, .reader, .toggleInspector: .page
         case .find, .findNext, .findPrevious, .zoomIn, .zoomOut, .zoomReset: .findAndZoom
@@ -92,6 +92,9 @@ extension BrowserShortcut {
         case .captureRegion: "captureRegion"
         case .showLibrary: "showLibrary"
         case .summarisePage: "summarisePage"
+        case .recentTabs: "recentTabs"
+        case .recentTabsBackward: "recentTabsBackward"
+        case .duplicateTab: "duplicateTab"
         }
     }
 
@@ -138,6 +141,9 @@ extension BrowserShortcut {
         case .captureRegion: "Capture Region"
         case .showLibrary: "Show Library"
         case .summarisePage: "Summarise Page"
+        case .recentTabs: "Recent Tabs"
+        case .recentTabsBackward: "Recent Tabs (Backward)"
+        case .duplicateTab: "Duplicate Tab"
         }
     }
 
@@ -168,6 +174,7 @@ extension BrowserShortcut {
         case .captureRegion: "Capture Region"
         case .showLibrary: "Library"
         case .summarisePage: "Summarise Page"
+        case .duplicateTab: "Duplicate Tab"
         default: nil
         }
     }
@@ -208,8 +215,11 @@ extension BrowserShortcut {
         case .stop: return [KeyCombo(".", cmd)]
         case .back: return [KeyCombo("[", cmd)]
         case .forward: return [KeyCombo("]", cmd)]
-        case .nextTab: return [KeyCombo("down", optCmd), KeyCombo("tab", .control)]
-        case .previousTab: return [KeyCombo("up", optCmd), KeyCombo("tab", [.control, .shift])]
+        case .nextTab: return [KeyCombo("down", optCmd)]
+        case .previousTab: return [KeyCombo("up", optCmd)]
+        case .recentTabs: return [KeyCombo("tab", .control)]
+        case .recentTabsBackward: return [KeyCombo("tab", [.control, .shift])]
+        case .duplicateTab: return []
         case .addSplitPane: return [KeyCombo("=", [.control, .shift])]
         case .removeSplitPane: return [KeyCombo("-", [.control, .shift])]
         case .selectTab(let n): return [KeyCombo("\(n)", cmd)]

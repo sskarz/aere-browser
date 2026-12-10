@@ -20,6 +20,16 @@ final class AddressPillView: ScribbleDrawnView {
     let indicator = AereBrowserMarkView()
     private let label = NSTextField(labelWithString: "")
     private let securityGlyph = GlyphView(glyph: .lock)
+    /// (2026-12-10 privacy) A quiet "Not secure" caption beside the open lock. It is the first thing to go when the host
+    /// doesn't fit beside it. Safari doesn't warn for local servers, so loopback / localhost hosts get none; developer
+    /// mode pages (a dev server on http is normal) get none either.
+    private let notSecureLabel = NSTextField(labelWithString: "Not secure")
+    private var isNotSecure = false
+    private var httpsFellBack = false
+    /// Under the XCTest host / `--ui-testing` the caption is off (fixture pages are plain http on loopback and older
+    /// tests read the pill's ordinary face) unless a test turns it on here; then loopback counts as not secure too.
+    /// Reset to false in tearDown.
+    nonisolated(unsafe) static var notSecureCaptionUnderTests = false
     private var progress: Double = 0
     private var isLoading = false
     private var binding: ObservationLoop?
@@ -45,6 +55,13 @@ final class AddressPillView: ScribbleDrawnView {
     var showsTools: Bool { toolsMode == .all }
     private var isHovering = false { didSet { if isHovering != oldValue { needsLayout = true } } }
     private var hoverArea: NSTrackingArea?
+    /// (2026-12-10) Developer mode: the pill shows host:port and the path (`DevMode`), the right-click menu offers the
+    /// per-site switch. `fullHost` then holds host:port (the fit rules measure that), `devPath` the rest.
+    var menuProvider: (() -> NSMenu?)?
+    private(set) var isDeveloper = false
+    private var devPath = ""
+    private var lastHost = ""
+    private var lastURL: URL?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -67,7 +84,14 @@ final class AddressPillView: ScribbleDrawnView {
         // Head truncation keeps the end of the host (the registrable domain) visible if even that doesn't fit.
         label.lineBreakMode = .byTruncatingHead
         label.cell?.usesSingleLineMode = true
-        [indicator, label, securityGlyph].forEach(addSubview)
+        notSecureLabel.font = AereTheme.nsBodyFont(size: 10.5, weight: .regular)
+        notSecureLabel.textColor = AereTheme.Swatch.warningText.nsColor
+        notSecureLabel.lineBreakMode = .byClipping
+        notSecureLabel.cell?.usesSingleLineMode = true
+        notSecureLabel.isHidden = true
+        notSecureLabel.identifier = NSUserInterfaceItemIdentifier("aere.addressPill.notSecure")
+        notSecureLabel.setAccessibilityIdentifier("aere.addressPill.notSecure")
+        [indicator, label, notSecureLabel, securityGlyph].forEach(addSubview)
         bind(to: nil)
     }
 
@@ -88,19 +112,46 @@ final class AddressPillView: ScribbleDrawnView {
         binding?.cancel()
         guard let tab else {
             binding = nil
-            apply(host: "", url: nil, loading: false, progress: 0, security: .none)
+            apply(host: "", url: nil, loading: false, progress: 0, security: .none, fellBack: false)
             return
         }
         binding = ObservationLoop { [weak self] in
             let state = tab.state
             self?.apply(host: state.displayHost, url: state.url, loading: state.isLoading,
-                        progress: state.estimatedProgress, security: state.security)
+                        progress: state.estimatedProgress, security: state.security,
+                        fellBack: state.httpsUpgradeStatus == .fellBack)
         }
     }
 
-    private func apply(host: String, url: URL?, loading: Bool, progress: Double, security: TabWebState.Security) {
+    /// (2026-12-10) Turns the developer face on or off for `url` (the page the pill shows).
+    func setDeveloper(_ on: Bool, url: URL?) {
+        let active = on && url != nil
+        guard active != isDeveloper || (active && url != lastURL) else { return }
+        isDeveloper = active
+        label.lineBreakMode = active ? .byTruncatingTail : .byTruncatingHead
+        setAccessibilityHelp(active ? "developer" : nil)
+        applyHostParts()
+    }
+
+    private func applyHostParts() {
+        let developerURL = isDeveloper ? lastURL : nil
+        let host = developerURL.map { DevMode.hostAndPort(of: $0) }.flatMap { $0.isEmpty ? nil : $0 } ?? lastHost
+        devPath = developerURL.map { DevMode.pathAndQuery(of: $0) } ?? ""
         if fullHost != host { needsLayout = true }
         fullHost = host
+        fitLabel()
+        needsLayout = true
+    }
+
+    private func apply(host: String, url: URL?, loading: Bool, progress: Double, security: TabWebState.Security,
+                       fellBack: Bool) {
+        lastHost = host
+        lastURL = url
+        let developerURL = isDeveloper ? url : nil
+        let shownHost = developerURL.map { DevMode.hostAndPort(of: $0) }.flatMap { $0.isEmpty ? nil : $0 } ?? host
+        devPath = developerURL.map { DevMode.pathAndQuery(of: $0) } ?? ""
+        if fullHost != shownHost { needsLayout = true }
+        fullHost = shownHost
         fitLabel()
         if showsPlaceholder != host.isEmpty {
             showsPlaceholder = host.isEmpty
@@ -114,13 +165,35 @@ final class AddressPillView: ScribbleDrawnView {
         securityGlyph.isHidden = security == .none
         securityGlyph.tint = security == .notSecure ? .warningText : .inkSecondary
         securityGlyph.setAccessibilityValue(security.rawValue)
-        securityGlyph.setAccessibilityLabel(security == .secure ? "Secure connection" : "Not secure")
+        let fellBackLabel = "Not secure — this site doesn't offer HTTPS"
+        securityGlyph.setAccessibilityLabel(security == .secure ? "Secure connection" : (fellBack ? fellBackLabel : "Not secure"))
+        securityGlyph.toolTip = security != .secure && fellBack ? fellBackLabel : nil
+        let captionApplies = security == .notSecure && Self.captionApplies(to: url)
+        if captionApplies != isNotSecure || fellBack != httpsFellBack {
+            isNotSecure = captionApplies
+            httpsFellBack = fellBack
+            needsLayout = true
+        }
         // (#1033) The pill draws only its face and, while loading, the progress line: a tab switch between two
         // idle pages changes neither.
         if loading != isLoading || (loading && progress != self.progress) { needsDisplay = true }
         self.isLoading = loading
         self.progress = progress
     }
+
+    /// Whether a page at `url` is offered the "Not secure" caption (see `notSecureLabel`).
+    private static func captionApplies(to url: URL?) -> Bool {
+        let options = AereLaunchOptions.current
+        let underTests = options.isXCTestHost || options.isUITesting
+        if underTests { return notSecureCaptionUnderTests }
+        guard let host = url?.host(percentEncoded: false)?.lowercased(), !host.isEmpty else { return true }
+        let loopback = host == "localhost" || host.hasSuffix(".localhost") || host == "127.0.0.1" || host == "::1"
+            || host == "[::1]" || host.hasPrefix("127.")
+        return !loopback
+    }
+
+    /// Whether the "Not secure" caption shows, for tests.
+    var showsNotSecureCaption: Bool { !notSecureLabel.isHidden }
 
     override func layout() {
         super.layout()
@@ -152,8 +225,23 @@ final class AddressPillView: ScribbleDrawnView {
         let labelHeight = label.fittingSize.height
         // The hidden security glyph's slot goes to the label too (it is hidden whenever there is no page).
         let trailing: CGFloat = securityGlyph.isHidden ? 10 : 32
-        label.frame = NSRect(x: 42, y: (h - labelHeight) / 2, width: bounds.width - 42 - trailing - inset,
-                             height: labelHeight)
+        var labelWidth = bounds.width - 42 - trailing - inset
+        // The caption sits left of the lock; it shows only if the whole host still fits beside it (#95 / #97: the
+        // host and the lock are never pushed out for it).
+        var captionShown = false
+        if isNotSecure, !isDeveloper, !securityGlyph.isHidden, !fullHost.isEmpty {
+            let captionFont = notSecureLabel.font ?? font
+            let captionWidth = ceil((notSecureLabel.stringValue as NSString).size(withAttributes: [.font: captionFont]).width) + 4
+            if hostWidth + captionWidth + 6 <= labelWidth {
+                captionShown = true
+                labelWidth -= captionWidth + 6
+                let captionHeight = ceil(notSecureLabel.fittingSize.height)
+                notSecureLabel.frame = NSRect(x: 42 + labelWidth + 6, y: (h - captionHeight) / 2, width: captionWidth,
+                                              height: captionHeight)
+            }
+        }
+        if notSecureLabel.isHidden == captionShown { notSecureLabel.isHidden = !captionShown }
+        label.frame = NSRect(x: 42, y: (h - labelHeight) / 2, width: labelWidth, height: labelHeight)
         fitLabel()
         if mode != toolsMode {
             toolsMode = mode
@@ -178,6 +266,13 @@ final class AddressPillView: ScribbleDrawnView {
         }
         let width = label.frame.width
         let font = label.font ?? AereTheme.nsBodyFont(size: 13, weight: .medium)
+        if isDeveloper {
+            // The whole address (host:port stays in front: AppKit cuts the path's tail when it doesn't fit).
+            let text = fullHost + devPath
+            if label.stringValue != text { label.stringValue = text }
+            toolTip = text
+            return
+        }
         let text = width < 1 ? fullHost : URLDisplay.shortened(host: fullHost) { candidate in
             (candidate as NSString).size(withAttributes: [.font: font]).width + 5 <= width
         }
@@ -214,6 +309,8 @@ final class AddressPillView: ScribbleDrawnView {
             ctx.strokePath()
         }
     }
+
+    override func menu(for event: NSEvent) -> NSMenu? { menuProvider?() }
 
     override func mouseDown(with event: NSEvent) { isPressed = true }
 
@@ -362,7 +459,11 @@ final class TabRowView: ScribbleDrawnView, SidebarDraggable {
     /// (M13a) A pinned tab's home URL (`SidebarItem.url`); nil for Today tabs. The row shows "/" when the tab has
     /// navigated away from it (`PinnedHome`).
     var homeURL: URL? {
-        didSet { if homeURL != oldValue { updateHomeMarker() } }
+        didSet {
+            guard homeURL != oldValue else { return }
+            updateHomeMarker()
+            updateUnreadBadge()
+        }
     }
     /// Nesting level inside Pinned folders (indents the row).
     var depth = 0 { didSet { if depth != oldValue { needsLayout = true; needsDisplay = true } } }
@@ -409,6 +510,9 @@ final class TabRowView: ScribbleDrawnView, SidebarDraggable {
     private let loadingMark = AereBrowserMarkView()
     /// (M14) The unread dot of a Live Folder's feed item (`aere.liveFolderUnreadDot.<id>`).
     let unreadDot: LiveUnreadDotView
+    /// (2026-12-10) A pinned row's unread count from the page's own title (`aere.unreadBadge.<id>`); never in incognito.
+    let unreadBadge: UnreadBadgeView
+    private var rawTitle = ""
     private var badgeLetter = ""
     private var isLoading = false
     private var isHovering = false {
@@ -430,6 +534,7 @@ final class TabRowView: ScribbleDrawnView, SidebarDraggable {
         muteButton = ScribbleIconButton(glyph: .speaker, identifier: "aere.tabMuteButton.\(id)", label: "Mute Tab")
         homeButton = PinnedHomeButton(tabID: tab.id)
         unreadDot = LiveUnreadDotView(itemID: tab.id)
+        unreadBadge = UnreadBadgeView(itemID: tab.id)
         super.init(frame: NSRect(x: 0, y: 0, width: 200, height: Self.height))
         identifier = NSUserInterfaceItemIdentifier("aere.tabRow.\(id)")
         setAccessibilityIdentifier("aere.tabRow.\(id)")
@@ -454,7 +559,7 @@ final class TabRowView: ScribbleDrawnView, SidebarDraggable {
         homeButton.target = self
         homeButton.action = #selector(homeClicked)
         homeButton.isHidden = true
-        [titleLabel, loadingMark, homeButton, muteButton, unreadDot, closeButton].forEach(addSubview)
+        [titleLabel, loadingMark, homeButton, muteButton, unreadDot, unreadBadge, closeButton].forEach(addSubview)
         unreadDot.isHidden = true
         updateCloseVisibility()
 
@@ -468,6 +573,8 @@ final class TabRowView: ScribbleDrawnView, SidebarDraggable {
               crashed: state.isCrashed, hibernated: state.isHibernated)
         favicon = state.favicon
         applySound(audible: state.isAudible, muted: state.isAudioMuted)
+        rawTitle = state.title
+        updateUnreadBadge()
         currentURL = state.url
         currentInitialURL = state.currentItemInitialURL
         updateHomeMarker()
@@ -488,6 +595,12 @@ final class TabRowView: ScribbleDrawnView, SidebarDraggable {
         guard away == homeButton.isHidden else { return }
         homeButton.isHidden = !away
         needsLayout = true
+    }
+
+    /// (2026-12-10) Pinned rows only (Today tabs show no badge).
+    private func updateUnreadBadge() {
+        let count = homeURL != nil && !tab.profile.isIncognito ? UnreadCount.parse(title: rawTitle) : nil
+        if unreadBadge.setCount(count) { needsLayout = true }
     }
 
     /// (M13a) The speaker shows while the tab makes sound, and stays (crossed out) while it is muted.
@@ -564,8 +677,13 @@ final class TabRowView: ScribbleDrawnView, SidebarDraggable {
         homeButton.frame = NSRect(x: 4 + indent, y: 0, width: 40, height: h)
         homeButton.iconRect = homeButton.convert(badgeRect(in: face), from: self)
         let titleX: CGFloat = (homeButton.isHidden ? 36 : 46) + indent
-        let trailing: CGFloat = (muteButton.isHidden ? 34 : 58) + (isLiveUnread ? 14 : 0)
+        let badgeWidth = unreadBadge.idealWidth
+        let trailing: CGFloat = (muteButton.isHidden ? 34 : 58) + (isLiveUnread ? 14 : 0) + (badgeWidth > 0 ? badgeWidth + 4 : 0)
         unreadDot.frame = NSRect(x: bounds.width - 46, y: (h - 10) / 2 - 1, width: 10, height: 10)
+        // Just before the speaker's slot (or the close button's), like the speaker, so × appearing on hover doesn't move it.
+        let badgeRight = muteButton.isHidden ? closeButton.frame.minX : muteButton.frame.minX
+        unreadBadge.frame = NSRect(x: badgeRight - badgeWidth - 2, y: (h - UnreadBadgeView.height) / 2 - 1, width: badgeWidth,
+                                   height: UnreadBadgeView.height)
         let labelHeight = titleHeight()
         titleLabel.frame = NSRect(x: titleX, y: (h - labelHeight) / 2 - 1, width: bounds.width - titleX - trailing,
                                   height: labelHeight)
@@ -770,8 +888,13 @@ final class SpaceDotButton: ScribbleDrawnButton {
         let sink: CGFloat = isHighlighted ? 1 : 0
         let inset = max(4, bounds.width * 0.27)
         let disc = bounds.insetBy(dx: inset, dy: inset).offsetBy(dx: sink, dy: sink)
-        SpaceBackdrop.drawSpaceDisc(ctx, in: disc, color: entry.color, theme: entry.theme, seed: seed, dark: dark,
-                                    lineWidth: 1.3)
+        if let icon = entry.icon {
+            // (2026-12-10) The chosen icon stands in for the dot (the red loop still marks the current Space).
+            SpaceIcon.draw(icon, in: bounds.insetBy(dx: 5, dy: 5).offsetBy(dx: sink, dy: sink), dark: dark)
+        } else {
+            SpaceBackdrop.drawSpaceDisc(ctx, in: disc, color: entry.color, theme: entry.theme, seed: seed, dark: dark,
+                                        lineWidth: 1.3)
+        }
         if isCurrent {
             ctx.addPath(ScribblePen.loop(in: bounds.insetBy(dx: 2.5, dy: 2.5), seed: seed &+ 11).cgPath)
             ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
@@ -885,6 +1008,8 @@ final class FolderRowView: ScribbleDrawnView, SidebarDraggable {
 final class FavoritesGridView: NSView {
     var onSelect: ((UUID) -> Void)?
     var menuProvider: ((UUID) -> NSMenu?)?
+    /// (2026-12-10) The pointer entered a tile (nil: left or pressed).
+    var onHover: ((FavoriteTileView?) -> Void)?
     private(set) var tiles: [FavoriteTileView] = []
 
     static let columns = 4
@@ -926,6 +1051,7 @@ final class FavoritesGridView: NSView {
                 let id = tab.id
                 tile.onSelect = { [weak self] in self?.onSelect?(id) }
                 tile.menuProvider = { [weak self] in self?.menuProvider?(id) }
+                tile.onHover = { [weak self] tile in self?.onHover?(tile) }
                 addSubview(tile)
                 return tile
             }
@@ -974,7 +1100,7 @@ final class FavoriteTileView: ScribbleDrawnView, SidebarDraggable {
     var isSelected = false {
         didSet {
             guard isSelected != oldValue else { return }
-            setAccessibilityValue(isSelected ? "selected" : "")
+            updateAccessibilityValue()
             needsDisplay = true
         }
     }
@@ -982,14 +1108,21 @@ final class FavoriteTileView: ScribbleDrawnView, SidebarDraggable {
     /// (M9) The site's icon (drawn instead of the letter when known).
     private(set) var favicon: NSImage?
     private var binding: ObservationLoop?
+    /// (2026-12-10) The unread count the page's title carries (`aere.unreadBadge.<id>`), never in incognito.
+    let unreadBadge: UnreadBadgeView
+    /// (2026-12-10) The pointer entered (self) or left / pressed (nil).
+    var onHover: ((FavoriteTileView?) -> Void)?
+    private var hoverArea: NSTrackingArea?
 
     init(tab: BrowserTabHandle, index: Int) {
         self.tab = tab
+        unreadBadge = UnreadBadgeView(itemID: tab.id)
         super.init(frame: .zero)
         ScribbleLabels.identify(self, "aere.favoriteTile.\(index)")
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilityValue("")
+        addSubview(unreadBadge)
         binding = ObservationLoop { [weak self] in
             guard let self else { return }
             let state = self.tab.state
@@ -998,9 +1131,36 @@ final class FavoriteTileView: ScribbleDrawnView, SidebarDraggable {
             self.favicon = state.favicon
             self.setAccessibilityLabel(title)
             self.toolTip = title
+            // (2026-12-10) The count in the page's own title (not a tidied override), none in incognito.
+            let count = self.tab.profile.isIncognito ? nil : UnreadCount.parse(title: state.title)
+            if self.unreadBadge.setCount(count) {
+                self.updateAccessibilityValue()
+                self.needsLayout = true
+            }
             self.needsDisplay = true
         }
     }
+
+    /// "selected" and "unread N" for VoiceOver (the badge is a child, and the tile is read as one button).
+    private func updateAccessibilityValue() {
+        let unread = unreadBadge.text.isEmpty ? nil : "unread \(unreadBadge.text)"
+        setAccessibilityValue([isSelected ? "selected" : nil, unread].compactMap { $0 }.joined(separator: ", "))
+    }
+
+    override func layout() {
+        super.layout()
+        let width = unreadBadge.idealWidth
+        unreadBadge.frame = NSRect(x: max(0, bounds.width - AereTheme.compactShadowOffset - width - 1), y: -1, width: width,
+                                   height: UnreadBadgeView.height)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        refreshHoverArea(&hoverArea)
+    }
+
+    override func mouseEntered(with event: NSEvent) { onHover?(self) }
+    override func mouseExited(with event: NSEvent) { onHover?(nil) }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
@@ -1012,6 +1172,7 @@ final class FavoriteTileView: ScribbleDrawnView, SidebarDraggable {
     override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
     // (M9) Select on release unless the press became a drag (reorders Favorites).
     override func mouseDown(with event: NSEvent) {
+        onHover?(nil)
         if let sidebar = enclosingSidebar { sidebar.beginPress(self, event: event) } else { onSelect?() }
     }
     override func mouseDragged(with event: NSEvent) { enclosingSidebar?.continuePress(event) }
@@ -1019,7 +1180,7 @@ final class FavoriteTileView: ScribbleDrawnView, SidebarDraggable {
         guard let sidebar = enclosingSidebar, sidebar.press != nil else { return }
         if !sidebar.endPress(event) { onSelect?() }
     }
-    override func menu(for event: NSEvent) -> NSMenu? { menuProvider?() }
+    override func menu(for event: NSEvent) -> NSMenu? { onHover?(nil); return menuProvider?() }
 
     override func accessibilityPerformPress() -> Bool {
         onSelect?()

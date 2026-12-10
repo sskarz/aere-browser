@@ -106,8 +106,10 @@ final class RealBrowserImportE2ETests: AereE2ETestCase {
         switch kind.family {
         case .chromium:
             try chromiumProfiles(sourceRoot: source, targetRoot: target, flat: kind == .opera)
-        case .arc:
-            try copyFile(source.appendingPathComponent("StorableSidebar.json"), to: target.appendingPathComponent("StorableSidebar.json"))
+        case .arc, .dia:
+            // Arc's sidebar file / Dia's tab file sit beside the Chromium `User Data` folder.
+            let own = kind == .arc ? "StorableSidebar.json" : "StorableProfileContainers.json"
+            try copyFile(source.appendingPathComponent(own), to: target.appendingPathComponent(own))
             try chromiumProfiles(sourceRoot: source.appendingPathComponent("User Data", isDirectory: true),
                                  targetRoot: target.appendingPathComponent("User Data", isDirectory: true), flat: false)
         case .firefox, .zen:
@@ -262,5 +264,35 @@ final class RealBrowserImportE2ETests: AereE2ETestCase {
         if expectedHistory > 0 { XCTAssertGreaterThan(historyCount, 0, "History from the real browsers reached the store") }
         XCTAssertLessThanOrEqual(historyCount, BrowserImporter.historyLimit * BrowserKind.allCases.count)
         print("REAL-IMPORT total imported-browsers=\(importable.count) skipped=\(skipped.count) store-history=\(historyCount)")
+    }
+
+    /// (2026-12-10) Dia only: the importer against a read-only copy of this Mac's Dia data (same rules as above; counts
+    /// only). Opt-in: `tools/e2e.sh --real-import -only-testing:"Aere BrowserE2ETests/RealBrowserImportE2ETests/testRealDiaImportsFromReadOnlyCopy"`.
+    func testRealDiaImportsFromReadOnlyCopy() async throws {
+        let fm = FileManager.default
+        let root = URL(fileURLWithPath: "/tmp", isDirectory: true)
+            .appendingPathComponent("aere-real-import-\(UUID().uuidString)", isDirectory: true)
+        let copyHome = root.appendingPathComponent("home", isDirectory: true)
+        try fm.createDirectory(at: copyHome, withIntermediateDirectories: true)
+        scratchRoot = root
+        guard try copyBrowser(.dia, realHome: fm.homeDirectoryForCurrentUser, copyHome: copyHome) else {
+            print("REAL-IMPORT dia found=false")
+            throw XCTSkip("Dia has no data on this Mac")
+        }
+        let detected = BrowserImporter.detect(ImportSources(home: copyHome, appLocator: { _ in nil }))
+        let dia = try XCTUnwrap(detected.first { $0.kind == .dia }, "The copied Dia folder is detected")
+        let start = Date()
+        let payload = try BrowserImporter.load(dia)
+        let ms = Int(Date().timeIntervalSince(start) * 1000)
+        let tree = shape(of: payload.bookmarks)
+        print("REAL-IMPORT dia found=true profiles=\(dia.profiles.count) bookmarks=\(payload.bookmarkCount) folders=\(tree.folders) "
+              + "history=\(payload.history.count) spaces=\(payload.spaces.count) pinned=\(payload.pinnedCount) ms=\(ms) "
+              + "problems=\(payload.problems.isEmpty ? "none" : "\(payload.problems.count) part(s) unreadable")")
+        XCTAssertFalse(payload.isEmpty)
+        XCTAssertLessThanOrEqual(payload.bookmarkCount, BrowserImporter.bookmarkLimit)
+        XCTAssertLessThanOrEqual(payload.history.count, BrowserImporter.historyLimit)
+        XCTAssertTrue(payload.history.allSatisfy { ["http", "https"].contains($0.url.scheme?.lowercased() ?? "") })
+        XCTAssertLessThanOrEqual(payload.spaces.count, 1)
+        XCTAssertTrue(payload.problems.isEmpty, "Dia's files were all readable")
     }
 }

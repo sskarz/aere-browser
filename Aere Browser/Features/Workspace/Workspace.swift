@@ -51,6 +51,9 @@ final class Space {
     var theme: SpaceTheme
     /// The custom colour blend, or nil for the preset `theme`.
     var color: SpaceColor?
+    /// (2026-12-10) One emoji or `sf:<symbol>` (`SpaceIcon`), nil = the coloured dot. Saved through
+    /// `AereStore.setSpaceIcon` (schema v21), never part of `SpaceRecord`.
+    var icon: String?
     var sortOrder: Int
     var selectedItemID: UUID?
     let createdAt: Date
@@ -451,6 +454,46 @@ final class Workspace {
         startSweeps()
         liveFolders.scheduleLaunchCatchUp()
         BackgroundTabBudget.shared.register(self)
+        loadSpaceIcons()
+    }
+
+    /// (2026-12-10) Space icons live beside the Space rows (schema v21), not in `SpaceRecord`: read them right after
+    /// the workspace is made and show them in one pass. An icon chosen before the read finishes wins.
+    private func loadSpaceIcons() {
+        guard let store, !isIncognito else { return }
+        Task { [weak self] in
+            let stored = await store.spaceIcons()
+            guard let self, !stored.isEmpty else { return }
+            var changed = false
+            for space in self.spaces where space.icon == nil && !self.iconsEdited.contains(space.id) {
+                if let icon = SpaceIcon.clean(stored[space.id]) {
+                    space.icon = icon
+                    changed = true
+                }
+            }
+            if changed { self.notify() }
+        }
+    }
+
+    /// Spaces whose icon was set in this session (a late launch read must not undo them).
+    private var iconsEdited = Set<UUID>()
+
+    /// Sets (or, with nil, clears) a Space's icon. `raw` is cleaned like a name and must be one emoji or a known
+    /// symbol; returns false for anything else (nothing changes).
+    @discardableResult
+    func updateSpaceIcon(_ id: UUID, icon raw: String?) -> Bool {
+        guard let space = space(id) else { return false }
+        var icon: String?
+        if let raw, !Workspace.cleanedName(raw).isEmpty {
+            guard let cleaned = SpaceIcon.clean(raw) else { return false }
+            icon = cleaned
+        }
+        iconsEdited.insert(id)
+        guard space.icon != icon else { return true }
+        space.icon = icon
+        store?.setSpaceIcon(spaceID: id, icon: icon)
+        notify()
+        return true
     }
 
     /// A throwaway workspace for one incognito window.
@@ -1762,8 +1805,11 @@ final class Workspace {
         extensions.profileWasDeleted(id)
         passwords?.profileWasDeleted(id)
         addresses?.profileWasDeleted(id)
+        PrivacyHousekeeping.profileRemoved(id)  // (2026-12-10) its per-site privacy answers and http fallbacks
         easelImages?.removeProfile(id)  // (M15b) its Easels' clip pictures
         captures?.removeProfile(id)  // (M14 Capture) its captured pictures
+        if !isIncognito { WebAppCenter.shared.profileWasDeleted(id) }  // (Apps 2026-12-10) its web apps' icons and launchers
+        if !isIncognito { ReadingList.profileWasDeleted(id) }  // (#1402) its Reading List saved copies, even when unused this launch
         engine.downloads.discardItems(ofProfiles: [id])  // (Separate profiles) its entries leave the Downloads list
         // (M12e) Its site settings (notification permissions included) go from memory as the store cascades them,
         // and its delivered notifications are removed from Notification Center.
@@ -1771,6 +1817,7 @@ final class Workspace {
         notifications?.profileWasDeleted(id)
         profiles.removeAll { $0 === profile }
         store?.deleteProfile(id)
+        GitHubTokens.store.setToken(nil, for: id)  // (2026-12-10) a GitHub Live Folder token never outlives its profile
         if let last = lastSpaceID, space(last) == nil, let first = spaces.first { setLastSpace(first.id) }
         // Windows move off the deleted Spaces and drop the closed web views before the data store goes.
         notify()
@@ -1794,7 +1841,7 @@ final class Workspace {
     /// (#655) A name as typed, without control characters and invisible direction marks (a right-to-left override in a
     /// profile name could reorder the text around it in the pill and the switcher), trimmed. The joiner that holds an
     /// emoji sequence together stays.
-    static func cleanedName(_ name: String) -> String {
+    nonisolated static func cleanedName(_ name: String) -> String {
         let kept = name.unicodeScalars.filter { scalar in
             switch scalar.value {
             case 0x200D, 0x09, 0x0A, 0x0D: return true  // (tabs and line breaks become spaces below)
@@ -1910,6 +1957,9 @@ final class Workspace {
         if siteData || cache {
             await engine.clearWebsiteData(for: profile.tabProfile, siteData: siteData, cache: cache, since: since)
         }
+        // (2026-12-10 privacy) Site data or the whole history cleared: the session's http fallbacks are forgotten and
+        // the stored answers re-read.
+        if siteData || (history && since == nil) { PrivacyHousekeeping.browsingDataCleared(profileID: profileID) }
     }
 
     /// "Forget This Site": the site's history (its host and subdomains) and every website data record of the
@@ -1922,6 +1972,21 @@ final class Workspace {
         // (M12e) The site's notification permissions too.
         forgetNotificationDecisions(profileID: profileID, site: site)
         await engine.forgetWebsiteData(for: profile.tabProfile, site: site)
+        forgetPrivacyAnswers(profileID: profileID, site: site)
+        PrivacyHousekeeping.siteForgotten(host: site, profileID: profileID)
+    }
+
+    /// (2026-12-10 privacy) Forget This Site also drops the site's per-site privacy answers (dark look, auto-play,
+    /// HTTPS upgrade, link cleaning, cookie banners) for its host and subdomains, like Safari's per-site settings.
+    /// `PrivacyHousekeeping` only re-reads the store, so the rows are cleared here first (found by the surfaces test).
+    private func forgetPrivacyAnswers(profileID: UUID, site: String) {
+        guard let settings = PrivacySiteSettings.current else { return }
+        for column in PrivacySiteColumn.allCases {
+            for (origin, _) in settings.sites(with: column, profileID: profileID) {
+                guard let host = PasswordPolicy.host(ofOrigin: origin), host == site || host.hasSuffix("." + site) else { continue }
+                settings.set(nil, column, profileID: profileID, site: origin, isIncognito: false)
+            }
+        }
     }
 
     /// The site a host belongs to, as WebKit names its data records: the registrable domain
@@ -2276,6 +2341,96 @@ final class Workspace {
             made.append(space)
         }
         return made
+    }
+
+    // MARK: Space sharing (2026-12-10)
+
+    /// A new Space made from a shared document: its name (made unique), preset theme, colour and icon when they are
+    /// valid, the pinned tree and the Today rows as unloaded tabs (no web view, no network). `profileID` is the
+    /// profile of the Space the user was in.
+    @discardableResult
+    func importSharedSpace(_ document: SharedSpaceDocument, profileID: UUID) -> Space? {
+        guard !isIncognito else { return nil }
+        let themes: [SpaceTheme] = [.blue, .green, .red, .ink, .paper]
+        let theme = document.theme.flatMap(SpaceTheme.init(rawValue:)) ?? themes[spaces.count % themes.count]
+        return performBatch {
+            guard let space = try? createSpace(name: uniqueSpaceName(document.name), theme: theme, profileID: profileID) else {
+                return nil
+            }
+            if let color = SpaceColor.decode(document.color) { updateSpaceColor(space.id, theme: theme, color: color) }
+            if let icon = SpaceIcon.clean(document.icon) { updateSpaceIcon(space.id, icon: icon) }
+            var created: [SidebarItem] = []
+            addShared(document.pinned, section: .pinned, parentID: nil, in: space, firstOrder: 0, created: &created)
+            addShared(document.today, section: .today, parentID: nil, in: space, firstOrder: 0, created: &created)
+            save(created)
+            return space
+        }
+    }
+
+    /// A shared folder as a new pinned folder at the end of `space`'s pinned items (its name made unique).
+    @discardableResult
+    func importSharedFolder(_ document: SharedSpaceDocument, into space: Space) -> SidebarItem? {
+        guard !isIncognito else { return nil }
+        return performBatch {
+            let existing = Set(items.values.filter { $0.kind == .folder && $0.spaceID == space.id }.map(\.title))
+            let folder = SidebarItem(profileID: space.profileID, spaceID: space.id, section: .pinned, kind: .folder,
+                                     title: Self.uniqueName(String(document.name.prefix(Self.maxNameLength)), taken: existing))
+            folder.sortOrder = nextPinnedOrder(in: space)
+            items[folder.id] = folder
+            var created = [folder]
+            addShared(document.pinned + document.today, section: .pinned, parentID: folder.id, in: space, firstOrder: 0,
+                      created: &created)
+            save(created)
+            return folder
+        }
+    }
+
+    /// A shared Split View: its tabs at the top of Today, joined in a Split View with the shared layout. Returns the
+    /// tabs' ids in pane order.
+    @discardableResult
+    func importSharedSplit(_ document: SharedSpaceDocument, into space: Space) -> [UUID] {
+        guard !isIncognito else { return [] }
+        let panes = Array((document.today + document.pinned).filter { !$0.isFolder }.prefix(SplitGroup.maxPanes))
+        guard panes.count >= 2 else { return [] }
+        return performBatch {
+            let lowest = children(section: .today, spaceID: space.id, profileID: space.profileID).map(\.sortOrder).min() ?? 0
+            var created: [SidebarItem] = []
+            addShared(panes, section: .today, parentID: nil, in: space, firstOrder: lowest - panes.count, created: &created)
+            save(created)
+            let ids = created.map(\.id)
+            let layout = document.splitLayout.flatMap(SplitLayout.init(rawValue:)) ?? .horizontal
+            for id in ids.dropFirst() { _ = try? addToSplit(id, joining: ids[0], in: space, layout: layout) }
+            return ids
+        }
+    }
+
+    /// Unloaded tab and folder rows for shared nodes. Today holds one folder level (a nested folder's tabs join its
+    /// parent), the pinned tree keeps the shared nesting.
+    private func addShared(_ nodes: [SharedSpaceNode], section: SidebarSection, parentID: UUID?, in space: Space,
+                           firstOrder: Int, created: inout [SidebarItem]) {
+        var order = firstOrder
+        for node in nodes {
+            if let url = node.url {
+                let item = SidebarItem(profileID: space.profileID, spaceID: space.id, section: section, kind: .tab,
+                                       parentID: parentID, url: url, title: node.title)
+                item.sortOrder = order
+                order += 1
+                items[item.id] = item
+                created.append(item)
+            } else if section == .today && parentID != nil {
+                addShared(node.children, section: section, parentID: parentID, in: space, firstOrder: order, created: &created)
+                order += node.children.count
+            } else {
+                let folder = SidebarItem(profileID: space.profileID, spaceID: space.id, section: section, kind: .folder,
+                                         parentID: parentID, title: node.title)
+                folder.sortOrder = order
+                order += 1
+                folder.isExpanded = true
+                items[folder.id] = folder
+                created.append(folder)
+                addShared(node.children, section: section, parentID: folder.id, in: space, firstOrder: 0, created: &created)
+            }
+        }
     }
 
     /// The order after the last top-level pinned item of `space`.

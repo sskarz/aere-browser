@@ -58,6 +58,7 @@ extension BrowserWindowController {
         // (#660) A claimed swipe wakes the Space it is heading for before the first pixel moves.
         spaceSwipe.onClaim = { [weak self] direction in
             guard let self else { return }
+            self.tabSwitcher.cancel()  // (2026-12-10) a swipe between Spaces ends a ⌃Tab session
             self.rootView.sidebar.clampScrollPositionIfNeeded()
             if let space = self.swipeTarget(direction) { self.warmSelectedTab(of: space) }
         }

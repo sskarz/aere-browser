@@ -18,13 +18,15 @@ import Foundation
 /// The Library's sections, in tab order. The raw value is the stored id (`aere.library.section` default) and the
 /// accessibility id suffix (`aere.library.section.<rawValue>`).
 nonisolated enum LibrarySection: String, CaseIterable, Sendable {
-    case downloads, easels, notes, captures, spaces
+    case downloads, readingList, easels, notes, highlights, captures, spaces
 
     var title: String {
         switch self {
         case .downloads: "Downloads"
+        case .readingList: "Reading List"
         case .easels: "Easels"
         case .notes: "Notes"
+        case .highlights: "Highlights"
         case .captures: "Captures"
         case .spaces: "Spaces"
         }
@@ -34,8 +36,10 @@ nonisolated enum LibrarySection: String, CaseIterable, Sendable {
     var emptyMessage: String {
         switch self {
         case .downloads: "Nothing downloaded yet. Files you download show up here."
+        case .readingList: "Nothing to read later. Right-click a page and choose Add to Reading List."
         case .easels: "No Easels yet. A new Easel starts at the top of Today."
         case .notes: "No Notes yet. ⌃⌘N starts one."
+        case .highlights: "No highlights yet. Select text on a page, then right-click ▸ Highlight."
         case .captures: "No captures yet. ⇧⌘2 captures part of a page."
         case .spaces: "No Spaces."
         }
@@ -82,6 +86,21 @@ struct LibraryDownloadEntry: Identifiable {
     init(item: DownloadItem) {
         self.item = item
         key = LibrarySearch.fold("\(item.displayName) \(item.sourceURL?.host() ?? "")")
+    }
+}
+
+/// (2026-12-10 round 2) A Reading List item: the stored record and whether its saved copy is on disk.
+struct LibraryReadingListEntry: Identifiable {
+    var record: ReadingListRecord
+    var hasCopy: Bool
+    let key: String
+    var id: UUID { record.id }
+    var isUnread: Bool { record.isUnread }
+
+    init(record: ReadingListRecord, hasCopy: Bool) {
+        self.record = record
+        self.hasCopy = hasCopy
+        key = LibrarySearch.fold("\(record.title) \(record.host) \(record.excerpt)")
     }
 }
 
@@ -139,6 +158,18 @@ struct LibraryNoteEntry: Identifiable {
     }
 }
 
+/// (Reading round 2026-12-10) A stored highlight, listed under its page.
+struct LibraryHighlightEntry: Identifiable {
+    let record: HighlightRecord
+    let key: String
+    var id: UUID { record.id }
+
+    init(record: HighlightRecord) {
+        self.record = record
+        key = LibrarySearch.fold("\(record.text) \(record.note) \(record.pageTitle) \(record.host)")
+    }
+}
+
 struct LibraryCaptureEntry: Identifiable {
     let record: CaptureRecord
     let key: String
@@ -156,13 +187,16 @@ struct LibrarySpaceEntry: Identifiable {
     var name: String
     var theme: SpaceTheme
     var color: SpaceColor?
+    /// (2026-12-10) The Space's icon (`SpaceIcon`: one emoji or `sf:<name>`), nil = the coloured dot.
+    var icon: String?
     var pinned: Int
     var today: Int
     var isCurrent: Bool
     let key: String
 
-    init(id: UUID, name: String, theme: SpaceTheme, color: SpaceColor?, pinned: Int, today: Int, isCurrent: Bool) {
+    init(id: UUID, name: String, theme: SpaceTheme, color: SpaceColor?, icon: String? = nil, pinned: Int, today: Int, isCurrent: Bool) {
         self.id = id
+        self.icon = icon
         self.name = name
         self.theme = theme
         self.color = color
@@ -176,16 +210,21 @@ struct LibrarySpaceEntry: Identifiable {
 /// Everything the card can list. The card keeps the full content and filters it by the search text.
 struct LibraryContent {
     var downloads: [LibraryDownloadEntry] = []
+    var readingList: [LibraryReadingListEntry] = []
     var easels: [LibraryEaselEntry] = []
     var notes: [LibraryNoteEntry] = []
+    /// Grouped by page (pages by their newest highlight, newest first; a page's highlights oldest first).
+    var highlights: [LibraryHighlightEntry] = []
     var captures: [LibraryCaptureEntry] = []
     var spaces: [LibrarySpaceEntry] = []
 
     func total(_ section: LibrarySection) -> Int {
         switch section {
         case .downloads: downloads.count
+        case .readingList: readingList.count
         case .easels: easels.count
         case .notes: notes.count
+        case .highlights: highlights.count
         case .captures: captures.count
         case .spaces: spaces.count
         }
@@ -196,8 +235,10 @@ struct LibraryContent {
         guard !words.isEmpty else { return self }
         var result = LibraryContent()
         result.downloads = downloads.filter { LibrarySearch.matches(key: $0.key, words: words) }
+        result.readingList = readingList.filter { LibrarySearch.matches(key: $0.key, words: words) }
         result.easels = easels.filter { LibrarySearch.matches(key: $0.key, words: words) }
         result.notes = notes.filter { LibrarySearch.matches(key: $0.key, words: words) }
+        result.highlights = highlights.filter { LibrarySearch.matches(key: $0.key, words: words) }
         result.captures = captures.filter { LibrarySearch.matches(key: $0.key, words: words) }
         result.spaces = spaces.filter { LibrarySearch.matches(key: $0.key, words: words) }
         return result

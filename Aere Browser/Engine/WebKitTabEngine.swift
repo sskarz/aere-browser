@@ -241,7 +241,11 @@ final class WebKitTabEngine: TabEngine {
         configuration.applicationNameForUserAgent = Self.safariApplicationName
         configuration.preferences.isElementFullscreenEnabled = true
         configuration.preferences.isFraudulentWebsiteWarningEnabled = true
-        configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+        // (2026-12-10 round 2) Page web views let WebKit ask for every window a script opens: `createWebViewWith` decides
+        // (a gesture opens it, else the site's pop-up answer; `PopupBlocker`), so a blocked one can be shown and a
+        // site can be allowed. Extension pages keep WebKit's own gesture rule.
+        configuration.preferences.javaScriptCanOpenWindowsAutomatically = !isExtensionConfig
+        if !isExtensionConfig { PopupSiteSettings.prepare() }
         configuration.allowsAirPlayForMediaPlayback = true
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         AerePageScript.install(in: configuration.userContentController, router: scriptRouter)
@@ -250,6 +254,10 @@ final class WebKitTabEngine: TabEngine {
             tab.notificationBake = tab.profile.isIncognito ? notifications.bake(for: tab, url: nil) : nil
             NotificationPageScript.installHandler(in: configuration.userContentController, router: notificationRouter)
             NotificationPageScript.addScript(in: configuration.userContentController, bake: tab.notificationBake)
+        }
+        if !isExtensionConfig {
+            ForceDark.addScript(in: configuration.userContentController, for: tab, url: targetURL)
+            AutoplayApplier.configureFallback(configuration)
         }
         Self.enablePictureInPicture(configuration.preferences)
         Self.enableHiddenPageTimerBackoff(configuration.preferences)
@@ -269,6 +277,7 @@ final class WebKitTabEngine: TabEngine {
     func addPageScripts(to controller: WKUserContentController, for tab: WebKitTab) {
         AerePageScript.addScripts(in: controller)
         if notifications != nil { NotificationPageScript.addScript(in: controller, bake: tab.notificationBake) }
+        ForceDark.addScript(in: controller, for: tab)
     }
 
     /// Rebuilds `tab`'s user scripts (with its Boosts when content services run).

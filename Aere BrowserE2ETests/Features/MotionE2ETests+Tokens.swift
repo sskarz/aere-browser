@@ -165,10 +165,10 @@ extension MotionE2ETests {
         let start = try XCTUnwrap(order.firstIndex(of: c.id))
         let first = order[(start + 1) % order.count], second = order[(start + 2) % order.count]
         _ = (a, b)
-        driver.pressKey("\t", keyCode: 48, modifiers: .control, in: window)
-        XCTAssertEqual(browser.selectedItemID, first, "The first ⌃Tab acts at once")
+        XCTAssertTrue(driver.sendKeyEquivalent(characters: "\u{F701}", modifierFlags: [.option, .command, .function, .numericPad], keyCode: 125, in: window))  // (2026-12-10) Next Tab is ⌥⌘↓ (⌃Tab is the recent-tabs switcher)
+        XCTAssertEqual(browser.selectedItemID, first, "The first Next Tab acts at once")
         XCTAssertTrue(browser.rootView.container.hasTabBlend || AereMotion.startedCount > 0)
-        driver.pressKey("\t", keyCode: 48, modifiers: .control, in: window)
+        XCTAssertTrue(driver.sendKeyEquivalent(characters: "\u{F701}", modifierFlags: [.option, .command, .function, .numericPad], keyCode: 125, in: window))  // (2026-12-10) Next Tab is ⌥⌘↓ (⌃Tab is the recent-tabs switcher)
         XCTAssertEqual(browser.selectedItemID, second, "The second does not wait for the crossfade")
         AereMotion.finishAll()
         XCTAssertFalse(browser.rootView.container.hasTabBlend)

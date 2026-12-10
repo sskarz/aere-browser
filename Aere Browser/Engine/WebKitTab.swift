@@ -80,6 +80,14 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     private(set) var formResubmitPromptCount = 0
     private(set) var formResubmissionsAllowed = 0
     private var recentPopups: [Date] = []
+    /// (2026-12-10 round 2) Windows the page opened on its own and the site's answer refused (`PopupBlocker`).
+    private(set) var popupsBlockedWithoutGesture = 0
+    /// Windows opened on their own because the site is allowed to.
+    private(set) var popupsAllowedBySite = 0
+    /// The page's "Pop-up blocked" notice (one per page; nil when nothing was blocked since the last commit).
+    private(set) var popupNotice: PopupBlockedNotice?
+    /// "Open It": the one window the next `createWebViewWith` may open without a gesture (address, until).
+    private var openOncePopup: (url: URL, until: TimeInterval)?
     /// (M7) JavaScript dialogs shown by the current page, and whether the user blocked the rest.
     private(set) var dialogsShownOnPage = 0
     private(set) var dialogsBlocked = false
@@ -100,8 +108,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     var isHostedInMiniplayer = false
     /// Extension base origin (`webkit-extension://<uuid>`) bound to the current `webView`, or nil for normal tabs.
     private var boundExtensionOrigin: String?
-    /// Guards `$removeparam` navigation rewrites against redirect loops.
-    private var lastCleanedNavigationURL: URL?
+    /// (Privacy 2026-12-10) The one main-frame rewrite per navigation (tracking parameters, `$removeparam`, HTTPS-First).
+    let privacyNavigation = PrivacyNavigation()
 
     /// An unloaded tab: only state (URL, title) until `wake()`/`load(_:)`.
     init(id: UUID, engine: WebKitTabEngine, profile: TabProfile, url: URL?, title: String, interactionState: Data?) {
@@ -162,6 +170,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         webView.pageZoom = pageZoom
         if AereLaunchOptions.current.isNonIntrusiveTesting { Self.ignoreWindowOcclusion(webView) }
         self.webView = webView
+        ForceDark.prepare(self, destination: state.url)
         if state.isHibernated { state.isHibernated = false }
         startObserving()
         // (M13a) Sound: WebKit's "playing audio" flag, and the tab's mute carried over to a new web view.
@@ -313,6 +322,9 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     }
 
     private func tearDownWebView() {
+        privacyNavigation.reset()
+        popupNotice = nil
+        openOncePopup = nil
         observations.removeAll()
         playingAudioObserver?.invalidate()
         playingAudioObserver = nil
@@ -334,9 +346,11 @@ final class WebKitTab: NSObject, BrowserTabHandle {
 
     // MARK: Commands
 
-    func load(_ url: URL) {
+    func load(_ requested: URL) {
         // (M7) Script URLs never come in through the address path (see AddressResolver).
-        guard !isClosed, url.scheme?.lowercased() != "javascript" else { return }
+        guard !isClosed, requested.scheme?.lowercased() != "javascript" else { return }
+        // (Privacy) Typed text without a scheme whose host fell back to http earlier goes straight to http.
+        let url = privacyNavigation.addressToLoad(requested, tab: self)
         if webView == nil {
             wakeForNavigation(initialURL: url)
         } else {
@@ -351,7 +365,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         if url.isFileURL {
             webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
         } else {
-            webView.load(URLRequest(url: url))
+            let navigation = webView.load(URLRequest(url: url))
+            privacyNavigation.userDidLoad(url, navigation: navigation, tab: self)
         }
     }
 
@@ -426,6 +441,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     func stopLoading() {
         guard let webView else { return }
         stopRequestedAt = webView.isLoading ? Date() : nil
+        privacyNavigation.userStopped()   // (Privacy QA #1163) ⌘. ends an HTTPS-First attempt: no fallback load afterwards
         webView.stopLoading()
     }
 
@@ -477,7 +493,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         case "loginFieldFocused":
             guard let origin = frameOrigin, let sequence = body["seq"] as? Int, let rect = Self.rect(body["rect"]) else { return }
             loginFocusSequence = sequence
-            engine?.passwords?.tab(self, didFocusLoginFieldAt: rect, origin: origin, sequence: sequence)
+            engine?.passwords?.tab(self, didFocusLoginFieldAt: rect, origin: origin, sequence: sequence,
+                                   isNewPassword: body["field"] as? String == "newPassword")
         case "loginFieldMoved":
             guard let sequence = body["seq"] as? Int, let rect = Self.rect(body["rect"]),
                   var suggestions = state.passwordSuggestions, suggestions.focusSequence == sequence else { return }
@@ -607,7 +624,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     func choosePasswordSuggestion(_ login: SavedLogin) {
         guard !isClosed else { return }
         if let passwords = engine?.passwords {
-            passwords.fill(login, in: self)
+            if login.isStrongPasswordRow { passwords.fillStrongPassword(in: self) } else { passwords.fill(login, in: self) }
         } else {
             dismissPasswordSuggestions()
         }
@@ -1076,16 +1093,32 @@ extension WebKitTab: WKNavigationDelegate {
                 self.webView?.load(URLRequest(url: url))
                 return
             }
-            // Navigation query-parameter stripping (`$removeparam`), guarded against redirect loops.
-            if isMainFrame, ["http", "https"].contains(scheme), url != lastCleanedNavigationURL,
-               let cleaned = engine?.contentConfigurator?.cleanedNavigationURL(for: url, in: self), cleaned != url {
-                lastCleanedNavigationURL = cleaned
-                decisionHandler(.cancel)
-                webView.load(URLRequest(url: cleaned))
-                return
+            // (Privacy 2026-12-10) One rewrite per navigation: tracking parameters (Aere's list + the filter lists'
+            // `$removeparam`) and http → https (HTTPS-First). See Features/Privacy/HTTPSUpgrade/PrivacyNavigation.swift.
+            // Not a new-window action (no target frame yet): WebKit asks the opener first, and cancelling here would
+            // load the page in the opener; the new tab's own first decision cleans / upgrades it.
+            if isMainFrame, navigationAction.targetFrame != nil, ["http", "https"].contains(scheme) {
+                switch privacyNavigation.decide(navigationAction, url: url, tab: self, restoring: isRestoringSession,
+                                                removeParam: { [weak self] in
+                                                    guard let self else { return nil }
+                                                    return self.engine?.contentConfigurator?.cleanedNavigationURL(for: $0, in: self)
+                                                }) {
+                case .proceed:
+                    break
+                case .rewrite(let request):
+                    decisionHandler(.cancel)
+                    privacyNavigation.perform(request, replacing: url, in: self)
+                    return
+                case .waitForSettings(let settings):
+                    Task { [weak self] in
+                        await settings.whenLoaded()
+                        guard let self, !self.isClosed else { return decisionHandler(.cancel) }
+                        self.webView(webView, decidePolicyFor: navigationAction, decisionHandler: decisionHandler)
+                    }
+                    return
+                }
             }
             if isMainFrame {
-                if url != lastCleanedNavigationURL { lastCleanedNavigationURL = nil }
                 engine?.contentConfigurator?.tab(self, willNavigateTo: url)
             }
             decisionHandler(.allow)
@@ -1118,6 +1151,8 @@ extension WebKitTab: WKNavigationDelegate {
         if navigationResponse.isForMainFrame {
             // (M12e) The next document's Notification.permission, before it starts.
             prepareNotificationShim(for: navigationResponse.response.url)
+            // (Privacy) An upgraded https load got its answer (no fallback timer any more).
+            privacyNavigation.didReceiveResponse(navigationResponse.response.url)
         }
         if navigationResponse.isForMainFrame,
            let http = navigationResponse.response as? HTTPURLResponse,
@@ -1134,6 +1169,7 @@ extension WebKitTab: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        ForceDark.navigationEndedWithoutCommit(self)
         navigationDidBecome(download, url: navigationResponse.response.url)
     }
 
@@ -1155,6 +1191,9 @@ extension WebKitTab: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         state.navigationFailure = nil
+        // (Privacy) Upgraded / fell back to http (`state.httpsUpgradeStatus`).
+        privacyNavigation.didCommit(navigation, tab: self)
+        ForceDark.didCommit(self)
         // (M16d) The link under the pointer belonged to the old page.
         if hoveredLinkURL != nil { handleLinkHover(url: nil, flags: []) }
         restoreSkipsURLs = []
@@ -1177,6 +1216,11 @@ extension WebKitTab: WKNavigationDelegate {
         engine?.contentConfigurator?.tabDidCommitMainFrame(self)
         // (M12e QA, #160) A gesture belongs to the document it was made on.
         (webView as? AereWebView)?.forgetUserInput()
+        // (2026-12-10 round 2) The "Pop-up blocked" notice belongs to the page that opened the windows.
+        if popupNotice != nil {
+            popupNotice = nil
+            PopupBlocker.showNotice(nil, in: self)
+        }
         // A permission question belongs to the page that asked; a new page cancels it (not remembered).
         if let kind = state.pendingPrompt?.kind, [.permission, .notificationPermission, .formResubmission].contains(kind) {
             cancelPendingPrompt()
@@ -1213,6 +1257,9 @@ extension WebKitTab: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         isRestoringSession = false
         restoreSkipsURLs = []
+        ForceDark.navigationEndedWithoutCommit(self)
+        // (Privacy) An upgraded https load that failed falls back to http instead of showing the error.
+        if privacyNavigation.didFailProvisional(navigation, error: error, tab: self) { return }
         handleFailure(error)
     }
 
@@ -1268,6 +1315,20 @@ extension WebKitTab: WKUIDelegate {
             requestPeek(url)
             return nil
         }
+        // (2026-12-10 round 2) A window the page opens on its own needs the site's permission (`PopupBlocker`).
+        if !consumeOpenOncePopup(navigationAction.request.url) {
+            let decision = PopupBlocker.decide(
+                userInitiated: PopupBlocker.isUserInitiated(navigationAction, in: webView),
+                answer: PopupSiteSettings.current.answer(profile: profile, url: popupPageURL))
+            switch decision {
+            case .userInitiated: break
+            case .allowedBySite: popupsAllowedBySite += 1
+            case .blockQuietly, .blockAndNotify:
+                popupsBlockedWithoutGesture += 1
+                notePopupBlocked(navigationAction.request.url, notify: decision == .blockAndNotify)
+                return nil
+            }
+        }
         guard allowPopup() else { return nil }
         // (M15b) A target=_blank link (not a script's window.open, which may need its opener) can be routed by Air
         // Traffic Control to another Space or Little Arc.
@@ -1296,6 +1357,68 @@ extension WebKitTab: WKUIDelegate {
         guard action.responds(to: selector) else { return nil }
         typealias Getter = @convention(c) (AnyObject, Selector) -> Bool
         return unsafeBitCast(action.method(for: selector), to: Getter.self)(action, selector)
+    }
+
+    // MARK: Pop-ups per site (2026-12-10 round 2)
+
+    /// The page whose site answers for its windows: the page on screen (not a pending navigation's address).
+    private var popupPageURL: URL? { state.currentItemURL ?? webView?.url ?? state.url }
+
+    private func notePopupBlocked(_ url: URL?, notify: Bool) {
+        guard notify else { return }
+        let notice = popupNotice ?? PopupBlockedNotice(pageURL: popupPageURL)
+        popupNotice = notice
+        notice.recordBlock(url)
+        PopupBlocker.showNotice(notice, in: self)
+    }
+
+    /// The notice's "Allow Pop-ups": the site's answer becomes Allow (memory only in incognito); the banner goes.
+    func allowPopups(for notice: PopupBlockedNotice) {
+        PopupSiteSettings.current.set(.allow, profile: profile, url: notice.pageURL)
+        endPopupNotice(notice)
+    }
+
+    /// The notice's "Open It": the last blocked window, once, as an Aere pop-up tab of this page (opened from the
+    /// "aere" world so WebKit builds it on this page's configuration and `window.opener` is kept). If that fails, a
+    /// plain new tab.
+    func openBlockedPopupOnce(_ url: URL, notice: PopupBlockedNotice) {
+        guard let url = PopupBlocker.openableURL(url), webView != nil, !isClosed else { return }
+        endPopupNotice(notice)
+        openOncePopup = (url, ProcessInfo.processInfo.systemUptime + 2)
+        let requestsBefore = popupRequestCount
+        callInAereWorld("return window.open(url, '_blank') ? true : false;", arguments: ["url": url.absoluteString]) {
+            [weak self] opened in
+            guard let self, !self.isClosed else { return }
+            self.openOncePopup = nil
+            guard (opened as? Bool) != true, self.popupRequestCount == requestsBefore, let engine = self.engine,
+                  let host = self.host else { return }
+            let tab = engine.makeTab(url: url, profile: self.profile, spaceID: self.spaceID)
+            host.tab(self, didOpen: tab, inBackground: false)
+        }
+    }
+
+    /// The notice's "Dismiss": hidden for the rest of this page (later blocks are still counted, quietly).
+    func dismissPopupNotice(_ notice: PopupBlockedNotice) {
+        notice.isDismissed = true
+        PopupBlocker.showNotice(nil, in: self)
+    }
+
+    private func endPopupNotice(_ notice: PopupBlockedNotice) {
+        guard popupNotice === notice else { return PopupBlocker.showNotice(nil, in: self) }
+        popupNotice = nil
+        PopupBlocker.showNotice(nil, in: self)
+    }
+
+    /// True (and used up) when `url` is the window "Open It" just asked for.
+    private func consumeOpenOncePopup(_ url: URL?) -> Bool {
+        guard let pending = openOncePopup else { return false }
+        guard ProcessInfo.processInfo.systemUptime <= pending.until else {
+            openOncePopup = nil
+            return false
+        }
+        guard let url, url == pending.url else { return false }
+        openOncePopup = nil
+        return true
     }
 
     /// Rate limit for popups (window.open, target=_blank): `maxPopupBurst` per `popupBurstInterval`.

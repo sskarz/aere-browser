@@ -1,0 +1,422 @@
+//
+//  BackupCenter.swift
+//  Aere Browser
+//
+//  (Gap round 2026-12-10, local backups) One backup a day while the app runs, Back Up Now, the restore list, and the
+//  launch-time swap of a restore the user chose. See `docs/features/system-2026-12-10.md` section 2.
+//
+//  Flags: `--backup-root=<dir>` (where backups go; also switches the automatic backup on under tests),
+//  `--backup-interval-seconds=N` (the "daily" clock, also switches it on under tests), `--backup-max-bytes=N`.
+//  Under the XCTest host / `--ui-testing` nothing runs by itself unless one of the first two is passed; Back Up Now and
+//  the restore card work everywhere (the backups then live in the test's own storage folder and go with it).
+//
+
+import AppKit
+import Foundation
+
+extension AereSettings {
+    static let backupsAutomaticKey = "aere.backups.automatic"
+
+    /// "Back up automatically" (Settings ▸ General). On by default.
+    var backupsAutomatic: Bool { defaults.object(forKey: Self.backupsAutomaticKey) as? Bool ?? true }
+
+    func setBackupsAutomatic(_ on: Bool) {
+        guard on != backupsAutomatic else { return }
+        defaults.set(on, forKey: Self.backupsAutomaticKey)
+        BackupCenter.shared.automaticSettingChanged()
+    }
+}
+
+@MainActor
+final class BackupCenter {
+    static let shared = BackupCenter()
+
+    nonisolated struct Options: Equatable, Sendable {
+        var storageRoot: URL
+        var backupsRoot: URL
+        /// The "daily" clock: a backup is due when the newest is at least this old.
+        var interval: TimeInterval
+        var maxBytes: Int64
+        /// The timer may start backups by itself.
+        var automatic: Bool
+        /// Wait after launch before the first check (30 s in the app: nothing competes with launch).
+        var launchDelay: TimeInterval
+    }
+
+    nonisolated struct Notice: Equatable, Sendable {
+        var title: String
+        var message: String
+    }
+
+    private nonisolated struct PendingRestore: Codable, Sendable {
+        var backup: String
+        var requested: Date
+    }
+
+    nonisolated static func value(of prefix: String, in arguments: [String]) -> String? {
+        arguments.first { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }
+    }
+
+    static func options(storageRoot: URL, arguments: [String], isTesting: Bool) -> Options {
+        let root = value(of: "--backup-root=", in: arguments).flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0, isDirectory: true) : nil }
+        let interval = value(of: "--backup-interval-seconds=", in: arguments).flatMap(TimeInterval.init).flatMap { $0 > 0 ? $0 : nil }
+        let maxBytes = value(of: "--backup-max-bytes=", in: arguments).flatMap(Int64.init).flatMap { $0 > 0 ? $0 : nil }
+        let flagged = root != nil || interval != nil
+        return Options(storageRoot: storageRoot,
+                       backupsRoot: root ?? storageRoot.appendingPathComponent("Backups", isDirectory: true),
+                       interval: interval ?? 24 * 3600, maxBytes: maxBytes ?? BackupFiles.defaultMaxBytes,
+                       automatic: !isTesting || flagged, launchDelay: flagged && isTesting ? 0.1 : 30)
+    }
+
+    // MARK: State
+
+    private(set) var options: Options?
+    private var configuredStoreID: ObjectIdentifier?
+    private var sessionToken = UUID()
+    private var timer: Timer?
+    /// Changes with every (re)schedule, so an older launch check or timer can't fire after a toggle (#1222).
+    private var scheduleToken = UUID()
+    private var isChecking = false
+    private(set) var isRunning = false
+    private(set) var lastBackupDate: Date?
+    private(set) var lastFailure: String?
+    /// Backups the timer started (tests read it).
+    private(set) var automaticRuns = 0
+    private(set) var pendingNotices: [Notice] = []
+    private(set) var lastNotice: Notice?
+    /// The newest backup a restore was requested for (tests read it).
+    private(set) var lastRequestedRestore: String?
+
+    /// Forgets everything a session left (tests call it between sessions; the app never does).
+    func resetForTests() {
+        timer?.invalidate()
+        timer = nil
+        sessionToken = UUID()
+        scheduleToken = UUID()
+        isChecking = false
+        configuredStoreID = nil
+        options = nil
+        isRunning = false
+        lastBackupDate = nil
+        lastFailure = nil
+        automaticRuns = 0
+        pendingNotices = []
+        lastNotice = nil
+        lastRequestedRestore = nil
+    }
+
+    /// "Last backup: …", "Backing up…", "No backups yet" (Settings ▸ General).
+    var statusText: String {
+        if isRunning { return "Backing up…" }
+        if let lastFailure { return "Last backup failed: \(lastFailure)" }
+        guard let lastBackupDate else { return "No backups yet" }
+        return "Last backup: " + lastBackupDate.formatted(date: .abbreviated, time: .shortened)
+    }
+
+    // MARK: Session
+
+    func sessionDidOpen(app: AereAppController, arguments: [String]) {
+        guard let store = app.store else { return }
+        let id = ObjectIdentifier(store)
+        guard id != configuredStoreID else { return }
+        configuredStoreID = id
+        sessionToken = UUID()
+        timer?.invalidate()
+        timer = nil
+        isRunning = false
+        isChecking = false
+        lastFailure = nil
+        let launch = app.launchOptions
+        let resolved = Self.options(storageRoot: launch.isolatedStorageRoot, arguments: arguments, isTesting: launch.isUITesting)
+        options = resolved
+        refreshLastBackup()
+        presentNotices(in: app)
+        automaticSettingChanged()
+    }
+
+    func sessionWillClose(app: AereAppController) {
+        timer?.invalidate()
+        timer = nil
+        sessionToken = UUID()
+        scheduleToken = UUID()
+        isChecking = false
+        configuredStoreID = nil
+        options = nil
+    }
+
+    /// Starts or stops the daily timer to match Settings and the launch flags.
+    func automaticSettingChanged() {
+        timer?.invalidate()
+        timer = nil
+        scheduleToken = UUID()
+        guard let options, options.automatic, AereSettings.shared.backupsAutomatic else { return }
+        let token = scheduleToken
+        DispatchQueue.main.asyncAfter(deadline: .now() + options.launchDelay) { [weak self] in
+            guard let self, self.scheduleToken == token else { return }
+            self.automaticCheck()
+        }
+        let period = min(options.interval, 3600)
+        timer = Timer.scheduledTimer(withTimeInterval: period, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.scheduleToken == token else { return }
+                self.automaticCheck()
+            }
+        }
+    }
+
+    private func automaticCheck(now: Date = Date()) {
+        guard let options, options.automatic, AereSettings.shared.backupsAutomatic, !isRunning, !isChecking else { return }
+        isChecking = true
+        let token = sessionToken
+        Task {
+            let newest = await Task.detached { BackupFiles.newestUsable(BackupFiles.listBackups(in: options.backupsRoot), now: now) }.value
+            guard sessionToken == token else { return }
+            isChecking = false
+            if let newest, now.timeIntervalSince(newest) < options.interval { return }
+            automaticRuns += 1
+            _ = await performBackup(now: now)
+        }
+    }
+
+    private func refreshLastBackup() {
+        guard let options else { return }
+        Task {
+            let newest = await Task.detached { BackupFiles.newestUsable(BackupFiles.listBackups(in: options.backupsRoot), now: Date()) }.value
+            if lastBackupDate == nil || (newest ?? .distantPast) > (lastBackupDate ?? .distantPast) { lastBackupDate = newest }
+        }
+    }
+
+    // MARK: Backing up
+
+    private func resolvedOptions() -> Options {
+        if let options { return options }
+        let launch = AereAppController.shared.launchOptions
+        return Self.options(storageRoot: launch.isolatedStorageRoot, arguments: [], isTesting: launch.isUITesting)
+    }
+
+    /// Back Up Now. One at a time (a second press while one runs is refused, not queued); `now` is injected by tests.
+    @discardableResult
+    func performBackup(now: Date = Date()) async -> Result<BackupListing, BackupError> {
+        guard !isRunning else { return .failure(.alreadyRunning) }
+        guard let store = AereAppController.shared.store else { return .failure(.storeUnavailable) }
+        let options = resolvedOptions()
+        isRunning = true
+        // (#1222) A backup still running when the session is relaunched must not clear the new session's flag or
+        // write its failure into the new session's status line.
+        let session = sessionToken
+        defer { if sessionToken == session { isRunning = false } }
+        let settings = Self.settingsPlist()
+        let appVersion = Self.appVersionText()
+        let storageRoot = options.storageRoot
+
+        let prepared: Result<(partial: URL, final: URL), BackupError> = await Task.detached {
+            do {
+                try FileManager.default.createDirectory(at: options.backupsRoot, withIntermediateDirectories: true)
+                let name = BackupFiles.uniqueName(for: now, in: options.backupsRoot)
+                let partial = options.backupsRoot.appendingPathComponent(name + ".partial", isDirectory: true)
+                try FileManager.default.createDirectory(at: partial, withIntermediateDirectories: true)
+                return .success((partial, options.backupsRoot.appendingPathComponent(name, isDirectory: true)))
+            } catch {
+                return .failure(.copyFailed(error.localizedDescription))
+            }
+        }.value
+        let folders: (partial: URL, final: URL)
+        switch prepared {
+        case .success(let value): folders = value
+        case .failure(let error): return record(.failure(error), session)
+        }
+
+        let snapshot = await store.snapshot(to: folders.partial.appendingPathComponent(BackupFiles.databaseName))
+        guard case .success(let info) = snapshot else {
+            try? FileManager.default.removeItem(at: folders.partial)
+            if case .failure(let error) = snapshot { return record(.failure(error), session) }
+            return record(.failure(.storeUnavailable), session)
+        }
+        let finished: Result<BackupListing, BackupError> = await Task.detached {
+            do {
+                let listing = try BackupFiles.finishBackup(partial: folders.partial, final: folders.final, storageRoot: storageRoot,
+                                                           settingsPlist: settings, snapshot: info, appVersion: appVersion, now: now)
+                var protected: Set<String> = [listing.name]
+                if let pending = Self.pendingRestoreName(in: options.backupsRoot) { protected.insert(pending) }
+                BackupFiles.rotate(in: options.backupsRoot, protected: protected, maxBytes: options.maxBytes, now: now)
+                return .success(listing)
+            } catch {
+                try? FileManager.default.removeItem(at: folders.partial)
+                return .failure(error as? BackupError ?? .copyFailed(error.localizedDescription))
+            }
+        }.value
+        return record(finished, session)
+    }
+
+    private func record(_ result: Result<BackupListing, BackupError>, _ session: UUID) -> Result<BackupListing, BackupError> {
+        guard sessionToken == session else { return result }
+        switch result {
+        case .success(let listing):
+            lastFailure = nil
+            lastBackupDate = max(lastBackupDate ?? .distantPast, listing.created)
+        case .failure(let error):
+            lastFailure = error.errorDescription
+        }
+        return result
+    }
+
+    /// The Settings export: this launch's `aere.*` defaults, minus the backup switch itself (a restore must not undo it).
+    static func settingsPlist() -> Data? {
+        let defaults = AereSettings.shared.defaults
+        var values: [String: Any] = [:]
+        for (key, value) in defaults.dictionaryRepresentation()
+        where key.hasPrefix("aere.") && !key.hasPrefix("aere.backups.") && PropertyListSerialization.propertyList(value, isValidFor: .xml) {
+            values[key] = value
+        }
+        return try? PropertyListSerialization.data(fromPropertyList: values, format: .xml, options: 0)
+    }
+
+    static func appVersionText() -> String {
+        let info = Bundle.main.infoDictionary
+        let version = (info?["CFBundleShortVersionString"] as? String) ?? "?"
+        let build = (info?["CFBundleVersion"] as? String) ?? "?"
+        return "\(version) (\(build))"
+    }
+
+    // MARK: Restoring
+
+    nonisolated static func pendingRestoreName(in backupsRoot: URL) -> String? {
+        guard let data = try? Data(contentsOf: backupsRoot.appendingPathComponent(BackupFiles.pendingMarkerName)),
+              let pending = try? JSONDecoder().decode(PendingRestore.self, from: data) else { return nil }
+        return pending.backup
+    }
+
+    /// Checks `listing` completely (manifest, sizes, SHA-256) and, if it is sound, records that the next launch swaps
+    /// it in. Never touches the current data. A backup that fails the check is refused here with the reason.
+    func requestRestore(of listing: BackupListing) async -> Result<Void, BackupError> {
+        let options = resolvedOptions()
+        let result: Result<Void, BackupError> = await Task.detached {
+            do {
+                guard BackupFiles.isBackupFolderName(listing.name),
+                      FileManager.default.fileExists(atPath: listing.url.path) else { return .failure(.notFound(listing.name)) }
+                try BackupFiles.verify(listing.url)
+                let marker = PendingRestore(backup: listing.name, requested: Date())
+                try FileManager.default.createDirectory(at: options.backupsRoot, withIntermediateDirectories: true)
+                try JSONEncoder().encode(marker).write(to: options.backupsRoot.appendingPathComponent(BackupFiles.pendingMarkerName),
+                                                       options: .atomic)
+                return .success(())
+            } catch {
+                return .failure(error as? BackupError ?? .restoreFailed(error.localizedDescription))
+            }
+        }.value
+        if case .success = result { lastRequestedRestore = listing.name }
+        return result
+    }
+
+    /// Before the database opens: swaps in the backup the user chose (if any) and leaves a notice for the first window.
+    static func applyPendingRestore(storageRoot: URL, arguments: [String]) {
+        let options = Self.options(storageRoot: storageRoot, arguments: arguments, isTesting: AereLaunchOptions.current.isUITesting)
+        let marker = options.backupsRoot.appendingPathComponent(BackupFiles.pendingMarkerName)
+        guard let data = try? Data(contentsOf: marker) else { return }
+        // (#1215) The request is consumed first: a restore that crashes must not be retried on every launch.
+        try? FileManager.default.removeItem(at: marker)
+        let center = BackupCenter.shared
+        guard let pending = try? JSONDecoder().decode(PendingRestore.self, from: data),
+              BackupFiles.isBackupFolderName(pending.backup) else {
+            center.queue(Notice(title: "Backup not restored",
+                                message: "The restore request was damaged, so nothing was changed."))
+            return
+        }
+        let folder = options.backupsRoot.appendingPathComponent(pending.backup, isDirectory: true)
+        guard FileManager.default.fileExists(atPath: folder.path) else {
+            center.queue(Notice(title: "Backup not restored",
+                                message: (BackupError.notFound(pending.backup).errorDescription ?? "") + " Nothing was changed."))
+            return
+        }
+        do {
+            let outcome = try BackupFiles.restore(backup: folder, storageRoot: storageRoot, backupsRoot: options.backupsRoot, now: Date())
+            applySettings(from: folder, replacedFolder: outcome.replacedFolder)
+            let when = outcome.manifest.created.formatted(date: .abbreviated, time: .shortened)
+            center.queue(Notice(title: "Backup restored",
+                                message: "Aere is showing your data from \(when). What you had before is kept in “\(outcome.replacedFolder.lastPathComponent)” next to your backups."))
+        } catch {
+            let why = (error as? BackupError)?.errorDescription ?? error.localizedDescription
+            center.queue(Notice(title: "Backup not restored", message: why + (why.contains("not changed") ? "" : " Your current data was not changed.")))
+        }
+    }
+
+    /// Puts the backup's `aere.*` settings back (the current ones are written to the Replaced folder first).
+    private static func applySettings(from backup: URL, replacedFolder: URL) {
+        let defaults = AereSettings.shared.defaults
+        if let current = settingsPlist() { try? current.write(to: replacedFolder.appendingPathComponent(BackupFiles.settingsName)) }
+        guard let data = try? Data(contentsOf: backup.appendingPathComponent(BackupFiles.settingsName)),
+              let stored = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any] else { return }
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("aere.") && !key.hasPrefix("aere.backups.") {
+            defaults.removeObject(forKey: key)
+        }
+        for (key, value) in stored where key.hasPrefix("aere.") && !key.hasPrefix("aere.backups.") { defaults.set(value, forKey: key) }
+        AereSettings.reload(for: AereLaunchOptions.current)
+    }
+
+    private func queue(_ notice: Notice) {
+        pendingNotices.append(notice)
+        lastNotice = notice
+    }
+
+    // MARK: Cards
+
+    /// The first window shows what a launch-time restore did (or refused), one card per notice.
+    func presentNotices(in app: AereAppController, attempt: Int = 0) {
+        guard !pendingNotices.isEmpty else { return }
+        guard let controller = app.currentBrowser, controller.window != nil else {
+            guard attempt < 50 else { return }
+            // (#1223) The app calls `workspaceDidOpen` before the launch's first window exists (it is made in the same
+            // turn): try again on the next turn first, then every 0.2 s.
+            DispatchQueue.main.asyncAfter(deadline: .now() + (attempt == 0 ? 0 : 0.2)) { [weak self, weak app] in
+                guard let self, let app else { return }
+                self.presentNotices(in: app, attempt: attempt + 1)
+            }
+            return
+        }
+        let notice = pendingNotices.removeFirst()
+        showNotice(notice, in: controller) { [weak self, weak app] in
+            guard let self, let app else { return }
+            self.presentNotices(in: app)
+        }
+    }
+
+    func showNotice(_ notice: Notice, in controller: BrowserWindowController, then next: (() -> Void)? = nil) {
+        let card = BackupNoticeCard(title: notice.title, message: notice.message)
+        card.onDone = { [weak controller] in
+            controller?.dismissOverlay()
+            next?()
+        }
+        controller.presentCard(card, .centered)
+    }
+
+    /// The Restore… list in the front window (nothing in incognito: it has no backups).
+    @discardableResult
+    func presentRestoreCard(in front: BrowserWindowController? = nil) async -> BackupRestoreCard? {
+        guard let controller = front ?? AereAppController.shared.currentBrowser, !controller.isIncognito else { return nil }
+        let options = resolvedOptions()
+        let listings = await Task.detached { BackupFiles.listBackups(in: options.backupsRoot) }.value
+        guard controller.window != nil else { return nil }
+        let card = BackupRestoreCard(listings: listings)
+        card.onRestore = { [weak self, weak card, weak controller] listing in
+            guard let self, let card else { return }
+            card.setBusy(true)
+            card.setStatus("Checking this backup…")
+            Task {
+                switch await self.requestRestore(of: listing) {
+                case .success:
+                    card.setBusy(false)
+                    guard let controller else { return }
+                    controller.dismissOverlay()
+                    self.showNotice(Notice(title: "Restore scheduled",
+                                           message: "Aere checked this backup. It is swapped in the next time Aere starts, so quit and reopen when you are ready. Your current data is moved aside, not deleted."),
+                                    in: controller)
+                case .failure(let error):
+                    card.setBusy(false)
+                    card.setStatus((error.errorDescription ?? "This backup can't be restored.") + " Nothing was changed.")
+                }
+            }
+        }
+        controller.presentCard(card, .centered)
+        return card
+    }
+}

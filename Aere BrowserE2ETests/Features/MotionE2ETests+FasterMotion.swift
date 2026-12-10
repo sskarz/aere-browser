@@ -224,8 +224,8 @@ extension MotionE2ETests {
         let order = browser.workspace.visibleTabItems(in: browser.currentSpace).map(\.id)
         let start = try XCTUnwrap(order.firstIndex(of: d.id))
         for i in 1...3 {
-            driver.pressKey("\t", keyCode: 48, modifiers: .control, in: window)
-            XCTAssertEqual(browser.selectedItemID, order[(start + i) % order.count], "⌃Tab #\(i) acts at once")
+            XCTAssertTrue(driver.sendKeyEquivalent(characters: "\u{F701}", modifierFlags: [.option, .command, .function, .numericPad], keyCode: 125, in: window))  // (2026-12-10) Next Tab is ⌥⌘↓ (⌃Tab is the recent-tabs switcher)
+            XCTAssertEqual(browser.selectedItemID, order[(start + i) % order.count], "Next Tab #\(i) acts at once")
             AereMotion.advanceAll(toFraction: 0.3)
         }
         XCTAssertLessThanOrEqual(AereMotion.activeCount, 3)

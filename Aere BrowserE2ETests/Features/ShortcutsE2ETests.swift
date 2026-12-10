@@ -377,7 +377,8 @@ final class ShortcutsE2ETests: AereE2ETestCase {
         XCTAssertNotNil(driver.findView(identifier: "aere.shortcutsEditor", in: settingsWindow))
         XCTAssertEqual(editor.rows.count, BrowserShortcut.all.count, "Every shortcut has a row")
         XCTAssertEqual(try recorder(.newTab, in: editor).accessibilityValue() as? String, "⌘T")
-        XCTAssertEqual(try recorder(.nextTab, in: editor).displayText, "⌥⌘↓ or ⌃⇥")
+        XCTAssertEqual(try recorder(.nextTab, in: editor).displayText, "⌥⌘↓")
+        XCTAssertEqual(try recorder(.recentTabs, in: editor).displayText, "⌃⇥")
         XCTAssertTrue(editor.row(for: .newTab)?.resetButton.isHidden ?? false, "No Reset before a change")
 
         // New Tab → ⌘K.
@@ -2029,15 +2030,27 @@ final class ShortcutsE2ETests: AereE2ETestCase {
         try await aud_focusField(in: try XCTUnwrap(browser.selectedTab), window: window)
 
         // ⌃⇥ is not a key equivalent: it goes through the window's sendEvent, where the web view would otherwise
-        // turn it into focus navigation.
+        // turn it into focus navigation. (2026-12-10) It is the recently-used switcher now: a quick tap (⌃ down,
+        // Tab, ⌃ up) opens the tab that was shown before this one.
+        func flags(_ value: NSEvent.ModifierFlags) {
+            window.sendEvent(NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: value,
+                                              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                              context: nil, characters: "", charactersIgnoringModifiers: "",
+                                              isARepeat: false, keyCode: 59)!)
+        }
+        let previous = browser.recentTabs.candidates(in: browser.workspace, space: browser.currentSpace,
+                                                     selected: browser.selectedItemID)[1]
+        flags(.control)
         driver.pressKey("\t", keyCode: 48, modifiers: .control, in: window)
-        XCTAssertEqual(browser.selectedTabID, order[1], "⌃⇥ selects the next tab")
+        flags([])
+        XCTAssertEqual(browser.selectedTabID, previous, "⌃⇥ opens the previous tab (recently used order)")
         try await aud_focusField(in: try XCTUnwrap(browser.selectedTab), window: window)
+        flags(.control)
         driver.pressKey("\t", keyCode: 48, modifiers: [.control, .shift], in: window)
-        XCTAssertEqual(browser.selectedTabID, order[0], "⌃⇧⇥ selects the previous tab")
-        driver.pressKey("\t", keyCode: 48, modifiers: [.control, .shift], in: window)
-        XCTAssertEqual(browser.selectedTabID, order[2], "⌃⇧⇥ wraps to the last tab")
+        flags([])
+        XCTAssertNotEqual(browser.selectedTabID, previous, "⌃⇧⇥ moves on from there")
 
+        browser.selectTab(id: order[2])
         try await aud_focusField(in: try XCTUnwrap(browser.selectedTab), window: window)
         key("\u{F701}", [.command, .option], keyCode: 125, in: window)
         XCTAssertEqual(browser.selectedTabID, order[0], "⌘⌥↓ wraps to the first tab")

@@ -3,7 +3,7 @@
 //  Aere Browser
 //
 //  (M14 Library) Arc's Library, drawn in Scribble: one in-window card (`aere.libraryCard`) over a window's
-//  Downloads, Easels, Notes, Captures and Spaces.
+//  Downloads, Reading List (2026-12-10 round 2), Easels, Notes, Captures and Spaces.
 //
 //  Layout: a title, a row of section tabs (`aere.library.section.<name>`, each with its number of matches), a search
 //  field (`aere.librarySearchField`, filters every section as you type), the chosen section's list (`aere.libraryList`:
@@ -15,7 +15,7 @@
 //  actions it asks for. It builds only the rows in view (`LibraryListView`), decodes pictures off the main actor
 //  (`LibraryThumbnails`), and ticks nothing while idle.
 //
-//  Delete (Easels, Notes, Captures) takes two presses on the same button: the first arms it (the row says "Delete
+//  Delete (Reading List, Easels, Notes, Captures) takes two presses on the same button: the first arms it (the row says "Delete
 //  “name”? Press × again", the button value is "armed"), the second deletes. Anything else (another row, a search, a
 //  section) disarms it.
 //
@@ -31,11 +31,18 @@ struct LibraryActions {
     var cancelDownload: (DownloadItem) -> Void = { _ in }
     /// (Tidy Downloads) Puts a renamed download's original file name back.
     var keepOriginalDownloadName: (DownloadItem) -> Void = { _ in }
+    /// (2026-12-10 round 2) Reading List: open (marks it read), mark read / unread, delete (with its saved copy).
+    var openReadingItem: (LibraryReadingListEntry) -> Void = { _ in }
+    var setReadingItemRead: (LibraryReadingListEntry, Bool) -> Void = { _, _ in }
+    var deleteReadingItem: (LibraryReadingListEntry) -> Void = { _ in }
     var openEasel: (LibraryEaselEntry) -> Void = { _ in }
     var deleteEasel: (LibraryEaselEntry) -> Void = { _ in }
     var openNote: (LibraryNoteEntry) -> Void = { _ in }
     var deleteNote: (LibraryNoteEntry) -> Void = { _ in }
     var switchToSpace: (LibrarySpaceEntry) -> Void = { _ in }
+    /// (Reading round) Opens a highlight's page scrolled to it / deletes it.
+    var openHighlight: (HighlightRecord) -> Void = { _ in }
+    var deleteHighlight: (HighlightRecord) -> Void = { _ in }
     var copyCapture: (CaptureRecord) -> Void = { _ in }
     var addCaptureToEasel: (CaptureRecord) -> Void = { _ in }
     var revealCapture: (CaptureRecord) -> Void = { _ in }
@@ -152,7 +159,9 @@ final class LibraryCard: OverlayCardView {
         updateContent { content in
             content.easels.removeAll { $0.id == id }
             content.notes.removeAll { $0.id == id }
+            content.highlights.removeAll { $0.id == id }
             content.captures.removeAll { $0.id == id }
+            content.readingList.removeAll { $0.id == id }
         }
     }
 
@@ -262,8 +271,10 @@ final class LibraryCard: OverlayCardView {
     private func makeCell(_ section: LibrarySection, _ index: Int) -> NSView {
         switch section {
         case .downloads: return downloadRow(shown.downloads[index])
+        case .readingList: return readingListRow(shown.readingList[index])
         case .easels: return easelRow(shown.easels[index])
         case .notes: return noteRow(shown.notes[index])
+        case .highlights: return highlightRow(shown.highlights, index)
         case .captures: return captureCell(shown.captures[index])
         case .spaces: return spaceRow(shown.spaces[index])
         }
@@ -310,6 +321,38 @@ final class LibraryCard: OverlayCardView {
         row.onPrimary = { [weak self] in
             self?.disarm()
             self?.actions.openDownload(item)
+        }
+        return row
+    }
+
+    /// (2026-12-10 round 2) A Reading List item: an unread dot, the title, host · excerpt, a "Saved copy" badge, Mark
+    /// Read / Mark Unread and a two-press Delete. The row's value: "unread" / "read", "saved copy" / "no saved copy"
+    /// (or "armed").
+    private func readingListRow(_ entry: LibraryReadingListEntry) -> NSView {
+        let record = entry.record
+        let key = "readingList.\(record.id.uuidString)"
+        let armed = armedKey == key
+        let info = [record.host, record.excerpt].filter { !$0.isEmpty }.joined(separator: " · ")
+        let detail = armed ? "Delete “\(record.title)”? Press × again." : (info.isEmpty ? LibraryFormat.date(record.addedAt) : info)
+        let id = record.id.uuidString
+        let toggle = LibraryRowView.ButtonSpec(glyph: .reader, identifier: "aere.libraryReadButton.readingList.\(id)",
+                                               label: entry.isUnread ? "Mark Read" : "Mark Unread") { [weak self] in
+            self?.disarm()
+            self?.actions.setReadingItemRead(entry, entry.isUnread)
+        }
+        let delete = LibraryRowView.ButtonSpec(glyph: .close, identifier: "aere.libraryDeleteButton.readingList.\(id)",
+                                               label: armed ? "Delete — press again" : "Delete from Reading List") { [weak self] in
+            self?.pressDelete(key: key) { self?.actions.deleteReadingItem(entry) }
+        }
+        let row = LibraryRowView(identifier: rowID(.readingList, record.id), title: record.title, detail: detail,
+                                 accessory: entry.hasCopy ? "Saved copy" : "No saved copy",
+                                 leading: ReadingListRowMark(unread: entry.isUnread, seed: AereTheme.seed(for: id)),
+                                 buttons: [toggle, delete], primaryLabel: "Open")
+        row.setAccessibilityValue(armed ? "armed"
+                                  : "\(entry.isUnread ? "unread" : "read"), \(entry.hasCopy ? "saved copy" : "no saved copy")")
+        row.onPrimary = { [weak self] in
+            self?.disarm()
+            self?.actions.openReadingItem(entry)
         }
         return row
     }
@@ -374,11 +417,36 @@ final class LibraryCard: OverlayCardView {
         return row
     }
 
+    /// A highlight: the quote, its page (title · host, the first row of each page says so), its note.
+    private func highlightRow(_ entries: [LibraryHighlightEntry], _ index: Int) -> NSView {
+        let record = entries[index].record
+        let key = "highlights.\(record.id.uuidString)"
+        let armed = armedKey == key
+        let page = record.pageTitle.isEmpty ? record.host : "\(record.pageTitle) · \(record.host)"
+        let firstOfPage = index == 0 || entries[index - 1].record.pageKey != record.pageKey
+        var detail = firstOfPage ? page : "↳ \(record.host)"
+        if !record.note.isEmpty { detail += " · \(record.note.split(whereSeparator: \.isNewline).joined(separator: " "))" }
+        if armed { detail = "Delete this highlight? Press × again." }
+        let delete = LibraryRowView.ButtonSpec(glyph: .close, identifier: "aere.libraryDeleteButton.highlights.\(record.id.uuidString)",
+                                               label: armed ? "Delete Highlight — press again" : "Delete Highlight") { [weak self] in
+            self?.pressDelete(key: key) { self?.actions.deleteHighlight(record) }
+        }
+        let row = LibraryRowView(identifier: rowID(.highlights, record.id), title: "“\(record.oneLine)”", detail: detail,
+                                 accessory: LibraryFormat.date(record.createdAt), leading: HighlightDotView(color: record.color),
+                                 buttons: [delete], primaryLabel: "Open")
+        row.setAccessibilityValue(armed ? "armed" : record.pageKey)
+        row.onPrimary = { [weak self] in
+            self?.disarm()
+            self?.actions.openHighlight(record)
+        }
+        return row
+    }
+
     private func spaceRow(_ entry: LibrarySpaceEntry) -> NSView {
         let counts = "\(entry.pinned) pinned · \(entry.today) in Today"
         let row = LibraryRowView(identifier: rowID(.spaces, entry.id), title: entry.name, detail: counts,
                                  accessory: entry.isCurrent ? "Current" : nil,
-                                 leading: LibrarySpaceDot(theme: entry.theme, color: entry.color), buttons: [], primaryLabel: "Switch to Space")
+                                 leading: LibrarySpaceDot(theme: entry.theme, color: entry.color, icon: entry.icon), buttons: [], primaryLabel: "Switch to Space")
         row.onPrimary = { [weak self] in
             self?.disarm()
             self?.actions.switchToSpace(entry)
@@ -427,8 +495,10 @@ final class LibraryCard: OverlayCardView {
         switch section {
         case .downloads:
             if let item = shown.downloads.first?.item, item.status == .finished { actions.openDownload(item) }
+        case .readingList: if let entry = shown.readingList.first { actions.openReadingItem(entry) }
         case .easels: if let entry = shown.easels.first { actions.openEasel(entry) }
         case .notes: if let entry = shown.notes.first { actions.openNote(entry) }
+        case .highlights: if let entry = shown.highlights.first { actions.openHighlight(entry.record) }
         case .captures: if let entry = shown.captures.first { selectCapture(entry.id) }
         case .spaces: if let entry = shown.spaces.first { actions.switchToSpace(entry) }
         }

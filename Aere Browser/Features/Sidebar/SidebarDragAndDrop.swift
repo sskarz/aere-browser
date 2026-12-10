@@ -58,11 +58,11 @@ extension NSPasteboard.PasteboardType {
 /// card, and — when the tab has a page — `public.url`, its title (`public.url-name`) and the URL as plain text, so a
 /// drop into another app makes a link. Credentials in the URL are never written (as Copy URL, #236).
 enum SidebarDragPayload {
-    static func pasteboardItem(itemID: UUID, url: URL?, title: String) -> NSPasteboardItem {
+    static func pasteboardItem(itemID: UUID, url: URL?, title: String, profile: TabProfile? = nil) -> NSPasteboardItem {
         let item = NSPasteboardItem()
         item.setString(itemID.uuidString, forType: .aereSidebarItem)
         if let url {
-            let shared = URLCopier.shareable(url)
+            let shared = URLCopier.shareable(url, profile: profile)
             item.setString(shared.absoluteString, forType: .URL)
             item.setString(shared.absoluteString, forType: .string)
             let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -331,7 +331,8 @@ extension SidebarView: NSDraggingSource {
 
     private func startSystemDrag(_ itemID: UUID, from view: NSView, event: NSEvent) {
         let payload = dragPayload?(itemID)
-        let pasteboardItem = SidebarDragPayload.pasteboardItem(itemID: itemID, url: payload?.url, title: payload?.title ?? "")
+        let pasteboardItem = SidebarDragPayload.pasteboardItem(itemID: itemID, url: payload?.url, title: payload?.title ?? "",
+                                                              profile: payload?.profile)
         let draggingItem = NSDraggingItem(pasteboardWriter: pasteboardItem)
         let image = NSImage(size: view.bounds.size)
         if let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
@@ -365,7 +366,17 @@ extension SidebarView: NSDraggingSource {
         draggingUpdated(sender)
     }
 
+    /// (2026-12-10) The one .html / .htm file a drag from Finder carries (a shared Space), if any.
+    static func sharedSpaceFile(in pasteboard: NSPasteboard) -> URL? {
+        let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        guard urls.count == 1, let url = urls.first, ["html", "htm"].contains(url.pathExtension.lowercased()) else { return nil }
+        return url
+    }
+
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        if !(sender.draggingSource is SidebarView), Self.sharedSpaceFile(in: sender.draggingPasteboard) != nil {
+            return onDropSharedSpaceFile == nil ? [] : .copy
+        }
         guard let id = draggedItemID(sender) else { return [] }
         // A drag that started in another window's sidebar: track it here while it is over this one. (M15a) As a
         // foreign drag, which may bring a tab of another Space into this window's.
@@ -381,6 +392,9 @@ extension SidebarView: NSDraggingSource {
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        if !(sender.draggingSource is SidebarView), let file = Self.sharedSpaceFile(in: sender.draggingPasteboard) {
+            return onDropSharedSpaceFile?(file) ?? false
+        }
         guard draggedItemID(sender) != nil else { return false }
         return finishDrop(atWindowPoint: sender.draggingLocation)
     }
