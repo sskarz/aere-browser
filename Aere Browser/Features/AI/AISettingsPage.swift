@@ -177,7 +177,24 @@ final class AISettingsPageView: NSView, AereSettingsPage, NSTextFieldDelegate {
             featureLabels[feature]?.alphaValue = alpha
             featureDetails[feature]?.alphaValue = alpha
         }
+        // (#1416) The automatic features skip work silently on battery below 50 %, in Low Power Mode or when hot; say so here.
+        if let index = Self.featureGroups.firstIndex(where: { $0.features.contains(.tidyDownloads) }), index < groupLabels.count {
+            var title = Self.featureGroups[index].title
+            if settings.aiEnabled, let reason = Self.pausedReason(AIPolicy.powerRestriction(for: .automatic, service.powerSnapshot)) {
+                title += " · paused now: \(reason)"
+            }
+            groupLabels[index].stringValue = title
+        }
         needsLayout = true
+    }
+
+    static func pausedReason(_ restriction: AIPowerRestriction?) -> String? {
+        switch restriction {
+        case .lowBattery(let percent)?: "battery at \(percent) %"
+        case .lowPowerMode?: "Low Power Mode is on"
+        case .hot?: "this Mac is running hot"
+        case nil: nil
+        }
     }
 
     @objc private func enabledToggled() {

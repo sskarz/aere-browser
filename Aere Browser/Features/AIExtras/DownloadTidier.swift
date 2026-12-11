@@ -83,12 +83,8 @@ final class DownloadTidier {
         tasks[item.id] = nil
     }
 
-    private func askModel(for item: DownloadItem, inputs: DownloadNaming.Inputs) {
-        let service = AereAppController.shared.aiService
-        if service.refusal(for: .tidyDownloads, kind: .automatic, isIncognito: false) != nil {
-            return finish(item, .modelRefused)  // low battery, Low Power Mode, model not ready…: rules only
-        }
-        guard tasks.count < Self.maxPendingModelJobs else { return finish(item, .modelBusy) }
+    /// The one model call for a download's name (shared with `RealAIExtrasE2ETests`, so the real-model check sends exactly this).
+    static func modelRequest(_ inputs: DownloadNaming.Inputs) -> AIRequest {
         var blocks = [AIUntrustedBlock(label: "file name", text: inputs.originalName)]
         let address = [inputs.hostLabel, inputs.pathPhrase].compactMap { $0 }.joined(separator: " ")
         if !address.isEmpty { blocks.append(AIUntrustedBlock(label: "address words", text: address)) }
@@ -98,6 +94,16 @@ final class DownloadTidier {
                                                  untrusted: blocks),
                                 priority: .automatic, kind: .automatic, isIncognito: false,
                                 deadline: Date().addingTimeInterval(Self.modelTimeout))
+        return request
+    }
+
+    private func askModel(for item: DownloadItem, inputs: DownloadNaming.Inputs) {
+        let service = AereAppController.shared.aiService
+        if service.refusal(for: .tidyDownloads, kind: .automatic, isIncognito: false) != nil {
+            return finish(item, .modelRefused)  // low battery, Low Power Mode, model not ready…: rules only
+        }
+        guard tasks.count < Self.maxPendingModelJobs else { return finish(item, .modelBusy) }
+        let request = Self.modelRequest(inputs)
         let id = item.id
         tasks[id] = Task { [weak self, weak item] in
             do {

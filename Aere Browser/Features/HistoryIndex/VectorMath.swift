@@ -94,3 +94,33 @@ nonisolated enum VectorMath {
         return Int64(bitPattern: value)
     }
 }
+
+/// (#1416) Which meaning matches to keep from a best-first list of cosines. A short query ("pasta recipe") against a
+/// page title scores 0.65–0.90 on the real contextual embedder, and unrelated titles reach 0.84, so a fixed bar either
+/// keeps noise or (the old 0.8) drops most right answers: on twelve everyday tabs 9 of 12 questions got nothing. A match
+/// is kept when it clears the model's minimum, or when it stands out from the rest (`lead` above the score at
+/// `referenceRank`, or above `candidateFloor` when there are fewer candidates); then every score within `window` of it.
+nonisolated enum MeaningMatch {
+    static let candidateFloor: Float = 0.70
+    static let lead: Float = 0.06
+    static let referenceRank = 4
+
+    /// How many of `scores` (sorted best first) to keep.
+    static func kept(_ scores: [Float], minimum: Float, window: Float) -> Int {
+        guard let best = scores.first, best >= candidateFloor else { return 0 }
+        let reference = scores.count > referenceRank ? scores[referenceRank] : candidateFloor
+        guard best >= minimum || best - reference >= lead else { return 0 }
+        let bar = max(candidateFloor, best - window)
+        return scores.prefix { $0 >= bar }.count
+    }
+
+    /// Lower-cased words of at least three letters, a plural "s" dropped ("flights" → "flight").
+    static func words(_ text: String) -> Set<String> {
+        Set(text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).compactMap { raw -> String? in
+            var word = String(raw)
+            guard word.count >= 3 else { return nil }
+            if word.count > 3, word.hasSuffix("s"), !word.hasSuffix("ss") { word.removeLast() }
+            return word
+        })
+    }
+}

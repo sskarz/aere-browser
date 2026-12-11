@@ -228,7 +228,11 @@ final class HistoryVectorIndex {
         let embedder = embedder
         let vector = await Task.detached(priority: .userInitiated) { embedder.embed(query) }.value
         guard let vector, !Task.isCancelled else { return [] }
-        return await store.nearestPages(profileID: profileID, model: vector.model, query: vector.values, limit: limit,
-                                        minScore: embedder.minimumScore)
+        // (#1416) Candidates from a lower floor, then `MeaningMatch` decides (a fixed 0.8 dropped most short searches).
+        let candidates = await store.nearestPages(profileID: profileID, model: vector.model, query: vector.values,
+                                                  limit: max(limit, MeaningMatch.referenceRank + 1),
+                                                  minScore: min(embedder.minimumScore, MeaningMatch.candidateFloor))
+        let kept = MeaningMatch.kept(candidates.map(\.score), minimum: embedder.minimumScore, window: 1)
+        return Array(candidates.prefix(min(kept, limit)))
     }
 }

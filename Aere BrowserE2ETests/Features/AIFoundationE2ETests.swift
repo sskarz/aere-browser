@@ -93,6 +93,18 @@ final class AIFoundationE2ETests: AereE2ETestCase {
             XCTAssertEqual(statusValue(window), "turnedOff")
             XCTAssertEqual((driver.findView(identifier: "aere.settings.ai.status", in: window) as? NSTextField)?.stringValue,
                            "Status: Off")
+            // (#1416) On battery below 50 % the automatic group says it is paused, and why.
+            window.orderOut(nil)
+            relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light", "--ai-on-battery", "--ai-battery-percent=30"])
+            enableAI()
+            let (lowWindow, lowView) = openSettings(tab: "ai")
+            defer { lowWindow.orderOut(nil) }
+            lowView.layoutSubtreeIfNeeded()
+            let page = try XCTUnwrap(driver.findView(identifier: "aere.settings.page.ai", in: lowWindow) as? AISettingsPageView)
+            page.refresh()
+            let groups = page.subviews.compactMap { ($0 as? NSTextField)?.stringValue }.filter { $0.hasPrefix("On their own") }
+            XCTAssertEqual(groups, ["On their own · on power or battery ≥ 50 % · paused now: battery at 30 %"])
+            XCTAssertEqual(AISettingsPageView.pausedReason(nil), nil)
             // Seven tabs fit the window.
             let strip = AereSettingsTabsView.tabWidth * CGFloat(AereSettingsTabsView.pages.count) + 4 * CGFloat(AereSettingsTabsView.pages.count - 1)
             XCTAssertLessThanOrEqual(strip, AereSettingsTabsView.width)

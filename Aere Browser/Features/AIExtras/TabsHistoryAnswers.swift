@@ -261,21 +261,33 @@ final class TabsHistoryAnswerEngine {
         return TabsHistoryAnswers(rows: rows, leads: parsed.isQuestion && confident)
     }
 
-    /// Scores every tab text against `query`, best first, those at or above the embedder's minimum. Runs off the main actor.
+    /// (#1416) What a word of the question shared with a tab's title or address adds to its score, in proportion to the
+    /// question's words: a tab named in the question's own words is the answer even when the meaning score is modest.
+    static let sharedWordBoost: Float = 0.2
+
+    /// Scores every tab text against `query`, best first: the meaning score plus `sharedWordBoost` for shared words. Kept:
+    /// tabs that share a word, and the meaning matches `MeaningMatch` keeps. Runs off the main actor.
     nonisolated static func score(items: [(id: UUID, text: String)], query: String, embedder: PageEmbedder,
                                   cache: AnswerVectorCache, minimum: Float) -> [(id: UUID, score: Float)] {
         guard let q = embedder.embed(query) else { return [] }
-        var scored: [(id: UUID, score: Float)] = []
+        let queryWords = MeaningMatch.words(query)
+        var meaning: [(id: UUID, cosine: Float, shared: Int)] = []
         for item in items where !item.text.isEmpty {
             if Task.isCancelled { return [] }
             guard let vector = cache.vector(for: item.text, embedder: embedder, model: q.model),
                   vector.values.count == q.values.count else { continue }
-            let score = VectorMath.dot(q.values, vector.values)
-            if score >= minimum { scored.append((item.id, score)) }
+            let shared = queryWords.isEmpty ? 0 : queryWords.intersection(MeaningMatch.words(item.text)).count
+            meaning.append((item.id, VectorMath.dot(q.values, vector.values), shared))
         }
         if Task.isCancelled { return [] }
         cache.keepOnly(Set(items.map(\.text)))
-        return scored.sorted { $0.score > $1.score }
+        meaning.sort { $0.cosine > $1.cosine }
+        let keptByMeaning = Set(meaning.prefix(MeaningMatch.kept(meaning.map(\.cosine), minimum: minimum, window: scoreWindow)).map(\.id))
+        return meaning.compactMap { hit -> (id: UUID, score: Float)? in
+            guard hit.shared > 0 || keptByMeaning.contains(hit.id) else { return nil }
+            let boost = queryWords.isEmpty ? 0 : sharedWordBoost * Float(hit.shared) / Float(queryWords.count)
+            return (hit.id, hit.cosine + boost)
+        }.sorted { $0.score > $1.score }
     }
 
     /// A page title as one safe line for a row: control characters and line breaks become spaces, direction overrides are
