@@ -69,7 +69,7 @@ final class AgentPaneController {
 
     var isOpen: Bool { view != nil && browser?.rootView.agentPane === view }
 
-    /// ⇧⌘A / View ▸ Agent Pane / the Command Bar.
+    /// ⇧⌘A / View ▸ Agent Pane / the Command Bar / the sidebar footer's Agent button.
     func toggle() {
         if isOpen { close(animated: true) } else { open(animated: true) }
     }
@@ -89,6 +89,8 @@ final class AgentPaneController {
         let root = browser.rootView
         root.agentPaneWidth = AereSettings.shared.agentPaneWidth
         root.setAgentPane(pane, animated: animated)
+        root.sidebar.agentButton.isPaneOpen = true
+        AgentPaneButton.noteOpened()
         startObserving()
         refreshAll()
         return true
@@ -104,6 +106,7 @@ final class AgentPaneController {
             browser.window?.makeFirstResponder(nil)
         }
         browser.rootView.setAgentPane(nil, animated: animated)
+        browser.rootView.sidebar.agentButton.isPaneOpen = false
         view = nil
         externalRows = [:]
         nextExternalIndex = 0
@@ -121,6 +124,8 @@ final class AgentPaneController {
         let pane = AgentPaneView(frame: .zero)
         pane.closeButton.target = self
         pane.closeButton.action = #selector(closePressed)
+        pane.turnOnButton.target = self
+        pane.turnOnButton.action = #selector(turnOnPressed)
         pane.newChatButton.target = self
         pane.newChatButton.action = #selector(newChatPressed)
         pane.chatTab.target = self
@@ -149,6 +154,13 @@ final class AgentPaneController {
     }
 
     @objc private func closePressed() { close(animated: true) }
+
+    /// (2026-12-11) The off note's "Turn on Agents": the same switch as Settings ▸ Agents. The pane follows through
+    /// `agentsEnabledChanged` (the chooser appears).
+    @objc private func turnOnPressed() {
+        AereSettings.shared.setAgentsEnabled(true)
+        refreshAll()
+    }
 
     @objc private func newChatPressed() {
         stopWatching()
@@ -204,13 +216,15 @@ final class AgentPaneController {
         guard let pane = view else { return }
         if !AereSettings.shared.agentsEnabled {
             pane.mode = .unavailable
-            pane.unavailableLabel.stringValue = "Agents are switched off. Turn on Settings ▸ Agents ▸ Let coding agents use Aere to chat with one here."
+            pane.offersTurnOn = true
+            pane.unavailableLabel.stringValue = "Agents are switched off. Turn them on to chat with a coding agent (Claude Code, Codex, Gemini CLI or Copilot) here. It's the same switch as Settings ▸ Agents ▸ Let coding agents use Aere."
             pane.titleLabel.stringValue = "Agent"
             pane.statusLabel.stringValue = "off"
             pane.setExternalRows([])
             refreshChips()
             return
         }
+        pane.offersTurnOn = false
         if let chat {
             pane.mode = .chat
             pane.titleLabel.stringValue = chat.choice.displayName

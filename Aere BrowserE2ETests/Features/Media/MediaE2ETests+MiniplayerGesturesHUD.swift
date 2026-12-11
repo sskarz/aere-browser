@@ -369,7 +369,9 @@ extension MediaE2ETests {
             panel.sendEvent(shrink)
             XCTAssertEqual(panel.viewportContainer.bounds.width, 240, accuracy: 1.0)
         }
-        if let hugeGrow = makeMagnifyEvent(4.0, at: panelCenter, in: panel) {
+        // Big enough to pass the cap from 240 on any screen (a 5120-wide display's cap is past 240 x 5).
+        let hugeGrowAmount = max(4.0, Double(maxAllowedWidth / MiniplayerResizeMath.minViewportWidth) * 2)
+        if let hugeGrow = makeMagnifyEvent(hugeGrowAmount, at: panelCenter, in: panel) {
             panel.sendEvent(hugeGrow)
             XCTAssertEqual(panel.viewportContainer.bounds.width, maxAllowedWidth, accuracy: 1.0)
         }
@@ -876,13 +878,16 @@ extension MediaE2ETests {
         // 1. Natural scrolling OFF (isDirectionInvertedFromDevice == false):
         // With non-natural scrolling, delta runs opposite to finger direction:
         // fingers moving LEFT & UP -> dx > 0, dy > 0 -> panel moves LEFT (-X) & UP (+Y) toward topLeft.
+        // Steps scale with the screen so each pan crosses its middle on any display (a 5120-wide one too).
+        let panStepX = Int32(max(100, primaryScreen.width / 8))
+        let panStepY = Int32(max(100, primaryScreen.height / 8))
         let originBeforeNonNatural = panel.frame.origin
         sendTrackpad(dx: 0, dy: 0, phase: .began, natural: false)
         sendTrackpad(dx: 80, dy: 80, phase: .changed, natural: false)
         XCTAssertLessThan(panel.frame.origin.x, originBeforeNonNatural.x, "Non-natural dx > 0 (fingers left) must move panel left")
         XCTAssertGreaterThan(panel.frame.origin.y, originBeforeNonNatural.y, "Non-natural dy > 0 (fingers up) must move panel +Y up")
         for _ in 0..<6 {
-            sendTrackpad(dx: 100, dy: 100, phase: .changed, natural: false)
+            sendTrackpad(dx: panStepX, dy: panStepY, phase: .changed, natural: false)
         }
         sendTrackpad(dx: 0, dy: 0, phase: .ended, natural: false)
         XCTAssertFalse(panel.isDragging)
@@ -896,7 +901,7 @@ extension MediaE2ETests {
         XCTAssertGreaterThan(panel.frame.origin.x, originBeforeNatural.x, "Natural dx > 0 (fingers right) must move panel right")
         XCTAssertLessThan(panel.frame.origin.y, originBeforeNatural.y, "Natural dy > 0 (fingers down) must move panel -Y down")
         for _ in 0..<8 {
-            sendTrackpad(dx: 120, dy: 120, phase: .changed, natural: true)
+            sendTrackpad(dx: panStepX, dy: panStepY, phase: .changed, natural: true)
         }
         sendTrackpad(dx: 0, dy: 0, phase: .ended, natural: true)
         XCTAssertFalse(panel.isDragging)
@@ -1006,7 +1011,10 @@ extension MediaE2ETests {
 
         // 5. Multi-monitor secondary screen pinch: docked on wider secondary monitor pins outer corner &
         // respects secondary monitor's visibleFrame (not primary screen's).
-        let secondaryScreen = CGRect(x: primaryScreen.maxX, y: primaryScreen.minY + 40, width: 2200, height: 1100)
+        // Larger than the primary in both directions, so its cap is larger whatever the primary is.
+        let secondaryScreen = CGRect(x: primaryScreen.maxX, y: primaryScreen.minY + 40,
+                                     width: max(2200, (primaryScreen.width * 1.25).rounded()),
+                                     height: max(1100, (primaryScreen.height * 1.25).rounded()))
         panel.screensProvider = { [primaryScreen, secondaryScreen] }
         defer { panel.screensProvider = nil }
 
@@ -1025,7 +1033,8 @@ extension MediaE2ETests {
         let primaryMaxAllowed = MiniplayerResizeMath.maxViewportWidth(aspectRatio: panel.videoAspectRatio, visibleFrame: primaryScreen)
         XCTAssertGreaterThan(secMaxAllowed, primaryMaxAllowed)
 
-        if let hugeGrow = makeMagnifyEvent(5.0, phase: .changed, at: panelCenter, in: panel) {
+        let secHugeGrowAmount = max(5.0, Double(secMaxAllowed / max(1, panel.viewportContainer.bounds.width)) * 2)
+        if let hugeGrow = makeMagnifyEvent(secHugeGrowAmount, phase: .changed, at: panelCenter, in: panel) {
             panel.sendEvent(hugeGrow)
         } else {
             panel.resizeViewport(width: secMaxAllowed)

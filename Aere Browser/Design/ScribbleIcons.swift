@@ -38,6 +38,8 @@ nonisolated enum ScribbleGlyph: String {
     case minimize
     // (M18) The Agents settings tab (a terminal window with a ">_" prompt).
     case terminal
+    // (2026-12-11) The Agent pane's sidebar button: a speech bubble with a small sparkle inside.
+    case agent
 
     /// A hand-drawn straight stroke.
     private static func stroke(_ path: CGMutablePath, _ a: CGPoint, _ b: CGPoint, seed: Int, wobble: CGFloat = 0.3) {
@@ -59,23 +61,29 @@ nonisolated enum ScribbleGlyph: String {
             }
             path.addPath(chevron)
         case .reload:
-            let radius = min(r.width, r.height) * 0.34
-            let center = CGPoint(x: r.midX, y: r.midY)
-            let start = -CGFloat.pi * 0.35, end = CGFloat.pi * 1.45
+            // A clockwise arrow: an open loop with a clear gap at the upper right, and the head at the leading end
+            // (the top), pointing the way the loop turns. Y-down, so a growing angle runs clockwise on screen.
+            let radius = min(r.width, r.height) * 0.3
+            let center = CGPoint(x: r.midX, y: r.midY + radius * 0.04)
+            let start = -CGFloat.pi * 0.16, end = CGFloat.pi * 1.46
             var points: [CGPoint] = []
             for i in 0...28 {
                 let f = CGFloat(i) / 28
                 let a = start + (end - start) * f
-                let k = 1 + CGFloat(ScribbleNoise.wobble(Double(a), seed: seed)) * 0.05
+                let k = 1 + CGFloat(ScribbleNoise.wobble(Double(a), seed: seed)) * 0.04
                 points.append(CGPoint(x: center.x + cos(a) * radius * k, y: center.y + sin(a) * radius * k))
             }
             path.addPath(ScribblePen.curve(through: points).cgPath)
-            let tip = points[0]
-            let head = radius * 0.62
-            path.move(to: tip)
-            path.addLine(to: CGPoint(x: tip.x - head * 0.15, y: tip.y - head))
-            path.move(to: tip)
-            path.addLine(to: CGPoint(x: tip.x - head, y: tip.y + head * 0.05))
+            // The head: an open chevron astride the loop's end, its point a little past the end.
+            let end0 = points[points.count - 1]
+            let tangent = CGPoint(x: -sin(end), y: cos(end)), normal = CGPoint(x: cos(end), y: sin(end))
+            let head = radius * 0.6
+            let tip = CGPoint(x: end0.x + tangent.x * head * 0.25, y: end0.y + tangent.y * head * 0.25)
+            let base = CGPoint(x: tip.x - tangent.x * head, y: tip.y - tangent.y * head)
+            let spread = head * (0.6 + CGFloat(ScribbleNoise.wobble(Double(seed), seed: seed)) * 0.04)
+            path.move(to: CGPoint(x: base.x + normal.x * spread, y: base.y + normal.y * spread))
+            path.addLine(to: tip)
+            path.addLine(to: CGPoint(x: base.x - normal.x * spread, y: base.y - normal.y * spread))
         case .stop, .close:
             let s = min(r.width, r.height) * (self == .close ? 0.34 : 0.42)
             path.addPath(ScribblePen.cross(in: CGRect(x: r.midX - s / 2, y: r.midY - s / 2, width: s, height: s), seed: seed).cgPath)
@@ -431,6 +439,26 @@ nonisolated enum ScribbleGlyph: String {
                         seed: seed &+ 2)
             Self.stroke(path, CGPoint(x: left + box.width * 0.3, y: mid + box.height * 0.2),
                         CGPoint(x: left + box.width * 0.58, y: mid + box.height * 0.2), seed: seed &+ 3)
+        case .agent:
+            // A speech bubble (rounded body, a short tail at the bottom left) holding a small four-point sparkle.
+            let s = min(r.width, r.height)
+            let body = CGRect(x: r.midX - s * 0.34, y: r.midY - s * 0.3, width: s * 0.68, height: s * 0.48)
+            path.addPath(ScribblePen.roughRoundedRect(body, radius: s * 0.14, seed: seed, wobble: 0.3, outline: true).cgPath)
+            let tailRoot = CGPoint(x: body.minX + body.width * 0.24, y: body.maxY)
+            let tailTip = CGPoint(x: body.minX + body.width * 0.1, y: body.maxY + s * 0.17)
+            Self.stroke(path, tailRoot, tailTip, seed: seed &+ 1, wobble: 0.2)
+            Self.stroke(path, tailTip, CGPoint(x: body.minX + body.width * 0.44, y: body.maxY), seed: seed &+ 2, wobble: 0.2)
+            let c = CGPoint(x: body.midX, y: body.midY)
+            let radius = s * 0.13
+            let tips = [CGPoint(x: c.x, y: c.y - radius), CGPoint(x: c.x + radius, y: c.y),
+                        CGPoint(x: c.x, y: c.y + radius), CGPoint(x: c.x - radius, y: c.y)]
+            path.move(to: tips[0])
+            for i in 0..<4 {
+                let next = tips[(i + 1) % 4]
+                let wob = 1 + CGFloat(ScribbleNoise.wobble(Double(i), seed: seed)) * 0.08
+                path.addQuadCurve(to: next, control: CGPoint(x: c.x + (tips[i].x + next.x - 2 * c.x) * 0.18 * wob,
+                                                             y: c.y + (tips[i].y + next.y - 2 * c.y) * 0.18 * wob))
+            }
         case .magnifier:
             let s = min(r.width, r.height)
             let center = CGPoint(x: r.midX - s * 0.06, y: r.midY - s * 0.06)

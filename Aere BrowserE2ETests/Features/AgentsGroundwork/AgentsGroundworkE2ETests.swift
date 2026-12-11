@@ -110,12 +110,11 @@ final class AgentsGroundworkE2ETests: AereE2ETestCase {
         XCTAssertTrue(AgentServices.shared.driver === AgentDriver.shared, "the driver area installs its driver")
 
         XCTAssertEqual(AereSettingsTabsView.pages.map(\.id).last, "agents")
-        let strip = AereSettingsTabsView.tabWidth * CGFloat(AereSettingsTabsView.pages.count)
-            + 4 * CGFloat(AereSettingsTabsView.pages.count - 1)
-        XCTAssertLessThanOrEqual(strip, AereSettingsTabsView.width, "eight tabs fit the Settings window")
+        XCTAssertLessThanOrEqual(AereSettingsTabsView.sidebarHeight, AereSettingsTabsView.size(for: "agents").height,
+                                 "every tab fits the Settings window's sidebar")
 
         let page = AgentsSettingsPage.makeView()
-        page.frame = NSRect(x: 0, y: 0, width: AereSettingsTabsView.width, height: AgentsSettingsPage.height())
+        page.frame = NSRect(x: 0, y: 0, width: AereSettingsTabsView.pageWidth, height: AgentsSettingsPage.height())
         page.layoutSubtreeIfNeeded()
         let toggle = try XCTUnwrap(page.subviews.first { $0.identifier?.rawValue == "aere.settings.agents.enabled" } as? ScribbleToggle)
         XCTAssertFalse(toggle.isOn)

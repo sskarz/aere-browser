@@ -215,3 +215,13 @@ Each fix was proven by reverting it: the matching test failed at the expected as
 Considered and left: chips read the selected tab even while a Peek is open (the Peek page is not sent, so nothing leaks, but the person may have meant the Peek). In a very small window the pane keeps a sliver while the page keeps its minimum. If the agent window closes while its tab is watched, the web view stays in the Watch pane with no home window until Watch ends; it is then released with the tab.
 
 Untested: a real agent (Claude Code / Codex) flooding the pane; the on-screen look of the cap notes in Dark (Light snapshots only); VoiceOver reading the queued card; real trackpad drags of the divider.
+
+## Finding the pane (2026-12-11)
+
+Owner: "there is no button that is obvious to me on how to spawn the ai agent stuff". Before this the pane opened only from ⇧⌘A, View ▸ Agent Pane and the Command Bar, and with Agents off (the default) it only said to go to Settings.
+
+- **Sidebar footer button** (`aere.agentPaneButton`, `AgentPaneButton`): a hand-drawn speech bubble with a sparkle (`ScribbleGlyph.agent`) left of Downloads and Archived Tabs. A click is ⇧⌘A. While the pane is open the glyph turns full ink with a red hand-drawn underline (accessibility value `open` / `closed`). Hidden in private windows. The profile selector gives up 32 pt for it (`innerWidth - 104`).
+- **Hello**: until the pane has been opened once (`aere.agentPane.everOpened` in standard defaults), the button waves once per launch, 0.9 s after a window shows it: the bubble boils (new scribble seed at 8 fps, "on twos") and swells up to 12 % for 2.2 s, then goes still. Never under Reduce Motion or the XCTest host.
+- **Turn on Agents** (`aere.agentPane.turnOn`): with Agents off the pane's note now names the agents and offers a primary button that flips the same switch as Settings ▸ Agents; the chooser follows.
+
+Tests: `AgentPaneE2ETests+Discovery.swift` (footer button toggles and tracks the pane, room beside Downloads, hidden in private windows; Turn on Agents shows only while off and leads to the chooser).

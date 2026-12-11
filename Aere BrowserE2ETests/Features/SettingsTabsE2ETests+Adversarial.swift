@@ -338,12 +338,12 @@ extension SettingsTabsE2ETests {
                 view.layoutSubtreeIfNeeded()
                 XCTAssertEqual(layoutProblems(in: view), [], "\(tab) (\(mode))")
                 let page = try XCTUnwrap(view.currentPageScroller, tab)
-                XCTAssertGreaterThanOrEqual(page.frame.minY, AereSettingsTabsView.stripHeight - 0.5, "\(tab) page below the strip (\(mode))")
+                XCTAssertGreaterThanOrEqual(page.frame.minX, AereSettingsTabsView.sidebarWidth - 0.5, "\(tab) page right of the sidebar (\(mode))")
                 XCTAssertLessThanOrEqual(page.frame.maxY, view.bounds.height + 0.5, "\(tab) page inside the window (\(mode))")
                 for button in view.tabButtons {
-                    XCTAssertLessThanOrEqual(button.frame.maxY, AereSettingsTabsView.stripHeight, "tab strip (\(mode))")
+                    XCTAssertLessThanOrEqual(button.frame.maxX, AereSettingsTabsView.sidebarWidth, "tab sidebar (\(mode))")
                     XCTAssertGreaterThanOrEqual(button.frame.minX, 0)
-                    XCTAssertLessThanOrEqual(button.frame.maxX, view.bounds.width)
+                    XCTAssertLessThanOrEqual(button.frame.maxY, view.bounds.height)
                 }
                 saveSnapshot(of: view, "adv-settings-tabs-\(tab)-\(mode)")
             }
@@ -387,7 +387,7 @@ extension SettingsTabsE2ETests {
         relaunchSession(storageID: nil, arguments: light)
         let (window, view) = try openRealSettings()
         // Not user-resizable, but a script or the system can shrink it: the next switch still ends exactly right.
-        window.setContentSize(NSSize(width: AereSettingsTabsView.width, height: 120))
+        window.setContentSize(NSSize(width: AereSettingsTabsView.pageWidth, height: 120))
         view.layoutSubtreeIfNeeded()
         for tab in ["privacy", "shortcuts", "general"] {
             let top = window.frame.maxY
@@ -397,7 +397,7 @@ extension SettingsTabsE2ETests {
             XCTAssertGreaterThan(contentSize(window).height, 0)
             XCTAssertEqual(contentSize(window).height, view.fittedSize(for: tab).height, accuracy: 0.5, "\(tab) after a shrink")
             XCTAssertEqual(window.frame.maxY, top, accuracy: 0.5)
-            XCTAssertGreaterThanOrEqual(view.currentPageScroller?.frame.minY ?? -1, AereSettingsTabsView.stripHeight - 0.5)
+            XCTAssertGreaterThanOrEqual(view.currentPageScroller?.frame.minX ?? -1, AereSettingsTabsView.sidebarWidth - 0.5)
         }
     }
 

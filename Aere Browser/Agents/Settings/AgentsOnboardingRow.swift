@@ -43,7 +43,7 @@ final class AgentsOnboardingRow: NSObject, OnboardingExtraRow {
 final class AgentsOnboardingRowView: NSView {
     let toggle: ScribbleToggle
     let label = ScribbleLabels.body("Use your coding agents in Aere", size: 13, swatch: .ink, weight: .medium)
-    let note = ScribbleLabels.body("Opens Settings ▸ Agents when you finish, where you pick which agents may connect. "
+    let note = ScribbleLabels.body("Opens Settings ▸ AI Agents when you finish, where you connect the agents you use. "
                                    + "It doesn't sign you in to anything, and agents only get the sites you allow.",
                                    size: 12, swatch: .inkSecondary)
 

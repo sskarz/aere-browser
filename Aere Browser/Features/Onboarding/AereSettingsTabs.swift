@@ -2,8 +2,8 @@
 //  AereSettingsTabs.swift
 //  Aere Browser
 //
-//  The Settings window's pages: a row of hand-drawn tabs (glyph over label, `aere.settings.tab.<id>`) over the
-//  selected page (`aere.settings.page.<id>` for the grouped settings panes). Pages: General, Appearance, Browsing,
+//  The Settings window's pages: a sidebar of hand-drawn tabs down the left (glyph beside label, `aere.settings.tab.<id>`)
+//  beside the selected page (`aere.settings.page.<id>` for the grouped settings panes). Pages: General, Appearance, Browsing,
 //  Privacy, Shortcuts (`ShortcutsEditorView`), Site Search (`SiteSearchEditorView`) and (M16a) AI (`AISettingsPageView`); which setting is on which
 //  page is in docs/features/settings-tabs.md.
 //
@@ -17,7 +17,7 @@ import AppKit
 import Foundation
 import SwiftUI
 
-/// One tab of the strip: a hand-drawn glyph over its title. The chosen tab sits on a card with a checker shadow and a
+/// One tab of the sidebar: a hand-drawn glyph beside its title. The chosen tab sits on a card with a checker shadow and a
 /// red bar under its title (the one accent, used like a text cursor).
 final class SettingsTabButton: NSButton {
     let glyph: ScribbleGlyph
@@ -31,7 +31,7 @@ final class SettingsTabButton: NSButton {
         self.glyph = glyph
         tabTitle = title
         seed = AereTheme.seed(for: identifier)
-        super.init(frame: NSRect(x: 0, y: 0, width: AereSettingsTabsView.tabWidth, height: 58))
+        super.init(frame: NSRect(x: 0, y: 0, width: AereSettingsTabsView.tabWidth, height: AereSettingsTabsView.tabHeight))
         self.title = ""
         isBordered = false
         setButtonType(.momentaryChange)
@@ -47,7 +47,7 @@ final class SettingsTabButton: NSButton {
 
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
-    override var intrinsicContentSize: NSSize { NSSize(width: AereSettingsTabsView.tabWidth, height: 58) }
+    override var intrinsicContentSize: NSSize { NSSize(width: AereSettingsTabsView.tabWidth, height: AereSettingsTabsView.tabHeight) }
     override var acceptsFirstResponder: Bool { true }
 
     /// Space and Return press the focused tab (a radio-role button otherwise leaves them to its cell).
@@ -111,7 +111,7 @@ final class SettingsTabButton: NSButton {
             ctx.fillPath()
         }
         let swatch: AereTheme.Swatch = isChosen ? .ink : .inkSecondary
-        let glyphBox = CGRect(x: face.midX - 15, y: face.minY + 4, width: 30, height: 30)
+        let glyphBox = CGRect(x: face.minX + 9, y: face.midY - 11, width: 22, height: 22)
         ctx.addPath(glyph.path(in: glyphBox, seed: seed))
         ctx.setStrokeColor(swatch.cgColor(dark: dark))
         ctx.setLineWidth(1.6)
@@ -119,15 +119,16 @@ final class SettingsTabButton: NSButton {
         ctx.setLineJoin(.round)
         ctx.strokePath()
 
-        let attributes: [NSAttributedString.Key: Any] = [.font: AereTheme.nsBodyFont(size: 11, weight: isChosen ? .semibold : .medium),
+        let attributes: [NSAttributedString.Key: Any] = [.font: AereTheme.nsBodyFont(size: 13, weight: isChosen ? .semibold : .medium),
                                                          .foregroundColor: swatch.resolved(dark: dark)]
         let size = (tabTitle as NSString).size(withAttributes: attributes)
-        let labelY = glyphBox.maxY + 1
-        (tabTitle as NSString).draw(at: CGPoint(x: face.midX - size.width / 2, y: labelY), withAttributes: attributes)
+        let labelX = glyphBox.maxX + 9
+        let labelY = face.midY - size.height / 2 - 1
+        (tabTitle as NSString).draw(at: CGPoint(x: labelX, y: labelY), withAttributes: attributes)
         if isChosen {
-            let barY = labelY + size.height + 1
+            let barY = labelY + size.height
             ctx.addPath(ScribblePen.curve(through: ScribblePen.linePoints(
-                from: CGPoint(x: face.midX - 8, y: barY), to: CGPoint(x: face.midX + 8, y: barY), seed: seed &+ 5, wobble: 0.3)).cgPath)
+                from: CGPoint(x: labelX, y: barY), to: CGPoint(x: labelX + min(size.width, 18), y: barY), seed: seed &+ 5, wobble: 0.3)).cgPath)
             ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
             ctx.setLineWidth(2.2)
             ctx.strokePath()
@@ -141,7 +142,7 @@ final class AereSettingsTabsView: NSView {
         /// The tab's label (short); the page names itself.
         let title: String
         let glyph: ScribbleGlyph
-        /// The page's height below the strip.
+        /// The page's own height.
         let height: @MainActor () -> CGFloat
         let make: @MainActor () -> AereSettingsPage
     }
@@ -149,34 +150,45 @@ final class AereSettingsTabsView: NSView {
     /// The pages, in tab order.
     static let pages: [Page] = [
         Page(id: "general", title: "General", glyph: .gear, height: { AereSettingsPaneView.height(for: .general) }) {
-            AereSettingsPaneView(frame: NSRect(x: 0, y: 0, width: width, height: AereSettingsPaneView.height(for: .general)), group: .general)
+            AereSettingsPaneView(frame: NSRect(x: 0, y: 0, width: pageWidth, height: AereSettingsPaneView.height(for: .general)), group: .general)
         },
         Page(id: "appearance", title: "Appearance", glyph: .sidebar, height: { AereSettingsPaneView.height(for: .appearance) }) {
-            AereSettingsPaneView(frame: NSRect(x: 0, y: 0, width: width, height: AereSettingsPaneView.height(for: .appearance)), group: .appearance)
+            AereSettingsPaneView(frame: NSRect(x: 0, y: 0, width: pageWidth, height: AereSettingsPaneView.height(for: .appearance)), group: .appearance)
         },
         Page(id: "browsing", title: "Browsing", glyph: .tabs, height: { AereSettingsPaneView.height(for: .browsing) }) {
-            AereSettingsPaneView(frame: NSRect(x: 0, y: 0, width: width, height: AereSettingsPaneView.height(for: .browsing)), group: .browsing)
+            AereSettingsPaneView(frame: NSRect(x: 0, y: 0, width: pageWidth, height: AereSettingsPaneView.height(for: .browsing)), group: .browsing)
         },
         Page(id: "privacy", title: "Privacy", glyph: .lock, height: { AereSettingsPaneView.height(for: .privacy) }) {
-            AereSettingsPaneView(frame: NSRect(x: 0, y: 0, width: width, height: AereSettingsPaneView.height(for: .privacy)), group: .privacy)
+            AereSettingsPaneView(frame: NSRect(x: 0, y: 0, width: pageWidth, height: AereSettingsPaneView.height(for: .privacy)), group: .privacy)
         },
         Page(id: "shortcuts", title: "Shortcuts", glyph: .keyboard, height: { 600 }) { ShortcutsEditorView(frame: .zero) },
-        Page(id: "siteSearch", title: "Site Search", glyph: .magnifier, height: { 600 }) { SiteSearchEditorView(frame: .zero) },
-        Page(id: "ai", title: "AI", glyph: .sparkle, height: { AISettingsPageView.height() }) {
-            AISettingsPageView(frame: NSRect(x: 0, y: 0, width: width, height: AISettingsPageView.height()))
+        Page(id: "siteSearch", title: "Search Keywords", glyph: .magnifier, height: { 600 }) { SiteSearchEditorView(frame: .zero) },
+        Page(id: "ai", title: "On-Device AI", glyph: .sparkle, height: { AISettingsPageView.height() }) {
+            AISettingsPageView(frame: NSRect(x: 0, y: 0, width: pageWidth, height: AISettingsPageView.height()))
         },
         // (M18) Agents: their own module, separate from on-device AI (Agents/Settings/AgentsSettingsPage.swift).
-        Page(id: "agents", title: "Agents", glyph: .terminal, height: { AgentsSettingsPage.height() }) {
+        Page(id: "agents", title: "AI Agents", glyph: .terminal, height: { AgentsSettingsPage.height() }) {
             AgentsSettingsPage.makeView()
         },
     ]
 
-    /// One tab's width: eight tabs and their gaps fit in `width` (78 with seven, 86 with six).
-    static let tabWidth: CGFloat = 76
-    static let stripHeight: CGFloat = 76
-    /// Wide enough for the shortcuts list (name, recorder, Reset) and eight tabs (8 × 76 + 7 × 4 = 636; was 576 with
-    /// seven).
-    static let width: CGFloat = 648
+    /// (Settings redesign) The tabs are a sidebar down the left, so the window is wide and short instead of a tall
+    /// column under a strip of eight tabs. The sidebar's width.
+    static let sidebarWidth: CGFloat = 192
+    /// A tab row in the sidebar: its width (the sidebar less its margins), its height and the gap between rows.
+    static let tabWidth: CGFloat = sidebarWidth - 2 * sidebarMargin
+    static let tabHeight: CGFloat = 38
+    static let tabGap: CGFloat = 4
+    static let sidebarMargin: CGFloat = 14
+    /// The width pages are laid out at (right of the sidebar). Pages lay their settings out in two columns where they
+    /// can, so this is wider than the old single column (648).
+    static let pageWidth: CGFloat = 700
+    /// The window's content width: the sidebar and the page.
+    static let width: CGFloat = sidebarWidth + pageWidth
+    /// The sidebar's own height: every tab, with margins (the window is never shorter).
+    static var sidebarHeight: CGFloat {
+        2 * sidebarMargin + 4 + CGFloat(pages.count) * tabHeight + CGFloat(pages.count - 1) * tabGap
+    }
     /// The default length of a tab switch.
     static let defaultTransitionDuration: TimeInterval = AereMotion.Timing.settingsTab
 
@@ -186,11 +198,11 @@ final class AereSettingsTabsView: NSView {
 
     static func size(for id: String) -> NSSize {
         let height = pages.first { $0.id == id }?.height() ?? pages[0].height()
-        return NSSize(width: width, height: stripHeight + height)
+        return NSSize(width: width, height: max(sidebarHeight, height))
     }
 
-    /// The shortest the window's content may be made by hand: the strip and a few rows of the page.
-    static let minimumContentHeight: CGFloat = stripHeight + 200
+    /// The shortest the window's content may be made by hand: the whole sidebar.
+    static var minimumContentHeight: CGFloat { sidebarHeight }
     /// Space left free above and below a window that fills the screen's height.
     static let screenMargin: CGFloat = 12
 
@@ -213,13 +225,13 @@ final class AereSettingsTabsView: NSView {
 
     /// The tallest page (a window that has to hold any of them).
     static var size: NSSize {
-        NSSize(width: width, height: stripHeight + pages.map { $0.height() }.max()!)
+        NSSize(width: width, height: max(sidebarHeight, pages.map { $0.height() }.max()!))
     }
 
     private(set) var selectedPageID: String
     private(set) var tabButtons: [SettingsTabButton] = []
     private var pageViews: [String: AereSettingsPage] = [:]
-    /// (#1406) Each page sits in a scroll view below the strip, so a page taller than the window scrolls.
+    /// (#1406) Each page sits in a scroll view right of the sidebar, so a page taller than the window scrolls.
     private var pageScrollers: [String: NSScrollView] = [:]
     /// A tab switch is animating.
     private(set) var isTransitioning = false
@@ -262,8 +274,7 @@ final class AereSettingsTabsView: NSView {
     /// The scroll view that holds page `id` (made with the page).
     private func scroller(for id: String, page view: AereSettingsPage) -> NSScrollView {
         if let scroller = pageScrollers[id] { return scroller }
-        let scroller = NSScrollView(frame: NSRect(x: 0, y: Self.stripHeight, width: bounds.width,
-                                                  height: max(0, bounds.height - Self.stripHeight)))
+        let scroller = NSScrollView(frame: scrollerFrame)
         scroller.drawsBackground = false
         scroller.contentView.drawsBackground = false
         scroller.borderType = .noBorder
@@ -382,15 +393,17 @@ final class AereSettingsTabsView: NSView {
         window.contentMaxSize = NSSize(width: Self.width, height: Self.size(for: selectedPageID).height)
     }
 
-    /// The area below the strip that pages scroll in.
-    private var scrollerFrame: NSRect {
-        NSRect(x: 0, y: Self.stripHeight, width: bounds.width, height: max(0, bounds.height - Self.stripHeight))
+    /// The area right of the sidebar that pages scroll in.
+    var scrollerFrame: NSRect {
+        NSRect(x: Self.sidebarWidth, y: 0, width: max(0, bounds.width - Self.sidebarWidth), height: bounds.height)
     }
 
-    /// Page `id`'s frame inside its scroll view: the view's width, the page's own height.
+    /// Page `id`'s frame inside its scroll view: the page area's width, the page's own height (at least the visible
+    /// height, so a page shorter than the sidebar still hangs from the top and its paper fills the area).
     private func pageFrame(_ id: String) -> NSRect {
         let height = Self.pages.first { $0.id == id }?.height() ?? 0
-        return NSRect(x: 0, y: 0, width: bounds.width, height: height)
+        let width = max(0, bounds.width - Self.sidebarWidth)
+        return NSRect(x: 0, y: 0, width: width, height: max(height, bounds.height))
     }
 
     /// Re-reads the visible page (the Settings window was shown again).
@@ -403,15 +416,13 @@ final class AereSettingsTabsView: NSView {
 
     override func layout() {
         super.layout()
-        let gap: CGFloat = 4
-        let total = CGFloat(tabButtons.count) * Self.tabWidth + CGFloat(tabButtons.count - 1) * gap
-        var x = (bounds.width - total) / 2
+        var y = Self.sidebarMargin + 4
         for button in tabButtons {
-            button.frame = NSRect(x: x, y: 8, width: Self.tabWidth, height: 58)
-            x += Self.tabWidth + gap
+            button.frame = NSRect(x: Self.sidebarMargin, y: y, width: Self.tabWidth, height: Self.tabHeight)
+            y += Self.tabHeight + Self.tabGap
         }
-        // Pages keep their own height inside a scroll view that fills the space below the strip (#1406): a page
-        // taller than the window scrolls, a shorter one hangs from the strip.
+        // Pages keep their own height inside a scroll view that fills the space right of the sidebar (#1406): a page
+        // taller than the window scrolls, a shorter one hangs from the top.
         for page in Self.pages {
             guard let scroller = pageScrollers[page.id], scroller.superview === self, let view = pageViews[page.id] else { continue }
             scroller.frame = scrollerFrame
@@ -431,9 +442,13 @@ final class AereSettingsTabsView: NSView {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         ScribbleTexture.fillPaper(ctx, rect: bounds, dark: dark, scale: window?.backingScaleFactor ?? 2)
-        let y = Self.stripHeight - 1
+        // The sidebar: a faint wash and a hand-drawn rule between it and the page.
+        let sidebar = CGRect(x: 0, y: 0, width: Self.sidebarWidth, height: bounds.height)
+        ctx.setFillColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark).copy(alpha: 0.12)!)
+        ctx.fill(sidebar)
+        let x = Self.sidebarWidth - 1
         ctx.addPath(ScribblePen.curve(through: ScribblePen.linePoints(
-            from: CGPoint(x: 16, y: y), to: CGPoint(x: bounds.width - 16, y: y),
+            from: CGPoint(x: x, y: 14), to: CGPoint(x: x, y: bounds.height - 14),
             seed: AereTheme.seed(for: "settingsTabs.rule"), wobble: 0.5)).cgPath)
         ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
         ctx.setLineWidth(AereTheme.hairline)

@@ -8,7 +8,7 @@ import XCTest
 extension AgentSettingsE2ETests {
     func testReviewAccountsRefreshOnlyInAWindowWithAgentsOn() throws {
         XCTAssertFalse(AereSettings.shared.agentsEnabled)
-        let page = AgentsSettingsPageView(frame: NSRect(x: 0, y: 0, width: AereSettingsTabsView.width, height: 600))
+        let page = AgentsSettingsPageView(frame: NSRect(x: 0, y: 0, width: AereSettingsTabsView.pageWidth, height: 600))
         // The section reads once when it is built (it is also used on its own); the page adds nothing out of a window.
         let base = page.accounts.refreshCount
         XCTAssertLessThanOrEqual(base, 1, "built out of a window: no extra accounts reads")

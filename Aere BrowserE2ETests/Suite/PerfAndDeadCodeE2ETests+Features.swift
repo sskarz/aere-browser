@@ -868,9 +868,9 @@ extension PerfAndDeadCodeE2ETests {
         let all = fields(in: pane)
         let expected = ["Show the sidebar on the right", "Show New Easel button in the sidebar", "Check for updates automatically",
                         "Block ads and trackers in every Space", "Always reduce motion", "Ask where to save each download",
-                        "Download and use EasyList & EasyPrivacy", "Allow websites to ask to send notifications",
-                        "Offer to save and fill addresses", "Picture in picture when you leave a playing video",
-                        "Match the display's refresh rate (up to 120 Hz)"]
+                        "Use extra blocking lists (EasyList & EasyPrivacy)", "Allow websites to ask to send notifications",
+                        "Offer to save and fill addresses", "Keep a playing video in a floating window when you switch tabs",
+                        "Smoother scrolling on 120 Hz displays"]
         for text in expected {
             let matches = all.filter { $0.stringValue == text }
             XCTAssertEqual(matches.count, 1, "'\(text)' appears once")

@@ -212,6 +212,20 @@ class AgentsSectionView: NSView {
 
     func height(forWidth width: CGFloat) -> CGFloat { 0 }
 
+    /// (Settings redesign) False when the page groups this section under a shared header ("What agents can do"):
+    /// the section's own title is hidden and takes no room.
+    var showsHeader = true {
+        didSet { headerLabel.isHidden = !showsHeader; relayout() }
+    }
+
+    /// Lays out the header (when shown); returns where the content starts.
+    func headerBlock(width: CGFloat, apply: Bool) -> CGFloat {
+        guard showsHeader else { return 0 }
+        let headerHeight = ceil(headerLabel.fittingSize.height)
+        if apply { headerLabel.frame = NSRect(x: 0, y: 0, width: width, height: headerHeight) }
+        return headerHeight + 8
+    }
+
     func relayout() {
         needsLayout = true
         onNeedsRelayout?()

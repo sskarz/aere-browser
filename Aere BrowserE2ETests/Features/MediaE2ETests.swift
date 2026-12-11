@@ -23,6 +23,7 @@ final class MediaE2ETests: AereE2ETestCase {
         // (PiP build, #918) Static hooks the miniplayer tests set.
         VideoOnlyPresentation.forcedUnavailableReason = nil
         BrowserWindowController.awayFromScreenOverride = [:]
+        WebKitTab.elementFullscreenOverride = [:]
         MiniplayerController.videoOnlyTimeout = MiniplayerController.defaultVideoOnlyTimeout
         MiniplayerPointer.resetForTests()
         MiniplayerCursorPolicy.resetForTests()
