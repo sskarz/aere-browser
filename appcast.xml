@@ -5,6 +5,20 @@
         <link>https://raw.githubusercontent.com/sskarz/aere-browser/main/appcast.xml</link>
         <language>en</language>
         <item>
+            <title>Aere Browser 1.0.0 (v1.0.0-beta.17)</title>
+            <pubDate>Fri, 11 Dec 2026 19:16:52 +0000</pubDate>
+            <sparkle:version>618</sparkle:version>
+            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.17</link>
+            <description sparkle:format="markdown"><![CDATA[- Agent pane (⇧⌘A): chat with a coding agent docked beside the page, with Watch mode on its live tab.
+- Back / forward swipe no longer shows a blank page.
+- t.co links on X open again instead of being blocked.
+- Miniplayer pinch follows your fingers both ways.
+]]></description>
+            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.17/Aere-Browser-1.0.0-618.dmg" length="21214119" type="application/octet-stream" sparkle:edSignature="JSD1yIPb9LuH4n79FxAq2WxieJ8OXQjFY/u55UwMez7v87rOKMEBlOUMp58QEXtZWcP3x6Eb/H/YdR4KvD/IAw=="/>
+        </item>
+        <item>
             <title>Aere Browser 1.0.0 (v1.0.0-beta.16)</title>
             <pubDate>Fri, 11 Dec 2026 17:01:07 +0000</pubDate>
             <sparkle:version>616</sparkle:version>
@@ -105,17 +119,6 @@
             <description sparkle:format="markdown"><![CDATA[**Beta 6:** onboarding brought up to date — search suggestions switch, the privacy protections that are always on, and pointers to ⌃Tab and the Library (⇧⌘L).
 ]]></description>
             <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.6/Aere-Browser-1.0.0-589.dmg" length="15413004" type="application/octet-stream" sparkle:edSignature="nCsUuEqodqSZCB1PzOqvivVxTYu+nBiRrKWaEZH4oT7sVtGUcca+O7WenMadoUMEEOo6iwns3g8a1TdNRnoGAA=="/>
-        </item>
-        <item>
-            <title>Aere Browser 1.0.0 (v1.0.0-beta.5)</title>
-            <pubDate>Thu, 10 Dec 2026 22:31:46 +0000</pubDate>
-            <sparkle:version>587</sparkle:version>
-            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.5</link>
-            <description sparkle:format="markdown"><![CDATA[**Beta 5:** Aere now updates itself. New builds download in the background and install when you quit.
-]]></description>
-            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.5/Aere-Browser-1.0.0-587.dmg" length="15403324" type="application/octet-stream" sparkle:edSignature="gesQLLPLyz6ZttVzYUak3+g3R7F+qSCSAOlzsDALN8VVpj7ybsoG2QBGY2tnuwP5Lc6srSqzXVfWgMd/U2mDAw=="/>
         </item>
     </channel>
 </rss>
