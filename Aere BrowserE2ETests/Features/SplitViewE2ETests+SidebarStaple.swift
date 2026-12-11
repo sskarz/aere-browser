@@ -43,7 +43,7 @@ extension SplitViewE2ETests {
         // A tab in a folder doesn't leave it: only the tabs sharing the first one's parent are stapled.
         let nested = [entry(0), entry(6, tab: false), entry(1, parent: folder), entry(2, parent: folder), entry(3)]
         result = SplitStapling.arrange(nested, splits: [(g, [ids[0], ids[2], ids[3]])])
-        XCTAssertEqual(result.order.map { ids[$0] }, [ids[0], ids[3], ids[6], ids[1], ids[2]])
+        XCTAssertEqual(result.order.map { nested[$0].id }, [ids[0], ids[3], ids[6], ids[1], ids[2]])
         XCTAssertEqual(result.runs.first?.itemIDs, [ids[0], ids[3]], "The folder's tab stays in its folder, outside the card")
         // Only one tab of the split here (the other is in another section, or hidden): no card, no move.
         result = SplitStapling.arrange(flat, splits: [(g, [ids[2], UUID()])])
