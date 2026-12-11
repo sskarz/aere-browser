@@ -5,6 +5,17 @@
         <link>https://raw.githubusercontent.com/sskarz/aere-browser/main/appcast.xml</link>
         <language>en</language>
         <item>
+            <title>Aere Browser 1.0.0 (v1.0.0-beta.16)</title>
+            <pubDate>Fri, 11 Dec 2026 17:01:07 +0000</pubDate>
+            <sparkle:version>616</sparkle:version>
+            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.16</link>
+            <description sparkle:format="markdown"><![CDATA[- Open local HTML files from Finder (Open With ▸ Aere Browser) as tabs.
+]]></description>
+            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.16/Aere-Browser-1.0.0-616.dmg" length="19240644" type="application/octet-stream" sparkle:edSignature="FX0yaAXW+WzfVHiJhH2UESzKuU8b1UewFjA7qHOqpHF14aEfhYQCnGaU/lU02lqp0Tj7BoBDl+XVw8lYPKdBBA=="/>
+        </item>
+        <item>
             <title>Aere Browser 1.0.0 (v1.0.0-beta.15)</title>
             <pubDate>Fri, 11 Dec 2026 12:33:46 +0000</pubDate>
             <sparkle:version>612</sparkle:version>
