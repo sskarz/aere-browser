@@ -1642,7 +1642,9 @@ extension WebKitTab: WKUIDelegate {
         case .cameraAndMicrophone: permissions = [.camera, .microphone]
         @unknown default: permissions = [.camera, .microphone]
         }
-        handlePermissionRequest(permissions, origin: Self.originString(origin), displayHost: origin.host) { granted in
+        handlePermissionRequest(permissions, origin: Self.originString(origin), displayHost: origin.host) { [weak self] granted in
+            // (2026-12-11) A page allowed to capture is a call: its media may play (Google Meet's "Camera is starting").
+            if granted, let self { AutoplayApplier.allowPlaybackForCapture(in: self) }
             decisionHandler(granted ? .grant : .deny)
         }
     }
