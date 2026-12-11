@@ -5,6 +5,21 @@
         <link>https://raw.githubusercontent.com/sskarz/aere-browser/main/appcast.xml</link>
         <language>en</language>
         <item>
+            <title>Aere Browser 1.0.0 (v1.0.0-beta.9)</title>
+            <pubDate>Fri, 11 Dec 2026 06:50:38 +0000</pubDate>
+            <sparkle:version>598</sparkle:version>
+            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.9</link>
+            <description sparkle:format="markdown"><![CDATA[## Beta 9
+
+- **Tidy Tabs works on small Todays.** With fewer than 12 tabs the on-device model now reads the tabs itself; before, a small Today never reached the model and reported "Tidied 0 tabs into 0 folders". When nothing belongs together it now says so and moves nothing.
+- **Downloads button shows activity:** progress while files download and a short finish mark when one completes. Tooltips follow their button's current label (a finished download no longer says "Cancel Download").
+- On-device AI requests are now logged so problems can be traced.
+]]></description>
+            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.9/Aere-Browser-1.0.0-598.dmg" length="15617736" type="application/octet-stream" sparkle:edSignature="siSHuDZZx4dYYppKc28CkpszYh5OZrxnnZ0MjmVGXUOGzz+jibYmkar3scTLVfmpRfNKMj5/aAQ5Pr4kz6weDQ=="/>
+        </item>
+        <item>
             <title>Aere Browser 1.0.0 (v1.0.0-beta.8)</title>
             <pubDate>Fri, 11 Dec 2026 06:23:06 +0000</pubDate>
             <sparkle:version>593</sparkle:version>
