@@ -1300,6 +1300,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                 return .init(id: item.id, kind: .folder(name: item.title, isExpanded: item.isExpanded), depth: 0)
             }
         }
+        // (Split staples) Each split's tabs sit together in one card (presentation only: the stored order is kept).
+        let splits = workspace.splitGroups.filter { $0.spaceID == space.id }.map { (id: $0.id, itemIDs: $0.itemIDs) }
+        content.applySplitStaples(splits) { [workspace] in workspace.items[$0]?.parentID }
         content.spaces = workspace.visibleSpaces.map { space in
             if let preview = spaceColorPreview, preview.spaceID == space.id {
                 return .init(id: space.id, name: space.name, theme: preview.theme, color: preview.color, icon: space.icon)

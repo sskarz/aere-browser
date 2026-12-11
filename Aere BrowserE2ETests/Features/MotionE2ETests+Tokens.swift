@@ -38,6 +38,7 @@ extension MotionE2ETests {
             .tabSwitch: t.tabSwitch, .overlayIn: t.overlayIn, .overlayOut: t.overlayOut, .commandBarIn: t.commandBarIn,
             .commandBarOut: t.commandBarOut, .peekIn: t.peekIn, .peekOut: t.peekOut, .sidebarRows: t.sidebarRows,
             .findBarIn: t.findBarIn, .findBarOut: t.findBarOut, .captureIn: t.captureIn, .captureOut: t.captureOut,
+            .splitStapleIn: t.splitStapleIn, .splitStapleOut: t.splitStapleOut, .splitCursor: t.splitCursor,
         ]
         for kind in AereMotion.Kind.allCases { XCTAssertEqual(kind.duration, expected[kind], "\(kind)") }
         // A swipe's settle runs 0.12 ... 0.25 s.

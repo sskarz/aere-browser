@@ -80,7 +80,7 @@ LittleArcPanel (NSPanel, aere.littleArcPanel) ── toolbar + TabPaneView
 - The focused pane is the window's selected tab. It shows the one red accent, a cursor-red underline under its title, and has accessibility value `"focused"`.
 - ⌘L, ⌘F, zoom, reload and the Command Bar act on the focused pane.
 - A mouse-down in another pane focuses it. `BrowserWindow.sendEvent` → `noteMouseDown` → `paneIndex(atWindowPoint:)`.
-- Selecting a tab that is in a split shows the whole split. Sidebar rows of the other panes are drawn as outlined, unshadowed cards.
+- Selecting a tab that is in a split shows the whole split. (2026-12-11) The split's tabs share one card in the sidebar (`split-staples.md`); a partner outside that card (another folder or section) is still drawn as an outlined, unshadowed card.
 
 ---
 

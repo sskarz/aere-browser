@@ -54,6 +54,8 @@ struct SidebarContent {
     var selectedID: UUID?
     /// Tabs shown with the selected one in its Split View.
     var splitIDs: Set<UUID> = []
+    /// (Split staples) The cards that hold each split's tabs (`applySplitStaples`, SplitStaples.swift).
+    var staples: [SidebarStaple] = []
 }
 
 /// Something in the sidebar that has a context menu.
@@ -164,6 +166,9 @@ final class SidebarView: FlippedDrawnView {
         }
     }
     private(set) var content = SidebarContent()
+    /// (Split staples) One card per split's run of rows, by `SidebarStaple.key` (SplitStaples.swift).
+    var stapleViews: [String: SplitStapleView] = [:]
+    var stapleRun: AereMotion.Run?
 
     // (M9) Drag and drop (SidebarDragAndDrop.swift).
     /// Whether an item may be dropped on a target (Workspace rules); set by the window.
@@ -427,6 +432,7 @@ final class SidebarView: FlippedDrawnView {
     func apply(_ content: SidebarContent) {
         // (#487) Where every row is now, to slide the survivors from there once the list is laid out again.
         let before = rowPositions()
+        let staplesBefore = stapleSnapshots()
         let sameSpace = !before.isEmpty && self.content.currentSpaceID == content.currentSpaceID
         // (#1023) A Space switch keeps the rows it takes away (see `parkedRows`); any other change drops them.
         // Not when the Space left is gone (deleted with its tabs).
@@ -526,6 +532,7 @@ final class SidebarView: FlippedDrawnView {
         for view in newPinned where view.superview !== pinnedSection { pinnedSection.addSubview(view) }
         for row in newToday where row.superview !== todaySection { todaySection.addSubview(row) }
         pinnedPlaceholder.isHidden = !content.pinned.isEmpty
+        let goneStaples = syncStapleViews()
 
         setSpaces(content.spaces, current: content.currentSpaceID)
         profileSelector.configure(name: content.profileName, isIncognito: content.isIncognito)
@@ -536,6 +543,7 @@ final class SidebarView: FlippedDrawnView {
         needsLayout = true
         layoutSubtreeIfNeeded()
         if sameSpace { blendRows(from: before) }
+        animateStaples(from: staplesBefore, gone: goneStaples, animated: sameSpace)
         let selectedEasel = (pinnedRows + todayRows).first {
             ($0 as? EaselRowView)?.isSelected == true || ($0 as? NoteRowView)?.isSelected == true
         }
@@ -886,6 +894,7 @@ final class SidebarView: FlippedDrawnView {
             ty += TabRowView.height + spacing + 1
         }
         todaySection.frame = NSRect(x: 0, y: todayTop, width: width, height: ty)
+        layoutStaples()
         let contentHeight = todaySection.frame.maxY + 8
         listView.frame = NSRect(x: 0, y: 0, width: width, height: max(contentHeight, scrollView.contentSize.height))
         scrollView.verticalScrollElasticity = contentHeight > scrollView.contentSize.height + 1 ? .allowed : .none

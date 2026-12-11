@@ -53,6 +53,15 @@ final class SplitViewE2ETests: AereE2ETestCase {
         try await freshScenario("AdversarialM15a.testReplaceDropsRefusalsRapidBackAndForthAndRelaunch") { try await self.adversarialM15a_replaceDropsRefusalsRapidBackAndForthAndRelaunch() }
     }
 
+    /// (Split staples) A split's tabs share one sidebar card: grouping rules, focus cursor, resting look, a third pane,
+    /// leaving the split, the grow / stitch / hop / fold motion and Reduce Motion.
+    func testSidebarStapledSplitCard() async throws {
+        splitStaples_groupingRules()
+        try await freshScenario("SplitStaples.cardGroupsShowsFocusAndRestsAndLeaves", first: true) { try await self.splitStaples_cardGroupsShowsFocusAndRestsAndLeaves() }
+        try await freshScenario("SplitStaples.motionGrowsStitchesHopsAndFolds") { try await self.splitStaples_motionGrowsStitchesHopsAndFolds() }
+        try await freshScenario("SplitStaples.reduceMotionFadesOnly") { try await self.splitStaples_reduceMotionFadesOnly() }
+    }
+
     // MARK: - From SplitViewSmokeE2ETests
     // M5 / F3.1 Split View: 2–4 live tabs side by side in the page card. Every check that matters proves the
     // web views were reparented, not reloaded: `#load-token`, typed input values and the fixture request log.
