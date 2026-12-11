@@ -286,6 +286,39 @@ final class RealTidyTabsQualityE2ETests: AereE2ETestCase {
 
     // MARK: Suites
 
+    /// (#1415) Small Todays like the owner's (six mixed tabs, two from one vendor's account / developer pages), through
+    /// the shipped `.auto` path with the real embedder and model. Invented titles of the same shape. Prints what each run
+    /// grouped; asserts only that every run gives an answer (a valid plan or "no groups"), never a failure.
+    func testSmallTodays() async throws {
+        let sets: [(String, [(String, String)])] = [
+            ("mixed6", [("Sign-In & Security", "account.example-vendor.com"),
+                        ("Certificates, Identifiers & Profiles", "developer.example-vendor.com"),
+                        ("Presentation Templates 2025", "files.example-share.com"),
+                        ("Smart Glasses with an Assistant", "blog.example-press.com"),
+                        ("How we saved 100 terabytes of storage", "blog.example-cdn.com"),
+                        ("Password Manager for Teams", "example-vault.com")]),
+            ("pairs6", [("Pasta carbonara recipe", "example-food.com"), ("Easy weeknight lasagna", "example-recipes.com"),
+                        ("Flights to Rome in May", "example-air.com"), ("Rome hotel near the Pantheon", "example-stay.com"),
+                        ("Swift concurrency guide", "example-docs.com"), ("Tonight's basketball scores", "example-sports.com")]),
+        ]
+        for (name, list) in sets {
+            let tabs = list.enumerated().map { TidyTab(id: "t\($0.offset)", title: $0.element.0, host: $0.element.1) }
+            for run in 0..<3 {
+                let planner = TidyTabsPlanner(service: ai, isIncognito: false, deadline: Date().addingTimeInterval(120), strategy: .auto)
+                planner.embedder = Self.realEmbedder
+                let started = Date()
+                do {
+                    let outcome = try await planner.plan(for: tabs, hadExistingGroups: false)
+                    let groups = outcome.plan.groups.map { "\($0.name)=\($0.ids.joined(separator: ","))" }.joined(separator: " ")
+                    tidyLog("M16-TIDY-SMALL set=\(name) run=\(run) calls=\(outcome.calls) seconds=\(String(format: "%.1f", Date().timeIntervalSince(started))) groups=[\(groups)]")
+                } catch {
+                    tidyLog("M16-TIDY-SMALL set=\(name) run=\(run) error=\(error)")
+                    XCTFail("\(name) run \(run): \(error)")
+                }
+            }
+        }
+    }
+
     func testClear16() async throws {
         for strategy in strategies {
             let measures = await report(TidyFixtures.clear16(), strategy: strategy, runs: max(5, runCount))

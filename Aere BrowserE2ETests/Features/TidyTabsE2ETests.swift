@@ -27,6 +27,7 @@ final class TidyTabsE2ETests: AereE2ETestCase {
         TidyTabsPlanner.clusterThreshold = 0.20
         TidyTabsPlanner.maxTabsPerCall = 40
         TidyTabsPlanner.maxCalls = 10
+        TidyTabsPlanner.embedMinimumTabs = 12
         HistoryVectorIndex.embedderOverride = nil
     }
 
@@ -53,6 +54,9 @@ final class TidyTabsE2ETests: AereE2ETestCase {
         embedder.synonyms = table
         HistoryVectorIndex.embedderOverride = embedder
         TidyTabsWindowState.defaultStrategy = .auto
+        // These scenarios exercise the embedding pipeline on handfuls of tabs; the app sends fewer than 12 to the model
+        // directly (#1415), covered by `testSmallTodayAsksTheModelAndNoGroupsIsSaidPlainly`.
+        TidyTabsPlanner.embedMinimumTabs = 0
         _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
         enableAI()
     }
@@ -569,6 +573,38 @@ final class TidyTabsE2ETests: AereE2ETestCase {
         }
     }
 
+    /// (#1415, owner's report) A small Today with embeddings available went to clustering, found no cluster and ended with no
+    /// model call and "Tidied 0 tabs into 0 folders". Below `embedMinimumTabs` the model reads the tabs itself, and a run
+    /// that groups nothing says so and moves nothing.
+    func testSmallTodayAsksTheModelAndNoGroupsIsSaidPlainly() async throws {
+        tidyFreshEmbeddings()
+        TidyTabsPlanner.embedMinimumTabs = 12
+        try sixTabs()
+        let before = try todaySnapshot()
+        let result = try await runTidy()
+        guard case .applied = result else { return XCTFail("Six related tabs are grouped by the model: \(result)") }
+        XCTAssertEqual(fakeAI.requests.map(\.taskID), [AITask.tidyVocab.id, AITask.tidyAssign.id],
+                       "Fewer than 12 tabs go to the model directly, not to clustering")
+        try browser.undoTidy()
+        XCTAssertEqual(try todaySnapshot(), before)
+
+        // The model finds nothing in common: "no groups", nothing moves, no undo notice, an honest notice.
+        fakeAI.reset()
+        fakeAI.respond(to: .tidyVocab, with: .json(#"{"categories":[]}"#))
+        let none = try await runTidy()
+        XCTAssertEqual(none, .noGroupsFound)
+        try assertUntouched(before)
+        XCTAssertEqual(try browser.rootView.pageNotice.message, "These tabs don't share a topic, so nothing moved.")
+
+        // At 12+ tabs the embedding pipeline runs; when nothing clusters it still asks the model (one call's worth of tabs).
+        fakeAI.reset()
+        TidyTabsPlanner.clusterThreshold = 0.99  // nothing clusters
+        try manyTabs(6)
+        let large = try await runTidy()
+        XCTAssertNotEqual(large, .noGroupsFound, "Twelve tabs in three topics still get grouped by the model")
+        XCTAssertTrue(fakeAI.requests.map(\.taskID).contains(AITask.tidyVocab.id), "No cluster → the model reads the tabs")
+    }
+
     /// The groups strategy on its own task (was the partition strategy), auto asks for categories then assigns every tab, auto uses groups and a merge pass when batched, vocabulary and assignment answers are filtered and bounded.
     ///
     /// Merged from: AdversarialTidyTabsE2ETests.testThePartitionStrategyStillWorksOnItsOwnTask, AdversarialTidyTabsE2ETests.testTheAutoStrategyAsksForCategoriesThenAssignsEveryTab, AdversarialTidyTabsE2ETests.testAutoUsesGroupsAndAMergePassWhenTheListNeedsBatches, AdversarialTidyTabsE2ETests.testVocabularyAndAssignmentAnswersAreFilteredAndBounded.
@@ -585,7 +621,8 @@ final class TidyTabsE2ETests: AereE2ETestCase {
             XCTAssertEqual(fakeAI.requests.map(\.taskID), [AITask.tidyGroups.id])
             script(#"{"groups":[]}"#)
             let again = try await runTidy()
-            XCTAssertEqual(again, .failed("malformedOutput"), "Existing folders can't be dissolved by an empty answer")
+            // (#1415) An empty answer is "no groups": nothing moves, the folders stay, and the notice says so.
+            XCTAssertEqual(again, .noGroupsFound, "Existing folders can't be dissolved by an empty answer")
         }
         // The model-only pipeline (what runs without embedding assets): a vocabulary call, then one assignment call (names
         // consistent by construction). The default with embeddings is covered by `TidyEmbeddingsE2ETests`.
@@ -646,7 +683,8 @@ final class TidyTabsE2ETests: AereE2ETestCase {
             XCTAssertEqual(workspaceFolders().count, 3)
             script(#"{"groups":[]}"#)
             let result = try await runTidy()
-            XCTAssertEqual(result, .failed("malformedOutput"))
+            // (#1415) Reported as "no groups" (it was "malformed"); the folders stay either way.
+            XCTAssertEqual(result, .noGroupsFound)
             XCTAssertEqual(try todaySnapshot(), tidied, "Existing folders are never dissolved by an empty answer")
         }
         try await scenario("AdversarialTidyTabsE2ETests.testATabOpenedWhileTheModelWorksDiscardsTheResult") {

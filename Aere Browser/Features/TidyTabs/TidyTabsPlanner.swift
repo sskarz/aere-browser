@@ -60,6 +60,11 @@ final class TidyTabsPlanner {
     static var rejectionHook: ((String, String) -> Void)?
     /// The cosine threshold (of mean-centred vectors) for clustering.
     static var clusterThreshold: Float = 0.20
+    /// (#1415) Below this many tabs `.auto` lets the model read every tab (vocabulary + assignment) instead of clustering
+    /// embeddings first: meaning alone misses what a person groups by site or product (account.apple.com and
+    /// developer.apple.com scored −0.11 after centring on the owner's Today, measured with the real embedder), and with no
+    /// cluster the model was never asked. One call's worth of tabs is cheap for the model.
+    static var embedMinimumTabs = 12
     /// Tests turn the embedding path off to exercise the model-only pipeline.
     static var usesEmbeddings = true
     /// The embedder the embedding pipeline uses (nil: it falls back to the model-only pipeline).
@@ -106,7 +111,11 @@ final class TidyTabsPlanner {
         if strategy == .auto {
             // The shipped default: tabs clustered by meaning in code, one call names the clusters, one places the leftovers.
             // Without embedding assets (or with embeddings off) the earlier pipeline: vocabulary + assignment, or batches.
-            if canEmbed { strategy = .embedRefine } else { strategy = tabs.count <= Self.maxTabsPerCall ? .vocab : .groups }
+            if canEmbed, tabs.count >= Self.embedMinimumTabs {
+                strategy = .embedRefine
+            } else {
+                strategy = tabs.count <= Self.maxTabsPerCall ? .vocab : .groups
+            }
         }
         switch strategy {
         case .embedRefine:
@@ -143,6 +152,9 @@ final class TidyTabsPlanner {
     }
 
     private static func finish(_ plan: TidyPlan, ids: [String], hadExistingGroups: Bool) throws -> TidyPlan {
+        // (#1415) No groups is an answer ("these tabs don't share a topic"), not a malformed one: the command applies
+        // nothing and says so. Only a plan that groups something is validated (dissolving every existing folder included).
+        if plan.groups.isEmpty { return TidyPlan(groups: [], ungrouped: ids) }
         do { return try TidyPlanValidator.validate(plan, ids: ids, hadExistingGroups: hadExistingGroups) }
         catch { throw AIFailure.malformedOutput }
     }
@@ -203,6 +215,8 @@ final class TidyTabsPlanner {
         // The mod's strict check first; then the same check on a repaired near miss (what the on-device model gets wrong).
         do {
             let plan = try TidyPlanValidator.decodeGroupsOnly(json: raw, ids: ids)
+            // (#1415) "No groups" is an answer: nothing moves (so no existing folder is dissolved) and the command says so.
+            if plan.groups.isEmpty { strictAnswers += 1; return TidyPlan(groups: [], ungrouped: ids) }
             let valid = try TidyPlanValidator.validate(plan, ids: ids, hadExistingGroups: hadExistingGroups)
             // The prompt forbids catch-all groups; a valid answer that has one still goes through the repair (which drops it).
             if valid.groups.contains(where: { TidyPlanRepair.isCatchAll($0.name) || TidyPlanRepair.isRunaway($0, among: ids.count) }) {
@@ -439,6 +453,9 @@ final class TidyTabsPlanner {
             TidyClustering.cluster(centred, threshold: threshold, maximumSize: maximum)
         }.value.map { $0.map { present[$0] } }
         guard !clusters.isEmpty else {
+            // (#1415) Nothing close by meaning: let the model read the tabs when they fit one call, rather than ending
+            // with no model call at all.
+            if tabs.count <= Self.maxTabsPerCall { return try await planVocab(tabs, hadExistingGroups: hadExistingGroups) }
             return Outcome(plan: try Self.finish(TidyPlan(groups: [], ungrouped: ids), ids: ids, hadExistingGroups: hadExistingGroups),
                            calls: calls, batches: 0, usedMergePass: false)
         }

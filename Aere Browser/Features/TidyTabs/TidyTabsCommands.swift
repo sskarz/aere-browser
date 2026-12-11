@@ -29,6 +29,8 @@ final class TidyTabsWindowState {
         case applied(groups: Int, grouped: Int)
         case refused(String)
         case nothingToTidy
+        /// (#1415) The run worked but found no tabs that belong together; nothing moved.
+        case noGroupsFound
         case changedMeanwhile
         case cancelled
         case timedOut
@@ -201,6 +203,12 @@ extension BrowserWindowController {
               workspace.tidyCandidates(in: space).prefix(candidates.count).map(\.item.id) == candidates.map(\.item.id) else {
             end(.changedMeanwhile, batches: outcome.batches)
             rootView.pageNotice.show("Your tabs changed while tidying. Nothing moved.", kind: .problem)
+            return
+        }
+        // (#1415) "Tidied 0 tabs into 0 folders" read like success; say what happened instead.
+        guard !outcome.plan.groups.isEmpty else {
+            end(.noGroupsFound, batches: outcome.batches)
+            rootView.pageNotice.show("These tabs don't share a topic, so nothing moved.", kind: .problem)
             return
         }
         let byID = Dictionary(uniqueKeysWithValues: candidates.map { ($0.tab.id, $0.item.id) })

@@ -124,6 +124,10 @@ Fallbacks and guarantees: no embedding assets (never requested here) or `TidyTab
 
 Raw lines: `/tmp/m16-tidyq-<strategy>.txt` (embed, embedRefine, vocabEmbed, auto, embedsweep, attachsweep, heldout). Opt-in tests: `RealTidyEmbeddingSweepE2ETests` (embedding-only threshold sweep, held-out check; `M16-TIDY-EMBED` lines), `RealTidyTabsQualityE2ETests` (`AERE_TIDY_STRATEGIES=auto|groups|vocab|embedRefine` — the other strategies measured here (`partition`, `topics`, `vocabLists`, `refine`, `embed`, `vocabEmbed`) were removed from the app on 2026-12-09, so this page is their only record; `AERE_TIDY_CT` threshold (`AERE_TIDY_AT` went with `vocabEmbed`), `testHeldOut38`; env vars need the `TEST_RUNNER_` prefix).
 
+## Small Todays (#1415, 2026-12-10)
+
+Fewer than 12 tabs (`TidyTabsPlanner.embedMinimumTabs`) skip clustering: the model reads every tab (vocabulary call, then one assignment call). Mean-centring made every pair of a small set look unrelated, so the owner's six-tab Today never reached the model and the command reported "Tidied 0 tabs into 0 folders". At 12+ tabs clustering runs as before; when it finds no cluster and the tabs fit one call, the model-only path runs instead of stopping. A plan with no groups is `noGroupsFound`: nothing moves, no undo notice, `aere.pageNotice` says "These tabs don't share a topic, so nothing moved." (it used to be applied as a 0-tab tidy, or, with existing folders, reported as a malformed answer). Tests: `TidyTabsE2ETests.testSmallTodayAsksTheModelAndNoGroupsIsSaidPlainly`; opt-in `RealTidyTabsQualityE2ETests.testSmallTodays` (`M16-TIDY-SMALL` lines: two clear pairs grouped in 3/3 runs, six unrelated tabs "no groups" in 3/3, ~2.5 s, 2 calls).
+
 ## Raw results
 First round (partition / topics, older prompt; lines of the first groups run were lost when the log was overwritten, its numbers are in the table):
 ```

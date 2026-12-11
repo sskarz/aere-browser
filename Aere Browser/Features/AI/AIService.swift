@@ -380,7 +380,8 @@ final class AIService {
             label = "failed reason=\(Self.code(failure))"
         }
         metrics.tasks[request.task.id] = entry
-        Self.log.info("ai task=\(request.task.id, privacy: .public) result=\(label, privacy: .public)")
+        // (#1415) .notice, so macOS keeps it: at .info nobody could tell afterwards whether a feature reached the model.
+        Self.log.notice("ai task=\(request.task.id, privacy: .public) result=\(label, privacy: .public)")
         if isTesting {
             print("M16-METRIC task=\(request.task.id) result=\(label) firstSeconds=\(seconds.map { String(format: "%.3f", $0) } ?? "-") tokensIn=\(entry.tokensIn) tokensOut=\(entry.tokensOut)")
         }
