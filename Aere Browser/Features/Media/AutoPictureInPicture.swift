@@ -142,6 +142,9 @@ final class AutoPictureInPicture {
         guard enabled else { return }
         for id in previous.subtracting(now) {
             guard let tab = workspace.items[id]?.tab as? WebKitTab else { continue }
+            // (2026-12-11, fullscreen fix) A page in element fullscreen is on screen in WebKit's full-screen window;
+            // popping its video out would throw it out of fullscreen.
+            guard !tab.isInElementFullscreen else { continue }
             guard Self.shouldPopOut(tab.state.media, ownPictureInPicture: miniplayer.pictureInPictureIsOurs(of: tab)) else {
                 var inline = tab.state.media
                 inline?.isInPictureInPicture = false
