@@ -13,7 +13,7 @@ extension AgentSettingsE2ETests {
     }
 
     private func openAccountsSection() -> AccountsHarness {
-        let width = AereSettingsTabsView.width
+        let width = AereSettingsTabsView.pageWidth
         let section = AgentAccountsSectionView(frame: NSRect(x: 0, y: 0, width: width, height: 100))
         let height = section.height(forWidth: width)
         section.frame = NSRect(x: 0, y: 0, width: width, height: height)

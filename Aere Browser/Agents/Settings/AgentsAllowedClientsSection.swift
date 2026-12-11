@@ -29,13 +29,11 @@ final class AgentsAllowedClientsSection: AgentsSectionView {
 
     private var rows: [Row] = []
     let emptyLabel = ScribbleLabels.body("No agent is allowed without asking.", size: 12, swatch: .inkSecondary)
-    let noteLabel = ScribbleLabels.body("Agents you answered \"Always\" connect without the card. Only agents connected from "
-                                        + "Connect above can be remembered: each has its own key in its settings. Connecting one "
-                                        + "again gives it a new key and asks again; forget any you no longer use.",
+    let noteLabel = ScribbleLabels.body("Agents you answered \"Always\" for. Forget one and Aere asks it again next time.",
                                         size: 12, swatch: .inkSecondary)
 
     init() {
-        super.init(title: "Allowed agents", identifier: "aere.settings.agents.allowedClients")
+        super.init(title: "Agents that connect without asking", identifier: "aere.settings.agents.allowedClients")
         ScribbleLabels.identify(emptyLabel, "aere.settings.agents.allowedClientsEmpty")
         ScribbleLabels.identify(noteLabel, "aere.settings.agents.allowedClientsNote")
         AgentsLayout.wrap(emptyLabel)

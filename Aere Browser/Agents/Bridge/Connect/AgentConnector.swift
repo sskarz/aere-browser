@@ -226,14 +226,26 @@ final class AgentConnector: AgentConnecting {
         previewFingerprints[target] = nil
     }
 
+    /// The skills folder of `target` (relative to home), or nil when it has none.
+    private nonisolated static func skillFolder(for target: AgentConnectTarget) -> String? {
+        switch target {
+        case .claudeCode: ".claude/skills/aere"
+        case .codex: ".agents/skills/aere"
+        case .geminiCLI: ".gemini/skills/aere"
+        case .antigravity, .cursor: nil
+        }
+    }
+
+    func hasSkill(for target: AgentConnectTarget) async -> Bool {
+        guard let relative = Self.skillFolder(for: target) else { return false }
+        let folder = home.appendingPathComponent(relative, isDirectory: true)
+        return AgentConnectFiles.exists(folder.appendingPathComponent("SKILL.md"))
+            && AgentConnectFiles.exists(folder.appendingPathComponent("aere"))
+    }
+
     func installSkill(for target: AgentConnectTarget) async throws -> String {
         let home = self.home
-        let relative: String
-        switch target {
-        case .claudeCode: relative = ".claude/skills/aere"
-        case .codex: relative = ".agents/skills/aere"
-        case .geminiCLI: relative = ".gemini/skills/aere"
-        case .antigravity, .cursor:
+        guard let relative = Self.skillFolder(for: target) else {
             throw AgentError(code: .unsupported, message: "\(target.displayName) has no skills folder Aere can use.",
                              nextStep: "Connect Aere to it instead; its tools work without a skill.")
         }

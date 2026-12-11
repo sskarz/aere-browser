@@ -70,7 +70,7 @@ final class AgentsSitesSection: AgentsSectionView, NSTextFieldDelegate {
 
     init() {
         addButton = ScribbleNSButton.make("Add", identifier: "aere.settings.agents.grantAdd", target: nil, action: nil)
-        super.init(title: "Sites agents may use", identifier: "aere.settings.agents.sites")
+        super.init(title: "Sites agents can use", identifier: "aere.settings.agents.sites")
         addButton.target = self
         addButton.action = #selector(addPressed)
         ScribbleLabels.identify(unavailableLabel, "aere.settings.agents.sitesUnavailable")

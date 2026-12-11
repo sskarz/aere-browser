@@ -32,13 +32,11 @@ final class AgentsMonitorSection: AgentsSectionView {
     private(set) var toggle: ScribbleToggle!
     let toggleLabel = ScribbleLabels.body("Show a floating monitor while an agent works", size: 13, swatch: .ink,
                                           weight: .medium)
-    let noteLabel = ScribbleLabels.body("A small picture-in-picture window shows the agent's tab live, its last step and "
-                                        + "Take over / Pause / Stop. It is view-only: clicks on it never reach the page. "
-                                        + "Fold it to a pill; it stays while a task runs.",
+    let noteLabel = ScribbleLabels.body("A small window shows what the agent is doing, with Pause, Stop and Take over.",
                                         size: 12, swatch: .inkSecondary)
 
     init() {
-        super.init(title: "Agent monitor", identifier: "aere.settings.agents.monitor")
+        super.init(title: "Watch agents work", identifier: "aere.settings.agents.monitor")
         toggle = ScribbleToggle(identifier: "aere.settings.agents.showMonitor",
                                 label: "Show a floating monitor while an agent works",
                                 target: self, action: #selector(toggled))

@@ -23,7 +23,7 @@ extension SettingsTabsE2ETests {
         XCTAssertTrue(driver.pressElement(identifier: "aere.settings.tab.ai", in: window))
         view.finishTransition()
         view.layoutSubtreeIfNeeded()
-        // (#1407) The AI page, in groups of two tiles per row, fits a 14-inch MacBook Pro's default display
+        // (#1407) The AI page, in groups of three tiles per row, fits a 14-inch MacBook Pro's default display
         // (1,117 pt tall, 1,084 pt below the menu bar) without scrolling.
         XCTAssertLessThanOrEqual(AereSettingsTabsView.size(for: "ai").height + 28 + 2 * AereSettingsTabsView.screenMargin, 1084,
                                  "AI page height \(AereSettingsTabsView.size(for: "ai").height)")
@@ -52,10 +52,10 @@ extension SettingsTabsE2ETests {
         view.layoutSubtreeIfNeeded()
         let scroller = try XCTUnwrap(view.currentPageScroller)
         let page = try XCTUnwrap(scroller.documentView)
-        XCTAssertEqual(page.frame.height, AereSettingsTabsView.size(for: "ai").height - AereSettingsTabsView.stripHeight, accuracy: 0.5,
+        XCTAssertEqual(page.frame.height, AereSettingsTabsView.size(for: "ai").height, accuracy: 0.5,
                        "The page keeps its own height")
         XCTAssertLessThan(scroller.documentVisibleRect.height, page.frame.height, "Only part of the page shows")
-        XCTAssertGreaterThanOrEqual(scroller.frame.minY, AereSettingsTabsView.stripHeight - 0.5, "Pages scroll below the tab strip")
+        XCTAssertGreaterThanOrEqual(scroller.frame.minX, AereSettingsTabsView.sidebarWidth - 0.5, "Pages scroll right of the sidebar")
 
         // The last control is below the visible part until the user scrolls down with the trackpad.
         let picker = try XCTUnwrap(driver.findView(identifier: "aere.settings.ai.askProvider", in: window))

@@ -143,6 +143,13 @@ final class FakeAgentConnector: AgentConnecting {
         if let skillError { throw skillError }
         return "/tmp/fake-home/skills/\(target.rawValue)/SKILL.md"
     }
+
+    /// Agents whose skill is already there (an installed one counts too).
+    var skillsPresent: Set<AgentConnectTarget> = []
+
+    func hasSkill(for target: AgentConnectTarget) async -> Bool {
+        skillsPresent.contains(target) || skills.contains(target)
+    }
 }
 
 /// A scripted grant editor and audit log (set on `AgentServices.shared.grantEditor` and `.audit`).

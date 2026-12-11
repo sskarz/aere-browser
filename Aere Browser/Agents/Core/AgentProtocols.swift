@@ -225,4 +225,17 @@ protocol AgentConnecting: AnyObject {
     func apply(_ preview: AgentConnectPreview) async throws
     /// Writes Aere's `SKILL.md` for `target`; returns where.
     func installSkill(for target: AgentConnectTarget) async throws -> String
+    /// Whether Aere's skill (and its `aere` wrapper) is already in `target`'s skills folder. Settings ▸ Agents installs it
+    /// by itself for a connected agent that lacks it, so nobody has to press "Install skill".
+    func hasSkill(for target: AgentConnectTarget) async -> Bool
+}
+
+extension AgentConnectTarget {
+    /// The agent has a skills folder Aere writes its skill to (Claude Code, Codex, Gemini CLI).
+    var takesSkill: Bool {
+        switch self {
+        case .claudeCode, .codex, .geminiCLI: true
+        case .antigravity, .cursor: false
+        }
+    }
 }

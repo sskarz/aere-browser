@@ -28,8 +28,7 @@ final class AgentsProfileSection: AgentsSectionView {
 
     private(set) var toggle: ScribbleToggle!
     let toggleLabel = ScribbleLabels.body("Let agents use my signed-in sessions", size: 13, swatch: .ink, weight: .medium)
-    let noteLabel = ScribbleLabels.body("By default agents work in their own hidden Agent profile: no cookies, no logins, no history of yours. "
-                                        + "Each site still needs your permission below.",
+    let noteLabel = ScribbleLabels.body("Normally agents browse in a separate, empty profile: none of your logins, cookies or history.",
                                         size: 12, swatch: .inkSecondary)
     let infoLabel = AgentsLayout.valueLabel(size: 11.5)
     let card: AgentsInlineCardView
@@ -37,7 +36,7 @@ final class AgentsProfileSection: AgentsSectionView {
     init() {
         card = AgentsInlineCardView(identifier: "aere.settings.agents.consentCard", primaryID: "aere.settings.agents.consentAgree",
                                     primaryTitle: "Agree", secondaryID: "aere.settings.agents.consentCancel", secondaryTitle: "Cancel")
-        super.init(title: "Agent profile and signed-in sessions", identifier: "aere.settings.agents.profile")
+        super.init(title: "Your logins", identifier: "aere.settings.agents.profile")
         toggle = ScribbleToggle(identifier: "aere.settings.agents.signedInSessions", label: "Let agents use my signed-in sessions",
                                 target: self, action: #selector(toggled))
         AgentsLayout.wrap(noteLabel)
@@ -144,12 +143,11 @@ final class AgentsConsoleSection: AgentsSectionView {
 
     private(set) var toggle: ScribbleToggle!
     let toggleLabel = ScribbleLabels.body("Let agents read a tab's console and network log", size: 13, swatch: .ink, weight: .medium)
-    let noteLabel = ScribbleLabels.body("Helps an agent debug a page you gave it. Kept in memory only, for agent tabs only, and "
-                                        + "dropped when the agent lets go of the tab. Turning it off stops the capture at once.",
+    let noteLabel = ScribbleLabels.body("Helps an agent debug a web page. Only for the agent's own tabs, kept in memory and dropped when it's done.",
                                         size: 12, swatch: .inkSecondary)
 
     init() {
-        super.init(title: "Console capture", identifier: "aere.settings.agents.console")
+        super.init(title: "Developer tools", identifier: "aere.settings.agents.console")
         toggle = ScribbleToggle(identifier: "aere.settings.agents.consoleCapture", label: "Let agents read a tab's console and network log",
                                 target: self, action: #selector(toggled))
         AgentsLayout.wrap(noteLabel)
