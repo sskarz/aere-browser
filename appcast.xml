@@ -5,6 +5,17 @@
         <link>https://raw.githubusercontent.com/sskarz/aere-browser/main/appcast.xml</link>
         <language>en</language>
         <item>
+            <title>Aere Browser 1.0.0 (v1.0.0-beta.8)</title>
+            <pubDate>Fri, 11 Dec 2026 06:23:06 +0000</pubDate>
+            <sparkle:version>593</sparkle:version>
+            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.8</link>
+            <description sparkle:format="markdown"><![CDATA[Signed with a Developer ID and notarized by Apple: new installs open without the "could not verify" warning. Otherwise the same as beta 7.
+]]></description>
+            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.8/Aere-Browser-1.0.0-593.dmg" length="15573273" type="application/octet-stream" sparkle:edSignature="Mx9goW/sZTTGibcH1i0FyqzVR2BDhxxh4j2TN6hHMy+zZ6D1pC4eetb/d42CL+ZTBl1lOeVazqR7+LZloZy6DQ=="/>
+        </item>
+        <item>
             <title>Aere Browser 1.0.0 (v1.0.0-beta.7)</title>
             <pubDate>Fri, 11 Dec 2026 00:15:25 +0000</pubDate>
             <sparkle:version>591</sparkle:version>
