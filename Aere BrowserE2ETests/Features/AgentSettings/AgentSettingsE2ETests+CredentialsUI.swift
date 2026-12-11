@@ -9,12 +9,12 @@ import XCTest
 extension AgentSettingsE2ETests {
     private struct AccountsHarness {
         var window: NSWindow
-        var section: AgentAccountsSectionView
+        var section: AccountsBothPartsView
     }
 
     private func openAccountsSection() -> AccountsHarness {
         let width = AereSettingsTabsView.pageWidth
-        let section = AgentAccountsSectionView(frame: NSRect(x: 0, y: 0, width: width, height: 100))
+        let section = AccountsBothPartsView(frame: NSRect(x: 0, y: 0, width: width, height: 100))
         let height = section.height(forWidth: width)
         section.frame = NSRect(x: 0, y: 0, width: width, height: height)
         let window = NSWindow(contentRect: section.frame, styleMask: [.titled], backing: .buffered, defer: false)

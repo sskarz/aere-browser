@@ -6,9 +6,9 @@ import XCTest
 
 /// (M18 Phase 4, credentials stream QA) The Accounts section through its real controls under rapid and hostile input.
 extension AgentSettingsE2ETests {
-    private func qaOpenSection() -> (window: NSWindow, section: AgentAccountsSectionView) {
+    private func qaOpenSection() -> (window: NSWindow, section: AccountsBothPartsView) {
         let width = AereSettingsTabsView.pageWidth
-        let section = AgentAccountsSectionView(frame: NSRect(x: 0, y: 0, width: width, height: 100))
+        let section = AccountsBothPartsView(frame: NSRect(x: 0, y: 0, width: width, height: 100))
         section.frame = NSRect(x: 0, y: 0, width: width, height: section.height(forWidth: width))
         let window = NSWindow(contentRect: section.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

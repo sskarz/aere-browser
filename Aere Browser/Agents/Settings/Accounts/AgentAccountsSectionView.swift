@@ -5,6 +5,10 @@
 //  (M18 Phase 4) Settings ▸ Agents ▸ "Accounts and keys". Owned by the credentials stream; the page
 //  (`AgentsSettingsPageView`, settings-ui stream) embeds it only through this interface:
 //    init(frame:), refresh(), height(forWidth:), onNeedsRelayout.
+//  (Settings redesign 2026-12-11) The page shows it twice: `init(frame:)` is "Accounts" on the main page with
+//  the browser sign-ins only (Sign in with ChatGPT, Connect OpenRouter) and the profile caption / notes;
+//  `init(frame:part: .keys)` is "API keys and local models" (`aere.settings.agents.apiKeys`), the API-key and
+//  local-model rows, shown only under "Show advanced settings" (out of the view tree, and never refreshed, while hidden).
 //
 //  Ids (all AppKit, so tests find and press them):
 //    aere.settings.agents.accounts                    the section
@@ -56,7 +60,16 @@ final class AgentAccountsSectionView: NSView, NSTextFieldDelegate {
         }
     }
 
-    private let headerLabel = ScribbleLabels.body("Accounts and keys", size: 13, swatch: .ink, weight: .semibold)
+    /// Which rows this section holds.
+    enum Part {
+        /// Browser sign-ins, with the profile caption and the Claude / Copilot notes (the main page).
+        case signIns
+        /// API keys and the local model (behind "Show advanced settings").
+        case keys
+    }
+
+    let part: Part
+    private let headerLabel: NSTextField
     private let captionLabel = ScribbleLabels.body("", size: 12, swatch: .inkSecondary)
     private let claudeNote = ScribbleLabels.body(AgentAccountCatalog.claudeNote, size: 11.5, swatch: .inkSecondary)
     private let copilotNote = ScribbleLabels.body(AgentAccountCatalog.copilotNote, size: 11.5, swatch: .inkSecondary)
@@ -68,18 +81,27 @@ final class AgentAccountsSectionView: NSView, NSTextFieldDelegate {
     /// How long the first Remove press stays armed.
     static var armSeconds: TimeInterval = 4
 
-    override init(frame frameRect: NSRect) {
+    override convenience init(frame frameRect: NSRect) { self.init(frame: frameRect, part: .signIns) }
+
+    init(frame frameRect: NSRect, part: Part) {
+        self.part = part
+        let title = part == .signIns ? "Accounts" : "API keys and local models"
+        headerLabel = ScribbleLabels.body(title, size: 13, swatch: .ink, weight: .semibold)
         super.init(frame: frameRect)
-        ScribbleLabels.identify(self, "aere.settings.agents.accounts", label: "Accounts and keys")
-        ScribbleLabels.identify(captionLabel, "aere.settings.agents.accounts.caption")
-        ScribbleLabels.identify(claudeNote, "aere.settings.agents.accounts.claudeNote")
-        ScribbleLabels.identify(copilotNote, "aere.settings.agents.accounts.copilotNote")
-        for label in [captionLabel, claudeNote, copilotNote] {
-            label.lineBreakMode = .byWordWrapping
-            label.maximumNumberOfLines = 0
+        ScribbleLabels.identify(self, part == .signIns ? "aere.settings.agents.accounts" : "aere.settings.agents.apiKeys",
+                                label: title)
+        if part == .signIns {
+            ScribbleLabels.identify(captionLabel, "aere.settings.agents.accounts.caption")
+            ScribbleLabels.identify(claudeNote, "aere.settings.agents.accounts.claudeNote")
+            ScribbleLabels.identify(copilotNote, "aere.settings.agents.accounts.copilotNote")
+            for label in [captionLabel, claudeNote, copilotNote] {
+                label.lineBreakMode = .byWordWrapping
+                label.maximumNumberOfLines = 0
+            }
+            [captionLabel, claudeNote, copilotNote].forEach(addSubview)
         }
-        [headerLabel, captionLabel, claudeNote, copilotNote].forEach(addSubview)
-        for option in AgentAccountCatalog.options { buildRow(option) }
+        addSubview(headerLabel)
+        for option in AgentAccountCatalog.options where Self.part(of: option) == part { buildRow(option) }
         observer = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { if self?.window != nil { self?.refresh() } }
         }
@@ -87,6 +109,14 @@ final class AgentAccountsSectionView: NSView, NSTextFieldDelegate {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    /// The part of the page an account option belongs to.
+    static func part(of option: AgentAccountOption) -> Part {
+        switch option.kind {
+        case .signInChatGPT, .connectOpenRouter: .signIns
+        case .apiKey, .localModel: .keys
+        }
+    }
 
     deinit {
         MainActor.assumeIsolated {
@@ -348,13 +378,15 @@ final class AgentAccountsSectionView: NSView, NSTextFieldDelegate {
         let headerHeight = ceil(headerLabel.fittingSize.height)
         put(headerLabel, NSRect(x: 0, y: y, width: width, height: headerHeight))
         y += headerHeight + 4
-        let captionHeight = wrapHeight(captionLabel, width: width)
-        put(captionLabel, NSRect(x: 0, y: y, width: width, height: captionHeight))
-        y += captionHeight + 6
-        for note in [claudeNote, copilotNote] {
-            let height = wrapHeight(note, width: width)
-            put(note, NSRect(x: 0, y: y, width: width, height: height))
-            y += height + 3
+        if part == .signIns {
+            let captionHeight = wrapHeight(captionLabel, width: width)
+            put(captionLabel, NSRect(x: 0, y: y, width: width, height: captionHeight))
+            y += captionHeight + 6
+            for note in [claudeNote, copilotNote] {
+                let height = wrapHeight(note, width: width)
+                put(note, NSRect(x: 0, y: y, width: width, height: height))
+                y += height + 3
+            }
         }
         y += 8
         // (Settings redesign 2026-12-11) The accounts sit in two columns on a wide page, so the list isn't one long column.

@@ -99,7 +99,16 @@ extension AgentSettingsE2ETests {
             XCTAssertNil(driver.findView(identifier: "aere.settings.agents.\(id)", in: window), "\(id) is hidden by default")
         }
         XCTAssertNotNil(driver.findView(identifier: "aere.settings.agents.connect", in: window))
+        // API keys and the local model are advanced too; the browser sign-ins stay on the main page.
+        XCTAssertNil(driver.findView(identifier: "aere.settings.agents.apiKeys", in: window), "API keys are hidden by default")
+        for option in ["anthropic", "openai", "gemini", "openrouterKey", "local"] {
+            XCTAssertNil(driver.findView(identifier: "aere.settings.agents.account.\(option).field", in: window), option)
+        }
+        XCTAssertNotNil(driver.findView(identifier: "aere.settings.agents.account.chatgpt.connect", in: window))
+        XCTAssertNotNil(driver.findView(identifier: "aere.settings.agents.account.openrouter.connect", in: window))
+        XCTAssertNil(try page(in: window).apiKeys, "Nothing about the keys is loaded before advanced settings are shown")
         press("aere.settings.agents.advancedToggle", in: window)
+        XCTAssertNotNil(driver.findView(identifier: "aere.settings.agents.account.anthropic.field", in: window))
         XCTAssertEqual(driver.findView(identifier: "aere.settings.agents.advancedToggle", in: window)?.accessibilityValue() as? String, "shown")
         XCTAssertTrue(AereSettings.shared.defaults.bool(forKey: AgentsSettingsPageView.showAdvancedKey), "The choice is remembered")
         tabs.layoutSubtreeIfNeeded()
@@ -142,7 +151,7 @@ extension AgentSettingsE2ETests {
 
         // Section order, top to bottom.
         let page = try page(in: window)
-        let order = ["connect", "sites", "profile", "accounts", "advancedToggle", "console", "installed", "activeSessions",
+        let order = ["connect", "sites", "profile", "accounts", "advancedToggle", "apiKeys", "console", "installed", "activeSessions",
                      "allowedClients", "audit"]
             .map { "aere.settings.agents.\($0)" }
         var lastY: CGFloat = -1   // strictly increasing except where a section has no height yet

@@ -1,4 +1,5 @@
 @testable import Aere_Browser
+import AppKit
 import Foundation
 
 /// (M18 Phase 4, settings-ui) Fake coding-agent CLIs, fake login shells and fake `AgentConnecting` / grants sources for
@@ -231,5 +232,42 @@ final class FakeGrantsSource: AgentGrantEditing, AgentAuditReading {
         cleared += 1
         clearedSince.append(since)
         audit = since.map { date in audit.filter { $0.at < date } } ?? []
+    }
+}
+
+/// (Settings redesign 2026-12-11) Both parts of Accounts — the main page's sign-ins and the advanced "API keys and local
+/// models" — stacked in one view, so the credentials UI tests drive every row as before.
+@MainActor
+final class AccountsBothPartsView: NSView {
+    let signIns: AgentAccountsSectionView
+    let keys: AgentAccountsSectionView
+
+    override init(frame frameRect: NSRect) {
+        signIns = AgentAccountsSectionView(frame: .zero, part: .signIns)
+        keys = AgentAccountsSectionView(frame: .zero, part: .keys)
+        super.init(frame: frameRect)
+        [signIns, keys].forEach(addSubview)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+
+    var onNeedsRelayout: (() -> Void)? {
+        get { signIns.onNeedsRelayout }
+        set { signIns.onNeedsRelayout = newValue; keys.onNeedsRelayout = newValue }
+    }
+
+    func refresh() { signIns.refresh(); keys.refresh() }
+
+    func height(forWidth width: CGFloat) -> CGFloat {
+        signIns.height(forWidth: width) + 24 + keys.height(forWidth: width)
+    }
+
+    override func layout() {
+        super.layout()
+        let top = signIns.height(forWidth: bounds.width)
+        signIns.frame = NSRect(x: 0, y: 0, width: bounds.width, height: top)
+        keys.frame = NSRect(x: 0, y: top + 24, width: bounds.width, height: keys.height(forWidth: bounds.width))
     }
 }

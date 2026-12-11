@@ -10,7 +10,8 @@
 //    (AgentsSitesSection) · two columns: Your logins (AgentsProfileSection) and Watch agents work (AgentsMonitorSection) |
 //    Agent chat pane (AgentsPaneSection) · Accounts and keys (AgentAccountsSectionView, credentials stream).
 //  Then `aere.settings.agents.advancedToggle` ("Show advanced settings" / "Hide advanced settings", value "shown" |
-//  "hidden", remembered in `aere.settings.agents.showAdvanced`, hidden by default) shows the rest: Developer tools
+//  "hidden", remembered in `aere.settings.agents.showAdvanced`, hidden by default) shows the rest: API keys and local
+//  models (`apiKeys`, AgentAccountsSectionView part .keys: Anthropic, OpenAI, Gemini, OpenRouter key, local model) · Developer tools
 //  (AgentsConsoleSection) · Agent programs on this Mac (AgentsInstalledSection) · Running now (AgentsActiveSessionsSection)
 //  · Agents that connect without asking (AgentsAllowedClientsSection) · Activity log (AgentsAuditSection). While hidden,
 //  those sections are out of the view tree, so they load nothing (and tests find them only after `setShowsAdvanced(true)`).
@@ -49,6 +50,9 @@ final class AgentsSettingsPageView: NSView, AereSettingsPage {
     let installed = AgentsInstalledSection()
     let connect = AgentsConnectSection()
     let accounts = AgentAccountsSectionView(frame: .zero)
+    /// "API keys and local models" (advanced): made the first time advanced settings are shown, so nothing reads the
+    /// stored keys' accounts before then; out of the view tree while advanced settings are hidden.
+    private(set) var apiKeys: AgentAccountsSectionView?
     let profile = AgentsProfileSection()
     let sites = AgentsSitesSection()
     let activeSessions = AgentsActiveSessionsSection()
@@ -104,6 +108,15 @@ final class AgentsSettingsPageView: NSView, AereSettingsPage {
 
     /// Puts the main sections on the page, and the advanced ones only while they are shown.
     private func placeSections() {
+        if showsAdvanced, apiKeys == nil {
+            let keys = AgentAccountsSectionView(frame: .zero, part: .keys)
+            keys.onNeedsRelayout = { [weak self] in self?.needsLayout = true }
+            apiKeys = keys
+        }
+        if let apiKeys {
+            if showsAdvanced, apiKeys.superview !== self { addSubview(apiKeys) }
+            if !showsAdvanced, apiKeys.superview != nil { apiKeys.removeFromSuperview() }
+        }
         let advanced = advancedSections
         for section in sections {
             let wanted = !advanced.contains(where: { $0 === section }) || showsAdvanced
@@ -127,7 +140,10 @@ final class AgentsSettingsPageView: NSView, AereSettingsPage {
 
     @objc private func advancedPressed() {
         setShowsAdvanced(!showsAdvanced)
-        if showsAdvanced, let first = advancedSections.first { first.reveal(first) }
+        if showsAdvanced, let apiKeys {
+            layoutSubtreeIfNeeded()
+            apiKeys.scrollToVisible(apiKeys.bounds)
+        }
     }
 
     func refresh() {
@@ -136,7 +152,10 @@ final class AgentsSettingsPageView: NSView, AereSettingsPage {
         for section in sections where section.superview != nil { section.setAgentsOn(on); section.refresh() }
         // (Review round, perf #12) Every settings change lands here: the accounts' Keychain read runs only while the
         // page is in a window and Agents are on (turning them on, or showing the page, refreshes it).
-        if on, window != nil { accounts.refresh() }
+        if on, window != nil {
+            accounts.refresh()
+            if let apiKeys, apiKeys.superview != nil { apiKeys.refresh() }
+        }
     }
 
     override func viewDidMoveToWindow() {
@@ -229,6 +248,7 @@ final class AgentsSettingsPageView: NSView, AereSettingsPage {
         y += max(button.height, 30)
         if showsAdvanced {
             y += 24
+            if let apiKeys { full(apiKeys) }
             full(console)
             full(installed)
             full(activeSessions)
