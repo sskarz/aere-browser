@@ -39,6 +39,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     private var pageToolsBinding: ObservationLoop?
     /// (2026-12-10) Keeps the sidebar's update card in step with `AereUpdateCenter`.
     var updateCardBinding: ObservationLoop?
+    /// (2026-12-10) Keeps the sidebar's Downloads button in step with this window's downloads.
+    private var downloadActivityBinding: ObservationLoop?
+    /// Finished downloads already shown in the Downloads card (no "new file" dot for them).
+    private(set) var seenDownloadIDs: Set<UUID> = []
     /// The collapsed sidebar is held out for a check the user asked for.
     var updateCardHoldsSidebar = false
     private var boundTab: ObjectIdentifier?
@@ -291,6 +295,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         sidebar.onShowProfiles = { [weak self] in self?.showProfileSwitcher() }
         sidebar.menuProvider = { [weak self] target in self?.menu(for: target) }
         sidebar.onShowDownloads = { [weak self] in self?.showDownloads() }
+        downloadActivityBinding = ObservationLoop { [weak self] in self?.refreshDownloadActivity() }
         sidebar.onReader = { [weak self] in self?.showReader() }
         sidebar.onSiteSettings = { [weak self] in self?.showSiteSettings() }
         sidebar.onTranslate = { [weak self] in self?.showTranslateCard() }
@@ -817,7 +822,23 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     func showDownloads() {
         commandBar.dismiss()
         let card = DownloadsCard(center: engine.downloads) { [weak self] item in self?.listsDownload(item) ?? false }
+        card.onSeen = { [weak self] ids in self?.markDownloadsSeen(ids) }
         presentCard(card, besides: rootView.sidebar.downloadsButton)
+    }
+
+    /// (2026-12-10) What the sidebar's Downloads button shows: running downloads (overall progress), else finished
+    /// ones not yet seen in the card. Reads the items' status and progress, so the binding re-runs as they change.
+    func refreshDownloadActivity() {
+        let listed = engine.downloads.items.filter { listsDownload($0) }
+        rootView.sidebar.downloadsButton.activity = DownloadActivity.summarize(listed, seenIDs: seenDownloadIDs)
+    }
+
+    /// Finished downloads listed in an open Downloads card count as seen.
+    func markDownloadsSeen(_ ids: [UUID]) {
+        let fresh = Set(ids).subtracting(seenDownloadIDs)
+        guard !fresh.isEmpty else { return }
+        seenDownloadIDs.formUnion(fresh)
+        refreshDownloadActivity()
     }
 
     /// Which downloads this window lists. (Separate profiles) A normal window lists those of the profile of the Space
@@ -1261,6 +1282,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
     func refreshSelection() {
         defer { updatePageMenu() }
+        refreshDownloadActivity()  // (2026-12-10) the listed downloads follow the profile in front
         recentTabs.noteSelected(selectedItemID)
         HandoffController.shared.selectionChanged(in: self)
         linkPreviews.selectionDidChange()
@@ -2633,6 +2655,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     // MARK: NSWindowDelegate
 
     func windowWillClose(_ notification: Notification) {
+        downloadActivityBinding?.cancel()
+        downloadActivityBinding = nil
         // (M15b) Extensions hear windows.onRemoved.
         AereAppController.shared.contentServices?.extensions.browserWindowWillClose(self)
         PrivateLockController.shared.windowWillClose(self)  // (Apps 2026-12-10)

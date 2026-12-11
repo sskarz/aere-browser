@@ -97,18 +97,28 @@ final class DownloadRowView: FlippedView {
         statusLabel.frame = NSRect(x: 0, y: nameLabel.frame.maxY + 1, width: width, height: statusLabel.fittingSize.height)
     }
 
-    /// The progress line: the red cursor ink, like the address pill's loading line.
+    /// The progress line: the red cursor ink, like the address pill's loading line, over a faint hand-drawn track
+    /// (2026-12-10: the track shows the whole length, so an unknown size still reads as "downloading").
     override func draw(_ dirtyRect: NSRect) {
-        guard item.status == .inProgress, item.progress > 0, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        guard item.status == .inProgress, let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        let width = (actionButton.frame.minX - 8) * CGFloat(min(1, item.progress))
+        let full = actionButton.frame.minX - 8
         let y = bounds.height - 4
+        let seed = AereTheme.seed(for: item.displayName)
+        ctx.setLineCap(.round)
+        let track = ScribblePen.linePoints(from: CGPoint(x: 0, y: y), to: CGPoint(x: max(4, full), y: y),
+                                           seed: seed &+ 1, wobble: 0.4, step: 6)
+        ctx.addPath(ScribblePen.curve(through: track).cgPath)
+        ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
+        ctx.setLineWidth(1.2)
+        ctx.strokePath()
+        guard item.progress > 0 else { return }
+        let width = full * CGFloat(min(1, item.progress))
         let points = ScribblePen.linePoints(from: CGPoint(x: 0, y: y), to: CGPoint(x: max(4, width), y: y),
-                                            seed: AereTheme.seed(for: item.displayName), wobble: 0.4, step: 6)
+                                            seed: seed, wobble: 0.4, step: 6)
         ctx.addPath(ScribblePen.curve(through: points).cgPath)
         ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
         ctx.setLineWidth(2)
-        ctx.setLineCap(.round)
         ctx.strokePath()
     }
 }
@@ -123,6 +133,9 @@ final class DownloadsCard: OverlayCardView {
     private(set) var clearButton: ScribbleNSButton!
     private(set) var rows: [DownloadRowView] = []
     private var binding: ObservationLoop?
+    /// (2026-12-10) The finished downloads this card lists, each time that set changes: they are seen, so the
+    /// sidebar's Downloads button drops its "new file" dot.
+    var onSeen: (([UUID]) -> Void)? { didSet { reportSeen() } }
 
     static let maxRows = 8
 
@@ -132,10 +145,18 @@ final class DownloadsCard: OverlayCardView {
         super.init(identifier: "aere.downloadsPopover", title: "Downloads")
         clearButton = .make("Clear", identifier: "aere.downloadsClearButton", target: self, action: #selector(clearClicked))
         [list, emptyLabel, clearButton].forEach(addSubview)
-        binding = ObservationLoop { [weak self] in self?.reload() }
+        binding = ObservationLoop { [weak self] in
+            self?.reload()
+            self?.reportSeen()
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    private func reportSeen() {
+        let finished = center.items.filter(includes).filter { $0.status == .finished }.map(\.id)
+        if !finished.isEmpty { onSeen?(finished) }
+    }
 
     /// Rebuilds rows when the list changes (rows update their own progress).
     private func reload() {
