@@ -309,6 +309,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         sidebar.onShowProfiles = { [weak self] in self?.showProfileSwitcher() }
         sidebar.menuProvider = { [weak self] target in self?.menu(for: target) }
         sidebar.onShowDownloads = { [weak self] in self?.showDownloads() }
+        sidebar.onToggleAgentPane = { [weak self] in _ = self?.toggleAgentPane() }
         downloadActivityBinding = ObservationLoop { [weak self] in self?.refreshDownloadActivity() }
         sidebar.onReader = { [weak self] in self?.showReader() }
         sidebar.onSiteSettings = { [weak self] in self?.showSiteSettings() }
@@ -2904,7 +2905,7 @@ extension NSMenu {
 // MARK: - Agent pane (M18 Phase 5)
 
 extension BrowserWindowController {
-    /// ⇧⌘A, View ▸ Agent Pane, the Command Bar's "Agent Pane": shows or hides this window's Agent pane. A private
+    /// ⇧⌘A, View ▸ Agent Pane, the Command Bar's "Agent Pane", the sidebar footer's Agent button: shows or hides this window's Agent pane. A private
     /// window refuses (page notice). Returns whether the pane is open afterwards.
     @discardableResult
     func toggleAgentPane() -> Bool {
