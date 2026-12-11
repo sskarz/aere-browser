@@ -106,6 +106,39 @@ extension MediaE2ETests {
             let closeCenter = close.convert(NSPoint(x: close.bounds.midX, y: close.bounds.midY), to: nil)
             XCTAssertNil(hud.resizeCorner(at: hud.convert(closeCenter, from: nil)), "The close button stays pressable")
         }
+
+        try await scenario("A pinch read from raw trackpad touches resizes the miniplayer while another app is in front (#1603)") {
+            let env = try await self.firstContactStart()
+            defer { self.firstContactFinish() }
+            let panel = env.auto.miniplayer.panel
+            panel.layoutIfNeeded()
+            let card0 = try XCTUnwrap(panel.cardRectOnScreen)
+            let anchor = NSPoint(x: card0.midX, y: card0.midY)
+            let width0 = panel.cardView.viewportContainer.bounds.width
+
+            // A two-finger pan: the distance stays within the threshold, nothing resizes.
+            for d in [40.0, 41.0, 39.5, 40.5, 41.5] { panel.touchPinchUpdate(distance: d, anchorInScreen: anchor) }
+            XCTAssertFalse(panel.isTouchPinching, "A pan with steady finger spacing is not a pinch")
+            XCTAssertEqual(panel.cardView.viewportContainer.bounds.width, width0, accuracy: 0.5)
+            panel.touchPinchUpdate(distance: nil, anchorInScreen: anchor)
+
+            // Spreading the fingers (the distances a real trackpad reported over the probe panel): the card grows by the same factor.
+            for d in [35.0, 35.0, 37.0, 39.5, 42.9, 47.1, 55.5, 61.8] { panel.touchPinchUpdate(distance: d, anchorInScreen: anchor) }
+            XCTAssertTrue(panel.isTouchPinching)
+            let width1 = panel.cardView.viewportContainer.bounds.width
+            // The pinch starts at 39.5 (first reading past 8 %): 61.8 / 39.5 ≈ 1.56.
+            XCTAssertEqual(width1 / width0, 61.8 / 39.5, accuracy: 0.03, "The card follows the fingers' spread")
+            panel.touchPinchUpdate(distance: nil, anchorInScreen: anchor)
+            XCTAssertFalse(panel.isTouchPinching)
+            XCTAssertFalse(panel.isPinching, "Lifting the fingers ends the pinch")
+
+            // Pinching in shrinks it, never below the minimum.
+            for d in [200.0, 180.0, 120.0, 60.0, 20.0] { panel.touchPinchUpdate(distance: d, anchorInScreen: anchor) }
+            panel.touchPinchUpdate(distance: nil, anchorInScreen: anchor)
+            XCTAssertEqual(panel.cardView.viewportContainer.bounds.width, MiniplayerResizeMath.minViewportWidth, accuracy: 1)
+            print("MINIPLAYER-TOUCH-PINCH \(Int(width0)) → \(Int(width1)) → \(Int(panel.cardView.viewportContainer.bounds.width))")
+
+        }
     }
 
     /// A real mouse drag given in SCREEN points: each event's window location is computed from the panel's frame at

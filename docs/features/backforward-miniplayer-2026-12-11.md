@@ -1,6 +1,6 @@
 # Back / forward cache, miniplayer when the window leaves the screen, miniplayer corners and pinch (2026-12-11)
 
-Owner's report 2026-12-11, four items. Lessons #1600–#1602. No schema, defaults key or stored format changed.
+Owner's report 2026-12-11, four items. Lessons #1600–#1603. No schema, defaults key or stored format changed.
 
 ## 1. Back / forward: is the page re-rendered?
 
@@ -42,22 +42,26 @@ The panel had no resize from its corners. Now the HUD (`MiniplayerHUDView`) trea
 
 `MiniplayerPanel.beginCornerResize / updateCornerResize / endCornerResize`: width = max(|dx|, |dy| × aspect) between `minViewportWidth` (240) and 0.65 of the screen, height from the video's aspect ratio, clamped to the visible frame. A docked panel stays docked when the fixed corner is its dock corner, otherwise it snaps to the nearest corner at the end. Pinch, scroll and aspect-ratio updates are ignored while a corner drag runs. Buttons keep their own clicks (the close button's centre is not a corner).
 
-## 4. Pinch to resize (#1602, unverified on real hardware)
+## 4. Pinch to resize (#1602 wrong guess, #1603 fix)
 
-Pinch was handled only by `MiniplayerEventRouter`'s local event monitor. The miniplayer is a nonactivating panel that floats while Aere is in the background (e.g. after a Space switch); magnify events then go to the app in front, so a local monitor never sees them, while scroll events still reach the window under the pointer (which is why two-finger moves worked). The router now also adds a global `.magnify` monitor and routes events over the panel to `handleMagnify` (`routeFromOtherApp`). Not installed under the XCTest host.
+**Beta 11's guess (#1602) was wrong.** It added a global `.magnify` monitor on the theory that pinches over the panel go to the front app. The owner's real session on build 603 logged corner drags and window presence but not one "pinch began": no pinch reached Aere at all.
 
-This is the best explanation found, not a confirmed cause: the suite cannot send a real trackpad pinch. `handleMagnify` logs at `.notice` (category `miniplayer`) on each pinch's `.began`, naming where the event was addressed ("to panel", "other window", "other app"), and corner drags log their start and end:
+**What a probe showed (owner's real trackpad, 2026-12-11).** A standalone app with two nonactivating floating panels (one never key, one made key on hover, as Aere's and a candidate fix) logged every event it received, with Finder in front:
+- Over either panel, even after clicking it (a nonactivating panel never brings its app forward, Finder stayed in front): only raw touch events (`NSEventType.gesture`, type 29) arrive, phase `mayBegin` → … → `cancelled`. AppKit never turns them into `.magnify`; it does that only for the active app.
+- A global monitor for `.magnify` / `.gesture` saw nothing while pinching over another app's window. Global monitors don't get gesture events, so #1602's monitor could never fire (removed).
+- The raw events carry both touches: `event.touches(matching: .touching, in:)` on a view with `allowedTouchTypes = [.indirect]` gave the fingers' spacing on the trackpad (`normalizedPosition` × `deviceSize`), e.g. 35 → 62 pt spreading and 201 → 193 pt pinching in. The stream stops 0.1–0.3 s into a pinch (when the system hands the pinch to the front app), so a pinch from the background resizes for that first stretch.
+
+**Fix (#1603).** `MiniplayerPanel.sendEvent` passes `.gesture` events to `handleRawTouches`; `touchPinchUpdate(distance:anchorInScreen:)` starts a pinch once the two fingers' spacing changes by more than 8 % (`touchPinchThreshold`; a two-finger pan keeps its spacing and never resizes), then sets the video width to start width × spacing / start spacing around the pinch's centre (`applyPinch`, shared with `.magnify`). When Aere is in front AppKit's `.magnify` arrives and drives the pinch (`isMagnifyDriven`), the touch reading steps aside. Logs: "miniplayer pinch began (raw touches)" / "ended", category `miniplayer`.
 
 ```
 log stream --predicate 'subsystem == "com.sanskarthapa.Aere-Browser" AND category == "miniplayer"'
 ```
 
-If no "pinch began" line appears while pinching over the panel, the events aren't reaching Aere at all and the next step is a different capture (an `NSGestureRecognizer` / `CGEventTap`).
 
 ## Tests
 
 - `BrowserShellE2ETests+BackForwardCache.swift`: fixture A → B → C, back twice, forward once; same document, `pageshow` persisted, 0 new requests.
 - `RealSitesE2ETests+BackForward.swift` (opt-in `--real-sites`): Wikipedia, Google search, MDN, Apple; 4 of 4 from the cache on 2026-12-11.
-- `MediaE2ETests+MiniplayerAwayAndCorners.swift`: the window leaves the screen (override) → the playing video is hosted by the miniplayer and keeps playing; back → the web view is in the window's pane again, still playing; a paused video doesn't pop out. Corner drags with real mouse events through the HUD: top-left grows (right and bottom edges stay, aspect kept, still docked bottom-right), bottom-left shrinks to the minimum; the middle and the close button aren't corners.
+- `MediaE2ETests+MiniplayerAwayAndCorners.swift` (also a scenario feeding the probe's real finger spacings through `touchPinchUpdate`: a pan doesn't resize, a spread follows the fingers, pinching in stops at the minimum): the window leaves the screen (override) → the playing video is hosted by the miniplayer and keeps playing; back → the web view is in the window's pane again, still playing; a paused video doesn't pop out. Corner drags with real mouse events through the HUD: top-left grows (right and bottom edges stay, aspect kept, still docked bottom-right), bottom-left shrinks to the minimum; the middle and the close button aren't corners.
 
-**Real vs fakes:** back / forward cache verified on real sites. The Space switch is fakes only (the override; a test can't move the owner's windows between Spaces). Corner resize ran with real `NSEvent`s through the panel, not a real pointer. Pinch: not verified; needs a real trackpad.
+**Real vs fakes:** back / forward cache verified on real sites. The Space switch is fakes only (the override; a test can't move the owner's windows between Spaces). Corner resize ran with real `NSEvent`s through the panel, not a real pointer. Pinch: the raw-touch reading was checked on the owner's real trackpad with the probe; Aere's own panel with it is fakes only until the owner tries the build.

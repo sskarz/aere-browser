@@ -138,6 +138,9 @@ final class MiniplayerPanel: NSPanel {
         setAccessibilityIdentifier("aere.miniplayerPanel")
         setAccessibilityLabel("Miniplayer")
         contentView = cardView
+        // (#1603) Raw trackpad touches reach the panel even while another app is in front; a pinch is read from them.
+        cardView.allowedTouchTypes = [.indirect]
+        cardView.wantsRestingTouches = false
         cardView.hudContainer.isTesting = isTesting
         cardView.onLayout = { [weak self] in
             self?.layoutLens()
@@ -449,7 +452,7 @@ final class MiniplayerPanel: NSPanel {
     func detachWebView() -> WKWebView? {
         cancelSnapAnimation()
         isDragging = false
-        isPinching = false
+        isPinching = false; touchPinch = nil; isMagnifyDriven = false
         unclampedPanOrigin = nil
         velocityBuffer.clear()
 
@@ -474,7 +477,7 @@ final class MiniplayerPanel: NSPanel {
     func present(relativeTo hostWindow: NSWindow?) {
         cancelSnapAnimation()
         isDragging = false
-        isPinching = false
+        isPinching = false; touchPinch = nil; isMagnifyDriven = false
         unclampedPanOrigin = nil
         velocityBuffer.clear()
         hudContainer.resetHoverState()
@@ -534,7 +537,7 @@ final class MiniplayerPanel: NSPanel {
     /// scrub or hover in progress ends now, gestures are no longer taken and the pointer is given back.
     func endInteraction() {
         isDragging = false
-        isPinching = false
+        isPinching = false; touchPinch = nil; isMagnifyDriven = false
         cornerResize = nil
         velocityBuffer.clear()
         hudContainer.resetHoverState()
@@ -564,6 +567,9 @@ final class MiniplayerPanel: NSPanel {
             cursorAutoHide.clicked()
         } else if event.type == .leftMouseUp || event.type == .rightMouseUp || event.type == .otherMouseUp {
             cursorAutoHide.released() // (PiP QA) the held button's dwell starts now
+        }
+        if event.type == .gesture, event.window === self {
+            handleRawTouches(event)
         }
         if event.windowNumber == 0, event.type == .scrollWheel || event.type == .magnify {
             let pointInWindow = convertPoint(fromScreen: event.locationInWindow)
@@ -669,6 +675,14 @@ final class MiniplayerPanel: NSPanel {
 
     func handleMagnify(_ event: NSEvent) {
         guard cornerResize == nil else { return }
+        if event.phase.contains(.began) || event.phase.contains(.mayBegin) {
+            // (#1603) AppKit made a real pinch (Aere is in front): it drives the resize, the raw-touch reading stops.
+            isMagnifyDriven = true
+            endTouchPinch()
+        }
+        if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
+            isMagnifyDriven = false
+        }
         if event.phase.contains(.began) {
             resizeLog.notice("miniplayer pinch began (to \(event.window === self ? "panel" : event.window == nil ? "other app" : "other window", privacy: .public)), width \(Int(self.cardView.viewportContainer.bounds.width))")
         }
@@ -693,29 +707,89 @@ final class MiniplayerPanel: NSPanel {
         if !cancelled, event.magnification.isFinite {
             let scaleFactor = max(0.1, 1 + event.magnification)
             let currentWidth = max(1, cardView.viewportContainer.bounds.width)
-            let proposedWidth = currentWidth * scaleFactor
             // (#964) A pinch may be addressed to another window (routed here by location): its own coordinates.
-            let anchorInScreen = MiniplayerEventRouter.screenLocation(of: event)
-            let visibleFrame = activeScreenVisibleFrame()
-            let nextFrame = MiniplayerResizeMath.resizedFrame(
-                currentFrame: frame,
-                proposedViewportWidth: proposedWidth,
-                aspectRatio: videoAspectRatio,
-                dockedCorner: dockedCorner,
-                anchorInScreen: anchorInScreen,
-                visibleFrame: visibleFrame,
-                padding: Self.defaultMargin,
-                panelExtra: MiniplayerCardView.panelExtra
-            )
-            cancelSnapAnimation()
-            hasCustomFrame = true
-            setFrame(nextFrame, display: true)
-            cardView.layoutSubtreeIfNeeded()
-            layoutLens()
+            applyPinch(proposedViewportWidth: currentWidth * scaleFactor, anchorInScreen: MiniplayerEventRouter.screenLocation(of: event))
         }
 
         if event.phase.contains(.ended) || cancelled {
             isPinching = false
+        }
+    }
+
+    /// Resizes the card to a proposed video width around an anchor point (a pinch's centre), keeping the aspect ratio.
+    private func applyPinch(proposedViewportWidth: CGFloat, anchorInScreen: NSPoint) {
+        guard proposedViewportWidth.isFinite, proposedViewportWidth > 0 else { return }
+        let nextFrame = MiniplayerResizeMath.resizedFrame(
+            currentFrame: frame,
+            proposedViewportWidth: proposedViewportWidth,
+            aspectRatio: videoAspectRatio,
+            dockedCorner: dockedCorner,
+            anchorInScreen: anchorInScreen,
+            visibleFrame: activeScreenVisibleFrame(),
+            padding: Self.defaultMargin,
+            panelExtra: MiniplayerCardView.panelExtra
+        )
+        cancelSnapAnimation()
+        hasCustomFrame = true
+        setFrame(nextFrame, display: true)
+        cardView.layoutSubtreeIfNeeded()
+        layoutLens()
+    }
+
+    // MARK: Pinch from raw touches (#1603)
+    //
+    // While another app is in front, macOS sends the panel only raw touch events (`.gesture`) for a pinch over it and
+    // never a `.magnify` (that goes to the front app; global monitors don't see it either). The two touches' distance
+    // on the trackpad gives the pinch: the card's width follows distance / starting distance once the fingers have
+    // moved apart or together by `touchPinchThreshold` (a two-finger pan keeps its distance and never resizes).
+
+    static let touchPinchThreshold: CGFloat = 0.08
+    private(set) var isMagnifyDriven = false
+    private var touchPinch: (startDistance: CGFloat, startWidth: CGFloat, active: Bool)?
+    var isTouchPinching: Bool { touchPinch?.active == true }
+
+    private func handleRawTouches(_ event: NSEvent) {
+        let touches = Array(event.touches(matching: .touching, in: cardView))
+        var distance: CGFloat?
+        if touches.count == 2 {
+            let a = touches[0].normalizedPosition, b = touches[1].normalizedPosition
+            let size = touches[0].deviceSize
+            let d = hypot((a.x - b.x) * size.width, (a.y - b.y) * size.height)
+            if d.isFinite, d > 1 { distance = d }
+        }
+        touchPinchUpdate(distance: distance, anchorInScreen: MiniplayerEventRouter.screenLocation(of: event))
+    }
+
+    /// One reading of the two fingers' distance in points on the trackpad (nil: not two fingers). Tests feed it directly.
+    func touchPinchUpdate(distance: CGFloat?, anchorInScreen: NSPoint) {
+        guard let distance, cornerResize == nil, !isMagnifyDriven else {
+            endTouchPinch()
+            return
+        }
+        guard var pinch = touchPinch else {
+            touchPinch = (distance, max(1, cardView.viewportContainer.bounds.width), false)
+            return
+        }
+        if !pinch.active {
+            guard abs(distance / pinch.startDistance - 1) > Self.touchPinchThreshold else { return }
+            if isDragging { abandonPanSession() }
+            noteGestureContact()
+            // Start from here so the card doesn't jump by the threshold.
+            pinch = (distance, max(1, cardView.viewportContainer.bounds.width), true)
+            touchPinch = pinch
+            isPinching = true
+            resizeLog.notice("miniplayer pinch began (raw touches), width \(Int(pinch.startWidth))")
+            return
+        }
+        applyPinch(proposedViewportWidth: pinch.startWidth * distance / pinch.startDistance, anchorInScreen: anchorInScreen)
+    }
+
+    private func endTouchPinch() {
+        guard let pinch = touchPinch else { return }
+        touchPinch = nil
+        if pinch.active {
+            isPinching = false
+            resizeLog.notice("miniplayer pinch ended (raw touches), width \(Int(self.cardView.viewportContainer.bounds.width))")
         }
     }
 

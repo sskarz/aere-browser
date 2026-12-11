@@ -57,10 +57,24 @@ extension BrowserShellE2ETests {
         let shows = try await evaluateJavaScript("JSON.stringify(window.__bfShows)", in: webView) as? String
         let requestsAfter = fixtureServer.requestCount(matchingPath: "/bf/b") + fixtureServer.requestCount(matchingPath: "/bf/a")
 
+        // What the shell shows while a cached page comes back: every change of loading / progress / title.
+        var trace: [String] = []
+        var last = ""
+        let sampler = Task { @MainActor in
+            let t0 = ProcessInfo.processInfo.systemUptime
+            while !Task.isCancelled {
+                let now = "loading=\(tab.state.isLoading) progress=\(String(format: "%.2f", tab.state.estimatedProgress)) title=\(tab.state.title)"
+                if now != last { trace.append(String(format: "%.0fms ", (ProcessInfo.processInfo.systemUptime - t0) * 1000) + now); last = now }
+                try? await Task.sleep(for: .milliseconds(2))
+            }
+        }
         started = ProcessInfo.processInfo.systemUptime
         tab.goForward()
         let forward = await waitForLoad(of: tab, title: "BF B")
         let forwardMs = (ProcessInfo.processInfo.systemUptime - started) * 1000
+        try await Task.sleep(for: .milliseconds(300))
+        sampler.cancel()
+        print("BFCACHE-SHELL forward trace: " + trace.joined(separator: " | "))
         XCTAssertTrue(forward)
         let showsB = try await evaluateJavaScript("JSON.stringify(window.__bfShows)", in: webView) as? String
 
