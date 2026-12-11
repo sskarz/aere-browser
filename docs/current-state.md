@@ -263,7 +263,7 @@ The owner asked for "3 and 4": performance and the smaller leftovers. Two areas 
 
 ### 7b. Engineering follow-ups (no decision needed, not started)
 
-- **Update card (#1411):** the custom Sparkle driver has not done a real update yet; the first release containing it (beta 7) is offered to beta 6 users by Sparkle's old window, and the card itself is first seen when beta 8 is published.
+- **Update card (#1411):** the custom Sparkle driver has not done a real update yet; it shipped in beta 7 (build 591, published 2026-12-10), which betas 5–6 receive through Sparkle's old window; the card itself is first seen when beta 8 is published.
 - **Harness:** test the 2026-12-07 browserbench fixes against real browsers (about 180 s Suits, Vision OCR on full-size shots). Record Zen's compositor from about:support (needs a real run).
 - **Command Bar answers:** tune the confidence threshold against the real embedder.
 - **Tidy Downloads:** check naming quality with the real model.
