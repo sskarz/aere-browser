@@ -53,6 +53,8 @@ The panel had no resize from its corners. Now the HUD (`MiniplayerHUDView`) trea
 
 **Fix (#1603).** `MiniplayerPanel.sendEvent` passes `.gesture` events to `handleRawTouches`; `touchPinchUpdate(distance:anchorInScreen:)` starts a pinch once the two fingers' spacing changes by more than 8 % (`touchPinchThreshold`; a two-finger pan keeps its spacing and never resizes), then sets the video width to start width × spacing / start spacing around the pinch's centre (`applyPinch`, shared with `.magnify`). When Aere is in front AppKit's `.magnify` arrives and drives the pinch (`isMagnifyDriven`), the touch reading steps aside. Logs: "miniplayer pinch began (raw touches)" / "ended", category `miniplayer`.
 
+**Beta 12 still did nothing (#1604).** It asked for the touches of the card view, but AppKit gives them to the view under the fingers (the HUD), so it found none. Beta 13: every miniplayer view except the web view accepts indirect touches, the panel reads all touches of the event (`in: nil`), and each touch-down logs "miniplayer touches arrived: N on the trackpad, M on the card, under the pointer <view>" (or "for another window").
+
 ```
 log stream --predicate 'subsystem == "com.sanskarthapa.Aere-Browser" AND category == "miniplayer"'
 ```

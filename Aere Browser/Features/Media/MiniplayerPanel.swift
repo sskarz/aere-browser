@@ -139,8 +139,9 @@ final class MiniplayerPanel: NSPanel {
         setAccessibilityLabel("Miniplayer")
         contentView = cardView
         // (#1603) Raw trackpad touches reach the panel even while another app is in front; a pinch is read from them.
-        cardView.allowedTouchTypes = [.indirect]
-        cardView.wantsRestingTouches = false
+        // AppKit gives a gesture's touches to the view under the fingers (the HUD over the video), so the card and its
+        // own views all take them; the hosted web view keeps its own setting.
+        Self.acceptIndirectTouches(in: cardView)
         cardView.hudContainer.isTesting = isTesting
         cardView.onLayout = { [weak self] in
             self?.layoutLens()
@@ -568,8 +569,12 @@ final class MiniplayerPanel: NSPanel {
         } else if event.type == .leftMouseUp || event.type == .rightMouseUp || event.type == .otherMouseUp {
             cursorAutoHide.released() // (PiP QA) the held button's dwell starts now
         }
-        if event.type == .gesture, event.window === self {
-            handleRawTouches(event)
+        if event.type == .gesture {
+            if event.window === self {
+                handleRawTouches(event)
+            } else if event.phase.contains(.mayBegin) {
+                resizeLog.notice("miniplayer touches arrived for another window (#\(event.windowNumber, privacy: .public))")
+            }
         }
         if event.windowNumber == 0, event.type == .scrollWheel || event.type == .magnify {
             let pointInWindow = convertPoint(fromScreen: event.locationInWindow)
@@ -748,8 +753,21 @@ final class MiniplayerPanel: NSPanel {
     private var touchPinch: (startDistance: CGFloat, startWidth: CGFloat, active: Bool)?
     var isTouchPinching: Bool { touchPinch?.active == true }
 
+    static func acceptIndirectTouches(in view: NSView) {
+        guard !(view is WKWebView) else { return }
+        view.allowedTouchTypes.insert(.indirect)
+        view.wantsRestingTouches = false
+        view.subviews.forEach(acceptIndirectTouches(in:))
+    }
+
     private func handleRawTouches(_ event: NSEvent) {
-        let touches = Array(event.touches(matching: .touching, in: cardView))
+        // Every touch on the trackpad for this event (nil: not only those of one view; #1603 follow-up: asking for the
+        // card's touches found none in the real app, the touches belonged to the HUD).
+        let touches = Array(event.touches(matching: .touching, in: nil))
+        if event.phase.contains(.mayBegin) || event.phase.contains(.began) {
+            let hit = cardView.hitTest(cardView.convert(event.locationInWindow, from: nil)).map { String(describing: type(of: $0)) } ?? "none"
+            resizeLog.notice("miniplayer touches arrived: \(touches.count, privacy: .public) on the trackpad, \(event.touches(matching: .touching, in: self.cardView).count, privacy: .public) on the card, under the pointer \(hit, privacy: .public)")
+        }
         var distance: CGFloat?
         if touches.count == 2 {
             let a = touches[0].normalizedPosition, b = touches[1].normalizedPosition
