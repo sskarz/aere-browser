@@ -293,6 +293,8 @@ enum AppCommand: String, CaseIterable, Equatable {
     case summarisePage
     /// Release updates (Sparkle); disabled while the updater is inert.
     case checkForUpdates
+    /// (2026-12-10) Dev builds only: plays the update card with a pretend update.
+    case previewUpdateCard
     /// (M14) Live Folders: a pinned folder filled from an RSS / Atom feed.
     case newLiveFolder
     /// (2026-12-10) A Live Folder of a GitHub repository's pull requests.
@@ -351,7 +353,7 @@ enum AppCommand: String, CaseIterable, Equatable {
     /// The commands the Tools menu lists (History and the page commands have their own menus).
     static var toolsMenuCommands: [AppCommand] {
         allCases.filter {
-            ![.showHistory, .clearBrowsingData, .checkForUpdates, .showLibrary, .tidyTabs, .addToDock, .lockPrivateWindows,
+            ![.showHistory, .clearBrowsingData, .checkForUpdates, .previewUpdateCard, .showLibrary, .tidyTabs, .addToDock, .lockPrivateWindows,
               .addToReadingList].contains($0) && !pageCommands.contains($0) && !windowCommands.contains($0)
                 && !captureMenuCommands.contains($0)
         }
@@ -413,6 +415,7 @@ enum AppCommand: String, CaseIterable, Equatable {
         case .splitStacked: "Split Stacked"
         case .splitGrid: "Split Grid"
         case .checkForUpdates: "Check for Updates"
+        case .previewUpdateCard: "Preview Update Card"
         case .newLiveFolder: "New Live Folder"
         case .newGitHubLiveFolder: "New Live Folder from GitHub"
         case .makeLiveFolder: "Make Live Folder from This Page"
@@ -487,6 +490,7 @@ enum AppCommand: String, CaseIterable, Equatable {
         case .splitStacked: ["split stacked", "stacked split", "split vertically", "vertical split", "stack panes",
                              "split layout", "split rows"]
         case .checkForUpdates: ["check for updates", "updates", "update", "software update", "new version", "update aere"]
+        case .previewUpdateCard: ["preview update card", "update card", "preview update"]
         case .newLiveFolder: ["new live folder", "live folder", "rss", "atom", "feed", "subscribe", "rss feed"]
         case .newGitHubLiveFolder: ["new live folder from github", "github", "pull requests", "prs", "live folder github", "github live folder"]
         case .makeLiveFolder: ["make live folder from this page", "live folder from page", "subscribe to this page", "follow this site",

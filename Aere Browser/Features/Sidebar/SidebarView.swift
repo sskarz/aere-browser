@@ -143,6 +143,8 @@ final class SidebarView: FlippedDrawnView {
     let profileSelector = ProfileSelectorButton()
     /// The mini-player (M5); hidden unless a tab you aren't looking at has media.
     let mediaControls = MediaControlsView()
+    /// (2026-12-10) Aere's update card above the footer (and below the mini-player); hidden unless an update is on its way.
+    let updateCard = UpdateCardView()
     private(set) var spaceDots: [SpaceDotButton] = []
     private(set) var rows: [TabRowView] = []
     /// (#1023) The tab rows of the Space just left, out of the window but still bound to their tabs, so switching
@@ -281,7 +283,7 @@ final class SidebarView: FlippedDrawnView {
         [pinnedSection, todaySection].forEach(listView.addSubview)
         extensionsToolbar.isHidden = true
         [addressPill, devModeBar, readerModeButton, sitePermissionsButton, translateButton, aiButton, extensionsToolbar, favoritesGrid, scrollView, profileSelector, archiveButton,
-         downloadsButton, logoMark, spaceSwitcher, newSpaceButton, mediaControls]
+         downloadsButton, logoMark, spaceSwitcher, newSpaceButton, mediaControls, updateCard]
             .forEach(addSubview)
         mediaControls.isHidden = true
         addSubview(dropIndicator)
@@ -754,8 +756,13 @@ final class SidebarView: FlippedDrawnView {
 
         let listTop = favoritesGrid.frame.maxY + 14
         var listBottom = footerY - 4
+        if !updateCard.isHidden {
+            let height = updateCard.height(forWidth: innerWidth)
+            updateCard.frame = NSRect(x: inset, y: listBottom - 2 - height, width: innerWidth, height: height)
+            listBottom = updateCard.frame.minY - 6
+        }
         if !mediaControls.isHidden {
-            mediaControls.frame = NSRect(x: inset, y: footerY - 6 - MediaControlsView.height, width: innerWidth,
+            mediaControls.frame = NSRect(x: inset, y: listBottom - 2 - MediaControlsView.height, width: innerWidth,
                                          height: MediaControlsView.height)
             listBottom = mediaControls.frame.minY - 6
         }

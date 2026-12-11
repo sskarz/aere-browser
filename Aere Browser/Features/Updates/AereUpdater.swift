@@ -2,8 +2,9 @@
 //  AereUpdater.swift
 //  Aere Browser
 //
-//  Auto-update through Sparkle 2 (docs/features/updates-and-releases.md). The wrapper owns one
-//  `SPUStandardUpdaterController`, and only creates it when ALL of these hold:
+//  Auto-update through Sparkle 2 (docs/features/updates-and-releases.md). The wrapper owns one `SPUUpdater`
+//  whose user driver is `AereUpdateDriver` (Aere's update card instead of Sparkle's standard windows, 2026-12-10),
+//  and only creates it when ALL of these hold:
 //    1. this is the Release build (a Dev build must never offer or install a Release app over itself),
 //    2. the process is not the XCTest host / `--ui-testing`,
 //    3. Info.plist has an https `SUFeedURL` and a non-empty `SUPublicEDKey`.
@@ -50,7 +51,8 @@ final class AereUpdater {
     /// Sparkle's own answer (false while a check or an install is under way); always false when inert.
     private(set) var canCheckForUpdates = false
 
-    @ObservationIgnored private var controller: SPUStandardUpdaterController?
+    @ObservationIgnored private var updater: SPUUpdater?
+    @ObservationIgnored private var driver: AereUpdateDriver?
     @ObservationIgnored private var canCheckObservation: NSKeyValueObservation?
     /// Counts `checkForUpdates()` calls that reached Sparkle (tests read it; always 0 when inert).
     @ObservationIgnored private(set) var checkRequestCount = 0
@@ -61,9 +63,16 @@ final class AereUpdater {
          info: [String: Any] = Bundle.main.infoDictionary ?? [:]) {
         status = Self.status(identity: identity, isTesting: isTesting, info: info)
         guard status == .active else { return }
-        let controller = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
-        self.controller = controller
-        observeCanCheck(of: controller.updater)
+        let driver = AereUpdateDriver(center: .shared)
+        let updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: driver, delegate: driver)
+        self.driver = driver
+        self.updater = updater
+        do {
+            try updater.start()
+        } catch {
+            NSLog("Aere: the updater didn't start: %@", error.localizedDescription)
+        }
+        observeCanCheck(of: updater)
     }
 
     private func observeCanCheck(of updater: SPUUpdater) {
@@ -73,24 +82,115 @@ final class AereUpdater {
         }
     }
 
-    /// "Check for Updates…": Sparkle shows its own window. A no-op when inert.
+    /// "Check for Updates…": the update card shows the check and its result. A no-op when inert.
     func checkForUpdates() {
-        guard let controller, canCheckForUpdates else { return }
+        guard let updater, canCheckForUpdates else { return }
         checkRequestCount += 1
-        controller.checkForUpdates(nil)
+        updater.checkForUpdates()
     }
 
     /// Sparkle's saved choice ("Check for updates automatically"); false and ignored when inert.
     var automaticallyChecksForUpdates: Bool {
-        get { controller?.updater.automaticallyChecksForUpdates ?? false }
-        set { controller?.updater.automaticallyChecksForUpdates = newValue }
+        get { updater?.automaticallyChecksForUpdates ?? false }
+        set { updater?.automaticallyChecksForUpdates = newValue }
     }
 
     /// Sparkle's saved choice "Download and install updates automatically" (initial value from Info.plist's
     /// `SUAutomaticallyUpdate`, on): downloaded in the background, installed when the app quits (or offered after
     /// a week without quitting). False and ignored when inert.
     var automaticallyDownloadsUpdates: Bool {
-        get { controller?.updater.automaticallyDownloadsUpdates ?? false }
-        set { controller?.updater.automaticallyDownloadsUpdates = newValue }
+        get { updater?.automaticallyDownloadsUpdates ?? false }
+        set { updater?.automaticallyDownloadsUpdates = newValue }
+    }
+}
+
+// MARK: - Sparkle user driver
+
+/// Turns Sparkle's user-driver calls (always on the main thread) into `AereUpdateCenter` phases.
+final class AereUpdateDriver: NSObject {
+    let center: AereUpdateCenter
+
+    init(center: AereUpdateCenter) {
+        self.center = center
+    }
+}
+
+extension AereUpdateDriver: @preconcurrency SPUUserDriver {
+    func show(_ request: SPUUpdatePermissionRequest,
+                                     reply: @escaping (SUUpdatePermissionResponse) -> Void) {
+        // Info.plist sets SUEnableAutomaticChecks, so Sparkle shouldn't ask; if it does, keep checking, send nothing.
+        reply(SUUpdatePermissionResponse(automaticUpdateChecks: true, sendSystemProfile: false))
+    }
+
+    func showUserInitiatedUpdateCheck(cancellation: @escaping () -> Void) {
+        center.showChecking(cancellation: cancellation)
+    }
+
+    func showUpdateFound(with appcastItem: SUAppcastItem, state: SPUUserUpdateState,
+                         reply: @escaping (SPUUserUpdateChoice) -> Void) {
+        center.showFound(.init(item: appcastItem), downloaded: state.stage != .notDownloaded, userInitiated: state.userInitiated,
+                         informationOnly: appcastItem.isInformationOnlyUpdate) { reply($0 == .install ? .install : .dismiss) }
+    }
+
+    func showUpdateReleaseNotes(with downloadData: SPUDownloadData) {}
+    func showUpdateReleaseNotesFailedToDownloadWithError(_ error: Error) {}
+
+    func showUpdateNotFoundWithError(_ error: Error, acknowledgement: @escaping () -> Void) {
+        center.showUpToDate(acknowledgement: acknowledgement)
+    }
+
+    func showUpdaterError(_ error: Error, acknowledgement: @escaping () -> Void) {
+        center.showFailure(error, acknowledgement: acknowledgement)
+    }
+
+    func showDownloadInitiated(cancellation: @escaping () -> Void) {
+        center.showDownloadStarted(cancellation: cancellation)
+    }
+
+    func showDownloadDidReceiveExpectedContentLength(_ expectedContentLength: UInt64) {
+        center.showExpectedLength(expectedContentLength)
+    }
+
+    func showDownloadDidReceiveData(ofLength length: UInt64) {
+        center.showReceived(length)
+    }
+
+    func showDownloadDidStartExtractingUpdate() {
+        center.showPreparing(nil)
+    }
+
+    func showExtractionReceivedProgress(_ progress: Double) {
+        center.showPreparing(progress)
+    }
+
+    func showReady(toInstallAndRelaunch reply: @escaping (SPUUserUpdateChoice) -> Void) {
+        center.showReadyToRelaunch { reply($0 == .install ? .install : .dismiss) }
+    }
+
+    func showInstallingUpdate(withApplicationTerminated applicationTerminated: Bool,
+                              retryTerminatingApplication: @escaping () -> Void) {
+        center.showInstalling(retry: retryTerminatingApplication)
+    }
+
+    func showUpdateInstalledAndRelaunched(_ relaunched: Bool, acknowledgement: @escaping () -> Void) {
+        acknowledgement()
+    }
+
+    func showUpdateInFocus() {
+        center.showInFocus()
+    }
+
+    func dismissUpdateInstallation() {
+        center.dismissInstallation()
+    }
+}
+
+extension AereUpdateDriver: SPUUpdaterDelegate {
+    /// A scheduled check downloaded an update in the background (automatic install on, the default): show the card
+    /// with Restart now; Sparkle still installs it when Aere quits.
+    func updater(_ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem,
+                 immediateInstallationBlock immediateInstallHandler: @escaping () -> Void) -> Bool {
+        center.showReadyOnQuit(.init(item: item), install: immediateInstallHandler)
+        return true
     }
 }

@@ -37,6 +37,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     let pageAI = PageAIWindowState()
     /// Reader / Site Settings buttons follow the selected tab.
     private var pageToolsBinding: ObservationLoop?
+    /// (2026-12-10) Keeps the sidebar's update card in step with `AereUpdateCenter`.
+    var updateCardBinding: ObservationLoop?
+    /// The collapsed sidebar is held out for a check the user asked for.
+    var updateCardHoldsSidebar = false
     private var boundTab: ObjectIdentifier?
 
     /// (M16b) Tidy Tabs state of this window.
@@ -303,6 +307,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         setUpPageAI()
         setUpDevMode()
         setUpFavoritePreviews()
+        setUpUpdateCard()
         let media = sidebar.mediaControls
         media.onSelect = { [weak self] in self?.jumpToMediaTab() }
         media.onPlayPause = { [weak self] in self?.mediaTab?.callInAereWorld("return window.__aereMedia.toggle();") }
@@ -1423,7 +1428,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             : AppCommand.allCases.filter { $0 != .makeLiveFolder || discoveredFeedURL != nil }
         // (Easel canvas round) An Easel or a Note has no page: the commands about the page in front aren't offered.
         let offered = (hasNoPageSelected ? all.filter { !AppCommand.selectedPageCommands.contains($0) } : all)
-            .filter { $0 != .lockPrivateWindows }
+            .filter { $0 != .lockPrivateWindows && ($0 != .previewUpdateCard || AereBuildIdentity.current.isDev) }
         // (Apps 2026-12-10) "Lock Private Windows" only while a private window is open and unlocked.
         return PrivateLockController.shared.hasUnlockedPrivateWindows ? offered + [.lockPrivateWindows] : offered
     }
@@ -1497,6 +1502,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         case .captureToClipboard: captureRegion(to: .clipboard)
         case .captureToEasel: captureRegion(to: .easel)
         case .checkForUpdates: AereAppController.shared.updater.checkForUpdates()
+        case .previewUpdateCard: if AereBuildIdentity.current.isDev { AereUpdateCenter.shared.startPreview() }
         case .newLiveFolder, .makeLiveFolder, .refreshLiveFolders, .markLiveFoldersRead: runLiveFolderCommand(command)
         case .newGitHubLiveFolder: Self.showNewGitHubLiveFolder(in: self)
         }

@@ -107,6 +107,20 @@ Done, items 2–11 of the gap list in three areas (`docs/features/security-2026-
 - **Left open (optional hooks):** a sidebar speaker indicator for Listen to Page, Pause / Resume in the View menu item, Listen in the never-sleep set, an Engine tab-closed callback; a Settings switch for the highlight button. Defaults to confirm are in `docs/current-state.md` 7a item 8.
 - **Still not built:** sync between Macs (design only).
 
+## M18 — Agentic browsing (planned 2026-12-10)
+
+Plan: `docs/features/m18-agents-plan.md` (research in `docs/research/`). Your own coding agents (Claude Code, Codex, Gemini CLI, Cursor, Antigravity) drive Aere through an MCP server and a CLI, and later run inside an Agent pane over ACP. Agent tabs live in a logged-out Agent profile by default, with per-site read / act grants that come only from Aere's own UI.
+
+Owner decisions:
+- a separate module from the on-device AI;
+- logged out by default, with a switch for signed-in sessions;
+- Gemini by API key only, and Aere never launches `agy`;
+- page console capture in agent tabs only.
+
+Mods and agent-made extensions are on hold.
+
+Schema v29, lessons #1450–#1549.
+
 ## UI fixes from the owner's report (2026-12-04)
 
 Fixed with parallel worktrees (one per issue) and merged one at a time. Details in `docs/features/ui-fixes-*.md`, architecture section 26.

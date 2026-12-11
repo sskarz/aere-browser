@@ -1,0 +1,425 @@
+//
+//  AereUpdateCenter.swift
+//  Aere Browser
+//
+//  (2026-12-10) Aere's own update UI. Sparkle's standard windows are replaced by `AereUpdateDriver` (a Sparkle
+//  user driver, below), which turns every step of an update into one `Phase` here; every browser window's sidebar
+//  shows that phase as the update card (`UpdateCardView`, `aere.updateCard`). Buttons on the card call back
+//  into the reply Sparkle is waiting for.
+//
+//  Phases: checking (a check you asked for) → available (Update / Later) → downloading → preparing → ready
+//  (Restart / Later) → installing; or upToDate / failed after a check you asked for. A scheduled check with
+//  automatic downloads on (the default) goes straight to `ready` when the download is in
+//  (`updater(_:willInstallUpdateOnQuit:…)`): Restart installs now, Later leaves it for the next quit.
+//
+//  Tests and the Dev build's "Preview Update Card" command drive the same phases with `present(_:offer:)` /
+//  `startPreview()`; then nothing reaches Sparkle and the button presses are recorded in `actions`.
+//
+
+import AppKit
+import Foundation
+import Observation
+import Sparkle
+
+@Observable
+final class AereUpdateCenter {
+    static let shared = AereUpdateCenter()
+
+    enum Phase: Equatable {
+        case hidden
+        case checking
+        case available
+        /// 0…1, nil while the size is unknown.
+        case downloading(Double?)
+        case preparing(Double?)
+        case ready
+        case installing
+        case upToDate
+        case failed(String)
+
+        /// The card's accessibility value and the tests' name for the phase.
+        var id: String {
+            switch self {
+            case .hidden: "hidden"
+            case .checking: "checking"
+            case .available: "available"
+            case .downloading: "downloading"
+            case .preparing: "preparing"
+            case .ready: "ready"
+            case .installing: "installing"
+            case .upToDate: "upToDate"
+            case .failed: "failed"
+            }
+        }
+
+        /// Phases that invite the user to update: these play the hover celebration.
+        var celebrates: Bool { self == .available || self == .ready }
+    }
+
+    /// The answer to Sparkle's pending question (mapped to `SPUUserUpdateChoice` by the driver).
+    enum Choice: Equatable { case install, dismiss }
+
+    /// What is on offer, from the appcast item.
+    struct Offer: Equatable {
+        /// "Beta 6", "1.1.0": what people call the version.
+        var name: String
+        var build: String
+        /// The first line of the release notes, plain text (may be empty).
+        var note: String
+
+        static let preview = Offer(name: "Beta 7", build: "591",
+                                   note: "Updates now arrive in ink. Hover me!")
+
+        init(name: String, build: String, note: String) {
+            self.name = name
+            self.build = build
+            self.note = note
+        }
+
+        init(item: SUAppcastItem) {
+            name = Self.name(title: item.title, shortVersion: item.displayVersionString)
+            build = item.versionString
+            note = Self.firstLine(of: item.itemDescription ?? "")
+        }
+
+        /// "Aere Browser 1.0.0 (v1.0.0-beta.6)" → "Beta 6"; otherwise the short version ("1.1.0").
+        nonisolated static func name(title: String?, shortVersion: String) -> String {
+            if let title, let range = title.range(of: #"beta[.\- ]?(\d+)"#, options: [.regularExpression, .caseInsensitive]) {
+                let digits = title[range].filter(\.isNumber)
+                if !digits.isEmpty { return "Beta \(digits)" }
+            }
+            return shortVersion
+        }
+
+        /// The release notes' first non-empty line as plain text: Markdown marks, HTML tags and a leading
+        /// "Beta 6:" label removed, one line, ≤ 110 characters.
+        nonisolated static func firstLine(of notes: String) -> String {
+            var text = notes.replacingOccurrences(of: #"<[^>]+>"#, with: " ", options: .regularExpression)
+            text = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+                .first { !$0.isEmpty } ?? ""
+            for mark in ["**", "__", "`"] { text = text.replacingOccurrences(of: mark, with: "") }
+            text = text.replacingOccurrences(of: #"^(#+|[-*•])\s+"#, with: "", options: .regularExpression)
+            text = text.replacingOccurrences(of: #"^(beta\s*\d+|v?\d+(\.\d+)*)\s*:\s*"#, with: "",
+                                             options: [.regularExpression, .caseInsensitive])
+            text = text.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+                .trimmingCharacters(in: .whitespaces)
+            if let first = text.first, first.isLowercase { text = first.uppercased() + text.dropFirst() }
+            if text.count > 110 { text = String(text.prefix(109)).trimmingCharacters(in: .whitespaces) + "…" }
+            return text
+        }
+    }
+
+    private(set) var phase: Phase = .hidden
+    private(set) var offer: Offer?
+    /// The current cycle began from "Check for Updates…" (the card is brought into view, even in a collapsed sidebar).
+    private(set) var isUserInitiated = false
+    /// Bumped whenever the card should play its celebration (a new offer, `showUpdateInFocus`).
+    private(set) var celebrationRequest = 0
+    /// The running app's own version, for "You're up to date".
+    var currentName: String {
+        let info = Bundle.main.infoDictionary ?? [:]
+        let short = info["CFBundleShortVersionString"] as? String ?? "1.0"
+        let build = info["CFBundleVersion"] as? String ?? "1"
+        return "Version \(short) (\(build))"
+    }
+
+    /// Presses recorded instead of answering Sparkle (tests, preview).
+    private(set) var actions: [String] = []
+    /// The phase was set by a test or the preview: presses are recorded, never sent to Sparkle.
+    private(set) var isSimulated = false
+
+    // Sparkle's pending replies (one at a time; each is called at most once).
+    @ObservationIgnored private var choiceReply: ((Choice) -> Void)?
+    @ObservationIgnored private var cancellation: (() -> Void)?
+    @ObservationIgnored private var acknowledgement: (() -> Void)?
+    @ObservationIgnored private var immediateInstall: (() -> Void)?
+    /// The user pressed Restart on an update that still had to be prepared: install as soon as Sparkle asks.
+    @ObservationIgnored private var installWhenReady = false
+    /// The pending reply is Sparkle's "install and relaunch now?" (not "download / install this update?").
+    @ObservationIgnored private var replyRelaunches = false
+    @ObservationIgnored private var expectedLength: UInt64 = 0
+    @ObservationIgnored private var receivedLength: UInt64 = 0
+    @ObservationIgnored private var hideGeneration = 0
+    @ObservationIgnored private var previewTimer: Timer?
+
+    /// How long "You're up to date" stays.
+    static let upToDateSeconds: TimeInterval = 4
+
+    // MARK: Driver input
+
+    func showChecking(cancellation: @escaping () -> Void) {
+        reset()
+        isUserInitiated = true
+        self.cancellation = cancellation
+        set(.checking)
+    }
+
+    func showFound(_ offer: Offer, downloaded: Bool, userInitiated: Bool, informationOnly: Bool,
+                   reply: @escaping (Choice) -> Void) {
+        finishPending(choice: .dismiss)
+        cancellation = nil
+        isUserInitiated = userInitiated
+        self.offer = offer
+        choiceReply = reply
+        // An information-only item can't be installed: dismiss it (Aere never publishes one).
+        guard !informationOnly else {
+            takeChoice()?(.dismiss)
+            set(.hidden)
+            return
+        }
+        set(downloaded ? .ready : .available)
+        celebrationRequest += 1
+    }
+
+    func showReadyOnQuit(_ offer: Offer, install: @escaping () -> Void) {
+        finishPending(choice: .dismiss)
+        self.offer = offer
+        immediateInstall = install
+        set(.ready)
+        celebrationRequest += 1
+    }
+
+    func showDownloadStarted(cancellation: @escaping () -> Void) {
+        self.cancellation = cancellation
+        expectedLength = 0
+        receivedLength = 0
+        set(.downloading(nil))
+    }
+
+    func showExpectedLength(_ length: UInt64) {
+        expectedLength = length
+        receivedLength = 0
+        set(.downloading(0))
+    }
+
+    func showReceived(_ length: UInt64) {
+        receivedLength += length
+        guard expectedLength > 0 else { return }
+        let fraction = min(1, Double(receivedLength) / Double(expectedLength))
+        // A redraw per percent is plenty.
+        if case let .downloading(old?) = phase, abs(old - fraction) < 0.01, fraction < 1 { return }
+        set(.downloading(fraction))
+    }
+
+    func showPreparing(_ fraction: Double?) {
+        cancellation = nil
+        set(.preparing(fraction))
+    }
+
+    func showReadyToRelaunch(reply: @escaping (Choice) -> Void) {
+        if installWhenReady {
+            installWhenReady = false
+            set(.installing)
+            reply(.install)
+            return
+        }
+        choiceReply = reply
+        replyRelaunches = true
+        set(.ready)
+    }
+
+    func showInstalling(retry: @escaping () -> Void) {
+        set(.installing)
+    }
+
+    func showUpToDate(acknowledgement: @escaping () -> Void) {
+        cancellation = nil
+        self.acknowledgement = acknowledgement
+        set(.upToDate)
+        hideLater(after: Self.upToDateSeconds)
+    }
+
+    func showFailure(_ error: Error, acknowledgement: @escaping () -> Void) {
+        cancellation = nil
+        installWhenReady = false
+        // A failure nobody asked about (a scheduled check offline) stays quiet.
+        guard isUserInitiated || phase != .hidden else {
+            acknowledgement()
+            return
+        }
+        self.acknowledgement = acknowledgement
+        set(.failed(Self.message(for: error)))
+    }
+
+    func showInFocus() {
+        celebrationRequest += 1
+    }
+
+    /// Sparkle ended the cycle. A result the user is reading stays until it times out or is closed.
+    func dismissInstallation() {
+        choiceReply = nil; replyRelaunches = false
+        cancellation = nil
+        installWhenReady = false
+        switch phase {
+        case .upToDate, .failed: break
+        default: set(.hidden)
+        }
+    }
+
+    // MARK: Buttons
+
+    /// "Update" (available) or "Restart" (ready).
+    func primary() {
+        record("primary:\(phase.id)")
+        switch phase {
+        case .available:
+            if isSimulated { runPreviewDownload(); return }
+            set(.downloading(nil))
+            takeChoice()?(.install)
+        case .ready:
+            if isSimulated { set(.installing); return }
+            if let install = immediateInstall {
+                immediateInstall = nil
+                set(.installing)
+                install()
+            } else if replyRelaunches, let reply = takeChoice() {
+                set(.installing)
+                reply(.install)
+            } else if let reply = takeChoice() {
+                // A downloaded update offered by a scheduled check (stage .downloaded / .installing): install it,
+                // then relaunch without asking again.
+                installWhenReady = true
+                set(.preparing(nil))
+                reply(.install)
+            }
+        default: break
+        }
+    }
+
+    /// "Later": hide the card; a ready update still installs when Aere quits.
+    func later() {
+        record("later:\(phase.id)")
+        immediateInstall = nil
+        if !isSimulated { takeChoice()?(.dismiss) }
+        set(.hidden)
+    }
+
+    /// × on checking / downloading: stop.
+    func cancel() {
+        record("cancel:\(phase.id)")
+        previewTimer?.invalidate()
+        if !isSimulated, let cancel = cancellation {
+            cancellation = nil
+            cancel()
+        }
+        set(.hidden)
+    }
+
+    /// × on up to date / failed.
+    func close() {
+        record("close:\(phase.id)")
+        let ack = acknowledgement
+        acknowledgement = nil
+        set(.hidden)
+        if !isSimulated { ack?() }
+    }
+
+    // MARK: Tests and preview
+
+    /// Shows `phase` without Sparkle (presses are recorded, not sent).
+    func present(_ phase: Phase, offer: Offer? = .preview, userInitiated: Bool = false) {
+        reset()
+        isSimulated = phase != .hidden
+        isUserInitiated = userInitiated
+        self.offer = offer
+        set(phase)
+        if phase.celebrates { celebrationRequest += 1 }
+        if phase == .upToDate { hideLater(after: Self.upToDateSeconds) }
+    }
+
+    /// The Dev build's "Preview Update Card": a pretend update that downloads, prepares and "restarts".
+    func startPreview() {
+        present(.available, offer: .preview, userInitiated: true)
+    }
+
+    func resetForTests() {
+        reset()
+        actions = []
+        set(.hidden)
+    }
+
+    private func runPreviewDownload() {
+        previewTimer?.invalidate()
+        var progress = 0.0
+        set(.downloading(0))
+        previewTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self else { return timer.invalidate() }
+                progress += 0.025
+                if progress < 1 {
+                    self.set(.downloading(progress))
+                } else if progress < 1.5 {
+                    self.set(.preparing(min(1, (progress - 1) * 2)))
+                } else {
+                    timer.invalidate()
+                    self.set(.ready)
+                    self.celebrationRequest += 1
+                }
+            }
+        }
+    }
+
+    // MARK: Helpers
+
+    private func set(_ new: Phase) {
+        if new != phase { phase = new }
+        if new == .hidden {
+            isUserInitiated = false
+            isSimulated = false
+        }
+    }
+
+    private func record(_ action: String) {
+        if isSimulated { actions.append(action) }
+    }
+
+    private func takeChoice() -> ((Choice) -> Void)? {
+        let reply = choiceReply
+        choiceReply = nil
+        replyRelaunches = false
+        return reply
+    }
+
+    /// Answers a reply left open by an earlier step before a new one replaces it.
+    private func finishPending(choice: Choice) {
+        takeChoice()?(choice)
+        acknowledgement?()
+        acknowledgement = nil
+        immediateInstall = nil
+        installWhenReady = false
+    }
+
+    private func reset() {
+        previewTimer?.invalidate()
+        previewTimer = nil
+        if !isSimulated { finishPending(choice: .dismiss) }
+        choiceReply = nil; replyRelaunches = false
+        cancellation = nil
+        acknowledgement = nil
+        immediateInstall = nil
+        installWhenReady = false
+        isSimulated = false
+        offer = nil
+        hideGeneration += 1
+    }
+
+    private func hideLater(after seconds: TimeInterval) {
+        hideGeneration += 1
+        let generation = hideGeneration
+        let shown = phase
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.hideGeneration == generation, self.phase == shown else { return }
+                self.close()
+            }
+        }
+    }
+
+    /// One short line for the card.
+    nonisolated static func message(for error: Error) -> String {
+        let ns = error as NSError
+        if ns.domain == NSURLErrorDomain { return "Aere couldn't reach the update server. Check your connection." }
+        let text = ns.localizedDescription.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+        return text.count > 120 ? String(text.prefix(119)) + "…" : text
+    }
+}
