@@ -230,8 +230,8 @@ extension BrowserWindowController {
         let isCtrlVertical = hasControl && dy != 0 && !isHorizontal
         guard isHorizontal || isCtrlVertical else { return false }
 
-        guard let region = swipeStartRegion(at: point), swipeMayStart, workspace.spaces.count > 1 else {
-            SwipeLog.write("wheel ignored gate region=\(swipeStartRegion(at: point)?.rawValue ?? "none") spaces=\(workspace.spaces.count)")
+        guard let region = swipeStartRegion(at: point), swipeMayStart, workspace.visibleSpaces.count > 1 else {
+            SwipeLog.write("wheel ignored gate region=\(swipeStartRegion(at: point)?.rawValue ?? "none") spaces=\(workspace.visibleSpaces.count)")
             return false
         }
 
@@ -286,7 +286,7 @@ extension BrowserWindowController {
     }
 
     /// Incognito windows have one Space: nothing to swipe to.
-    private var isIncognitoSingleSpace: Bool { isIncognito && workspace.spaces.count < 2 }
+    private var isIncognitoSingleSpace: Bool { isIncognito && workspace.visibleSpaces.count < 2 }
 
     // MARK: Swipe between Spaces
 
@@ -294,7 +294,7 @@ extension BrowserWindowController {
     /// at the ends like Zen (the last Space's next is the first). With two Spaces both directions lead to the other
     /// one; with one Space there is none (the swipe rubber-bands).
     func swipeTarget(_ direction: Int) -> Space? {
-        let spaces = workspace.spaces
+        let spaces = workspace.visibleSpaces
         guard spaces.count > 1, direction != 0, let index = spaces.firstIndex(where: { $0.id == currentSpaceID }) else { return nil }
         let count = spaces.count
         return spaces[((index + direction) % count + count) % count]

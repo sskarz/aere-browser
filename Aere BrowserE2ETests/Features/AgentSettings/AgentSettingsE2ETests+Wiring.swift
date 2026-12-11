@@ -1,0 +1,144 @@
+@testable import Aere_Browser
+import AereAgentKit
+import AppKit
+import Foundation
+import XCTest
+
+/// (M18 Phase 4, wiring) The Core pieces Settings ▸ Agents is now wired to: the real `OnboardingExtraRow` in the
+/// Customize step, `AgentProfileHooks.profileWasDeleted` through `Workspace.deleteProfile`, the grant editor's refusals
+/// and the audit "Clear all". Nothing touches the real Keychain, providers or agents' config folders.
+extension AgentSettingsE2ETests {
+    /// The real Customize panel carries the Agents row under the preview, at the preview column's width and inside the
+    /// panel; finishing with the toggle on turns Agents on and opens Settings ▸ Agents (once); off or skipped changes nothing.
+    ///
+    /// Guards: #1511.
+    func testOnboardingRowInRealCustomizePanel() async throws {
+        var opened = 0
+        AgentSettingsHooks.openAgentsSettings = { opened += 1 }
+        XCTAssertTrue(AgentSettingsFeature.isInstalled)
+        XCTAssertEqual(OnboardingCustomizePanel.extraRowFactories.count, 1, "Registered once at launch")
+
+        // Finished with the toggle on.
+        var controller = try launchOnboarding(scene: "customize")
+        settle(controller)
+        var panel = controller.customizePanel
+        panel.layoutSubtreeIfNeeded()
+        let row = try XCTUnwrap(panel.extraRows.compactMap { $0 as? AgentsOnboardingRow }.first)
+        XCTAssertTrue(row.view.superview === panel)
+        XCTAssertEqual(row.view.frame.minX, panel.preview.frame.minX, "In the preview's column")
+        XCTAssertGreaterThanOrEqual(row.view.frame.minY, panel.preview.frame.maxY + 12, "Under the preview")
+        XCTAssertLessThanOrEqual(row.view.frame.maxY, panel.bounds.height, "Inside the panel")
+        XCTAssertLessThanOrEqual(panel.defaultBrowserNote.frame.maxY, panel.bounds.height, "The form still fits")
+        XCTAssertGreaterThanOrEqual(row.view.frame.height, row.height(forWidth: row.view.frame.width) - 0.5)
+        let rowView = try XCTUnwrap(row.view as? AgentsOnboardingRowView)
+        XCTAssertLessThanOrEqual(rowView.note.frame.maxY, row.view.bounds.height + 0.5, "The note fits in the row")
+        XCTAssertLessThanOrEqual(rowView.note.frame.maxX, row.view.bounds.width + 0.5)
+        print("AGENT-METRIC onboarding-agents-row width=\(row.view.frame.width) height=\(row.view.frame.height) bottom=\(row.view.frame.maxY) panel=\(panel.bounds.height)")
+        let window = try onboardingWindow(controller)
+        XCTAssertEqual(agentValue("aere.onboarding.agentsToggle", in: window), "off", "Off by default")
+        press("aere.onboarding.agentsToggle", in: window)
+        XCTAssertEqual(agentValue("aere.onboarding.agentsToggle", in: window), "on")
+        XCTAssertFalse(AereSettings.shared.agentsEnabled, "Nothing happens before the tour ends")
+        controller.finish(.finished)
+        _ = try await completeExit(controller)
+        XCTAssertTrue(AereSettings.shared.agentsEnabled)
+        XCTAssertEqual(AereSettings.shared.selectedSettingsTab, "agents")
+        XCTAssertEqual(opened, 1)
+
+        // Off: nothing changes.
+        AereSettings.shared.setAgentsEnabled(false)
+        AereSettings.shared.setSelectedSettingsTab("general")
+        controller = try launchOnboarding(scene: "customize")
+        settle(controller)
+        panel = controller.customizePanel
+        XCTAssertNotNil(panel.extraRows.first { $0 is AgentsOnboardingRow })
+        controller.finish(.finished)
+        _ = try await completeExit(controller)
+        XCTAssertFalse(AereSettings.shared.agentsEnabled)
+        XCTAssertNotEqual(AereSettings.shared.selectedSettingsTab, "agents")
+        XCTAssertEqual(opened, 1)
+
+        // Skipped with the toggle on: nothing changes either.
+        controller = try launchOnboarding(scene: "customize")
+        settle(controller)
+        press("aere.onboarding.agentsToggle", in: try onboardingWindow(controller))
+        controller.skip()
+        _ = try await completeExit(controller)
+        XCTAssertFalse(AereSettings.shared.agentsEnabled)
+        XCTAssertEqual(opened, 1)
+    }
+
+    /// A replay (existing user, browser window already open) turns Agents on the same way, without a second window.
+    ///
+    /// Guards: #1511.
+    func testOnboardingRowOnReplay() async throws {
+        relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        var opened = 0
+        AgentSettingsHooks.openAgentsSettings = { opened += 1 }
+        let browser = try XCTUnwrap(AereAppController.shared.browserControllers.last)
+        let windows = AereAppController.shared.browserControllers.count
+        let controller = try XCTUnwrap(AereAppController.shared.presentOnboarding(replay: true, startAt: .customize), "Replay did not open")
+        settle(controller)
+        XCTAssertTrue(controller.isReplay)
+        press("aere.onboarding.agentsToggle", in: try onboardingWindow(controller))
+        controller.finish(.finished)
+        controller.advance(by: OnboardingTimeline.exitDuration + 0.1)
+        let closed = await waitUntilAsync(timeout: 5) { self.onboarding == nil }
+        XCTAssertTrue(closed)
+        XCTAssertTrue(AereSettings.shared.agentsEnabled)
+        XCTAssertEqual(opened, 1)
+        XCTAssertEqual(AereAppController.shared.browserControllers.count, windows, "A replay opens no extra browser window")
+        XCTAssertTrue(AereAppController.shared.browserControllers.contains { $0 === browser })
+    }
+
+    /// Deleting a real profile removes its agent accounts and leaves another profile's alone.
+    ///
+    /// Guards: #1512.
+    func testDeletingProfileRemovesItsAgentAccounts() async throws {
+        relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        XCTAssertNotNil(AgentProfileHooks.profileWasDeleted, "install() registered the hook")
+        AgentCredentials.shared.resetForTests()
+        let workspace = try XCTUnwrap(AereAppController.shared.workspace)
+        let (doomed, _) = try workspace.createProfileWithSpace(name: "Doomed")
+        let (kept, _) = try workspace.createProfileWithSpace(name: "Kept")
+        let store = AgentCredentials.shared.store
+        for profile in [doomed.id, kept.id] {
+            let saved = await store.save(AgentCredential(secret: "sk-test-1234567890abcd"), provider: .openai, account: "default", profileID: profile)
+            XCTAssertTrue(saved)
+        }
+        var finished = false
+        try workspace.deleteProfile(doomed.id) { _ in finished = true }
+        let done = await waitUntil(timeout: 10) { finished }
+        XCTAssertTrue(done)
+        var left = -1
+        for _ in 0..<100 {
+            left = await store.accounts(profileID: doomed.id).count
+            if left == 0 { break }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertEqual(left, 0, "The deleted profile's agent accounts are gone")
+        let remaining = await store.accounts(profileID: kept.id)
+        XCTAssertEqual(remaining.count, 1, "Another profile's accounts stay")
+        AgentCredentials.shared.resetForTests()
+    }
+
+    /// A refused edit (`AgentError` from `setStoredGrant`) shows its message inline; nothing is added.
+    ///
+    /// Guards: #1510.
+    func testRefusedGrantShowsItsMessage() async throws {
+        relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        let source = FakeGrantsSource()
+        source.setError = AgentError(code: .blocked, message: "Banking sites can't be added.", nextStep: "Pick another site.")
+        source.install()
+        AereSettings.shared.setAgentsEnabled(true)
+        let (window, _) = openAgentsSettings()
+        let field = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.grantAddField", in: window) as? NSTextField)
+        field.stringValue = "bank.example"
+        press("aere.settings.agents.grantAdd", in: window)
+        let shown = await waitUntil(timeout: 5) { self.bannerMessage("aere.settings.agents.grantAddProblem", in: window) != nil }
+        XCTAssertTrue(shown)
+        XCTAssertEqual(bannerMessage("aere.settings.agents.grantAddProblem", in: window), "Banking sites can't be added. Pick another site.")
+        XCTAssertTrue(source.added.isEmpty)
+        XCTAssertTrue(source.stored.isEmpty)
+    }
+}

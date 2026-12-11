@@ -288,6 +288,7 @@ final class PasswordManager {
             record("refused incognito")
             return
         }
+        guard !tab.isAgentControlled else { return record("refused agent tab") }  // (M18) no autofill in agent tabs
         guard PasswordPolicy.allowsPasswords(origin: origin) else {
             record("refused insecure \(origin)")
             return
@@ -348,7 +349,7 @@ final class PasswordManager {
     /// saved logins (never in incognito, never on plain http other than loopback, never when the page has
     /// moved to another origin meanwhile).
     func tab(_ tab: WebKitTab, didFocusLoginFieldAt rect: CGRect, origin: String, sequence: Int, isNewPassword: Bool = false) {
-        guard !tab.profile.isIncognito, PasswordPolicy.allowsPasswords(origin: origin),
+        guard !tab.profile.isIncognito, !tab.isAgentControlled, PasswordPolicy.allowsPasswords(origin: origin),
               PasswordPolicy.origin(of: tab.webView?.url) == origin, Self.pageHasKeyboardFocus(tab) else {
             tab.state.passwordSuggestions = nil
             return
@@ -389,7 +390,7 @@ final class PasswordManager {
     func fill(_ login: SavedLogin, in tab: WebKitTab) {
         let profileID = tab.profile.id
         tab.state.passwordSuggestions = nil
-        guard !tab.profile.isIncognito, PasswordPolicy.allowsPasswords(origin: login.origin),
+        guard !tab.profile.isIncognito, !tab.isAgentControlled, PasswordPolicy.allowsPasswords(origin: login.origin),
               PasswordPolicy.origin(of: tab.webView?.url) == login.origin else {
             record("fill refused \(login.origin)")
             return

@@ -248,6 +248,13 @@ final class TabWebState {
     var addressOffer: AddressSaveOffer?
     /// (M12f) Saved addresses offered for the focused address field.
     var addressSuggestions: AddressSuggestions?
+    /// (M18) Set while an agent session drives this tab (Agents/Sessions only; nil on every other tab). See
+    /// `AgentControlState` and docs/features/m18-agents-groundwork.md for what it changes.
+    var agentControl: AgentControlState?
+    /// (M18 review round 2026-12-11, #1696) Until when an agent session keeps this tab awake (`.distantFuture` while a
+    /// call runs on it or it is the session's current tab; a short grace after that; nil = no hold). Read by
+    /// `agentAllowsSleep(now:)`; not observed (nothing draws it).
+    @ObservationIgnored var agentAwakeUntil: Date?
     /// (M12d) The page's language (normalised: "fr", "zh-Hant"), from `<html lang>` or NLLanguageRecognizer once the
     /// page has loaded; nil until known (and for pages with too little text to tell).
     var pageLanguage: String?

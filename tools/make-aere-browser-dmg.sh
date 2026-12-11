@@ -4,7 +4,7 @@
 # entitlement (get-task-allow) and packages it as dist/Aere-Browser-<version>-<build>.dmg
 # (app + /Applications link). Signs with $AERE_SIGN_IDENTITY when set, else a "Developer ID Application" identity
 # when the keychain has one, else the first signing identity. Every piece of code inside the app (Sparkle's
-# XPC services / Autoupdate / Updater.app) is re-signed inside-out with that identity,
+# XPC services / Autoupdate / Updater.app, AereAgentKit, the aere helper) is re-signed inside-out with that identity,
 # the hardened runtime and a secure timestamp, because notarization refuses Sparkle's ad-hoc signatures.
 # With a Developer ID identity the dmg is then notarized (`xcrun notarytool`, keychain profile $AERE_NOTARY_PROFILE,
 # default "aere-notary") and stapled, so it opens on other Macs without the "Apple could not verify" warning.
@@ -97,14 +97,27 @@ fi
 if [[ ! -d "$APP/Contents/Frameworks/Sparkle.framework" ]]; then
   echo "error: Sparkle.framework is not embedded in the app" >&2; exit 1
 fi
+# (M18) The agent framework and the `aere` helper (MCP / CLI front door) ship inside the app.
+HELPER="$APP/Contents/Helpers/aere"
+if [[ ! -d "$APP/Contents/Frameworks/AereAgentKit.framework" ]]; then
+  echo "error: AereAgentKit.framework is not embedded in the app" >&2; exit 1
+fi
+if [[ ! -x "$HELPER" ]]; then
+  echo "error: the aere helper is not at Contents/Helpers/aere" >&2; exit 1
+fi
+HELPER_ID="$(codesign -d --verbose=2 "$HELPER" 2>&1 | sed -n 's/^Identifier=//p')"
+if [[ "$HELPER_ID" != "com.sanskarthapa.Aere-Browser.helper" ]]; then
+  echo "error: the aere helper is signed as '$HELPER_ID', not com.sanskarthapa.Aere-Browser.helper" >&2; exit 1
+fi
 
 # Re-sign inside-out: bare executables, then bundles deepest first (find -depth), then the app with its own
 # entitlements. --preserve-metadata keeps each piece's identifier, entitlements and flags (Sparkle's Downloader.xpc
-# entitlements).
+# entitlements, the helper's com.sanskarthapa.Aere-Browser.helper identifier).
 echo "==> Re-signing nested code with: $IDENTITY"
 resign() { codesign --force --sign "$IDENTITY" --options runtime --timestamp --preserve-metadata=identifier,entitlements,flags "$1"; }
 SPARKLE_B="$APP/Contents/Frameworks/Sparkle.framework/Versions/B"
 [[ -f "$SPARKLE_B/Autoupdate" ]] && resign "$SPARKLE_B/Autoupdate"
+resign "$HELPER"
 find "$APP/Contents" -depth -type d \( -name '*.xpc' -o -name '*.app' -o -name '*.appex' -o -name '*.framework' \) -print0 |
   while IFS= read -r -d '' bundle; do resign "$bundle"; done
 find "$APP/Contents" -type f -name '*.dylib' -print0 | while IFS= read -r -d '' lib; do resign "$lib"; done
@@ -126,6 +139,16 @@ lipo -info "$APP/Contents/MacOS/Aere Browser"
 if [[ "$(codesign -d --entitlements :- "$APP" 2>/dev/null)" == *get-task-allow* ]]; then
   echo "error: get-task-allow is still in the app's entitlements" >&2; exit 1
 fi
+# (M18) The helper: hardened runtime, no get-task-allow, both architectures, and it runs.
+codesign --verify --strict --verbose=2 "$HELPER"
+if [[ "$(codesign -d --verbose=2 "$HELPER" 2>&1)" != *flags=*runtime* ]]; then
+  echo "error: the aere helper is not signed with the hardened runtime" >&2; exit 1
+fi
+if [[ "$(codesign -d --entitlements :- "$HELPER" 2>/dev/null)" == *get-task-allow* ]]; then
+  echo "error: get-task-allow is in the aere helper's entitlements" >&2; exit 1
+fi
+lipo -info "$HELPER"
+"$HELPER" --version
 
 echo "==> Staging"
 ditto "$APP" "$STAGE/Aere Browser.app"

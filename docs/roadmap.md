@@ -107,7 +107,7 @@ Done, items 2–11 of the gap list in three areas (`docs/features/security-2026-
 - **Left open (optional hooks):** a sidebar speaker indicator for Listen to Page, Pause / Resume in the View menu item, Listen in the never-sleep set, an Engine tab-closed callback; a Settings switch for the highlight button. Defaults to confirm are in `docs/current-state.md` 7a item 8.
 - **Still not built:** sync between Macs (design only).
 
-## M18 — Agentic browsing (planned 2026-12-10)
+## M18 — Agentic browsing (Phases 0–4 done 2026-12-10)
 
 Plan: `docs/features/m18-agents-plan.md` (research in `docs/research/`). Your own coding agents (Claude Code, Codex, Gemini CLI, Cursor, Antigravity) drive Aere through an MCP server and a CLI, and later run inside an Agent pane over ACP. Agent tabs live in a logged-out Agent profile by default, with per-site read / act grants that come only from Aere's own UI.
 
@@ -119,7 +119,9 @@ Owner decisions:
 
 Mods and agent-made extensions are on hold.
 
-Schema v29, lessons #1450–#1549.
+Schema v29, lessons #1450–#1589 (overflow past #1549 listed in `docs/bugs-and-lessons.md`).
+
+Status: Phase 0 (groundwork) done 2026-12-10 on branch `m18-phase0`: schema v29, the `AereAgentKit` framework and `aere` helper inside the app, identity / socket rules, the Agents Settings tab (master switch only), the Agents core and the cross-cutting hooks; see `docs/features/m18-agents-groundwork.md`. Phases 1–4 done 2026-12-10 and merged (main @ 3179387), finished on branch `m18-finish`: driver (`m18-agent-driver.md`), sessions and safety (`m18-agent-safety.md`), bridge with the `aere` helper, MCP server, command line and one-click Connect (`m18-agent-bridge.md`), Settings ▸ Agents with credentials and an onboarding row (`m18-agent-settings.md`). Real agents (opt-in `RealAgentsE2ETests`, Claude Code haiku and Codex gpt-6-luna): 16 of 16 scenarios after the finish round. Full suite: 1439 tests: 1317 pass + 121 opt-in skips + 1 failure that passed on its one re-run (EaselCanvasE2ETests: an enabled main-menu item "Show in Finder" matched the test's "Find" check; no Aere code makes that item, most likely a macOS Services entry; 13/13 on the re-run), 0 data stores left after the sweep. Not built: Phase 5 (Agent pane over ACP), Phase 6 (benchmark and tuning). Defaults to confirm: `docs/current-state.md` 7a item 10.
 
 ## UI fixes from the owner's report (2026-12-04)
 

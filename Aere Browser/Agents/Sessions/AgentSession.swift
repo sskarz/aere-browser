@@ -1,0 +1,733 @@
+//
+//  AgentSession.swift
+//  Aere Browser
+//
+//  (M18 Phase 2, stream sessions-profile) One agent session: the bridge's handle (`AgentSessionHandle`) and what safety
+//  asks about it (`AgentSessionContext`). Every call runs the same pipeline: session still open and Agents on →
+//  the tab isn't paused (the user took over) → safety authorizes (fails closed with no checker) → the driver → one
+//  audit row, also for refused calls. A batch is authorized step by step before the driver sees any of it. Stop (⌘.,
+//  Esc twice, the chip's Stop) ends the task and cancels whatever the session has in flight.
+//
+
+import AppKit
+import Foundation
+import WebKit
+
+extension AgentError {
+    /// `AgentError(.paused, "…", "next step")`.
+    nonisolated static func make(_ code: Code, _ message: String, _ nextStep: String? = nil) -> AgentError {
+        AgentError(code: code, message: message, nextStep: nextStep)
+    }
+
+    nonisolated static var pausedByUser: AgentError {
+        make(.paused, "The user has control of this tab.",
+             "The user took over this tab; wait until they give it back.")
+    }
+
+    nonisolated static var stoppedByUser: AgentError {
+        make(.paused, "Stopped by the user.",
+             "The user stopped this task; wait until they give control back or ask them what to do next.")
+    }
+}
+
+@MainActor
+final class AgentSession: AgentSessionHandle, AgentSessionContext {
+    let id: AgentSessionID
+    let agent: AgentIdentity
+    /// The ring colour, `#RRGGBB`.
+    let colorHex: String
+    let profileID: UUID
+    let usesSignedInSessions: Bool
+    private(set) var taskID = UUID()
+    /// When the session last made a call (the task ends after `AgentSessionContextRules.taskIdleTimeout` without one).
+    var lastCallAt: Date
+    /// The session's tabs, oldest first (a pop-up an agent tab opened joins them).
+    private(set) var tabIDs: [UUID] = []
+    private(set) var isClosed = false
+
+    private unowned let manager: AgentSessionManager
+
+    init(id: AgentSessionID, agent: AgentIdentity, colorHex: String, profileID: UUID, usesSignedInSessions: Bool,
+         manager: AgentSessionManager) {
+        self.id = id
+        self.agent = agent
+        self.colorHex = colorHex
+        self.profileID = profileID
+        self.usesSignedInSessions = usesSignedInSessions
+        self.manager = manager
+        lastCallAt = manager.clock()
+    }
+
+    var controlState: AgentControlState {
+        AgentControlState(sessionID: id, agentName: agent.displayName, colorHex: colorHex)
+    }
+
+    // MARK: Tabs
+
+    func adopt(_ tab: WebKitTab) {
+        if !tabIDs.contains(tab.id) { tabIDs.append(tab.id) }
+        if tab.state.agentAwakeUntil == nil { refreshAwake(tab.id) }
+    }
+
+    // MARK: Sleep holds (review round 2026-12-11, #1696)
+
+    /// The tab of the session's last call (its "current" tab): kept awake, like a tab with a call in flight. Every
+    /// other tab of the session is held for `AgentSleepRules.untouchedSeconds` after its last use and then sleeps like
+    /// any background tab; the driver wakes it when the agent uses it again.
+    private(set) var currentTabID: UUID?
+
+    private func markCurrent(_ tab: WebKitTab) {
+        let previous = currentTabID
+        currentTabID = tab.id
+        if let previous, previous != tab.id { refreshAwake(previous) }
+        refreshAwake(tab.id)
+    }
+
+    /// Sets `tab`'s hold from what the session does with it now.
+    private func refreshAwake(_ uuid: UUID) {
+        guard let tab = AgentTabLookup.tab(AgentTabID(uuid)), tab.state.agentControl?.sessionID == id else { return }
+        let pinned = uuid == currentTabID || inflight.values.contains { $0.tab == uuid }
+        tab.state.agentAwakeUntil = pinned ? .distantFuture
+            : Date().addingTimeInterval(AgentSleepRules.untouchedSeconds)
+    }
+
+    /// The session's tabs that are still open and still ours.
+    var liveTabs: [WebKitTab] {
+        tabIDs.compactMap { uuid in
+            guard let tab = AgentTabLookup.tab(AgentTabID(uuid)), tab.state.agentControl?.sessionID == id else { return nil }
+            return tab
+        }
+    }
+
+    /// Forgets tabs that were closed (the driver drops their state).
+    private func pruneClosedTabs() {
+        let live = Set(liveTabs.map(\.id))
+        let gone = tabIDs.filter { !live.contains($0) }
+        guard !gone.isEmpty else { return }
+        tabIDs.removeAll { gone.contains($0) }
+        AgentSafety.shared?.purgeTabState()  // (#1689) safety's per-tab bookkeeping of the closed tabs
+        if let driver = AgentServices.shared.driver {
+            Task { @MainActor in for uuid in gone { await driver.detach(AgentTabID(uuid)) } }
+        }
+    }
+
+    private func resolveTab(_ requested: AgentTabID?) throws -> WebKitTab {
+        guard let requested else {
+            pruneClosedTabs()
+            guard let current = liveTabs.last else {
+                throw AgentError.make(.noSuchTab, "This session has no tab yet.", "Call navigate with a url first.")
+            }
+            return current
+        }
+        guard let tab = AgentTabLookup.tab(requested) else {
+            throw AgentError.make(.noSuchTab, "There is no tab \(requested).", "Call tabs to see this session's tabs.")
+        }
+        if tab.profile.isIncognito {
+            throw AgentError.make(.blocked, "Private windows are off limits to agents.",
+                                  "Use a tab from tabs, or open a new one with navigate.")
+        }
+        guard tab.state.agentControl?.sessionID == id else {
+            throw AgentError.make(.noSuchTab, "Tab \(requested) isn't one of this session's tabs.",
+                                  "Call tabs to see this session's tabs.")
+        }
+        return tab
+    }
+
+    // MARK: The pipeline's checks
+
+    private func preflight() throws {
+        guard !isClosed else { throw AgentError.make(.noSession, "This session ended.", "Open a new session.") }
+        guard AereSettings.shared.agentsEnabled else {
+            throw AgentError.make(.agentsOff, "Agents are switched off in Aere.",
+                                  "Ask the user to turn on Settings > Agents > Let coding agents use Aere.")
+        }
+        // (Review round, #1685) Belt and braces: the manager ends such sessions when the switch goes off.
+        if usesSignedInSessions, !AereSettings.shared.agentsMayUseSignedInSessions {
+            throw AgentError.make(.noSession, "This session ended: the user turned off signed-in sessions for agents.",
+                                  "Open a new session (it uses Aere's separate Agent profile).")
+        }
+        let now = manager.clock()
+        if now.timeIntervalSince(lastCallAt) > AgentSessionContextRules.taskIdleTimeout { endTask() }
+        lastCallAt = now
+    }
+
+    private func ensureNotPaused(_ tab: WebKitTab) throws {
+        if tab.state.agentControl?.isPaused == true { throw AgentError.pausedByUser }
+    }
+
+    private func requireChecker() throws -> any AgentSafetyChecking {
+        guard let checker = AgentSafetyServices.checker else {
+            throw AgentError.make(.internalError, "Safety is unavailable, so Aere refuses every call.",
+                                  "Ask the user to restart Aere.")
+        }
+        return checker
+    }
+
+    private func requireDriver() throws -> any AgentDriving {
+        guard let driver = AgentServices.shared.driver else {
+            throw AgentError.make(.unsupported, "This build of Aere can't drive pages yet.",
+                                  "Ask the user to update Aere.")
+        }
+        AgentSafety.wireDriver(driver)
+        return driver
+    }
+
+    /// The error as an `AgentError`, audited (when a checker exists): `denied:<code>: <message>` before the driver ran,
+    /// `allowed` plus the failure after it.
+    private func refuse(_ error: Error, step: AgentStep, tab: WebKitTab?, authorization: AgentAuthorization?) -> AgentError {
+        let agentError: AgentError
+        if let known = error as? AgentError {
+            agentError = known
+        } else if error is CancellationError {
+            agentError = AgentError.make(.cancelled, "The call was cancelled.")
+        } else {
+            agentError = AgentError.make(.internalError, error.localizedDescription)
+        }
+        let decision = authorization == nil ? "denied:\(agentError.code.rawValue): \(agentError.message)"
+                                            : "allowed;failed:\(agentError.code.rawValue)"
+        AgentSafetyServices.checker?.audit(step, on: tab, session: self, decision: decision, authorization: authorization)
+        return agentError
+    }
+
+    /// A call that was waiting (for a grant card, say) when the user stopped the task fails as `.paused`, whatever the
+    /// cancelled question made of it (`.notGranted` from the denied card).
+    /// The same for a call waiting on a tab the user took over: its card was dismissed, which reads as `.notGranted`.
+    private func ifStopped(_ error: Error, since task: UUID, tab: WebKitTab? = nil) -> Error {
+        guard !isClosed, let known = error as? AgentError, known.code != .paused, known.code != .noSession else { return error }
+        if taskID != task { return AgentError.stoppedByUser }
+        if known.code == .notGranted, tab?.state.agentControl?.isPaused == true { return AgentError.pausedByUser }
+        return error
+    }
+
+    // MARK: Task
+
+    /// The task ends (stop, or idle): `task` and `once` grants go and the id changes.
+    func endTask() {
+        AgentSafetyServices.checker?.taskDidEnd(id)
+        taskID = UUID()
+    }
+
+    // MARK: In-flight calls (so Stop and Take over end a waiting call at once)
+
+    private final class OneShot<T> {
+        var finished = false
+        var continuation: CheckedContinuation<T, Error>?
+        func finish(_ result: Result<T, Error>) {
+            guard !finished, let continuation else { return }
+            finished = true
+            self.continuation = nil
+            continuation.resume(with: result)
+        }
+    }
+
+    private struct Inflight {
+        var tab: UUID
+        var cancel: (Error) -> Void
+    }
+
+    private var inflight: [UUID: Inflight] = [:]
+
+    /// Runs `work`, ending early with `error` if the session is stopped, the user takes over `tab` or the session
+    /// closes meanwhile. The work is cancelled too (a driver that honours cancellation stops).
+    /// (#1556) The work runs in its own task, so cancelling the CALLER (an MCP `notifications/cancelled`, a closed
+    /// connection) used to drop only the answer while the driver went on clicking and typing. The caller's cancellation
+    /// now ends the call the same way a Stop does: `.cancelled`, and the work's task is cancelled with it.
+    private func guarded<T>(tab: UUID, _ work: @escaping @MainActor () async throws -> T) async throws -> T {
+        let callID = UUID()
+        let shot = OneShot<T>()
+        let cancelled = AgentError(code: .cancelled, message: "The call was cancelled.", nextStep: nil)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<T, Error>) in
+                shot.continuation = continuation
+                let task = Task { @MainActor [weak self] in
+                    do {
+                        let value = try await work()
+                        self?.inflight[callID] = nil
+                        self?.refreshAwake(tab)
+                        shot.finish(.success(value))
+                    } catch {
+                        self?.inflight[callID] = nil
+                        self?.refreshAwake(tab)
+                        shot.finish(.failure(error))
+                    }
+                }
+                inflight[callID] = Inflight(tab: tab) { [weak self] error in
+                    task.cancel()
+                    self?.inflight[callID] = nil
+                    self?.refreshAwake(tab)
+                    shot.finish(.failure(error))
+                }
+                refreshAwake(tab)
+                // Cancelled before the handler below could see the call: end it now.
+                if Task.isCancelled { inflight[callID]?.cancel(cancelled) }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.inflight[callID]?.cancel(cancelled) }
+        }
+    }
+
+    func cancelInflight(tab: UUID?, with error: AgentError) {
+        for call in inflight.values where tab == nil || call.tab == tab { call.cancel(error) }
+    }
+
+    // MARK: Control (take over, give back, stop)
+
+    private func setPaused(_ paused: Bool, tabID: UUID) {
+        guard let tab = AgentTabLookup.tab(AgentTabID(tabID)), var state = tab.state.agentControl,
+              state.sessionID == id, state.isPaused != paused else { return }
+        state.isPaused = paused
+        tab.state.agentControl = state
+        AgentAttentionModel.shared.pausedChanged(id, tab: tabID, paused: paused)
+    }
+
+    /// The user took over `tab`: its calls fail with `.paused` until they give it back.
+    func takeOver(_ tabID: UUID) {
+        setPaused(true, tabID: tabID)
+        AgentSafetyServices.checker?.tabWasPaused(tabID)
+        cancelInflight(tab: tabID, with: .pausedByUser)
+    }
+
+    func giveBack(_ tabID: UUID) {
+        guard !isClosed else { return }
+        setPaused(false, tabID: tabID)
+        AgentAttentionModel.shared.userGaveBack(id)
+    }
+
+    /// Stop: every tab of the session pauses, the task ends (new id, grants of the task go), waiting calls return
+    /// `.paused` at once.
+    func stop() {
+        guard !isClosed else { return }
+        AgentAttentionModel.shared.stopped(id)
+        endTask()
+        for uuid in tabIDs { setPaused(true, tabID: uuid) }
+        cancelInflight(tab: nil, with: .stoppedByUser)
+    }
+
+    // MARK: AgentSessionHandle
+
+    func tabs() async throws -> [AgentTabSummary] {
+        let call = AgentAttentionCall(session: self)
+        do {
+            let list = try await tabsNow(call)
+            call.end(nil)
+            return list
+        } catch {
+            call.end(error)
+            throw error
+        }
+    }
+
+    private func tabsNow(_ call: AgentAttentionCall) async throws -> [AgentTabSummary] {
+        let step = AgentStep(tool: .tabs)
+        do {
+            try preflight()
+            call.begin(step, tab: nil)
+            let checker = try requireChecker()
+            pruneClosedTabs()
+            let shown = manager.shownTabIDs()
+            let list = liveTabs.map { tab in
+                AgentTabSummary(tab: AgentTabID(tab.id), title: tab.state.displayTitle,
+                                url: (tab.state.currentItemURL ?? tab.state.url)?.absoluteString,
+                                isActive: shown.contains(tab.id), isAgentControlled: true,
+                                isAsleep: tab.isLoaded ? nil : true)
+            }
+            checker.audit(step, on: nil, session: self, decision: "allowed", authorization: .notNeeded)
+            return list
+        } catch {
+            throw refuse(error, step: step, tab: nil, authorization: nil)
+        }
+    }
+
+    func navigate(_ url: String, tab: AgentTabID?, newTab: Bool) async throws -> AgentActionReply {
+        let call = AgentAttentionCall(session: self)
+        do {
+            let reply = try await navigateNow(url, tab: tab, newTab: newTab, call: call)
+            call.end(nil)
+            return reply
+        } catch {
+            call.end(error)
+            throw error
+        }
+    }
+
+    private func navigateNow(_ url: String, tab: AgentTabID?, newTab: Bool, call: AgentAttentionCall) async throws -> AgentActionReply {
+        var step = AgentStep(tool: .navigate)
+        step.url = url
+        step.tab = tab
+        step.newTab = newTab
+        var target: WebKitTab?
+        var authorization: AgentAuthorization?
+        var startTask = taskID
+        do {
+            try preflight()
+            startTask = taskID
+            let checker = try requireChecker()
+            guard let destination = URL(string: url.trimmingCharacters(in: .whitespacesAndNewlines)),
+                  destination.scheme != nil else {
+                throw AgentError.make(.invalidArguments, "\"\(url)\" isn't an address.", "Pass a full http(s) address.")
+            }
+            let started = Date()
+            var existing: WebKitTab?
+            if let tab {
+                existing = try resolveTab(tab)
+            } else if !newTab {
+                pruneClosedTabs()
+                existing = liveTabs.last
+            }
+            if let existing { try ensureNotPaused(existing) }
+            target = existing
+            call.begin(step, tab: existing)
+            authorization = try await checker.authorizeNavigation(to: destination, in: existing, session: self)
+            // (Review round, #1651) Stopped while the question was up: nothing opens or loads.
+            guard taskID == startTask else { throw AgentError.stoppedByUser }
+            try preflight()
+            if let existing { try ensureNotPaused(existing) }
+            let driver = try requireDriver()
+
+            let loading: WebKitTab
+            if let existing {
+                loading = existing
+                existing.load(destination)
+            } else {
+                loading = try await manager.openAgentTab(url: destination, for: self, driver: driver)
+            }
+            target = loading
+            call.tab(loading)
+            markCurrent(loading)
+            let tabUUID = loading.id
+            try await guarded(tab: tabUUID) { try await Self.waitForNavigation(of: loading) }
+            // The gate refused the load or a redirect on its way (an ungranted hop, a hard-blocked page): not a success.
+            // (Review round, #1706) Once the destination itself committed, a denial is of a navigation the page started
+            // afterwards (a script hopping to an ungranted site), not of this one: the navigate succeeded. The event-driven
+            // wait (#1647) can now see such a denial land before it returns.
+            let reachedDestination = Self.sameDocumentAddress(loading.state.currentItemURL, destination)
+            if !reachedDestination, let reason = (checker as? AgentSafety)?.mainFrameDenial(for: loading, since: started) {
+                throw AgentError.make(.blocked, "Aere refused this navigation: \(reason).",
+                                      "Ask the user to open that address themselves, or choose another page.")
+            }
+            // (Review round) The final address is page-chosen (redirects) and sits outside the fence: one line.
+            let shownURL = AgentUntrustedText.line((loading.state.currentItemURL ?? loading.state.url)?.absoluteString ?? url, limit: 300)
+            let title = loading.state.title
+            let ms = Int(Date().timeIntervalSince(started) * 1000)
+            let reply = AgentActionReply(effect: "ok navigate \(shownURL)\(title.isEmpty ? "" : " → \"\(title)\"") (\(ms) ms)",
+                                         diff: nil, revision: nil, elapsedMilliseconds: ms, navigated: true)
+            checker.audit(step, on: loading, session: self, decision: "allowed", authorization: authorization)
+            return reply
+        } catch {
+            throw refuse(ifStopped(error, since: startTask, tab: target), step: step, tab: target, authorization: authorization)
+        }
+    }
+
+    /// The same address apart from the fragment (and an empty path read as "/").
+    nonisolated static func sameDocumentAddress(_ a: URL?, _ b: URL) -> Bool {
+        guard let a, var x = URLComponents(url: a, resolvingAgainstBaseURL: false),
+              var y = URLComponents(url: b, resolvingAgainstBaseURL: false) else { return false }
+        x.fragment = nil; y.fragment = nil
+        if x.path.isEmpty { x.path = "/" }
+        if y.path.isEmpty { y.path = "/" }
+        x.scheme = x.scheme?.lowercased(); y.scheme = y.scheme?.lowercased()
+        x.host = x.host?.lowercased(); y.host = y.host?.lowercased()
+        return x == y
+    }
+
+    /// Waits for the tab's navigation to finish (a failure is an error with the page's own message).
+    /// (Review round, #1647) Woken by the tab's loading / failure changes, its close and the deadlines (the 0.6 s grace
+    /// for a load that never showed as loading included), not a 20 ms poll.
+    private static func waitForNavigation(of tab: WebKitTab, timeout: TimeInterval = 30) async throws {
+        let start = Date()
+        var sawLoading = false
+        enum Outcome { case done, failed(NavigationFailure), closed }
+        let grace = DispatchWorkItem { AgentTabEvents.signal(tab.id) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.65, execute: grace)
+        defer { grace.cancel() }
+        let outcome = try await AgentTabEvents.waitFor(tab, timeout: timeout) { () -> Outcome? in
+            if tab.isClosed { return .closed }
+            if let failure = tab.state.navigationFailure { return .failed(failure) }
+            if tab.state.isLoading { sawLoading = true }
+            else if tab.isLoaded, sawLoading || Date().timeIntervalSince(start) > 0.6 { return .done }
+            return nil
+        }
+        switch outcome {
+        case .done: return
+        case .failed(let failure):
+            throw AgentError.make(.pageError, "\(failure.title): \(failure.message)", "Check the address or try again later.")
+        case .closed:
+            throw AgentError.make(.noSuchTab, "The tab was closed.", "Open another with `navigate`.")
+        case nil:
+            throw AgentError.make(.timeout, "The page didn't finish loading in \(Int(timeout)) s.",
+                                  "Call read to see what loaded, or navigate again.")
+        }
+    }
+
+    func perform(_ step: AgentStep) async throws -> AgentToolResult {
+        switch step.tool {
+        case .navigate:
+            guard let url = step.url else {
+                throw refuse(AgentError.make(.invalidArguments, "navigate needs a url.", "Pass a full http(s) address."),
+                             step: step, tab: nil, authorization: nil)
+            }
+            return .reply(try await navigate(url, tab: step.tab, newTab: step.newTab ?? false))
+        case .tabs:
+            return .tabs(try await tabs())
+        case .batch:
+            return .reply(try await runBatch(step))
+        default:
+            return try await runSingle(step)
+        }
+    }
+
+    // MARK: One tool call
+
+    private func runSingle(_ step: AgentStep) async throws -> AgentToolResult {
+        let call = AgentAttentionCall(session: self)
+        do {
+            let result = try await runSingleNow(step, call: call)
+            call.end(nil)
+            return result
+        } catch {
+            call.end(error)
+            throw error
+        }
+    }
+
+    private func runSingleNow(_ step: AgentStep, call: AgentAttentionCall) async throws -> AgentToolResult {
+        var tab: WebKitTab?
+        var authorization: AgentAuthorization?
+        var startTask = taskID
+        do {
+            try preflight()
+            startTask = taskID
+            let checker = try requireChecker()
+            let target = try resolveTab(step.tab)
+            tab = target
+            try ensureNotPaused(target)
+            let invocation = try Self.invocation(for: step, in: self)
+            markCurrent(target)
+            call.begin(step, tab: target)
+            authorization = try await checker.authorize(step, on: target, session: self)
+            guard taskID == startTask else { throw AgentError.stoppedByUser }  // (Review round, #1651)
+            try preflight()
+            try ensureNotPaused(target)
+            if step.tool == .handoff {
+                // (M18b) Not a guarded call: taking over the tab ends the calls waiting on it, and this one must answer.
+                let result = try await invocation(try requireDriver(), AgentTabID(target.id), [])
+                checker.audit(step, on: target, session: self, decision: "allowed", authorization: authorization)
+                return result
+            }
+            let driver = try requireDriver()
+            let tabID = AgentTabID(target.id)
+            let allowed = checker.readableOrigins(on: target, session: self, including: authorization)
+            let filtersDiff = Self.diffingTools.contains(step.tool)
+            let result = try await guarded(tab: target.id) {
+                // (Integration) An action's diff leaves ungranted frames out even on a tab never read.
+                if filtersDiff { try await driver.setFrameFilter(allowed, for: tabID) }
+                return try await invocation(driver, tabID, allowed)
+            }
+            checker.audit(step, on: target, session: self, decision: "allowed", authorization: authorization)
+            return result
+        } catch {
+            throw refuse(ifStopped(error, since: startTask, tab: tab), step: step, tab: tab, authorization: authorization)
+        }
+    }
+
+    /// Tools whose reply carries a diff of the page (or text from inside it): the session puts its readable origins in
+    /// effect as the driver's frame filter before running them. `read` and `find` pass the set themselves; `screenshot`
+    /// is pixels (not frame-filtered: it needs read on the page's origin, and an ungranted cross-origin frame on screen
+    /// shows in it); `run` needs act plus the user's per-session permission; console / network are logs, not page text.
+    static let diffingTools: Set<AgentTool> = [.click, .type, .fill, .select, .key, .scroll, .wait, .inspect]
+
+    /// (driver, tab, the origins whose frames a read may return text from)
+    typealias Invocation = @MainActor (any AgentDriving, AgentTabID, Set<String>) async throws -> AgentToolResult
+
+    private static func need<T>(_ value: T?, _ what: String, _ tool: AgentTool) throws -> T {
+        guard let value else {
+            throw AgentError.make(.invalidArguments, "\(tool.rawValue) needs \(what).", "Add \(what) and call again.")
+        }
+        return value
+    }
+
+    /// Validates the step's arguments and says what the driver should do. Throws `.invalidArguments`.
+    private static func invocation(for step: AgentStep, in session: AgentSession) throws -> Invocation {
+        let tool = step.tool
+        switch tool {
+        case .read:
+            return { driver, tab, allowed in
+                .snapshot(try await driver.read(tab, mode: step.mode ?? .overview, ref: step.ref, allowedFrameOrigins: allowed))
+            }
+        case .find:
+            let query = try need(step.query, "a query", tool)
+            return { driver, tab, allowed in
+                .snapshot(try await driver.find(tab, query: query, allowedFrameOrigins: allowed))
+            }
+        case .click:
+            let ref = try need(step.ref, "a ref", tool)
+            return { driver, tab, _ in .reply(try await driver.click(tab, ref: ref)) }
+        case .type:
+            let ref = try need(step.ref, "a ref", tool)
+            let text = try need(step.text, "text", tool)
+            return { driver, tab, _ in .reply(try await driver.type(tab, ref: ref, text: text, submit: step.submit ?? false)) }
+        case .fill:
+            let fields = try need(step.fields, "fields", tool)
+            return { driver, tab, _ in .reply(try await driver.fill(tab, fields: fields)) }
+        case .select:
+            let ref = try need(step.ref, "a ref", tool)
+            let values = try need(step.values, "values", tool)
+            return { driver, tab, _ in .reply(try await driver.select(tab, ref: ref, values: values)) }
+        case .key:
+            let key = try need(step.key, "a key", tool)
+            return { driver, tab, _ in .reply(try await driver.key(tab, key)) }
+        case .scroll:
+            return { driver, tab, _ in
+                .reply(try await driver.scroll(tab, ref: step.ref, direction: step.direction ?? .down, amount: step.amount))
+            }
+        case .wait:
+            let condition = try need(step.wait, "a wait condition", tool)
+            return { driver, tab, _ in
+                .reply(try await driver.wait(tab, for: condition, timeout: step.timeout ?? 10))
+            }
+        case .screenshot:
+            return { driver, tab, _ in
+                .screenshot(try await driver.screenshot(tab, ref: step.ref, boxes: step.boxes ?? false))
+            }
+        case .console:
+            return { driver, tab, allowed in .log(try await driver.console(tab, since: step.since, allowedFrameOrigins: allowed)) }
+        case .network:
+            return { driver, tab, allowed in .log(try await driver.network(tab, since: step.since, allowedFrameOrigins: allowed)) }
+        case .inspect:
+            let ref = try need(step.ref, "a ref", tool)
+            return { driver, tab, _ in .text(try await driver.inspect(tab, ref: ref)) }
+        case .run:
+            let js = try need(step.js, "js", tool)
+            return { driver, tab, _ in .text(try await driver.run(tab, js: js)) }
+        case .handoff:
+            let tabUUID = (step.tab?.uuid)
+            return { [weak session] _, tab, _ in
+                guard let session, let uuid = tabUUID ?? tab.uuid else { return .text("Nothing to hand over.") }
+                session.takeOver(uuid)
+                AgentAttentionModel.shared.needsYou(session.id, AgentNeedsYou(kind: .handoff,
+                                                                              note: "Needs you: log in or solve the check"))
+                return .text("The user has control of this tab. Wait until they give it back.")
+            }
+        case .navigate, .tabs, .batch:
+            throw AgentError.make(.invalidArguments, "\(tool.rawValue) can't run here.")
+        }
+    }
+
+    // MARK: Batch
+
+    private func runBatch(_ step: AgentStep) async throws -> AgentActionReply {
+        let call = AgentAttentionCall(session: self)
+        do {
+            let reply = try await runBatchNow(step, call: call)
+            call.end(nil)
+            return reply
+        } catch {
+            call.end(error)
+            throw error
+        }
+    }
+
+    private func runBatchNow(_ step: AgentStep, call: AgentAttentionCall) async throws -> AgentActionReply {
+        var tab: WebKitTab?
+        var authorizations: [AgentAuthorization?] = []
+        var audited = false
+        let steps = step.steps ?? []
+        var startTask = taskID
+        do {
+            try preflight()
+            startTask = taskID
+            let checker = try requireChecker()
+            guard !steps.isEmpty else {
+                throw AgentError.make(.invalidArguments, "batch needs steps.", "Add steps and call again.")
+            }
+            let target = try resolveTab(step.tab)
+            tab = target
+            try ensureNotPaused(target)
+            markCurrent(target)
+            for sub in steps {
+                if [.navigate, .tabs, .batch].contains(sub.tool) {
+                    throw AgentError.make(.invalidArguments, "\(sub.tool.rawValue) can't be a step of a batch.",
+                                          "Call it on its own.")
+                }
+                if let other = sub.tab, other != AgentTabID(target.id) {
+                    throw AgentError.make(.invalidArguments, "A batch runs on one tab.", "Call each tab's steps in its own batch.")
+                }
+                _ = try Self.invocation(for: sub, in: self)  // validates the arguments before anything is asked
+            }
+            call.begin(step, tab: target)
+            // Authorize every step first: one refusal refuses the whole batch and nothing runs.
+            for (index, sub) in steps.enumerated() {
+                do {
+                    authorizations.append(try await checker.authorize(sub, on: target, session: self))
+                } catch {
+                    let mapped = ifStopped(error, since: startTask, tab: target)
+                    let refused = mapped as? AgentError ?? AgentError.make(.internalError, error.localizedDescription)
+                    for (other, otherStep) in steps.enumerated() {
+                        let decision = other == index ? "denied:\(refused.code.rawValue): \(refused.message)"
+                                                      : "denied:batch refused (step \(index + 1))"
+                        checker.audit(otherStep, on: target, session: self, decision: decision, authorization: nil)
+                    }
+                    audited = true
+                    throw refused
+                }
+            }
+            guard taskID == startTask else { throw AgentError.stoppedByUser }  // (Review round, #1651)
+            try preflight()
+            try ensureNotPaused(target)
+            let driver = try requireDriver()
+            let tabID = AgentTabID(target.id)
+            // (Integration) The origins any step's authorization covered, like a single call's `read`.
+            var allowed = checker.readableOrigins(on: target, session: self, including: nil)
+            for authorization in authorizations { if let origin = authorization?.origin { allowed.insert(origin) } }
+            let batchAllowed = allowed
+            do {
+                let reply = try await guarded(tab: target.id) {
+                    try await driver.batch(tabID, steps: steps, allowedFrameOrigins: batchAllowed)
+                }
+                audited = true
+                for (index, sub) in steps.enumerated() {
+                    checker.audit(sub, on: target, session: self, decision: "allowed", authorization: authorizations[index])
+                }
+                return reply
+            } catch {
+                let failed = error as? AgentError ?? AgentError.make(.internalError, error.localizedDescription)
+                audited = true
+                for (index, sub) in steps.enumerated() {
+                    checker.audit(sub, on: target, session: self, decision: "allowed;failed:\(failed.code.rawValue)",
+                                  authorization: authorizations[index])
+                }
+                throw failed
+            }
+        } catch {
+            // Refusals and the driver's failure were audited step by step above; anything earlier is one row.
+            if audited { throw error as? AgentError ?? AgentError.make(.internalError, error.localizedDescription) }
+            throw refuse(ifStopped(error, since: startTask, tab: tab), step: step, tab: tab, authorization: nil)
+        }
+    }
+
+    // MARK: Ending
+
+    /// Every tab leaves agent control (the ring goes, scripts detach); the tabs stay open.
+    func end() {
+        guard !isClosed else { return }
+        isClosed = true
+        cancelInflight(tab: nil, with: AgentError.make(.noSession, "This session ended.", "Open a new session."))
+        let driver = AgentServices.shared.driver
+        let ids = tabIDs
+        for uuid in ids {
+            if let tab = AgentTabLookup.tab(AgentTabID(uuid)), tab.state.agentControl?.sessionID == id {
+                tab.state.agentControl = nil
+                tab.state.agentAwakeUntil = nil
+                AgentOffscreenHost.shared.release(tab.webView)  // (QA, #1694) no web view left in the input host
+            }
+        }
+        if let driver {
+            Task { @MainActor in for uuid in ids { await driver.detach(AgentTabID(uuid)) } }
+        }
+        tabIDs = []
+        currentTabID = nil
+        AgentSafetyServices.checker?.sessionDidEnd(id)
+    }
+
+    func close() { manager.closeSession(id) }
+}

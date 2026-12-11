@@ -195,7 +195,7 @@ final class LittleArcWindowController: NSWindowController, NSWindowDelegate, Tab
     func spaceMenu() -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
-        for space in workspace.spaces {
+        for space in workspace.visibleSpaces {
             menu.addAction(space.name, "aere.littleArcSpaceOption.\(space.name)") { [weak self] in
                 self?.selectSpace(space.id)
             }

@@ -1,0 +1,205 @@
+//
+//  AgentActionSupport.swift
+//  Aere Browser
+//
+//  (M18 Phase 1, actions stream) Small pieces the actions share:
+//    • `AgentActionsState`: what the actions remember per attached tab (developer data, the armed upload, a prompt's
+//      typed answer, the speculative snapshot).
+//    • `AgentGateObserver`: watches the navigation gate's questions and answers while an action runs, so the effect
+//      line can say "download of x.zip was denied" or "navigation to … was blocked". It wraps the hooks only for the
+//      duration of an action and puts them back afterwards; it never answers a question itself.
+//    • `AgentUploadPolicy`: which files an upload may use (inside a folder the user granted, symlinks resolved).
+//    • Dialog helpers: which prompts block the page, how they read in an effect line.
+//
+
+import AppKit
+import Foundation
+import WebKit
+
+/// What the actions remember for one attached tab. Lives in `AgentDriverTabState.actions`, so it goes with the tab's
+/// attachment (detach) and is purged when the tab closes.
+@MainActor
+final class AgentActionsState {
+    let dev = AgentDevData()
+    /// Files the next file chooser of the page gets (armed by `select` on a file input, consumed by the open-panel hook).
+    var armedUpload: (urls: [URL], armedAt: Date)?
+    /// The last upload answer: the files given, or why the page's request was refused.
+    var uploadAnswer: String?
+    /// The text typed for the pending `prompt()` dialog (accepted with Enter).
+    var promptText: String?
+    /// The overview snapshot computed after the last action, valid while the page's fingerprint is the same.
+    var speculative: (body: String, fingerprint: String, generation: Int, at: Date, filter: Set<String>?)?
+}
+
+// MARK: - Gate observer
+
+@MainActor
+final class AgentGateObserver {
+    static let shared = AgentGateObserver()
+
+    struct Event {
+        enum Outcome { case allowed, denied, asked }
+        var tab: UUID
+        var kind: AgentNavigationKind
+        var url: URL?
+        var outcome: Outcome
+        /// (Review round) A main-frame request (a batch stops when one leaves the site it started on).
+        var isMainFrame = false
+    }
+
+    /// Events from index `base` on (absolute indices: a mark is `base + events.count` when taken).
+    private(set) var events: [Event] = []
+    /// (Review round, perf #10) How many events were trimmed from the front: everything below the lowest mark still in
+    /// use goes, so overlapping actions of several sessions don't grow the list for as long as they overlap.
+    private(set) var base = 0
+    private var liveMarks: [Int] = []
+    private var depth = 0
+    private var savedDecide: (@MainActor (WebKitTab, AgentNavigationRequest, Bool) -> Void)?
+    private var savedAsk: (@MainActor (WebKitTab, AgentNavigationRequest, String, @escaping @MainActor (Bool) -> Void) -> Void)?
+
+    private init() {}
+
+    /// Starts observing for one action; returns its mark (pass it to `events(for:from:)` and `end(_:)`).
+    @discardableResult
+    func begin() -> Int {
+        depth += 1
+        defer { liveMarks.append(mark) }
+        guard depth == 1 else { return mark }
+        savedDecide = AgentNavigationHooks.didDecide
+        savedAsk = AgentNavigationHooks.askUser
+        events.removeAll()
+        base = 0
+        liveMarks.removeAll()
+        AgentNavigationHooks.didDecide = { [weak self] tab, request, allowed in
+            self?.events.append(Event(tab: tab.id, kind: request.kind, url: request.url, outcome: allowed ? .allowed : .denied,
+                                      isMainFrame: request.isMainFrame))
+            self?.savedDecide?(tab, request, allowed)
+        }
+        if savedAsk != nil {
+            AgentNavigationHooks.askUser = { [weak self] tab, request, reason, answer in
+                self?.events.append(Event(tab: tab.id, kind: request.kind, url: request.url, outcome: .asked,
+                                          isMainFrame: request.isMainFrame))
+                self?.savedAsk?(tab, request, reason, answer)
+            }
+        }
+        return mark
+    }
+
+    func end(_ mark: Int) {
+        if let index = liveMarks.firstIndex(of: mark) { liveMarks.remove(at: index) }
+        depth = max(0, depth - 1)
+        guard depth == 0 else {
+            if let lowest = liveMarks.min(), lowest > base {
+                events.removeFirst(min(events.count, lowest - base))
+                base = lowest
+            }
+            return
+        }
+        AgentNavigationHooks.didDecide = savedDecide
+        AgentNavigationHooks.askUser = savedAsk
+        savedDecide = nil
+        savedAsk = nil
+    }
+
+    func events(for tab: UUID, from index: Int) -> [Event] {
+        let start = max(0, index - base)
+        guard start <= events.count else { return [] }
+        return events[start...].filter { $0.tab == tab }
+    }
+
+    var mark: Int { base + events.count }
+}
+
+// MARK: - Uploads
+
+nonisolated enum AgentUploadPolicy {
+    static let maxFiles = 20
+
+    /// The files for `paths` when every one is an existing regular file (symlinks resolved, `..` removed) inside one of
+    /// `folders`; else a `.notGranted` / `.invalidArguments` error that says what to do.
+    static func validate(paths: [String], folders: [URL]) -> Result<[URL], AgentError> {
+        guard !paths.isEmpty, paths.count <= maxFiles else {
+            return .failure(AgentError(code: .invalidArguments, message: "Upload 1 to \(maxFiles) files at a time.",
+                                       nextStep: "Pass absolute file paths in `values`."))
+        }
+        guard !folders.isEmpty else {
+            return .failure(AgentError(code: .notGranted, message: "No folder is shared with agents for uploads.",
+                                       nextStep: "Ask the user to share a folder in Settings ▸ Agents, then try again."))
+        }
+        let roots = folders.map { $0.resolvingSymlinksInPath().standardizedFileURL.path }
+        var urls: [URL] = []
+        for path in paths {
+            guard path.hasPrefix("/") else {
+                return .failure(AgentError(code: .invalidArguments, message: "\(path) isn't an absolute path.",
+                                           nextStep: "Use the full path of a file in a shared folder."))
+            }
+            let url = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL
+            let inside = roots.contains { root in url.path.hasPrefix(root.hasSuffix("/") ? root : root + "/") }
+            guard inside else {
+                return .failure(AgentError(code: .notGranted,
+                                           message: "\(url.lastPathComponent) isn't inside a folder shared with agents.",
+                                           nextStep: "Ask the user to share the folder (Settings ▸ Agents), or pick a file from a shared one."))
+            }
+            guard (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else {
+                return .failure(AgentError(code: .invalidArguments, message: "\(url.lastPathComponent) isn't a file that exists.",
+                                           nextStep: "Check the path; folders can't be uploaded."))
+            }
+            urls.append(url)
+        }
+        return .success(urls)
+    }
+}
+
+// MARK: - Dialogs
+
+extension TabPrompt {
+    /// The JavaScript dialogs: they stop the page's script until answered, so no JS call returns meanwhile.
+    var blocksPage: Bool {
+        switch kind {
+        case .alert, .confirm, .textInput: true
+        default: false
+        }
+    }
+
+    /// `alert "Saved!"`, `confirm "Delete it?"`, `prompt "Your name?"`, `permission "Allow camera?"`.
+    var effectText: String {
+        let name: String
+        switch kind {
+        case .alert: name = "alert"
+        case .confirm: name = "confirm"
+        case .textInput: name = "prompt"
+        case .permission, .notificationPermission: name = "permission"
+        case .formResubmission: name = "form resubmission"
+        }
+        let text = blocksPage ? message : title
+        // (Review round) The page chose this text: one line, no control / bidi characters, so it can't forge Aere lines.
+        let clipped = AgentUntrustedText.line(text, limit: 120)
+        return "\(name) \"\(clipped.replacingOccurrences(of: "\"", with: "'"))\""
+    }
+}
+
+@MainActor
+extension AgentDriver {
+    /// The page-blocking dialog waiting on `tab`, if any.
+    func blockingPrompt(_ tab: WebKitTab) -> TabPrompt? {
+        guard let prompt = tab.state.pendingPrompt, prompt.blocksPage else { return nil }
+        return prompt
+    }
+
+    func dialogError(_ prompt: TabPrompt) -> AgentError {
+        AgentError(code: .pageError, message: "A dialog is waiting: \(prompt.effectText).",
+                   nextStep: "Answer it first: `key Enter` accepts, `key Escape` dismisses (for a prompt, `type` the answer, then Enter).")
+    }
+
+    /// `host:port/path` of a URL for an effect line.
+    nonisolated static func shortURL(_ url: URL?) -> String {
+        guard let url else { return "(none)" }
+        guard let host = url.host(percentEncoded: false) else { return AgentUntrustedText.line(url.absoluteString, limit: 100) }
+        var text = host + (url.port.map { ":\($0)" } ?? "") + url.path(percentEncoded: false)
+        if let query = url.query(percentEncoded: false), !query.isEmpty {
+            text += "?" + (query.count > 30 ? String(query.prefix(29)) + "…" : query)
+        }
+        // (Review round) Decoded paths can hold %0A / bidi characters: one line.
+        return AgentUntrustedText.line(text, limit: 100)
+    }
+}

@@ -49,7 +49,7 @@ enum EntityLookup {
         guard let workspace = SystemIntegration.shared.workspace else { return [] }
         if let ids { return ids.compactMap { workspace.space($0) }.map { entity(for: $0, in: workspace) } }
         let profileID = SystemIntegration.shared.currentProfileID
-        var list = workspace.spaces.filter { profileID == nil || $0.profileID == profileID }
+        var list = workspace.visibleSpaces.filter { profileID == nil || $0.profileID == profileID }
         if let text, !text.isEmpty { list = list.filter { $0.name.localizedCaseInsensitiveContains(text) } }
         return list.map { entity(for: $0, in: workspace) }
     }

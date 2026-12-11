@@ -33,12 +33,19 @@ final class AereWebView: WKWebView {
 
     override func mouseDown(with event: NSEvent) {
         lastUserInputAt = ProcessInfo.processInfo.systemUptime
+        AgentInputHooks.webViewReceived(.mouse, in: tab)  // (M18) a real press pauses an agent driving this tab
         super.mouseDown(with: event)
     }
 
     override func rightMouseDown(with event: NSEvent) {
         lastUserInputAt = ProcessInfo.processInfo.systemUptime
+        AgentInputHooks.webViewReceived(.mouse, in: tab)
         super.rightMouseDown(with: event)
+    }
+
+    override func otherMouseDown(with event: NSEvent) {
+        AgentInputHooks.webViewReceived(.mouse, in: tab)
+        super.otherMouseDown(with: event)
     }
 
     /// (M16d) ⇧ down or up while the pointer rests on a link (link previews).
@@ -50,6 +57,7 @@ final class AereWebView: WKWebView {
     override func keyDown(with event: NSEvent) {
         // (M12e QA, #160) Esc isn't a gesture (WebKit doesn't activate the page for it either).
         if event.keyCode != Self.escapeKeyCode { lastUserInputAt = ProcessInfo.processInfo.systemUptime }
+        AgentInputHooks.webViewReceived(event.keyCode == Self.escapeKeyCode ? .escape : .key, in: tab)
         super.keyDown(with: event)
     }
 

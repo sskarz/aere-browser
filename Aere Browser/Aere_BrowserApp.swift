@@ -91,6 +91,9 @@ struct AereLaunchOptions: Sendable {
     /// `--ui-testing`.
     var databaseURL: URL { isolatedStorageRoot.appendingPathComponent(AereStore.fileName, isDirectory: false) }
 
+    /// (M18) This launch's (or test session's) agent socket path (`AereBuildIdentity.agentSocketPath(storageRoot:)`).
+    var agentSocketPath: String { AereBuildIdentity.current.agentSocketPath(storageRoot: isolatedStorageRoot) }
+
     var userDefaultsSuiteName: String? {
         isUITesting ? "\(AereBuildIdentity.current.testNamePrefix).uitest.\(storageID)" : nil
     }
@@ -289,6 +292,8 @@ final class AereAppController {
         }
         // (2026-12-10 round 2) Listen to Page, Reading List and Highlights: page scripts and page-menu items.
         ReadingFeatures.install()
+        // (M18) Agents: each area's entry point (nothing runs while Settings ▸ Agents is off).
+        AgentsFeature.install()
         let initialOptions = AereLaunchOptions.current
         self.launchOptions = initialOptions
         self.engine = Self.makeEngine(for: initialOptions)
@@ -548,11 +553,15 @@ final class AereAppController {
     /// last one (Safari's rule). With nothing open (all closed, then quit) the saved set is left as it is.
     func saveWindowSession(closing: BrowserWindowController? = nil) {
         guard let store, let workspace else { return }
-        let open = orderedBrowserControllers.filter { !$0.isIncognito && $0.workspace === workspace }
+        // (M18) Windows on a hidden profile (the Agent profile) are never saved: they'd come back as normal windows.
+        let open = orderedBrowserControllers.filter {
+            !$0.isIncognito && $0.workspace === workspace && !workspace.isProfileHidden($0.currentSpace.profileID)
+        }
         let remaining = open.filter { $0 !== closing }
         if !remaining.isEmpty {
             store.saveWindows(remaining.compactMap { $0.windowRecord() })
-        } else if let closing, let record = closing.windowRecord() {
+        } else if let closing, !closing.isIncognito, closing.workspace === workspace,
+                  !workspace.isProfileHidden(closing.currentSpace.profileID), let record = closing.windowRecord() {
             store.saveWindows([record])
         }
     }
@@ -591,7 +600,11 @@ final class AereAppController {
         guard let workspace else { return [] }
         let screens = WindowRestore.currentScreens
         var restored: [BrowserWindowController] = []
-        let usable = records.prefix(Self.maxRestoredWindows).filter { workspace.space($0.spaceID) != nil }
+        // (M18) A saved window on a hidden profile's Space (the Agent profile) is not restored.
+        let usable = records.prefix(Self.maxRestoredWindows).filter { record in
+            guard let space = workspace.space(record.spaceID) else { return false }
+            return !workspace.isProfileHidden(space.profileID)
+        }
         // Ordering each window to the front goes back to front; ordering each to the back (tests, never in front of
         // the user's apps) goes front to back. Either way the first record ends up in front.
         let nonIntrusive = launchOptions.isNonIntrusiveTesting
@@ -658,6 +671,26 @@ final class AereAppController {
         present(controller)
         for url in urls { controller.openTab(url: url) }
         showStoreIssueOnce(in: controller)
+        return controller
+    }
+
+    /// (M18) A browser window on `spaceID` for Agents/Sessions that never takes focus: not key, not main, Aere not
+    /// activated, ordered behind the user's windows, not restorable, and its Space's selection is not loaded (the
+    /// session opens its own tab). It is not the window keyboard commands act on. nil before the store has opened.
+    @discardableResult
+    func openBackgroundBrowserWindow(spaceID: UUID) -> BrowserWindowController? {
+        guard let workspace, workspace.space(spaceID) != nil else { return nil }
+        let controller = BrowserWindowController(workspace: workspace, options: launchOptions, spaceID: spaceID,
+                                                 wakesSelection: false)
+        browserControllers.append(controller)
+        guard let window = controller.window else { return controller }
+        if let current = currentBrowser?.window, current !== window {
+            window.setFrameTopLeftPoint(window.cascadeTopLeft(from: NSPoint(x: current.frame.minX, y: current.frame.maxY)))
+        } else {
+            window.center()
+        }
+        window.isRestorable = false
+        window.orderBack(nil)
         return controller
     }
 
@@ -802,9 +835,10 @@ final class AereAppController {
                 for url in urls { browser.openTab(url: url) }
             }
         }
+        // (M18) Feature rows of the Customize step (Agents may open Settings ▸ Agents), after the browser window.
+        for row in controller.customizePanel.extraRows { row.onboardingDidFinish(completed: outcome == .finished) }
         controller.window?.orderOut(nil)
         controller.window?.close()
-        _ = outcome
     }
 
     /// Asks macOS to make Aere the default browser for http and https; macOS shows its own confirmation. In the

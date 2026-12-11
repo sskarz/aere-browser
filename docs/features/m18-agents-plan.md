@@ -255,6 +255,8 @@ Never in process arguments, and never written to a file.
 
 ### Phase 5: Agent pane (agents inside Aere)
 
+**Owner decisions (2026-12-10):** the pane is docked on the right of the page card with a resizable divider (mockup A). "Watch" mode (mockup D): the agent's live tab opens as a tab on the right beside the chat, with its ring, cursor and Take over, so watching a risky step is a mode, not a layout. External agents (MCP / CLI) show their activity in the pane condensed, with details on demand. The agent monitor (picture in picture, always shown while an agent acts, Settings switch; view-only with an explicit Take over button; system notification when it needs you) ships first, as M18b.
+
 **`AereAgentKit` clients**
 - An ACP client (JSON-RPC over stdio).
 - Supported agents:

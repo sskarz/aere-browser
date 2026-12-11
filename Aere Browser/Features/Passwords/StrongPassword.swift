@@ -250,7 +250,7 @@ extension PasswordManager {
         let origin = suggestions.origin
         let sequence = suggestions.focusSequence
         tab.state.passwordSuggestions = nil
-        guard !tab.profile.isIncognito, PasswordPolicy.allowsPasswords(origin: origin),
+        guard !tab.profile.isIncognito, !tab.isAgentControlled, PasswordPolicy.allowsPasswords(origin: origin),
               PasswordPolicy.origin(of: tab.webView?.url) == origin else {
             record("strong refused \(origin)")
             return

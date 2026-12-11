@@ -14,6 +14,7 @@
 //  the two apps never share data. Release keeps the names it always had.
 //
 
+import AereAgentKit
 import Foundation
 
 nonisolated struct AereBuildIdentity: Sendable, Equatable {
@@ -77,6 +78,21 @@ nonisolated struct AereBuildIdentity: Sendable, Equatable {
     /// `com.sanskarthapa.Aere-Browser.passwords.`; Dev uses its own bundle id.
     var keychainServicePrefix: String {
         isDev ? "\(bundleIdentifier).passwords." : "com.sanskarthapa.Aere-Browser.passwords."
+    }
+
+    /// (M18) Keychain service prefix for agent credentials (API keys, sign-in tokens; `AgentCredentialStore`, Phase 4).
+    /// Release `com.sanskarthapa.Aere-Browser.agents.`; Dev and every test slot use their own bundle id, so the two apps
+    /// and parallel test slots never share an item. Tests use the in-memory store and never touch the Keychain.
+    var agentKeychainServicePrefix: String {
+        isDev ? "\(bundleIdentifier).agents." : "com.sanskarthapa.Aere-Browser.agents."
+    }
+
+    /// (M18) The agent socket for a storage root: `<storage root>/Agents/aere.sock`, or, when that is longer than a Unix
+    /// socket path may be (103 bytes), `<per-user temp dir>/aere-<hash>.sock` (`AgentSocketPath`). The storage root
+    /// already differs per Release / Dev / slot and per `--ui-testing` session (`/tmp/aere-uitest-<id>/`), so tests
+    /// never reach the real app's socket. Use `AereLaunchOptions.agentSocketPath` for the running app.
+    func agentSocketPath(storageRoot: URL) -> String {
+        AgentSocketPath.resolve(storageRoot: storageRoot)
     }
 
     /// Prefix of the throwaway UserDefaults suites and named pasteboards used under `--ui-testing`.

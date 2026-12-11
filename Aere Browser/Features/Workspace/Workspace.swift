@@ -421,6 +421,12 @@ final class Workspace {
         self.archiveRetention = archiveRetention
         profiles = snapshot.profiles.map { Profile(record: $0, isIncognito: isIncognito) }
         let profileIDs = Set(profiles.map(\.id))
+        // (M18) The Agent profile is a normal profile hidden from people (see `hiddenProfileIDs`).
+        if !isIncognito, let agent = snapshot.meta[AereStore.agentProfileMetaKey].flatMap(UUID.init(uuidString:)),
+           profileIDs.contains(agent) {
+            agentProfileID = agent
+            hiddenProfileIDs = [agent]
+        }
         spaces = snapshot.spaces.filter { profileIDs.contains($0.profileID) }.map(Space.init(record:))
         let spaceIDs = Set(spaces.map(\.id))
         for record in snapshot.items where profileIDs.contains(record.profileID)
@@ -429,7 +435,9 @@ final class Workspace {
         }
         // Orphans (parent folder gone) move to the top level of their section.
         for item in items.values where item.parentID.map({ items[$0] == nil }) ?? false { item.parentID = nil }
-        lastSpaceID = snapshot.lastSpaceID.flatMap { id in spaces.contains { $0.id == id } ? id : nil }
+        lastSpaceID = snapshot.lastSpaceID.flatMap { id in
+            spaces.contains { $0.id == id && !hiddenProfileIDs.contains($0.profileID) } ? id : nil
+        }
         splitGroups = snapshot.splitGroups.map(SplitGroup.init(record:))
         for record in snapshot.siteSettings where profileIDs.contains(record.profileID) {
             siteSettings[SiteKey(profileID: record.profileID, origin: record.origin)] = record
@@ -1738,6 +1746,42 @@ final class Workspace {
 
     var persistentProfiles: [Profile] { profiles.filter { !$0.isIncognito } }
 
+    // MARK: Hidden profiles (M18 Phase 0)
+
+    /// Profiles people never see: the Agent profile (docs/features/m18-agents-groundwork.md). A hidden profile is a
+    /// normal profile with its own `WKWebsiteDataStore(forIdentifier:)`, Spaces and items; it is only left out of
+    /// what people pick from: the profile switcher, the Profiles manager, the Space editor's profile chips, the
+    /// sidebar's Space dots, Space swipes and slides, "Switch to Space" / move-to-Space lists, Little Arc's Space menu
+    /// and Shortcuts' Space entities (`visibleProfiles` / `visibleSpaces`). Empty = today's behaviour exactly.
+    private(set) var hiddenProfileIDs: Set<UUID> = []
+    /// The Agent profile (meta `agent_profile_id`), created by Agents/Sessions when agents are first switched on.
+    private(set) var agentProfileID: UUID?
+
+    /// `persistentProfiles` without the hidden ones.
+    var visibleProfiles: [Profile] {
+        hiddenProfileIDs.isEmpty ? persistentProfiles : persistentProfiles.filter { !hiddenProfileIDs.contains($0.id) }
+    }
+
+    /// `spaces` without those of hidden profiles.
+    var visibleSpaces: [Space] {
+        hiddenProfileIDs.isEmpty ? spaces : spaces.filter { !hiddenProfileIDs.contains($0.profileID) }
+    }
+
+    func isProfileHidden(_ id: UUID) -> Bool { hiddenProfileIDs.contains(id) }
+
+    /// Marks `id` (an existing persistent profile) as the Agent profile, hidden from people, and stores it in meta;
+    /// nil un-marks it (the profile becomes visible again unless it is deleted). Not in incognito.
+    func setAgentProfile(_ id: UUID?) {
+        guard !isIncognito else { return }
+        if let id { guard let profile = profile(id), !profile.isIncognito else { return } }
+        guard id != agentProfileID else { return }
+        if let old = agentProfileID { hiddenProfileIDs.remove(old) }
+        agentProfileID = id
+        if let id { hiddenProfileIDs.insert(id) }
+        store?.setAgentProfileID(id)
+        notify()
+    }
+
     @discardableResult
     func createProfile(name: String) throws -> Profile {
         let trimmed = try validatedName(name, taken: profiles.map(\.name) + ["Incognito"])
@@ -1778,9 +1822,13 @@ final class Workspace {
     func deleteProfile(_ id: UUID, completion: (@MainActor (Error?) -> Void)? = nil) throws {
         guard let profile = profile(id) else { throw WorkspaceError.notFound }
         guard persistentProfiles.count > 1 else { throw WorkspaceError.lastProfile }
+        // (M18) People always keep one profile they can see; the hidden Agent profile never inherits their Spaces.
+        if !hiddenProfileIDs.contains(id), visibleProfiles.count < 2 { throw WorkspaceError.lastProfile }
+        if id == agentProfileID { setAgentProfile(nil) }
 
         let doomedSpaces = spaces.filter { $0.profileID == id }
-        if doomedSpaces.count == spaces.count, let heir = profiles.first(where: { $0 !== profile }) {
+        if doomedSpaces.count == spaces.count,
+           let heir = profiles.first(where: { $0 !== profile && !hiddenProfileIDs.contains($0.id) }) {
             let home = Space(record: SpaceRecord(id: UUID(), name: Self.uniqueName("Home", taken: []),
                                                  profileID: heir.id, theme: SpaceTheme.paper.rawValue, sortOrder: 0,
                                                  selectedItemID: nil, createdAt: Date()))
@@ -1818,6 +1866,7 @@ final class Workspace {
         profiles.removeAll { $0 === profile }
         store?.deleteProfile(id)
         GitHubTokens.store.setToken(nil, for: id)  // (2026-12-10) a GitHub Live Folder token never outlives its profile
+        if !isIncognito { AgentProfileHooks.profileWasDeleted?(id) }  // (M18) its agent credentials (Agents/Settings)
         if let last = lastSpaceID, space(last) == nil, let first = spaces.first { setLastSpace(first.id) }
         // Windows move off the deleted Spaces and drop the closed web views before the data store goes.
         notify()
@@ -2216,6 +2265,7 @@ final class Workspace {
     static func mayUnloadUnderPressure(_ state: TabWebState) -> Bool {
         state.pendingPrompt == nil && state.passwordOffer == nil && state.addressOffer == nil && !state.isPlayingAudio
             && state.media?.isPlaying != true && state.media?.isInPictureInPicture != true
+            && state.agentAllowsSleep()  // (M18, #1696) not while an agent session holds it (a call, its current tab)
     }
 
     /// Unloads `item`'s tab through the hibernation path if it may still go once the tab has answered

@@ -113,6 +113,7 @@ final class AddressPillView: ScribbleDrawnView {
         guard let tab else {
             binding = nil
             apply(host: "", url: nil, loading: false, progress: 0, security: .none, fellBack: false)
+            AgentDecorationSlot.sync(&agentSlot, surface: .pill, in: self, tabID: nil, state: nil) { _ in }
             return
         }
         binding = ObservationLoop { [weak self] in
@@ -120,8 +121,15 @@ final class AddressPillView: ScribbleDrawnView {
             self?.apply(host: state.displayHost, url: state.url, loading: state.isLoading,
                         progress: state.estimatedProgress, security: state.security,
                         fellBack: state.httpsUpgradeStatus == .fellBack)
+            // (M18) "<Agent> is browsing" is drawn by Agents/Sessions into this slot.
+            guard let self else { return }
+            AgentDecorationSlot.sync(&self.agentSlot, surface: .pill, in: self, tabID: tab.id,
+                                     state: state.agentControl) { self.addSubview($0) }
         }
     }
+
+    /// (M18) The agent marking's attachment point (only while the pill shows an agent-controlled tab).
+    private(set) var agentSlot: AgentDecorationSlot?
 
     /// (2026-12-10) Turns the developer face on or off for `url` (the page the pill shows).
     func setDeveloper(_ on: Bool, url: URL?) {
@@ -578,7 +586,14 @@ final class TabRowView: ScribbleDrawnView, SidebarDraggable {
         currentURL = state.url
         currentInitialURL = state.currentItemInitialURL
         updateHomeMarker()
+        // (M18) The agent ring on the row is drawn by Agents/Sessions into this slot.
+        AgentDecorationSlot.sync(&agentSlot, surface: .row, in: self, tabID: tab.id, state: state.agentControl) {
+            self.addSubview($0)
+        }
     }
+
+    /// (M18) The agent marking's attachment point (only while the tab is agent-controlled).
+    private(set) var agentSlot: AgentDecorationSlot?
 
     /// (#1023) A row kept out of the window across a Space switch comes back showing its tab as it is now, as a new
     /// row would (its binding catches up one main-actor turn after a change, which may be after the switch).

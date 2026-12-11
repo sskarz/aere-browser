@@ -80,7 +80,7 @@ extension BrowserWindowController {
     func warmNeighboursNow() {
         neighbourWarmWork?.cancel()
         neighbourWarmWork = nil
-        guard SpaceWarming.isEnabled, !isIncognito || workspace.spaces.count > 1 else { return }
+        guard SpaceWarming.isEnabled, !isIncognito || workspace.visibleSpaces.count > 1 else { return }
         if AereAppController.shared.memoryPressure.level != .normal { return }
         for direction in [-1, 1] {
             if let space = swipeTarget(direction) { warmSelectedTab(of: space) }

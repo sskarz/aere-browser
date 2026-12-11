@@ -734,6 +734,37 @@ nonisolated final class AereStore: @unchecked Sendable {
             );
             """)
         },
+        // v29 (M18 agents): per-site agent grants and the agent audit log, per profile (owned by Agents/Sessions, SQL in
+        // AereStore+Agents.swift). A grant is `read` or `act` for one origin; only the persistent `folder` scope is
+        // stored here (once / task / session live in memory), `expires_at` NULL = no expiry. The audit log keeps 30
+        // days; typed text is never stored (its length and field kind only, in `action`).
+        { db in
+            try db.execute("""
+            CREATE TABLE IF NOT EXISTS agent_grants (
+                id INTEGER PRIMARY KEY,
+                profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+                origin TEXT NOT NULL,
+                level TEXT NOT NULL CHECK (level IN ('read', 'act')),
+                scope TEXT NOT NULL DEFAULT 'folder',
+                expires_at REAL,
+                created_at REAL NOT NULL
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS agent_grants_origin ON agent_grants(profile_id, origin);
+            CREATE TABLE IF NOT EXISTS agent_audit (
+                id INTEGER PRIMARY KEY,
+                profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+                session_id TEXT NOT NULL,
+                agent TEXT NOT NULL,
+                at REAL NOT NULL,
+                tool TEXT NOT NULL,
+                origin TEXT,
+                action TEXT NOT NULL DEFAULT '',
+                decision TEXT NOT NULL,
+                grant_scope TEXT
+            );
+            CREATE INDEX IF NOT EXISTS agent_audit_at ON agent_audit(at);
+            """)
+        },
     ]
 
     private static func migrate(_ db: SQLiteConnection) throws {
@@ -1236,6 +1267,21 @@ nonisolated final class AereStore: @unchecked Sendable {
                 try db.run("DELETE FROM meta WHERE key = ?", [.text(key)])
             }
         }
+    }
+
+    // MARK: Agent profile (M18 Phase 0)
+
+    /// The `meta` key holding the Agent profile's id (a hidden profile; see `Workspace.agentProfileID`).
+    nonisolated static let agentProfileMetaKey = "agent_profile_id"
+
+    /// Stores (or with nil, forgets) which profile is the Agent profile.
+    func setAgentProfileID(_ id: UUID?) {
+        setMeta(Self.agentProfileMetaKey, id?.uuidString)
+    }
+
+    /// The stored Agent profile id, if any (also in `WorkspaceSnapshot.meta` at launch).
+    func agentProfileID() async -> UUID? {
+        await storedMeta(Self.agentProfileMetaKey).flatMap(UUID.init(uuidString:))
     }
 
     // MARK: Air Traffic Control (M6)

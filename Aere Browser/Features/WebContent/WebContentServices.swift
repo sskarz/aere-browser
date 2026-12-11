@@ -147,6 +147,13 @@ final class WebContentServices: WebContentConfigurator {
         controller.addUserScript(CookieBannerManager.userScript())
         for feature in AerePageFeatures.all {
             for script in feature.userScripts(for: tab, url: url) { controller.addUserScript(script) }
+            // (M18) The agent console capture: page world, agent-controlled tabs only (owner-approved exception).
+            if tab.isAgentControlled {
+                for script in feature.agentPageWorldScripts(for: tab) {
+                    controller.addUserScript(WKUserScript(source: script.source, injectionTime: .atDocumentStart,
+                                                          forMainFrameOnly: script.forMainFrameOnly, in: .page))
+                }
+            }
         }
     }
 
@@ -240,6 +247,8 @@ final class WebContentServices: WebContentConfigurator {
 
     private func applyBlocking(to controller: WKUserContentController, for tab: WebKitTab, topURL: URL? = nil) {
         controller.removeAllContentRuleLists()
+        // (M18) An agent-controlled tab's strict-mode list is re-added after every rebuild, whichever way it ends.
+        defer { if tab.isAgentControlled { AgentNavigationHooks.contentRuleListsDidReset?(tab, controller) } }
         guard isBlockingEnabled(for: tab), let list = profileLists[tab.profile.id] ?? sharedList else { return }
         filterLists.applyBlocking(to: controller, for: tab, topURL: topURL ?? tab.webView?.url ?? tab.state.url,
                                   baseList: list, filterShards: sharedFilterLists)

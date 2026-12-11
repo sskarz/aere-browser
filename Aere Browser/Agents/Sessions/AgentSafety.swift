@@ -1,0 +1,505 @@
+//
+//  AgentSafety.swift
+//  Aere Browser
+//
+//  (M18 Phase 2, stream grants-enforcement) Grants, the guarded grant card, the navigation gate, hard blocks, strict
+//  mode and the audit log (`AgentSafetyChecking`, `AgentPolicyReading`). One instance behind the static `install()` /
+//  `resetForTests()`; the gate itself is in AgentNavigationPolicy.swift, the pure rules in AgentHardBlocks.swift.
+//
+//  Rules this file keeps:
+//    - Nothing a tool call carries (URL text, step fields, page text) can create or widen a grant: grants come from
+//      the Aere-drawn card (`AgentGrantPresenter`) or the user typing an address (`userTyped`), nowhere else.
+//    - Fail closed: no session behind a tab, no checker, a driver that can't describe a ref, Agents off = refuse.
+//    - Private windows, hard-blocked pages and password / card / one-time-code fields are refused whatever the grants.
+//    - Cheap while Agents are off: `install()` sets hooks and one observer; the daily audit prune timer exists only
+//      while Agents are on.
+//
+
+import AppKit
+import Foundation
+import WebKit
+
+/// A session that wants to know about tabs a page opened (pop-ups / `target=_blank`). Sessions may adopt it; safety
+/// calls it through `as?` so the contract file stays as it is.
+@MainActor
+protocol AgentSessionChildTabTracking: AnyObject {
+    func sessionDidOpenChildTab(_ child: WebKitTab, from parent: WebKitTab)
+}
+
+@MainActor
+final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEditing, AgentAuditReading {
+    // MARK: Entry points
+
+    private(set) static var shared: AgentSafety?
+
+    static func install() {
+        let safety = shared ?? AgentSafety()
+        shared = safety
+        safety.installHooks()
+    }
+
+    /// Tests: drops every grant, card, lease and strict list, stops the prune timer, switches Agents off and puts the
+    /// hooks back as `install()` left them.
+    static func resetForTests() {
+        guard let safety = shared else { return install() }
+        safety.reset()
+        AgentDataHooks.clearAgentActivity = nil
+        AgentDataHooks.showsAgentActivityOption = nil
+        AgentHardBlocks.testWatchHosts = []
+        AgentGrantCardView.answerGuardDelay = 0.5
+        AgentGrantPresenter.answerTimeout = 120
+        safety.installHooks()
+        AereSettings.shared.setAgentsEnabled(false)
+    }
+
+    /// The user typed `url` into an agent tab (the address pill / Command Bar): read for the session on that origin.
+    static func userTyped(_ url: URL, in tab: WebKitTab) { shared?.userTyped(url, in: tab) }
+    /// (Review round, #1688) `AgentProfileHooks.profileWasDeleted` (through Agents/Settings): its cached folder grants go.
+    static func profileWasDeleted(_ profileID: UUID) { shared?.grants.profileWasDeleted(profileID) }
+
+    /// Lets `session` use `run` (JS in the agent world, which could set a password field's value or click anything and so
+    /// bypass the field hard blocks). Off by default; only Aere's own UI calls this, never a tool call. Even when on,
+    /// `run` needs an act grant on the page's origin.
+    static func setRunAllowed(_ allowed: Bool, for session: AgentSessionID) { shared?.setRunAllowed(allowed, for: session) }
+
+    static func isRunAllowed(for session: AgentSessionID) -> Bool { shared?.runAllowed.contains(session) == true }
+
+    static func setStrictMode(_ on: Bool, for session: AgentSessionID) async {
+        guard let safety = shared, let context = AgentSessionDirectory.session(session) else { return }
+        await safety.setStrictMode(on, for: context)
+    }
+
+    // MARK: State
+
+    let grants = AgentGrants()
+    let presenter = AgentGrantPresenter()
+    let strict = AgentStrictMode()
+    /// Origins a session's own navigation call just opened (same-origin redirects and the load itself pass the gate for
+    /// a short while even when the grant was `once` and is spent).
+    var leases: [AgentSessionID: [String: Date]] = [:]
+    nonisolated(unsafe) static var leaseSeconds: TimeInterval = 30
+    /// What the driver said about refs in the call being authorized, for the audit text (tab → ref → kind / frame).
+    var fieldKinds: [UUID: [AgentRef: AgentFieldKind]] = [:]
+    var frameOrigins: [UUID: [AgentRef: String]] = [:]
+    /// Origins the last `authorize` of a tab checked (page + frames): reads may return their text even when a `once` grant
+    /// was spent by that very call.
+    var authorizedOrigins: [UUID: Set<String>] = [:]
+    /// Upload folders the user granted per session (memory only; Aere's UI is the only way in).
+    private var uploadFolderGrants: [AgentSessionID: [URL]] = [:]
+    /// Gate bookkeeping between `gate` / `askUser` and `didDecide`.
+    var gateNotes: [String: GateNote] = [:]
+    /// Questions being asked right now and the calls waiting for their answer (`ensure`).
+    private var askingKeys: Set<String> = []
+    private var askWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
+    /// The last refused main-frame navigation of each agent tab (a session's own navigate reports it instead of "ok").
+    private var mainFrameDenials: [UUID: (at: Date, reason: String)] = [:]
+    /// Sessions the user allowed to use `run` (default none).
+    private(set) var runAllowed: Set<AgentSessionID> = []
+    /// Tabs adopted as a session's through `tabDidOpenChild` (tests).
+    private(set) var adoptedChildren = 0
+    private var observer: NSObjectProtocol?
+    private var pruneTimer: Timer?
+    var isPruneTimerRunning: Bool { pruneTimer != nil }
+
+    struct GateNote {
+        var decision: String
+        var asked: String?
+        var scope: AgentGrantScope?
+    }
+
+    var isEnabled: Bool { AereSettings.shared.agentsEnabled }
+
+    private init() {}
+
+    private func installHooks() {
+        AgentSafetyServices.checker = self
+        AgentServices.shared.policy = self
+        AgentServices.shared.grantEditor = self
+        AgentServices.shared.audit = self
+        if let driver = AgentServices.shared.driver { Self.wireDriver(driver) }
+        AgentNavigationHooks.userTypedAddress = { tab, url in AgentSafety.userTyped(url, in: tab) }
+        AgentNavigationHooks.contentRuleListsDidReset = { tab, controller in AgentSafety.shared?.contentRuleListsDidReset(tab, controller) }
+        AgentNavigationHooks.gate = { tab, request in AgentSafety.shared?.decide(tab, request) ?? .deny(reason: "Safety isn't running.") }
+        AgentNavigationHooks.askUser = { tab, request, reason, completion in
+            guard let safety = AgentSafety.shared else { return completion(false) }
+            safety.askForNavigation(tab, request, reason: reason, completion: completion)
+        }
+        AgentNavigationHooks.didDecide = { tab, request, allowed in AgentSafety.shared?.didDecide(tab, request, allowed) }
+        AgentNavigationHooks.tabDidOpenChild = { parent, child in AgentSafety.shared?.tabDidOpenChild(parent: parent, child: child) }
+        if observer == nil {
+            observer = NotificationCenter.default.addObserver(forName: AereSettings.agentsEnabledDidChange, object: nil,
+                                                              queue: .main) { note in
+                let on = note.userInfo?["enabled"] as? Bool ?? false
+                MainActor.assumeIsolated { AgentSafety.shared?.agentsDidChange(enabled: on) }
+            }
+        }
+        if isEnabled { startPruning() }
+    }
+
+    func setRunAllowed(_ allowed: Bool, for session: AgentSessionID) {
+        if allowed { runAllowed.insert(session) } else { runAllowed.remove(session) }
+    }
+
+    private func reset() {
+        AgentServices.shared.grantEditor = nil
+        AgentServices.shared.audit = nil
+        AgentNavigationHooks.userTypedAddress = nil
+        AgentNavigationHooks.contentRuleListsDidReset = nil
+        AgentServices.shared.driver?.uploadFolders = nil
+        uploadFolderGrants = [:]
+        authorizedOrigins = [:]
+        runAllowed = []
+        mainFrameDenials = [:]
+        presenter.reset()
+        grants.reset()
+        strict.reset()
+        leases = [:]
+        fieldKinds = [:]
+        frameOrigins = [:]
+        gateNotes = [:]
+        adoptedChildren = 0
+        stopPruning()
+    }
+
+    private func agentsDidChange(enabled: Bool) {
+        if enabled {
+            startPruning()
+        } else {
+            stopPruning()
+            presenter.cancelAll()
+        }
+    }
+
+    // MARK: Pruning (30 days)
+
+    private func startPruning() {
+        guard pruneTimer == nil else { return }
+        pruneAuditNow()
+        pruneTimer = Timer.scheduledTimer(withTimeInterval: 24 * 60 * 60, repeats: true) { _ in
+            MainActor.assumeIsolated { AgentSafety.shared?.pruneAuditNow() }
+        }
+    }
+
+    private func stopPruning() {
+        pruneTimer?.invalidate()
+        pruneTimer = nil
+    }
+
+    func pruneAuditNow(now: Date = Date()) { AgentAuditLog.prune(now: now) }
+
+    // MARK: Helpers
+
+    func session(of tab: WebKitTab) -> (any AgentSessionContext)? {
+        tab.state.agentControl.flatMap { AgentSessionDirectory.session($0.sessionID) }
+    }
+
+    func pageURL(of tab: WebKitTab) -> URL? { tab.state.currentItemURL ?? tab.webView?.url }
+
+    nonisolated static func blocked(_ message: String, next: String? = nil) -> AgentError {
+        AgentError(code: .blocked, message: message, nextStep: next)
+    }
+
+    func notGranted(_ origin: String, needed: AgentGrantLevel) -> AgentError {
+        AgentError(code: .notGranted,
+                   message: "The user hasn't allowed \(needed == .act ? "acting on" : "reading") \(AgentOrigin.display(origin)).",
+                   nextStep: "Ask the user to allow it in the card Aere shows, then call again.")
+    }
+
+    nonisolated static func neededLevel(for tool: AgentTool) -> AgentGrantLevel? {
+        switch tool {
+        case .read, .find, .wait, .screenshot, .console, .network, .inspect, .scroll: .read
+        case .click, .type, .fill, .select, .key, .run: .act
+        case .navigate, .tabs, .handoff, .batch: nil
+        }
+    }
+
+    // MARK: Grants (the only ways in)
+
+    /// Records a grant after the user's answer. `once` is not stored: the call that asked is the one it allows.
+    func record(_ answer: AgentGrantAnswer, origin: String, session: any AgentSessionContext) -> AgentGrantScope? {
+        guard case .allow(let level, let scope) = answer else { return nil }
+        if scope != .once { grants.add(origin: origin, level: level, scope: scope, session: session) }
+        strictRefreshIfNeeded(session)
+        return scope
+    }
+
+    func strictRefreshIfNeeded(_ session: any AgentSessionContext) {
+        guard strict.isEnabled(session.id) else { return }
+        let origins = grants.grantedOrigins(session: session)
+        let id = session.id
+        Task { @MainActor in await self.strict.refresh(session: id, grantedOrigins: origins) }
+    }
+
+    func setStrictMode(_ on: Bool, for session: any AgentSessionContext) async {
+        await grants.ensureFolderLoaded()
+        await strict.setEnabled(on, session: session, grantedOrigins: grants.grantedOrigins(session: session))
+    }
+
+    func userTyped(_ url: URL, in tab: WebKitTab) {
+        guard isEnabled, !tab.profile.isIncognito, let session = session(of: tab),
+              AgentHardBlocks.reason(for: url) == nil, let origin = AgentOrigin.string(of: url) else { return }
+        grants.add(origin: origin, level: .read, scope: .session, session: session)
+        strictRefreshIfNeeded(session)
+        leases[session.id, default: [:]][origin] = Date().addingTimeInterval(Self.leaseSeconds)
+        writeAudit(session: session, tool: .navigate, origin: origin, action: "user typed \(AgentAuditText.cleanedURL(url))",
+                   decision: "allowed", scope: .session, profileID: session.profileID)
+    }
+
+    func noteMainFrameDenial(_ tab: WebKitTab, reason: String) {
+        mainFrameDenials[tab.id] = (Date(), reason)
+    }
+
+    /// Why the gate refused a main-frame load of `tab` at or after `since` (consumed), for the session's navigate.
+    func mainFrameDenial(for tab: WebKitTab, since: Date) -> String? {
+        guard let denial = mainFrameDenials.removeValue(forKey: tab.id), denial.at >= since else { return nil }
+        return denial.reason
+    }
+
+    func hasLease(_ origin: String, session: AgentSessionID) -> Bool {
+        guard let until = leases[session]?[origin] else { return false }
+        if until > Date() { return true }
+        leases[session]?[origin] = nil
+        return false
+    }
+
+    func setLease(_ origin: String, session: AgentSessionID) {
+        leases[session, default: [:]][origin] = Date().addingTimeInterval(Self.leaseSeconds)
+    }
+
+    /// Makes sure `session` holds `needed` on `origin`, asking with the card when it doesn't. Throws `.notGranted`.
+    func ensure(origin: String, needed: AgentGrantLevel, tab: WebKitTab?, session: any AgentSessionContext,
+                tool: AgentTool, leasing: Bool = false) async throws -> AgentAuthorization {
+        // (Review round, #1651) The task this call belongs to: Stop starts a new one, and a call that was waiting (for
+        // the folder, behind another call's card, or on its own card) must not raise a card or record a grant for it.
+        let task = session.taskID
+        func stillSameTask() throws {
+            if session.taskID != task { throw AgentError.stoppedByUser }
+        }
+        await grants.ensureFolderLoaded()
+        try stillSameTask()
+        func satisfied() -> AgentAuthorization? {
+            guard let cover = grants.coverage(origin: origin, needed: needed, session: session) else { return nil }
+            grants.consume(cover, origin: origin, session: session.id)
+            if leasing { setLease(origin, session: session.id) }
+            return AgentAuthorization(origin: origin, level: needed, scope: cover.scope)
+        }
+        if let done = satisfied() { return done }
+        // One question per (session, origin, level) at a time: concurrent calls that need the same grant wait for the
+        // first answer instead of stacking identical cards (a `once` answer is spent by its call, so the next re-asks).
+        let key = "\(session.id.rawValue)|\(origin)|\(needed.rawValue)"
+        while askingKeys.contains(key) {
+            await withCheckedContinuation { askWaiters[key, default: []].append($0) }
+            if AgentSessionDirectory.session(session.id) == nil {
+                throw AgentError(code: .noSession, message: "This session ended.", nextStep: "Open a new session.")
+            }
+            try stillSameTask()
+            if let done = satisfied() { return done }
+        }
+        askingKeys.insert(key)
+        defer {
+            askingKeys.remove(key)
+            let waiting = askWaiters.removeValue(forKey: key) ?? []
+            waiting.forEach { $0.resume() }
+        }
+        var questions: [AgentGrantQuestion] = []
+        if grants.heldLevel(origin: origin, session: session) == nil { questions.append(.open(origin: origin)) }
+        if needed == .act { questions.append(.act(origin: origin)) }
+        for question in questions {
+            let answer = await presenter.ask(question, tab: tab, session: session)
+            if session.taskID != task {
+                writeAudit(session: session, tool: tool, origin: origin, action: Self.cardText(question),
+                           decision: "asked:\(answer.auditWord)", scope: nil, profileID: session.profileID)
+                throw AgentError.stoppedByUser
+            }
+            let scope = record(answer, origin: origin, session: session)
+            writeAudit(session: session, tool: tool, origin: origin, action: Self.cardText(question),
+                       decision: "asked:\(answer.auditWord)", scope: scope, profileID: session.profileID)
+            guard case .allow(let level, let given) = answer else { throw notGranted(origin, needed: needed) }
+            if level.covers(needed) {
+                if given == .once {
+                    if leasing { setLease(origin, session: session.id) }
+                    return AgentAuthorization(origin: origin, level: needed, scope: .once)
+                }
+                if let done = satisfied() { return done }
+            }
+        }
+        throw notGranted(origin, needed: needed)
+    }
+
+    nonisolated static func cardText(_ question: AgentGrantQuestion) -> String {
+        switch question {
+        case .open(let origin): "card open \(origin)"
+        case .act(let origin): "card act \(origin)"
+        case .download(let origin, _): "card download \(origin)"
+        }
+    }
+
+    // MARK: AgentPolicyReading (Settings)
+
+    func grantLevel(origin: String, profileID: UUID) -> AgentGrantLevel? {
+        Task { @MainActor in await self.grants.ensureFolderLoaded() }
+        return grants.folderGrant(origin: AgentOrigin.normalized(origin) ?? origin, profileID: profileID)?.level
+    }
+
+    // MARK: Grant editing and audit reading (Settings ▸ Agents: AgentGrantEditing, AgentAuditReading)
+
+    func storedGrants(profileID: UUID?) async -> [AgentStoredGrant] {
+        await grants.ensureFolderLoaded()
+        return grants.folderGrants(profileID: profileID)
+    }
+
+    /// Changes or adds a folder grant the user typed in Settings. Only Aere's own UI calls this. Throws for an origin that
+    /// isn't a web origin and for hard-blocked sites.
+    func setStoredGrant(_ grant: AgentStoredGrant) async throws {
+        await grants.ensureFolderLoaded()
+        guard let origin = AgentOrigin.normalized(grant.origin), let url = URL(string: origin) else {
+            throw Self.blocked("\"\(grant.origin)\" isn't a web address.", next: "Use an http(s) address like https://example.com.")
+        }
+        if let reason = AgentHardBlocks.reason(for: url) { throw Self.blocked(reason) }
+        var cleaned = grant
+        cleaned.origin = origin
+        grants.setFolderGrant(cleaned)
+        for session in AgentSessionDirectory.sessions() where session.profileID == grant.profileID { strictRefreshIfNeeded(session) }
+    }
+
+    func removeStoredGrant(origin: String, profileID: UUID) async {
+        await grants.ensureFolderLoaded()
+        grants.removeFolderGrant(origin: AgentOrigin.normalized(origin) ?? origin, profileID: profileID)
+    }
+
+    func auditEntries(profileID: UUID?, before: Date?, limit: Int) async -> [AgentAuditEntry] {
+        await AgentAuditLog.store?.agentAuditEntries(profileID: profileID, before: before, limit: limit) ?? []
+    }
+
+    func exportAudit(profileID: UUID?) async -> Data {
+        AgentAuditLog.jsonLines(await AgentAuditLog.store?.agentAuditAll(profileID: profileID) ?? [])
+    }
+
+    func clearAudit(since: Date?) async {
+        AgentAuditLog.store?.deleteAgentAudit(since: since)
+    }
+
+    // MARK: Audit
+
+    func writeAudit(session: any AgentSessionContext, tool: AgentTool, origin: String?, action: String, decision: String,
+                    scope: AgentGrantScope?, profileID: UUID? = nil, at: Date = Date()) {
+        let clean = decision.replacingOccurrences(of: "\n", with: " ").prefix(200)
+        AgentAuditLog.record(AgentAuditEntry(id: nil, profileID: profileID ?? session.profileID, sessionID: session.id,
+                                             agent: session.agent.displayName, at: at, tool: tool, origin: origin,
+                                             action: action, decision: String(clean), grantScope: scope))
+    }
+
+    func audit(_ step: AgentStep, on tab: WebKitTab?, session: any AgentSessionContext, decision: String,
+               authorization: AgentAuthorization?) {
+        guard isEnabled else { return }
+        let isPrivate = tab?.profile.isIncognito == true
+        let pageOrigin = tab.flatMap { pageURL(of: $0) }.flatMap(AgentOrigin.string(of:))
+        let checked = authorization?.origin
+        var frame: String?
+        if let checked, let pageOrigin, checked != pageOrigin { frame = checked }
+        let kinds = tab.map { fieldKinds[$0.id] ?? [:] } ?? [:]
+        let action = isPrivate ? "\(step.tool.rawValue) (private window)"
+            : AgentAuditText.action(for: step, fieldKinds: kinds, frameOrigin: step.tool == .navigate ? nil : frame)
+        writeAudit(session: session, tool: step.tool, origin: isPrivate ? nil : (step.tool == .navigate ? checked : (checked ?? pageOrigin)),
+                   action: action, decision: decision, scope: authorization?.scope, profileID: session.profileID)
+        if let tab { fieldKinds[tab.id] = nil; frameOrigins[tab.id] = nil; authorizedOrigins[tab.id] = nil }
+    }
+
+    func taskDidEnd(_ session: AgentSessionID) {
+        grants.taskDidEnd(session)
+        presenter.cancel(session: session)
+        leases[session] = nil
+    }
+
+    func sessionDidEnd(_ session: AgentSessionID) {
+        grants.sessionDidEnd(session)
+        presenter.cancel(session: session)
+        strict.sessionDidEnd(session)
+        runAllowed.remove(session)
+        uploadFolderGrants[session] = nil
+        leases[session] = nil
+        purgeTabState()
+    }
+
+    /// (Review round, #1689) Drops the per-tab bookkeeping (`fieldKinds`, `frameOrigins`, `authorizedOrigins`,
+    /// `mainFrameDenials`, `gateNotes` of a card whose `didDecide` never came) of tabs that are closed or no longer
+    /// agent-controlled. Called when a session ends (its tabs lost control first) and when a session forgets closed tabs.
+    func purgeTabState() {
+        var live = Set<UUID>()
+        var liveKeys = Set<String>()
+        for workspace in AereAppController.shared.openWorkspaces {
+            for item in workspace.items.values {
+                guard let tab = item.tab as? WebKitTab, !tab.isClosed, tab.isAgentControlled else { continue }
+                live.insert(tab.id)
+                liveKeys.insert("\(ObjectIdentifier(tab).hashValue)")
+            }
+        }
+        fieldKinds = fieldKinds.filter { live.contains($0.key) }
+        frameOrigins = frameOrigins.filter { live.contains($0.key) }
+        authorizedOrigins = authorizedOrigins.filter { live.contains($0.key) }
+        mainFrameDenials = mainFrameDenials.filter { live.contains($0.key) }
+        gateNotes = gateNotes.filter { key, _ in
+            key.split(separator: "|", maxSplits: 1).first.map { liveKeys.contains(String($0)) } ?? false
+        }
+    }
+
+    /// Tests: how many tabs the per-tab bookkeeping holds (and gate notes in total).
+    var tabStateCounts: (fieldKinds: Int, frameOrigins: Int, authorizedOrigins: Int, denials: Int, gateNotes: Int) {
+        (fieldKinds.count, frameOrigins.count, authorizedOrigins.count, mainFrameDenials.count, gateNotes.count)
+    }
+
+    // MARK: Upload folders (granted by Aere's UI only; never by a tool call)
+
+    /// Lets `session` upload files from inside `url` (a folder). Session scope, memory only, dropped when the session ends.
+    /// Standardized with symlinks resolved. Returns false for something that isn't an existing folder.
+    @discardableResult
+    static func grantUploadFolder(_ url: URL, for session: AgentSessionID) -> Bool { shared?.grantUploadFolder(url, for: session) ?? false }
+
+    static func revokeUploadFolders(for session: AgentSessionID) { shared?.uploadFolderGrants[session] = nil }
+
+    /// The folders granted to `session` (Settings ▸ Agents ▸ Active sessions lists them).
+    static func uploadFolders(forSession session: AgentSessionID) -> [URL] { shared?.uploadFolderGrants[session] ?? [] }
+
+    @discardableResult
+    func grantUploadFolder(_ url: URL, for session: AgentSessionID) -> Bool {
+        guard url.isFileURL else { return false }
+        let folder = url.standardizedFileURL.resolvingSymlinksInPath()
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory), isDirectory.boolValue else { return false }
+        if !(uploadFolderGrants[session] ?? []).contains(folder) { uploadFolderGrants[session, default: []].append(folder) }
+        return true
+    }
+
+    func uploadFolders(for tab: AgentTabID) -> [URL] {
+        guard let session = AgentTabLookup.tab(tab)?.state.agentControl?.sessionID else { return [] }
+        return uploadFolderGrants[session] ?? []
+    }
+
+    /// Gives the driver the folders the user granted for uploads (default none: every upload refused). Set before any
+    /// attach.
+    static func wireDriver(_ driver: any AgentDriving) {
+        driver.uploadFolders = { tab in AgentSafety.shared?.uploadFolders(for: tab) ?? [] }
+    }
+
+    /// An agent tab's content rule lists were rebuilt: strict mode's list goes back on, in the same turn.
+    func contentRuleListsDidReset(_ tab: WebKitTab, _ controller: WKUserContentController) {
+        guard isEnabled, let session = session(of: tab) else { return }
+        strict.reapply(tab, session: session.id, to: controller)
+    }
+
+    func tabWasPaused(_ tab: UUID) { presenter.cancel(tab: tab) }
+
+    func readableOrigins(on tab: WebKitTab, session: any AgentSessionContext, including authorization: AgentAuthorization?)
+        -> Set<String> {
+        var set = Set(grants.grantedOrigins(session: session)).union(authorizedOrigins[tab.id] ?? [])
+        if let origin = authorization?.origin { set.insert(origin) }
+        return set
+    }
+
+    func tabDidOpenChild(parent: WebKitTab, child: WebKitTab) {
+        guard let context = session(of: child) else { return }
+        adoptedChildren += 1
+        (context as? AgentSessionChildTabTracking)?.sessionDidOpenChildTab(child, from: parent)
+        strict.attach(child, session: context.id)
+    }
+}

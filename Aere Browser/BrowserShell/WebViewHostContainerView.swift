@@ -582,6 +582,8 @@ final class TabPaneView: FlippedView {
     private(set) var profileBanner: TabNoticeView?
     private var profileBannerNoticeID: UUID?
     private var binding: ObservationLoop?
+    /// (M18) The agent marking's attachment point while the hosted tab is agent-controlled.
+    private(set) var agentSlot: AgentDecorationSlot?
     /// The hosted tab's web view, when it has one (not the start page, not an unloaded tab).
     var hostedWebView: WKWebView? { hostedContent as? WKWebView }
     /// False after `detachAll()` until the next `show(tab:)`: an inactive pane never grabs a web view back.
@@ -644,6 +646,7 @@ final class TabPaneView: FlippedView {
     // MARK: Notices
 
     private func clearNotices() {
+        AgentDecorationSlot.sync(&agentSlot, surface: .card, in: self, tabID: nil, state: nil) { _ in }
         setNotice(nil, key: nil)
         setPasswordOffer(nil)
         setPasswordSuggestions(nil)
@@ -661,6 +664,10 @@ final class TabPaneView: FlippedView {
             let state = tab.state
             _ = state.isHibernated
             if tab === self.hostedTab { self.syncContent() }
+            // (M18) Agent ring, caption, cursor and Take over / Give back: Agents/Sessions draws into this slot, above
+            // the page and below notices.
+            AgentDecorationSlot.sync(&self.agentSlot, surface: .card, in: self, tabID: tab.id,
+                                     state: state.agentControl) { self.addAbovePage($0) }
             self.setPasswordOffer(state.passwordOffer)
             self.setPasswordSuggestions(state.passwordSuggestions)
             // (M12f) One banner at a time: an address offer waits while a password offer shows.

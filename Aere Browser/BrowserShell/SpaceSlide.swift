@@ -176,7 +176,7 @@ final class SpaceSlideController: NSObject {
     /// Slides to `id` (any Space, near or far); false = the caller switches at once (animations are off).
     func start(to id: UUID) -> Bool {
         guard let owner, owner.workspace.space(id) != nil, fullDuration() != nil else { return false }
-        let spaces = owner.workspace.spaces
+        let spaces = owner.workspace.visibleSpaces
         guard let from = spaces.firstIndex(where: { $0.id == owner.currentSpaceID }),
               let to = spaces.firstIndex(where: { $0.id == id }), from != to else { return false }
         abort()

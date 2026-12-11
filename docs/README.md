@@ -81,7 +81,14 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [sync design (not built)](features/sync-design.md) ·
 [security: pop-ups, Privacy Report, password checks, CSV import](features/security-2026-12-10.md) ·
 [reading: Listen to Page, Reading List, Highlights](features/reading-2026-12-10.md) ·
-[apps: web apps, search suggestions, private window lock](features/apps-2026-12-10.md)
+[apps: web apps, search suggestions, private window lock](features/apps-2026-12-10.md) ·
+[M18 agent groundwork: hooks, identity, schema v29](features/m18-agents-groundwork.md) ·
+[M18 plan](features/m18-agents-plan.md) ·
+[M18 agent driver: snapshots, refs, actions, waits](features/m18-agent-driver.md) ·
+[M18 sessions and safety: Agent profile, grants, hard blocks, audit](features/m18-agent-safety.md) ·
+[M18 Settings ▸ Agents, onboarding, credentials](features/m18-agent-settings.md) ·
+[M18 bridge: socket, `aere` helper, MCP, CLI, one-click setup, real agents](features/m18-agent-bridge.md) ·
+[M18b agent monitor: live picture-in-picture of agent tabs, attention signals, real-site tests](features/m18-agent-monitor.md)
 
 **Performance**
 [benchmarks vs Safari / Chrome / Zen](features/m17-performance.md) ·

@@ -1,0 +1,228 @@
+//
+//  AgentProtocols.swift
+//  Aere Browser
+//
+//  (M18 Phase 0) The seams between the four agent areas. Each area implements one protocol in its own folder and puts
+//  it into `AgentServices.shared` from its `install()`; nobody calls across areas except through these.
+//
+//    Bridge  ──AgentSessionProviding / AgentSessionHandle──▶  Sessions  ──AgentDriving──▶  Driver
+//    Settings ▸ Agents  ──AgentConnecting──▶  Bridge
+//    anyone  ──AgentPolicyReading──▶  Sessions (read-only view of grants, for Settings and the bridge)
+//
+//  The driver is policy-free: it performs what it is told on one tab. Only a session decides whether a call may run
+//  (grants, hard blocks, pause / take over) and writes the audit log.
+//
+
+import Foundation
+
+// MARK: - Driver (Agents/Driver, slot 1)
+
+/// Policy-free perception and actions on one tab. Tabs are addressed by `AgentTabID`; refs are only valid for the
+/// document they came from (a stale ref is `AgentError.Code.staleRef` with the nearest match as the next step).
+@MainActor
+protocol AgentDriving: AnyObject {
+    /// The tab enters agent control: the driver adds its `aere-agent` world scripts (all frames) and the page-world
+    /// console capture to this tab only (see `AgentPageScripts`). Idempotent.
+    func attach(_ tab: AgentTabID) async throws
+    /// The tab leaves agent control: scripts removed for future documents and disarmed in the current one, logs
+    /// dropped. Idempotent; never throws.
+    func detach(_ tab: AgentTabID) async
+
+    /// `allowedFrameOrigins`: nil = text of every frame; otherwise frames whose `WKFrameInfo.securityOrigin` (normalized
+    /// like `AgentTargetInfo.frameOrigin`) is not in the set are listed as a placeholder line without their text or
+    /// refs (sessions keep ungranted cross-origin frames out of snapshots). The main frame follows the same rule.
+    func read(_ tab: AgentTabID, mode: AgentSnapshotMode, ref: AgentRef?, allowedFrameOrigins: Set<String>?) async throws
+        -> AgentSnapshot
+    /// `allowedFrameOrigins` as for `read`: matches inside an ungranted frame come back as that frame's placeholder line
+    /// (no text, no refs). Also becomes the tab's filter for later action diffs, as a read's does.
+    func find(_ tab: AgentTabID, query: String, allowedFrameOrigins: Set<String>?) async throws -> AgentSnapshot
+    func click(_ tab: AgentTabID, ref: AgentRef) async throws -> AgentActionReply
+    func type(_ tab: AgentTabID, ref: AgentRef, text: String, submit: Bool) async throws -> AgentActionReply
+    func fill(_ tab: AgentTabID, fields: [AgentFillField]) async throws -> AgentActionReply
+    func select(_ tab: AgentTabID, ref: AgentRef, values: [String]) async throws -> AgentActionReply
+    /// `key` like "Enter", "Escape", "Meta+A", "Shift+Tab".
+    func key(_ tab: AgentTabID, _ key: String) async throws -> AgentActionReply
+    func scroll(_ tab: AgentTabID, ref: AgentRef?, direction: AgentScrollDirection, amount: Double?) async throws
+        -> AgentActionReply
+    func wait(_ tab: AgentTabID, for condition: AgentWaitCondition, timeout: TimeInterval) async throws
+        -> AgentActionReply
+    func screenshot(_ tab: AgentTabID, ref: AgentRef?, boxes: Bool) async throws -> AgentScreenshot
+    /// Runs `steps` in order, stops at the first failure, returns one diff at the end. `allowedFrameOrigins` as for
+    /// `read`: read / find steps and the final diff leave ungranted frames' text out.
+    func batch(_ tab: AgentTabID, steps: [AgentStep], allowedFrameOrigins: Set<String>?) async throws -> AgentActionReply
+    /// (Integration) Puts a frame filter in effect for `tab` without reading: the diffs of later actions (click, type,
+    /// fill, select, key, scroll, wait, inspect) leave ungranted frames' text out even on a tab never read. Sessions
+    /// calls it before every such action. Same meaning as `read`'s `allowedFrameOrigins`.
+    func setFrameFilter(_ allowedFrameOrigins: Set<String>?, for tab: AgentTabID) async throws
+    func console(_ tab: AgentTabID, since: Int?) async throws -> AgentLogPage
+    func network(_ tab: AgentTabID, since: Int?) async throws -> AgentLogPage
+    /// (Review round) The same, leaving out entries from frames whose origin isn't in `allowedFrameOrigins` (as
+    /// `read`; nil = every frame). Sessions call these.
+    func console(_ tab: AgentTabID, since: Int?, allowedFrameOrigins: Set<String>?) async throws -> AgentLogPage
+    func network(_ tab: AgentTabID, since: Int?, allowedFrameOrigins: Set<String>?) async throws -> AgentLogPage
+    func inspect(_ tab: AgentTabID, ref: AgentRef) async throws -> String
+    /// Describes `ref` without acting (frame origin from WebKit, field kind). Sessions calls it before every action on
+    /// a ref (click, type, fill per field, select, scroll by ref) for the frame-origin grant check and the hard blocks
+    /// (password / card / one-time-code fields are never typed into). Throws `.staleRef` like the actions.
+    func target(_ tab: AgentTabID, ref: AgentRef) async throws -> AgentTargetInfo
+    /// Runs `js` in the `aere-agent` world (never the page world); the result as JSON text.
+    func run(_ tab: AgentTabID, js: String) async throws -> String
+    /// Folders the user granted for uploads, per tab (set by Agents/Sessions from its grants). nil or [] = every
+    /// upload is refused. Uploads: `select(tab, ref: <file input ref>, values: [absolute file paths])`; the driver
+    /// answers WebKit's open panel (`AgentDriverHooks.openPanel`) only with files that resolve (symlinks resolved,
+    /// standardized) inside one of these folders.
+    var uploadFolders: (@MainActor (AgentTabID) -> [URL])? { get set }
+}
+
+extension AgentDriving {
+    /// Drivers that don't know frames (test fakes): the unfiltered log. `AgentDriver` filters by frame origin.
+    func console(_ tab: AgentTabID, since: Int?, allowedFrameOrigins: Set<String>?) async throws -> AgentLogPage {
+        try await console(tab, since: since)
+    }
+
+    func network(_ tab: AgentTabID, since: Int?, allowedFrameOrigins: Set<String>?) async throws -> AgentLogPage {
+        try await network(tab, since: since)
+    }
+
+    /// Every frame's text (no frame filter).
+    func read(_ tab: AgentTabID, mode: AgentSnapshotMode, ref: AgentRef?) async throws -> AgentSnapshot {
+        try await read(tab, mode: mode, ref: ref, allowedFrameOrigins: nil)
+    }
+
+    /// Every frame's text (no frame filter). (`AgentDriver`'s own two-argument `find` / `batch`, called on the concrete
+    /// type, keep the tab's last filter instead.)
+    func find(_ tab: AgentTabID, query: String) async throws -> AgentSnapshot {
+        try await find(tab, query: query, allowedFrameOrigins: nil)
+    }
+
+    /// Every frame's text (no frame filter).
+    func batch(_ tab: AgentTabID, steps: [AgentStep]) async throws -> AgentActionReply {
+        try await batch(tab, steps: steps, allowedFrameOrigins: nil)
+    }
+
+    /// Drivers without diffs have nothing to filter.
+    func setFrameFilter(_ allowedFrameOrigins: Set<String>?, for tab: AgentTabID) async throws {}
+
+    /// Fails closed until the driver describes refs: sessions then refuse typing / filling and check clicks against the
+    /// page's origin only. The driver replaces this with its own.
+    func target(_ tab: AgentTabID, ref: AgentRef) async throws -> AgentTargetInfo {
+        throw AgentError(code: .unsupported, message: "This driver can't describe refs yet.",
+                         nextStep: "Read the page again and try a different element.")
+    }
+}
+
+// MARK: - Sessions (Agents/Sessions, slot 2)
+
+/// The bridge's way in: one session per connection (or pane chat).
+@MainActor
+protocol AgentSessionProviding: AnyObject {
+    /// Opens a session for `agent` (after the user allowed that agent; throws `.notAllowed` / `.agentsOff`).
+    func openSession(for agent: AgentIdentity) async throws -> any AgentSessionHandle
+    /// Ends a session: its tabs leave agent control (marking removed, scripts detached). Idempotent.
+    func closeSession(_ id: AgentSessionID)
+    var openSessionIDs: [AgentSessionID] { get }
+}
+
+/// Tool-level calls of one session. Every call is gated (grants, hard blocks, pause), audited, and shows on the tab
+/// (ring, caption, agent cursor). The bridge maps a JSON tool call to `perform(_:)` 1:1.
+@MainActor
+protocol AgentSessionHandle: AnyObject {
+    var id: AgentSessionID { get }
+    var agent: AgentIdentity { get }
+    /// Opens `url` in the session's tab (a new agent tab when `newTab` or none yet). Ungranted origins ask the user.
+    func navigate(_ url: String, tab: AgentTabID?, newTab: Bool) async throws -> AgentActionReply
+    /// The session's tabs (and, with signed-in sessions on, the tabs it was given).
+    func tabs() async throws -> [AgentTabSummary]
+    /// Any tool call (`AgentStep.tool`), gated, then handed to the driver.
+    func perform(_ step: AgentStep) async throws -> AgentToolResult
+    func close()
+}
+
+/// Read-only view of grants (Settings ▸ Agents lists them; the bridge words its errors with them). Grants are only
+/// ever made by an Aere-drawn card or the user typing the address, never by a tool call.
+@MainActor
+protocol AgentPolicyReading: AnyObject {
+    func grantLevel(origin: String, profileID: UUID) -> AgentGrantLevel?
+}
+
+/// One stored (`folder`) grant, for Settings ▸ Agents' folder of sites.
+nonisolated struct AgentStoredGrant: Codable, Sendable, Hashable {
+    var profileID: UUID
+    var origin: String
+    var level: AgentGrantLevel
+    var createdAt: Date
+    /// nil = no expiry.
+    var expiresAt: Date?
+}
+
+/// Settings ▸ Agents' folder of sites (`AgentServices.shared.grantEditor`). Only Aere's own UI calls this, after a
+/// user edit (never a tool call, never the bridge). Also serves the settings area's request R1 (one protocol for both).
+@MainActor
+protocol AgentGrantEditing: AnyObject {
+    /// nil = every profile.
+    func storedGrants(profileID: UUID?) async -> [AgentStoredGrant]
+    /// Inserts or replaces (profile, origin): changes the level / expiry of a folder grant, or adds one the user typed in
+    /// Settings. Throws `AgentError` when refused (an origin that isn't a web origin, a hard-blocked site); a
+    /// non-throwing implementation also conforms.
+    func setStoredGrant(_ grant: AgentStoredGrant) async throws
+    func removeStoredGrant(origin: String, profileID: UUID) async
+}
+
+/// Settings ▸ Agents' activity log (`agent_audit`, 30 days). Typed text is never stored.
+@MainActor
+protocol AgentAuditReading: AnyObject {
+    /// Newest first; `before` pages backwards.
+    func auditEntries(profileID: UUID?, before: Date?, limit: Int) async -> [AgentAuditEntry]
+    /// The whole log (or one profile's) as JSON Lines, for "Export…".
+    func exportAudit(profileID: UUID?) async -> Data
+    /// Deletes entries at or after `since` (nil = all), e.g. from Clear Browsing Data with "Agent activity" ticked.
+    func clearAudit(since: Date?) async
+}
+
+// MARK: - Connecting agents (Agents/Bridge, slot 3; shown by Agents/Settings, slot 4)
+
+/// A coding agent Aere can be added to (one-click setup in Settings ▸ Agents ▸ Connect).
+nonisolated enum AgentConnectTarget: String, Codable, Sendable, CaseIterable {
+    case claudeCode, codex, geminiCLI, antigravity, cursor
+
+    var displayName: String {
+        switch self {
+        case .claudeCode: "Claude Code"
+        case .codex: "Codex"
+        case .geminiCLI: "Gemini CLI"
+        case .antigravity: "Antigravity"
+        case .cursor: "Cursor"
+        }
+    }
+}
+
+/// What a connect would change, shown before the user confirms.
+nonisolated struct AgentConnectPreview: Codable, Sendable, Hashable {
+    var target: AgentConnectTarget
+    /// The config file written (`~/.codex/config.toml`, …), or nil when a command does it.
+    var filePath: String?
+    /// The command run instead (`claude mcp add --scope user aere -- <helper> mcp`), as arguments.
+    var command: [String]?
+    /// The lines added or changed, for people.
+    var changeText: String
+    /// Already set up the same way (applying changes nothing).
+    var isAlreadyConnected: Bool
+}
+
+nonisolated struct AgentConnectTargetStatus: Codable, Sendable, Hashable {
+    var target: AgentConnectTarget
+    /// The agent's program or config folder was found.
+    var isInstalled: Bool
+    var isConnected: Bool
+}
+
+/// Settings ▸ Agents' way to the one-click setup. Nothing is written before `apply` (called only after the user
+/// confirmed the preview in Aere's UI); existing entries and comments in the files are kept.
+@MainActor
+protocol AgentConnecting: AnyObject {
+    func targets() async -> [AgentConnectTargetStatus]
+    func preview(_ target: AgentConnectTarget) async throws -> AgentConnectPreview
+    func apply(_ preview: AgentConnectPreview) async throws
+    /// Writes Aere's `SKILL.md` for `target`; returns where.
+    func installSkill(for target: AgentConnectTarget) async throws -> String
+}

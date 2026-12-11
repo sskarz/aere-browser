@@ -78,7 +78,8 @@ final class AIFoundationE2ETests: AereE2ETestCase {
             relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
             let (window, view) = openSettings(tab: "general")
             defer { window.orderOut(nil) }
-            XCTAssertEqual(AereSettingsTabsView.pages.last?.id, "ai")
+            // (M18) Agents is the tab after AI.
+            XCTAssertEqual(AereSettingsTabsView.pages.map(\.id).suffix(2), ["ai", "agents"])
             XCTAssertTrue(driver.pressElement(identifier: "aere.settings.tab.ai", in: window))
             view.finishTransition()
             view.layoutSubtreeIfNeeded()

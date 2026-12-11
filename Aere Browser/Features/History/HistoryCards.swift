@@ -350,6 +350,17 @@ final class ClearBrowsingDataCard: OverlayCardView {
     let historyToggle = ScribbleToggle(identifier: "aere.clearDataHistory", label: "Browsing history", isOn: true)
     let siteDataToggle = ScribbleToggle(identifier: "aere.clearDataSiteData", label: "Cookies and site data", isOn: true)
     let cacheToggle = ScribbleToggle(identifier: "aere.clearDataCache", label: "Cached files", isOn: true)
+    /// (M18) "Agent activity log", unticked by default; only while Settings ▸ Agents is on (`AgentDataHooks`).
+    let agentActivityToggle = ScribbleToggle(identifier: "aere.clearData.agentActivity", label: "Agent activity log",
+                                             isOn: false)
+    /// The card shows the agent activity row.
+    let showsAgentActivity: Bool
+    /// Clear also empties the agents' activity log for the range.
+    var clearsAgentActivity: Bool { showsAgentActivity && agentActivityToggle.isOn }
+    private var toggles: [ScribbleToggle] {
+        showsAgentActivity ? [historyToggle, siteDataToggle, cacheToggle, agentActivityToggle]
+            : [historyToggle, siteDataToggle, cacheToggle]
+    }
     private let rangeCaption = ScribbleLabels.body("Clear", size: 13, swatch: .ink, weight: .medium)
     private var toggleLabels: [(title: NSTextField, detail: NSTextField)] = []
     private(set) var cancelButton: ScribbleNSButton!
@@ -361,14 +372,17 @@ final class ClearBrowsingDataCard: OverlayCardView {
     /// Range, history, cookies and site data, cached files.
     var onClear: ((Workspace.ClearRange, Bool, Bool, Bool) -> Void)?
 
-    init(range: Workspace.ClearRange = .lastHour) {
+    /// `showsAgentActivity` nil = `AgentDataHooks.showsOption` (Settings ▸ Agents on).
+    init(range: Workspace.ClearRange = .lastHour, showsAgentActivity: Bool? = nil) {
         self.range = range
+        self.showsAgentActivity = showsAgentActivity ?? AgentDataHooks.showsOption
         super.init(identifier: "aere.clearDataCard", title: "Clear Browsing Data")
         rangePicker.menuProvider = { [weak self] in self?.rangeMenu() ?? NSMenu() }
         let texts = [("Browsing history", "Pages in History and the Command Bar"),
                      ("Cookies and site data", "Signs you out of most sites"),
-                     ("Cached files", "Pages may load more slowly next time")]
-        for (toggle, text) in zip([historyToggle, siteDataToggle, cacheToggle], texts) {
+                     ("Cached files", "Pages may load more slowly next time"),
+                     ("Agent activity log", "What agents did in Aere (Settings ▸ Agents)")]
+        for (toggle, text) in zip(toggles, texts) {
             toggle.target = self
             toggle.action = #selector(toggled)
             let title = ScribbleLabels.body(text.0, size: 13, swatch: .ink, weight: .medium)
@@ -403,7 +417,7 @@ final class ClearBrowsingDataCard: OverlayCardView {
     }
 
     @objc private func toggled() {
-        clearButton.isEnabled = !isBusy && (historyToggle.isOn || siteDataToggle.isOn || cacheToggle.isOn)
+        clearButton.isEnabled = !isBusy && toggles.contains(where: \.isOn)
     }
 
     @objc private func cancelClicked() { onCancel?() }
@@ -418,7 +432,7 @@ final class ClearBrowsingDataCard: OverlayCardView {
         isBusy = busy
         clearButton.title = busy ? "Clearing…" : "Clear"
         // The boxes and the range rest too: a box ticked mid-clear used to wake Clear up for a second run.
-        [historyToggle, siteDataToggle, cacheToggle].forEach { $0.isEnabled = !busy }
+        toggles.forEach { $0.isEnabled = !busy }
         rangePicker.button.isEnabled = !busy
         toggled()
         cancelButton.isEnabled = !busy
@@ -429,7 +443,7 @@ final class ClearBrowsingDataCard: OverlayCardView {
     private let toggleRowHeight: CGFloat = 42
 
     override func preferredSize(maxWidth: CGFloat) -> NSSize {
-        let h = 16 + titleLabel.fittingSize.height + 14 + 34 + 12 + 3 * toggleRowHeight + 14 + 36 + Self.padding
+        let h = 16 + titleLabel.fittingSize.height + 14 + 34 + 12 + CGFloat(toggles.count) * toggleRowHeight + 14 + 36 + Self.padding
             + AereTheme.shadowOffset + 2
         return NSSize(width: min(width, maxWidth), height: h)
     }
@@ -444,7 +458,7 @@ final class ClearBrowsingDataCard: OverlayCardView {
                                     width: rangeCaption.fittingSize.width, height: captionHeight)
         rangePicker.frame = NSRect(x: rangeCaption.frame.maxX + 10, y: y, width: picker.width, height: picker.height)
         y += 34 + 12
-        for (toggle, labels) in zip([historyToggle, siteDataToggle, cacheToggle], toggleLabels) {
+        for (toggle, labels) in zip(toggles, toggleLabels) {
             toggle.frame = NSRect(x: r.minX - 3, y: y + 2, width: 24, height: 24)
             labels.title.frame = NSRect(x: r.minX + 28, y: y + 3, width: r.width - 28, height: 18)
             labels.detail.frame = NSRect(x: r.minX + 28, y: y + 21, width: r.width - 28, height: 16)

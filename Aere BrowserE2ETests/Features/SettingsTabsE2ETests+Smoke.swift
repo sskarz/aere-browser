@@ -12,7 +12,7 @@ import XCTest
 
 @MainActor
 extension SettingsTabsE2ETests {
-    private var tabIDs: [String] { ["general", "appearance", "browsing", "privacy", "shortcuts", "siteSearch", "ai"] }
+    private var tabIDs: [String] { ["general", "appearance", "browsing", "privacy", "shortcuts", "siteSearch", "ai", "agents"] }
 
     /// Every `aere.settings.*` id that existed before the tabs, and the tab each belongs on.
     private var placement: [String: String] { [

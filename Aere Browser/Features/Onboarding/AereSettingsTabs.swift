@@ -165,13 +165,18 @@ final class AereSettingsTabsView: NSView {
         Page(id: "ai", title: "AI", glyph: .sparkle, height: { AISettingsPageView.height() }) {
             AISettingsPageView(frame: NSRect(x: 0, y: 0, width: width, height: AISettingsPageView.height()))
         },
+        // (M18) Agents: their own module, separate from on-device AI (Agents/Settings/AgentsSettingsPage.swift).
+        Page(id: "agents", title: "Agents", glyph: .terminal, height: { AgentsSettingsPage.height() }) {
+            AgentsSettingsPage.makeView()
+        },
     ]
 
-    /// One tab's width: seven tabs and their gaps fit in `width` (it was 86 with six).
-    static let tabWidth: CGFloat = 78
+    /// One tab's width: eight tabs and their gaps fit in `width` (78 with seven, 86 with six).
+    static let tabWidth: CGFloat = 76
     static let stripHeight: CGFloat = 76
-    /// Wide enough for the shortcuts list (name, recorder, Reset) and seven tabs.
-    static let width: CGFloat = 576
+    /// Wide enough for the shortcuts list (name, recorder, Reset) and eight tabs (8 × 76 + 7 × 4 = 636; was 576 with
+    /// seven).
+    static let width: CGFloat = 648
     /// The default length of a tab switch.
     static let defaultTransitionDuration: TimeInterval = AereMotion.Timing.settingsTab
 

@@ -63,6 +63,9 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     private var scrollBeforeHibernation: (url: URL?, offset: CGPoint)?
     private var pendingScrollRestore: (url: URL?, offset: CGPoint)?
     private(set) var isClosed = false
+    /// (M18 review round, #1646) One-shot callbacks run at the end of `close()`: the agent driver's waits and page calls
+    /// and a grant card about this tab end at once instead of polling `isClosed`.
+    private var closeWatchers: [UUID: @MainActor () -> Void] = [:]
     /// (M12d) Bumped on every main-frame commit: async work for one document (language detection, translation)
     /// checks it before writing anything.
     private(set) var documentSerial = 0
@@ -78,6 +81,9 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     private(set) var lastPopupKeptOpener: Bool?
     /// (#364) "Resend the form?" cards shown, and resends the user allowed (tests).
     private(set) var formResubmitPromptCount = 0
+    /// (M18) The last main-frame address the gate already answered in the policy callback (a server redirect to it is
+    /// not asked twice).
+    private var lastGatedRedirectURL: URL?
     private(set) var formResubmissionsAllowed = 0
     private var recentPopups: [Date] = []
     /// (2026-12-10 round 2) Windows the page opened on its own and the site's answer refused (`PopupBlocker`).
@@ -158,6 +164,11 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     /// (M17 pass 2) The live web view's preferences (refresh-rate changes are applied here), nil while unloaded.
     var webPreferences: WKPreferences? { webView?.configuration.preferences }
 
+    /// (M18) Rebuilds this tab's user scripts (`AerePageFeatures.refreshUserScripts(of:)`).
+    func rebuildPageFeatureScripts() {
+        engine?.contentConfigurator?.rebuildUserScripts(of: self)
+    }
+
     private func installWebView(configuration: WKWebViewConfiguration) {
         let webView = AereWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600), configuration: configuration)
         webView.tab = self
@@ -232,7 +243,11 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     }
 
     func checkCanHibernate(_ completion: @escaping @MainActor (Bool) -> Void) {
-        guard let webView, !isClosed, !isHostedInMiniplayer, state.pendingPrompt == nil else {
+        // (M18, review round #1696) An agent tab sleeps only once its session's hold has passed (not while a call runs on
+        // it, nor while it is the session's current tab), and never while its web view is in a visible window (the
+        // monitor's lens, the off-screen input host, a window that shows it).
+        guard let webView, !isClosed, !isHostedInMiniplayer, state.pendingPrompt == nil, state.agentAllowsSleep(),
+              !(state.agentControl != nil && webView.window?.isVisible == true) else {
             completion(false)
             return
         }
@@ -475,7 +490,29 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         tearDownWebView()
         savedInteractionState = nil
         host = nil
+        // (M18b) The agent monitor drops this tab's thumbnail picture.
+        AgentMarkingHooks.tabDidClose?(id)
+        let watchers = closeWatchers
+        closeWatchers.removeAll()
+        for watcher in watchers.values { watcher() }
     }
+
+    /// (M18 review round, #1646) Calls `body` once when the tab closes; nil (and `body` never called) when it already
+    /// has. Pass the token to `unwatchClose` when the wait ends first.
+    @discardableResult
+    func watchClose(_ body: @escaping @MainActor () -> Void) -> UUID? {
+        guard !isClosed else { return nil }
+        let token = UUID()
+        closeWatchers[token] = body
+        return token
+    }
+
+    func unwatchClose(_ token: UUID?) {
+        if let token { closeWatchers[token] = nil }
+    }
+
+    /// Tests: close callbacks still registered (a wait that ended must leave none).
+    var closeWatcherCount: Int { closeWatchers.count }
 
     // MARK: Page script (AerePageScript)
 
@@ -1000,6 +1037,60 @@ final class WebKitTab: NSObject, BrowserTabHandle {
 extension WebKitTab: WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+        // (M18) An agent-controlled tab asks Agents/Sessions' gate first (every frame, every redirect); other tabs
+        // go straight on.
+        if AgentNavigationHooks.applies(to: self) {
+            let request = agentRequest(for: navigationAction)
+            if request.isMainFrame { lastGatedRedirectURL = request.url }
+            AgentNavigationHooks.resolve(request, in: self) { [weak self] allowed in
+                guard allowed, let self, !self.isClosed else { return decisionHandler(.cancel) }
+                self.decideNavigationActionPolicy(webView, navigationAction, decisionHandler)
+            }
+            return
+        }
+        decideNavigationActionPolicy(webView, navigationAction, decisionHandler)
+    }
+
+    /// (M18) The gate's question for a navigation action of this (agent-controlled) tab.
+    private func agentRequest(for action: WKNavigationAction) -> AgentNavigationRequest {
+        let url = action.request.url
+        let scheme = url?.scheme?.lowercased() ?? ""
+        let kind: AgentNavigationKind
+        if action.shouldPerformDownload {
+            kind = .download
+        } else if !scheme.isEmpty, !Self.webSchemes.contains(scheme) {
+            kind = .externalScheme
+        } else if AgentNavigationHooks.isRedirect(action) {
+            kind = .redirect
+        } else if action.navigationType == .formSubmitted || action.navigationType == .formResubmitted {
+            kind = .formSubmission
+        } else {
+            kind = .navigation
+        }
+        return AgentNavigationRequest(kind: kind, url: url, pageURL: state.currentItemURL ?? webView?.url,
+                                      isMainFrame: action.targetFrame?.isMainFrame ?? true,
+                                      sourceFrame: action.sourceFrame, targetFrame: action.targetFrame,
+                                      navigationType: action.navigationType, httpMethod: action.request.httpMethod,
+                                      userInitiated: AgentNavigationHooks.isUserInitiated(action))
+    }
+
+    /// (M18) The gate's question for a new window / tab this (agent-controlled) tab opens; false = don't open it.
+    private func agentAllowsPopup(_ action: WKNavigationAction) -> Bool {
+        guard AgentNavigationHooks.applies(to: self) else { return true }
+        var request = agentRequest(for: action)
+        request.kind = .popup
+        return AgentNavigationHooks.resolveNow(request, in: self)
+    }
+
+    /// (M18) A tab opened from an agent-controlled tab belongs to the same session.
+    private func inheritAgentControl(to child: WebKitTab) {
+        guard let control = state.agentControl else { return }
+        child.state.agentControl = control
+        AgentNavigationHooks.tabDidOpenChild?(self, child)
+    }
+
+    private func decideNavigationActionPolicy(_ webView: WKWebView, _ navigationAction: WKNavigationAction,
+                                              _ decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         // A link the user clicks after stopping is a new request, never the stopped one.
         if let requested = stopRequestedAt, navigationAction.targetFrame?.isMainFrame ?? true,
            navigationAction.navigationType != .linkActivated, navigationAction.navigationType != .formSubmitted {
@@ -1070,7 +1161,7 @@ extension WebKitTab: WKNavigationDelegate {
             // ⇧-click on a link → Peek (an overlay card on the same profile), handled by the host.
             if isMainFrame, Self.isPeekClick(navigationAction), host != nil, ["http", "https"].contains(scheme) {
                 decisionHandler(.cancel)
-                requestPeek(url)
+                if agentAllowsPopup(navigationAction) { requestPeek(url) }
                 return
             }
             // ⌘-click / middle-click on a link → background tab (⇧ brings it forward), like Safari.
@@ -1079,10 +1170,13 @@ extension WebKitTab: WKNavigationDelegate {
                flags.contains(.command) || navigationAction.buttonNumber == 4,
                let engine, let host {
                 decisionHandler(.cancel)
+                // (M18) An agent-controlled tab's new tabs are gated and stay in its session (no ATC routing).
+                guard agentAllowsPopup(navigationAction) else { return }
                 // (M15b) Air Traffic Control may send a link to another site elsewhere.
-                if host.tab(self, routesNewTabLinkTo: url) { return }
+                if !isAgentControlled, host.tab(self, routesNewTabLinkTo: url) { return }
                 let newTab = engine.makeTab(url: url, profile: profile, spaceID: spaceID)
                 (newTab as? WebKitTab)?.openerID = id
+                if let child = newTab as? WebKitTab { inheritAgentControl(to: child) }
                 host.tab(self, didOpen: newTab, inBackground: !flags.contains(.shift))
                 return
             }
@@ -1113,7 +1207,7 @@ extension WebKitTab: WKNavigationDelegate {
                     Task { [weak self] in
                         await settings.whenLoaded()
                         guard let self, !self.isClosed else { return decisionHandler(.cancel) }
-                        self.webView(webView, decidePolicyFor: navigationAction, decisionHandler: decisionHandler)
+                        self.decideNavigationActionPolicy(webView, navigationAction, decisionHandler)
                     }
                     return
                 }
@@ -1147,6 +1241,48 @@ extension WebKitTab: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
                  decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
+        // (M18) In an agent-controlled tab a response that would become a download asks the gate (downloads ask).
+        if AgentNavigationHooks.applies(to: self), Self.becomesDownload(navigationResponse) {
+            let request = AgentNavigationRequest(kind: .download, url: navigationResponse.response.url,
+                                                 pageURL: state.currentItemURL ?? webView.url,
+                                                 isMainFrame: navigationResponse.isForMainFrame, sourceFrame: nil,
+                                                 targetFrame: nil, navigationType: nil, httpMethod: nil,
+                                                 userInitiated: false)
+            AgentNavigationHooks.resolve(request, in: self) { [weak self] allowed in
+                guard allowed, let self, !self.isClosed else { return decisionHandler(.cancel) }
+                self.decideNavigationResponsePolicy(navigationResponse, decisionHandler)
+            }
+            return
+        }
+        decideNavigationResponsePolicy(navigationResponse, decisionHandler)
+    }
+
+    /// A response the policy below turns into a download (an unshowable type or `Content-Disposition: attachment`).
+    private static func becomesDownload(_ response: WKNavigationResponse) -> Bool {
+        if !response.canShowMIMEType { return true }
+        guard response.isForMainFrame, let http = response.response as? HTTPURLResponse,
+              let disposition = http.value(forHTTPHeaderField: "Content-Disposition")?.lowercased() else { return false }
+        return disposition.hasPrefix("attachment")
+    }
+
+    /// (M18) A server redirect of an agent-controlled tab's main frame that WebKit didn't put through the policy
+    /// callback (`_isRedirect`) is asked here; a refusal stops the load.
+    func webView(_ webView: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!) {
+        guard AgentNavigationHooks.applies(to: self) else { return }
+        let url = webView.url
+        if let url, url == lastGatedRedirectURL { return }
+        let request = AgentNavigationRequest(kind: .redirect, url: url, pageURL: state.currentItemURL,
+                                             isMainFrame: true, sourceFrame: nil, targetFrame: nil,
+                                             navigationType: nil, httpMethod: nil, userInitiated: false)
+        AgentNavigationHooks.resolve(request, in: self) { [weak self, weak webView] allowed in
+            guard !allowed, let self, !self.isClosed else { return }
+            webView?.stopLoading()
+            self.syncState()
+        }
+    }
+
+    private func decideNavigationResponsePolicy(_ navigationResponse: WKNavigationResponse,
+                                                _ decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
         if !navigationResponse.canShowMIMEType { return decisionHandler(.download) }
         if navigationResponse.isForMainFrame {
             // (M12e) The next document's Notification.permission, before it starts.
@@ -1310,6 +1446,8 @@ extension WebKitTab: WKUIDelegate {
         popupRequestCount += 1
         lastPopupKeptOpener = Self.opensWithOpener(navigationAction)
         guard let engine, let host, !isClosed else { return nil }
+        // (M18) Pop-ups of an agent-controlled tab are gated (and answered at once: WebKit waits for no card here).
+        guard agentAllowsPopup(navigationAction) else { return nil }
         if let url = navigationAction.request.url, Self.isPeekClick(navigationAction),
            ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
             requestPeek(url)
@@ -1335,7 +1473,7 @@ extension WebKitTab: WKUIDelegate {
         // (M15 follow-up, #363) Not a `rel="opener"` link: the new page keeps `window.opener`, so it is tied to this one
         // and opens next to it like a script popup.
         if navigationAction.navigationType == .linkActivated, let url = navigationAction.request.url,
-           !opensNewWindowsInPlace, Self.opensWithOpener(navigationAction) != true,
+           !opensNewWindowsInPlace, Self.opensWithOpener(navigationAction) != true, !isAgentControlled,
            host.tab(self, routesNewTabLinkTo: url) {
             return nil
         }
@@ -1345,6 +1483,7 @@ extension WebKitTab: WKUIDelegate {
             return nil
         }
         let child = engine.makeRelatedTab(configuration: configuration, opener: self)
+        inheritAgentControl(to: child)
         host.tab(self, didOpen: child, inBackground: false)
         return child.webView
     }
@@ -1487,6 +1626,9 @@ extension WebKitTab: WKUIDelegate {
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor ([URL]?) -> Void) {
         guard let engine else { return completionHandler(nil) }
+        // (M18) Uploads in an agent-controlled tab are answered by the driver (granted folders only).
+        if isAgentControlled, let answer = AgentDriverHooks.openPanel,
+           answer(self, parameters, frame, completionHandler) { return }
         engine.presentOpenPanel(parameters, for: webView.window, completion: completionHandler)
     }
 

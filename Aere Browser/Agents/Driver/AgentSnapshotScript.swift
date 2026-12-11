@@ -1,0 +1,1278 @@
+//
+//  AgentSnapshotScript.swift
+//  Aere Browser
+//
+//  (M18 Phase 1) The snapshot engine of the agent driver, run in the isolated `aere-agent` world (never the page
+//  world). `core`: Playwright's aria tree builder and its 'ai' distiller (Apache-2.0, ported; see the header inside).
+//  `aere`: Aere's compact format, stable role-coded refs, folding, "more" refs, modal scoping, hints, find, boxes and
+//  the `globalThis.__aereAgent` API (contract in docs/features/m18-agent-driver.md).
+//  The page never sees any of it: `__aereAgent` and the ref map live only in this world.
+//
+
+import Foundation
+
+nonisolated enum AgentSnapshotScript {
+    static let core = #"""
+/**
+ * Copyright (c) Microsoft Corporation.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// Ported for Aere Browser from Playwright (Apache-2.0): packages/injected/src/ariaSnapshot.ts (generateAriaTree,
+// toAriaNode, computeAriaRef in its 'ai' mode), packages/injected/src/ariaSnapshotDistiller.ts (the 'ai' plugin
+// chain) and packages/isomorphic/stringUtils.ts (normalizeWhiteSpace). Changes: plain JavaScript; the 'ai' options
+// are fixed; refs here are internal keys for one build (Aere's own stable, role-coded refs are given out by the
+// renderer below); the element is kept on the node as `el`; contenteditable roots become textboxes with their text
+// as the value; input values are kept as `value` (never for password fields); YAML/JSON rendering, template
+// matching and the persistent `_ariaRef` expando are left out.
+
+setGlobalOptions({ browserNameForWorkarounds: 'webkit' });
+
+// (Review round, #1672) Password, card and one-time-code fields (AgentTargetScript's classifier: a field that was a
+// password earlier, `current-` / `new-password`, `cc-*`, `one-time-code`, card- or code-like labels) never show
+// their value: what the user typed or revealed there reads `(hidden, N chars)` in read, inspect and diffs.
+function isSecretField(element) {
+  try {
+    const T = globalThis.__aereAgentTarget;
+    if (T && T.isSecret) return T.isSecret(element) || element.type === 'password';
+  } catch (e) {}
+  return element.type === 'password';
+}
+
+function normalizeWhiteSpace(text) {
+  return String(text).replace(/[​­]/g, '').trim().replace(/\s+/g, ' ');
+}
+
+// The first <summary> child of a <details> (the one the browser renders as its toggle), with no role of its own.
+function isDisclosureSummary(element) {
+  if (element.nodeName !== 'SUMMARY' || element.hasAttribute('role')) return false;
+  const parent = element.parentElement;
+  if (!parent || parent.nodeName !== 'DETAILS') return false;
+  for (let c = parent.firstElementChild; c; c = c.nextElementSibling)
+    if (c.nodeName === 'SUMMARY') return c === element;
+  return false;
+}
+
+function hasPointerCursor(node) {
+  return node.box.cursor === 'pointer';
+}
+
+// (QA) Deeper than this the tree builder stops descending: its recursion (and the distiller's, and the renderer's)
+// would overflow the JavaScript stack on a 10,000-deep page. Real pages stay far below it.
+const MAX_DOM_DEPTH = 1200;
+
+function generateAriaTree(rootElement) {
+  let nextKey = 0;
+  const visited = new Set();
+  const nameSourceElements = new Map();
+  const snapshot = {
+    root: { role: 'fragment', name: '', children: [], props: {}, box: computeBox(rootElement), receivesPointerEvents: true, el: rootElement },
+    info: new Map(),
+    refs: new Map(),
+  };
+
+  const computeRef = (node) => {
+    if (!node.box.visible || !node.receivesPointerEvents)
+      return;
+    node.ref = 'k' + (++nextKey);
+  };
+
+  const toAriaNode = (element) => {
+    const active = D.activeElement(element.ownerDocument) === element && D.hasFocus();
+    if (element.nodeName === 'IFRAME' || element.nodeName === 'FRAME') {
+      const node = { role: 'iframe', name: normalizeWhiteSpace(element.getAttribute('title') || element.getAttribute('name') || ''),
+        children: [], props: {}, box: computeBox(element), receivesPointerEvents: true, active, el: element };
+      computeRef(node);
+      return node;
+    }
+    let role = getAriaRole(element) || 'generic';
+    // (M18 finish) A <details>'s own <summary> is its disclosure button (what WebKit and the other engines expose to
+    // assistive tech); Playwright's role table leaves it out, so it had no ref and a closed <details> could not be
+    // opened by ref (real agents failed "find the item in the folded shelves", #1550).
+    const disclosure = isDisclosureSummary(element);
+    if (disclosure && role === 'generic')
+      role = 'button';
+    let editable = false;
+    if ((role === 'generic' || role === 'paragraph' || role === 'group') && element.isContentEditable &&
+        !(element.parentElement && element.parentElement.isContentEditable)) {
+      role = 'textbox';
+      editable = true;
+    }
+    if (role === 'presentation' || role === 'none')
+      return null;
+    const name = getElementAccessibleName(element, false);
+    const receives = receivesPointerEvents(element);
+    const box = computeBox(element);
+    if (role === 'generic' && box.inline && D.childNodes(element).length === 1 && D.nodeType(D.childNodes(element)[0]) === Node.TEXT_NODE)
+      return null;
+    const result = { role, name: normalizeWhiteSpace(name.text), children: [], props: {}, box, receivesPointerEvents: receives, active, el: element };
+    nameSourceElements.set(result, name.elements);
+    computeRef(result);
+    if (editable) {
+      result.editable = true;
+      const text = normalizeWhiteSpace(element.innerText || element.textContent || '');
+      result.value = isSecretField(element) ? { secret: text.length } : text;
+    }
+    if (kAriaCheckedRoles.includes(role)) result.checked = getAriaChecked(element);
+    if (kAriaDisabledRoles.includes(role)) result.disabled = getAriaDisabled(element);
+    if (kAriaExpandedRoles.includes(role)) result.expanded = getAriaExpanded(element);
+    if (kAriaInvalidRoles.includes(role)) {
+      const invalid = getAriaInvalid(element);
+      result.invalid = invalid === 'false' ? false : invalid === 'true' ? true : invalid;
+    }
+    if (kAriaLevelRoles.includes(role)) result.level = getAriaLevel(element);
+    if (kAriaPressedRoles.includes(role)) result.pressed = getAriaPressed(element);
+    if (kAriaRequiredRoles.includes(role)) result.required = getAriaRequired(element);
+    if (kAriaSelectedRoles.includes(role)) result.selected = getAriaSelected(element);
+    if (disclosure && role === 'button' && result.expanded === undefined) result.expanded = !!element.parentElement.open;
+    if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
+      if (element.type !== 'checkbox' && element.type !== 'radio' && element.type !== 'file')
+        result.value = isSecretField(element) ? { secret: element.value.length } : element.value;
+    }
+    if (element instanceof HTMLSelectElement)
+      result.value = Array.from(element.selectedOptions || []).map(o => normalizeWhiteSpace(o.label || o.text)).join(', ');
+    return result;
+  };
+
+  // (QA) One element the page has booby-trapped (a form whose named controls shadow `getAttribute`, `localName` and the
+  // like) must not fail the whole read: its own line is skipped and its children are still walked.
+  const visit = (ariaNode, node, parentElementVisible, level) => {
+    try {
+      visitNode(ariaNode, node, parentElementVisible, level);
+    } catch (e) {
+            try {
+        for (let child = D.firstChild(node); child; child = D.nextSibling(child))
+          visit(ariaNode, child, parentElementVisible, level + 1);
+      } catch (e2) {}
+    }
+  };
+
+  const visitNode = (ariaNode, node, parentElementVisible, level) => {
+    if (visited.has(node) || level > MAX_DOM_DEPTH)
+      return;
+    visited.add(node);
+    if (D.nodeType(node) === Node.TEXT_NODE && node.nodeValue) {
+      if (!parentElementVisible)
+        return;
+      if (isTextNodeNotRendered(node))
+        return;
+      if (ariaNode.role !== 'textbox' && node.nodeValue)
+        ariaNode.children.push(node.nodeValue || '');
+      return;
+    }
+    if (D.nodeType(node) !== Node.ELEMENT_NODE)
+      return;
+    const element = node;
+    const visibleForAria = !isElementHiddenForAria(element);
+    const visible = visibleForAria || isElementVisible(element);
+    const ariaChildren = [];
+    if (element.hasAttribute('aria-owns')) {
+      for (const id of element.getAttribute('aria-owns').split(/\s+/)) {
+        const owned = D.getElementById(rootElement.ownerDocument, id);
+        if (owned)
+          ariaChildren.push(owned);
+      }
+    }
+    const childAriaNode = visible ? toAriaNode(element) : null;
+    if (childAriaNode && element.getAttribute('aria-hidden')?.toLowerCase() === 'true')
+      childAriaNode.props['aria-hidden'] = 'true';
+    let elementInfo;
+    if (childAriaNode) {
+      if (childAriaNode.ref) {
+        elementInfo = { element, nameFromContentRefs: [] };
+        snapshot.info.set(childAriaNode.ref, elementInfo);
+        snapshot.refs.set(element, childAriaNode.ref);
+      }
+      ariaNode.children.push(childAriaNode);
+    }
+    if (!(childAriaNode && (childAriaNode.editable || childAriaNode.role === 'iframe')))
+      processElement(childAriaNode || ariaNode, element, ariaChildren, visible, level);
+    if (elementInfo) {
+      for (const contributor of nameSourceElements.get(childAriaNode) || []) {
+        const ref = snapshot.refs.get(contributor);
+        if (ref && ref !== childAriaNode.ref)
+          elementInfo.nameFromContentRefs.push(ref);
+      }
+    }
+  };
+
+  const processElement = (ariaNode, element, ariaChildren, parentElementVisible, level) => {
+    const display = getElementComputedStyle(element)?.display || 'inline';
+    const treatAsBlock = (display !== 'inline' || element.nodeName === 'BR') ? ' ' : '';
+    if (treatAsBlock)
+      ariaNode.children.push(treatAsBlock);
+    ariaNode.children.push(getCSSContent(element, '::before') || '');
+    const assignedNodes = element.nodeName === 'SLOT' ? element.assignedNodes() : [];
+    if (assignedNodes.length) {
+      for (const child of assignedNodes)
+        visit(ariaNode, child, parentElementVisible, level + 1);
+    } else {
+      for (let child = D.firstChild(element); child; child = D.nextSibling(child)) {
+        if (!child.assignedSlot)
+          visit(ariaNode, child, parentElementVisible, level + 1);
+      }
+      if (element.shadowRoot) {
+        for (let child = D.firstChild(element.shadowRoot); child; child = D.nextSibling(child))
+          visit(ariaNode, child, parentElementVisible, level + 1);
+      }
+    }
+    for (const child of ariaChildren)
+      visit(ariaNode, child, parentElementVisible, level + 1);
+    ariaNode.children.push(getCSSContent(element, '::after') || '');
+    if (treatAsBlock)
+      ariaNode.children.push(treatAsBlock);
+    if (ariaNode.children.length === 1 && ariaNode.name === ariaNode.children[0])
+      ariaNode.children = [];
+    if (ariaNode.role === 'link' && element.hasAttribute('href'))
+      ariaNode.props.url = element.getAttribute('href');
+    if (ariaNode.role === 'textbox' && element.hasAttribute('placeholder') && element.getAttribute('placeholder') !== ariaNode.name)
+      ariaNode.props.placeholder = element.getAttribute('placeholder');
+  };
+
+  beginAriaCaches();
+  try {
+    visit(snapshot.root, rootElement, true, 0);
+  } finally {
+    endAriaCaches();
+  }
+  distillAriaSnapshot(snapshot);
+  return snapshot;
+}
+
+// --- ariaSnapshotDistiller.ts ('ai' plugins) ---
+
+function distillAriaSnapshot(snapshot) {
+  const plugins = [mergeStringChildren, removeNamelessImages, removeRedundantNames, inlineTextIntoGeneric,
+    removeNameRepeatingChild, unwrapSingleChildGenerics];
+  const ctx = { snapshot, depth: -1, maxDepth: undefined, ancestors: [], pendingContentRefs: new Set() };
+  const traverse = (node, depth) => {
+    const children = [];
+    const visitChild = (child) => {
+      if (typeof child === 'string') {
+        children.push(child);
+        return;
+      }
+      ctx.depth = depth + 1;
+      for (const plugin of plugins) {
+        const result = plugin.enter?.(child, ctx);
+        if (result === 'remove')
+          return;
+        if (result === 'unwrap') {
+          child.children.forEach(visitChild);
+          return;
+        }
+      }
+      traverse(child, depth + 1);
+      ctx.depth = depth + 1;
+      for (const plugin of plugins) {
+        const result = plugin.exit?.(child, ctx);
+        if (result === 'remove')
+          return;
+        if (result === 'unwrap') {
+          children.push(...child.children);
+          return;
+        }
+      }
+      children.push(child);
+    };
+    ctx.ancestors.push(node);
+    node.children.forEach(visitChild);
+    ctx.ancestors.pop();
+    node.children = children;
+  };
+  for (const plugin of plugins)
+    plugin.enter?.(snapshot.root, ctx);
+  traverse(snapshot.root, -1);
+  ctx.depth = -1;
+  for (const plugin of plugins)
+    plugin.exit?.(snapshot.root, ctx);
+}
+
+function isLeafGeneric(node) {
+  return node.role === 'generic' && node.children.every(child => typeof child === 'string');
+}
+
+function isClickTargetRoot(node, ctx) {
+  return !!node.ref && hasPointerCursor(node) && !ctx.ancestors.some(ancestor => !!ancestor.ref && hasPointerCursor(ancestor));
+}
+
+const mergeStringChildren = {
+  exit(node) {
+    const children = [];
+    const buffer = [];
+    const flush = () => {
+      if (!buffer.length)
+        return;
+      const text = normalizeWhiteSpace(buffer.join(''));
+      if (text)
+        children.push(text);
+      buffer.length = 0;
+    };
+    for (const child of node.children) {
+      if (typeof child === 'string') {
+        buffer.push(child);
+      } else {
+        flush();
+        children.push(child);
+      }
+    }
+    flush();
+    node.children = children;
+    if (node.children.length === 1 && node.children[0] === node.name)
+      node.children = [];
+  },
+};
+
+const unwrapSingleChildGenerics = {
+  exit(node, ctx) {
+    if (node.role !== 'generic' || node.name || node.children.length > 1 || !node.children.every(child => typeof child !== 'string' && !!child.ref))
+      return;
+    if (!node.children.length && isClickTargetRoot(node, ctx))
+      return;
+    return 'unwrap';
+  },
+};
+
+const removeNamelessImages = {
+  exit(node, ctx) {
+    if (node.role === 'img' && !node.name && !node.children.length && !isClickTargetRoot(node, ctx))
+      return 'remove';
+  },
+};
+
+const rolesWithIdentifyingNames = new Set([
+  'alertdialog', 'dialog',
+  'banner', 'complementary', 'contentinfo', 'form', 'main', 'navigation', 'region', 'search',
+  'application', 'document', 'figure', 'group',
+  'grid', 'listbox', 'menu', 'menubar', 'radiogroup', 'tablist', 'tabpanel', 'toolbar', 'tree', 'treegrid',
+  'table', 'columnheader', 'rowheader',
+]);
+
+const removeRedundantNames = {
+  enter(node, ctx) {
+    if (!node.ref)
+      return;
+    for (const ref of ctx.snapshot.info.get(node.ref)?.nameFromContentRefs || [])
+      ctx.pendingContentRefs.add(ref);
+    const beyondDepth = !!ctx.maxDepth && ctx.depth > ctx.maxDepth;
+    if (!beyondDepth && !isLeafGeneric(node))
+      ctx.pendingContentRefs.delete(node.ref);
+  },
+  exit(node, ctx) {
+    if (!node.ref)
+      return;
+    const nameFromContentRefs = ctx.snapshot.info.get(node.ref)?.nameFromContentRefs;
+    if (!nameFromContentRefs?.length)
+      return;
+    if (!rolesWithIdentifyingNames.has(node.role) && nameFromContentRefs.every(ref => !ctx.pendingContentRefs.has(ref))) {
+      node.name = '';
+    } else {
+      for (const ref of nameFromContentRefs)
+        ctx.pendingContentRefs.delete(ref);
+    }
+  },
+};
+
+const removeNameRepeatingChild = {
+  exit(node, ctx) {
+    const parent = ctx.ancestors[ctx.ancestors.length - 1];
+    if (!parent?.name || node.role !== 'generic' || node.active || Object.keys(node.props).length)
+      return;
+    const singleTextChild = node.children.length === 1 && typeof node.children[0] === 'string' ? node.children[0] : undefined;
+    const text = node.name ? (node.children.length ? undefined : node.name) : singleTextChild;
+    if (text && text === parent.name) {
+      if (node.ref)
+        ctx.pendingContentRefs.add(node.ref);
+      return 'remove';
+    }
+  },
+};
+
+const inlineTextIntoGeneric = {
+  exit(node) {
+    if (node.role !== 'generic' || Object.keys(node.props).length || node.children.length !== 1)
+      return;
+    const child = node.children[0];
+    if (typeof child === 'string')
+      return;
+    if (child.role !== 'generic' || child.name || child.active || Object.keys(child.props).length)
+      return;
+    if (child.children.length === 1 && typeof child.children[0] === 'string')
+      node.children = [child.children[0]];
+  },
+};
+"""#
+
+    static let aere = #"""
+// ---------------------------------------------------------------------------------------------------------------
+// Aere's compact format (docs/features/m18-agent-driver.md). Everything below is Aere's own code.
+// One line per node, role-coded refs that stay with their element for the document's life (a WeakRef map that only
+// this isolated world can see), repeated items folded, long text cut with a "more" ref, an open modal scopes the
+// snapshot, unnamed controls get hints.
+// ---------------------------------------------------------------------------------------------------------------
+
+const FOLD_AT = 15;          // a run of more than this many similar items folds
+const FOLD_SHOW = 8;         // items kept before the fold line
+const TEXT_CUT = 280;        // longer text is cut ...
+const TEXT_KEEP = 200;       // ... to this many characters plus a "more" ref
+const NAME_CAP = 150;
+const VALUE_CAP = 120;
+const FIND_CAP = 40;
+
+const LETTERS = {
+  button: 'b', link: 'a', textbox: 't', searchbox: 't', checkbox: 'c', switch: 'c', radio: 'r', combobox: 's',
+  listbox: 's', option: 'o', menuitem: 'm', menuitemcheckbox: 'm', menuitemradio: 'm', tab: 'g', dialog: 'd',
+  alertdialog: 'd', heading: 'h', img: 'i', image: 'i',
+};
+const CONTROL_ROLES = new Set(['button', 'link', 'textbox', 'searchbox', 'checkbox', 'switch', 'radio', 'combobox',
+  'listbox', 'option', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'tab', 'slider', 'spinbutton', 'treeitem']);
+const FIELD_ROLES = new Set(['textbox', 'searchbox', 'combobox', 'listbox', 'checkbox', 'switch', 'radio',
+  'spinbutton', 'slider']);
+const TRANSPARENT_ROLES = new Set(['generic', 'paragraph', 'rowgroup', 'none', 'presentation', 'strong', 'emphasis',
+  'code', 'deletion', 'insertion', 'subscript', 'superscript', 'time', 'mark', 'term', 'definition', 'caption',
+  'blockquote', 'note', 'fragment', 'LineBreak']);
+const INLINE_ROLES = new Set(['strong', 'emphasis', 'code', 'deletion', 'insertion', 'subscript', 'superscript',
+  'time', 'mark', 'term']);
+const ITEM_ROLES = new Set(['listitem', 'row', 'option', 'article', 'treeitem', 'menuitem', 'gridcell', 'generic',
+  'link', 'img', 'figure', 'group', 'region']);
+const INTERACTIVE_LETTERS = new Set(['b', 'a', 't', 'c', 'r', 's', 'o', 'm', 'g', 'e']);
+
+let counter = globalThis.__aereAgentSeq || 0;
+let refOf = new WeakMap();        // element -> ref (b7, a9, …)
+let foldRefOf = new WeakMap();    // element -> L ref
+let moreRefOf = new WeakMap();    // element -> x ref
+let byRef = new Map();            // ref -> WeakRef(element)
+let descOf = new Map();           // ref -> { role, name } as last rendered (for stale-ref answers)
+let armed = true;
+let frameId = 0;
+let frameRevision = 0;
+let lastFrameText = null;
+let lastTouched = null;           // WeakRef of the element the last action targeted (a fold keeps its item shown)
+const disarmHandlers = [];
+
+function bump(floor) {
+  if (typeof floor === 'number' && floor > counter)
+    counter = floor;
+}
+
+function newRef(letter, element, map) {
+  counter += 1;
+  globalThis.__aereAgentSeq = counter;
+  const ref = letter + counter;
+  map.set(element, ref);
+  byRef.set(ref, new WeakRef(element));
+  if (byRef.size > 20000 && counter % 1000 === 0)
+    pruneRefs();
+  return ref;
+}
+
+function pruneRefs() {
+  for (const [ref, weak] of byRef) {
+    const el = weak.deref();
+    if (!el || !el.isConnected)
+      byRef.delete(ref);
+  }
+  // Descriptions of refs that are gone go too, except the newest 5,000 (a stale-ref answer still names those).
+  const keepFrom = counter - 5000;
+  for (const ref of descOf.keys()) {
+    if (!byRef.has(ref) && parseInt(ref.slice(1), 10) < keepFrom)
+      descOf.delete(ref);
+  }
+}
+
+function letterFor(node) {
+  if (node.editable) return 't';
+  return LETTERS[node.role] || 'e';
+}
+
+function refFor(element, node) {
+  let ref = refOf.get(element);
+  if (ref)
+    return ref;
+  let letter = 'e';
+  if (node) {
+    letter = letterFor(node);
+  } else {
+    let role = null;
+    try { role = getAriaRole(element); } catch {}
+    if (!role && element.isContentEditable) role = 'textbox';
+    letter = LETTERS[role] || 'e';
+  }
+  return newRef(letter, element, refOf);
+}
+
+function foldRef(element) {
+  return foldRefOf.get(element) || newRef('L', element, foldRefOf);
+}
+
+function moreRef(element) {
+  return moreRefOf.get(element) || newRef('x', element, moreRefOf);
+}
+
+function elementFor(ref) {
+  const el = byRef.get(String(ref))?.deref();
+  if (!el || !el.isConnected)
+    return null;
+  return el;
+}
+
+function quote(text, cap) {
+  let t = normalizeWhiteSpace(text || '');
+  if (cap && t.length > cap)
+    t = t.slice(0, cap - 1) + '…';
+  return '"' + t.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
+}
+
+function shortURL(href, el) {
+  if (!href)
+    return '';
+  let text = href;
+  try {
+    const url = new URL(href, D.baseURI(el.ownerDocument));
+    const base = new URL(D.baseURI(el.ownerDocument));
+    if (url.protocol === 'javascript:') return '';
+    text = url.origin === base.origin ? (url.pathname + url.search + url.hash) : url.href;
+    if (url.protocol === 'data:') text = 'data:…';
+  } catch {}
+  return text.length > 80 ? text.slice(0, 79) + '…' : text;
+}
+
+// --- hints for unnamed controls ---
+
+function cleanHint(text) {
+  return String(text || '').toLowerCase().replace(/\.[a-z0-9]{2,4}$/, '').replace(/^(icons?|ic|ico|fa|fas|far|bi|mdi|svg)[-_:]/, '')
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24);
+}
+
+const ICON_CLASS = /^(?:fa|fas|far|fab|fa-solid|bi|mdi|icon|icons|glyphicon|ti|ri|lucide|octicon|codicon|feather|la|ion|gg|ph)-(?!(?:solid|regular|light|brands|duotone|thin|lg|sm|xs|xl|fw|spin|\dx)$)([a-z0-9-]+)$/i;
+
+function iconHint(element) {
+  const candidates = [element];
+  const walker = D.createTreeWalker(element.ownerDocument, element, NodeFilter.SHOW_ELEMENT);
+  for (let n = walker.nextNode(); n && candidates.length < 30; n = walker.nextNode())
+    candidates.push(n);
+  if (element.shadowRoot)
+    candidates.push(...element.shadowRoot.querySelectorAll('*'));
+  for (const e of candidates) {
+    const data = e.getAttribute('data-icon') || e.getAttribute('data-lucide') || e.getAttribute('icon');
+    if (data && cleanHint(data)) return cleanHint(data);
+    if (e.localName === 'use') {
+      const href = e.getAttribute('href') || e.getAttribute('xlink:href') || '';
+      const m = /#(.+)$/.exec(href);
+      if (m && cleanHint(m[1])) return cleanHint(m[1]);
+    }
+    if (e.localName === 'title' && e.closest('svg')) {
+      const t = cleanHint(e.textContent);
+      if (t) return t;
+    }
+    if (e.localName === 'img') {
+      const src = e.getAttribute('src') || '';
+      const m = /([^/?#]+?)(?:\.[a-z0-9]{2,4})?(?:[?#].*)?$/i.exec(src);
+      if (m && !src.startsWith('data:') && cleanHint(m[1])) return cleanHint(m[1]);
+    }
+    const cls = typeof e.className === 'string' ? e.className : (e.getAttribute('class') || '');
+    if (/material-(icons|symbols)/.test(cls) && cleanHint(e.textContent)) return cleanHint(e.textContent);
+    for (const token of cls.split(/\s+/)) {
+      const m = ICON_CLASS.exec(token);
+      if (m && cleanHint(m[1])) return cleanHint(m[1]);
+    }
+  }
+  return '';
+}
+
+function attributeHint(element) {
+  for (const name of ['data-testid', 'data-test', 'name', 'id']) {
+    const v = element.getAttribute(name);
+    if (v && v.length <= 32 && /[a-z]{3}/i.test(v) && !/\d{4,}/.test(v))
+      return name === 'id' ? 'id:' + v : (name === 'name' ? 'name:' + v : 'test:' + v);
+  }
+  return '';
+}
+
+function contextHint(element) {
+  let e = element;
+  for (let i = 0; i < 8 && e; i++) {
+    e = parentElementOrShadowHost(e);
+    if (!e || e === D.body(e.ownerDocument))
+      break;
+    const role = e.getAttribute('role');
+    const cls = typeof e.className === 'string' ? e.className : '';
+    const isGroup = /^(LI|TR|ARTICLE|SECTION|FORM|FIELDSET|DIALOG)$/.test(e.nodeName) ||
+      /^(listitem|row|article|group|region|dialog|form)$/.test(role || '') || /(^|[-_\s])(card|item|product|row|tile)([-_\s]|$)/i.test(cls);
+    if (!isGroup)
+      continue;
+    const label = e.getAttribute('aria-label');
+    if (label && normalizeWhiteSpace(label)) return normalizeWhiteSpace(label);
+    const heading = e.querySelector('h1,h2,h3,h4,h5,h6,[role=heading],legend,caption,figcaption');
+    if (heading && !heading.contains(element)) {
+      const t = normalizeWhiteSpace(heading.textContent || '');
+      if (t) return t;
+    }
+    if (/^(FORM|FIELDSET|SECTION|DIALOG)$/.test(e.nodeName) || /^(form|region|dialog|group)$/.test(role || '')) continue;
+    const walker = D.createTreeWalker(e.ownerDocument, e, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (element.contains(n)) continue;
+      const t = normalizeWhiteSpace(n.nodeValue || '');
+      if (t.length >= 2 && n.parentElement && !isElementHiddenForAria(n.parentElement)) return t;
+    }
+  }
+  return '';
+}
+
+function hintFor(node) {
+  const parts = [];
+  const icon = iconHint(node.el);
+  if (icon) parts.push('hint=icon:' + icon);
+  else {
+    const attr = attributeHint(node.el);
+    if (attr) parts.push('hint=' + attr);
+  }
+  const context = contextHint(node.el);
+  if (context) parts.push('in:' + quote(context, 40));
+  return parts.join(' ');
+}
+
+// --- rendering ---
+
+function wantsRef(node, ctx) {
+  if (node.role === 'iframe' || node.editable) return true;
+  if (LETTERS[node.role] || CONTROL_ROLES.has(node.role)) return true;
+  // A clickable thing with no role of its own (cursor: pointer, the outermost of its kind).
+  return !!node.ref && hasPointerCursor(node) && !ctx.inClickable;
+}
+
+function stateText(node) {
+  const out = [];
+  if (node.checked === true) out.push('checked');
+  else if (node.checked === 'mixed') out.push('mixed');
+  if (node.pressed === true) out.push('pressed');
+  if (node.selected === true) out.push('selected');
+  if (node.expanded === true) out.push('expanded');
+  else if (node.expanded === false) out.push('collapsed');
+  if (node.disabled) out.push('disabled');
+  if (node.required) out.push('required');
+  if (node.invalid) out.push('invalid');
+  if (node.active) out.push('focused');
+  if (node.level && node.role === 'heading') out.push('level=' + node.level);
+  return out.join(' ');
+}
+
+function valueText(node) {
+  const el = node.el;
+  if (node.value && typeof node.value === 'object')
+    return '= (hidden, ' + node.value.secret + ' chars)';
+  if (typeof node.value === 'string' && node.value !== '')
+    return '= ' + quote(node.value, VALUE_CAP);
+  return '';
+}
+
+function typeText(node) {
+  const el = node.el;
+  if (!(el instanceof HTMLInputElement)) return '';
+  const type = (el.getAttribute('type') || 'text').toLowerCase();
+  return ['text', 'search', 'checkbox', 'radio', 'button', 'submit', 'reset'].includes(type) ? '' : 'type=' + type;
+}
+
+// Inline text-like children (strong, code, a span…) are folded into the surrounding text.
+function flattenChildren(children, ctx) {
+  const out = [];
+  for (const child of children) {
+    if (typeof child !== 'string' && INLINE_ROLES.has(child.role) && !wantsRef(child, ctx) &&
+        child.children.every(c => typeof c === 'string')) {
+      const text = child.children.join(' ') || child.name;
+      if (text) out.push(text);
+      continue;
+    }
+    out.push(child);
+  }
+  const merged = [];
+  for (const child of out) {
+    if (typeof child === 'string' && typeof merged[merged.length - 1] === 'string')
+      merged[merged.length - 1] = merged[merged.length - 1] + ' ' + child;
+    else
+      merged.push(child);
+  }
+  return merged;
+}
+
+function containsField(node, memo) {
+  if (typeof node === 'string') return false;
+  if (memo.has(node)) return memo.get(node);
+  const result = FIELD_ROLES.has(node.role) || !!node.editable || node.children.some(c => containsField(c, memo));
+  memo.set(node, result);
+  return result;
+}
+
+function signature(node) {
+  if (typeof node === 'string') return null;
+  if (node.role === 'generic') return 'generic:' + node.el.nodeName + '.' + (typeof node.el.className === 'string' ? node.el.className : '');
+  return node.role;
+}
+
+// Decides whether `children` hold a run of similar items to fold: returns the item signature or null.
+function foldSignature(children, ctx) {
+  if (!ctx.fold || children.length <= FOLD_AT) return null;
+  const counts = new Map();
+  let total = 0;
+  for (const child of children) {
+    const sig = signature(child);
+    if (!sig) continue;
+    total++;
+    counts.set(sig, (counts.get(sig) || 0) + 1);
+  }
+  let best = null, bestCount = 0;
+  for (const [sig, count] of counts) {
+    if (count > bestCount) { best = sig; bestCount = count; }
+  }
+  if (!best || bestCount <= FOLD_AT || bestCount < total * 0.6) return null;
+  const role = best.split(':')[0];
+  if (!ITEM_ROLES.has(role)) return null;
+  const memo = ctx.fieldMemo;
+  if (children.some(c => signature(c) === best && containsField(c, memo))) return null;
+  return best;
+}
+
+function pushText(text, parentEl, depth, out, ctx) {
+  if (!text) return;
+  if (ctx.mode === 'interactive') return;
+  let line = text;
+  if (ctx.cut && line.length > TEXT_CUT && parentEl)
+    line = line.slice(0, TEXT_KEEP) + '… (more: ' + ctx.prefix + moreRef(parentEl) + ')';
+  out.push({ d: depth, s: line, el: parentEl, text: true });
+}
+
+function isControlNamed(child, text) {
+  return child && typeof child !== 'string' && (CONTROL_ROLES.has(child.role) || child.editable) && child.name === text;
+}
+
+function renderChildren(node, depth, out, ctx, noFold, skipText) {
+  const children = flattenChildren(node.children, ctx);
+  // (Review round, #1677) A fold needs an element to hang its `L` ref on; without one (a shadow root, a fragment)
+  // nothing folds, so no item disappears without a way to unfold it.
+  const host = node.el && D.nodeType(node.el) === 1 ? node.el : null;
+  const sig = noFold || !host ? null : foldSignature(children, ctx);
+  let shown = 0, total = 0;
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i];
+    if (typeof child === 'string') {
+      // Label text next to the control it names, or a container's own name, is said once.
+      if (skipText && child === skipText) continue;
+      if (isControlNamed(children[i - 1], child) || isControlNamed(children[i + 1], child)) continue;
+      pushText(child, node.el, depth, out, ctx);
+      continue;
+    }
+    if (skipText && (child.role === 'caption' || child.role === 'generic') &&
+        child.children.length <= 1 && (child.children[0] || child.name) === skipText) continue;
+    if (sig && signature(child) === sig) {
+      total++;
+      // (#1557) The item the last action touched stays shown past the fold: opening shelf 19 of 30 used to change
+      // nothing the agent could see (no diff, the same 8 shelves on the next read).
+      if (shown >= FOLD_SHOW && !(ctx.touched && typeof child !== 'string' && child.el && child.el.contains(ctx.touched))) continue;
+      shown++;
+    }
+    renderNode(child, depth, out, ctx);
+  }
+  if (sig && total > shown) {
+    if (host)
+      out.push({ d: depth, s: total + ' items, showing ' + shown + ' (more: ' + ctx.prefix + foldRef(host) + ')', el: host, fold: true });
+  }
+}
+
+function renderInline(node, depth, ctx) {
+  const tmp = [];
+  renderChildren(node, depth + 1, tmp, ctx);
+  return tmp;
+}
+
+function nodeLine(node, ref, ctx) {
+  const parts = [ctx.prefix + ref];
+  if (node.role === 'generic') parts.push('clickable');
+  else if (node.editable) parts.push('editable');
+  else parts.push(node.role);
+  let name = node.name;
+  if (!name && node.role === 'generic') {
+    const text = node.children.filter(c => typeof c === 'string').join(' ');
+    if (text) name = text;
+  }
+  if (name) parts.push(quote(name, NAME_CAP));
+  const type = typeText(node);
+  if (type) parts.push(type);
+  const state = stateText(node);
+  if (state) parts.push(state);
+  const value = valueText(node);
+  if (value) parts.push(value);
+  if (node.props.placeholder && !(typeof node.value === 'string' && node.value)) parts.push('placeholder=' + quote(node.props.placeholder, 60));
+  if (node.role === 'link' && node.props.url) {
+    const url = shortURL(node.props.url, node.el);
+    if (url) parts.push('→ ' + url);
+  }
+  if (!name && CONTROL_ROLES.has(node.role) || (!name && (node.role === 'generic' || node.role === 'img'))) {
+    const hint = hintFor(node);
+    if (hint) parts.push(hint);
+  }
+  return parts.join(' ');
+}
+
+function renderNode(node, depth, out, ctx) {
+  const role = node.role;
+  if (role === 'iframe') {
+    const ref = refFor(node.el, node);
+    describeRef(ref, node);
+    const index = ctx.frames.length;
+    let path = null;
+    try {
+      const win = node.el.contentWindow;
+      for (let i = 0; win && i < window.frames.length; i++) {
+        if (window.frames[i] === win) { path = ctx.path.concat([i]); break; }
+      }
+    } catch {}
+    const r = node.el.getBoundingClientRect();
+    const cs = getComputedStyle(node.el);
+    const left = r.left + node.el.clientLeft + parseFloat(cs.paddingLeft || '0');
+    const top = r.top + node.el.clientTop + parseFloat(cs.paddingTop || '0');
+    ctx.frames.push({ marker: index, path, x: left, y: top, width: node.el.clientWidth, height: node.el.clientHeight });
+    out.push({ d: depth, s: ctx.prefix + ref + ' iframe' + (node.name ? ' ' + quote(node.name, NAME_CAP) : '') + ':', el: node.el, node });
+    out.push({ d: depth + 1, s: '\u0001F' + index, marker: index });
+    return;
+  }
+  if (ctx.depthLimit && depth > ctx.depthLimit) return;
+
+  const needsRef = wantsRef(node, ctx);
+  if (needsRef) {
+    const ref = refFor(node.el, node);
+    describeRef(ref, node);
+    const line = nodeLine(node, ref, ctx);
+    const letter = ref[0];
+    if (ctx.mode === 'interactive' && !INTERACTIVE_LETTERS.has(letter) && letter !== 'h' && letter !== 'd') {
+      renderChildren(node, depth, out, ctx);
+      return;
+    }
+    // Options of a closed <select>: one inline line.
+    if (role === 'combobox' && node.el instanceof HTMLSelectElement) {
+      const options = Array.from(node.el.options || []).map(o => normalizeWhiteSpace(o.label || o.text) + (o.selected ? '*' : ''));
+      const shown = options.slice(0, 12).join(' | ');
+      out.push({ d: depth, s: line + (options.length ? ' options: ' + shown + (options.length > 12 ? ' | +' + (options.length - 12) + ' more' : '') : ''), el: node.el, node });
+      return;
+    }
+    out.push({ d: depth, s: line, el: node.el, node });
+    if (role === 'heading' || node.editable || role === 'textbox' || role === 'searchbox') return;
+    const wasClickable = ctx.inClickable;
+    if (hasPointerCursor(node)) ctx.inClickable = true;
+    if (node.children.every(c => typeof c === 'string') && (role === 'generic' || node.name)) { ctx.inClickable = wasClickable; return; }
+    renderChildren(node, depth + 1, out, ctx);
+    ctx.inClickable = wasClickable;
+    return;
+  }
+
+  if (ctx.mode === 'interactive') {
+    renderChildren(node, depth, out, ctx);
+    return;
+  }
+
+  if (role === 'listitem') {
+    const tmp = renderInline(node, depth, ctx);
+    if (!tmp.length) return;
+    if (tmp.length === 1 && tmp[0].marker === undefined) {
+      out.push({ ...tmp[0], d: depth, s: '- ' + tmp[0].s });
+      return;
+    }
+    out.push({ d: depth, s: '-', el: node.el });
+    for (const line of tmp) out.push(line);
+    return;
+  }
+  if (role === 'row') {
+    const cells = node.children;
+    const pieces = [];
+    let simple = true;
+    for (const cell of cells) {
+      if (typeof cell === 'string') { pieces.push(cell); continue; }
+      const tmp = [];
+      if (wantsRef(cell, ctx)) renderNode(cell, depth + 1, tmp, ctx);
+      else renderChildren(cell, depth + 1, tmp, ctx);
+      if (tmp.length > 1 || tmp.some(l => l.marker !== undefined)) { simple = false; break; }
+      pieces.push(tmp.length ? tmp[0].s : (cell.name || ''));
+    }
+    if (simple) {
+      if (pieces.some(p => p)) out.push({ d: depth, s: '| ' + pieces.join(' | ') + ' |', el: node.el });
+      return;
+    }
+    out.push({ d: depth, s: 'row' + (node.name ? ' ' + quote(node.name, NAME_CAP) : '') + ':', el: node.el });
+    renderChildren(node, depth + 1, out, ctx);
+    return;
+  }
+  if (TRANSPARENT_ROLES.has(role) || role === 'cell' || role === 'gridcell' || role === 'columnheader' || role === 'rowheader' ||
+      ((role === 'group' || role === 'region') && !node.name)) {
+    // A node whose only text became its name (the distiller drops a single child equal to the name) still says it,
+    // generic included (#1551: every closed <details>' summary text vanished from overview reads).
+    if (!node.children.length && node.name) { pushText(node.name, node.el, depth, out, ctx); return; }
+    renderChildren(node, depth, out, ctx);
+    return;
+  }
+  // A named or structural container: a label line, then its children one level deeper.
+  const tmp = [];
+  renderChildren(node, depth + 1, tmp, ctx, false, node.name || null);
+  if (!tmp.length && !node.name) return;
+  const state = stateText(node);
+  out.push({ d: depth, s: role + (node.name ? ' ' + quote(node.name, NAME_CAP) : '') + (state ? ' ' + state : '') + (tmp.length ? ':' : ''), el: node.el });
+  for (const line of tmp) out.push(line);
+}
+
+function describeRef(ref, node) {
+  descOf.set(ref, { role: node.editable ? 'editable' : node.role, name: node.name || '' });
+}
+
+function openModal(doc) {
+  let found = null;
+  for (const d of D.qsa(doc, 'dialog[open]')) {
+    try { if (d.matches(':modal')) found = d; } catch {}
+  }
+  if (found) return found;
+  for (const d of D.qsa(doc, '[aria-modal="true"]')) {
+    const role = d.getAttribute('role');
+    if ((role === 'dialog' || role === 'alertdialog') && isElementVisible(d) && !isElementHiddenForAria(d)) found = d;
+  }
+  return found;
+}
+
+function framePath() {
+  const path = [];
+  try {
+    let w = window;
+    for (let guard = 0; w !== w.top && guard < 16; guard++) {
+      const parent = w.parent;
+      let index = -1;
+      for (let i = 0; i < parent.frames.length; i++) {
+        if (parent.frames[i] === w) { index = i; break; }
+      }
+      path.unshift(index);
+      w = parent;
+    }
+  } catch {}
+  return path;
+}
+
+function makeContext(options) {
+  return {
+    mode: options.mode === 'interactive' ? 'interactive' : 'overview',
+    prefix: typeof options.refPrefix === 'string' && /^(f\d+)?$/.test(options.refPrefix) ? options.refPrefix : '',
+    fold: options.fold !== false,
+    cut: options.cut !== false,
+    frames: [],
+    path: framePath(),
+    inClickable: false,
+    fieldMemo: new WeakMap(),
+    touched: (() => { const el = lastTouched && lastTouched.deref(); return el && el.isConnected ? el : null; })(),
+  };
+}
+
+// (QA) Page text can carry control characters, the Unicode line breaks (U+0085, U+2028, U+2029) and bidi overrides;
+// none of them belong in a one-line-per-node snapshot (a right-to-left override can make a link read as another).
+const LINE_NOISE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u200b\u200e\u200f\u2028-\u202e\u2060-\u2064\u2066-\u206f\ufeff]/g;
+function cleanLine(text) { return String(text).replace(LINE_NOISE, ''); }
+
+function linesToText(lines, baseDepth) {
+  const out = [];
+  for (const line of lines)
+    out.push(' '.repeat(Math.max(0, line.d - baseDepth)) + (line.marker !== undefined ? line.s : cleanLine(line.s)));
+  return out.join('\n');
+}
+
+function treeFor(root) {
+  return generateAriaTree(root);
+}
+
+function renderRoot(root, ctx, topFold) {
+  const tree = treeFor(root);
+  const lines = [];
+  const top = tree.root;
+  // The root fragment's own children (the element itself is the first and only child unless it was unwrapped).
+  const children = flattenChildren(top.children, ctx);
+  if (children.length === 1 && typeof children[0] !== 'string' && !topFold) {
+    const only = children[0];
+    if (wantsRef(only, ctx)) renderNode(only, 0, lines, ctx);
+    else renderChildren(only, 0, lines, ctx, true);
+  } else {
+    renderChildren(top, 0, lines, ctx, !topFold);
+  }
+  return lines;
+}
+
+function snapshot(options) {
+  options = options || {};
+  bump(options.floor);
+  const ctx = makeContext(options);
+  const doc = document;
+  let lines;
+  let header = '';
+  if (options.ref) {
+    const ref = String(options.ref);
+    const el = elementFor(ref);
+    if (!el) return { stale: true, nearest: nearest(ref), counter };
+    if (ref[0] === 'x') {
+      return { text: cleanLine(normalizeWhiteSpace(el.innerText || el.textContent || '').slice(0, 20000)), counter, path: ctx.path, frames: [] };
+    }
+    lines = renderRoot(el, ctx, false);
+  } else {
+    const modal = openModal(doc);
+    const root = modal || D.body(doc) || D.documentElement(doc);
+    if (!root) return { text: '', counter, path: ctx.path, frames: [], revision: frameRevision };
+    if (modal) header = 'modal open, the rest of the page is hidden until it closes:';
+    lines = modal ? (() => { const out = []; const tree = treeFor(modal); for (const c of tree.root.children) if (typeof c !== 'string') renderNode(c, 0, out, ctx); return out; })()
+                  : renderRoot(root, ctx, true);
+  }
+  let text = linesToText(lines, 0);
+  if (header) text = header + '\n' + text.split('\n').map(l => ' ' + l).join('\n');
+  if (!options.ref) {
+    if (text !== lastFrameText) { frameRevision++; lastFrameText = text; }
+  }
+  return { text, revision: frameRevision, counter, path: ctx.path, frames: ctx.frames, modal: !!header };
+}
+
+function find(query, options) {
+  options = options || {};
+  bump(options.floor);
+  let test;
+  const m = /^\/(.+)\/([a-z]*)$/s.exec(String(query));
+  if (m) {
+    let regex;
+    try { regex = new RegExp(m[1], m[2].replace(/[^imsu]/g, '') || 'i'); } catch (e) { return { error: 'bad regex: ' + e.message, counter }; }
+    test = s => regex.test(s);
+  } else {
+    const needle = normalizeWhiteSpace(String(query)).toLowerCase();
+    if (!needle) return { error: 'empty query', counter };
+    test = s => s.toLowerCase().includes(needle);
+  }
+  const ctx = makeContext({ mode: 'overview', refPrefix: options.refPrefix, fold: false, cut: false });
+  const root = D.body(document) || D.documentElement(document);
+  const lines = root ? renderRoot(root, ctx, false) : [];
+  const hits = [];
+  let total = 0;
+  for (const line of lines) {
+    if (line.marker !== undefined || line.fold) continue;
+    let s = line.s;
+    if (!test(s)) continue;
+    total++;
+    if (hits.length >= FIND_CAP) continue;
+    if (line.text) {
+      if (s.length > 160) {
+        let at = 0;
+        try { at = m ? Math.max(0, s.search(new RegExp(m[1], m[2].replace(/[^imsu]/g, '') || 'i'))) : s.toLowerCase().indexOf(normalizeWhiteSpace(String(query)).toLowerCase()); } catch {}
+        const start = Math.max(0, at - 60);
+        s = (start > 0 ? '…' : '') + s.slice(start, start + 160) + (start + 160 < s.length ? '…' : '');
+      }
+      const ref = line.el ? moreRef(line.el) : null;
+      const context = line.el ? contextHint(line.el) : '';
+      s = (ref ? ctx.prefix + ref + ' text ' : 'text ') + quote(s) + (context ? ' in:' + quote(context, 40) : '');
+    } else if (line.s.startsWith('- ')) {
+      s = line.s.slice(2);
+    }
+    hits.push(s);
+  }
+  // (#1552) Text inside a closed <details> isn't rendered, so the tree above has no line for it (find said "0 matches"
+  // for an item the page plainly lists). Name the toggle that hides each match instead, outermost closed one only.
+  if (root) {
+    for (const details of D.qsa(root.ownerDocument, 'details:not([open])')) {
+      let outer = true;
+      for (let a = details.parentElement; a; a = a.parentElement)
+        if (a.nodeName === 'DETAILS' && !a.open) { outer = false; break; }
+      if (!outer) continue;
+      let summary = null;
+      for (let c = details.firstElementChild; c; c = c.nextElementSibling)
+        if (c.nodeName === 'SUMMARY') { summary = c; break; }
+      const toggle = summary && refOf.get(summary);
+      if (!toggle) continue;
+      const walker = D.createTreeWalker(root.ownerDocument, details, NodeFilter.SHOW_TEXT);
+      let match = null;
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        if (summary.contains(n)) continue;
+        const t = normalizeWhiteSpace(n.nodeValue || '');
+        if (t && test(t)) { match = t; break; }
+      }
+      if (!match) continue;
+      total++;
+      if (hits.length >= FIND_CAP) continue;
+      hits.push(ctx.prefix + describe(toggle) + ' collapsed, hides ' + quote(match, 80) + ': click ' + ctx.prefix + toggle + ', then find again');
+    }
+  }
+  return { text: hits.join('\n'), total, shown: hits.length, counter, path: ctx.path, frames: ctx.frames };
+}
+
+function describe(ref) {
+  ref = String(ref);
+  const d = descOf.get(ref);
+  if (!d) return ref;
+  return ref + ' ' + d.role + (d.name ? ' ' + quote(d.name, 80) : '');
+}
+
+function nearest(ref) {
+  ref = String(ref);
+  const d = descOf.get(ref);
+  if (!d) return null;
+  const stale = byRef.get(ref)?.deref();
+  const root = openModal(document) || D.body(document);
+  if (!root) return null;
+  const tree = treeFor(root);
+  let found = null;
+  const walk = (node) => {
+    if (found || typeof node === 'string') return;
+    if (node.el !== stale && (node.editable ? 'editable' : node.role) === d.role && (node.name || '') === d.name &&
+        (LETTERS[node.role] || CONTROL_ROLES.has(node.role) || node.editable)) {
+      found = node;
+      return;
+    }
+    node.children.forEach(walk);
+  };
+  walk(tree.root);
+  if (!found) return null;
+  const newRefValue = refFor(found.el, found);
+  describeRef(newRefValue, found);
+  return describe(newRefValue);
+}
+
+function rect(ref) {
+  const el = elementFor(ref);
+  if (!el) return null;
+  const r = el.getBoundingClientRect();
+  return { x: r.x, y: r.y, width: r.width, height: r.height };
+}
+
+function boxes() {
+  const ctx = makeContext({ mode: 'interactive' });
+  const root = openModal(document) || D.body(document);
+  const lines = root ? renderRoot(root, ctx, true) : [];
+  const out = [];
+  const vw = window.innerWidth, vh = window.innerHeight;
+  const seen = new Set();
+  for (const line of lines) {
+    if (!line.node || !line.el || seen.has(line.el)) continue;
+    const ref = refOf.get(line.el);
+    if (!ref || !INTERACTIVE_LETTERS.has(ref[0])) continue;
+    seen.add(line.el);
+    const r = line.el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0 || r.right <= 0 || r.bottom <= 0 || r.left >= vw || r.top >= vh) continue;
+    out.push({ ref, x: r.x, y: r.y, width: r.width, height: r.height });
+  }
+  return { boxes: out, frames: ctx.frames, viewport: { width: vw, height: vh }, scroll: { x: window.scrollX, y: window.scrollY } };
+}
+
+function inspect(ref) {
+  const el = elementFor(ref);
+  if (!el) return null;
+  const r = el.getBoundingClientRect();
+  const lines = [describe(ref)];
+  const attrs = [];
+  for (const name of ['id', 'class', 'name', 'type', 'href', 'role', 'aria-label', 'placeholder', 'title', 'for', 'action', 'method', 'autocomplete', 'data-testid']) {
+    let v = el.getAttribute(name);
+    if (v === null) continue;
+    if (v.length > 80) v = v.slice(0, 79) + '…';
+    attrs.push(name + '=' + quote(v));
+  }
+  lines.push('<' + el.localName + (attrs.length ? ' ' + attrs.join(' ') : '') + '>');
+  lines.push('rect x=' + Math.round(r.x) + ' y=' + Math.round(r.y) + ' w=' + Math.round(r.width) + ' h=' + Math.round(r.height) +
+    ' (viewport ' + window.innerWidth + '×' + window.innerHeight + ')');
+  const style = getComputedStyle(el);
+  const states = [];
+  beginAriaCaches();
+  try {
+    if (isElementHiddenForAria(el)) states.push('hidden-for-aria');
+    if (!isElementVisible(el)) states.push('not-visible');
+    if (!receivesPointerEvents(el)) states.push('pointer-events:none');
+  } finally { endAriaCaches(); }
+  if (isElementInert(el)) states.push('inert');
+  if (el.disabled) states.push('disabled');
+  if (el === D.activeElement(document)) states.push('focused');
+  lines.push('cursor=' + style.cursor + ' display=' + style.display + ' visibility=' + style.visibility + (states.length ? ' ' + states.join(' ') : ''));
+  const secret = isSecretField(el);
+  if ('value' in el && typeof el.value === 'string') lines.push(secret ? 'value=(hidden, ' + el.value.length + ' chars)' : 'value=' + quote(el.value, 200));
+  const text = normalizeWhiteSpace(el.innerText || '');
+  if (text) lines.push(secret ? 'text=(hidden, ' + text.length + ' chars)' : 'text=' + quote(text, 200));
+  return lines.join('\n');
+}
+
+// The content box of the frame element showing window.frames[index], in this frame's viewport (CSS px).
+function frameBox(index) {
+  const win = window.frames[index];
+  if (!win) return null;
+  const search = (root) => {
+    for (const el of root.querySelectorAll('iframe,frame')) {
+      if (el.contentWindow === win) return el;
+    }
+    for (const host of root.querySelectorAll('*')) {
+      if (host.shadowRoot) { const found = search(host.shadowRoot); if (found) return found; }
+    }
+    return null;
+  };
+  const el = search(document);
+  if (!el) return null;
+  const r = el.getBoundingClientRect();
+  const cs = getComputedStyle(el);
+  return { x: r.left + el.clientLeft + parseFloat(cs.paddingLeft || '0'), y: r.top + el.clientTop + parseFloat(cs.paddingTop || '0'),
+    width: el.clientWidth, height: el.clientHeight };
+}
+
+function disarm() {
+  armed = false;
+  for (const handler of disarmHandlers.splice(0)) { try { handler(); } catch {} }
+  refOf = new WeakMap(); foldRefOf = new WeakMap(); moreRefOf = new WeakMap();
+  byRef = new Map(); descOf = new Map();
+  lastFrameText = null;
+  lastTouched = null;
+  try { delete globalThis.__aereAgent; } catch {}
+  return true;
+}
+
+// (Review round 2026-12-11, #1697) A child frame first gets only the hello stub (`AgentPageFeature.childStubSource`);
+// when the engine is injected there on demand, it keeps the stub's frame id (no second hello: a second one would make
+// the driver forget the frame it is calling into) and disarms the stub with itself.
+const stub = globalThis.__aereAgentStub || null;
+if (stub) { disarmHandlers.push(() => { try { stub.disarm(); } catch {} }); }
+
+async function hello() {
+  if (stub) return;
+  try {
+    const handler = globalThis.webkit && globalThis.webkit.messageHandlers && globalThis.webkit.messageHandlers.aereAgent;
+    if (!handler || !armed) return;
+    const reply = await handler.postMessage({ type: 'hello', path: framePath() });
+    if (typeof reply === 'number' && reply >= 0) frameId = reply;
+  } catch {}
+}
+
+const api = Object.freeze({
+  version: 1,
+  get frameId() { return stub ? stub.frameId : frameId; },
+  get armed() { return armed; },
+  snapshot,
+  find,
+  // The action scripts look their targets up here: the last one is remembered (weakly) so a fold keeps showing it.
+  element: (ref) => { const el = elementFor(ref); if (el) lastTouched = new WeakRef(el); return el; },
+  refFor: (el) => (el && D.nodeType(el) === 1 ? refFor(el, null) : null),
+  describe,
+  nearest,
+  rect,
+  boxes,
+  inspect,
+  path: framePath,
+  frameBox,
+  disarm,
+  hello,
+  onDisarm: (fn) => { if (typeof fn === 'function') disarmHandlers.push(fn); },
+  internal: Object.freeze({
+    getAriaRole, getElementAccessibleName, isElementHiddenForAria, isElementVisible, receivesPointerEvents,
+    beginAriaCaches, endAriaCaches, normalizeWhiteSpace, generateAriaTree, contextHint, isElementInert,
+  }),
+});
+Object.defineProperty(globalThis, '__aereAgent', { value: api, configurable: true, enumerable: false, writable: false });
+hello();
+"""#
+}

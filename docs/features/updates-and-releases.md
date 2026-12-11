@@ -72,12 +72,12 @@ Each release:
 
 ## Beta releases today (owner's rule, 2026-12-10)
 
-Every Release build is pushed and published; releases are **pre-releases (beta)** until the owner says otherwise. Builds come from the local `public` branch (squashed history, pushed to remote `aere` = `sskarz/aere-browser`), never from `main`:
+Every Release build is pushed and published. Betas 1–7 were GitHub pre-releases; from beta 8 (owner, 2026-12-10) each new build is published as the **Latest** release (`gh release create … --latest`, not `--prerelease`) so it shows on the repository's front page. The update feed doesn't depend on that (#1409). Builds come from the local `public` branch (squashed history, pushed to remote `aere` = `sskarz/aere-browser`), never from `main`:
 
 1. Commit everything on `main`.
 2. Put `main`'s tree on `public` as one commit: `git commit-tree <main>^{tree} -p public -m "Aere Browser <version> beta <n>: …"`, then `git branch -f public <new>`; `git diff --quiet public main` must succeed (the trees are identical; nothing is kept out of the public tree, check new changes for secrets or personal paths first).
 3. Build in a worktree of `public`: `git worktree add ../browser-public public`, `tools/make-aere-browser-dmg.sh` there (build number = commit count + 576), move the `.dmg` into `main`'s `dist/` and delete the older one, remove the worktree.
-4. `git push aere public:main`, then `gh release create v<version>-beta.<n> dist/Aere-Browser-<version>-<build>.dmg -R sskarz/aere-browser --target main --prerelease --title "Aere Browser <version> beta <n> (build <build>)" --notes-file …` (notes: what's new, Open Anyway steps, known limits, SHA-256).
+4. `git push aere public:main`, then `gh release create v<version>-beta.<n> dist/Aere-Browser-<version>-<build>.dmg -R sskarz/aere-browser --target main --latest --title "Aere Browser <version> beta <n> (build <build>)" --notes-file …` (notes: what's new, Open Anyway steps, known limits, SHA-256).
 5. Feed (only after the release exists, so the download is there before any copy sees the item): `tools/update-appcast.sh dist/Aere-Browser-<version>-<build>.dmg v<version>-beta.<n> <short notes.md>` signs the dmg (EdDSA, verified), checks the app inside has that build number and a `SUPublicEDKey`, and puts a new item first in `appcast.xml` (newest 10 kept; download address = the release asset under that tag; notes embedded as Markdown, shown in Sparkle's window). Commit it on `main` with the "Docs: beta <n> published" commit, give `public` the same tree again (`commit-tree` as in step 2) and `git push aere public:main`.
 
 Installed copies then update themselves: Sparkle checks the feed at launch and once a day, downloads the newer build in the background, verifies its EdDSA signature against `SUPublicEDKey` and installs it when Aere quits. The build number (`sparkle:version` = `CFBundleVersion`) decides what is newer.
@@ -86,4 +86,4 @@ Published: beta 1 (build 579, 2026-12-09), beta 2 (build 581, 2026-12-10: both g
 
 ## Not verified
 
-A real update round trip: beta 5 is the first build that checks; the first real update is beta 5 → beta 6. A notarized build on another Mac. The Developer ID switch keeps the Team ID (UK7W47N4TX), which is what Sparkle compares, but the first Developer ID build reaching betas 5–7 through Sparkle is untested; if it fails, those users install it by hand once.
+A real update round trip: beta 5 is the first build that checks; the first real update is beta 5 → beta 6. A notarized build on another Mac. The Developer ID switch keeps the Team ID (UK7W47N4TX), which is what Sparkle compares, and that works: the owner's beta 7 (Apple Development) updated itself to beta 8 (Developer ID, notarized) through Check for Updates on 2026-12-10.

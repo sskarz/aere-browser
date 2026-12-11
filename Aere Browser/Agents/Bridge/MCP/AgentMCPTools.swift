@@ -1,0 +1,196 @@
+//
+//  AgentMCPTools.swift
+//  Aere Browser
+//
+//  (M18 Phase 3, socket-mcp) The tool list the bridge offers (MCP `tools/list`, the command line's commands): the 12
+//  browser tools named like Anthropic's browser toolset, then batch, console, network, inspect, handoff and run. One-line
+//  descriptions and terse JSON Schemas whose property names are exactly `AgentStep`'s coding keys (plus the bridge's
+//  `inline` on read / screenshot), so a call's arguments decode straight into an `AgentStep`. Budget (docs): the 12
+//  ≤ 1,500 tokens, all 18 ≤ 2,300, tokens estimated as compact JSON bytes / 3.5.
+//
+
+import Foundation
+
+nonisolated enum AgentMCPTools {
+    static let core: [AgentTool] = [.navigate, .read, .find, .click, .type, .fill, .select, .key, .scroll, .wait, .tabs, .screenshot]
+    static let extra: [AgentTool] = [.batch, .console, .network, .inspect, .handoff, .run]
+    static var all: [AgentTool] { core + extra }
+
+    private static let string: [String: Any] = ["type": "string"]
+    private static let bool: [String: Any] = ["type": "boolean"]
+    private static let number: [String: Any] = ["type": "number"]
+    private static let integer: [String: Any] = ["type": "integer"]
+
+    static func description(_ tool: AgentTool) -> String {
+        switch tool {
+        case .navigate: "Open a URL in your tab (newTab for another)."
+        case .read: "Snapshot the page as text with refs like b7; ref narrows (an L ref unfolds a list), mode picks detail."
+        case .find: "Find elements matching words; returns refs, or the collapsed toggle hiding a match."
+        case .click: "Click an element by ref."
+        case .type: "Type text into a field; submit presses Enter."
+        case .fill: "Fill several fields at once."
+        case .select: "Choose options (or files) of a select / file input."
+        case .key: "Press a key, e.g. Enter, Escape, Meta+A."
+        case .scroll: "Scroll the page or an element."
+        case .wait: "Wait for navigation, quiet, text, ref or time."
+        case .tabs: "List your tabs."
+        case .screenshot: "Picture of the page or an element; boxes numbers refs."
+        case .batch: #"Run steps in order on one tab; one diff back. A step is a tool's arguments plus "tool", e.g. {"tool":"click","ref":"b7"}."#
+        case .console: "Console log since a sequence number."
+        case .network: "Network log since a sequence number."
+        case .inspect: "Developer details of an element."
+        case .handoff: "Ask the user to take over (log in, CAPTCHA), then continue."
+        case .run: "Run JavaScript in Aere's agent world (needs the user's permission)."
+        }
+    }
+
+    /// `properties`, `required` of a tool's input schema.
+    static func schema(_ tool: AgentTool) -> (properties: [String: Any], required: [String]) {
+        switch tool {
+        case .navigate: (["url": string, "newTab": bool, "tab": string], ["url"])
+        case .read: (["ref": string, "mode": ["enum": AgentSnapshotMode.allCases.map(\.rawValue)], "inline": bool, "tab": string], [])
+        case .find: (["query": string, "tab": string], ["query"])
+        case .click: (["ref": string, "tab": string], ["ref"])
+        case .type: (["ref": string, "text": string, "submit": bool, "tab": string], ["ref", "text"])
+        case .fill: (["fields": ["type": "array", "items": ["type": "object", "properties": ["ref": string, "value": string]]],
+                      "tab": string], ["fields"])
+        case .select: (["ref": string, "values": ["type": "array", "items": string], "tab": string], ["ref", "values"])
+        case .key: (["key": string, "tab": string], ["key"])
+        case .scroll: (["direction": ["enum": ["up", "down", "left", "right"]], "ref": string, "amount": number, "tab": string],
+                       ["direction"])
+        case .wait: (["wait": ["type": "object", "properties": ["kind": ["enum": ["navigation", "quiet", "text", "ref", "time"]],
+                                                                 "value": string]],
+                      "timeout": number, "tab": string], ["wait"])
+        case .tabs: ([:], [])
+        case .screenshot: (["ref": string, "boxes": bool, "inline": bool, "tab": string], [])
+        case .batch: (["steps": ["type": "array", "items": ["type": "object", "properties": ["tool": string], "required": ["tool"]]],
+                       "tab": string], ["steps"])
+        case .console, .network: (["since": integer, "tab": string], [])
+        case .inspect: (["ref": string, "tab": string], ["ref"])
+        case .handoff: (["tab": string], [])
+        case .run: (["js": string, "tab": string], ["js"])
+        }
+    }
+
+    static func definition(_ tool: AgentTool) -> [String: Any] {
+        let (properties, required) = schema(tool)
+        var input: [String: Any] = ["type": "object", "properties": properties]
+        if !required.isEmpty { input["required"] = required }
+        return [
+            "name": tool.rawValue,
+            "description": description(tool),
+            "inputSchema": input,
+            "annotations": ["readOnlyHint": tool.isReadOnly, "destructiveHint": !tool.isReadOnly, "openWorldHint": true],
+        ]
+    }
+
+    static func definitions(_ tools: [AgentTool] = all) -> [[String: Any]] { tools.map(definition) }
+
+    /// Compact JSON bytes / 3.5, rounded up (the budget's estimate).
+    static func estimatedTokens(_ object: Any) -> (bytes: Int, tokens: Int) {
+        let bytes = (try? JSONSerialization.data(withJSONObject: object, options: [.withoutEscapingSlashes]).count) ?? 0
+        return (bytes, Int((Double(bytes) / 3.5).rounded(.up)))
+    }
+
+    /// `AgentStep`'s coding keys (what a step may carry).
+    static let stepKeys: Set<String> = ["tool", "tab", "ref", "url", "text", "submit", "fields", "values", "key", "direction",
+                                        "amount", "wait", "timeout", "query", "mode", "boxes", "since", "js", "newTab", "steps"]
+    static let batchStepExample = #"{"tool":"click","ref":"b7"}"#
+
+    /// One `batch` step as an `AgentStep` (#1553). A step is that tool's arguments plus `"tool"`; the shapes agents
+    /// reach for first are taken too, because each has one meaning: `{"click":{"ref":"b7"}}`, a `type` / `name` /
+    /// `action` / `command` key in place of `tool`, the arguments wrapped in `args` / `arguments` / `input` / `params` /
+    /// `parameters`, and `value` for type's `text` or select's `values`. Anything else unknown is refused with the
+    /// step's number: a key the decoder used to drop made a silent no-op step (a real Codex run "filled" nothing and
+    /// never pressed Save).
+    static func batchStep(_ raw: Any, index: Int) throws -> AgentStep {
+        let label = "batch: step \(index + 1)"
+        func refuse(_ message: String) -> AgentError {
+            AgentError(code: .invalidArguments, message: "\(label) \(message)",
+                       nextStep: "Give each step its tool's arguments plus \"tool\", e.g. \(batchStepExample).")
+        }
+        guard var object = raw as? [String: Any] else { throw refuse("isn't an object.") }
+        if object["tool"] == nil {
+            for alias in ["type", "name", "action", "command"] {
+                if let name = object[alias] as? String, AgentTool(rawValue: name) != nil {
+                    object.removeValue(forKey: alias)
+                    object["tool"] = name
+                    break
+                }
+            }
+        }
+        if object["tool"] == nil, object.count == 1, let only = object.first, AgentTool(rawValue: only.key) != nil {
+            guard let inner = only.value as? [String: Any] else { throw refuse("\(only.key) needs its arguments as an object.") }
+            object = inner
+            object["tool"] = only.key
+        }
+        for wrapper in ["args", "arguments", "input", "params", "parameters"] {
+            guard let inner = object[wrapper] as? [String: Any] else { continue }
+            object.removeValue(forKey: wrapper)
+            for (key, value) in inner where object[key] == nil { object[key] = value }
+        }
+        object.removeValue(forKey: "inline")
+        guard let name = object["tool"] as? String else { throw refuse("has no \"tool\".") }
+        guard let tool = AgentTool(rawValue: name) else { throw refuse("names no tool: \(name).") }
+        if tool == .batch { throw refuse("is a batch; batches don't nest.") }
+        if let value = object["value"] {
+            if tool == .type, object["text"] == nil, let text = value as? String {
+                object["text"] = text
+                object.removeValue(forKey: "value")
+            } else if tool == .select, object["values"] == nil {
+                if let text = value as? String { object["values"] = [text] } else { object["values"] = value }
+                object.removeValue(forKey: "value")
+            }
+        }
+        let unknown = Set(object.keys).subtracting(stepKeys).sorted()
+        if !unknown.isEmpty { throw refuse("(\(name)) has unknown \(unknown.count == 1 ? "key" : "keys") \(unknown.joined(separator: ", ")).") }
+        object.removeValue(forKey: "tool")
+        do {
+            return try step(tool: tool, arguments: object).step
+        } catch let error as AgentError {
+            throw AgentError(code: error.code, message: "\(label): \(error.message)", nextStep: error.nextStep)
+        }
+    }
+
+    /// A call's arguments as an `AgentStep` (`inline` is the bridge's and is taken out). Throws `invalidArguments`.
+    static func step(tool: AgentTool, arguments: [String: Any]) throws -> (step: AgentStep, inline: Bool) {
+        var object = arguments
+        let inline = object.removeValue(forKey: "inline") as? Bool ?? false
+        if tool == .batch {
+            guard let steps = object["steps"] as? [Any] else {
+                throw AgentError(code: .invalidArguments, message: "batch needs steps (an array).",
+                                 nextStep: "Give each step its tool's arguments plus \"tool\", e.g. \(batchStepExample).")
+            }
+            let parsed = try steps.enumerated().map { try batchStep($0.element, index: $0.offset) }
+            object["steps"] = [Any]()
+            var whole = try decode(tool: .batch, object: object)
+            whole.steps = parsed
+            return (whole, inline)
+        }
+        return (try decode(tool: tool, object: object), inline)
+    }
+
+    private static func decode(tool: AgentTool, object arguments: [String: Any]) throws -> AgentStep {
+        var object = arguments
+        object["tool"] = tool.rawValue
+        guard JSONSerialization.isValidJSONObject(object),
+              let data = try? JSONSerialization.data(withJSONObject: object) else {
+            throw AgentError(code: .invalidArguments, message: "The arguments aren't JSON.", nextStep: nil)
+        }
+        do {
+            return try JSONDecoder().decode(AgentStep.self, from: data)
+        } catch let DecodingError.typeMismatch(_, context), let DecodingError.valueNotFound(_, context),
+                let DecodingError.dataCorrupted(context) {
+            let path = context.codingPath.map(\.stringValue).filter { !$0.isEmpty }.joined(separator: ".")
+            throw AgentError(code: .invalidArguments, message: "\(tool.rawValue): bad value for \(path.isEmpty ? "the arguments" : path).",
+                             nextStep: "Check the tool's input schema.")
+        } catch let DecodingError.keyNotFound(key, context) {
+            let path = (context.codingPath.map(\.stringValue) + [key.stringValue]).filter { !$0.isEmpty }.joined(separator: ".")
+            throw AgentError(code: .invalidArguments, message: "\(tool.rawValue): \(path) is missing.",
+                             nextStep: "Check the tool's input schema.")
+        } catch {
+            throw AgentError(code: .invalidArguments, message: "\(tool.rawValue): \(error.localizedDescription)",
+                             nextStep: "Check the tool's input schema.")
+        }
+    }
+}

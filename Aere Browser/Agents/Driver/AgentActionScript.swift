@@ -1,0 +1,430 @@
+//
+//  AgentActionScript.swift
+//  Aere Browser
+//
+//  (M18 Phase 1, actions stream) The `aere-agent` world script of the actions: `globalThis.__aereAgentActions`.
+//  It runs after the perception script (`__aereAgent`, see AgentSnapshotScript.swift) in every frame of an attached
+//  agent tab and does five things:
+//    • `probe(ref, opts)`: scrolls the element into view, rejects disabled / inert / hidden / pointer-events:none
+//      targets, hit-tests the click point (through open shadow roots) and names what covers it;
+//    • `setValue` / `prepareText` / `afterText`: `<select>`, date-like inputs and typing (insertText + verify);
+//    • `awaitInput`, `settle`, `epoch`, `fingerprint`: the wait rule (80 ms without DOM changes, first style change
+//      per element only) and the speculative-snapshot check;
+//    • `scrollBy`, `waitFor`: scrolling and the `wait` tool's text / ref conditions;
+//    • counters of real `mouseup` / `keyup` events so native knows the page has seen the input it sent.
+//  Nothing here touches the page world; it never writes to the DOM except through the page's own editing commands
+//  (typing) and the value setters the user asked for (select, date).
+//
+
+import Foundation
+
+nonisolated enum AgentActionScript {
+    static let source: String = #"""
+(() => {
+'use strict';
+\#(AgentDocAccess.js)
+const A = globalThis.__aereAgent;
+if (!A || globalThis.__aereAgentActions) { return; }
+const I = A.internal;
+const now = () => performance.now();
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ---- counters, mutation epoch ----
+const cnt = { mouseup: 0, keyup: 0 };
+let epoch = 0, lastAt = now(), seenStyle = new WeakSet();
+const onUp = () => { cnt.mouseup++; };
+const onKeyUp = () => { cnt.keyup++; };
+const bumpEvent = () => { epoch++; lastAt = now(); };
+const listeners = [['mouseup', onUp], ['keyup', onKeyUp], ['input', bumpEvent], ['change', bumpEvent], ['click', bumpEvent],
+  ['focusin', bumpEvent], ['focusout', bumpEvent], ['toggle', bumpEvent]];
+for (const [name, fn] of listeners) { window.addEventListener(name, fn, true); }
+// (Review round 2026-12-11, #1699) The observer watches in full only while the agent acts: from an action's first call
+// (probe, value, text, scroll, a wait) until its settle ends, and while a wait runs; 3 s after the last call it drops to
+// 'idle' (settle ending drops it at once). Idle: the first mutation bumps the epoch (so the speculative snapshot is
+// known stale) and disconnects ('off'): an animated page costs one callback per idle stretch, not one per frame.
+// Arming from 'off' takes the last change as now (changes made while off were not seen).
+let watching = 'idle', holds = 0, idleTimer = 0, observed = 0;
+const OBSERVE = { subtree: true, childList: true, attributes: true, characterData: true };
+const observer = new MutationObserver((records) => {
+  observed++;
+  if (watching !== 'full') {
+    epoch++; lastAt = now();
+    observer.disconnect(); watching = 'off';
+    return;
+  }
+  let meaningful = false;
+  for (const r of records) {
+    epoch++;
+    if (r.type === 'attributes' && r.attributeName === 'style') {
+      if (seenStyle.has(r.target)) continue;
+      seenStyle.add(r.target);
+    }
+    meaningful = true;
+  }
+  if (meaningful) lastAt = now();
+});
+observer.observe(document, OBSERVE);
+function relax() {
+  idleTimer = 0;
+  if (holds > 0) { idleTimer = setTimeout(relax, 3000); return; }
+  if (watching === 'full') { watching = 'idle'; }
+}
+function arm() {
+  if (watching === 'off') { observer.observe(document, OBSERVE); lastAt = now(); }
+  watching = 'full';
+  if (idleTimer) { clearTimeout(idleTimer); }
+  idleTimer = setTimeout(relax, 3000);
+}
+async function holding(work) {
+  arm(); holds++;
+  try { return await work(); } finally { holds--; arm(); }
+}
+
+// ---- helpers ----
+const parentOf = (n) => n.parentNode || n.host || null;
+const composedContains = (a, b) => { for (let n = b; n; n = parentOf(n)) { if (n === a) return true; } return false; };
+const deepActive = () => { let a = D.activeElement(document); while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement; return a; };
+const clean = (s, n) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
+const q = (s) => '"' + String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
+function nameOf(el) {
+  try { I.beginAriaCaches(); try { const n = I.getElementAccessibleName(el, false); return (n && typeof n === 'object' ? n.text : n) || ''; } finally { I.endAriaCaches(); } } catch { return ''; }
+}
+function describeEl(el) {
+  let role = '';
+  try { role = I.getAriaRole(el) || ''; } catch {}
+  if (!role) role = el.localName === 'iframe' ? 'iframe' : (el.isContentEditable ? 'editable' : 'generic');
+  const name = clean(nameOf(el) || (el.localName === 'input' ? '' : el.innerText || el.textContent), 60);
+  return role + (name ? ' ' + q(name) : '');
+}
+function kindOf(el) {
+  const tag = el.localName;
+  if (tag === 'select') return 'select';
+  if (tag === 'textarea') return 'text';
+  if (tag === 'input') {
+    const t = (el.type || 'text').toLowerCase();
+    if (['date', 'time', 'datetime-local', 'month', 'week', 'color', 'range'].includes(t)) return 'value';
+    if (t === 'file') return 'file';
+    if (t === 'checkbox' || t === 'radio') return 'toggle';
+    if (['button', 'submit', 'reset', 'image'].includes(t)) return 'button';
+    return 'text';
+  }
+  if (el.isContentEditable) return 'editable';
+  return 'other';
+}
+function isVisible(el) {
+  const style = getComputedStyle(el);
+  if (style.visibility !== 'visible' || style.display === 'none') return false;
+  if (typeof el.checkVisibility === 'function' && !el.checkVisibility()) return false;
+  const r = el.getBoundingClientRect();
+  return r.width >= 1 && r.height >= 1;
+}
+function pointFor(el) {
+  const rects = Array.from(el.getClientRects()).filter((r) => r.width >= 1 && r.height >= 1);
+  const vw = innerWidth, vh = innerHeight;
+  let best = null, area = 0;
+  for (const r of rects) {
+    const l = Math.max(r.left, 0), t = Math.max(r.top, 0), rr = Math.min(r.right, vw), b = Math.min(r.bottom, vh);
+    const w = rr - l, h = b - t;
+    if (w >= 1 && h >= 1 && w * h > area) { area = w * h; best = { x: l + w / 2, y: t + h / 2 }; }
+  }
+  return best;
+}
+function hitAt(x, y) {
+  let node = D.elementFromPoint(x, y);
+  for (let i = 0; node && node.shadowRoot && i < 12; i++) {
+    const inner = node.shadowRoot.elementFromPoint(x, y);
+    if (!inner || inner === node) break;
+    node = inner;
+  }
+  return node;
+}
+function accepts(hit, target) {
+  if (!hit) return false;
+  if (hit === target || composedContains(target, hit)) return true;
+  const label = hit.closest && hit.closest('label');
+  if (label && label.control === target) return true;
+  return false;
+}
+const INTERACTIVE = 'button,a[href],[role=button],[role=link],input,select,textarea,summary,[role=checkbox],[role=menuitem],[role=tab]';
+const CONTAINER = 'dialog,[role=dialog],[role=alertdialog],[aria-modal=true],[id*="cookie" i],[class*="cookie" i],[class*="consent" i],[class*="banner" i],[class*="modal" i],[class*="overlay" i],[class*="popup" i]';
+function coverInfo(hit, target) {
+  let cover = (hit.closest && hit.closest(INTERACTIVE)) || hit;
+  if (cover === target || composedContains(cover, target)) cover = hit;
+  const info = { ref: A.refFor(cover), desc: describeEl(cover), button: null };
+  let button = cover.matches && cover.matches('button,[role=button],input[type=button],input[type=submit],a[href]') ? cover : null;
+  if (!button) {
+    const container = (hit.closest && hit.closest(CONTAINER)) || cover;
+    const candidates = Array.from(container.querySelectorAll('button,[role=button],input[type=button],input[type=submit],a[href]'))
+      .filter((b) => b !== target && !composedContains(b, target) && isVisible(b));
+    button = candidates.find((b) => /accept|agree|\bok\b|got it|allow|close|dismiss|continue/i.test(clean(nameOf(b) || b.textContent, 80))) || candidates[0] || null;
+  }
+  if (button) info.button = { ref: A.refFor(button), desc: describeEl(button) };
+  return info;
+}
+function isDisabled(el) {
+  try { if (el.matches(':disabled')) return true; } catch {}
+  return !!(el.closest && el.closest('[aria-disabled="true"]'));
+}
+
+// ---- probe ----
+function probe(ref, opts) {
+  arm();
+  opts = opts || {};
+  const el = A.element(ref);
+  if (!el) return { ok: false, reason: 'stale', nearest: A.nearest(ref) };
+  const kind = kindOf(el);
+  const base = { kind, tag: el.localName, type: String(el.type || ''), desc: describeEl(el), checked: kind === 'toggle' ? !!el.checked : null, inputs: Object.assign({}, cnt) };
+  if (I.isElementInert(el) || (el.closest && el.closest('[inert]'))) return Object.assign(base, { ok: false, reason: 'inert' });
+  if (opts.enabled !== false && isDisabled(el)) return Object.assign(base, { ok: false, reason: 'disabled' });
+  if (opts.forText && (el.readOnly)) return Object.assign(base, { ok: false, reason: 'readonly' });
+  const style = getComputedStyle(el);
+  let target = el;
+  const hiddenish = !isVisible(el) || style.opacity === '0';
+  if (hiddenish) {
+    if (kind === 'toggle' || kind === 'file') {
+      const label = el.labels && el.labels[0];
+      if (label && isVisible(label)) target = label;
+      else if (opts.hit === false) return Object.assign(base, { ok: true, viaJS: true });
+      else if (style.display !== 'none' || kind === 'file') return Object.assign(base, { ok: true, viaJS: true });
+      else return Object.assign(base, { ok: false, reason: 'hidden' });
+    } else {
+      return Object.assign(base, { ok: false, reason: 'hidden' });
+    }
+  } else if (style.pointerEvents === 'none' && opts.hit !== false) {
+    return Object.assign(base, { ok: false, reason: 'pointer-events' });
+  }
+  const aligns = [{ block: 'center', inline: 'center' }, { block: 'nearest', inline: 'nearest' },
+    { block: 'start', inline: 'nearest' }, { block: 'end', inline: 'nearest' }];
+  let last = null;
+  for (const a of aligns) {
+    if (opts.scroll !== false) { try { target.scrollIntoView({ block: a.block, inline: a.inline, behavior: 'instant' }); } catch { target.scrollIntoView(); } }
+    const pt = pointFor(target);
+    if (!pt) { last = { reason: 'offscreen' }; if (opts.scroll === false) break; continue; }
+    if (opts.hit === false) return Object.assign(base, { ok: true, x: pt.x, y: pt.y });
+    const hit = hitAt(pt.x, pt.y);
+    if (accepts(hit, target)) return Object.assign(base, { ok: true, x: pt.x, y: pt.y });
+    last = { reason: 'covered', hit, pt };
+    if (opts.scroll === false) break;
+  }
+  if (last && last.reason === 'covered' && last.hit) {
+    return Object.assign(base, { ok: false, reason: 'covered', cover: coverInfo(last.hit, target) });
+  }
+  return Object.assign(base, { ok: false, reason: 'offscreen' });
+}
+
+// ---- values ----
+const norm = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
+function fire(el, names) { for (const n of names) el.dispatchEvent(new Event(n, { bubbles: true })); }
+function setValue(ref, values) {
+  arm();
+  const el = A.element(ref);
+  if (!el) return { ok: false, reason: 'stale', nearest: A.nearest(ref) };
+  if (isDisabled(el)) return { ok: false, reason: 'disabled' };
+  const tag = el.localName;
+  if (tag === 'select') {
+    const options = Array.from(el.options);
+    if (!el.multiple && values.length > 1) return { ok: false, reason: 'single', options: options.map((o) => norm(o.label || o.text)).slice(0, 30) };
+    const picked = [];
+    for (const v of values) {
+      const o = options.find((x) => x.value === v) || options.find((x) => norm(x.label || x.text) === norm(v)) ||
+        options.find((x) => norm(x.label || x.text).toLowerCase() === norm(v).toLowerCase());
+      if (!o) return { ok: false, reason: 'no-option', wanted: v, options: options.map((x) => norm(x.label || x.text)).slice(0, 30) };
+      if (o.disabled) return { ok: false, reason: 'option-disabled', wanted: v };
+      picked.push(o);
+    }
+    if (el.multiple) { for (const o of options) o.selected = picked.includes(o); }
+    else { el.selectedIndex = picked[0].index; }
+    fire(el, ['input', 'change']);
+    return { ok: true, selected: Array.from(el.selectedOptions).map((o) => norm(o.label || o.text)), inputs: Object.assign({}, cnt) };
+  }
+  if (tag === 'input') {
+    const type = (el.type || '').toLowerCase();
+    if (!['date', 'time', 'datetime-local', 'month', 'week', 'color', 'range'].includes(type)) return { ok: false, reason: 'not-value', type };
+    if (values.length !== 1) return { ok: false, reason: 'one-value' };
+    const wanted = String(values[0]);
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    const previous = el.value;
+    setter.call(el, wanted);
+    const got = el.value;
+    if (wanted !== '' && got === '') setter.call(el, previous);
+    if (wanted !== '' && got === '') return { ok: false, reason: 'invalid-value', type, wanted };
+    fire(el, ['input', 'change']);
+    return { ok: true, value: got, type, inputs: Object.assign({}, cnt) };
+  }
+  return { ok: false, reason: 'not-value', type: tag };
+}
+
+// ---- typing ----
+// (Review round) Password, card and one-time-code fields are never typed into (AgentTargetScript's classifier). Asked
+// in the same turn as the text goes in, so a page that flips a field between the policy check and the typing is
+// still caught. No classifier (it didn't load) = refused.
+function secretKind(el) {
+  const T = globalThis.__aereAgentTarget;
+  if (!T || !T.kindOfElement) return 'unknown';
+  const k = T.kindOfElement(el);
+  return (k === 'password' || k === 'card' || k === 'oneTimeCode') ? k : null;
+}
+function readText(el) { return kindOf(el) === 'editable' ? (el.textContent || '') : String(el.value == null ? '' : el.value); }
+function prepareText(ref, head, willKey) {
+  arm();
+  const el = A.element(ref);
+  if (!el) return { ok: false, reason: 'stale', nearest: A.nearest(ref) };
+  const kind = kindOf(el);
+  if (kind !== 'text' && kind !== 'editable') return { ok: false, reason: 'not-text', kind, tag: el.localName, type: String(el.type || '') };
+  let secret = secretKind(el);
+  if (secret) return { ok: false, reason: 'sensitive', field: secret };
+  const active = deepActive();
+  if (active !== el && !(active && el.contains && el.contains(active))) { try { el.focus({ preventScroll: true }); } catch {} }
+  if (kind === 'text') { try { el.select(); } catch { try { el.setSelectionRange(0, String(el.value || '').length); } catch {} } }
+  else { const r = D.createRange(document); r.selectNodeContents(el); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
+  // Focus handlers run synchronously and can flip the field: ask again, and check what has focus now.
+  secret = secretKind(el);
+  if (!secret) { const now = deepActive(); if (now && now !== el && !(el.contains && el.contains(now))) secret = secretKind(now); }
+  if (secret) return { ok: false, reason: 'sensitive', field: secret };
+  const had = readText(el).length > 0;
+  let usedFallback = false;
+  if (head.length > 0) {
+    if (!D.execCommand('insertText', false, head)) {
+      if (kind === 'text') {
+        const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set;
+        setter.call(el, head); fire(el, ['input']); usedFallback = true;
+      }
+    }
+  } else if (!willKey && had) {
+    D.execCommand('delete');
+  }
+  return { ok: true, before: readText(el), fallback: usedFallback, focused: deepActive() === el, inputs: Object.assign({}, cnt) };
+}
+async function afterText(ref, tail, before, base) {
+  arm();
+  const el = A.element(ref);
+  if (!el) return { ok: false, reason: 'stale' };
+  const start = now();
+  const type = String(el.type || '').toLowerCase();
+  if (tail) {
+    while (now() - start < 250 && !(cnt.keyup > base.keyup && readText(el) !== before)) await sleep(3);
+    if (readText(el) === before) {
+      if (secretKind(el)) return { ok: false, reason: 'sensitive' };
+      // The real key press didn't type (window not key, odd keyboard): insert the character as text instead.
+      D.execCommand('insertText', false, tail);
+      var fallback = true;
+    }
+  }
+  const text = readText(el);
+  return { ok: true, value: (type === 'password' || secretKind(el)) ? null : text.slice(0, 200), length: text.length, type, fallback: !!fallback, inputs: Object.assign({}, cnt) };
+}
+
+// ---- waits ----
+function awaitInput(base, which, ms) {
+  return holding(async () => {
+    const start = now();
+    while ((which === 'key' ? cnt.keyup <= base.keyup : cnt.mouseup <= base.mouseup) && now() - start < ms) await sleep(2);
+    return { got: which === 'key' ? cnt.keyup > base.keyup : cnt.mouseup > base.mouseup, inputs: Object.assign({}, cnt) };
+  });
+}
+async function settle(quiet, cap) {
+  arm(); holds++;
+  try { return await settleNow(quiet, cap); } finally {
+    holds--;
+    // The action is over: back to idle watching (the next call arms again).
+    if (holds === 0) { if (idleTimer) { clearTimeout(idleTimer); idleTimer = 0; } watching = 'idle'; }
+  }
+}
+function settleNow(quiet, cap) {
+  const start = now();
+  seenStyle = new WeakSet();
+  return new Promise((resolve) => {
+    const tick = () => {
+      const t = now();
+      const idle = t - lastAt;
+      if (idle >= quiet) return resolve({ epoch, waited: Math.round(t - start), capped: false });
+      if (t - start >= cap) return resolve({ epoch, waited: Math.round(t - start), capped: true });
+      setTimeout(tick, Math.max(3, Math.min(quiet - idle, cap - (t - start))));
+    };
+    tick();
+  });
+}
+function fingerprint() {
+  // (Review round QA, #1704) A fingerprint is a promise that an equal one later means "nothing changed". Changes made
+  // while the observer is 'off' are never counted, so a fingerprint taken then (a change landed between the action's
+  // settle and this call) would vouch for a page nobody watched: count the unseen stretch as a change and watch again
+  // ('idle': the next change bumps the epoch once and disconnects).
+  if (watching === 'off') { epoch++; observer.observe(document, OBSERVE); watching = 'idle'; }
+  let h = 0;
+  const mix = (s) => { for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; };
+  for (const c of D.qsa(document, 'input,textarea,select')) {
+    mix(c.localName);
+    if (c.type === 'checkbox' || c.type === 'radio') mix(c.checked ? '1' : '0');
+    else if (c.localName === 'select') mix(String(c.selectedIndex));
+    else mix(String(c.value));
+  }
+  const active = deepActive();
+  return epoch + ':' + h + ':' + (D.hasFocus() ? 1 : 0) + ':' + (active ? active.localName : '');
+}
+function hasText(text) {
+  const want = norm(text).toLowerCase();
+  const body = D.body(document);
+  if (!body) return false;
+  return norm(body.innerText || '').toLowerCase().includes(want);
+}
+function refState(ref) {
+  const el = A.element(ref);
+  if (!el) return { exists: false, visible: false };
+  return { exists: true, visible: isVisible(el) };
+}
+function waitFor(kind, value, timeoutMs) { return holding(() => waitForNow(kind, value, timeoutMs)); }
+async function waitForNow(kind, value, timeoutMs) {
+  const start = now();
+  for (;;) {
+    let ok = false;
+    if (kind === 'text') ok = hasText(value);
+    else if (kind === 'ref') { const s = refState(value); ok = s.exists && s.visible; }
+    if (ok) return { ok: true, waited: Math.round(now() - start) };
+    if (now() - start >= timeoutMs) return { ok: false, waited: Math.round(now() - start) };
+    await sleep(25);
+  }
+}
+
+// ---- scrolling ----
+function scrollable(el, dx, dy) {
+  for (let n = el; n && D.nodeType(n) === 1; n = n.parentElement) {
+    const s = getComputedStyle(n);
+    const y = (s.overflowY === 'auto' || s.overflowY === 'scroll') && n.scrollHeight > n.clientHeight + 1;
+    const x = (s.overflowX === 'auto' || s.overflowX === 'scroll') && n.scrollWidth > n.clientWidth + 1;
+    if ((dy !== 0 && y) || (dx !== 0 && x)) return n;
+  }
+  return null;
+}
+function scrollBy(ref, dx, dy) {
+  arm();
+  let el = null;
+  if (ref) {
+    const target = A.element(ref);
+    if (!target) return { ok: false, reason: 'stale', nearest: A.nearest(ref) };
+    el = scrollable(target, dx, dy);
+    if (!el) return { ok: false, reason: 'not-scrollable', desc: describeEl(target) };
+  }
+  const scroller = el || D.scrollingElement(document) || D.documentElement(document);
+  const before = { x: scroller.scrollLeft, y: scroller.scrollTop };
+  const stepX = dx, stepY = dy;
+  if (el) el.scrollBy({ left: stepX, top: stepY, behavior: 'instant' }); else window.scrollBy({ left: stepX, top: stepY, behavior: 'instant' });
+  const after = { x: scroller.scrollLeft, y: scroller.scrollTop };
+  const view = el ? { w: el.clientWidth, h: el.clientHeight } : { w: innerWidth, h: innerHeight };
+  return { ok: true, before, after, maxX: Math.max(0, scroller.scrollWidth - view.w), maxY: Math.max(0, scroller.scrollHeight - view.h),
+    viewport: view, inputs: Object.assign({}, cnt) };
+}
+function viewport() { return { w: innerWidth, h: innerHeight }; }
+
+// ---- cleanup ----
+const api = { probe, setValue, prepareText, afterText, awaitInput, settle, fingerprint, scrollBy, waitFor, viewport,
+  inputs: () => Object.assign({}, cnt), epoch: () => epoch, watching: () => watching, observed: () => observed };
+Object.defineProperty(globalThis, '__aereAgentActions', { value: Object.freeze(api), configurable: true, enumerable: false, writable: false });
+A.onDisarm(() => {
+  observer.disconnect();
+  if (idleTimer) { clearTimeout(idleTimer); idleTimer = 0; }
+  for (const [name, fn] of listeners) { window.removeEventListener(name, fn, true); }
+  try { delete globalThis.__aereAgentActions; } catch {}
+});
+})();
+"""#
+}

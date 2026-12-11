@@ -36,6 +36,8 @@ nonisolated enum ScribbleGlyph: String {
     case broom
     // (2026-12-09) Minimize the miniplayer (a short bar at the bottom, as a window's minimize).
     case minimize
+    // (M18) The Agents settings tab (a terminal window with a ">_" prompt).
+    case terminal
 
     /// A hand-drawn straight stroke.
     private static func stroke(_ path: CGMutablePath, _ a: CGPoint, _ b: CGPoint, seed: Int, wobble: CGFloat = 0.3) {
@@ -419,6 +421,16 @@ nonisolated enum ScribbleGlyph: String {
             }
             Self.stroke(path, CGPoint(x: box.minX + box.width * 0.28, y: box.maxY - box.height * 0.2),
                         CGPoint(x: box.maxX - box.width * 0.28, y: box.maxY - box.height * 0.2), seed: seed &+ 3)
+        case .terminal:
+            let box = r.insetBy(dx: r.width * 0.16, dy: r.height * 0.22)
+            path.addPath(ScribblePen.roughRoundedRect(box, radius: 2.5, seed: seed, wobble: 0.3, outline: true).cgPath)
+            let left = box.minX + box.width * 0.2, mid = box.minY + box.height * 0.5
+            Self.stroke(path, CGPoint(x: left, y: mid - box.height * 0.18), CGPoint(x: left + box.width * 0.16, y: mid),
+                        seed: seed &+ 1)
+            Self.stroke(path, CGPoint(x: left + box.width * 0.16, y: mid), CGPoint(x: left, y: mid + box.height * 0.18),
+                        seed: seed &+ 2)
+            Self.stroke(path, CGPoint(x: left + box.width * 0.3, y: mid + box.height * 0.2),
+                        CGPoint(x: left + box.width * 0.58, y: mid + box.height * 0.2), seed: seed &+ 3)
         case .magnifier:
             let s = min(r.width, r.height)
             let center = CGPoint(x: r.midX - s * 0.06, y: r.midY - s * 0.06)

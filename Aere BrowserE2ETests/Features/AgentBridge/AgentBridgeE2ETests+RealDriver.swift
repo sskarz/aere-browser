@@ -1,0 +1,300 @@
+@testable import Aere_Browser
+import AppKit
+import Foundation
+import WebKit
+import XCTest
+
+/// (M18 Phase 3, real-driver) End to end with the REAL driver: the built `aere` helper (MCP and the command line) →
+/// the socket → real agent sessions and safety → `AgentDriver` (the driver area's) → a fixture page on
+/// `LocalHTTPFixtureServer` in an agent tab of the ordered-back agent window. Nothing here calls the driver itself:
+/// every action goes through the helper, and the page is checked from the fixture's request log and the tab's own DOM.
+extension AgentBridgeE2ETests {
+    // MARK: Helpers
+
+    /// Puts the real driver back (setUp installed the fake) and checks it is the driver area's type.
+    func useRealDriver() throws {
+        AgentServices.shared.driver = savedDriver
+        XCTAssertTrue(AgentServices.shared.driver is AgentDriver,
+                      "the real driver is installed: \(String(describing: AgentServices.shared.driver))")
+        XCTAssertFalse(AgentServices.shared.driver is BridgeFakeDriver)
+        BridgeRealPages.register(on: fixtureServer)
+    }
+
+    /// The ref on the line `<ref> <role> "<name>"` of a snapshot (removed `- ` diff lines are skipped, #1456).
+    func realRef(_ role: String, _ name: String, in text: String) -> String? {
+        let escaped = NSRegularExpression.escapedPattern(for: name)
+        let pattern = try! NSRegularExpression(pattern: #"(?m)^(?!- )[ +]*([a-z]+\d+) "# + role + #" ""# + escaped + #"""#)
+        guard let match = pattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              let range = Range(match.range(at: 1), in: text) else { return nil }
+        return String(text[range])
+    }
+
+    /// The body of the single `<untrusted nonce>` block of a reply (nil when there isn't exactly one).
+    func untrustedBody(_ text: String) -> String? {
+        let pattern = try! NSRegularExpression(pattern: #"<untrusted nonce="([0-9a-f]{16})">\n([\s\S]*?)\n</untrusted nonce="\1">"#)
+        let matches = pattern.matches(in: text, range: NSRange(text.startIndex..., in: text))
+        guard matches.count == 1, let range = Range(matches[0].range(at: 2), in: text) else { return nil }
+        return String(text[range])
+    }
+
+    /// The agent tab of the MCP session (the bridge's handle lists it).
+    func realAgentTab() async throws -> WebKitTab {
+        let server = try XCTUnwrap(AgentMCPServer.liveServers.first)
+        let session = try XCTUnwrap(server.session)
+        let tabs = try await session.tabs()
+        let id = try XCTUnwrap(tabs.first(where: \.isAgentControlled)?.tab, "the session has an agent tab")
+        return try XCTUnwrap(AgentTabLookup.tab(id))
+    }
+
+    /// The page's own value of a JS expression (page world), read by the test, not through the bridge.
+    func pageValue(_ tab: WebKitTab, _ js: String) async throws -> Any? {
+        let webView = try XCTUnwrap(tab.webView)
+        return try await webView.evaluateJavaScript(js)
+    }
+
+    func submittedQueries() -> [String] {
+        fixtureServer.recordedRequests.filter { $0.path == BridgeRealPages.submitted }.map(\.query)
+    }
+
+    /// Presses a button of the grant card (safety's) the way a click does.
+    func pressGrantCard(_ identifier: String) async throws {
+        let safety = try XCTUnwrap(AgentSafety.shared)
+        _ = await waitUntil(timeout: 10) { safety.presenter.shownCard != nil }
+        let card = try XCTUnwrap(safety.presenter.shownCard, "the grant card appears")
+        try await Task.sleep(for: .milliseconds(120))  // past the (short) guard
+        let window = try XCTUnwrap(card.window)
+        let button = try XCTUnwrap(driver.findViews(identifier: identifier, in: window).first as? NSControl, "no \(identifier)")
+        window.layoutIfNeeded()
+        let point = window.contentView?.superview?.convert(windowCenter(of: button), from: nil) ?? .zero
+        XCTAssertTrue(window.contentView?.hitTest(point) === button, "\(identifier) is what the window hit-tests at its centre")
+        button.performClick(nil)
+    }
+
+    private func milliseconds(since start: Date) -> Int { Int((Date().timeIntervalSince(start) * 1000).rounded()) }
+
+    // MARK: MCP
+
+    /// navigate, read (real refs, wrapped), click (diff + request + DOM), type, fill, select, key Enter (a submit the
+    /// fixture sees), find, batch, wait, screenshot (a real PNG through resources/read), console; then the hard blocks:
+    /// typing into a password field is refused with nothing reaching the page, and an ungranted cross-origin navigate is
+    /// refused when the user denies the card.
+    func testRealDriverThroughMCP() async throws {
+        try useRealDriver()
+        try await startAgents()
+        try await grantFixtureOrigin()
+        allowAlways("claude code", name: "Claude Code")
+        let client = try mcpClient()
+        _ = await client.initialize()
+        let pageURL = fixtureURL(BridgeRealPages.page).absoluteString
+
+        // navigate.
+        let navigate = try required(await client.call("navigate", ["url": pageURL]))
+        XCTAssertFalse(navigate.isToolError, navigate.resultText)
+        XCTAssertTrue(navigate.resultText.hasPrefix("ok navigate"), navigate.resultText)
+        XCTAssertEqual(fixtureServer.requestCount(matchingPath: BridgeRealPages.page), 1)
+        let tab = try await realAgentTab()
+        XCTAssertTrue(AgentServices.shared.driver is AgentDriver, "still the real driver")
+        XCTAssertNotNil(tab.webView?.window, "the agent tab is shown in a window (real input needs one)")
+
+        // read: real refs from the real snapshot, inside one untrusted block.
+        var started = Date()
+        let read = try required(await client.call("read"))
+        let readMs = milliseconds(since: started)
+        XCTAssertFalse(read.isToolError, read.resultText)
+        XCTAssertTrue(read.resultText.hasPrefix("snapshot r"), read.resultText)
+        let snapshot = try XCTUnwrap(untrustedBody(read.resultText), "one untrusted block: \(read.resultText)")
+        XCTAssertTrue(snapshot.hasPrefix("page r"), snapshot)
+        XCTAssertTrue(snapshot.contains("\"Bridge Real\""), snapshot)
+        XCTAssertTrue(snapshot.contains("Ready"), snapshot)
+        let go = try XCTUnwrap(realRef("button", "Go", in: snapshot), snapshot)
+        let name = try XCTUnwrap(realRef("textbox", "Name", in: snapshot), snapshot)
+        let city = try XCTUnwrap(realRef("textbox", "City", in: snapshot), snapshot)
+        let colour = try XCTUnwrap(realRef("combobox", "Colour", in: snapshot), snapshot)
+        let secret = try XCTUnwrap(realRef("textbox", "Secret", in: snapshot), snapshot)
+        XCTAssertTrue(go.hasPrefix("b") && name.hasPrefix("t") && colour.hasPrefix("s"), "\(go) \(name) \(colour)")
+        let readBytes = read.resultText.utf8.count
+        print("AGENT-METRIC bridge.real.mcp.read roundTripMs=\(readMs) replyBytes=\(readBytes)")
+
+        // click: the reply's diff shows the change, the fixture saw the request, a fresh read shows the new text.
+        started = Date()
+        let click = try required(await client.call("click", ["ref": go]))
+        let clickMs = milliseconds(since: started)
+        XCTAssertFalse(click.isToolError, click.resultText)
+        XCTAssertTrue(click.resultText.hasPrefix("ok click \(go)"), click.resultText)
+        let diff = try XCTUnwrap(untrustedBody(click.resultText), "the diff is wrapped: \(click.resultText)")
+        XCTAssertTrue(diff.contains("Clicked 1"), diff)
+        print("AGENT-METRIC bridge.real.mcp.click roundTripMs=\(clickMs) replyBytes=\(click.resultText.utf8.count)")
+        let sawClick = await waitUntil(timeout: 5) { self.fixtureServer.requestCount(matchingPath: BridgeRealPages.clicked) == 1 }
+        XCTAssertTrue(sawClick, "the page's click handler ran once (fixture request)")
+        let afterClick = try required(await client.call("read"))
+        XCTAssertTrue(afterClick.resultText.contains("Clicked 1"), afterClick.resultText)
+        let status = try await pageValue(tab, "document.getElementById('status').textContent") as? String
+        XCTAssertEqual(status, "Clicked 1")
+
+        // wait: text the click scheduled 300 ms later.
+        let wait = try required(await client.call("wait", ["wait": ["kind": "text", "value": "Late done"], "timeout": 5]))
+        XCTAssertFalse(wait.isToolError, wait.resultText)
+        let late = try await pageValue(tab, "document.getElementById('late').textContent") as? String
+        XCTAssertEqual(late, "Late done")
+        let waitTimeout = try required(await client.call("wait", ["wait": ["kind": "text", "value": "Never shown"], "timeout": 0.5]))
+        XCTAssertTrue(waitTimeout.isToolError, waitTimeout.resultText)
+        XCTAssertTrue(waitTimeout.resultText.hasPrefix("timeout:"), waitTimeout.resultText)
+
+        // type, fill, select.
+        let typed = try required(await client.call("type", ["ref": name, "text": "Ada"]))
+        XCTAssertFalse(typed.isToolError, typed.resultText)
+        XCTAssertTrue(typed.resultText.hasPrefix("ok type \(name)"), typed.resultText)
+        let nameValue = try await pageValue(tab, "document.querySelector('[name=name]').value") as? String
+        XCTAssertEqual(nameValue, "Ada")
+        let fill = try required(await client.call("fill", ["fields": [["ref": name, "value": "Grace"], ["ref": city, "value": "London"]]]))
+        XCTAssertFalse(fill.isToolError, fill.resultText)
+        let filled = try await pageValue(tab, "[document.querySelector('[name=name]').value, document.querySelector('[name=city]').value].join('|')") as? String
+        XCTAssertEqual(filled, "Grace|London")
+        let select = try required(await client.call("select", ["ref": colour, "values": ["Blue"]]))
+        XCTAssertFalse(select.isToolError, select.resultText)
+        let chosen = try await pageValue(tab, "document.querySelector('[name=colour]').value") as? String
+        XCTAssertEqual(chosen, "Blue")
+        let afterForm = try required(await client.call("read"))
+        XCTAssertTrue(afterForm.resultText.contains("London"), afterForm.resultText)
+
+        // key Enter in the focused field submits the form: the fixture sees the GET with every value.
+        XCTAssertEqual(submittedQueries(), [])
+        let focus = try required(await client.call("click", ["ref": city]))
+        XCTAssertFalse(focus.isToolError, focus.resultText)
+        let enter = try required(await client.call("key", ["key": "Enter"]))
+        XCTAssertFalse(enter.isToolError, enter.resultText)
+        XCTAssertTrue(enter.resultText.hasPrefix("ok key"), enter.resultText)
+        let submitted = await waitUntil(timeout: 5) { !self.submittedQueries().isEmpty }
+        XCTAssertTrue(submitted, "Enter submitted the form")
+        XCTAssertEqual(submittedQueries().first, "name=Grace&city=London&colour=Blue")
+
+        // Back to the page (a new document: refs from a fresh read).
+        let back = try required(await client.call("navigate", ["url": pageURL]))
+        XCTAssertFalse(back.isToolError, back.resultText)
+        let fresh = try required(await client.call("read"))
+        let freshSnapshot = try XCTUnwrap(untrustedBody(fresh.resultText), fresh.resultText)
+        let go2 = try XCTUnwrap(realRef("button", "Go", in: freshSnapshot), freshSnapshot)
+        let name2 = try XCTUnwrap(realRef("textbox", "Name", in: freshSnapshot), freshSnapshot)
+        let secret2 = try XCTUnwrap(realRef("textbox", "Secret", in: freshSnapshot), freshSnapshot)
+        XCTAssertNotEqual(go2, go, "a new document never reuses a ref")
+        XCTAssertNotEqual(secret2, secret)
+        let tabNow = try await realAgentTab()
+
+        // find.
+        let find = try required(await client.call("find", ["query": "Go"]))
+        XCTAssertFalse(find.isToolError, find.resultText)
+        XCTAssertTrue(find.resultText.hasPrefix("find r"), find.resultText)
+        let found = try XCTUnwrap(untrustedBody(find.resultText), find.resultText)
+        XCTAssertTrue(found.contains(go2), found)
+
+        // batch: type then click, one reply.
+        let batch = try required(await client.call("batch", ["steps": [["tool": "type", "ref": name2, "text": "Batch"],
+                                                                      ["tool": "click", "ref": go2]]]))
+        XCTAssertFalse(batch.isToolError, batch.resultText)
+        XCTAssertTrue(batch.resultText.hasPrefix("ok batch"), batch.resultText)
+        let batchState = try await pageValue(tabNow, "document.querySelector('[name=name]').value + '|' + document.getElementById('status').textContent") as? String
+        XCTAssertEqual(batchState, "Batch|Clicked 1")
+
+        // console: the page's own lines, wrapped.
+        let console = try required(await client.call("console"))
+        XCTAssertFalse(console.isToolError, console.resultText)
+        let lines = try XCTUnwrap(untrustedBody(console.resultText), console.resultText)
+        XCTAssertTrue(lines.contains("go clicked 1"), lines)
+        print("AGENT-METRIC bridge.real.mcp.console replyBytes=\(console.resultText.utf8.count)")
+
+        // screenshot: a resource link whose blob is a real PNG of the page.
+        let shot = try required(await client.call("screenshot"))
+        XCTAssertFalse(shot.isToolError, shot.resultText)
+        let uri = try XCTUnwrap(shot.blocks(ofType: "resource_link").first?["uri"] as? String, shot.resultText)
+        let readShot = await client.request("resources/read", ["uri": uri])
+        let contents = ((readShot?["result"] as? [String: Any])?["contents"] as? [[String: Any]]) ?? []
+        XCTAssertEqual(contents.first?["mimeType"] as? String, "image/png")
+        let png = try XCTUnwrap((contents.first?["blob"] as? String).flatMap { Data(base64Encoded: $0) }, "a base64 blob")
+        XCTAssertEqual(Array(png.prefix(8)), [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A], "PNG signature")
+        XCTAssertGreaterThan(png.count, 1_000, "a real picture, not a placeholder")
+        let width = png.count >= 24 ? png[16..<20].reduce(0) { $0 << 8 | Int($1) } : 0
+        let height = png.count >= 24 ? png[20..<24].reduce(0) { $0 << 8 | Int($1) } : 0
+        XCTAssertGreaterThan(width, 100)
+        XCTAssertGreaterThan(height, 100)
+        XCTAssertLessThanOrEqual(width, 1_280, "scaled to ≤ 1,280 px")
+        XCTAssertTrue(shot.resultText.hasPrefix("screenshot \(width)x\(height) px, \(png.count) bytes"), shot.resultText)
+        print("AGENT-METRIC bridge.real.mcp.screenshot pngBytes=\(png.count) size=\(width)x\(height)")
+
+        // Hard block: typing into the password field is refused before any key reaches the page.
+        let password = try required(await client.call("type", ["ref": secret2, "text": "hunter2"]))
+        XCTAssertTrue(password.isToolError, password.resultText)
+        XCTAssertTrue(password.resultText.hasPrefix("blocked:"), password.resultText)
+        let pwState = try await pageValue(tabNow, "document.getElementById('pw').value.length + '|' + (window.pwEvents || 0)") as? String
+        XCTAssertEqual(pwState, "0|0", "no character and no key event reached the password field")
+        let fillPassword = try required(await client.call("fill", ["fields": [["ref": name2, "value": "x"], ["ref": secret2, "value": "y"]]]))
+        XCTAssertTrue(fillPassword.isToolError, fillPassword.resultText)
+        XCTAssertTrue(fillPassword.resultText.hasPrefix("blocked:"), fillPassword.resultText)
+        let afterFill = try await pageValue(tabNow, "document.querySelector('[name=name]').value + '|' + document.getElementById('pw').value.length") as? String
+        XCTAssertEqual(afterFill, "Batch|0", "a fill with a password field changes nothing")
+
+        // Hard block: an ungranted cross-origin navigate asks; denied, nothing is loaded.
+        let other = fixtureServer.secondaryBaseURL.appendingPathComponent("bridge/real").absoluteString
+        let otherID = client.send("tools/call", ["name": "navigate", "arguments": ["url": other]])
+        try await pressGrantCard("aere.agentGrant.deny")
+        let refused = try required(await client.response(otherID, timeout: 15)?["result"] as? [String: Any])
+        XCTAssertTrue(refused.isToolError, refused.resultText)
+        XCTAssertTrue(refused.resultText.hasPrefix("notGranted:"), refused.resultText)
+        XCTAssertEqual(fixtureServer.requestCount(matchingPath: BridgeRealPages.page, origin: .secondary), 0, "nothing was loaded")
+        XCTAssertEqual(tabNow.state.currentItemURL.flatMap { AgentOrigin.string(of: $0) }, originA, "the tab stayed on the granted page")
+    }
+
+    // MARK: Command line
+
+    /// `aere navigate` / `aere read` / `aere click <ref>` / `aere batch file.json` on the real page.
+    func testRealDriverThroughCommandLine() async throws {
+        try useRealDriver()
+        try await startAgents()
+        try await grantFixtureOrigin()
+        allowAlways(cliClientID, name: "Aere Browser Dev (aere command line)")
+
+        let navigate = try await runCLI(["navigate", fixtureURL(BridgeRealPages.page).absoluteString])
+        XCTAssertEqual(navigate.code, 0, navigate.stderr)
+        XCTAssertTrue(navigate.stdout.hasPrefix("ok navigate"), navigate.stdout)
+
+        var started = Date()
+        let read = try await runCLI(["read"])
+        let readMs = milliseconds(since: started)
+        XCTAssertEqual(read.code, 0, read.stderr)
+        let snapshot = try XCTUnwrap(untrustedBody(read.stdout), read.stdout)
+        let go = try XCTUnwrap(realRef("button", "Go", in: snapshot), snapshot)
+        let name = try XCTUnwrap(realRef("textbox", "Name", in: snapshot), snapshot)
+        let colour = try XCTUnwrap(realRef("combobox", "Colour", in: snapshot), snapshot)
+        print("AGENT-METRIC bridge.real.cli.read roundTripMs=\(readMs) replyBytes=\(read.stdout.utf8.count)")
+
+        started = Date()
+        let click = try await runCLI(["click", go])
+        let clickMs = milliseconds(since: started)
+        XCTAssertEqual(click.code, 0, click.stderr)
+        XCTAssertTrue(click.stdout.hasPrefix("ok click \(go)"), click.stdout)
+        XCTAssertTrue(click.stdout.contains("Clicked 1"), "the diff shows the change: \(click.stdout)")
+        print("AGENT-METRIC bridge.real.cli.click roundTripMs=\(clickMs) replyBytes=\(click.stdout.utf8.count)")
+        let sawClick = await waitUntil(timeout: 5) { self.fixtureServer.requestCount(matchingPath: BridgeRealPages.clicked) == 1 }
+        XCTAssertTrue(sawClick, "the click reached the page")
+
+        // batch from a file: type + select + Enter in the name field submits the form.
+        let steps = #"{"steps":[{"tool":"type","ref":"\#(name)","text":"Cli"},{"tool":"select","ref":"\#(colour)","values":["Green"]},"#
+            + #"{"tool":"click","ref":"\#(name)"},{"tool":"key","key":"Enter"}]}"#
+        try steps.write(to: tempHome.appendingPathComponent("real-steps.json"), atomically: true, encoding: .utf8)
+        let batch = try await runCLI(["batch", "real-steps.json"])
+        XCTAssertEqual(batch.code, 0, batch.stderr)
+        XCTAssertTrue(batch.stdout.hasPrefix("ok batch"), batch.stdout)
+        let submitted = await waitUntil(timeout: 5) { !self.submittedQueries().isEmpty }
+        XCTAssertTrue(submitted, "the batch's Enter submitted the form")
+        XCTAssertEqual(submittedQueries().first, "name=Cli&city=&colour=Green")
+
+        // The page after the batch: read through the command line shows the submitted page.
+        let after = try await runCLI(["read"])
+        XCTAssertEqual(after.code, 0, after.stderr)
+        XCTAssertTrue(after.stdout.contains("Submitted"), after.stdout)
+
+        // A stale ref (the old document's) is an actionable error, exit 1.
+        let stale = try await runCLI(["click", go])
+        XCTAssertEqual(stale.code, 1, stale.stdout)
+        XCTAssertTrue(stale.stderr.hasPrefix("staleRef:"), stale.stderr)
+    }
+}

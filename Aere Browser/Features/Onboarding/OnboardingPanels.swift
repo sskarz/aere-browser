@@ -253,6 +253,17 @@ final class OnboardingImportPanel: NSView {
 
 // MARK: - Customize
 
+/// (M18) An opt-in row a feature adds under "Use on-device AI" in Customize (Agents: "Use your coding agents in Aere").
+/// Rows come from `OnboardingCustomizePanel.extraRowFactories`, one fresh row per panel.
+@MainActor
+protocol OnboardingExtraRow: AnyObject {
+    var view: NSView { get }
+    /// Height at `width` (the form's toggle column: from the toggle's left edge to the form's right edge).
+    func height(forWidth width: CGFloat) -> CGFloat
+    /// Onboarding ended (after the first-run browser window opened); `completed` false when skipped.
+    func onboardingDidFinish(completed: Bool)
+}
+
 final class OnboardingCustomizePanel: NSView, NSTextFieldDelegate {
     var onSpaceName: ((String) -> Void)?
     var onSpaceTheme: ((SpaceTheme) -> Void)?
@@ -295,6 +306,11 @@ final class OnboardingCustomizePanel: NSView, NSTextFieldDelegate {
     let suggestionsNote = ScribbleLabels.body("", size: 12)
     private let aiLabel = ScribbleLabels.body("Use on-device AI", size: 13, swatch: .ink, weight: .medium)
     let aiNote = ScribbleLabels.body("Runs on this Mac only; nothing is sent to Apple.", size: 12)
+
+    /// (M18) Set once at launch by feature areas (`AgentSettingsFeature.install()`); each panel makes its rows from them.
+    static var extraRowFactories: [@MainActor () -> OnboardingExtraRow] = []
+    /// This panel's extra rows, in factory order (placed after the AI note).
+    private(set) var extraRows: [OnboardingExtraRow] = []
 
     private static func label(_ text: String) -> NSTextField {
         ScribbleLabels.body(text, size: 13, swatch: .inkSecondary, weight: .semibold)
@@ -340,6 +356,8 @@ final class OnboardingCustomizePanel: NSView, NSTextFieldDelegate {
                                blockingLabel, filterListsToggle, filterListsLabel, privacyDefaultsNote, searchSuggestionsToggle, suggestionsLabel, suggestionsNote, aiToggle, aiLabel, aiNote, defaultBrowserButton, defaultBrowserNote, preview]
             + swatches + engineChips
         for view in views { addSubview(view) }
+        extraRows = Self.extraRowFactories.map { $0() }
+        for row in extraRows { addSubview(row.view) }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -468,14 +486,28 @@ final class OnboardingCustomizePanel: NSView, NSTextFieldDelegate {
         let formHeight = defaultBrowserNote.frame.maxY
         let previewX = formWidth + 36
         let previewWidth = max(120, bounds.width - previewX)
-        let previewHeight = min(bounds.height - 20, previewWidth * 300 / 440)
+        // (M18) Extra rows sit under the preview: the form has no room left at 540 stage points (#1410), so the
+        // preview gives up the height they need.
+        let rowHeights = extraRows.map { $0.height(forWidth: previewWidth) }
+        let rowsHeight = rowHeights.reduce(0) { $0 + $1 + 12 }
+        let previewHeight = max(80, min(bounds.height - 20 - rowsHeight, previewWidth * 300 / 440))
+        let columnHeight = previewHeight + rowsHeight
         // The form and the preview are centred on each other, and the pair is centred in the panel (instead of
         // hugging the caption and leaving the lower third empty).
-        let blockHeight = max(formHeight, previewHeight)
+        let blockHeight = max(formHeight, columnHeight)
         let dy = max(0, ((bounds.height - blockHeight) / 2).rounded())
         let formDY = dy + ((blockHeight - formHeight) / 2).rounded()
-        for view in subviews where view !== preview { view.frame.origin.y += formDY }
-        preview.frame = NSRect(x: previewX, y: dy + ((blockHeight - previewHeight) / 2).rounded(), width: previewWidth,
-                               height: previewHeight)
+        let extraViews = extraRows.map(\.view)
+        for view in subviews where view !== preview && !extraViews.contains(where: { $0 === view }) {
+            view.frame.origin.y += formDY
+        }
+        let columnY = dy + ((blockHeight - columnHeight) / 2).rounded()
+        preview.frame = NSRect(x: previewX, y: columnY, width: previewWidth, height: previewHeight)
+        var rowY = preview.frame.maxY
+        for (row, height) in zip(extraRows, rowHeights) {
+            rowY += 12
+            row.view.frame = NSRect(x: previewX, y: rowY, width: previewWidth, height: height)
+            rowY += height
+        }
     }
 }

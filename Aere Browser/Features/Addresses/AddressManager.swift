@@ -192,6 +192,7 @@ final class AddressManager {
     func tab(_ tab: WebKitTab, didSubmitAddress fields: [AddressFieldKind: String], optOut: Bool, origin: String) {
         guard isEnabled else { return record("refused off") }
         guard !tab.profile.isIncognito else { return record("refused incognito") }
+        guard !tab.isAgentControlled else { return record("refused agent tab") }  // (M18) no autofill in agent tabs
         guard AddressPolicy.allows(origin: origin) else { return record("refused origin") }
         guard !optOut else { return record("refused autocomplete-off") }
         let profileID = tab.profile.id
@@ -246,7 +247,7 @@ final class AddressManager {
     /// for it — never in incognito, never when the setting is off, never for a page without keyboard focus.
     func tab(_ tab: WebKitTab, didFocusAddressField kind: AddressFieldKind, at rect: CGRect, origin: String, sequence: Int,
              document: String) {
-        guard isEnabled, !tab.profile.isIncognito, AddressPolicy.allows(origin: origin),
+        guard isEnabled, !tab.profile.isIncognito, !tab.isAgentControlled, AddressPolicy.allows(origin: origin),
               PasswordPolicy.origin(of: tab.webView?.url) == origin, PasswordManager.pageHasKeyboardFocus(tab) else {
             tab.state.addressSuggestions = nil
             return
@@ -268,7 +269,7 @@ final class AddressManager {
     func fill(_ address: SavedAddress, for suggestions: AddressSuggestions, in tab: WebKitTab) {
         tab.state.addressSuggestions = nil
         let origin = suggestions.origin
-        guard isEnabled, !tab.profile.isIncognito, address.profileID == tab.profile.id,
+        guard isEnabled, !tab.profile.isIncognito, !tab.isAgentControlled, address.profileID == tab.profile.id,
               PasswordPolicy.origin(of: tab.webView?.url) == origin else {
             record("fill refused")
             return

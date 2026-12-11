@@ -1,0 +1,228 @@
+//
+//  AgentsInlineCard.swift
+//  Aere Browser
+//
+//  (M18 Phase 4, settings-ui) The in-page cards of Settings ▸ Agents (Connect preview, signed-in-sessions consent) and
+//  the small layout helpers the sections share. A card is a Scribble card drawn inside the page (no sheet, no alert):
+//  its two buttons ignore presses for the first `AgentSettingsHooks.answerDelay` (0.5 s) after it was shown, like every
+//  guarded card (a page, a script or a double click can't answer it before the user has seen it). Esc cancels at once
+//  (cancelling is the safe answer).
+//
+
+import AppKit
+import Foundation
+
+@MainActor
+enum AgentsLayout {
+    static let inset: CGFloat = 28
+
+    static func wrap(_ label: NSTextField) {
+        label.lineBreakMode = .byWordWrapping
+        label.maximumNumberOfLines = 0
+    }
+
+    static func height(of label: NSTextField, width: CGFloat) -> CGFloat {
+        guard !label.isHidden, !label.stringValue.isEmpty, width > 10 else { return 0 }
+        label.preferredMaxLayoutWidth = width
+        return ceil(label.sizeThatFits(NSSize(width: width, height: .greatestFiniteMagnitude)).height)
+    }
+
+    /// A label whose accessibility value is set apart from its text (an `NSTextField` reports its text as its value).
+    static func valueLabel(_ text: String = "", size: CGFloat = 12, swatch: AereTheme.Swatch = .inkSecondary,
+                           weight: NSFont.Weight = .regular) -> AgentsValueLabel {
+        let label = AgentsValueLabel(labelWithString: text)
+        label.font = AereTheme.nsBodyFont(size: size, weight: weight)
+        label.textColor = swatch.nsColor
+        label.lineBreakMode = .byTruncatingTail
+        return label
+    }
+
+    /// Makes a label a read-only accessibility element with `value` as its accessibility value.
+    static func expose(_ label: NSTextField, _ identifier: String, value: String? = nil) {
+        ScribbleLabels.identify(label, identifier)
+        label.setAccessibilityElement(true)
+        if let label = label as? AgentsValueLabel { label.expose(value: value ?? label.stringValue) }
+        else { label.setAccessibilityValue(value ?? label.stringValue) }
+    }
+
+    /// Switches the controls inside `view` on or off (labels stay as they are); the view dims while off.
+    static func setControls(in view: NSView, enabled: Bool) {
+        for subview in view.subviews {
+            if let button = subview as? NSButton { button.isEnabled = enabled }
+            else if let field = subview as? NSTextField, field.isEditable { field.isEnabled = enabled }
+            setControls(in: subview, enabled: enabled)
+        }
+        view.alphaValue = enabled ? 1 : 0.55
+    }
+}
+
+final class AgentsValueLabel: NSTextField {
+    private var exposed: String?
+
+    func expose(value: String) { exposed = value }
+
+    override func accessibilityValue() -> String? { exposed ?? stringValue }
+}
+
+final class AgentsInlineCardView: ScribbleDrawnView {
+    let titleLabel = ScribbleLabels.body("", size: 13, swatch: .ink, weight: .semibold)
+    let bodyLabel = ScribbleLabels.body("", size: 12, swatch: .ink)
+    let detailLabel = ScribbleLabels.body("", size: 11.5, swatch: .inkSecondary)
+    let errorLabel = ScribbleLabels.body("", size: 12, swatch: .accent)
+    let primaryButton: ScribbleNSButton
+    let secondaryButton: ScribbleNSButton
+    var onPrimary: (() -> Void)?
+    var onSecondary: (() -> Void)?
+    /// Presses that arrived inside the guard window and were ignored (tests).
+    private(set) var ignoredPresses = 0
+    private var shownAt: TimeInterval = 0
+    private let seed: Int
+
+    init(identifier: String, primaryID: String, primaryTitle: String, secondaryID: String, secondaryTitle: String) {
+        primaryButton = ScribbleNSButton.make(primaryTitle, identifier: primaryID, style: .primary, target: nil, action: nil)
+        secondaryButton = ScribbleNSButton.make(secondaryTitle, identifier: secondaryID, target: nil, action: nil)
+        seed = AereTheme.seed(for: identifier)
+        super.init(frame: .zero)
+        primaryButton.target = self
+        primaryButton.action = #selector(primaryPressed)
+        secondaryButton.target = self
+        secondaryButton.action = #selector(secondaryPressed)
+        ScribbleLabels.identify(self, identifier, label: titleLabel.stringValue)
+        for label in [bodyLabel, detailLabel, errorLabel] { AgentsLayout.wrap(label) }
+        AgentsLayout.wrap(titleLabel)
+        detailLabel.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+        for view in [titleLabel, bodyLabel, detailLabel, errorLabel, primaryButton, secondaryButton] as [NSView] { addSubview(view) }
+        isHidden = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+
+    /// Shows the card and (re)starts the press guard.
+    func present() {
+        shownAt = ProcessInfo.processInfo.systemUptime
+        ignoredPresses = 0
+        isHidden = false
+        needsLayout = true
+        window?.makeFirstResponder(self)
+    }
+
+    func dismiss() {
+        isHidden = true
+        if window?.firstResponder === self { window?.makeFirstResponder(nil) }
+    }
+
+    var acceptsAnswer: Bool {
+        ProcessInfo.processInfo.systemUptime - shownAt >= AgentSettingsHooks.answerDelay
+    }
+
+    @objc private func primaryPressed() {
+        guard acceptsAnswer else { ignoredPresses += 1; return }
+        onPrimary?()
+    }
+
+    @objc private func secondaryPressed() {
+        guard acceptsAnswer else { ignoredPresses += 1; return }
+        onSecondary?()
+    }
+
+    override func cancelOperation(_ sender: Any?) { onSecondary?() }
+
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 { cancelOperation(nil) } else { super.keyDown(with: event) }
+    }
+
+    // MARK: Layout
+
+    private let pad: CGFloat = 14
+    private let shadowSize = AereTheme.shadowOffset
+
+    func height(forWidth width: CGFloat) -> CGFloat {
+        guard !isHidden else { return 0 }
+        return plan(width: width, apply: false)
+    }
+
+    override func layout() {
+        super.layout()
+        _ = plan(width: bounds.width, apply: true)
+    }
+
+    @discardableResult
+    private func plan(width: CGFloat, apply: Bool) -> CGFloat {
+        let inner = width - 2 * pad - shadowSize
+        var y = pad
+        for label in [titleLabel, bodyLabel, detailLabel, errorLabel] {
+            let height = AgentsLayout.height(of: label, width: inner)
+            guard height > 0 else { continue }
+            if apply { label.frame = NSRect(x: pad, y: y, width: inner, height: height) }
+            y += height + 6
+        }
+        y += 4
+        let primary = primaryButton.intrinsicContentSize
+        let secondary = secondaryButton.intrinsicContentSize
+        if apply {
+            secondaryButton.frame = NSRect(x: pad + inner - secondary.width, y: y, width: secondary.width, height: secondary.height)
+            primaryButton.frame = NSRect(x: secondaryButton.frame.minX - 8 - primary.width, y: y, width: primary.width,
+                                         height: primary.height)
+        }
+        return y + max(primary.height, secondary.height) + pad + shadowSize
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        ScribbleCardPainter.drawCard(ctx, rect: NSRect(x: 2, y: 2, width: bounds.width - 4 - shadowSize, height: bounds.height - 4 - shadowSize),
+                                     seed: seed, dark: dark)
+    }
+}
+
+/// A section of the Agents page: a header, content, its own height. The page lays sections out in order.
+@MainActor
+class AgentsSectionView: NSView {
+    var onNeedsRelayout: (() -> Void)?
+    /// Whether the master switch is on (controls dim while it is off; the sections stay findable).
+    private(set) var agentsOn = false
+    private var appliedState: Bool?
+    let headerLabel: NSTextField
+
+    init(title: String, identifier: String) {
+        headerLabel = ScribbleLabels.body(title, size: 15, swatch: .ink, weight: .semibold)
+        super.init(frame: .zero)
+        ScribbleLabels.identify(self, identifier, label: title)
+        addSubview(headerLabel)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+
+    /// Re-reads settings (cheap, synchronous); starts a load only when the section has never loaded or is stale.
+    func refresh() {}
+
+    /// Called by the page with the master switch's state; loads start here when `on` and the page is in a window.
+    func setAgentsOn(_ on: Bool) {
+        guard on != appliedState else { return }
+        appliedState = on
+        agentsOn = on
+        AgentsLayout.setControls(in: self, enabled: on)
+        refresh()
+    }
+
+    func height(forWidth width: CGFloat) -> CGFloat { 0 }
+
+    func relayout() {
+        needsLayout = true
+        onNeedsRelayout?()
+    }
+
+    /// Scrolls the Settings window so `view` is visible.
+    func reveal(_ view: NSView) {
+        var ancestor: NSView? = superview
+        while let current = ancestor {
+            if let tabs = current as? AereSettingsTabsView { tabs.scrollToVisible(view); return }
+            ancestor = current.superview
+        }
+    }
+}

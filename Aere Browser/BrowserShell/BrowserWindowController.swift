@@ -220,7 +220,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
         commandBar.spacesProvider = { [weak self] in
             guard let self else { return [] }
-            return self.workspace.spaces.filter { $0.id != self.currentSpaceID }.map { ($0.id, $0.name) }
+            return self.workspace.visibleSpaces.filter { $0.id != self.currentSpaceID }.map { ($0.id, $0.name) }
         }
         if let store = workspace.store, !workspace.isIncognito {
             commandBar.historyProvider = { [weak self] text in
@@ -1017,7 +1017,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     func workspaceDidChange(_ workspace: Workspace) {
         // (#480) A Space deleted under a swipe or slide ends it (before the sidebar is rebuilt).
         spaceSlide.workspaceChanged()
-        if workspace.space(currentSpaceID) == nil, let fallback = workspace.spaces.first {
+        if workspace.space(currentSpaceID) == nil, let fallback = workspace.visibleSpaces.first {
             // (M7) The Space (or its whole profile) was deleted under this window: whatever was open over it —
             // a Peek of that profile's pages, an extension popup, the Command Bar, the find bar — goes with it.
             commandBar.dismiss()
@@ -1289,7 +1289,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                 return .init(id: item.id, kind: .folder(name: item.title, isExpanded: item.isExpanded), depth: 0)
             }
         }
-        content.spaces = workspace.spaces.map { space in
+        content.spaces = workspace.visibleSpaces.map { space in
             if let preview = spaceColorPreview, preview.spaceID == space.id {
                 return .init(id: space.id, name: space.name, theme: preview.theme, color: preview.color, icon: space.icon)
             }
@@ -1461,6 +1461,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             askAI(destination)
         case .open(let url):
             if mode == .currentTab, let selectedTab {
+                // (M18) The user chose this address for an agent-controlled tab: Agents/Sessions grants read on it.
+                if let tab = selectedTab as? WebKitTab, tab.isAgentControlled { AgentNavigationHooks.userTypedAddress?(tab, url) }
                 selectedTab.load(url)
             } else {
                 openTab(url: url)
@@ -1990,7 +1992,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         guard !isIncognito else { return }
         commandBar.dismiss()
         let card = AirTrafficCard(atc: workspace.airTraffic) { [weak self] in
-            self?.workspace.spaces.map { (id: $0.id, name: $0.name) } ?? []
+            self?.workspace.visibleSpaces.map { (id: $0.id, name: $0.name) } ?? []
         }
         card.onCancel = { [weak self] in self?.dismissOverlay() }
         presentCard(card, .centered)
@@ -2013,7 +2015,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                 self?.showSpaceColorPicker(for: space.id)
             }
             menu.addAction("Share Space…", "aere.menu.shareSpace") { [weak self] in self?.showShareSpace(spaceID: space.id) }
-            if workspace.spaces.count > 1 {
+            if workspace.visibleSpaces.count > 1 {
                 menu.addAction("Delete Space", "aere.menu.deleteSpace") { [weak self] in
                     try? self?.workspace.deleteSpace(space.id)
                 }
@@ -2135,7 +2137,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                     self.workspace.removeFromFavorites(id, to: self.currentSpace)
                 }
             }
-            let others = workspace.spaces.filter { $0.id != currentSpaceID }
+            let others = workspace.visibleSpaces.filter { $0.id != currentSpaceID }
             if item.section != .favorite, !others.isEmpty {
                 let submenu = NSMenu()
                 for space in others {
@@ -2188,7 +2190,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         guard !isIncognito else { return }
         commandBar.dismiss()
         let editing = spaceID.flatMap(workspace.space(_:))
-        let profiles = workspace.persistentProfiles.map { (id: $0.id, name: $0.name) }
+        let profiles = workspace.visibleProfiles.map { (id: $0.id, name: $0.name) }
         let card = SpaceEditorCard(title: editing == nil ? "New Space" : "Edit Space",
                                    name: editing?.name ?? workspace.uniqueSpaceName(),
                                    theme: editing?.theme ?? SpaceTheme.allCases.first { theme in
@@ -2196,7 +2198,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                                    } ?? .paper,
                                    hasCustomColour: editing?.color != nil, icon: editing?.icon,
                                    profileID: editing?.profileID ?? currentSpace.profileID, profiles: profiles,
-                                   canDelete: editing != nil && workspace.spaces.count > 1)
+                                   canDelete: editing != nil && workspace.visibleSpaces.count > 1)
         /// Saves the editor's fields; returns the Space (new or edited), or nil after showing the error.
         let commit: (SpaceEditorCard.Result) -> UUID? = { [weak self, weak card] result in
             guard let self else { return nil }
@@ -2316,7 +2318,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     func showProfileSwitcher() {
         guard !isIncognito else { return }
         commandBar.dismiss()
-        let profiles = workspace.persistentProfiles.map { (id: $0.id, name: $0.name) }
+        let profiles = workspace.visibleProfiles.map { (id: $0.id, name: $0.name) }
         let card = ProfileSwitcherCard(profiles: profiles, currentProfileID: currentSpace.profileID)
         card.onSelectProfile = { [weak self] id in self?.switchToProfile(id) }
         card.onManage = { [weak self] in self?.showProfilesManager() }
@@ -2370,7 +2372,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     }
 
     private func profileRows() -> [ProfilesManagerCard.Row] {
-        let profiles = workspace.persistentProfiles
+        let profiles = workspace.visibleProfiles
         return profiles.map { profile in
             ProfilesManagerCard.Row(id: profile.id, name: profile.name,
                                     spaceCount: workspace.spaces.filter { $0.profileID == profile.id }.count,
@@ -2487,10 +2489,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             self.isClearingBrowsingData = true
             card.setBusy(true)
             let since = range.since()
+            let agentActivity = card.clearsAgentActivity
             Task { [weak self, weak card] in
                 guard let self else { return }
-                await self.workspace.clearBrowsingData(profileID: profileID, since: since, history: history,
-                                                       siteData: siteData, cache: cache)
+                if history || siteData || cache {
+                    await self.workspace.clearBrowsingData(profileID: profileID, since: since, history: history,
+                                                           siteData: siteData, cache: cache)
+                }
+                // (M18) "Agent activity log" ticked: the agents' audit rows in the range go too.
+                if agentActivity { await AgentDataHooks.clear(since: since) }
                 self.isClearingBrowsingData = false
                 // Still showing this card (not replaced or closed meanwhile): go back / close.
                 if let card, self.rootView.overlay?.card === card { leave() }
@@ -2811,7 +2818,9 @@ extension BrowserWindowController: BrowserShortcutHandling {
         case .removeSplitPane: removeFocusedFromSplit()
         case .toggleSidebar: toggleSidebar()
         case .reload: selectedTab?.reload()
-        case .stop: selectedTab?.stopLoading()
+        case .stop:
+            // (M18) ⌘. on an agent-controlled tab stops the agent first (Agents/Sessions answers).
+            if !AgentInputHooks.stop(selectedTab) { selectedTab?.stopLoading() }
         case .back: selectedTab?.goBack()
         case .forward: selectedTab?.goForward()
         case .recentTabs: tabSwitcher.begin(step: 1)
