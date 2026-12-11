@@ -453,7 +453,7 @@ final class MiniplayerPanel: NSPanel {
     func detachWebView() -> WKWebView? {
         cancelSnapAnimation()
         isDragging = false
-        isPinching = false; touchPinch = nil; isMagnifyDriven = false
+        isPinching = false; touchPinch = nil; isMagnifyDriven = false; cornerResize = nil
         unclampedPanOrigin = nil
         velocityBuffer.clear()
 
@@ -478,7 +478,7 @@ final class MiniplayerPanel: NSPanel {
     func present(relativeTo hostWindow: NSWindow?) {
         cancelSnapAnimation()
         isDragging = false
-        isPinching = false; touchPinch = nil; isMagnifyDriven = false
+        isPinching = false; touchPinch = nil; isMagnifyDriven = false; cornerResize = nil
         unclampedPanOrigin = nil
         velocityBuffer.clear()
         hudContainer.resetHoverState()
@@ -746,8 +746,14 @@ final class MiniplayerPanel: NSPanel {
 
     static let touchPinchThreshold: CGFloat = 0.08
     private(set) var isMagnifyDriven = false
-    private var touchPinch: (startDistance: CGFloat, startWidth: CGFloat, active: Bool)?
+    private var touchPinch: (startDistance: CGFloat, startWidth: CGFloat, active: Bool, startCentre: CGPoint?)? {
+        didSet { if touchPinch == nil { touchPinchWatchdog?.invalidate(); touchPinchWatchdog = nil } }
+    }
     var isTouchPinching: Bool { touchPinch?.active == true }
+    var hasTouchPinch: Bool { touchPinch != nil }
+    /// (Review) Ends a pinch whose last touches never came (fingers lifted where no event reached Aere).
+    private var touchPinchWatchdog: Timer?
+    static let touchPinchSilence: TimeInterval = 0.5
 
     static func acceptIndirectTouches(in view: NSView) {
         guard !(view is WKWebView) else { return }
@@ -765,37 +771,56 @@ final class MiniplayerPanel: NSPanel {
             resizeLog.notice("miniplayer touches arrived: \(touches.count, privacy: .public) on the trackpad, \(event.touches(matching: .touching, in: self.cardView).count, privacy: .public) on the card, under the pointer \(hit, privacy: .public)")
         }
         var distance: CGFloat?
+        var centre: CGPoint?
         if touches.count == 2 {
             let a = touches[0].normalizedPosition, b = touches[1].normalizedPosition
             let size = touches[0].deviceSize
             let d = hypot((a.x - b.x) * size.width, (a.y - b.y) * size.height)
-            if d.isFinite, d > 1 { distance = d }
+            if d.isFinite, d > 1 {
+                distance = d
+                centre = CGPoint(x: (a.x + b.x) / 2 * size.width, y: (a.y + b.y) / 2 * size.height)
+            }
         }
-        touchPinchUpdate(distance: distance, anchorInScreen: MiniplayerEventRouter.screenLocation(of: event))
+        touchPinchUpdate(distance: distance, centre: centre, anchorInScreen: MiniplayerEventRouter.screenLocation(of: event))
     }
 
-    /// One reading of the two fingers' distance in points on the trackpad (nil: not two fingers). Tests feed it directly.
-    func touchPinchUpdate(distance: CGFloat?, anchorInScreen: NSPoint) {
+    /// One reading of the two fingers' distance (and the point between them) in points on the trackpad (nil: not two
+    /// fingers). Tests feed it directly.
+    func touchPinchUpdate(distance: CGFloat?, centre: CGPoint? = nil, anchorInScreen: NSPoint) {
         guard let distance, cornerResize == nil, !isMagnifyDriven else {
             endTouchPinch()
             return
         }
+        armTouchPinchWatchdog()
         guard var pinch = touchPinch else {
-            touchPinch = (distance, max(1, cardView.viewportContainer.bounds.width), false)
+            touchPinch = (distance, max(1, cardView.viewportContainer.bounds.width), false, centre)
             return
         }
         if !pinch.active {
             guard abs(distance / pinch.startDistance - 1) > Self.touchPinchThreshold else { return }
+            // (Review) A two-finger pan whose fingers drift apart a little is still a pan: the spacing must have
+            // changed more than the fingers' midpoint has travelled.
+            if let start = pinch.startCentre, let centre,
+               abs(distance - pinch.startDistance) < hypot(centre.x - start.x, centre.y - start.y) {
+                return
+            }
             if isDragging { abandonPanSession() }
             noteGestureContact()
             // Start from here so the card doesn't jump by the threshold.
-            pinch = (distance, max(1, cardView.viewportContainer.bounds.width), true)
+            pinch = (distance, max(1, cardView.viewportContainer.bounds.width), true, centre)
             touchPinch = pinch
             isPinching = true
             resizeLog.notice("miniplayer pinch began (raw touches), width \(Int(pinch.startWidth))")
             return
         }
         applyPinch(proposedViewportWidth: pinch.startWidth * distance / pinch.startDistance, anchorInScreen: anchorInScreen)
+    }
+
+    private func armTouchPinchWatchdog() {
+        touchPinchWatchdog?.invalidate()
+        touchPinchWatchdog = Timer.scheduledTimer(withTimeInterval: Self.touchPinchSilence, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.endTouchPinch() }
+        }
     }
 
     private func endTouchPinch() {

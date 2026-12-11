@@ -2,7 +2,7 @@
 //  BrowserWindowController+ScreenPresence.swift
 //  Aere Browser
 //
-//  (2026-12-11) A window that leaves the screen (another macOS desktop / full-screen app, minimized, Aere hidden)
+//  (2026-12-11) A window that leaves the screen (another macOS desktop / full-screen app, or minimized)
 //  stops showing its tabs, so a playing video pops into the miniplayer as it does on a tab switch, and goes back into
 //  the page when the window is on screen again. Before this, only a tab switch counted: the selected tab's web view
 //  stayed in its pane, and the miniplayer never takes a web view its pane still shows (#1600).
@@ -17,22 +17,23 @@ extension BrowserWindowController {
     /// (Tests) Forces the window's "away from the screen" state; nil = read the real window and app.
     static var awayFromScreenOverride: [ObjectIdentifier: Bool] = [:]
 
-    /// Whether the window is off screen: not on the active macOS Space, minimized, or the app hidden. Under the XCTest
+    /// Whether the window is off screen: not on the active macOS Space, or minimized. Under the XCTest
     /// host only a test's override counts (ordered-back test windows are never moved between Spaces).
     var windowIsAwayFromScreen: Bool {
         if let forced = Self.awayFromScreenOverride[ObjectIdentifier(self)] { return forced }
         if AereLaunchOptions.current.isXCTestHost { return false }
         guard let window else { return false }
-        return window.isMiniaturized || NSApp.isHidden || (window.isVisible && !window.isOnActiveSpace)
+        // (Review) Not when Aere is hidden: ⌘H hides the miniplayer panel too, so the video would only move into a
+        // panel nobody sees.
+        return window.isMiniaturized || (window.isVisible && !window.isOnActiveSpace)
     }
 
-    /// Starts following Space changes and app hide / unhide (minimize comes through the window delegate).
+    /// Starts following Space changes (minimize, and a window moved to another desktop, come through the window
+    /// delegate).
     func startFollowingScreenPresence() {
         let workspaceCenter = NSWorkspace.shared.notificationCenter
         let names: [(NotificationCenter, Notification.Name)] = [
             (workspaceCenter, NSWorkspace.activeSpaceDidChangeNotification),
-            (.default, NSApplication.didHideNotification),
-            (.default, NSApplication.didUnhideNotification),
         ]
         screenPresenceObservers = names.map { center, name in
             center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -56,9 +57,11 @@ extension BrowserWindowController {
         guard away != isAwayFromScreen else { return }
         isAwayFromScreen = away
         screenPresenceLog.notice("window \(away ? "left" : "is back on", privacy: .public) the screen")
-        if !away {
+        if !away, cardLetGoWhileAway {
             // The card lets go of what it showed before showing it again: the miniplayer may have taken a page out of
-            // the card meanwhile, and the card skips a tab it believes it already shows (#1600).
+            // the card meanwhile, and the card skips a tab it believes it already shows (#1600). Only after a pop-out:
+            // otherwise the page would be reparented (and lose its focused field) on every return (review).
+            cardLetGoWhileAway = false
             rootView.container.suppressNextTabBlend = true
             rootView.container.show(tab: nil)
             rootView.container.suppressNextTabBlend = false
@@ -77,12 +80,17 @@ extension BrowserWindowController {
             guard let tab = workspace.items[id]?.tab as? WebKitTab else { return false }
             // The page's "in picture in picture" flag is ignored here: it can still read true from the miniplayer's
             // own earlier presentation, and the pop-out then follows a moment later (AutoPictureInPicture's watch).
+            // (Review, kept as it was) Not `pictureInPictureIsOurs`: right after the miniplayer gave a page back, the
+            // flag can read true while that check already says no, and the card then kept a page the miniplayer took
+            // a moment later (the return never re-showed it). A page in its own native PiP is the rare cost.
             var inline = tab.state.media
             inline?.isInPictureInPicture = false
             return AutoPictureInPicture.shouldPopOut(inline)
         })
     }
 
+    /// A window moved to another desktop doesn't change the active Space; its occlusion changes (review).
+    func windowDidChangeOcclusionState(_ notification: Notification) { screenPresenceMayHaveChanged() }
     func windowDidMiniaturize(_ notification: Notification) { screenPresenceMayHaveChanged() }
     func windowDidDeminiaturize(_ notification: Notification) { screenPresenceMayHaveChanged() }
 }

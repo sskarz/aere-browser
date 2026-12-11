@@ -3,7 +3,7 @@
 //  Aere BrowserE2ETests
 //
 //  (2026-12-11, owner's report) (#1600) A playing video pops into the miniplayer when its window leaves the screen
-//  (another macOS Space, minimized, app hidden), not only on a tab switch, and goes back into the page when the window
+//  (another macOS Space or minimized), not only on a tab switch, and goes back into the page when the window
 //  returns. (#1601) The miniplayer resizes by dragging any of its corners (real mouse events through the panel).
 //  The real Space switch is simulated with `BrowserWindowController.awayFromScreenOverride`: tests never move windows
 //  between the owner's Spaces.
@@ -56,6 +56,8 @@ extension MediaE2ETests {
             // A paused video stays in the page when the window leaves.
             _ = try await self.evaluateJavaScript("document.getElementById('sp-video').pause(); 0", in: env.videoWV)
             _ = await self.waitUntil(timeout: 4) { (env.video as? WebKitTab)?.state.media?.isPlaying == false }
+            env.window.makeFirstResponder(env.videoWV)
+            let paneBefore = env.videoWV.superview
             BrowserWindowController.awayFromScreenOverride[ObjectIdentifier(browser)] = true
             browser.screenPresenceMayHaveChanged()
             try await Task.sleep(for: .milliseconds(600))
@@ -63,6 +65,9 @@ extension MediaE2ETests {
             XCTAssertTrue(env.videoWV.window === env.window, "…and the page stays in the card")
             BrowserWindowController.awayFromScreenOverride[ObjectIdentifier(browser)] = false
             browser.screenPresenceMayHaveChanged()
+            // (Review) Coming back after nothing popped out leaves the page alone: not reparented, keeps the focus.
+            XCTAssertTrue(env.videoWV.superview === paneBefore, "The page isn't reparented on return")
+            XCTAssertTrue(env.window.firstResponder === env.videoWV, "The page keeps the keyboard focus on return")
         }
 
         try await scenario("Dragging a corner resizes the miniplayer; the opposite corner stays put (#1601)") {
@@ -114,7 +119,7 @@ extension MediaE2ETests {
             panel.layoutIfNeeded()
             let card0 = try XCTUnwrap(panel.cardRectOnScreen)
             let anchor = NSPoint(x: card0.midX, y: card0.midY)
-            let width0 = panel.cardView.viewportContainer.bounds.width
+            var width0 = panel.cardView.viewportContainer.bounds.width
 
             // A two-finger pan: the distance stays within the threshold, nothing resizes.
             for d in [40.0, 41.0, 39.5, 40.5, 41.5] { panel.touchPinchUpdate(distance: d, anchorInScreen: anchor) }
@@ -122,6 +127,22 @@ extension MediaE2ETests {
             XCTAssertEqual(panel.cardView.viewportContainer.bounds.width, width0, accuracy: 0.5)
             panel.touchPinchUpdate(distance: nil, anchorInScreen: anchor)
 
+            // (Review) A pan whose fingers drift 12 % apart while their midpoint travels further is still a pan.
+            for (d, x) in [(30.0, 100.0), (31.0, 110.0), (32.5, 120.0), (33.6, 130.0)] {
+                panel.touchPinchUpdate(distance: d, centre: CGPoint(x: x, y: 80), anchorInScreen: anchor)
+            }
+            XCTAssertFalse(panel.isTouchPinching, "Spacing drift during a pan doesn't start a resize")
+            XCTAssertEqual(panel.cardView.viewportContainer.bounds.width, width0, accuracy: 0.5)
+            panel.touchPinchUpdate(distance: nil, anchorInScreen: anchor)
+
+            // (Review) A pinch whose last touches never arrive ends by itself.
+            for d in [35.0, 40.0, 45.0] { panel.touchPinchUpdate(distance: d, anchorInScreen: anchor) }
+            XCTAssertTrue(panel.isTouchPinching)
+            let ended = await self.waitUntil(timeout: 3) { !panel.hasTouchPinch && !panel.isPinching }
+            XCTAssertTrue(ended, "A pinch with no more touches ends after \(MiniplayerPanel.touchPinchSilence) s")
+            let widthAfterSilence = panel.cardView.viewportContainer.bounds.width
+
+            width0 = widthAfterSilence
             // Spreading the fingers (the distances a real trackpad reported over the probe panel): the card grows by the same factor.
             for d in [35.0, 35.0, 37.0, 39.5, 42.9, 47.1, 55.5, 61.8] { panel.touchPinchUpdate(distance: d, anchorInScreen: anchor) }
             XCTAssertTrue(panel.isTouchPinching)

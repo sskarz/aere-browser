@@ -406,6 +406,13 @@ final class MiniplayerEventRouter {
     /// Returns nil when the panel took the event, the event otherwise.
     func route(_ event: NSEvent) -> NSEvent? {
         guard let panel, panel.isVisible else { return event }
+        if event.type == .gesture {
+            // (#1605, review) Raw touches arrive for every touch while the miniplayer is shown: the cheap checks
+            // come first, the window-order lookup only for touches over the card. Never consumed.
+            guard event.window !== panel else { return event }
+            if panel.hasTouchPinch || (isOverCard(event) && !isAddressedAbovePanel(event)) { panel.handleRawTouches(event) }
+            return event
+        }
         if isAddressedAbovePanel(event) { return event }
         let addressedToPanel = event.window === panel
         switch event.type {
@@ -429,11 +436,6 @@ final class MiniplayerEventRouter {
             consumedEvents += 1
             panel.handleMagnify(event)
             return nil
-        case .gesture:
-            // (#1605) Raw touches addressed to another of our windows (a browser window under the panel) while the
-            // fingers are on the card: the panel reads the pinch from them too. Never consumed.
-            if !addressedToPanel, isOverCard(event) { panel.handleRawTouches(event) }
-            return event
         case .beginGesture, .endGesture:
             // The legacy bracket around a pinch / rotate: never let the page behind start a zoom gesture.
             guard magnifyOwner == .panel || isOverCard(event), !addressedToPanel else { return event }

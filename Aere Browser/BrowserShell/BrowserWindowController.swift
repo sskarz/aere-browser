@@ -1087,9 +1087,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     private(set) var lastPictureInPictureResult: String?
     /// (M13b) Pops a playing video into PiP when its tab stops being shown here, and back when it is shown again.
     let autoPictureInPicture = AutoPictureInPicture()
-    /// (2026-12-11, #1600) The window is off screen (another macOS Space, minimized, app hidden): its playing video
+    /// (2026-12-11, #1600) The window is off screen (another macOS Space or minimized): its playing video
     /// is in the miniplayer as if its tab had been switched away from. BrowserWindowController+ScreenPresence.swift.
     var isAwayFromScreen = false
+    /// The card let go of its page while away (a video popped out); only then is it re-shown on return.
+    var cardLetGoWhileAway = false
     var screenPresenceObservers: [NSObjectProtocol] = []
 
     var mediaTab: WebKitTab? { mediaItemID.flatMap { workspace.items[$0]?.tab as? WebKitTab } }
@@ -1314,6 +1316,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         // it; it is shown again when the window comes back.
         let poppingWhileAway = itemsPoppingOutWhileAway
         if !poppingWhileAway.isEmpty {
+            cardLetGoWhileAway = true
             rootView.container.suppressNextTabBlend = true
             rootView.container.show(tab: nil)
             rootView.container.suppressNextTabBlend = false
