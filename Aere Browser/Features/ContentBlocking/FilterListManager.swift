@@ -507,7 +507,7 @@ final class FilterListManager {
     }
 
     /// Bump when the converter, shard cutting or any rule type changes meaning.
-    nonisolated static let planCacheFormat = 2
+    nonisolated static let planCacheFormat = 3  // 3: top-level allowance in network shards (#1761)
 
     nonisolated static func planCacheURL(in directory: URL) -> URL {
         directory.appendingPathComponent("plan-cache.json", isDirectory: false)

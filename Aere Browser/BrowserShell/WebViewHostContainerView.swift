@@ -623,6 +623,12 @@ final class TabPaneView: FlippedView {
     /// card until `wake()` gives it a web view — the notices binding watches `isHibernated` and calls back.
     private func syncContent() {
         guard isActive else { return }
+        // (M18 Phase 5) Another pane (the Agent pane's Watch tab) holds this tab's live web view: leave it there.
+        if let tab = hostedTab, let borrower = Self.borrower(of: tab.id), borrower !== self {
+            if let hostedContent, hostedContent.superview === self { hostedContent.removeFromSuperview() }
+            hostedContent = nil
+            return
+        }
         let content = hostedTab.map { $0.contentView } ?? placeholder
         guard content !== hostedContent || content?.superview !== self else { return }
         if let hostedContent, hostedContent.superview === self { hostedContent.removeFromSuperview() }
@@ -641,6 +647,58 @@ final class TabPaneView: FlippedView {
     override func layout() {
         super.layout()
         for view in subviews { view.frame = bounds }
+    }
+
+    // MARK: Lending (M18 Phase 5)
+
+    private struct WeakPane { weak var pane: TabPaneView? }
+    /// Tab id → the pane holding its live web view for the Agent pane's Watch tab, and the pane it came from.
+    private static var borrowed: [UUID: (borrower: WeakPane, source: WeakPane)] = [:]
+
+    /// The pane that borrowed `tabID`'s web view (nil = none, or it went away).
+    static func borrower(of tabID: UUID) -> TabPaneView? {
+        guard let entry = borrowed[tabID] else { return nil }
+        guard let pane = entry.borrower.pane else {
+            borrowed[tabID] = nil
+            return nil
+        }
+        return pane
+    }
+
+    /// Hosts `tab`'s live web view here although another pane (the agent window's) shows the tab: that pane leaves it
+    /// alone until `returnBorrowed()`. The web view is moved, never reloaded or recreated.
+    func borrow(_ tab: BrowserTabHandle) {
+        if let current = hostedTab, current !== tab { returnBorrowed() }
+        // (#1743) Already lent to another borrower: the web view still belongs to the ORIGINAL lender (the agent
+        // window's pane), so that is where it goes back; the other borrower lets go.
+        var source = tab.contentView?.superview as? TabPaneView
+        if let entry = Self.borrowed[tab.id], let previous = entry.borrower.pane, previous !== self {
+            source = entry.source.pane
+            Self.borrowed[tab.id] = nil
+            previous.detachAll()
+        }
+        Self.borrowed[tab.id] = (WeakPane(pane: self), WeakPane(pane: source === self ? nil : source))
+        // The source drops its marking first, so the card slot (cursor, Take over) is the borrower's.
+        if let source, source !== self, source.isActive, source.hostedTab === tab { source.bindNotices(to: tab) }
+        show(tab: tab)
+    }
+
+    /// True while this pane holds a web view it borrowed.
+    var holdsBorrowedTab: Bool { hostedTab.map { Self.borrower(of: $0.id) === self } ?? false }
+
+    /// Gives a borrowed web view back to the pane it came from (which shows it again at once, with its marking).
+    func returnBorrowed() {
+        guard let tab = hostedTab, let entry = Self.borrowed[tab.id], entry.borrower.pane === self else {
+            detachAll()
+            return
+        }
+        Self.borrowed[tab.id] = nil
+        let source = entry.source.pane
+        detachAll()
+        if let source, source.isActive, source.hostedTab === tab {
+            source.syncContent()
+            source.bindNotices(to: tab)
+        }
     }
 
     // MARK: Notices
@@ -666,8 +724,10 @@ final class TabPaneView: FlippedView {
             if tab === self.hostedTab { self.syncContent() }
             // (M18) Agent ring, caption, cursor and Take over / Give back: Agents/Sessions draws into this slot, above
             // the page and below notices.
-            AgentDecorationSlot.sync(&self.agentSlot, surface: .card, in: self, tabID: tab.id,
-                                     state: state.agentControl) { self.addAbovePage($0) }
+            // A pane whose web view is lent to the Agent pane's Watch tab draws no marking (the borrower does).
+            let lent = Self.borrower(of: tab.id).map { $0 !== self } ?? false
+            AgentDecorationSlot.sync(&self.agentSlot, surface: .card, in: self, tabID: lent ? nil : tab.id,
+                                     state: lent ? nil : state.agentControl) { self.addAbovePage($0) }
             self.setPasswordOffer(state.passwordOffer)
             self.setPasswordSuggestions(state.passwordSuggestions)
             // (M12f) One banner at a time: an address offer waits while a password offer shows.

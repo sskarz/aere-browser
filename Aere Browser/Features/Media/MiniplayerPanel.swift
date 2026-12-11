@@ -125,6 +125,7 @@ final class MiniplayerPanel: NSPanel {
         hasShadow = false
         collectionBehavior = preferredCollectionBehavior
         if isTesting {
+            isAppActive = { false } // (#1608) the host runs in the background; tests set it to try "active"
             level = .normal
             animationBehavior = .none
             isRestorable = false
@@ -327,7 +328,7 @@ final class MiniplayerPanel: NSPanel {
     /// Gestures in flight and a size the user chose keep their width.
     func adoptVideoAspectRatio(_ rawAspect: CGFloat) {
         let clamped = Self.clampedAspectRatio(rawAspect)
-        guard abs(clamped - videoAspectRatio) > 0.01, !isDragging, !isPinching, !isSnapAnimating, cornerResize == nil else { return }
+        guard abs(clamped - videoAspectRatio) > 0.01, !isDragging, !isPinching, !isSnapAnimating, !isPinchMotionRunning, cornerResize == nil else { return }
         videoAspectRatio = clamped
         sizePanel(forAspectRatio: clamped)
         layoutLens()
@@ -453,7 +454,7 @@ final class MiniplayerPanel: NSPanel {
     func detachWebView() -> WKWebView? {
         cancelSnapAnimation()
         isDragging = false
-        isPinching = false; touchPinch = nil; isMagnifyDriven = false; cornerResize = nil
+        isPinching = false; touchPinch = nil; magnifyPinch = nil; pinchOrigin = nil; isMagnifyDriven = false; cornerResize = nil
         unclampedPanOrigin = nil
         velocityBuffer.clear()
 
@@ -478,7 +479,7 @@ final class MiniplayerPanel: NSPanel {
     func present(relativeTo hostWindow: NSWindow?) {
         cancelSnapAnimation()
         isDragging = false
-        isPinching = false; touchPinch = nil; isMagnifyDriven = false; cornerResize = nil
+        isPinching = false; touchPinch = nil; magnifyPinch = nil; pinchOrigin = nil; isMagnifyDriven = false; cornerResize = nil
         unclampedPanOrigin = nil
         velocityBuffer.clear()
         hudContainer.resetHoverState()
@@ -537,8 +538,9 @@ final class MiniplayerPanel: NSPanel {
     /// The panel is on its way out (A: kept on screen until WebKit has put the video back inline): a drag, pinch,
     /// scrub or hover in progress ends now, gestures are no longer taken and the pointer is given back.
     func endInteraction() {
+        cancelSnapAnimation()
         isDragging = false
-        isPinching = false; touchPinch = nil; isMagnifyDriven = false
+        isPinching = false; touchPinch = nil; magnifyPinch = nil; pinchOrigin = nil; isMagnifyDriven = false
         cornerResize = nil
         velocityBuffer.clear()
         hudContainer.resetHoverState()
@@ -676,84 +678,372 @@ final class MiniplayerPanel: NSPanel {
 
     func handleMagnify(_ event: NSEvent) {
         guard cornerResize == nil else { return }
-        if event.phase.contains(.began) || event.phase.contains(.mayBegin) {
+        let begins = event.phase.contains(.began) || event.phase.contains(.mayBegin)
+        let ends = event.phase.contains(.ended) || event.phase.contains(.cancelled)
+        if begins {
             // (#1603) AppKit made a real pinch (Aere is in front): it drives the resize, the raw-touch reading stops.
             isMagnifyDriven = true
-            endTouchPinch()
+            endTouchPinch(coasting: false)
         }
-        if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
+        if ends {
             isMagnifyDriven = false
         }
         if event.phase.contains(.began) {
             resizeLog.notice("miniplayer pinch began (to \(event.window === self ? "panel" : event.window == nil ? "other app" : "other window", privacy: .public)), width \(Int(self.cardView.viewportContainer.bounds.width))")
         }
         noteGestureContact()
-        if isDragging, event.phase.contains(.began) || event.phase.contains(.mayBegin) {
-            // (2026-12-09) The fingers' first touch reads as a scroll too: the pinch takes over without a snap.
-            abandonPanSession()
+        if isDragging, begins {
+            // (2026-12-09) The fingers' first touch reads as a scroll too: the pinch takes over without a snap,
+            // (#1608) and a short pan just before it is given back.
+            abandonPanSessionForPinch()
         }
         if isDragging {
-            if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
+            if ends {
                 isPinching = false
+                magnifyPinch = nil
+                pinchOrigin = nil
             }
             return
         }
 
-        if event.phase.contains(.began) || event.phase.contains(.mayBegin) {
+        if begins {
             cancelSnapAnimation()
             isPinching = true
+            magnifyPinch = nil
+            pinchOrigin = nil
         }
 
         let cancelled = event.phase.contains(.cancelled)
-        if !cancelled, event.magnification.isFinite {
-            let scaleFactor = max(0.1, 1 + event.magnification)
-            let currentWidth = max(1, cardView.viewportContainer.bounds.width)
-            // (#964) A pinch may be addressed to another window (routed here by location): its own coordinates.
-            applyPinch(proposedViewportWidth: currentWidth * scaleFactor, anchorInScreen: MiniplayerEventRouter.screenLocation(of: event))
+        // (#1608 review) A stray `.ended` of a pinch that began elsewhere starts nothing (and stops no motion).
+        if !cancelled, event.magnification.isFinite, !(ends && magnifyPinch == nil) {
+            // (#1607) The width is the pinch's starting width times every magnification so far, never the card's
+            // current width times this event's: read back each event, the window's rounded frame swallowed the
+            // small steps of a slow pinch and the size moved in jerks.
+            // A phase-less magnify (a mouse with a zoom gesture, synthetic events) is one step on its own: no band.
+            let oneStep = event.phase.isEmpty
+            if magnifyPinch == nil {
+                cancelSnapAnimation()
+                if !oneStep { isPinching = true } // a pinch whose `.began` we never saw
+                magnifyPinch = (max(1, cardView.viewportContainer.bounds.width), 1)
+                // (#964) A pinch may be addressed to another window (routed here by location): its own coordinates.
+                latchPinchOrigin(anchor: MiniplayerEventRouter.screenLocation(of: event))
+            }
+            if var pinch = magnifyPinch {
+                let elastic = !oneStep && pinchMotionEnabled
+                let raw = pinchRawWithinReach(pinch.startWidth * pinch.scale * max(0.1, 1 + event.magnification), elastic: elastic)
+                pinch.scale = raw / pinch.startWidth
+                magnifyPinch = oneStep ? nil : pinch
+                applyPinchWidth(displayedPinchWidth(raw: raw, elastic: elastic))
+                if oneStep { pinchOrigin = nil }
+            }
         }
 
-        if event.phase.contains(.ended) || cancelled {
+        if ends || cancelled {
+            let wasPinching = magnifyPinch != nil
             isPinching = false
+            magnifyPinch = nil
+            if wasPinching { finishPinch(logVelocity: 0) }
         }
     }
 
-    /// Resizes the card to a proposed video width around an anchor point (a pinch's centre), keeping the aspect ratio.
-    private func applyPinch(proposedViewportWidth: CGFloat, anchorInScreen: NSPoint) {
-        guard proposedViewportWidth.isFinite, proposedViewportWidth > 0 else { return }
+    /// (#1607) The `.magnify` pinch in progress: its starting video width and the product of its magnifications
+    /// ((#1608) unclamped: past a limit the shown width is rubber-banded).
+    private var magnifyPinch: (startWidth: CGFloat, scale: CGFloat)?
+
+    /// The video widths a pinch may reach on the panel's screen.
+    private func pinchWidthLimits() -> (min: CGFloat, max: CGFloat) {
+        let maxWidth = MiniplayerResizeMath.maxViewportWidth(
+            aspectRatio: videoAspectRatio, visibleFrame: activeScreenVisibleFrame(),
+            padding: Self.defaultMargin, panelExtra: MiniplayerCardView.panelExtra)
+        let minWidth = MiniplayerResizeMath.minViewportWidth
+        return (minWidth, max(minWidth, maxWidth))
+    }
+
+    // MARK: Pinch motion (#1608): rubber band, coast, settle, latched anchor, pan give-back
+
+    /// Under the XCTest host the rubber band, coast and settle run only when a test asks (and then on a held clock:
+    /// `advancePinchMotion(by:)`); under Reduce Motion they are off (a hard clamp, no coast, nothing to settle).
+    static var pinchMotionUnderTests = false
+    var pinchMotionEnabled: Bool { (!isTesting || Self.pinchMotionUnderTests) && !AereTheme.reduceMotion }
+    /// Whether Aere is the active app (raw touches are ignored then: AppKit's `.magnify` drives the pinch). Tests
+    /// set it; under the XCTest host it reads false (the host runs in the background).
+    var isAppActive: () -> Bool = { NSApp.isActive }
+
+    /// Where the pinch is anchored, latched when it starts: the frame it started from, the point it scales around
+    /// (fixed relative to that frame) and the corner it was docked in. Every width is laid out from these, so a
+    /// pinch that goes out and back lands exactly where it began.
+    private var pinchOrigin: (frame: NSRect, anchor: NSPoint, docked: MiniplayerCorner?)?
+
+    private func latchPinchOrigin(anchor: NSPoint) {
+        var point = anchor.x.isFinite && anchor.y.isFinite ? anchor : NSPoint(x: frame.midX, y: frame.midY)
+        // An anchor outside the card (a pointer the card moved away from) would pull the card toward it on the
+        // first step: the point of the card nearest to it instead.
+        point = NSPoint(x: min(max(point.x, frame.minX), frame.maxX), y: min(max(point.y, frame.minY), frame.maxY))
+        pinchOrigin = (frame, point, dockedCorner)
+    }
+
+    /// A raw (finger-driven) width kept within reach of the limits: [min, max], or with the band, a little past them
+    /// (so fingers turning back never have to unwind a long overshoot first).
+    private func pinchRawWithinReach(_ raw: CGFloat, elastic: Bool) -> CGFloat {
+        let limits = pinchWidthLimits()
+        let reach = elastic ? MiniplayerResizeMath.rubberBandReach(minWidth: limits.min, maxWidth: limits.max)
+                            : (low: limits.min, high: limits.max)
+        return min(reach.high, max(reach.low, raw.isFinite ? raw : limits.min))
+    }
+
+    private func displayedPinchWidth(raw: CGFloat, elastic: Bool) -> CGFloat {
+        let limits = pinchWidthLimits()
+        return elastic ? MiniplayerResizeMath.rubberBanded(raw, minWidth: limits.min, maxWidth: limits.max)
+                       : min(limits.max, max(limits.min, raw))
+    }
+
+    /// Lays the card out at a video width (already clamped or banded) from the latched pinch origin.
+    private func applyPinchWidth(_ width: CGFloat) {
+        guard width.isFinite, width > 0 else { return }
+        let origin = pinchOrigin ?? (frame, NSPoint(x: frame.midX, y: frame.midY), dockedCorner)
         let nextFrame = MiniplayerResizeMath.resizedFrame(
-            currentFrame: frame,
-            proposedViewportWidth: proposedViewportWidth,
+            currentFrame: origin.frame,
+            proposedViewportWidth: width,
             aspectRatio: videoAspectRatio,
-            dockedCorner: dockedCorner,
-            anchorInScreen: anchorInScreen,
+            dockedCorner: origin.docked,
+            anchorInScreen: origin.anchor,
             visibleFrame: activeScreenVisibleFrame(),
             padding: Self.defaultMargin,
-            panelExtra: MiniplayerCardView.panelExtra
+            panelExtra: MiniplayerCardView.panelExtra,
+            clampsWidth: false
         )
-        cancelSnapAnimation()
         hasCustomFrame = true
+        guard nextFrame != frame else { return } // (#1607) a clamped step: nothing to lay out again
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         setFrame(nextFrame, display: true)
         cardView.layoutSubtreeIfNeeded()
         layoutLens()
+        CATransaction.commit()
+    }
+
+    /// (#1608) The frame and dock a two-finger pan started from, so a pinch that follows it at once can give it back.
+    private var panStart: (frame: NSRect, docked: MiniplayerCorner?, time: TimeInterval)?
+    /// A pan this short (points), turned into a pinch within `AereMotion.Timing.miniplayerPinchPanGrace`, was the
+    /// fingers landing for the pinch: its movement is given back.
+    static let pinchPanGiveBackDistance: CGFloat = 24
+
+    private func abandonPanSessionForPinch() {
+        let start = panStart
+        abandonPanSession()
+        guard let start, isVisible || isTesting,
+              ProcessInfo.processInfo.systemUptime - start.time <= AereMotion.Timing.miniplayerPinchPanGrace,
+              hypot(frame.minX - start.frame.minX, frame.minY - start.frame.minY) <= Self.pinchPanGiveBackDistance,
+              start.frame.size == frame.size
+        else { return }
+        if frame.origin != start.frame.origin {
+            setFrameOrigin(start.frame.origin)
+            layoutLens()
+        }
+        dockedCorner = start.docked
+        resizeLog.notice("miniplayer pinch gave back a pre-pinch pan")
+    }
+
+    /// The end of a pinch: past a limit the card settles back to it; a pinch whose touches stopped while the fingers
+    /// still moved (macOS gives the pinch to the app in front 0.1–0.3 s in) coasts on and slows to rest.
+    private func finishPinch(logVelocity: CGFloat) {
+        let limits = pinchWidthLimits()
+        let width = cardView.viewportContainer.bounds.width
+        let outside = width < limits.min - 0.5 || width > limits.max + 0.5
+        guard pinchMotionEnabled else {
+            // (#1608 review) Reduce Motion turned on mid-pinch: no settle, but never left past a limit.
+            if outside { applyPinchWidth(min(limits.max, max(limits.min, width))) }
+            pinchOrigin = nil
+            return
+        }
+        // (#1608 review) A coast heading into the limit it already touches would only hold the card there.
+        let againstLimit = (logVelocity > 0 && width >= limits.max - 0.5) || (logVelocity < 0 && width <= limits.min + 0.5)
+        if outside {
+            startPinchMotion(PinchMotion(kind: .settle(from: width, to: min(limits.max, max(limits.min, width))),
+                                         duration: AereMotion.Timing.miniplayerPinchSettle))
+        } else if !againstLimit, abs(logVelocity) >= Self.pinchCoastMinVelocity, logVelocity.isFinite {
+            let v = min(Self.pinchCoastMaxVelocity, max(-Self.pinchCoastMaxVelocity, logVelocity))
+            let duration = AereMotion.Timing.miniplayerPinchCoast
+            // The coast's speed at its start equals the fingers' last speed: distance = v × duration × (1 − e⁻³) / 3.
+            let distance = v * CGFloat(duration) * (1 - exp(-PinchMotion.decay)) / PinchMotion.decay
+            startPinchMotion(PinchMotion(kind: .coast(from: width, logDistance: distance), duration: duration))
+        } else {
+            pinchOrigin = nil
+        }
+    }
+
+    /// Below this speed (log of the width per second) a pinch that stops doesn't coast.
+    static let pinchCoastMinVelocity: CGFloat = 0.3
+    static let pinchCoastMaxVelocity: CGFloat = 5
+
+    struct PinchMotion {
+        enum Kind {
+            case settle(from: CGFloat, to: CGFloat)
+            case coast(from: CGFloat, logDistance: CGFloat)
+        }
+        /// The coast's decay over its length: speed × e^(−3 t / length), so it has all but stopped at the end.
+        static let decay: CGFloat = 3
+        let kind: Kind
+        let duration: TimeInterval
+        var elapsed: TimeInterval = 0
+        var startTime: CFTimeInterval?
+
+        var isSettle: Bool { if case .settle = kind { return true } else { return false } }
+
+        /// The width at a fraction (0…1) of the motion, before the limits (the coast is clamped by the caller).
+        func width(at fraction: CGFloat) -> CGFloat {
+            let f = min(1, max(0, fraction))
+            switch kind {
+            case .settle(let from, let to):
+                return from + (to - from) * CGFloat(AereMotion.Curve.fastStart.value(at: Double(f)))
+            case .coast(let from, let logDistance):
+                let progress = (1 - exp(-Self.decay * f)) / (1 - exp(-Self.decay))
+                return from * exp(logDistance * progress)
+            }
+        }
+    }
+
+    private(set) var pinchMotion: PinchMotion?
+    private var pinchMotionLink: CADisplayLink?
+    private var pinchMotionGeneration = 0
+    var isPinchMotionRunning: Bool { pinchMotion != nil }
+
+    private func startPinchMotion(_ motion: PinchMotion) {
+        let origin = pinchOrigin
+        stopPinchMotion(landing: false)
+        pinchOrigin = origin
+        var motion = motion
+        pinchMotionGeneration += 1
+        resizeLog.notice("miniplayer pinch \(motion.isSettle ? "settles" : "coasts", privacy: .public) from width \(Int(self.cardView.viewportContainer.bounds.width))")
+        if isTesting {
+            pinchMotion = motion // held clock: tests move it with `advancePinchMotion(by:)`
+            return
+        }
+        guard isVisible else {
+            pinchMotion = motion
+            landPinchMotion()
+            return
+        }
+        motion.startTime = CACurrentMediaTime()
+        pinchMotion = motion
+        let link = cardView.displayLink(target: self, selector: #selector(pinchMotionTick(_:)))
+        link.add(to: .main, forMode: .common)
+        pinchMotionLink = link
+        // The link may never tick (an occluded panel): the motion still ends on time.
+        let generation = pinchMotionGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + motion.duration + AereMotion.Timing.safetyMargin) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.pinchMotion != nil, self.pinchMotionGeneration == generation else { return }
+                self.landPinchMotion()
+            }
+        }
+    }
+
+    @objc private func pinchMotionTick(_ link: CADisplayLink) {
+        guard let start = pinchMotion?.startTime else { return }
+        stepPinchMotion(to: CACurrentMediaTime() - start)
+    }
+
+    /// Tests: moves the held clock of the running settle / coast by `seconds`.
+    func advancePinchMotion(by seconds: TimeInterval) {
+        guard let motion = pinchMotion else { return }
+        stepPinchMotion(to: motion.elapsed + max(0, seconds))
+    }
+
+    private func stepPinchMotion(to elapsed: TimeInterval) {
+        guard var motion = pinchMotion else { return }
+        motion.elapsed = elapsed
+        pinchMotion = motion
+        let fraction = motion.duration > 0 ? CGFloat(elapsed / motion.duration) : 1
+        if fraction >= 1 {
+            landPinchMotion()
+            return
+        }
+        let width = motion.width(at: fraction)
+        let clamped = clampedMotionWidth(width, motion)
+        if clamped != width {
+            landPinchMotion() // (#1608 review) a coast that reached a limit is over
+            return
+        }
+        applyPinchWidth(clamped)
+    }
+
+    private func clampedMotionWidth(_ width: CGFloat, _ motion: PinchMotion) -> CGFloat {
+        if motion.isSettle { return width }
+        let limits = pinchWidthLimits()
+        return min(limits.max, max(limits.min, width))
+    }
+
+    private func landPinchMotion() {
+        guard let motion = pinchMotion else { return }
+        // (#1608 review) The motion is over before its last frame is set (nothing re-enters it).
+        pinchMotionLink?.invalidate()
+        pinchMotionLink = nil
+        pinchMotion = nil
+        applyPinchWidth(clampedMotionWidth(motion.width(at: 1), motion))
+        pinchOrigin = nil
+        if isVisible { cursorAutoHide.checkStillInside() }
+    }
+
+    /// Ends a settle / coast: a settle lands at its limit (an interrupted transition lands at its end); a coast stops
+    /// where it is (it has no fixed end: the next gesture starts from what is on screen).
+    func stopPinchMotion(landing: Bool = true) {
+        guard let motion = pinchMotion else { return }
+        if landing, motion.isSettle {
+            landPinchMotion()
+            return
+        }
+        pinchMotionLink?.invalidate()
+        pinchMotionLink = nil
+        pinchMotion = nil
+        pinchOrigin = nil
     }
 
     // MARK: Pinch from raw touches (#1603)
     //
     // While another app is in front, macOS sends the panel only raw touch events (`.gesture`) for a pinch over it and
     // never a `.magnify` (that goes to the front app; global monitors don't see it either). The two touches' distance
-    // on the trackpad gives the pinch: the card's width follows distance / starting distance once the fingers have
-    // moved apart or together by `touchPinchThreshold` (a two-finger pan keeps its distance and never resizes).
+    // on the trackpad gives the pinch once the fingers have moved apart or together by `touchPinchThreshold` points
+    // (a two-finger pan keeps its distance and never resizes).
+    //
+    // (#1607) The width follows the CHANGE in spacing, not the ratio of spacings: width = start × e^(Δspacing / K)
+    // with K = `touchPinchPointsPerE`. The ratio made a pinch in almost dead (fingers start wide, 201 → 193 pt is
+    // −4 %) while a spread from close fingers raced (35 → 62 pt is +77 %), and the old 8 % threshold (16 pt from
+    // 201 pt) was often more than the 0.1–0.3 s of touches macOS sends while another app is in front, so a pinch
+    // in from the background never started. Now the same finger travel gives the same factor either way.
 
-    static let touchPinchThreshold: CGFloat = 0.08
+    /// Points of change in the fingers' spacing on the trackpad before a pinch starts (a pan's spacing jitters ~1–2 pt).
+    static let touchPinchThreshold: CGFloat = 3
+    /// Points of spacing change that scale the video by e (≈ 2.7×): 30 pt (~1 cm) ≈ 1.45× or 0.69×.
+    static let touchPinchPointsPerE: CGFloat = 80
     private(set) var isMagnifyDriven = false
-    private var touchPinch: (startDistance: CGFloat, startWidth: CGFloat, active: Bool, startCentre: CGPoint?)? {
-        didSet { if touchPinch == nil { touchPinchWatchdog?.invalidate(); touchPinchWatchdog = nil } }
+    /// The raw-touch pinch being read: spacing / midpoint it is measured from, the width it started at, whether it
+    /// resizes yet, and (#1607) which two touches it belongs to.
+    private struct TouchPinch {
+        var startDistance: CGFloat
+        var startWidth: CGFloat
+        var active: Bool
+        var startCentre: CGPoint?
+        var touchIDs: Set<AnyHashable>?
+    }
+    private var touchPinch: TouchPinch? {
+        didSet {
+            if touchPinch == nil {
+                touchPinchWatchdog?.invalidate(); touchPinchWatchdog = nil
+                touchGapTimer?.invalidate(); touchGapTimer = nil
+            }
+        }
     }
     var isTouchPinching: Bool { touchPinch?.active == true }
     var hasTouchPinch: Bool { touchPinch != nil }
     /// (Review) Ends a pinch whose last touches never came (fingers lifted where no event reached Aere).
     private var touchPinchWatchdog: Timer?
-    static let touchPinchSilence: TimeInterval = 0.5
+    /// (#1607) 0.5 → 0.25 s: touches come every 8–16 ms while the fingers move; a pinch macOS took away from Aere
+    /// (another app in front) kept two-finger moves of the panel blocked for half a second.
+    static let touchPinchSilence: TimeInterval = 0.25
+    /// A pinch must change the spacing by at least this share of the distance its midpoint travelled (a pan's fingers
+    /// drift apart a little; a pinch with one finger still moves its midpoint by half the spacing change).
+    static let touchPinchPanRatio: CGFloat = 0.6
 
     static func acceptIndirectTouches(in view: NSView) {
         guard !(view is WKWebView) else { return }
@@ -772,6 +1062,7 @@ final class MiniplayerPanel: NSPanel {
         }
         var distance: CGFloat?
         var centre: CGPoint?
+        var ids: Set<AnyHashable>?
         if touches.count == 2 {
             let a = touches[0].normalizedPosition, b = touches[1].normalizedPosition
             let size = touches[0].deviceSize
@@ -779,56 +1070,149 @@ final class MiniplayerPanel: NSPanel {
             if d.isFinite, d > 1 {
                 distance = d
                 centre = CGPoint(x: (a.x + b.x) / 2 * size.width, y: (a.y + b.y) / 2 * size.height)
+                ids = Set(touches.compactMap { ($0.identity as? NSObject).map(AnyHashable.init) })
             }
         }
-        touchPinchUpdate(distance: distance, centre: centre, anchorInScreen: MiniplayerEventRouter.screenLocation(of: event))
+        touchPinchUpdate(distance: distance, centre: centre, touchIDs: ids, at: event.timestamp,
+                         anchorInScreen: MiniplayerEventRouter.screenLocation(of: event))
     }
 
     /// One reading of the two fingers' distance (and the point between them) in points on the trackpad (nil: not two
-    /// fingers). Tests feed it directly.
-    func touchPinchUpdate(distance: CGFloat?, centre: CGPoint? = nil, anchorInScreen: NSPoint) {
-        guard let distance, cornerResize == nil, !isMagnifyDriven else {
-            endTouchPinch()
+    /// fingers). `touchIDs` names the two touches (nil: unknown); `timestamp` is the event's (system uptime). Tests
+    /// feed it directly.
+    func touchPinchUpdate(distance: CGFloat?, centre: CGPoint? = nil, touchIDs: Set<AnyHashable>? = nil,
+                          at timestamp: TimeInterval = ProcessInfo.processInfo.systemUptime, anchorInScreen: NSPoint) {
+        // (#1608) While Aere is active AppKit's `.magnify` drives a pinch: the raw touches never resize, so the two
+        // readings can't fight (the touches came first and resized by their own gain until `.magnify` began).
+        guard !isAppActive() else {
+            endTouchPinch(coasting: false)
             return
+        }
+        guard let distance, cornerResize == nil, !isMagnifyDriven else {
+            // The fingers lifted: a pinch still moving coasts on (#1608). A corner drag or magnify that took over
+            // owns the card: no settle or coast.
+            let tookOver = cornerResize != nil || isMagnifyDriven
+            endTouchPinch(coasting: distance == nil && !tookOver, at: timestamp, finishes: !tookOver)
+            return
+        }
+        // (#1607) Other fingers than the pinch's (its lift never reached Aere, the watchdog hadn't fired yet): a new
+        // pinch. Measured from the old fingers' spacing, wide new fingers flung the card to its largest size.
+        if let old = touchPinch?.touchIDs, let touchIDs, old != touchIDs {
+            endTouchPinch(coasting: false)
         }
         armTouchPinchWatchdog()
         guard var pinch = touchPinch else {
-            touchPinch = (distance, max(1, cardView.viewportContainer.bounds.width), false, centre)
+            touchPinch = TouchPinch(startDistance: distance, startWidth: max(1, cardView.viewportContainer.bounds.width),
+                                    active: false, startCentre: centre, touchIDs: touchIDs)
             return
         }
         if !pinch.active {
-            guard abs(distance / pinch.startDistance - 1) > Self.touchPinchThreshold else { return }
-            // (Review) A two-finger pan whose fingers drift apart a little is still a pan: the spacing must have
-            // changed more than the fingers' midpoint has travelled.
-            if let start = pinch.startCentre, let centre,
-               abs(distance - pinch.startDistance) < hypot(centre.x - start.x, centre.y - start.y) {
-                return
+            let spacingChange = abs(distance - pinch.startDistance)
+            // (Review, #1607) A two-finger pan whose fingers drift apart a little is still a pan: the spacing must
+            // change by a good share of the distance the midpoint travelled. A pan measures from where it is now,
+            // so a pinch that follows it without lifting starts from there (no lock-out by the pan's travel).
+            if let start = pinch.startCentre, let centre {
+                let travel = hypot(centre.x - start.x, centre.y - start.y)
+                if spacingChange < travel * Self.touchPinchPanRatio {
+                    if travel > Self.touchPinchThreshold * 4 {
+                        pinch.startDistance = distance
+                        pinch.startCentre = centre
+                        touchPinch = pinch
+                    }
+                    return
+                }
             }
-            if isDragging { abandonPanSession() }
+            guard spacingChange > Self.touchPinchThreshold else { return }
+            if isDragging { abandonPanSessionForPinch() }
+            cancelSnapAnimation()
             noteGestureContact()
             // Start from here so the card doesn't jump by the threshold.
-            pinch = (distance, max(1, cardView.viewportContainer.bounds.width), true, centre)
+            pinch.startDistance = distance
+            pinch.startWidth = max(1, cardView.viewportContainer.bounds.width)
+            pinch.active = true
+            pinch.startCentre = centre
             touchPinch = pinch
             isPinching = true
+            latchPinchOrigin(anchor: anchorInScreen)
+            touchSamples = [(timestamp, log(pinch.startWidth))]
             resizeLog.notice("miniplayer pinch began (raw touches), width \(Int(pinch.startWidth))")
             return
         }
-        applyPinch(proposedViewportWidth: pinch.startWidth * distance / pinch.startDistance, anchorInScreen: anchorInScreen)
+        let k = Self.touchPinchPointsPerE
+        let elastic = pinchMotionEnabled
+        let unbounded = pinch.startWidth * exp((distance - pinch.startDistance) / k)
+        let raw = pinchRawWithinReach(unbounded, elastic: elastic)
+        // Past the reach the starting spacing moves with the fingers, so turning back resizes at once.
+        if raw != unbounded {
+            pinch.startDistance = distance - k * log(raw / pinch.startWidth)
+            touchPinch = pinch
+        }
+        // (#1608 review) The speed is the card's (shown) speed: inside the band raw moves 3–4× faster.
+        let shown = displayedPinchWidth(raw: raw, elastic: elastic)
+        recordTouchSample(at: timestamp, logWidth: log(shown))
+        applyPinchWidth(shown)
+        armTouchGapTimer()
+    }
+
+    // (#1608) The fingers' speed, for the coast: (time, log of the raw width) over the last `touchVelocityWindow`.
+    private var touchSamples: [(time: TimeInterval, logWidth: CGFloat)] = []
+    static let touchVelocityWindow: TimeInterval = 0.06
+
+    private func recordTouchSample(at time: TimeInterval, logWidth: CGFloat) {
+        guard time.isFinite, logWidth.isFinite else { return }
+        touchSamples.append((time, logWidth))
+        touchSamples.removeAll { time - $0.time > Self.touchVelocityWindow * 2 }
+    }
+
+    /// The pinch's speed at its last touches, in log of the width per second (0 with too few samples).
+    var touchPinchVelocity: CGFloat { touchPinchVelocity(at: nil) }
+
+    /// (#1608 review) At `now`, samples older than the window mean the fingers had stopped: no speed.
+    private func touchPinchVelocity(at now: TimeInterval?) -> CGFloat {
+        guard let last = touchSamples.last else { return 0 }
+        if let now, now - last.time > Self.touchVelocityWindow { return 0 }
+        let window = touchSamples.filter { last.time - $0.time <= Self.touchVelocityWindow }
+        guard let first = window.first, last.time - first.time >= 0.008 else { return 0 }
+        let v = (last.logWidth - first.logWidth) / CGFloat(last.time - first.time)
+        return v.isFinite ? v : 0
+    }
+
+    /// (#1608) Touches come every 8–16 ms while the fingers move. Nothing for `miniplayerTouchGap` while they were
+    /// moving fast means macOS took the pinch away (another app in front): the pinch ends and coasts on at once,
+    /// rather than freezing until the silence watchdog.
+    private var touchGapTimer: Timer?
+
+    private func armTouchGapTimer() {
+        touchGapTimer?.invalidate()
+        touchGapTimer = nil
+        guard pinchMotionEnabled else { return } // (#1608 review) no coast: nothing to end early
+        touchGapTimer = Timer.scheduledTimer(withTimeInterval: AereMotion.Timing.miniplayerTouchGap, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.touchesStopped() }
+        }
+    }
+
+    /// The touches stopped coming mid-pinch (the gap timer; tests call it directly).
+    func touchesStopped() {
+        guard pinchMotionEnabled, touchPinch?.active == true, abs(touchPinchVelocity) >= Self.pinchCoastMinVelocity else { return }
+        endTouchPinch(coasting: true)
     }
 
     private func armTouchPinchWatchdog() {
         touchPinchWatchdog?.invalidate()
         touchPinchWatchdog = Timer.scheduledTimer(withTimeInterval: Self.touchPinchSilence, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated { self?.endTouchPinch() }
+            MainActor.assumeIsolated { self?.endTouchPinch(coasting: false) } // stale by now: no coast
         }
     }
 
-    private func endTouchPinch() {
+    private func endTouchPinch(coasting: Bool, at timestamp: TimeInterval? = nil, finishes: Bool = true) {
         guard let pinch = touchPinch else { return }
+        let velocity = coasting ? touchPinchVelocity(at: timestamp) : 0
         touchPinch = nil
+        touchSamples.removeAll()
         if pinch.active {
             isPinching = false
             resizeLog.notice("miniplayer pinch ended (raw touches), width \(Int(self.cardView.viewportContainer.bounds.width))")
+            if finishes { finishPinch(logVelocity: velocity) } else { pinchOrigin = nil }
         }
     }
 
@@ -917,6 +1301,7 @@ final class MiniplayerPanel: NSPanel {
         cancelSnapAnimation()
         velocityBuffer.clear()
         isDragging = true
+        panStart = (frame, dockedCorner, ProcessInfo.processInfo.systemUptime) // (#1608) given back to a pinch
         dockedCorner = nil
         hasCustomFrame = true
         unclampedPanOrigin = frame.origin
@@ -938,12 +1323,14 @@ final class MiniplayerPanel: NSPanel {
     }
 
     private func abandonPanSession() {
+        panStart = nil
         velocityBuffer.clear()
         unclampedPanOrigin = nil
         isDragging = false
     }
 
     private func finishPanSession(cancelled: Bool, at timestamp: TimeInterval) {
+        panStart = nil
         let velocity = cancelled ? .zero : velocityBuffer.velocity(at: timestamp)
         velocityBuffer.clear()
         unclampedPanOrigin = nil
@@ -973,6 +1360,7 @@ final class MiniplayerPanel: NSPanel {
     func cancelSnapAnimation() {
         snapTimer?.invalidate()
         snapTimer = nil
+        stopPinchMotion() // (#1608) a settle lands at its limit, a coast stops where it is
     }
 
     private func animateFrame(to targetFrame: CGRect) {

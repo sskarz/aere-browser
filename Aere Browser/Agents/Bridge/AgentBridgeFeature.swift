@@ -25,6 +25,8 @@ enum AgentBridgeFeature {
     static func install() {
         // (#1660) "Always" answers stored under a self-declared name (before Connect keys) are dropped at launch.
         AgentBridgeConsent.shared.dropLegacyAllowedClients()
+        // (Phase 5) The Agent pane's launch side: closure slots only, nothing runs until a chat starts.
+        AgentPaneLauncher.install()
         guard observer == nil else { return }
         // One-click setup for Settings ▸ Agents ▸ Connect (stream connect-setup). Cheap: nothing runs until a method is called.
         if AgentServices.shared.connectors == nil { AgentServices.shared.connectors = AgentConnector.makeDefault() }
@@ -57,6 +59,9 @@ enum AgentBridgeFeature {
         AgentBridgeServer.shared.stop()
         AgentBridgeCLI.shared.closeAll()
         AgentBridgeConsent.shared.denyAll()
+        // (#1720) Agents off: the Agent pane's chat keys are revoked and the agent programs it started are ended.
+        AgentPaneKeys.shared.revokeAll()
+        AgentPaneLauncher.shared.closeAllClients()
     }
 
     /// Tests: socket closed, counters, consent, command-line sessions and their overrides reset (Agents left as they are).

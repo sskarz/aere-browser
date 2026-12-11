@@ -16,6 +16,15 @@ import WebKit
 final class BrowserWindowController: NSWindowController, NSWindowDelegate, WorkspaceObserver {
     let workspace: Workspace
     let rootView = BrowserRootView()
+    /// (M18 Phase 5) This window's Agent pane (made on first use; nothing runs until it is opened and a chat starts).
+    private var agentPaneStorage: AgentPaneController?
+    var agentPaneController: AgentPaneController {
+        if let existing = agentPaneStorage { return existing }
+        let made = AgentPaneController(browser: self)
+        agentPaneStorage = made
+        return made
+    }
+    private var hasAgentPaneController: Bool { agentPaneStorage != nil }
     let commandBar = CommandBarController()
     /// (M16d) ⇧-hover link previews and the link menu's "Preview Link".
     private(set) lazy var linkPreviews = LinkPreviewController(browser: self)
@@ -732,6 +741,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
     /// Esc closes the topmost transient surface (Peek or another overlay card, then the find bar).
     private func handleEscape() -> Bool {
+        // (M18 Phase 5) A running Agent-pane turn stops when the pane has the focus or asks a permission question.
+        if hasAgentPaneController, agentPaneController.handleEscape() { return true }
         // (M16d) A link preview card closes first.
         if linkPreviews.dismissOnEscape() { return true }
         if dismissAskCopyCard() { return true }
@@ -1522,6 +1533,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         case .duplicateTab:
             commandBar.dismiss()
             duplicateSelectedTab()
+        case .agentPane:  // (M18 Phase 5)
+            commandBar.dismiss()
+            _ = toggleAgentPane()
         case .lockPrivateWindows:  // (Apps 2026-12-10)
             commandBar.dismiss()
             PrivateLockController.shared.lockAll(trigger: .command)
@@ -2691,6 +2705,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     // MARK: NSWindowDelegate
 
     func windowWillClose(_ notification: Notification) {
+        // (M18 Phase 5) The Agent pane's chat ends with its window (process, key, session; a watched page goes back).
+        if hasAgentPaneController { agentPaneController.windowWillClose() }
         downloadActivityBinding?.cancel()
         downloadActivityBinding = nil
         // (M15b) Extensions hear windows.onRemoved.
@@ -2826,6 +2842,7 @@ extension BrowserWindowController: BrowserShortcutHandling {
         case .recentTabs: tabSwitcher.begin(step: 1)
         case .recentTabsBackward: tabSwitcher.begin(step: -1)
         case .duplicateTab: duplicateSelectedTab()
+        case .toggleAgentPane: _ = toggleAgentPane()
         case .nextTab, .previousTab:
             let order = workspace.visibleTabItems(in: currentSpace)
             guard !order.isEmpty else { return true }
@@ -2881,5 +2898,32 @@ extension NSMenu {
             if let found = item.submenu?.item(withIdentifier: identifier) { return found }
         }
         return nil
+    }
+}
+
+// MARK: - Agent pane (M18 Phase 5)
+
+extension BrowserWindowController {
+    /// ⇧⌘A, View ▸ Agent Pane, the Command Bar's "Agent Pane": shows or hides this window's Agent pane. A private
+    /// window refuses (page notice). Returns whether the pane is open afterwards.
+    @discardableResult
+    func toggleAgentPane() -> Bool {
+        agentPaneController.toggle()
+        return agentPaneController.isOpen
+    }
+
+    /// Opens the pane (no-op when open). False in a private window.
+    @discardableResult
+    func openAgentPane(animated: Bool = true) -> Bool {
+        agentPaneController.open(animated: animated)
+    }
+
+    var isAgentPaneOpen: Bool { hasAgentPaneController && agentPaneController.isOpen }
+
+    /// Whether the toggle can act here, and why not (the View menu item and the Command Bar row show the reason).
+    var agentPaneAvailability: (enabled: Bool, reason: String?) {
+        if isIncognito { return (false, "Not available in private windows") }
+        if !AereSettings.shared.agentsEnabled { return (true, "Agents are off in Settings ▸ Agents") }
+        return (true, nil)
     }
 }

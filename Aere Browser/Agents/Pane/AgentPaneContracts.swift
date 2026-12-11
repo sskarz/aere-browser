@@ -1,0 +1,86 @@
+//
+//  AgentPaneContracts.swift
+//  Aere Browser
+//
+//  (M18 Phase 5) The seam between the two halves of the Agent pane:
+//    - the launch side (`Agents/Pane/Launch/`, `Aere AgentKit/` clients, the bridge's per-chat keys): which agent
+//      programs can be started, how, and how a chat's MCP connection is tied to its session;
+//    - the pane side (`Agents/Pane/UI/`, `BrowserShell/`): the docked pane, the chat model, context chips, Watch
+//      mode, the permission card.
+//  The pane side reads only what is declared here (and `AgentChatContracts.swift` in AereAgentKit).
+//
+//  Idle rule: nothing here runs while `aere.agents.enabled` is off or no pane is open: no process, no timer, no
+//  detector run. `AgentPaneServices` slots are set by `install()` functions at launch, which only assign closures.
+//
+
+import AereAgentKit
+import Foundation
+
+/// Agent programs the pane can start.
+nonisolated enum AgentPaneAgentKind: String, Sendable, Codable, CaseIterable {
+    /// `claude-agent-acp` (the user's own Claude Code login, or an Anthropic key from Settings ▸ Agents ▸ Accounts).
+    case claude
+    /// `codex app-server` (the user's own Codex login), or `codex-acp` when that adapter is installed.
+    case codex
+    /// `gemini --acp`, started only with `GEMINI_API_KEY` from Settings ▸ Agents ▸ Accounts (owner decision 3).
+    case gemini
+    /// `copilot --acp --stdio`.
+    case copilot
+}
+
+/// One row of the pane's agent picker.
+nonisolated struct AgentPaneAgentChoice: Sendable, Equatable, Identifiable {
+    var kind: AgentPaneAgentKind
+    /// For people: "Claude Code", "Codex", "Gemini CLI", "GitHub Copilot".
+    var displayName: String
+    /// Ready to start (program found, and for Gemini a key stored).
+    var isAvailable: Bool
+    /// Why not, in one line ("claude-agent-acp isn't installed", "Add a Gemini API key in Settings ▸ Agents").
+    var unavailableReason: String?
+    /// Models the picker may offer (empty = the agent's default only).
+    var models: [String]
+
+    var id: String { kind.rawValue }
+}
+
+/// Builds clients for the pane (implemented by `Agents/Pane/Launch/`).
+@MainActor
+protocol AgentPaneLaunching: AnyObject {
+    /// Detection through `AgentDetector` (login-shell PATH; run when the picker opens, cached for the pane's life).
+    func choices() async -> [AgentPaneAgentChoice]
+    /// A new, not yet started client for `kind`. Throws `AgentChatError.launchFailed` with a one-line reason.
+    func makeClient(for kind: AgentPaneAgentKind, model: String?, projectFolder: URL?) throws -> any AgentChatClient
+    /// Aere's MCP server entry for a chat whose session is `sessionID`: the embedded `aere` helper with that chat's
+    /// key (`AgentPaneSessionKeying.issueKey`) in `AERE_CLIENT_TOKEN`.
+    func mcpServer(for sessionID: AgentSessionID) throws -> AgentChatMCPServer
+}
+
+/// Per-chat MCP keys (implemented next to `AgentClientTokens` in `Agents/Bridge/Consent/`). A helper whose hello
+/// carries a pane key is attached to that chat's already open `AgentSession`: no consent card (the user started the
+/// chat), the session's grants, safety and audit apply exactly as for any MCP client. Keys live in memory only
+/// (never in defaults or on disk), are single-session, and are revoked (open connections ended) when the chat closes.
+@MainActor
+protocol AgentPaneSessionKeying: AnyObject {
+    /// A fresh key for `session` (replaces an earlier one of the same session).
+    func issueKey(for session: AgentSessionID) -> String
+    /// The session a helper's key belongs to, or nil.
+    func session(forKey key: String?) -> AgentSessionID?
+    /// Drops the session's key and ends MCP connections that came in with it.
+    func revokeKey(for session: AgentSessionID)
+}
+
+@MainActor
+enum AgentPaneServices {
+    static var launcher: (any AgentPaneLaunching)?
+    static var keys: (any AgentPaneSessionKeying)?
+    /// (Tests) When set, every `makeClient` starts this launch instead (the fake ACP agent script in the test bundle),
+    /// whatever kind was picked. Reset in `tearDown`.
+    static var testLaunchOverride: (@MainActor (AgentPaneAgentKind) -> AgentChatLaunch?)?
+    /// (Tests) Picker rows returned instead of running the detector.
+    static var testChoicesOverride: [AgentPaneAgentChoice]?
+
+    static func resetForTests() {
+        testLaunchOverride = nil
+        testChoicesOverride = nil
+    }
+}

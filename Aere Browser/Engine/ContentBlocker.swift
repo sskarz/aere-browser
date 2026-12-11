@@ -20,12 +20,17 @@ import WebKit
 
 /// Rule JSON assembly and validation. Pure functions, safe off the main actor.
 nonisolated enum ContentRuleSource {
-    /// The built-in starter list.
+    /// The built-in starter list. (#1761) The three block rules have no `resource-type`, so WebKit would apply them to a
+    /// page the user opens (`site.com/analytics/`) too; the `ignore-previous-rules` after them lets top-level pages
+    /// through (as `FilterListConverter.topLevelDocumentAllowance` does for the filter lists). It sits before the
+    /// hiding rule (which an ignore on the document load would cancel) and before custom rules (the user's own words).
     static let builtIn = """
     [
       {"trigger": {"url-filter": "/ads/"}, "action": {"type": "block"}},
       {"trigger": {"url-filter": "/trackers/"}, "action": {"type": "block"}},
       {"trigger": {"url-filter": "/analytics/"}, "action": {"type": "block"}},
+      {"trigger": {"url-filter": ".*", "resource-type": ["document", "popup"], "load-context": ["top-frame"]},
+       "action": {"type": "ignore-previous-rules"}},
       {"trigger": {"url-filter": ".*"},
        "action": {"type": "css-display-none", "selector": ".ad-banner-slot, .sponsored-ad, [data-ad-slot]"}}
     ]

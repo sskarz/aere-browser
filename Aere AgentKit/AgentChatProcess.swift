@@ -1,0 +1,329 @@
+//
+//  AgentChatProcess.swift
+//  AereAgentKit
+//
+//  (M18 Phase 5, acp-client) The child process behind one chat and its line-JSON pipe.
+//
+//  - started with `posix_spawn` in its OWN process group (so `close()` can end the program and anything it started,
+//    e.g. the `aere mcp` helper) with the launch's whole environment and working directory;
+//  - stdout is split into lines (8 MiB cap per line: a longer line is skipped to its newline and reported as
+//    `.oversize`), stderr is kept in a capped ring (the last 16 KiB) for "not signed in" detection and error lines; it
+//    is never logged;
+//  - `close()` = SIGTERM to the group, SIGKILL after 2 s; idempotent, returns once the program has exited; whatever is
+//    left in the group after the program itself exited is killed too;
+//  - `.exited` is delivered once (status, or nil when a signal ended it) and the stream finishes;
+//  - a process that is deallocated while running is killed (SIGKILL to its group).
+//
+
+import Darwin
+import Foundation
+
+/// What the process produced, in order.
+nonisolated public enum AgentChatProcessItem: Sendable, Equatable {
+    case line(Data)
+    /// A line longer than `AgentChatProcess.maxLineBytes` was dropped.
+    case oversize
+    case exited(Int32?)
+}
+
+nonisolated public final class AgentChatProcess: @unchecked Sendable {
+    public static let maxLineBytes = 8 * 1024 * 1024
+    public static let stderrRingBytes = 16 * 1024
+    public static let terminateGraceSeconds = 2.0
+    /// How long a program that closed its stdout may stay alive (#1714).
+    public static let silentGraceSeconds = 1.0
+
+    public let items: AsyncStream<AgentChatProcessItem>
+    private let continuation: AsyncStream<AgentChatProcessItem>.Continuation
+    private let queue = DispatchQueue(label: "aere.agent-chat-process")
+    private let lock = NSLock()
+
+    private var pid: pid_t = 0
+    private var stdinFD: Int32 = -1
+    private var stdoutSource: DispatchSourceRead?
+    private var stderrSource: DispatchSourceRead?
+    private var exitSource: DispatchSourceProcess?
+    private var started = false
+    private var finished = false
+    private var closing = false
+    private var buffer = Data()
+    private var skippingOversize = false
+    /// (#1714) Set on `queue` when the program closed its end of a pipe: the descriptor is closed by the cancelled
+    /// source, so nothing reads it again (a closed number can be reused by another file).
+    private var stdoutClosed = false
+    private var stderrClosed = false
+    private var stderrRing = Data()
+    private var exitStatus: Int32?
+    private var exitWaiters: [CheckedContinuation<Void, Never>] = []
+
+    public init() {
+        var captured: AsyncStream<AgentChatProcessItem>.Continuation!
+        items = AsyncStream(bufferingPolicy: .unbounded) { captured = $0 }
+        continuation = captured
+    }
+
+    deinit {
+        if started, !finished, pid > 0 {
+            // Released without close(): the program and its group go at once, and nobody else would reap it.
+            let child = pid
+            killpg(child, SIGKILL)
+            DispatchQueue.global(qos: .utility).async {
+                var status: Int32 = 0
+                waitpid(child, &status, 0)
+            }
+        }
+        stdoutSource?.cancel()
+        stderrSource?.cancel()
+        exitSource?.cancel()
+        continuation.finish()
+    }
+
+    /// The child's pid (0 before `start`).
+    public var processIdentifier: pid_t { lock.withLock { pid } }
+    public var hasExited: Bool { lock.withLock { finished } }
+
+    /// The last bytes the program wrote to stderr (≤ 16 KiB), lossy UTF-8. Never log it.
+    public var stderrTail: String { lock.withLock { String(decoding: stderrRing, as: UTF8.self) } }
+
+    // MARK: Start
+
+    public func start(_ launch: AgentChatLaunch) throws {
+        guard lock.withLock({ if started { return false } else { started = true; return true } }) else {
+            throw AgentChatError.launchFailed("The agent was already started.")
+        }
+        guard FileManager.default.isExecutableFile(atPath: launch.executable.path) else {
+            throw AgentChatError.launchFailed("\(launch.executable.lastPathComponent) can't be started.")
+        }
+        var inPipe: [Int32] = [0, 0], outPipe: [Int32] = [0, 0], errPipe: [Int32] = [0, 0]
+        guard pipe(&inPipe) == 0, pipe(&outPipe) == 0, pipe(&errPipe) == 0 else {
+            throw AgentChatError.launchFailed("No pipes.")
+        }
+        var actions: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&actions)
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        posix_spawn_file_actions_adddup2(&actions, inPipe[0], 0)
+        posix_spawn_file_actions_adddup2(&actions, outPipe[1], 1)
+        posix_spawn_file_actions_adddup2(&actions, errPipe[1], 2)
+        for fd in [inPipe[0], inPipe[1], outPipe[0], outPipe[1], errPipe[0], errPipe[1]] {
+            posix_spawn_file_actions_addclose(&actions, fd)
+        }
+        if let directory = launch.workingDirectory {
+            posix_spawn_file_actions_addchdir(&actions, directory.path)
+        }
+        var attributes: posix_spawnattr_t?
+        posix_spawnattr_init(&attributes)
+        defer { posix_spawnattr_destroy(&attributes) }
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP))
+        posix_spawnattr_setpgroup(&attributes, 0)
+
+        let argv = ([launch.executable.path] + launch.arguments).map { strdup($0) } + [nil]
+        let envp = launch.environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
+        defer {
+            argv.forEach { free($0) }
+            envp.forEach { free($0) }
+        }
+        var child: pid_t = 0
+        let status = posix_spawn(&child, launch.executable.path, &actions, &attributes, argv, envp)
+        Darwin.close(inPipe[0]); Darwin.close(outPipe[1]); Darwin.close(errPipe[1])
+        guard status == 0 else {
+            Darwin.close(inPipe[1]); Darwin.close(outPipe[0]); Darwin.close(errPipe[0])
+            throw AgentChatError.launchFailed("\(launch.executable.lastPathComponent) didn't start (\(String(cString: strerror(status)))).")
+        }
+        _ = fcntl(inPipe[1], F_SETNOSIGPIPE, 1)
+        _ = fcntl(outPipe[0], F_SETFL, fcntl(outPipe[0], F_GETFL) | O_NONBLOCK)
+        _ = fcntl(errPipe[0], F_SETFL, fcntl(errPipe[0], F_GETFL) | O_NONBLOCK)
+        _ = fcntl(inPipe[1], F_SETFD, FD_CLOEXEC)
+        lock.withLock {
+            pid = child
+            stdinFD = inPipe[1]
+        }
+
+        let out = DispatchSource.makeReadSource(fileDescriptor: outPipe[0], queue: queue)
+        out.setEventHandler { [weak self] in self?.drainStdout(fd: outPipe[0]) }
+        out.setCancelHandler { Darwin.close(outPipe[0]) }
+        let err = DispatchSource.makeReadSource(fileDescriptor: errPipe[0], queue: queue)
+        err.setEventHandler { [weak self] in self?.drainStderr(fd: errPipe[0]) }
+        err.setCancelHandler { Darwin.close(errPipe[0]) }
+        let exit = DispatchSource.makeProcessSource(identifier: child, eventMask: .exit, queue: queue)
+        exit.setEventHandler { [weak self] in self?.childExited(outFD: outPipe[0], errFD: errPipe[0]) }
+        stdoutSource = out
+        stderrSource = err
+        exitSource = exit
+        out.resume(); err.resume(); exit.resume()
+    }
+
+    // MARK: Output (on `queue`)
+
+    private func drainStdout(fd: Int32, exiting: Bool = false) {
+        guard !stdoutClosed else { return }
+        var chunk = [UInt8](repeating: 0, count: 64 * 1024)
+        while true {
+            let count = read(fd, &chunk, chunk.count)
+            if count > 0 { ingest(chunk[0..<count]); continue }
+            if count == 0, !exiting { stdoutEnded() }
+            break
+        }
+    }
+
+    /// (#1714) The program closed stdout. Without this the read source fires again and again (a busy loop) and a chat
+    /// whose agent can no longer speak waits for an answer forever. A program that is simply exiting is reaped within
+    /// moments; one that stays alive without a voice is ended after a short grace.
+    private func stdoutEnded() {
+        stdoutClosed = true
+        stdoutSource?.cancel()
+        stdoutSource = nil
+        let group = lock.withLock { pid }
+        queue.asyncAfter(deadline: .now() + Self.silentGraceSeconds) { [weak self] in
+            guard let self, !self.hasExited else { return }
+            killpg(group, SIGKILL)
+        }
+    }
+
+    private func ingest(_ bytes: ArraySlice<UInt8>) {
+        var rest = bytes[...]
+        while !rest.isEmpty {
+            if let newline = rest.firstIndex(of: 10) {
+                let head = rest[rest.startIndex..<newline]
+                rest = rest[(newline + 1)...]
+                if skippingOversize {
+                    skippingOversize = false
+                    buffer.removeAll()
+                    continue
+                }
+                if buffer.count + head.count > Self.maxLineBytes {
+                    buffer.removeAll()
+                    continuation.yield(.oversize)
+                    continue
+                }
+                buffer.append(contentsOf: head)
+                let line = buffer
+                buffer.removeAll(keepingCapacity: true)
+                if !line.isEmpty { continuation.yield(.line(line)) }
+            } else {
+                if !skippingOversize {
+                    if buffer.count + rest.count > Self.maxLineBytes {
+                        skippingOversize = true
+                        buffer.removeAll()
+                        continuation.yield(.oversize)
+                    } else {
+                        buffer.append(contentsOf: rest)
+                    }
+                }
+                rest = rest[rest.endIndex...]
+            }
+        }
+    }
+
+    private func drainStderr(fd: Int32, exiting: Bool = false) {
+        guard !stderrClosed else { return }
+        var chunk = [UInt8](repeating: 0, count: 8 * 1024)
+        while true {
+            let count = read(fd, &chunk, chunk.count)
+            guard count > 0 else {
+                if count == 0, !exiting {
+                    stderrClosed = true
+                    stderrSource?.cancel()
+                    stderrSource = nil
+                }
+                break
+            }
+            lock.withLock {
+                stderrRing.append(contentsOf: chunk[0..<count])
+                if stderrRing.count > Self.stderrRingBytes { stderrRing = stderrRing.suffix(Self.stderrRingBytes) }
+            }
+        }
+    }
+
+    private func childExited(outFD: Int32, errFD: Int32) {
+        var raw: Int32 = 0
+        let result = waitpid(pid, &raw, 0)
+        var code: Int32?
+        if result == pid {
+            // WIFEXITED / WEXITSTATUS by hand.
+            if raw & 0x7f == 0 { code = (raw >> 8) & 0xff }
+        }
+        // What the program wrote last, then the end.
+        drainStdout(fd: outFD, exiting: true)
+        drainStderr(fd: errFD, exiting: true)
+        if !buffer.isEmpty, !skippingOversize { continuation.yield(.line(buffer)) }
+        buffer.removeAll()
+        let waiters: [CheckedContinuation<Void, Never>] = lock.withLock {
+            finished = true
+            exitStatus = code
+            let list = exitWaiters
+            exitWaiters = []
+            let fd = stdinFD
+            stdinFD = -1
+            if fd >= 0 { Darwin.close(fd) }
+            return list
+        }
+        // Anything the program left running in its group goes too.
+        killpg(pid, SIGKILL)
+        stdoutSource?.cancel(); stderrSource?.cancel(); exitSource?.cancel()
+        stdoutSource = nil; stderrSource = nil; exitSource = nil
+        continuation.yield(.exited(code))
+        continuation.finish()
+        for waiter in waiters { waiter.resume() }
+    }
+
+    // MARK: Input
+
+    /// Writes one JSON line (a newline is added). False when the pipe is closed or broken.
+    @discardableResult
+    public func send(line: Data) -> Bool {
+        let fd = lock.withLock { stdinFD }
+        guard fd >= 0 else { return false }
+        var data = line
+        data.append(10)
+        return queueWrite(fd: fd, data: data)
+    }
+
+    private let writeLock = NSLock()
+
+    private func queueWrite(fd: Int32, data: Data) -> Bool {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        // The pipe is blocking: a program that doesn't read stalls this write, never the main actor for long (the
+        // clients call from their own executor), and `close()` unblocks it by closing the group.
+        return data.withUnsafeBytes { raw -> Bool in
+            var offset = 0
+            while offset < raw.count {
+                let written = write(fd, raw.baseAddress! + offset, raw.count - offset)
+                if written < 0 {
+                    if errno == EINTR { continue }
+                    return false
+                }
+                offset += written
+            }
+            return true
+        }
+    }
+
+    // MARK: Closing
+
+    /// SIGTERM to the program's group, SIGKILL after 2 s; returns once it exited. Safe to call again.
+    public func close() async {
+        let state: (alreadyDone: Bool, group: pid_t) = lock.withLock {
+            if !started || finished { return (true, pid) }
+            let first = !closing
+            closing = true
+            // The program's stdin closes first: most agents end on EOF.
+            if first, stdinFD >= 0 { Darwin.close(stdinFD); stdinFD = -1 }
+            return (false, pid)
+        }
+        if state.alreadyDone { return }
+        killpg(state.group, SIGTERM)
+        queue.asyncAfter(deadline: .now() + Self.terminateGraceSeconds) { [weak self] in
+            guard let self, !self.hasExited else { return }
+            killpg(state.group, SIGKILL)
+        }
+        await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
+            let done = lock.withLock { () -> Bool in
+                if finished { return true }
+                exitWaiters.append(waiter)
+                return false
+            }
+            if done { waiter.resume() }
+        }
+    }
+}

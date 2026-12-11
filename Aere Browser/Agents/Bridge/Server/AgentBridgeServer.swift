@@ -233,6 +233,8 @@ final class AgentBridgeClient {
         }
     }
 
+    private func modeNameIsMCP(_ value: Any?) -> Bool { (value as? String) == "mcp" }
+
     private func refuse(_ code: String, _ message: String, _ next: String? = nil) {
         connection.send(AgentBridgeWire.errorLine(code: code, message: message, nextStep: next))
         end(forced: false)
@@ -251,14 +253,28 @@ final class AgentBridgeClient {
         }
         let parent = AgentBridgeText.cleaned(hello["parent"] as? String ?? "", limit: 60)
         let modeName = hello["mode"] as? String ?? ""
+        // (Phase 5) A chat key of the Agent pane: MCP only, and only while that chat's session is open.
+        let token = hello["token"] as? String
+        var paneSession: (any AgentSessionHandle)?
+        let keys = AgentPaneKeys.shared
+        if keys.isPaneKey(token) {
+            guard modeNameIsMCP(hello["mode"]) else {
+                return refuse("notAllowed", "A chat's key works for MCP only.", "Use the command line with a key from Settings ▸ Agents ▸ Connect.")
+            }
+            guard let sessionID = keys.session(forKey: token),
+                  let live = AgentSessionManager.shared.sessions[sessionID] else {
+                return refuse("notAllowed", "This chat has ended.", "Start a new chat in Aere's Agent pane.")
+            }
+            paneSession = live
+        }
         // A key Connect issued makes the client verified; anything else (none, malformed, unknown) is no key.
-        let known = AgentClientTokens.shared.entry(forToken: hello["token"] as? String)
+        let known = paneSession == nil ? AgentClientTokens.shared.entry(forToken: token) : nil
         server?.noteHello(mode: modeName, parent: parent, caller: caller, clientID: known?.clientID)
         switch modeName {
         case "mcp":
             let mcp = AgentMCPServer(send: { [connection] in connection.send($0) },
                                      close: { [weak self] in self?.end(forced: false) },
-                                     client: known, caller: caller)
+                                     client: known, caller: caller, paneSession: paneSession)
             mode = .mcp(mcp)
             connection.send(AgentBridgeWire.line(["ready": true]))
         case "cli":

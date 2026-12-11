@@ -107,6 +107,9 @@ nonisolated enum FilterListConverter {
         var cosmeticRuleLines: [String] = []
         var networkExceptionLines: [String] = []
         var blockingNetworkLines: [String] = []
+        // (#1762) `@@…$generichide` / `$elemhide` exceptions: their WebKit form is a site-wide `ignore-previous-rules`
+        // that would sit in the network shards and switch every network block off on that site.
+        var cosmeticOnlyExceptionLines: [String] = []
 
         func skip(_ reason: String, count: Int = 1) {
             output.skipped[reason, default: 0] += count
@@ -155,7 +158,11 @@ nonisolated enum FilterListConverter {
             } else if hasNetworkModifier("specifichide", in: line) || hasNetworkModifier("shide", in: line) {
                 cosmeticExceptionLines.append(line)
             } else if line.hasPrefix("@@") {
-                networkExceptionLines.append(line)
+                if isCosmeticOnlyException(line) {
+                    cosmeticOnlyExceptionLines.append(line)
+                } else {
+                    networkExceptionLines.append(line)
+                }
             } else {
                 blockingNetworkLines.append(line)
             }
@@ -171,12 +178,13 @@ nonisolated enum FilterListConverter {
             _ lines: [String],
             sourceLineCount: Int,
             baseErrors: Int,
-            ignoringAdvancedLines: Set<String> = []
+            ignoringAdvancedLines: Set<String> = [],
+            keepsSafariRules: Bool = true
         ) -> (errorsCount: Int, advancedLines: Set<String>) {
             guard !lines.isEmpty else { return (0, []) }
             let result = converter.convertArray(rules: lines, safariVersion: version, advancedBlocking: true)
 
-            if result.safariRulesCount > 0 {
+            if keepsSafariRules, result.safariRulesCount > 0 {
                 for entry in splitJSONObjects(result.safariRulesJSON) {
                     if entry.contains("\"type\":\"css-display-none\"") {
                         if cosmeticSeen.insert(entry).inserted { output.cosmetic.append(entry) }
@@ -345,7 +353,35 @@ nonisolated enum FilterListConverter {
             }
         }
 
+        // (#1762) Only their advanced form is kept (`documentExceptions`: generic / element hiding off for the site).
+        var cosmeticStart = 0
+        while cosmeticStart < cosmeticOnlyExceptionLines.count {
+            let end = min(cosmeticStart + maxLinesPerConverterBatch, cosmeticOnlyExceptionLines.count)
+            let slice = Array(cosmeticOnlyExceptionLines[cosmeticStart..<end])
+            processBatch(slice, sourceLineCount: slice.count, baseErrors: 0, keepsSafariRules: false)
+            cosmeticStart = end
+        }
+
         return output
+    }
+
+    /// (#1762) An `@@` filter whose options only turn off element hiding (`$generichide` / `$ghide` / `$elemhide` /
+    /// `$ehide`, plus `domain=` / `from=`). It must not become a network exception: SafariConverterLib makes it
+    /// `{"url-filter":".*","if-domain":[site]}` + `ignore-previous-rules`, which in a network shard switched every
+    /// network block off on that site (EasyList's `@@://127.0.0.1$generichide`, uBlock's `@@||site^$ghide`).
+    static func isCosmeticOnlyException(_ line: String) -> Bool {
+        guard line.hasPrefix("@@"), !line.hasSuffix("/"), let dollar = line.lastIndex(of: "$") else { return false }
+        let options = line[line.index(after: dollar)...].lowercased().split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        var hiding = false
+        for option in options {
+            switch option {
+            case "generichide", "ghide", "elemhide", "ehide": hiding = true
+            case _ where option.hasPrefix("domain=") || option.hasPrefix("from="): continue
+            default: return false
+            }
+        }
+        return hiding
     }
 
     private static func isCosmeticExceptionMarker(_ marker: CosmeticRuleMarker) -> Bool {
@@ -441,7 +477,8 @@ nonisolated enum FilterListConverter {
 
     // MARK: Shards
 
-    /// Rules cut into WebKit lists: network shards (block rules, then every exception) and cosmetic shards.
+    /// Rules cut into WebKit lists: network shards (block rules, the top-level allowance (#1761), rules that name documents,
+    /// then every exception) and cosmetic shards.
     struct ShardPlan: Sendable, Equatable {
         var shards: [[String]]
         /// SHA-256 prefix of each shard's rules.
@@ -463,16 +500,46 @@ nonisolated enum FilterListConverter {
         !entry.contains("\"if-domain\"") && !entry.contains("\"if-top-url\"")
     }
 
+    /// (#1761) Lets a top-level page load through every block rule before it in its shard. SafariConverterLib gives a
+    /// filter without type options (`||t.co^`, Peter Lowe's list) no `resource-type`, and WebKit applies such a rule to
+    /// every type, the main document included, so clicking an X link (t.co) showed "blocked by a content blocker".
+    /// uBlock Origin and Safari's blockers don't stop a page the user opens because a list names its host for
+    /// subresources. Child-frame documents (ad iframes) and every subresource stay blocked; a rule that names documents
+    /// on purpose (`$document`, `$popup`) comes after this one (`namesDocuments`) and still blocks.
+    static let topLevelDocumentAllowance =
+        "{\"trigger\":{\"url-filter\":\".*\",\"resource-type\":[\"document\",\"popup\"],\"load-context\":[\"top-frame\"]},"
+        + "\"action\":{\"type\":\"ignore-previous-rules\"}}"
+
+    /// A converted rule that must keep acting on top-level pages: one that names the `document` type (`$document`,
+    /// `$popup`), or any action other than a plain block. SafariConverterLib writes the action last and strings escaped,
+    /// so an unescaped `"document"` can only be a `resource-type` value.
+    static func namesDocuments(_ entry: String) -> Bool {
+        !entry.hasSuffix(",\"action\":{\"type\":\"block\"}}") || entry.contains("\"document\"")
+    }
+
     /// `genericHiding: false` leaves out the hiding rules that apply on every site (`isGenericHiding`); they are
     /// counted in `genericHidingOmitted`, not as skipped filters.
     static func plan(_ output: Output, maxRules: Int = maxRulesPerShard, genericHiding: Bool = true) -> ShardPlan {
         var shards: [[String]] = []
         let exceptions = Array(output.exceptions.prefix(min(maxExceptions, maxRules / 2)))
-        let capacity = max(1, maxRules - 1 - exceptions.count)
+        // (#1761) Each network shard: rules that may hit any type, the top-level allowance, rules that name documents,
+        // then the `@@` exceptions (room kept for the allowance and a profile's trailing rule).
+        var anyType: [String] = []
+        var documentRules: [String] = []
+        anyType.reserveCapacity(output.blocking.count)
+        for entry in output.blocking {
+            if namesDocuments(entry) { documentRules.append(entry) } else { anyType.append(entry) }
+        }
+        let ordered = anyType + documentRules
+        let capacity = max(1, maxRules - 2 - exceptions.count)
         var start = 0
-        while start < output.blocking.count {
-            let end = min(start + capacity, output.blocking.count)
-            shards.append(Array(output.blocking[start..<end]) + exceptions)
+        while start < ordered.count {
+            let end = min(start + capacity, ordered.count)
+            let split = min(max(start, anyType.count), end)
+            var shard = Array(ordered[start..<split])
+            if split > start { shard.append(topLevelDocumentAllowance) }
+            shard.append(contentsOf: ordered[split..<end])
+            shards.append(shard + exceptions)
             start = end
         }
         if output.blocking.isEmpty && !exceptions.isEmpty {

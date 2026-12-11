@@ -45,6 +45,8 @@ enum BrowserShortcut: Hashable {
     case recentTabs, recentTabsBackward
     /// (2026-12-10) Duplicate Tab (no default key).
     case duplicateTab
+    /// (M18 Phase 5) ⇧⌘A: show / hide the Agent pane.
+    case toggleAgentPane
 
     /// (Easel canvas round) Shortcuts that act on the page of the selected tab. While an Easel is selected they do
     /// nothing (quietly) and their menu items are disabled.

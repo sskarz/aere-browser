@@ -1,0 +1,124 @@
+//
+//  AgentPaneDeferredClient.swift
+//  Aere Browser
+//
+//  (M18 Phase 5, acp-client) The client `AgentPaneLaunching.makeClient` hands out. `makeClient` is synchronous, but what a
+//  launch needs is not: a Gemini key lives in the Keychain behind a confirmation, and the agent's working folder is a
+//  fresh temporary one. So the launch is worked out when the chat starts (`start()`), the real client (`ACPClient` /
+//  `CodexAppServerClient`) is made then, and its events are passed on. `close()` ends the real client, then runs the
+//  cleanup (the temporary folder is removed). Nothing runs before `start()`: no process, no Keychain read.
+//
+
+import AereAgentKit
+import Foundation
+
+nonisolated final class AgentPaneDeferredClient: AgentChatClient, @unchecked Sendable {
+    /// The real client and what to do once it is closed.
+    struct Resolved: Sendable {
+        var client: any AgentChatClient
+        var cleanup: @Sendable () -> Void
+    }
+
+    let events: AsyncStream<AgentChatEvent>
+    private let continuation: AsyncStream<AgentChatEvent>.Continuation
+    private let resolve: @Sendable () async throws -> Resolved
+    private let lock = NSLock()
+    private var inner: (any AgentChatClient)?
+    private var cleanup: (@Sendable () -> Void)?
+    private var pump: Task<Void, Never>?
+    private var finished = false
+    private var closedBeforeStart = false
+
+    init(resolve: @escaping @Sendable () async throws -> Resolved) {
+        self.resolve = resolve
+        var captured: AsyncStream<AgentChatEvent>.Continuation!
+        events = AsyncStream(bufferingPolicy: .unbounded) { captured = $0 }
+        continuation = captured
+    }
+
+    deinit {
+        pump?.cancel()
+        cleanup?()
+        finish(status: nil)
+    }
+
+    private func finish(status: Int32?) {
+        let first = lock.withLock { () -> Bool in
+            if finished { return false }
+            finished = true
+            return true
+        }
+        guard first else { return }
+        continuation.yield(.exited(status))
+        continuation.finish()
+    }
+
+    private var current: (any AgentChatClient)? { lock.withLock { inner } }
+
+    func start() async throws -> AgentChatAgentInfo {
+        if lock.withLock({ closedBeforeStart }) { throw AgentChatError.closed }
+        let resolved: Resolved
+        do {
+            resolved = try await resolve()
+        } catch {
+            finish(status: nil)
+            throw error
+        }
+        // (#1721) close() ran while the launch was being worked out (a Keychain read can take a while): start nothing.
+        let abandoned = lock.withLock { () -> Bool in
+            if closedBeforeStart { return true }
+            inner = resolved.client
+            cleanup = resolved.cleanup
+            return false
+        }
+        if abandoned {
+            resolved.cleanup()
+            finish(status: nil)
+            throw AgentChatError.closed
+        }
+        let continuation = continuation
+        let source = resolved.client.events
+        pump = Task { [weak self] in
+            for await event in source {
+                if case .exited(let status) = event {
+                    self?.finish(status: status)
+                } else {
+                    continuation.yield(event)
+                }
+            }
+            self?.finish(status: nil)
+        }
+        return try await resolved.client.start()
+    }
+
+    func newSession(_ options: AgentChatSessionOptions) async throws -> String {
+        guard let client = current else { throw AgentChatError.protocolError("start() first.") }
+        return try await client.newSession(options)
+    }
+
+    func prompt(_ content: [AgentChatContent]) async throws -> AgentChatStopReason {
+        guard let client = current else { throw AgentChatError.protocolError("start() first.") }
+        return try await client.prompt(content)
+    }
+
+    func respond(to requestID: String, with answer: AgentChatPermissionAnswer) async {
+        await current?.respond(to: requestID, with: answer)
+    }
+
+    func cancel() async {
+        await current?.cancel()
+    }
+
+    func close() async {
+        lock.withLock { closedBeforeStart = true }
+        if let client = current { await client.close() }
+        await pump?.value
+        let done = lock.withLock { () -> (@Sendable () -> Void)? in
+            let value = cleanup
+            cleanup = nil
+            return value
+        }
+        done?()
+        finish(status: nil)
+    }
+}

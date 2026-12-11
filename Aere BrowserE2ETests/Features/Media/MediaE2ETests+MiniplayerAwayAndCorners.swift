@@ -147,8 +147,9 @@ extension MediaE2ETests {
             for d in [35.0, 35.0, 37.0, 39.5, 42.9, 47.1, 55.5, 61.8] { panel.touchPinchUpdate(distance: d, anchorInScreen: anchor) }
             XCTAssertTrue(panel.isTouchPinching)
             let width1 = panel.cardView.viewportContainer.bounds.width
-            // The pinch starts at 39.5 (first reading past 8 %): 61.8 / 39.5 ≈ 1.56.
-            XCTAssertEqual(width1 / width0, 61.8 / 39.5, accuracy: 0.03, "The card follows the fingers' spread")
+            // The pinch starts at 39.5 (first reading past 3 pt); (#1607) width × e^((61.8 − 39.5) / 80) ≈ 1.32.
+            XCTAssertEqual(width1 / width0, exp((61.8 - 39.5) / Double(MiniplayerPanel.touchPinchPointsPerE)), accuracy: 0.03,
+                           "The card follows the fingers' spread")
             panel.touchPinchUpdate(distance: nil, anchorInScreen: anchor)
             XCTAssertFalse(panel.isTouchPinching)
             XCTAssertFalse(panel.isPinching, "Lifting the fingers ends the pinch")
@@ -159,6 +160,138 @@ extension MediaE2ETests {
             XCTAssertEqual(panel.cardView.viewportContainer.bounds.width, MiniplayerResizeMath.minViewportWidth, accuracy: 1)
             print("MINIPLAYER-TOUCH-PINCH \(Int(width0)) → \(Int(width1)) → \(Int(panel.cardView.viewportContainer.bounds.width))")
 
+        }
+    }
+
+    /// (#1607, owner 2026-12-11: "only works to increase the size … very rigid, not fluid like Arc's") A pinch moves
+    /// the size continuously both ways: many small steps give many small changes, no jump at the start, shrinking
+    /// reaches the minimum, and turning back at a limit resizes on the very next event. Driven through the real entry
+    /// points: `.magnify` events sent to the panel (what AppKit does once the window server addressed the pinch to
+    /// it) and the raw-touch reading with the spacings a real trackpad reported (wide fingers pinching in).
+    func testMiniplayerPinchFollowsTheFingersBothWays() async throws {
+        @MainActor func widths(_ panel: MiniplayerPanel) -> CGFloat { panel.cardView.viewportContainer.bounds.width }
+        /// Every step moved the width the expected way by a small amount (no stall, no jump).
+        func checkSteps(_ ws: [CGFloat], shrinking: Bool, maxStepFraction: CGFloat, _ label: String,
+                        file: StaticString = #filePath, line: UInt = #line) {
+            for (a, b) in zip(ws, ws.dropFirst()) {
+                if shrinking { XCTAssertLessThan(b, a, "\(label): every step shrinks (\(a) → \(b))", file: file, line: line) }
+                else { XCTAssertGreaterThan(b, a, "\(label): every step grows (\(a) → \(b))", file: file, line: line) }
+                XCTAssertLessThan(abs(b - a), a * maxStepFraction, "\(label): no jump (\(a) → \(b))", file: file, line: line)
+            }
+        }
+
+        try await scenario("Magnify: a slow pinch in shrinks step by step to the minimum, turns back at once, and a slow spread adds up exactly (#1607)") {
+            let env = try await self.firstContactStart()
+            defer { self.firstContactFinish(); MiniplayerPointer.resetForTests() }
+            let panel = env.auto.miniplayer.panel
+            panel.resizeViewport(width: 400) // the panel outlives a scenario: start from a known size
+            panel.layoutIfNeeded()
+            let card = try XCTUnwrap(panel.cardRectOnScreen)
+            let over = NSPoint(x: card.midX, y: card.midY)
+            MiniplayerPointer.locationProvider = { over }
+            @MainActor func send(_ amount: Double, _ phase: MiniplayerTestEvents.Phase) {
+                guard let e = MiniplayerTestEvents.magnify(amount, phase: phase, at: over, to: panel) else {
+                    XCTFail("magnify event"); return
+                }
+                panel.sendEvent(e)
+            }
+            let w0 = widths(panel)
+            XCTAssertGreaterThan(w0, MiniplayerResizeMath.minViewportWidth + 60, "Room to shrink")
+
+            // Pinch in: 1 % per event, as a slow real pinch reports it.
+            send(0, .began)
+            XCTAssertEqual(widths(panel), w0, accuracy: 0.01, "The pinch's first event doesn't move the size")
+            var shrinking = [w0]
+            for _ in 0..<20 { send(-0.01, .changed); shrinking.append(widths(panel)) }
+            checkSteps(shrinking, shrinking: true, maxStepFraction: 0.02, "magnify in")
+            XCTAssertEqual(shrinking.last!, w0 * pow(0.99, 20), accuracy: 1, "Width = start × the product of the magnifications")
+            // Keep going past the minimum, then turn back: the first spread event grows it.
+            for _ in 0..<80 { send(-0.01, .changed) }
+            XCTAssertEqual(widths(panel), MiniplayerResizeMath.minViewportWidth, accuracy: 0.5, "Shrinks to the minimum")
+            send(0.01, .changed)
+            XCTAssertGreaterThan(widths(panel), MiniplayerResizeMath.minViewportWidth + 1, "Turning back at the minimum grows at once")
+            send(0, .ended)
+            XCTAssertFalse(panel.isPinching)
+
+            // A very slow spread: 200 events of 0.1 % (≈ 0.3 pt each) still add up to the whole magnification.
+            let w1 = widths(panel)
+            send(0, .began)
+            var growing = [w1]
+            for _ in 0..<200 { send(0.001, .changed); growing.append(widths(panel)) }
+            send(0, .ended)
+            // AppKit keeps window frames on whole points, so a 0.3 pt step can leave the width where it was: the
+            // width never goes back, never jumps, and moves on about every 4 events (≈ 48 pt in whole points).
+            for (a, b) in zip(growing, growing.dropFirst()) {
+                XCTAssertGreaterThanOrEqual(b, a, "slow magnify out never goes back (\(a) → \(b))")
+                XCTAssertLessThanOrEqual(b - a, 1.5, "slow magnify out: no jump (\(a) → \(b))")
+            }
+            XCTAssertGreaterThan(Set(growing).count, 40, "The width moved on through the whole slow spread")
+            XCTAssertEqual(widths(panel), w1 * pow(1.001, 200), accuracy: 1, "No small step is lost")
+            print("MINIPLAYER-PINCH-MAGNIFY \(Int(w0)) → \(Int(shrinking.last!)) → min → \(Int(w1)) → \(Int(widths(panel)))")
+        }
+
+        try await scenario("Raw touches: wide fingers pinching in shrink at once and smoothly; spreading grows by the same travel (#1607)") {
+            let env = try await self.firstContactStart()
+            defer { self.firstContactFinish() }
+            let panel = env.auto.miniplayer.panel
+            panel.resizeViewport(width: 400) // the panel outlives a scenario: start from a known size
+            panel.layoutIfNeeded()
+            let card = try XCTUnwrap(panel.cardRectOnScreen)
+            let anchor = NSPoint(x: card.midX, y: card.midY)
+            let w0 = widths(panel)
+
+            // The probe's real pinch in (201 → 193 pt in the 0.1–0.3 s macOS sends from the background): it must resize.
+            for d in [201.0, 200.5, 199.0, 197.5] { panel.touchPinchUpdate(distance: d, anchorInScreen: anchor) }
+            XCTAssertTrue(panel.isTouchPinching, "A 3.5 pt pinch in starts the pinch")
+            XCTAssertEqual(widths(panel), w0, accuracy: 0.01, "No jump when it starts")
+            var shrinking = [w0]
+            for d in stride(from: 196.5, through: 160.5, by: -1.0) {
+                panel.touchPinchUpdate(distance: d, anchorInScreen: anchor); shrinking.append(widths(panel))
+            }
+            checkSteps(shrinking, shrinking: true, maxStepFraction: 0.02, "touches in")
+            XCTAssertEqual(shrinking.last!, w0 * exp((160.5 - 197.5) / Double(MiniplayerPanel.touchPinchPointsPerE)), accuracy: 1)
+            // On to the minimum, past it, and back out: the first reading wider than the last one grows it.
+            for d in stride(from: 159.5, through: 60.5, by: -1.0) { panel.touchPinchUpdate(distance: d, anchorInScreen: anchor) }
+            XCTAssertEqual(widths(panel), MiniplayerResizeMath.minViewportWidth, accuracy: 0.5, "Shrinks to the minimum")
+            var growing = [widths(panel)]
+            for d in stride(from: 61.5, through: 101.5, by: 1.0) {
+                panel.touchPinchUpdate(distance: d, anchorInScreen: anchor); growing.append(widths(panel))
+            }
+            checkSteps(growing, shrinking: false, maxStepFraction: 0.02, "touches out after the minimum")
+            XCTAssertEqual(growing.last!, MiniplayerResizeMath.minViewportWidth * exp((101.5 - 60.5) / Double(MiniplayerPanel.touchPinchPointsPerE)),
+                           accuracy: 1, "Growing starts from the minimum, no overshoot to unwind")
+            panel.touchPinchUpdate(distance: nil, anchorInScreen: anchor)
+            XCTAssertFalse(panel.isPinching)
+
+            // A pinch whose lift never arrived, then two new fingers placed wide apart within the silence: a new
+            // pinch measured from the new fingers, never from the old ones' spacing (that flung the card to its maximum).
+            let w2 = widths(panel)
+            let first: Set<AnyHashable> = [AnyHashable("a"), AnyHashable("b")]
+            for d in [40.0, 45.0, 50.0] { panel.touchPinchUpdate(distance: d, touchIDs: first, anchorInScreen: anchor) }
+            XCTAssertTrue(panel.isTouchPinching)
+            let w3 = widths(panel)
+            XCTAssertGreaterThan(w3, w2)
+            let second: Set<AnyHashable> = [AnyHashable("c"), AnyHashable("d")]
+            panel.touchPinchUpdate(distance: 200, touchIDs: second, anchorInScreen: anchor)
+            XCTAssertFalse(panel.isTouchPinching, "New fingers start a new reading")
+            XCTAssertEqual(widths(panel), w3, accuracy: 0.5, "…and the card doesn't jump")
+            panel.touchPinchUpdate(distance: 190, touchIDs: second, anchorInScreen: anchor)
+            panel.touchPinchUpdate(distance: 185, touchIDs: second, anchorInScreen: anchor)
+            XCTAssertLessThan(widths(panel), w3, "The new fingers pinching in shrink it")
+            panel.touchPinchUpdate(distance: nil, anchorInScreen: anchor)
+
+            // A pan (midpoint travels, spacing drifts) and then, without lifting, a pinch: it resizes from there.
+            let w4 = widths(panel)
+            for (d, x) in [(60.0, 100.0), (61.0, 120.0), (62.0, 140.0), (62.5, 160.0)] {
+                panel.touchPinchUpdate(distance: d, centre: CGPoint(x: x, y: 80), anchorInScreen: anchor)
+            }
+            XCTAssertFalse(panel.isTouchPinching, "The pan is not a pinch")
+            XCTAssertEqual(widths(panel), w4, accuracy: 0.5)
+            for d in [67.0, 72.0, 77.0] { panel.touchPinchUpdate(distance: d, centre: CGPoint(x: 160, y: 80), anchorInScreen: anchor) }
+            XCTAssertTrue(panel.isTouchPinching, "A pinch after a pan still starts")
+            XCTAssertGreaterThan(widths(panel), w4 + 5)
+            panel.touchPinchUpdate(distance: nil, anchorInScreen: anchor)
+            print("MINIPLAYER-PINCH-TOUCHES \(Int(w0)) → \(Int(shrinking.last!)) → min → \(Int(growing.last!))")
         }
     }
 

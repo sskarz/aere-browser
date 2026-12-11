@@ -1,0 +1,632 @@
+//
+//  AgentPaneChat.swift
+//  Aere Browser
+//
+//  (M18 Phase 5, pane-ui) One chat in the Agent pane: an agent session (`AgentSessionManager`, kind `.pane`) plus the
+//  agent's process (`AgentPaneServices.launcher.makeClient`), and the transcript the pane draws.
+//
+//  Nothing runs until the person opens the pane AND starts a chat (picks an agent or sends a first message); nothing
+//  while Settings ▸ Agents is off. Closing the chat (New Chat, the pane's ×, the window, Agents off) closes the agent's
+//  process, revokes the chat's MCP key and closes its session, once.
+//
+//  Streaming: message / thought chunks are appended to the model at once but the pane is told at most once per frame
+//  (`flushDelay`), with the indexes of the entries that changed, so a fast agent never makes the transcript relayout per
+//  chunk.
+//
+
+import AereAgentKit
+import Foundation
+
+/// One row of the transcript.
+struct AgentPaneEntry: Equatable {
+    enum Kind: Equatable {
+        /// What the person sent; `context` names the chips that went with it ("This tab, Page text").
+        case user(text: String, context: String?)
+        /// The agent's answer text (streamed).
+        case agent(text: String)
+        /// The agent's thinking and tool calls between two pieces of answer text, condensed to one line.
+        case activity(AgentPaneActivity)
+        /// A line from Aere (stopped, failed, the agent exited).
+        case notice(text: String, isProblem: Bool)
+    }
+    let id: Int
+    var kind: Kind
+}
+
+/// A run of thoughts and tool calls ("Used 4 tools · thought 6 s"), expandable to every tool's title, input and output.
+struct AgentPaneActivity: Equatable {
+    /// The newest `AgentPaneChat.maxToolsPerActivity` tool calls (older ones are only counted in `droppedTools`).
+    var tools: [AgentChatToolCall] = []
+    /// (#1738) Tool calls of this run no longer kept (a hostile or runaway agent can send thousands).
+    var droppedTools = 0
+    var thought = ""
+    var thoughtStarted: Date?
+    var thoughtEnded: Date?
+    var isRunning = true
+
+    var thoughtSeconds: Int? {
+        guard let start = thoughtStarted else { return nil }
+        let end = thoughtEnded ?? Date()
+        return max(1, Int(end.timeIntervalSince(start).rounded()))
+    }
+
+    /// The condensed line.
+    var summary: String {
+        var parts: [String] = []
+        let count = tools.count + droppedTools
+        if count > 0 { parts.append("Used \(count) tool\(count == 1 ? "" : "s")") }
+        if let seconds = thoughtSeconds { parts.append("thought \(seconds) s") }
+        if parts.isEmpty { return isRunning ? "Working…" : "Worked" }
+        let failed = tools.filter { $0.status == .failed }.count
+        if failed > 0 { parts.append("\(failed) failed") }
+        return parts.joined(separator: " · ")
+    }
+}
+
+@MainActor
+final class AgentPaneChat {
+    enum Phase: Equatable {
+        /// Made, nothing started.
+        case idle
+        /// Opening the session / starting the agent.
+        case starting
+        /// Waiting for the person.
+        case ready
+        /// A turn runs.
+        case running
+        /// The agent can't be used (couldn't start, exited, Agents off); the transcript stays.
+        case failed(String)
+        case closed
+    }
+
+    enum Change {
+        /// Entries at these indexes changed (or were appended).
+        case entries(IndexSet)
+        /// (#1738) Old entries were dropped from the front: every row must be rebuilt.
+        case reloaded
+        case phase
+        case plan
+        case permission
+    }
+
+    /// How long the pane waits to gather chunks before redrawing (one 60 Hz frame).
+    static var flushDelay: TimeInterval = 1.0 / 60
+
+    // (#1738) What one chat keeps, whatever the agent sends: the transcript stays responsive and its memory bounded.
+    /// One answer's text (characters); the rest is dropped with one note.
+    static let maxReplyCharacters = 60_000
+    /// One run's thinking (characters).
+    static let maxThoughtCharacters = 20_000
+    /// A tool call's title / input / output (characters; the clients already cap input and output).
+    static let maxToolTitleCharacters = 300
+    static let maxToolPartCharacters = 4_000
+    /// Tool calls kept per activity row (older ones are counted, not kept).
+    static let maxToolsPerActivity = 200
+    /// Transcript rows; past `maxEntries + entryTrimBatch` the oldest `entryTrimBatch + 1` go (one rebuild per batch).
+    static var maxEntries = 400
+    static var entryTrimBatch = 100
+    /// Plan entries kept.
+    static let maxPlanEntries = 50
+    /// (#1739) Permission questions waiting behind the one on screen (the clients refuse more than 16 anyway).
+    static let maxQueuedPermissions = 32
+    /// The model the agent is asked to use (nil = its own default).
+    let choice: AgentPaneAgentChoice
+    let model: String?
+
+    private(set) var phase: Phase = .idle
+    private(set) var sessionID: AgentSessionID?
+    private(set) var session: (any AgentSessionHandle)?
+    private var client: (any AgentChatClient)?
+    private var eventsTask: Task<Void, Never>?
+    private(set) var agentInfo: AgentChatAgentInfo?
+    private(set) var entries: [AgentPaneEntry] = []
+    private(set) var plan: [AgentChatPlanEntry] = []
+    /// The permission question on screen (the first one waiting).
+    var pendingPermission: AgentChatPermissionRequest? { permissionQueue.first }
+    /// (#1739) Every question the agent asked and nobody answered yet, oldest first. A second question used to replace
+    /// the first on screen, which then waited unanswered forever (the agent stalled with no card showing).
+    private(set) var permissionQueue: [AgentChatPermissionRequest] = []
+    private var nextEntryID = 0
+    private var dirty = IndexSet()
+    private var needsReload = false
+    private var flushScheduled = false
+    /// Entries dropped from the front so far (#1738).
+    private(set) var droppedEntries = 0
+    /// Agent entries that reached `maxReplyCharacters` (their later chunks are dropped).
+    private var cappedReplies = Set<Int>()
+    /// UTF-16 length of the last agent entry's text (kept so the cap check is O(1) per chunk).
+    private var lastReplyLength = 0
+    /// The turn's start (the header's "working · 0:42").
+    private(set) var turnStartedAt: Date?
+
+    var onChange: ((Change) -> Void)?
+
+    // Counters (tests).
+    private(set) var flushCount = 0
+    private(set) var chunkCount = 0
+    private(set) var cancelCount = 0
+    private(set) var closeCount = 0
+
+    init(choice: AgentPaneAgentChoice, model: String? = nil) {
+        self.choice = choice
+        self.model = model
+    }
+
+    var isRunning: Bool { phase == .running }
+    var isClosed: Bool { phase == .closed }
+
+    // MARK: Start
+
+    /// Opens the session and starts the agent. Fails into `.failed(reason)`, never throws.
+    func start() async {
+        guard phase == .idle else { return }
+        setPhase(.starting)
+        guard AereSettings.shared.agentsEnabled else {
+            return fail("Agents are switched off. Turn them on in Settings ▸ Agents.")
+        }
+        guard choice.isAvailable else {
+            return fail(choice.unavailableReason ?? "\(choice.displayName) isn't available.")
+        }
+        guard let launcher = AgentPaneServices.launcher else {
+            return fail("Aere can't start agents in this build yet.")
+        }
+        do {
+            let identity = AgentIdentity(displayName: choice.displayName, clientID: "pane.\(choice.kind.rawValue)",
+                                         kind: .pane, version: nil)
+            let handle = try await AgentSessionManager.shared.openSession(for: identity)
+            session = handle
+            sessionID = handle.id
+            guard phase == .starting else { return releaseSession() }
+            let client = try launcher.makeClient(for: choice.kind, model: model, projectFolder: nil)
+            self.client = client
+            let stream = client.events
+            eventsTask = Task { [weak self] in
+                for await event in stream {
+                    guard let self else { return }
+                    self.handle(event)
+                }
+            }
+            let info = try await client.start()
+            guard phase == .starting else { return }
+            agentInfo = info
+            let server = try launcher.mcpServer(for: handle.id)
+            _ = try await client.newSession(AgentChatSessionOptions(mcpServer: server, projectFolder: nil, model: model))
+            guard phase == .starting else { return }
+            setPhase(.ready)
+        } catch {
+            guard phase == .starting else { return }
+            fail(Self.describe(error))
+            shutDownAgent()
+        }
+    }
+
+    static func describe(_ error: Error) -> String {
+        if let chat = error as? AgentChatError {
+            switch chat {
+            case .launchFailed(let why): return "Couldn't start the agent: \(why)"
+            case .notSignedIn(let why): return why.isEmpty ? "Sign in to the agent first." : why
+            case .protocolError(let why): return "The agent answered something Aere doesn't understand (\(why))."
+            case .closed: return "The agent closed."
+            }
+        }
+        if let agent = error as? AgentError { return agent.message }
+        return error.localizedDescription
+    }
+
+    // MARK: Turns
+
+    /// Sends one message (the person's text, then the context blocks). Returns false when the chat can't send now.
+    @discardableResult
+    func send(_ text: String, context: [AgentChatContent], contextNames: String?) -> Bool {
+        guard phase == .ready, let client else { return false }
+        appendEntry(.user(text: text, context: contextNames))
+        setPhase(.running)
+        turnStartedAt = Date()
+        plan = []
+        onChange?(.plan)
+        let content: [AgentChatContent] = [.text(text)] + context
+        let turnEndsBefore = turnEndsSeen
+        Task { [weak self] in
+            do {
+                let reason = try await client.prompt(content)
+                await self?.drainEvents(expectTurnEnd: true, turnEndsBefore: turnEndsBefore)
+                self?.turnEnded(reason)
+            } catch {
+                await self?.drainEvents(expectTurnEnd: false, turnEndsBefore: turnEndsBefore)
+                self?.turnFailed(error)
+            }
+        }
+        return true
+    }
+
+    /// Esc / Stop: cancels the turn (and answers a waiting permission question `.cancelled`).
+    func cancel() {
+        guard phase == .running, let client else { return }
+        cancelCount += 1
+        cancelAllPermissions(client)
+        Task { await client.cancel() }
+    }
+
+    /// Answers every waiting question `.cancelled` (Esc, a turn's end) and takes the card away.
+    private func cancelAllPermissions(_ client: (any AgentChatClient)?) {
+        guard !permissionQueue.isEmpty else { return }
+        let waiting = permissionQueue
+        permissionQueue = []
+        onChange?(.permission)
+        if let client { Task { for request in waiting { await client.respond(to: request.id, with: .cancelled) } } }
+    }
+
+    /// The person's answer on the permission card (for the question on screen; the next one, if any, shows next).
+    func answerPermission(optionID: String) {
+        answerPermission(requestID: pendingPermission?.id, optionID: optionID)
+    }
+
+    /// Answers `requestID` only if it is still the question on screen (a card answering a question that was replaced
+    /// or already answered does nothing).
+    func answerPermission(requestID: String?, optionID: String) {
+        guard let request = permissionQueue.first, request.id == requestID, let client else { return }
+        permissionQueue.removeFirst()
+        onChange?(.permission)
+        Task { await client.respond(to: request.id, with: .selected(optionID: optionID)) }
+    }
+
+    private func turnEnded(_ reason: AgentChatStopReason) {
+        guard phase == .running else { return }
+        finishActivity()
+        switch reason {
+        case .endTurn: break
+        case .cancelled: appendEntry(.notice(text: "Stopped.", isProblem: false))
+        case .refusal: appendEntry(.notice(text: "The agent declined.", isProblem: true))
+        case .maxTokens, .maxTurnRequests: appendEntry(.notice(text: "The agent hit its limit for one turn.", isProblem: true))
+        }
+        endTurn()
+    }
+
+    private func turnFailed(_ error: Error) {
+        guard phase == .running else { return }
+        finishActivity()
+        appendEntry(.notice(text: Self.describe(error), isProblem: true))
+        endTurn()
+    }
+
+    private func endTurn() {
+        turnStartedAt = nil
+        cancelAllPermissions(client)
+        if phase == .running { setPhase(.ready) }
+    }
+
+    // MARK: Events
+
+    /// Events handled so far (the turn's end waits for the stream to go quiet, below).
+    private(set) var eventsHandled = 0
+
+    /// (#1730) The agent's last chunks arrive on the events stream while the prompt's answer comes back on another
+    /// task, so the answer can win: the turn would end (and "Stopped." be written) before the final text is drawn.
+    /// Everything the agent sent before answering is already buffered in the stream, so hop the main actor until a
+    /// hop handles no event.
+    /// (#1747) That used to stop after 64 hops, and each hop handles about one buffered event: a fast agent with a few
+    /// thousand chunks still queued had its turn end mid-answer (the rest was drawn after "ready", under the next
+    /// message). The real clients put `.turnEnded` into the stream right before `prompt` returns, so once a client has
+    /// been seen to do that the turn waits for it; otherwise (and after a failure, which sends none) it waits for a
+    /// quiet hop. Either way at most `drainLimit` seconds.
+    static var drainLimit: TimeInterval = 5
+    private var turnEndsSeen = 0
+    private var clientSendsTurnEnded = false
+
+    private func drainEvents(expectTurnEnd: Bool, turnEndsBefore: Int) async {
+        let deadline = Date().addingTimeInterval(Self.drainLimit)
+        var last = -1
+        while Date() < deadline, phase == .running {
+            if expectTurnEnd, clientSendsTurnEnded {
+                if turnEndsSeen > turnEndsBefore { return }
+                await Task.yield()
+                continue
+            }
+            await Task.yield()
+            if eventsHandled == last { return }
+            last = eventsHandled
+        }
+    }
+
+    private func handle(_ event: AgentChatEvent) {
+        eventsHandled += 1
+        guard phase != .closed else { return }
+        switch event {
+        case .messageChunk(let raw):
+            chunkCount += 1
+            finishActivity()
+            appendReply(Self.displayText(raw))
+        case .thoughtChunk(let text):
+            chunkCount += 1
+            updateActivity { activity in
+                if activity.thoughtStarted == nil { activity.thoughtStarted = Date() }
+                activity.thoughtEnded = nil
+                // (#1738) Kept up to a cap (the expanded row shows its first 600 characters anyway).
+                let room = Self.maxThoughtCharacters - activity.thought.utf16.count
+                if room > 0 { activity.thought += text.utf16.count <= room ? text : String(text.prefix(room)) }
+            }
+        case .toolCall(let raw):
+            let call = Self.bounded(raw)
+            updateActivity { activity in
+                activity.thoughtEnded = activity.thoughtEnded ?? (activity.thoughtStarted == nil ? nil : Date())
+                if let index = activity.tools.lastIndex(where: { $0.id == call.id }) {
+                    activity.tools[index] = call
+                } else {
+                    Self.appendTool(call, to: &activity)
+                }
+            }
+        case .toolCallUpdate(let raw):
+            let call = Self.bounded(raw)
+            updateActivity { activity in
+                if let index = activity.tools.lastIndex(where: { $0.id == call.id }) {
+                    var merged = activity.tools[index]
+                    merged.status = call.status
+                    if !call.title.isEmpty { merged.title = call.title }
+                    if call.detail != nil { merged.detail = call.detail }
+                    if call.output != nil { merged.output = call.output }
+                    activity.tools[index] = merged
+                } else if activity.droppedTools == 0 {
+                    Self.appendTool(call, to: &activity)
+                }
+                // else: an update of a call no longer kept (counted already).
+            }
+        case .plan(let entries):
+            plan = Array(entries.prefix(Self.maxPlanEntries))
+            onChange?(.plan)
+        case .permissionRequest(let request):
+            guard phase == .running else {
+                // Not in a turn: nothing can answer it; refuse at once.
+                if let client { Task { await client.respond(to: request.id, with: .cancelled) } }
+                return
+            }
+            // (#1739) Queued behind the one on screen; one too many is refused at once.
+            // The same id again is ignored (answering it would answer the queued one).
+            guard !permissionQueue.contains(where: { $0.id == request.id }) else { return }
+            guard permissionQueue.count < Self.maxQueuedPermissions else {
+                if let client { Task { await client.respond(to: request.id, with: .cancelled) } }
+                return
+            }
+            permissionQueue.append(request)
+            if permissionQueue.count == 1 { onChange?(.permission) }
+        case .turnEnded:
+            // `prompt`'s answer ends the turn; this marks where its events end in the stream (#1747).
+            clientSendsTurnEnded = true
+            turnEndsSeen += 1
+        case .failed(let message):
+            appendEntry(.notice(text: AgentAttentionCaption.singleLine(message, limit: 300), isProblem: true))
+        case .exited(let code):
+            let why = code.map { "The agent stopped (exit \($0))." } ?? "The agent stopped."
+            finishActivity()
+            appendEntry(.notice(text: why, isProblem: true))
+            turnStartedAt = nil
+            if !permissionQueue.isEmpty {
+                permissionQueue = []
+                onChange?(.permission)
+            }
+            fail(why)
+            shutDownAgent()
+        }
+    }
+
+    /// Changes the open activity row (thoughts / tools since the last answer text), making one when needed.
+    private func updateActivity(_ change: (inout AgentPaneActivity) -> Void) {
+        if let last = entries.indices.last, case .activity(var activity) = entries[last].kind, activity.isRunning {
+            change(&activity)
+            entries[last].kind = .activity(activity)
+            markDirty(last)
+        } else {
+            var activity = AgentPaneActivity()
+            change(&activity)
+            appendEntry(.activity(activity))
+        }
+    }
+
+    /// The open activity row stops ticking (answer text came, or the turn ended).
+    private func finishActivity() {
+        guard let last = entries.indices.last, case .activity(var activity) = entries[last].kind, activity.isRunning else { return }
+        activity.isRunning = false
+        if activity.thoughtStarted != nil, activity.thoughtEnded == nil { activity.thoughtEnded = Date() }
+        entries[last].kind = .activity(activity)
+        markDirty(last)
+    }
+
+    private func appendEntry(_ kind: AgentPaneEntry.Kind) {
+        entries.append(AgentPaneEntry(id: nextEntryID, kind: kind))
+        nextEntryID += 1
+        if case .agent(let text) = kind { lastReplyLength = text.utf16.count }
+        markDirty(entries.count - 1)
+        trimEntriesIfNeeded()
+    }
+
+    // MARK: Limits (#1738)
+
+    /// Appends answer text to the last answer row (or starts one), up to `maxReplyCharacters` per answer; past that the
+    /// row gets one note and later chunks are dropped. O(chunk) per chunk: the length is tracked, not recounted.
+    private func appendReply(_ text: String) {
+        guard !text.isEmpty else { return }
+        guard let last = entries.indices.last, case .agent(let old) = entries[last].kind else {
+            let first = text.utf16.count <= Self.maxReplyCharacters ? text : String(text.prefix(Self.maxReplyCharacters))
+            appendEntry(.agent(text: first))
+            if first.utf16.count < text.utf16.count { capReply(at: entries.count - 1) }
+            return
+        }
+        let id = entries[last].id
+        guard !cappedReplies.contains(id) else {
+            droppedReplyCharacters += text.utf16.count
+            return
+        }
+        let room = Self.maxReplyCharacters - lastReplyLength
+        if text.utf16.count <= room {
+            entries[last].kind = .agent(text: old + text)
+            lastReplyLength += text.utf16.count
+            markDirty(last)
+        } else {
+            let kept = String(text.prefix(max(0, room)))
+            entries[last].kind = .agent(text: old + kept)
+            lastReplyLength += kept.utf16.count
+            droppedReplyCharacters += text.utf16.count - kept.utf16.count
+            capReply(at: last)
+        }
+    }
+
+    static let replyCapNote = "\n\n… The rest of this answer isn't shown (it is longer than 60,000 characters)."
+
+    private func capReply(at index: Int) {
+        guard case .agent(let text) = entries[index].kind else { return }
+        cappedReplies.insert(entries[index].id)
+        entries[index].kind = .agent(text: text + Self.replyCapNote)
+        markDirty(index)
+    }
+
+    /// Characters of answer text dropped by the cap (tests).
+    private(set) var droppedReplyCharacters = 0
+
+    /// Past `maxEntries + entryTrimBatch` rows, the oldest go (one notice says how many), so a flood of rows costs one
+    /// rebuild per batch and the transcript never holds more than ~500 rows.
+    private func trimEntriesIfNeeded() {
+        guard entries.count > Self.maxEntries + Self.entryTrimBatch else { return }
+        // The first row may be an earlier "… earlier lines" notice: it is replaced.
+        var drop = entries.count - Self.maxEntries
+        if case .notice(let text, _) = entries[0].kind, text.hasPrefix(Self.trimmedNotePrefix) { drop = max(drop, 1) }
+        let removed = entries.prefix(drop).filter { entry in
+            if case .notice(let text, _) = entry.kind, text.hasPrefix(Self.trimmedNotePrefix) { return false }
+            return true
+        }.count
+        droppedEntries += removed
+        let gone = Set(entries.prefix(drop).map(\.id))
+        entries.removeFirst(drop)
+        cappedReplies.subtract(gone)
+        let note = AgentPaneEntry(id: nextEntryID, kind: .notice(text: "\(Self.trimmedNotePrefix) (\(droppedEntries)) aren't shown.",
+                                                                  isProblem: false))
+        nextEntryID += 1
+        entries.insert(note, at: 0)
+        dirty = []
+        needsReload = true
+        scheduleFlush()
+    }
+
+    static let trimmedNotePrefix = "… Earlier lines"
+
+    /// A tool call with its text fields cut to the caps.
+    static func bounded(_ call: AgentChatToolCall) -> AgentChatToolCall {
+        var out = call
+        if out.title.utf16.count > maxToolTitleCharacters { out.title = String(out.title.prefix(maxToolTitleCharacters)) }
+        if out.kind.utf16.count > 40 { out.kind = String(out.kind.prefix(40)) }
+        if let detail = out.detail, detail.utf16.count > maxToolPartCharacters { out.detail = String(detail.prefix(maxToolPartCharacters)) }
+        if let output = out.output, output.utf16.count > maxToolPartCharacters { out.output = String(output.prefix(maxToolPartCharacters)) }
+        return out
+    }
+
+    private static func appendTool(_ call: AgentChatToolCall, to activity: inout AgentPaneActivity) {
+        activity.tools.append(call)
+        if activity.tools.count > maxToolsPerActivity {
+            let extra = activity.tools.count - maxToolsPerActivity
+            activity.tools.removeFirst(extra)
+            activity.droppedTools += extra
+        }
+    }
+
+    /// (#1740) The agent's answer as it may be drawn: bidi embedding / override / isolate controls (which can make a
+    /// line read backwards or hide what follows), other format characters except the joiners emoji need, and control
+    /// characters other than line breaks and tabs are dropped. Markdown and HTML stay plain text (the row is a label).
+    static func displayText(_ text: String) -> String {
+        guard text.unicodeScalars.contains(where: { !isAllowedInReply($0) }) else { return text }
+        var out = String.UnicodeScalarView()
+        for scalar in text.unicodeScalars {
+            if isAllowedInReply(scalar) {
+                out.append(scalar)
+            } else if scalar.properties.generalCategory == .lineSeparator || scalar.properties.generalCategory == .paragraphSeparator {
+                out.append("\n")
+            }
+        }
+        return String(out)
+    }
+
+    private static func isAllowedInReply(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x0A, 0x09: return true
+        case 0x200C, 0x200D: return true   // joiners (emoji sequences, Indic and Arabic scripts)
+        default: break
+        }
+        switch scalar.properties.generalCategory {
+        case .control, .format, .lineSeparator, .paragraphSeparator: return false
+        default: return true
+        }
+    }
+
+    private func markDirty(_ index: Int) {
+        if !needsReload { dirty.insert(index) }
+        scheduleFlush()
+    }
+
+    private func scheduleFlush() {
+        guard !flushScheduled else { return }
+        flushScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.flushDelay) { [weak self] in
+            MainActor.assumeIsolated { self?.flush() }
+        }
+    }
+
+    /// Tells the pane what changed since the last flush (also called by tests to skip the wait).
+    func flush() {
+        flushScheduled = false
+        if needsReload {
+            needsReload = false
+            dirty = []
+            flushCount += 1
+            onChange?(.reloaded)
+            return
+        }
+        guard !dirty.isEmpty else { return }
+        let changed = dirty
+        dirty = []
+        flushCount += 1
+        onChange?(.entries(changed))
+    }
+
+    // MARK: Ending
+
+    private func setPhase(_ phase: Phase) {
+        guard phase != self.phase else { return }
+        self.phase = phase
+        onChange?(.phase)
+    }
+
+    private func fail(_ reason: String) {
+        guard phase != .closed else { return }
+        turnStartedAt = nil
+        setPhase(.failed(reason))
+    }
+
+    /// Ends the chat: the agent's process, its MCP key, its session. Idempotent; the transcript stays readable.
+    func close() {
+        guard phase != .closed else { return }
+        closeCount += 1
+        // The client's close answers every question it still holds `cancelled`.
+        permissionQueue = []
+        setPhase(.closed)
+        shutDownAgent()
+    }
+
+    /// Stops the process, revokes the key, closes the session (the transcript and phase stay).
+    private func shutDownAgent() {
+        eventsTask?.cancel()
+        eventsTask = nil
+        if let client {
+            self.client = nil
+            Task { await client.close() }
+        }
+        releaseSession()
+    }
+
+    private func releaseSession() {
+        guard let id = sessionID else { return }
+        sessionID = nil
+        session = nil
+        AgentPaneServices.keys?.revokeKey(for: id)
+        AgentSessionManager.shared.closeSession(id)
+    }
+
+    /// The session's id while it is open (the pane's Watch tab and audit rows use it).
+    var openSessionID: AgentSessionID? { sessionID }
+}

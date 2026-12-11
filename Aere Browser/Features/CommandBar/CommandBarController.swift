@@ -324,6 +324,8 @@ enum AppCommand: String, CaseIterable, Equatable {
     case lockPrivateWindows
     // (Round 2 2026-12-10) security: the 30-day tracker report; passwords from a CSV file; breach / reuse / weak check.
     case privacyReport
+    // (M18 Phase 5) Show / hide the Agent pane (⇧⌘A).
+    case agentPane
     case importPasswords
     case checkPasswords
     // (Round 2 2026-12-10) reading: read the page aloud; save it for later; highlights on the page in front.
@@ -433,6 +435,7 @@ enum AppCommand: String, CaseIterable, Equatable {
         case .manageWebApps: "Manage Web Apps"
         case .lockPrivateWindows: "Lock Private Windows"  // (Apps 2026-12-10)
         case .privacyReport: "Privacy Report"
+        case .agentPane: "Agent Pane"
         case .importPasswords: "Import Passwords"
         case .checkPasswords: "Check Passwords"
         case .listenToPage: "Listen to Page"
@@ -512,6 +515,7 @@ enum AppCommand: String, CaseIterable, Equatable {
         case .manageWebApps: ["manage web apps", "web apps", "dock apps", "installed apps"]
         // (Round 2 2026-12-10)
         case .privacyReport: ["privacy report", "tracker report", "trackers blocked", "blocked trackers"]
+        case .agentPane: ["agent pane", "agent", "agents", "chat with an agent", "ask an agent", "coding agent"]
         case .importPasswords: ["import passwords", "import passwords from csv", "csv passwords", "passwords from csv"]
         case .checkPasswords: ["check passwords", "password check", "compromised passwords", "breached passwords",
                                "reused passwords", "weak passwords"]

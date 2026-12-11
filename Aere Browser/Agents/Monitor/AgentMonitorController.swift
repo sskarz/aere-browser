@@ -476,6 +476,8 @@ final class AgentMonitorController {
     /// The default `expandHandler`: the tab's window comes in front and Aere is activated (the user pressed a button;
     /// activating is theirs to ask). Under tests nothing activates.
     static func bringAgentTabInFront(_ request: AgentMonitorExpandRequest) {
+        // (M18 Phase 5) The Agent pane shows the session's chat and its tab (Watch) in the person's front window.
+        if AgentPaneFeature.handleExpand(request) { return }
         guard !AereLaunchOptions.current.isXCTestHost, !AereLaunchOptions.current.isUITesting else { return }
         let tabID = request.tabID
         let app = AereAppController.shared
@@ -506,6 +508,19 @@ final class AgentMonitorController {
         lender?.giveBack()
         expandedTabs = []
         chosenSessionID = session
+        refresh()
+    }
+
+    /// (M18 Phase 5) The Agent pane is about to watch `tabID`: the lens gives the web view back to its pane first, so
+    /// the lens and the pane never both hold it.
+    func releaseLens(tabID: UUID) {
+        guard lender?.tabID == tabID else { return }
+        lender?.giveBack()
+    }
+
+    /// (M18 Phase 5) The Agent pane started / stopped watching a tab: the lens re-checks where its web view is.
+    func refreshFromPane() {
+        guard panel != nil else { return }
         refresh()
     }
 

@@ -4,10 +4,10 @@ A hand-off page for anyone picking the project up. It says what exists, what was
 is open, and where the details live. It does not repeat the details: follow the links.
 
 **Read first, in this order:**
-1. `docs/development.md`: the rules for every change (non-intrusive tests only, docs current, clean up), the repo layout, build and test commands, and the architecture by milestone. Items 1–40.
+1. `docs/development.md`: the rules for every change (non-intrusive tests only, docs current, clean up), the repo layout, build and test commands, and the architecture by milestone. Items 1–42.
 2. This page.
 3. `docs/roadmap.md`: every planned feature, what is done and what needs a decision.
-4. `docs/architecture.md`: the design, sections 1–41.
+4. `docs/architecture.md`: the design, sections 1–43.
 5. `docs/bugs-and-lessons.md`: lessons #1–#1399 (with gaps), each a concrete root cause and its fix.
 6. The `docs/features/*.md` for the area you will touch (66 files plus `m17-bench-results/`; docs/development.md's layout lists each one).
 
@@ -73,6 +73,19 @@ All done and merged on `main`. docs/development.md "Roadmap & Status" has the co
 | Tests consolidation (2026-12-06) | Suite cut from 1,391 to ~520 tests in 54 classes; every behaviour and lesson kept, with an old-to-new test map | `test-consolidation.md` |
 | Infra | Dev / Release identities, parallel test slots, Sparkle 2 (on from beta 5: feed on the public main, automatic install) | `build-flavors-and-parallel-testing.md`, `updates-and-releases.md` |
 
+## 4q. M18 Phase 5: Agent pane (2026-12-11, branch `orch/pane`, latest round)
+
+Details: `docs/features/m18-agent-pane.md`, lessons #1711–#1724 and #1730–#1748, architecture section 43, development.md item 43. A chat with a coding agent docked beside the page card (⇧⌘A, View ▸ Agent Pane, Command Bar "Agent Pane"). Built as two streams on shared contracts, each with an adversarial QA round, merged into `orch/pane`:
+
+- **Launch side (acp-client):** `ACPClient` (Claude Code through `claude-agent-acp`, `codex-acp`, `gemini --acp`, `copilot --acp --stdio`) and `CodexAppServerClient` (`codex app-server`) in `AereAgentKit`, each agent a child process in its own process group with an environment built from nothing and an empty temp working folder (or a picked project folder, the only case where `fs/*` is offered; terminal always off); per-chat MCP keys so the agent joins the chat's own `AgentSession` (grants, hard blocks, audit, Stop) with no consent card; a hostile agent process found 9 bugs plus one hardening (#1714–#1723: a stdout-closed agent spinning the CPU, `Int.min` / `Int.max` crashing the app, unbounded permission requests, programs left running after a failed start / close / Agents off, a key printed in a failure message).
+- **Pane side (pane-ui):** docked pane with a shared width (`aere.agentPane.width`, 280–720 pt) and divider, chooser, streamed transcript with folded activity rows and a plan, context chips (This tab on; Page text / Selection / All tabs one message; History per agent in Settings), a guarded permission card with a first-in-first-out queue, Watch mode lending the agent tab's live web view, the monitor's Expand opening the pane, rows for other agents' sessions, Settings ▸ Agents ▸ Agent pane. QA made 11 fixes (#1738–#1748, rule #1737: unbounded transcript, a second permission question hiding the first forever, bidi text, a hung page locking the composer, two panes losing a watched page's home, the turn ending mid-answer, …).
+
+Verified:
+- `AgentPaneE2ETests` (81) with the fake and hostile agent scripts as real child processes and the pane driven by real clicks and keys. Full suite on main + the pane + swipe-blank, tco-blocked and pinch-fluid (c8941b7, slot 3): 1671 tests, 1539 pass, 130 opt-in skips, 2 fail, both failing on main before this work as well: `PerfAndDeadCodeE2ETests.testShellSwitchesRedrawOnlyWhatChanged` (12 header redraws, open since M18b) and `CaptureE2ETests.testOddPages…LeaveNothingBehind` (#587 memory check: 81–143 MB here, 169 MB on plain main 5aa20b0, limit 60 MB). Released as beta 17.
+- **Real path (opt-in, owner's own `codex` login):** real Codex 0.167.0, model gpt-6-luna, through `codex app-server`, empty temp folder, no `CODEX_HOME`, nothing written to `~/.codex`. Client smoke: MCP `tabs` call reached Aere under the chat's session, no approvals asked. Through the pane like a person (⇧⌘A, a click on Codex, typed questions, grant cards answered by real clicks): fixture page secret word (pass, 19.4 s, 3 tool calls), Wikipedia search box (pass, 25.1 s, 7 tool calls, one Read-and-act grant on wikipedia.org), Hacker News top story (pass, 8.2 s, 2 tool calls, the answer equals the page's first title).
+
+**Untested:** claude-agent-acp, codex-acp, Gemini CLI and Copilot against the real programs (not installed here / no key); the permission card on the real path (Codex asked no questions of its own); a child that calls `setsid` leaves the process group and survives a close (can't be fixed from outside); a real agent flooding the pane; the on-screen feel (slide, divider with a real trackpad, Dark look of the cap notes); the Release build. Open: once, before the drain fix settled, a turn right after a cancel showed no reply; not seen again in three full runs.
+
 ## 4r. M18 review round (2026-12-11, branch `m18-review-fixes`, not merged: waits for approval in another session)
 
 Three read-only reviews of M18 (security, correctness, performance) were fixed on `m18-review-fixes` (base `m18b-finish` f7b5b52), each fix with a regression test, then two adversarial QA passes (runtime, security). Lessons #1645–#1658, #1660–#1667, #1670–#1677, #1685–#1706; details in the "Review round (2026-12-11)" sections of `docs/features/m18-agent-driver.md`, `m18-agent-safety.md`, `m18-agent-bridge.md`, `m18-agent-settings.md`; summary in `docs/development.md` item 41. Nothing was reported as "not reproduced": every finding was confirmed in the code first.
@@ -95,7 +108,7 @@ Three read-only reviews of M18 (security, correctness, performance) were fixed o
 
 **Tests (slot 1, Debug), all 7 agent classes: 427 tests, 423 pass, 4 opt-in skips, 0 fail, 0 data stores left** (Bridge 101, Driver 76, Monitor 80, Safety 112, Settings 39, Groundwork 14, RealAgents 1 + 4 skips); real agents (opt-in, `claude` haiku + `codex` gpt-6-luna, temporary configs): 16 of 16 scenarios pass (Claude scenario 4 passed on its retry). Unverified: Release build of the helper without the launcher, the off-screen host and occlusion check on a real desktop, real agents reading the env key beyond the test run.
 
-## 4s. M18b agent monitor (2026-12-11, latest round; finish on branch `m18b-finish`)
+## 4s. M18b agent monitor (2026-12-11; finish on branch `m18b-finish`)
 
 Details: `docs/features/m18-agent-monitor.md`, lessons #1590–#1598 and #1610–#1644, architecture section 41, development.md item 40. While an agent acts, a floating view-only monitor shows its live tab (the agent tab's web view lent into a lens) with Take over / Pause / Stop / Expand, and attention signals: working, needs you (red circle + note + caret, tab-row dot, Dock badge, one notification), done (tick), failed (cross + reason). Merged to `main` at 078c761.
 
@@ -109,7 +122,7 @@ Verified:
 
 ## 4t. Owner's report 2026-12-11: back / forward, miniplayer away from the screen, corners, pinch
 
-Details: `docs/features/backforward-miniplayer-2026-12-11.md`, lessons #1600–#1606, architecture section 40. Back / forward already comes from WebKit's back-forward cache: verified on fixtures (26 ms, same document, 0 requests) and on real Wikipedia / Google search / MDN / Apple (4 of 4 from the cache); the slide animation is kept (owner, after six mock-ups). A playing video now pops into the miniplayer when the window leaves the screen (Space switch, hide, minimise): **fakes only** (test override; a real Space switch wasn't driven). Miniplayer corner resize: real `NSEvent`s through the panel, not a real pointer. Pinch: beta 11's global monitor never fired; a probe on the owner's trackpad showed only raw touch events reach a background panel, so the panel now reads the pinch from them (#1603). Betas 12–13 still got none: macOS sends raw touches only to an app that asked for them with a global `.gesture` monitor (#1605, verified with a probe on the owner's trackpad); beta 14 asks. **Not yet confirmed by the owner in Aere itself.** A full-length pinch from the background would need a CGEventTap.
+Details: `docs/features/backforward-miniplayer-2026-12-11.md`, lessons #1600–#1606, architecture section 40. Back / forward already comes from WebKit's back-forward cache: verified on fixtures (26 ms, same document, 0 requests) and on real Wikipedia / Google search / MDN / Apple (4 of 4 from the cache); the slide animation is kept (owner, after six mock-ups). A playing video now pops into the miniplayer when the window leaves the screen (Space switch, hide, minimise): **fakes only** (test override; a real Space switch wasn't driven). Miniplayer corner resize: real `NSEvent`s through the panel, not a real pointer. Pinch: beta 11's global monitor never fired; a probe on the owner's trackpad showed only raw touch events reach a background panel, so the panel now reads the pinch from them (#1603). Betas 12–13 still got none: macOS sends raw touches only to an app that asked for them with a global `.gesture` monitor (#1605, verified with a probe on the owner's trackpad); beta 14 asks. **Not yet confirmed by the owner in Aere itself.** A full-length pinch from the background would need a CGEventTap. **Swipe blank page (#1760, branch `swipe-blank`):** the back / forward swipe showed no snapshot because the owner's dragged sidebar width made the page a fraction of a point wide; page hosts are now whole points. Verified by WebKit's own simulated swipe in the test host with the owner's stored width (snapshot pixels checked); a real trackpad swipe in a build is not yet confirmed.
 
 ## 4u. M18 Phases 1–4: agentic browsing (2026-12-10; finish on branch `m18-finish`)
 
@@ -328,6 +341,13 @@ The owner asked for "3 and 4": performance and the smaller leftovers. Two areas 
    - "Always" site grants expire after 30 days.
    - "Always" MCP consent is keyed by the name the agent reports itself (`clientInfo.name`): any local agent could claim a remembered name. Settings ▸ Agents ▸ Allowed agents shows and forgets them; a stronger identity (e.g. the parent process's code signature) would need a decision.
    - OpenRouter's $10 / 30-day key limit on the consent URL and ChatGPT's OAuth endpoints / port 1455 are unverified against the live services (no real accounts used).
+11. **M18 Phase 5 Agent pane (defaults kept, to confirm):**
+   - **Provider terms:** Claude Code runs in the pane through ACP (`claude-agent-acp`) on the person's own Claude login; Anthropic's position on ACP use with a subscription was in flux in June 2026. Check before shipping the pane in a release.
+   - **Shortcut:** ⇧⌘A opens and closes the pane by default (rebindable in Settings ▸ Shortcuts).
+   - **Terminal capability stays off** for every agent, even with a project folder picked; turning it on needs its own consent design.
+   - **Small windows:** in a very small window the pane keeps a sliver while the page keeps its 300 pt minimum.
+   - **Watch after the agent window closes:** if the agent window closes while its tab is watched, the web view stays in the Watch pane with no home window until Watch ends, and is then released with the tab.
+   - Chips read the selected tab even while a Peek is open (the Peek page is not sent).
 9. **Logo:** "Window" is in use; the owner is "not married to it". 11 concepts are kept in `brand/concepts/`.
 
 ### 7b. Engineering follow-ups (no decision needed, not started)
@@ -365,6 +385,7 @@ The owner asked for "3 and 4": performance and the smaller leftovers. Two areas 
 - **Gap round 2026-12-10, round 2:** pop-ups on real sites and WebKit builds without `_isUserInitiated`; real `NSOpenPanel` / Trash / Keychain writes of a large CSV import and real exports from each password manager; the real HIBP service beyond the opt-in run, rate limiting (429), the background check's AC power source and hourly timer on a real Mac, real `/.well-known/change-password` redirects; days across DST in the Privacy Report; real speech through the speakers (`SystemListenSynthesizer`, `pauseSpeaking`, the real voice list), a real right-click menu; the Reading List copy with the network really off, pages that never finish loading, a tab moved to another window or profile with Remove-after-reading; highlights with a real right mouse button, trackpad / keyboard selection, shadow DOM, iframes and a real second window; running a real web-app launcher (`open -b`) and clicking it in the Dock, Gatekeeper on another Mac (ad-hoc signature), Spotlight / Launchpad finding the launcher; more than one query per real engine and non-English suggestions, captive portals and proxies; the real LocalAuthentication prompt, the real distributed screen-lock / screen-saver notifications and sleep, what Mission Control or screen sharing capture of a locked window, a window minimised before it locked keeps its old Dock picture; the Release build.
 - **M18 agents:** real agents run only against fixture pages on loopback, one run each (model behaviour varies run to run); Gemini CLI, Antigravity and Cursor were never driven for real; Connect never wrote a real agent's config (tests use a temporary home); real sign-ins and the real Keychain store for agent credentials untested; the agent window's "behind, never active" on a real desktop untested.
 - **M18b agent monitor:** the real on-screen panel (floating level, all Spaces, fade-in, fold animation, dragging, a real pointer over it), a real Dock badge and a real Notification Center notification (recording seam under tests), a real Expand activating Aere, Reduce Motion on screen.
+- **M18 Phase 5 Agent pane:** claude-agent-acp, codex-acp, Gemini CLI and Copilot never run (only real `codex app-server`); the permission card on the real path; an agent that calls `setsid`; the pane's slide, divider and Watch on a real screen with a real trackpad; VoiceOver on the queued permission card.
 - **Release builds:** the stripped Release app under the suite (the agent monitor never ran in a Release build); a real Sparkle update round trip (first possible: beta 5 → beta 6).
 
 ## 8. Commands you will need

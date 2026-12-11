@@ -1,0 +1,404 @@
+//
+//  ACPClient.swift
+//  AereAgentKit
+//
+//  (M18 Phase 5, acp-client) An Agent Client Protocol client (agentclientprotocol.com, protocol version 1) over stdio:
+//  one child process per chat (`claude-agent-acp`, `codex-acp`, `gemini --acp`, `copilot --acp --stdio`).
+//
+//  Flow: `initialize` (capabilities below) → `session/new` {cwd, mcpServers:[Aere's, stdio form]} → `session/prompt`
+//  {sessionId, prompt:[text | resource blocks]} with `session/update` notifications streamed back as `AgentChatEvent`s
+//  (agent_message_chunk, agent_thought_chunk, tool_call, tool_call_update, plan; every other update is ignored) →
+//  the prompt's answer ends the turn. `session/request_permission` becomes `.permissionRequest` and is answered by
+//  `respond`. `session/cancel` is a notification; the agent then ends the turn with stopReason `cancelled`.
+//
+//  Capabilities offered to the agent:
+//  - `fs.readTextFile` / `fs.writeTextFile` ONLY when the chat has a project folder, and then only inside it
+//    (`AgentChatFileSandbox`: symlinks resolved, escapes refused, 2 MB caps);
+//  - `terminal`: always false (open item: a terminal capability would need its own confinement and approval card).
+//  Any other request from the agent is answered "method not found".
+//
+//  Sign-in: the agent's own login (or the key delivered in the environment). An `auth_required` answer (code -32000) or
+//  a stderr that says so is `AgentChatError.notSignedIn`; when the agent lists `authMethods` and the launch carries a
+//  key the client tries `authenticate` once with an API-key method before giving up.
+//
+
+import Foundation
+
+public actor ACPClient: AgentChatClient {
+    public nonisolated static let protocolVersion = 1
+    public nonisolated static let initializeTimeout: TimeInterval = 20
+    public nonisolated static let requestTimeout: TimeInterval = 30
+
+    public nonisolated let events: AsyncStream<AgentChatEvent>
+    private let continuation: AsyncStream<AgentChatEvent>.Continuation
+    private let channel = AgentRPCChannel(sendsVersionMember: true)
+    private let launch: AgentChatLaunch
+    private let sandbox: AgentChatFileSandbox?
+
+    private var consumer: Task<Void, Never>?
+    private var info: AgentChatAgentInfo?
+    private var authMethods: [[String: Any]] = []
+    private var sessionID: String?
+    private var started = false
+    private var exitedEmitted = false
+    private var closed = false
+    private var turnRunning = false
+    private var nextPermission = 1
+    /// Permission requests waiting for the person: our id → (the agent's request id, valid option ids).
+    private var permissions: [String: (id: AgentJSON, options: Set<String>)] = [:]
+    private var toolCalls: [String: AgentChatToolCall] = [:]
+    private var toolOrder: [String] = []
+    private nonisolated static let maxTrackedToolCalls = 500
+    /// (#1716) Permission requests the person hasn't answered; more are answered "cancelled" at once (a storm of them
+    /// would be a storm of cards).
+    public nonisolated static let maxPendingPermissions = 16
+
+    /// `projectFolder`: the folder this chat may read and write through the agent (nil = no file-system capability).
+    public init(launch: AgentChatLaunch, projectFolder: URL? = nil) {
+        self.launch = launch
+        self.sandbox = projectFolder.map { AgentChatFileSandbox(folder: $0) }
+        var captured: AsyncStream<AgentChatEvent>.Continuation!
+        events = AsyncStream(bufferingPolicy: .unbounded) { captured = $0 }
+        continuation = captured
+    }
+
+    deinit {
+        if !exitedEmitted {
+            continuation.yield(.exited(nil))
+            continuation.finish()
+        }
+        consumer?.cancel()
+    }
+
+    // MARK: AgentChatClient
+
+    public func start() async throws -> AgentChatAgentInfo {
+        guard !closed else { throw AgentChatError.closed }  // (#1717) closed before it started: no process
+        guard !started else { throw AgentChatError.protocolError("The agent was already started.") }
+        started = true
+        do {
+            try channel.start(launch)
+        } catch {
+            finishEvents(status: nil)
+            throw error
+        }
+        let stream = channel.messages
+        consumer = Task { [weak self] in
+            for await message in stream {
+                guard let self else { break }
+                await self.handle(message)
+            }
+        }
+        var capabilities: [String: Any] = ["terminal": false]
+        if sandbox != nil { capabilities["fs"] = ["readTextFile": true, "writeTextFile": true] }
+        let params: [String: Any] = [
+            "protocolVersion": Self.protocolVersion,
+            "clientCapabilities": capabilities,
+            "clientInfo": ["name": "aere", "title": "Aere Browser", "version": "1"],
+        ]
+        let result: AgentJSON?
+        do {
+            result = try await call("initialize", params, timeout: Self.initializeTimeout)
+        } catch {
+            await close()  // (#1718) a start that failed leaves no program behind
+            throw error
+        }
+        guard let object = result?.object else {
+            await close()
+            throw AgentChatError.protocolError("The agent's initialize answer wasn't an object.")
+        }
+        authMethods = (object["authMethods"] as? [[String: Any]]) ?? []
+        let agent = object["agentInfo"] as? [String: Any]
+        let prompt = (object["agentCapabilities"] as? [String: Any])?["promptCapabilities"] as? [String: Any]
+        let agentInfo = AgentChatAgentInfo(
+            name: (agent?["title"] as? String) ?? (agent?["name"] as? String) ?? launch.executable.lastPathComponent,
+            version: agent?["version"] as? String,
+            acceptsImages: (prompt?["image"] as? Bool) ?? false,
+            acceptsEmbeddedContext: (prompt?["embeddedContext"] as? Bool) ?? false)
+        info = agentInfo
+        return agentInfo
+    }
+
+    public func newSession(_ options: AgentChatSessionOptions) async throws -> String {
+        guard info != nil else { throw AgentChatError.protocolError("start() first.") }
+        let cwd = (options.projectFolder ?? launch.workingDirectory)?.path ?? FileManager.default.temporaryDirectory.path
+        let server = options.mcpServer
+        let mcp: [String: Any] = [
+            "name": server.name, "command": server.command, "args": server.arguments,
+            "env": server.environment.sorted { $0.key < $1.key }.map { ["name": $0.key, "value": $0.value] },
+        ]
+        let params: [String: Any] = ["cwd": cwd, "mcpServers": [mcp]]
+        var answer: AgentJSON?
+        do {
+            answer = try await call("session/new", params, timeout: Self.requestTimeout)
+        } catch let error as AgentRPCError {
+            guard Self.isAuthRequired(error) else { throw AgentChatError.protocolError(AgentChatText.line(error.message)) }
+            // The agent wants a sign-in method run first: only an API-key method with a key already in the environment.
+            guard try await authenticateWithKey() else { throw AgentChatError.notSignedIn(AgentChatText.line(error.message)) }
+            answer = try await call("session/new", params, timeout: Self.requestTimeout)
+        }
+        guard let id = answer?.object?["sessionId"] as? String, !id.isEmpty else {
+            throw AgentChatError.protocolError("The agent didn't return a session id.")
+        }
+        sessionID = id
+        if let model = options.model, !model.isEmpty {
+            // Unstable in the spec; agents that lack it answer "method not found" and keep their default.
+            _ = try? await call("session/set_model", ["sessionId": id, "modelId": model], timeout: Self.requestTimeout)
+        }
+        return id
+    }
+
+    public func prompt(_ content: [AgentChatContent]) async throws -> AgentChatStopReason {
+        guard let sessionID, let info else { throw AgentChatError.protocolError("No session yet.") }
+        guard !turnRunning else { throw AgentChatError.protocolError("The agent is still answering.") }
+        turnRunning = true
+        defer { turnRunning = false }
+        let blocks = content.map { Self.block($0, embedded: info.acceptsEmbeddedContext) }
+        let answer: AgentJSON?
+        do {
+            answer = try await call("session/prompt", ["sessionId": sessionID, "prompt": blocks], timeout: nil)
+        } catch let error as AgentRPCError {
+            if Self.isAuthRequired(error) { throw AgentChatError.notSignedIn(AgentChatText.line(error.message)) }
+            throw AgentChatError.protocolError(AgentChatText.line(error.message))
+        }
+        let reason = (answer?.object?["stopReason"] as? String).flatMap(AgentChatStopReason.init(rawValue:)) ?? .endTurn
+        continuation.yield(.turnEnded(reason))
+        return reason
+    }
+
+    public func respond(to requestID: String, with answer: AgentChatPermissionAnswer) async {
+        guard let waiting = permissions.removeValue(forKey: requestID) else { return }
+        let outcome: [String: Any]
+        switch answer {
+        case .selected(let optionID) where waiting.options.contains(optionID):
+            outcome = ["outcome": "selected", "optionId": optionID]
+        default:
+            outcome = ["outcome": "cancelled"]
+        }
+        channel.reply(to: waiting.id, result: ["outcome": outcome])
+    }
+
+    public func cancel() async {
+        for (key, waiting) in permissions {
+            channel.reply(to: waiting.id, result: ["outcome": ["outcome": "cancelled"]])
+            permissions[key] = nil
+        }
+        if let sessionID { channel.notify("session/cancel", ["sessionId": sessionID]) }
+    }
+
+    public func close() async {
+        closed = true
+        for (_, waiting) in permissions { channel.reply(to: waiting.id, result: ["outcome": ["outcome": "cancelled"]]) }
+        permissions.removeAll()
+        await channel.close()
+        // The consumer sees `.exited` and finishes the events; wait for it so `close()` returns with the stream ended.
+        await consumer?.value
+        if !exitedEmitted { finishEvents(status: nil) }
+    }
+
+    // MARK: Requests
+
+    private func call(_ method: String, _ params: [String: Any], timeout: TimeInterval?) async throws -> AgentJSON? {
+        do {
+            return try await channel.request(method, params, timeout: timeout)
+        } catch let error as AgentChatError where error == .closed {
+            if AgentChatText.looksSignedOut(channel.process.stderrTail) {
+                throw AgentChatError.notSignedIn(AgentChatText.line(channel.process.stderrTail.split(separator: "\n").last.map(String.init) ?? "Not signed in."))
+            }
+            throw error
+        }
+    }
+
+    private nonisolated static func isAuthRequired(_ error: AgentRPCError) -> Bool {
+        error.code == -32000 || AgentChatText.looksSignedOut(error.message)
+    }
+
+    private func authenticateWithKey() async throws -> Bool {
+        let hasKey = launch.environment.keys.contains { AgentCredentialLaunch.isCredentialVariable($0) }
+        guard hasKey, let method = authMethods.first(where: {
+            let id = (($0["id"] as? String) ?? "").lowercased()
+            return id.contains("api") && id.contains("key")
+        }), let methodID = method["id"] as? String else { return false }
+        do {
+            _ = try await call("authenticate", ["methodId": methodID], timeout: Self.requestTimeout)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private nonisolated static func block(_ content: AgentChatContent, embedded: Bool) -> [String: Any] {
+        switch content {
+        case .text(let text):
+            return ["type": "text", "text": text]
+        case .resource(let uri, let title, let mimeType, let text):
+            if embedded {
+                return ["type": "resource", "resource": ["uri": uri, "mimeType": mimeType, "text": text]]
+            }
+            return ["type": "text", "text": "[\(title)] (\(uri))\n\(text)"]
+        }
+    }
+
+    // MARK: Incoming (in order, one at a time)
+
+    private func handle(_ message: AgentRPCMessage) async {
+        switch message {
+        case .response(let id, let result, let error):
+            channel.complete(id: id, result: result, error: error)
+        case .notification(let method, let params):
+            if method == "session/update" { sessionUpdate(params.object ?? [:]) }
+        case .request(let id, let method, let params):
+            await serverRequest(id: id, method: method, params: params.object ?? [:])
+        case .invalid(let reason):
+            continuation.yield(.failed(AgentChatText.line(reason)))
+        case .oversize:
+            continuation.yield(.failed("The agent sent a line longer than 8 MiB; it was dropped."))
+        case .exited(let status):
+            let tail = channel.process.stderrTail
+            channel.failAll(AgentChatError.closed)
+            if !closed, AgentChatText.looksSignedOut(tail), sessionID == nil {
+                continuation.yield(.failed("Not signed in: " + AgentChatText.line(tail.split(separator: "\n").last.map(String.init) ?? "")))
+            }
+            permissions.removeAll()
+            finishEvents(status: status)
+        }
+    }
+
+    private func finishEvents(status: Int32?) {
+        guard !exitedEmitted else { return }
+        exitedEmitted = true
+        continuation.yield(.exited(status))
+        continuation.finish()
+    }
+
+    private func serverRequest(id: AgentJSON, method: String, params: [String: Any]) async {
+        switch method {
+        case "session/request_permission":
+            permissionRequest(id: id, params)
+        case "fs/read_text_file":
+            guard let sandbox else { return channel.replyError(to: id, code: -32601, message: "File access isn't enabled for this chat.") }
+            guard let path = params["path"] as? String else { return channel.replyError(to: id, code: -32602, message: "path is required.") }
+            do {
+                let text = try sandbox.read(path: path, line: params["line"] as? Int, limit: params["limit"] as? Int)
+                channel.reply(to: id, result: ["content": text])
+            } catch let refusal as AgentChatFileSandbox.Refusal {
+                channel.replyError(to: id, code: -32602, message: refusal.message)
+            } catch {
+                channel.replyError(to: id, code: -32603, message: "The file couldn't be read.")
+            }
+        case "fs/write_text_file":
+            guard let sandbox else { return channel.replyError(to: id, code: -32601, message: "File access isn't enabled for this chat.") }
+            guard let path = params["path"] as? String, let content = params["content"] as? String else {
+                return channel.replyError(to: id, code: -32602, message: "path and content are required.")
+            }
+            do {
+                try sandbox.write(path: path, content: content)
+                channel.reply(to: id, result: NSNull())
+            } catch let refusal as AgentChatFileSandbox.Refusal {
+                channel.replyError(to: id, code: -32602, message: refusal.message)
+            } catch {
+                channel.replyError(to: id, code: -32603, message: "The file couldn't be written.")
+            }
+        default:
+            channel.replyError(to: id, code: -32601, message: "Method not found: \(method).")
+        }
+    }
+
+    private func permissionRequest(id: AgentJSON, _ params: [String: Any]) {
+        let toolObject = params["toolCall"] as? [String: Any] ?? [:]
+        let options: [AgentChatPermissionRequest.Option] = (params["options"] as? [[String: Any]] ?? []).compactMap {
+            guard let optionID = $0["optionId"] as? String else { return nil }
+            return .init(id: optionID, name: AgentChatText.line(($0["name"] as? String) ?? optionID),
+                         kind: ($0["kind"] as? String) ?? "allow_once")
+        }
+        guard !options.isEmpty, permissions.count < Self.maxPendingPermissions else {
+            channel.reply(to: id, result: ["outcome": ["outcome": "cancelled"]])
+            return
+        }
+        let toolID = (toolObject["toolCallId"] as? String) ?? "tool"
+        var call = merged(toolID, from: toolObject)
+        if call.title.isEmpty { call.title = "Tool call" }
+        let key = "perm-\(nextPermission)"
+        nextPermission += 1
+        permissions[key] = (id, Set(options.map(\.id)))
+        continuation.yield(.permissionRequest(AgentChatPermissionRequest(id: key, toolCall: call, options: options)))
+    }
+
+    // MARK: session/update
+
+    private func sessionUpdate(_ params: [String: Any]) {
+        guard (params["sessionId"] as? String) == sessionID || sessionID == nil,
+              let update = params["update"] as? [String: Any], let kind = update["sessionUpdate"] as? String else { return }
+        switch kind {
+        case "agent_message_chunk":
+            if let text = Self.text(of: update["content"]), !text.isEmpty { continuation.yield(.messageChunk(text)) }
+        case "agent_thought_chunk":
+            if let text = Self.text(of: update["content"]), !text.isEmpty { continuation.yield(.thoughtChunk(text)) }
+        case "tool_call":
+            let id = (update["toolCallId"] as? String) ?? UUID().uuidString
+            continuation.yield(.toolCall(merged(id, from: update)))
+        case "tool_call_update":
+            guard let id = update["toolCallId"] as? String else { return }
+            continuation.yield(.toolCallUpdate(merged(id, from: update)))
+        case "plan":
+            let entries: [AgentChatPlanEntry] = (update["entries"] as? [[String: Any]] ?? []).prefix(50).compactMap {
+                guard let text = $0["content"] as? String else { return nil }
+                let status: AgentChatPlanEntry.Status
+                switch $0["status"] as? String {
+                case "in_progress": status = .inProgress
+                case "completed": status = .completed
+                default: status = .pending
+                }
+                return AgentChatPlanEntry(content: String(text.prefix(500)), status: status, priority: $0["priority"] as? String)
+            }
+            continuation.yield(.plan(entries))
+        default:
+            break
+        }
+    }
+
+    private nonisolated static func text(of content: Any?) -> String? {
+        guard let object = content as? [String: Any], (object["type"] as? String) == "text" else { return nil }
+        return object["text"] as? String
+    }
+
+    /// The tool call with `id` after applying the fields `update` carries (updates carry only what changed).
+    private func merged(_ id: String, from update: [String: Any]) -> AgentChatToolCall {
+        var call = toolCalls[id] ?? AgentChatToolCall(id: id, title: "", kind: "other", status: .pending)
+        if let title = update["title"] as? String { call.title = AgentChatText.line(title) }
+        if let kind = update["kind"] as? String { call.kind = kind }
+        switch update["status"] as? String {
+        case "pending": call.status = .pending
+        case "in_progress": call.status = .inProgress
+        case "completed": call.status = .completed
+        case "failed": call.status = .failed
+        default: break
+        }
+        if let input = update["rawInput"], let text = AgentChatText.compactJSON(input, limit: 4096) { call.detail = text }
+        if let output = Self.outputText(update) { call.output = String(output.prefix(16 * 1024)) }
+        if toolCalls[id] == nil {
+            toolOrder.append(id)
+            if toolOrder.count > Self.maxTrackedToolCalls { toolCalls[toolOrder.removeFirst()] = nil }
+        }
+        toolCalls[id] = call
+        return call
+    }
+
+    private nonisolated static func outputText(_ update: [String: Any]) -> String? {
+        var parts: [String] = []
+        for item in update["content"] as? [[String: Any]] ?? [] {
+            switch item["type"] as? String {
+            case "content":
+                if let text = text(of: item["content"]) { parts.append(text) }
+            case "diff":
+                if let path = item["path"] as? String { parts.append("Changed \(path)") }
+            case "terminal":
+                parts.append("(terminal)")
+            default:
+                break
+            }
+        }
+        if parts.isEmpty, let raw = update["rawOutput"] { return AgentChatText.compactJSON(raw, limit: 16 * 1024) }
+        return parts.isEmpty ? nil : parts.joined(separator: "\n")
+    }
+}

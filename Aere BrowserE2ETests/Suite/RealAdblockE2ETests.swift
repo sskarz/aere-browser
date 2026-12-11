@@ -165,6 +165,8 @@ final class RealAdblockE2ETests: AereE2ETestCase {
                   + "error=\(state?.error ?? "none")")
         }
 
+        try await checkRedirectorOnRealLists(plan: plan, services: services, browser: browser)
+
         var usable = 0
         var skips: [String] = []
         var problems: [String] = []
@@ -200,5 +202,77 @@ final class RealAdblockE2ETests: AereE2ETestCase {
         for line in skips { print("REAL-ADBLOCK skipped \(line)") }
         if usable == 0 { throw XCTSkip("No site could be measured: \(skips.joined(separator: "; "))") }
         XCTAssertTrue(problems.isEmpty, "Blocking did not visibly work: \(problems.joined(separator: "; "))")
+    }
+    /// (#1761) The owner's report: a t.co link on X showed "blocked by a content blocker". With the real lists t.co
+    /// stays blocked as a subresource of another site, but the short link itself opens; and the cost of the
+    /// top-level allowance in compile time (every network shard compiled with and without it, in a throwaway store).
+    private func checkRedirectorOnRealLists(plan: FilterListConverter.ShardPlan, services: WebContentServices,
+                                            browser: BrowserWindowController) async throws {
+        // Where the t.co rule comes from and where it sits.
+        let tcoRules = plan.shards.flatMap { $0 }.filter { $0.contains(")?t\\\\.co[/:]") }
+        print("REAL-ADBLOCK tco rules=\(tcoRules.count) rules=\(tcoRules.joined(separator: " | "))")
+        let loopbackExceptions = Set(plan.shards.flatMap { $0 }.filter { $0.contains("ignore-previous-rules") && ($0.contains("127") || $0.contains("localhost")) })
+        print("REAL-ADBLOCK loopback exceptions=\(loopbackExceptions.sorted().joined(separator: " | "))")
+        let siteWide = Set(plan.shards.flatMap { $0 }.filter { $0.contains("ignore-previous-rules") && $0.contains("\"url-filter\":\".*\"") && !$0.contains("resource-type") })
+        print("REAL-ADBLOCK sitewide exceptions count=\(siteWide.count) sample=\(siteWide.sorted().prefix(5).joined(separator: " | "))")
+
+        // t.co as an image on a loopback page: blocked.
+        fixtureServer.registerRoute("/tco/real-post") { _ in
+            .html("""
+            <!doctype html><html><head><meta charset="utf-8"><title>Real Post</title></head><body>
+            <div id="pixel">PENDING</div>
+            <script>
+              const img = new Image();
+              img.onload = () => { document.getElementById('pixel').textContent = 'loaded'; document.title = 'Real Post Done'; };
+              img.onerror = () => { document.getElementById('pixel').textContent = 'error'; document.title = 'Real Post Done'; };
+              img.src = 'https://t.co/i/adsct?aere_test=' + Date.now();
+            </script></body></html>
+            """)
+        }
+        let post = browser.openTab(url: fixtureURL("/tco/real-post"))
+        let posted = await waitUntil(timeout: 30) { post.state.title == "Real Post Done" }
+        XCTAssertTrue(posted)
+        let blockedHosts = services.filterLists.blockedCounter.recentBlockedURLs(for: post.id).compactMap(\.host)
+        let pixelText = try await text("#pixel", in: post) ?? "nil"
+        print("REAL-ADBLOCK tco subresource pixel=\(pixelText) blocked=\(services.filterLists.blockedCounter.count(for: post.id)) "
+              + "blockedHosts=\(blockedHosts) requests=\(services.filterLists.blockedCounter.recentBlockedURLs(for: post.id))")
+
+        // The owner's short link as a top-level page: never refused by a content blocker.
+        let short = try XCTUnwrap(URL(string: "https://t.co/wrnaE2hxK3"))
+        let tab = browser.openTab(url: short)
+        let settled = await waitUntil(timeout: 30) {
+            tab.state.navigationFailure != nil || (!tab.state.isLoading && tab.state.url?.host != nil
+                && tab.state.url?.host != "t.co")
+        }
+        let failure = tab.state.navigationFailure
+        print("REAL-ADBLOCK tco topLevel settled=\(settled) url=\(tab.state.url?.absoluteString ?? "nil") "
+              + "title=\(tab.state.title) failure=\(failure.map { "\($0.domain) \($0.code) \($0.message)" } ?? "none")")
+        if let failure {
+            XCTAssertFalse(failure.domain == "WebKitErrorDomain" && failure.code == 104,
+                           "The t.co link is refused by a content blocker: \(failure.message)")
+        }
+
+        // Compile cost: each network shard with and without the allowance (the old layout).
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("aere-tco-perf-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = try XCTUnwrap(WKContentRuleListStore(url: folder))
+        var withTime = 0.0, withoutTime = 0.0, shardsMeasured = 0
+        for (index, shard) in plan.shards.enumerated() where shard.contains(FilterListConverter.topLevelDocumentAllowance) {
+            let old = shard.filter { $0 != FilterListConverter.topLevelDocumentAllowance }
+            for (label, rules) in [("old", old), ("new", shard)] {
+                let source = FilterListConverter.source(rules, trailer: nil)
+                let start = Date()
+                _ = try await store.compileContentRuleList(forIdentifier: "perf-\(label)-\(index)", encodedContentRuleList: source)
+                let elapsed = Date().timeIntervalSince(start)
+                if label == "old" { withoutTime += elapsed } else { withTime += elapsed }
+                print("REAL-ADBLOCK tco compile shard=\(index) layout=\(label) rules=\(rules.count) seconds=\(String(format: "%.2f", elapsed))")
+                try? await store.removeContentRuleList(forIdentifier: "perf-\(label)-\(index)")
+            }
+            shardsMeasured += 1
+        }
+        print("REAL-ADBLOCK tco compile total shards=\(shardsMeasured) old=\(String(format: "%.2f", withoutTime)) s "
+              + "new=\(String(format: "%.2f", withTime)) s")
+        XCTAssertTrue(blockedHosts.contains("t.co"), "t.co stays blocked as a subresource with the real lists")
     }
 }

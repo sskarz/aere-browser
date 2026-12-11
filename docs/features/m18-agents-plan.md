@@ -255,6 +255,8 @@ Never in process arguments, and never written to a file.
 
 ### Phase 5: Agent pane (agents inside Aere)
 
+**Status: built (2026-12-11, branch `orch/pane`).** What was built, how it differs from this plan and what was verified: `docs/features/m18-agent-pane.md`. Differences: Codex uses `codex app-server` when `codex-acp` isn't installed (its own Codex login, not a ChatGPT sign-in in Aere); Claude Code gets no Anthropic key (its own login only); terminal stays off even with a project folder (only `fs/*` is offered there); agents from the ACP registry are not offered. Verified on the real `codex app-server` only.
+
 **Owner decisions (2026-12-10):** the pane is docked on the right of the page card with a resizable divider (mockup A). "Watch" mode (mockup D): the agent's live tab opens as a tab on the right beside the chat, with its ring, cursor and Take over, so watching a risky step is a mode, not a layout. External agents (MCP / CLI) show their activity in the pane condensed, with details on demand. The agent monitor (picture in picture, always shown while an agent acts, Settings switch; view-only with an explicit Take over button; system notification when it needs you) ships first, as M18b.
 
 **`AereAgentKit` clients**

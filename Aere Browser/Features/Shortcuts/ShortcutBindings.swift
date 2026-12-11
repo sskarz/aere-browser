@@ -32,7 +32,7 @@ extension BrowserShortcut {
         .selectTab(8), .selectTab(9),
         .back, .forward, .reload, .stop, .copyURL, .captureRegion, .summarisePage, .showHistory, .print, .savePageAs, .reader, .toggleInspector,
         .find, .findNext, .findPrevious, .zoomIn, .zoomOut, .zoomReset,
-        .toggleSidebar, .addSplitPane, .removeSplitPane,
+        .toggleSidebar, .addSplitPane, .removeSplitPane, .toggleAgentPane,
     ]
 
     enum Section: String, CaseIterable {
@@ -50,7 +50,7 @@ extension BrowserShortcut {
         case .selectTab: .selectTab
         case .back, .forward, .reload, .stop, .copyURL, .captureRegion, .summarisePage, .showHistory, .print, .savePageAs, .reader, .toggleInspector: .page
         case .find, .findNext, .findPrevious, .zoomIn, .zoomOut, .zoomReset: .findAndZoom
-        case .toggleSidebar, .addSplitPane, .removeSplitPane: .layout
+        case .toggleSidebar, .addSplitPane, .removeSplitPane, .toggleAgentPane: .layout
         }
     }
 
@@ -95,6 +95,7 @@ extension BrowserShortcut {
         case .recentTabs: "recentTabs"
         case .recentTabsBackward: "recentTabsBackward"
         case .duplicateTab: "duplicateTab"
+        case .toggleAgentPane: "toggleAgentPane"
         }
     }
 
@@ -144,6 +145,7 @@ extension BrowserShortcut {
         case .recentTabs: "Recent Tabs"
         case .recentTabsBackward: "Recent Tabs (Backward)"
         case .duplicateTab: "Duplicate Tab"
+        case .toggleAgentPane: "Agent Pane"
         }
     }
 
@@ -175,6 +177,7 @@ extension BrowserShortcut {
         case .showLibrary: "Library"
         case .summarisePage: "Summarise Page"
         case .duplicateTab: "Duplicate Tab"
+        case .toggleAgentPane: "Agent Pane"
         default: nil
         }
     }
@@ -220,6 +223,7 @@ extension BrowserShortcut {
         case .recentTabs: return [KeyCombo("tab", .control)]
         case .recentTabsBackward: return [KeyCombo("tab", [.control, .shift])]
         case .duplicateTab: return []
+        case .toggleAgentPane: return [KeyCombo("a", shiftCmd)]
         case .addSplitPane: return [KeyCombo("=", [.control, .shift])]
         case .removeSplitPane: return [KeyCombo("-", [.control, .shift])]
         case .selectTab(let n): return [KeyCombo("\(n)", cmd)]

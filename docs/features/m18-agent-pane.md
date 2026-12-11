@@ -1,0 +1,217 @@
+# M18 Phase 5: the Agent pane
+
+The pane-ui stream adds its own sections to this file. This section is the launch side.
+
+## Launch side (acp-client)
+
+Code: `Aere AgentKit/` (`AgentChatProcess`, `AgentRPCChannel`, `ACPClient`, `CodexAppServerClient`, `AgentChatFileSandbox`), `Aere Browser/Agents/Pane/Launch/` (`AgentPaneLauncher`, `AgentPaneDeferredClient`), `Aere Browser/Agents/Bridge/Consent/AgentPaneKeys.swift`, small edits to `AgentMCPServer`, `AgentBridgeServer`, `AgentBridgeFeature`. Both clients implement the committed `AgentChatClient` contract; no contract changed.
+
+### Protocols
+
+- **ACP** (protocol 1, JSON-RPC 2.0 over stdio): `initialize` (client capabilities, no terminal), `session/new` (cwd + the MCP server), `session/prompt` (text blocks, `resource` blocks when the agent says `embeddedContext`, else a text block with a header), `session/update` (message / thought chunks, tool calls merged by id, plan), `session/request_permission` (answered `selected` / `cancelled`), `session/cancel`, `fs/read_text_file` / `fs/write_text_file`. `auth_required` (-32000) maps to `notSignedIn`; an agent that exits at once with a "not logged in" line on stderr does too.
+- **codex app-server** (JSONL, no `jsonrpc` member): `initialize` + `initialized`, `account/read` (no account = `notSignedIn`), `thread/start` (`approvalPolicy on-request`, `sandbox` read-only, or workspace-write only with a picked folder, `ephemeral`, `model`, and a per-thread `config.mcp_servers.aere`), `turn/start`, `turn/interrupt`, `item/*` notifications, command / file / elicitation approvals as permission requests (accept, accept for session, decline), unknown requests answered with a denial.
+
+### Process rules
+
+`posix_spawn` in its own process group; stdout split into lines (8 MiB cap: an oversize line is skipped and reported as one failure); stderr kept in a 16 KiB ring; `close()` = SIGTERM to the group, SIGKILL after 2 s, idempotent, `.exited` delivered once; deinit kills the group. A malformed line is one `.failed` event, never a crash. Updates and answers share one ordered stream, so a turn's last chunk is handled before its end.
+
+### Launch commands
+
+| Agent | Command | Credentials |
+|---|---|---|
+| Claude Code | `claude-agent-acp` | the user's own Claude login; no key is passed |
+| Codex | `codex-acp`, else `codex app-server` | the user's own Codex login |
+| Gemini CLI | `gemini --acp` | `GEMINI_API_KEY` from Settings ▸ Agents ▸ Accounts only, in the child's environment (`AgentCredentialLaunch`), never in arguments; read at `start()` (Touch ID) |
+| Copilot | `copilot --acp --stdio` | its own CLI sign-in |
+
+The environment is built from nothing (HOME, PATH, TERM, LANG, USER, LOGNAME, TMPDIR, SHELL). The working folder is the picked project folder, else an empty `aere-agent-chat-<uuid>` temp folder (0700) removed when the chat closes. Detection (`AgentDetector`) runs the first time `choices()` is asked and is cached; nothing runs before.
+
+### Capabilities
+
+File access (`fs/*`) is offered only when a project folder is picked, and is confined to it (real path, symlinks resolved, root-prefix check, 2 MB, regular files). Without a folder the capability is absent and an agent that asks anyway is refused. Terminal is always off (open item: a terminal capability needs its own consent design).
+
+### Per-chat MCP keys
+
+`AgentPaneLauncher.mcpServer(for:)` issues a key (`AgentPaneKeys`, `aere_` + base64url, only the SHA-256 kept, memory only) and hands the agent the built `aere` helper with `AERE_CLIENT_TOKEN`, `AERE_SOCKET` (this app's socket) and `AERE_HELPER_NO_LAUNCH=1`. A hello carrying a live pane key attaches the connection to the chat's already open `AgentSession`: no consent card, the session's grants, safety and audit apply (audit rows carry the chat's session id). Closing the connection does not close the session. Revoking a key (chat closed) ends its connections; a revoked or ended key is refused ("This chat has ended.", shown by the helper's fallback server), a pane key in `cli` mode is refused, a made-up key is an ordinary unverified client with the consent card. For codex the key travels in `thread/start`'s config over the pipe, so it is not in argv or `ps`.
+
+### Fake agent and tests
+
+`Aere BrowserE2ETests/Features/AgentPane/AgentPaneFakeACPAgent.py` (python3 stdlib, `--acp` / `--codex`) is a real child process with prompt keywords (stream, think, tool, plan, permission, cancel, caps, fsread / fswrite, echo, bigline, malformed, exit, `mcp:<tool>`, which starts the MCP server it was given and calls the tool). Tests in `AgentPaneE2ETests+Protocol*.swift` (31 in the class including pane-ui's): ACP (streaming order, thoughts, tools, plan, permissions, cancel, file confinement incl. symlinks, malformed / oversize lines, exit mid-turn, sign-in mapping, embedded vs text context, process gone after close / deinit / SIGTERM-ignoring agent), codex (same plus approvals, interrupt, failed turn, thread config and argv), launcher (no detection before choices, commands, key only in env, temp folder removed), keys (end to end through the fake agent and the real helper, no consent card, audit, grant card for the chat's session, survives connection close, revoke, ended, cli refused, bogus key).
+
+Run: `tools/e2e.sh --slot 1 --wait -only-testing:"Aere BrowserE2ETests/AgentPaneE2ETests"`.
+
+### Real codex
+
+Opt-in `testRealCodexAppServerSmoke` (`TEST_RUNNER_AERE_REAL_AGENTS=1`, read-only, empty temp folder, gpt-6-luna, no `CODEX_HOME`). Result 2026-12-11: `PANE-REAL codex Codex 0.167.0 first=6000ms reply1="ready" second=6468ms toolCalls=1 mcpCalls=1 permissions=0 auditedTabs=true`: the nested `config.mcp_servers` works, the MCP `tabs` call reached Aere under the chat's session, and codex asked for no approval.
+
+### Untested / open
+
+- claude-agent-acp, codex-acp, gemini and copilot are untested against the real programs (not installed here / no key).
+- Claude Code gets no Anthropic API key (its own login only); delivering one is not wired.
+- Anthropic's position on ACP use with a subscription was in flux in June 2026: the owner checks before shipping.
+- Terminal capability off; images in prompts not sent.
+
+### Lessons (#1711 up)
+
+- #1724 `Process` is the wrong tool for an agent that must die with its chat: use `posix_spawn` with its own group, kill the group, and reap in deinit or the child stays a zombie.
+- #1711 Responses and notifications must go through one ordered stream; resolving an answer from the reader thread let a turn end before its last chunk.
+- #1712 A nested per-thread `config` in `thread/start` carries the MCP server and its key over the pipe: nothing in argv, nothing written to `~/.codex`.
+- #1713 In mcp mode the helper does not exit on a refusal: its fallback server answers every request with the reason as a JSON-RPC error, so tests read the error, not an exit code.
+
+### QA round (acp-client, hostile agent; lessons #1714 up)
+
+`AgentPaneHostileAgent.py` (next to the fake agent; ACP and codex) is a real child process that floods updates mixed with stray responses and unsupported requests, sends hostile `fs/*` paths and huge numbers, requests permissions in storms, closes its stdout but stays alive, writes a 20 MiB line with no newline, binary / NUL / 200,000-deep JSON, starts grandchildren and exits first, never answers `initialize`, answers it with a string, and answers `turn/start` late. Tests: `AgentPaneE2ETests+ProtocolQA.swift` (the clients) and `+ProtocolQAKeys.swift` (secrets and keys). Bugs found, each with a regression test (checked by putting the bug back and watching the test fail):
+
+- #1714 stdout closed, program alive: the dispatch read source fired again and again (0.63 CPU-seconds per 0.6 s in the test host) and the chat waited for an answer forever. Now the source is cancelled at EOF (its descriptor is never read again: a closed number can be reused by another file), and a program that stays alive without a voice for 1 s is killed, so the turn throws `.closed` and the events end. stderr EOF cancels its source too.
+- #1715 `fs/read_text_file` with `line: Int.min` or `limit: Int.max` (valid JSON from a hostile agent) trapped on `line - 1` / `start + limit` and crashed the whole app (`Crash: Aere Browser Dev` in the test). Both are clamped.
+- #1716 Permission requests were unbounded (one card each). At most 16 wait for the person (`ACPClient` / `CodexAppServerClient.maxPendingPermissions`); more are answered "cancelled" / "cancel" at once.
+- #1717 `start()` after `close()` spawned a program nobody would close (only deinit killed it). A closed client throws `.closed`.
+- #1718 A failed `start()` (initialize timeout or non-object answer, codex not signed in) left the program running until the client was released. The clients close themselves.
+- #1719 codex: a cancel that came before `turn/start` was answered did nothing (no turn id yet) and the turn ran to the end. The interrupt is sent as soon as the id arrives.
+- #1720 Agents switched off mid-chat left chat keys live and the agent programs running (only the socket and sessions went). `AgentBridgeFeature.stop()` now revokes every chat key (`AgentPaneKeys.revokeAll`) and closes every client the launcher handed out (`AgentPaneLauncher.closeAllClients`, weak references; the pane owns the clients).
+- #1721 `AgentPaneDeferredClient.close()` while its launch was still being resolved (a Keychain read) let the program start afterwards. `start()` checks again and throws `.closed`.
+- #1722 `AgentChatLaunch` printed its environment (a delivered Gemini key) in any `print` / failed assertion: it now prints variable names only. The revoked-key list is 2,000 long (was 200), so a stale helper keeps getting "this chat has ended" instead of an ordinary consent card.
+- #1723 (hardening, no bug shown) a write to a dangling symlink inside the project folder is refused; Foundation's atomic write replaces the link and doesn't write through it, as the test shows.
+
+Verified, no bug: floods of 5,000 updates keep order; stray responses, unknown requests / notifications / updates are quiet or answered -32601; absolute / `..` / symlinked-folder / NUL / 1 MB / fifo / folder paths refused, writes outside refused, 3 MB writes refused; an endless line is one report and the stream recovers; binary and deep JSON are failures, not crashes; a grandchild dies with the group on close and when its agent exits first; close during `initialize`, two closes at once, prompt / newSession / respond / cancel after close, 100 concurrent cancels, an overlapping prompt; the key reaches the child only in its environment (`ps` of the agent and of the `aere` helper show no key; the app's own `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` never reach the agent); a Connect key is no chat key and the other way round; two helpers with one key both end on revoke and a replay is refused with no card; a closed chat's pending grant card call ends.
+
+Not tested: real claude-agent-acp / codex-acp / gemini / copilot; a child that calls `setsid` leaves the group and survives (can't be fixed from outside); DNS-level or kernel-level limits of a 1 MB path beyond the 255-byte component error.
+
+## Pane side
+
+(M18 Phase 5, stream pane-ui, 2026-12-11.) What the person sees and touches: the docked pane, its chat, context chips, permission card, Watch mode and the monitor's Expand. The launch side (the real `AgentPaneLaunching` / `AgentChatClient` / session keys and the fake ACP agent process) is the acp-client stream's; the pane only talks to the contracts in `Aere AgentKit/AgentChatContracts.swift` and `Aere Browser/Agents/Pane/AgentPaneContracts.swift` through `AgentPaneServices.launcher` / `.keys`.
+
+### Files
+
+| File | What |
+|---|---|
+| `Agents/Pane/UI/AgentPaneController.swift` | One per browser window (`BrowserWindowController.agentPaneController`): open / close / toggle, the chat, chips, sending, Esc, external-session rows, Watch. `AgentPaneFeature` (install, Expand routing, `resetForTests`). |
+| `Agents/Pane/UI/AgentPaneView.swift` | The pane (`aere.agentPane`): header, Chat / Watch tabs, agent chooser, transcript, plan, permission card, chips, composer, Send / Stop, the Watch host (`watchPane`, a `TabPaneView`). |
+| `Agents/Pane/UI/AgentPaneChat.swift` | One chat = one pane session + one agent client: start, send, cancel, permission answers, streamed events gathered per frame, close. |
+| `Agents/Pane/UI/AgentPaneTranscript.swift` | Transcript rows (user, reply, notice, condensed activity), plan checklist. |
+| `Agents/Pane/UI/AgentPaneContext.swift` | Context chips: what is gathered, what is refused, audit row, history switch per agent. |
+| `Agents/Pane/UI/AgentPanePermissionCard.swift` | The agent's permission question as a guarded card. |
+| `Agents/Pane/UI/AgentPaneDivider.swift` | `AgentPaneWidth` (default 360, 280–720 pt), `aere.agentPane.width`, the divider, `AgentPaneShortcut` (⇧⌘A). |
+| `Agents/Settings/AgentsPaneSection.swift` | Settings ▸ Agents ▸ "Agent pane". |
+| `BrowserShell/BrowserRootView.swift` | Room for the pane beside the card, its display-link motion. |
+| `BrowserShell/WebViewHostContainerView.swift` | `TabPaneView` lending (Watch borrows a tab's live web view). |
+| `BrowserShell/BrowserWindowController.swift`, `BrowserWindow.swift` | `toggleAgentPane()`, `openAgentPane(animated:)`, `agentPaneAvailability`, Esc, window close; interim ⇧⌘A. |
+| `Agents/Monitor/AgentMonitorController.swift` | Expand opens the pane; `releaseLens(tabID:)`. |
+
+### Layout
+
+- The pane is docked on the side away from the sidebar: right of the page card, left of it when the sidebar is on the right (`BrowserRootView.isAgentPaneOnLeft`). It has the card's height and sits `BrowserRootView.outerEdge` (8 pt) from it. The card's frame is the docked / collapsed frame minus `agentPaneReservation = (width + 8) × shownFraction`, so the collapsed sidebar, the floating sidebar, Split View, the Space push and the page-fit rule (#380, #430: frames computed from locals) all work unchanged with the pane open.
+- Width: `AgentPaneWidth.clamp` keeps the page at least `SidebarWidth.minimumPageWidth` (300 pt). One width for every window, saved under `aere.agentPane.width` (removed at the default). The divider `aere.agentPane.divider` (10 pt, centred in the gap, splitter role, resize cursor) drags it; a double click resets it. Hidden while the pane moves.
+- Opening / closing slides on a display link over `AereMotion.Timing.sidebarCollapse` (0.19 s, `fastStart`), started in the same turn as the key press; instant under the XCTest host unless `BrowserRootView.sidebarAnimationOverride` is set. Hooks: `holdsAgentPaneClock`, `advanceAgentPane(toFraction:)`, `landAgentPaneMotion()`, counters `agentPaneMotionsStarted/Finished`. A second toggle mid-flight lands the first; a window going away lands it.
+
+### Opening it
+
+- ⇧⌘A in any browser window (until the Lead lands the rebindable `BrowserShortcut.toggleAgentPane`, a fixed fallback in `BrowserWindow.performKeyEquivalent`), and, with that change, View ▸ Agent Pane and the Command Bar's "Agent Pane" (`AppCommand.agentPane`).
+- Private windows refuse it (`refusedOpens`, page notice "The Agent pane isn't available in private windows."; `agentPaneAvailability` disabled).
+- With Agents off it opens showing `aere.agentPane.unavailable` ("Agents are switched off…") and starts nothing; turning Agents on while it is open shows the chooser.
+
+### Chat
+
+- The chooser (`aere.agentPane.chooser`) lists `launcher.choices()`: `aere.agentPane.agent.<kind>` with value `available` / `unavailable`, and the reason under an unavailable one (`aere.agentPane.agentReason.<kind>`). Nothing runs until the pane is open AND an agent is picked.
+- Picking starts a chat: `AgentSessionManager.openSession(AgentIdentity(kind: .pane, clientID: "pane.<kind>"))` → `launcher.makeClient` → `start()` → `newSession(mcpServer(for: session))`, so the agent drives Aere only through its own session (grants, hard blocks, audit and marking as for any agent).
+- Composer `aere.agentPane.composer`: Return sends, ⇧Return / ⌥Return add a line. While a turn runs Send becomes Stop (`aere.agentPane.stop`); Esc stops it when the focus is in the pane or the permission card is up.
+- Streaming: chunks are appended to the last entry and drawn once per frame (`AgentPaneChat.flushDelay` = 1/60 s); only changed rows re-measure. Thoughts and tool calls of a turn fold into one activity line, "Used N tools · thought S s" (`aere.agentPane.activity.<id>`, value `collapsed` / `expanded`); a click shows each tool's title, input and output (`aere.agentPane.activityDetails.<id>`). The plan is a checklist (`aere.agentPane.plan`, value `done/total`).
+- Ending: New Chat (`aere.agentPane.newChat`), the pane's × (`aere.agentPane.close`), closing the window, or Agents off → `client.close()`, `keys.revokeKey(session)`, `closeSession(session)`. An agent that exits on its own writes a notice ("… exit N"), ends its session and leaves the chat `failed`.
+- Status `aere.agentPane.status` (value `off` / `choose` / `starting` / `ready` / `running` / `failed` / `ended`), beside the title.
+
+### Context chips
+
+`aere.agentPane.chip.<kind>`, value `on` / `off`, hint `aere.agentPane.chipHint` ("Sends this tab's title + address").
+
+| Chip | Default | Sends | Never |
+|---|---|---|---|
+| This tab (`page`) | on, stays on | title + address (http(s) only; user, password and fragment removed) | — |
+| Page text (`pageText`) | off, one message | visible page text (`extractAIPageText`, ≤ 40,000 characters) | form values (not page text) |
+| Selection (`selection`) | off, one message | selected text (aere world, ≤ 8,000) | a selection while the focus is in an input / textarea / select / contenteditable |
+| All tabs (`tabs`) | off, one message | titles + addresses of the Space's tabs (≤ 50; query removed) | — |
+| History (`history`) | hidden unless Settings allows it for this agent | ≤ 25 recent titles + addresses | — |
+
+Private windows are never context (the pane is refused there). Passwords, addresses, cookies and typed form values are never read. Each send writes one audit row (`.read`, action `pane context: pageText(1234 B), tabs(456 B)`, the origin, decision `sent`): kinds, host and byte counts, never the text.
+
+### Permission card
+
+`aere.agentPane.permissionCard`, one button per option `aere.agentPane.permission.<kind>` (e.g. `allow_once`, `reject_once`). Guarded like `AgentGrantCardView`: never first responder, no Return / Esc default, presses in the first 0.5 s after it appears or moves are ignored (`answerGuardDelay`, `ignoredEarlyPresses`). Esc cancels the turn and answers the question `.cancelled`.
+
+### Watch mode
+
+- The Watch tab (`aere.agentPane.watchTab`, titled with the agent tab's page title, kept current by an observation) shows the chat's agent tab, or the tab an Expand / Take over asked for. The pane's `watchPane` borrows the tab's LIVE `WKWebView` (`TabPaneView.borrow`): no reload, no resize from a snapshot, no transform. While lent, the source pane skips it in `syncContent`, so the agent window showing the tab again doesn't pull it back, and its marking slot moves to the pane (ring, chip, Take over / Stop draw on the Watch tab).
+- Watching counts as "in front" for watch-mode sites (`AgentWatchMode.isInFront`: the pane's window is a user window on screen). `AgentInputHosting` only moves a web view that has no window, so it leaves the watched one alone.
+- The monitor's lens and the pane never both hold it: the pane calls `AgentMonitorController.releaseLens(tabID:)` first, and the lens refuses views in a visible user window.
+- The Chat tab, closing the pane, a closed tab or the end of the session give it back (`returnBorrowed`): the source pane shows it again with the same page.
+
+### Monitor Expand and other agents
+
+- The monitor's Expand (and Take over) now opens the pane in the person's front window (the chat's own window when the session is the pane's) on the session's tab (`AgentPaneFeature.handleExpand`, tried first by `AgentMonitorController.bringAgentTabInFront`; under tests only with `AgentPaneFeature.routesExpandUnderTests`). Aere is activated only outside tests.
+- Sessions of other agents (MCP / command line) show in the Chat tab as condensed rows `aere.agentPane.external.<n>` ("Claude Code · Reading the page"; a click expands the last steps) with Watch / Take over / Stop (`aere.agentPane.external.watch|takeOver|stop.<n>`).
+
+### Settings ▸ Agents ▸ Agent pane
+
+`aere.settings.agents.pane`: the toggle's key (`aere.settings.agents.paneShortcut`), "Let <Agent> see my history when I ask" per agent (`aere.settings.agents.paneHistory.<kind>`, key `aere.agentPane.history.<kind>`, off), and a note on what is sent (`aere.settings.agents.paneNote`).
+
+### Tests
+
+`Aere BrowserE2ETests/Features/AgentPane/AgentPaneE2ETests+PaneShell.swift`, `+PaneChat.swift`, `+PaneWatch.swift`, `+PaneLooks.swift`; helpers in `Features/AgentPane/AgentPaneUISupport.swift` (an in-process `FakePaneChatClient` / `FakePaneLauncher` / `FakePaneKeys` in `AgentPaneServices`; the tag in a message scripts the fake: `[slow]`, `[tools]`, `[ask]`, `[exit]`, else an echo of the message and its context). Real events throughout: ⇧⌘A as a key equivalent, real clicks on the chooser / chips / activity rows / permission buttons / tabs, real keys into the composer and into page fields, a real divider drag and double click, a real click on the monitor's Expand.
+
+```
+tools/e2e.sh --slot 2 --wait -only-testing:"Aere BrowserE2ETests/AgentPaneE2ETests"
+```
+
+Result 2026-12-11: 11 tests, 11 pass (in-process fake client). Snapshots `agent-pane-*.png` in `/tmp/aere-e2e-snapshots-slot2/` (Light / Dark review set `agent-pane-review-<light|dark>-<chat|watch>.png`).
+
+**Real process (committed with the merge of `orch/pane`, 36d5c2a):** `AgentPaneE2ETests+PaneProcess.swift` (3 tests) runs the pane on the real `AgentPaneLauncher` and `AgentPaneKeys` with the fake agent script as a real child process over ACP: streaming, a tool line, a plan, the permission card (early press ignored, real click answers), Esc cancelling at the agent and the next turn working, the tab chip's text line, × ending the process (pid gone), the key (`liveKeyCount` 0) and the session; the agent starting the built `aere` helper with the chat's key and navigating through the chat's own session, the grant card answered by a real click on Read, Watch showing that live tab with no reload; the agent exiting with status 3; Agents off starting no process. On a non-committing merge of `orch/pane-acp-client` (2026-12-11): the whole class 45 tests, 44 pass, 1 skipped (acp-client's opt-in real Codex smoke), two runs in a row. After the merge (36d5c2a, slot 2): 45 tests, 44 pass, 1 skipped, 0 data stores left.
+
+**Verified on the real Codex (2026-12-11):** `AgentPaneE2ETests+RealPane.swift` (opt-in) drives the pane like a person (⇧⌘A, a click on Codex, typed questions + Return) with the owner's real `codex app-server`, model gpt-6-luna, an empty temporary working folder, no project folder, no `CODEX_HOME`, nothing written to `~/.codex`; Codex reaches Aere only through the chat's own MCP key. Grant cards are answered by real clicks after their press guard (Read; "Read and act" only on wikipedia.org for its search box). Run:
+
+```
+TEST_RUNNER_AERE_REAL_AGENTS=1 tools/e2e.sh --slot 2 --wait --real-sites \
+  -only-testing:"Aere BrowserE2ETests/AgentPaneE2ETests/testRealPaneCodexFixture" \
+  -only-testing:"Aere BrowserE2ETests/AgentPaneE2ETests/testRealPaneCodexRealSites"
+```
+
+Results (`grep PANE-REAL-UI` in the slot's e2e log), 2 tests, 2 pass, first run: fixture page secret word: pass, 19.4 s, 3 tool calls, 1 Read grant, answer "PELICAN", the navigation audited under the chat's session, key revoked on close; Wikipedia search box: pass, 25.1 s, 7 tool calls, 1 Read + 1 Read-and-act grant, "WebKit is a browser engine primarily used by Apple's Safari…"; Hacker News top story: pass, 8.2 s, 2 tool calls, the reply equals the page's first `.titleline` link. Codex asked no permission questions of its own (permission card not reached on the real path). Snapshots of the run: `agent-pane-real-codex-<fixture|chat|watch>.png` (Watch shows the live Hacker News tab with the agent chip). Not run with Claude Code through the pane (its ACP adapter isn't installed here). **Open:** Once, before the drain fix settled, a turn right after a cancel showed no reply ("echo"); not seen again in three full runs.
+
+### Lessons
+
+- **#1730 The turn's end overtook its last chunks.** The agent's chunks come on the client's `events` stream (handled by one task) while `prompt()`'s answer returns on another, so the answer could win: the chat went back to `ready` (and wrote "Stopped.") before the final text was drawn. Everything the agent sent before answering is already buffered in the stream, so `AgentPaneChat.drainEvents()` hops the main actor until a hop handles no event (≤ 64 hops) before ending the turn (replaced by #1747).
+- **#1731 A test's "send" isn't done at Return.** Sending gathers the chips' context asynchronously first, so a test that waits for `ready` right after Return sees the old `ready`. `paneSend` waits for `sentMessages` to grow.
+- **#1732 Keys into a page field are still on their way when the next click lands** (as #126): typing into two page fields and then opening the pane put the tail of the second field's text into the composer. Type one field, wait for its `value`, then click the next.
+- **#1733 A lent web view must be skipped by its own pane.** Reparenting the agent tab's web view into the Watch pane is undone the moment the agent window re-shows that tab (`syncContent` re-adds it). `TabPaneView.borrow` records the lender, the lender skips a borrowed tab and rebinds its marking slot, and `returnBorrowed` gives it back explicitly.
+- **#1734 Expand must route through the default handler.** Monitor tests reset `expandHandler` to `bringAgentTabInFront`; replacing the handler would have been undone by them, so the pane is tried first inside the default handler.
+- **#1735 The Watch tab's title came from the session's change notices, which don't fire for a page title.** It now observes the tab's `TabWebState.title` directly.
+- **#1736 The ownership hook reads `Harness/AgentPane` as a folder,** so `Harness/AgentPaneUISupport.swift` was refused; the helpers live in `Features/AgentPane/`.
+
+### QA round (pane-ui; lessons #1737–#1748)
+
+A hostile agent (`AgentPaneHostileAgent.py`, new `ui:` modes: `huge` = 20 MiB of answer in 512 KiB chunks, `chunks:N`, `tools:N` with 3,000-character titles and 20 KiB outputs, `alt:N` = N × (thought + tool, answer), `bidi` = bidi overrides, controls, separators, markdown / HTML-looking text, a ZWJ emoji and a 1 MiB thought) ran as a real child process through the real launcher, key, socket and session. Everything else was driven by real clicks and keys through `window.sendEvent`.
+
+Tests (`AgentPaneE2ETests+PaneQA.swift`, `+PaneQAWatch.swift`, 9):
+- `testQAHostileFloodsKeepTheTranscriptBoundedAndResponsive`: the longest main-thread stall was 42–50 ms while 20 MiB streamed in. The answer is cut at 60,000 characters with a note. 5,001 chunks were drawn in 7 flushes. 1,000 tools fold into one row that keeps the newest 200 and says "… 800 earlier tool calls not shown". 800 rows are trimmed to ≤ 501 with one "Earlier lines" note, and the view's rows equal the chat's entries. Bidi / control characters are dropped, while `<script>`, `**bold**` and the emoji stay as plain text. Afterwards the chat still answers, and × ends the process.
+- `testQAPermissionStormQueuesEveryQuestionAndGuardsTheSwap`: `storm:20` leaves 16 questions queued (the client refuses 4) with the oldest shown. A real click answers it. A click right after on the card that slid in is ignored. A replaced card's `onAnswer` answers nothing. Esc cancels the rest (the agent reports `cancelled=18 other=2`).
+- `testQAChipsNeverLeakAndAHungPageDoesNotLockTheComposer`: `cleaned()` drops credentials, fragments and non-web schemes. A selection in a shadow-root field typed by real keys is not read. A page stuck in an endless script with Page text on: the send goes after the 1 s test deadline without the text, and the composer works again. "All tabs" never lists the agent's own tabs. In a private window ⇧⌘A is refused, no agent starts and `gather` returns nothing.
+- `testQAIdleBudgetAndChatsEndWithTheirWindowOrAgentsOff`: a closed pane has no pane view, clock, motion, chat, observers or process. Closing a window mid-turn ends its process, revokes the key and closes the session. Switching Agents off mid-turn (question waiting) does the same, removes the card, and stops the header clock.
+- `testQAWatchFromTwoWindowsAlwaysGivesThePageBackHome`, `testQAWatchedTabNavigatesCrashesAndClosesAndAQuestionComesWhileWatching`, `testQAWatchedPageSurvivesLayoutChangesAndTakeOver`: two windows' panes on one agent tab, the borrower's window closing, navigation, a web-process crash and the tab closing while watched, a permission card while watching, animated sidebar collapse / expand, sidebar on the right, tab switches, and the pane's own close / open motion. The web view always goes back to the agent window's pane and is never reloaded (load token and request count unchanged).
+- `testQAExternalRowsKeepUniqueIDsAsSessionsComeAndGo`, `testQADividerAndWidthAtTheExtremes`: covers real drags far past both limits, the double-click reset followed by the other window, stored NaN / ∞ / negative / 1e12 / string widths, windows down to 330 × 260 and up to 2400 × 1400, and the collapsed sidebar or sidebar on the right in a small window. No view in the pane ever has a negative or non-finite frame.
+
+Each fix was proven by reverting it: the matching test failed at the expected assertion (#1738, #1739, #1741, #1743, #1744, #1745, #1746, #1747, #1748). #1740 is covered by the floods test but its revert was not run. Reverting #1742 did NOT make the chips test fail: WebKit's `getSelection()` already reports nothing for a selection inside a shadow root, so the shadow-field check passes either way, and the deep `activeElement` walk is defensive only.
+
+- **#1737 The pane's limits are the agent's limits, not the person's.** An agent can send anything at any rate, so every store the pane keeps is capped where it is filled, not where it is drawn. The caps are: an answer 60,000 characters, a thought 20,000, a tool title 300, tool input / output 4,000 each, 200 tools per activity row, 400 rows (trimmed 100 at a time), 50 plan steps and 32 queued questions.
+- **#1738 The transcript grew without bound.** 20 MiB of answer went into one `NSTextField`, 10,000 tools into one row, and thousands of rows into the stack. Each cap now says what it dropped: a note at the end of the answer, "… N earlier tool calls not shown" in the activity details, and one "… Earlier lines (N) aren't shown." notice at the top. Trimming rows sends `.reloaded`, so the transcript is rebuilt once and doesn't keep indexes that no longer match. Length is tracked as the text grows (O(1) per chunk), not recounted.
+- **#1739 A second permission question replaced the first.** The first was never answered, and the agent waited on it forever (the client allows 16 at once). Questions now queue first in, first out, and the card shows the head. An answer is tied to its request id, so a card replaced under the pointer can't answer the next question. Cancel / Esc / end of turn answer every waiting question "cancelled". Duplicates are ignored, and more than 32 are refused at once.
+- **#1740 Bidi overrides and control characters from the agent reached the label.** U+202E could make an answer read backwards next to the person's own text. `AgentPaneChat.displayText` drops Cc / Cf / Zl / Zp scalars except newline, tab and the ZWJ / ZWNJ that emoji and some scripts need. Line and paragraph separators become newlines.
+- **#1741 A hung page locked the composer for good.** Reading Page text or the selection called into the page with no timeout, so a page in an endless script never answered and the send never finished (`isSending` stayed true). Both reads now race a deadline (`AgentPaneContext.readDeadline`, 3 s, counted in `timedOutReads`), and the message goes without that block.
+- **#1742 The field check stopped at a shadow host.** `document.activeElement` stops at the shadow host, so the password / editable check saw a plain element (in practice WebKit's `getSelection()` hides a shadow selection anyway, so nothing was read; defensive). The script now walks `shadowRoot.activeElement` down to the real field.
+- **#1743 Two panes watching one tab lost the page's home.** When B borrowed from A, the lending record named A as the source, so B letting go put the web view into A's pane, or into nowhere once A was gone. Now a pane that starts watching makes every other pane stop watching that tab, and `TabPaneView.borrow` keeps the original source when the page is taken from another borrower.
+- **#1744 Closing the watched tab left an empty Watch tab and a stale lending record.** The controller now registers `WebKitTab.watchClose` while watching: the close ends Watch, drops the record and refreshes the sessions. The watcher is removed again when Watch ends.
+- **#1745 The pane width is one setting, but only the window that changed it followed.** Every open pane now follows `aere.agentPane.width` from the settings observer, except while its own divider is being dragged.
+- **#1746 External rows reused ids.** Row ids were `external.<index>` with the index taken from the current count. When a session ended and another came, two rows briefly shared an id and a test (or VoiceOver) pressed the wrong one. The index now only grows, and resets when the pane closes.
+- **#1747 A fast agent's turn ended mid-answer (replaces #1730's 64-hop limit).** Each main-actor hop handles about one buffered event, so with a few thousand chunks still queued the turn ended at hop 64 and the rest was drawn under the next message. The real clients put `.turnEnded` into the stream just before `prompt` returns. Once a client has been seen doing that, the turn waits for its marker; otherwise (and after a failure, which sends none) it waits for a quiet hop. Either way it waits at most `drainLimit` (5 s) and stops early if the chat closes.
+- **#1748 The header clock kept ticking after Agents was switched off mid-turn.** `refreshAll` returns before `refreshPhase` once agents are off, so the 1 s timer was never stopped. `endChat` now stops it with the chat.
+
+Considered and left: chips read the selected tab even while a Peek is open (the Peek page is not sent, so nothing leaks, but the person may have meant the Peek). In a very small window the pane keeps a sliver while the page keeps its minimum. If the agent window closes while its tab is watched, the web view stays in the Watch pane with no home window until Watch ends; it is then released with the tab.
+
+Untested: a real agent (Claude Code / Codex) flooding the pane; the on-screen look of the cap notes in Dark (Light snapshots only); VoiceOver reading the queued card; real trackpad drags of the divider.

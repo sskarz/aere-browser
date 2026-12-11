@@ -9,7 +9,8 @@
 //    Installed agents (AgentsInstalledSection) · Connect (AgentsConnectSection) · Accounts and keys
 //    (AgentAccountsSectionView, credentials stream) · Agent profile and signed-in sessions (AgentsProfileSection) ·
 //    Sites (AgentsSitesSection) · Active sessions (AgentsActiveSessionsSection: per-session run + upload folders) · Agent
-//    monitor (AgentsMonitorSection: `aere.settings.agents.showMonitor`, M18b) · Allowed agents
+//    monitor (AgentsMonitorSection: `aere.settings.agents.showMonitor`, M18b) · Agent pane (AgentsPaneSection:
+//    `aere.settings.agents.paneHistory.<kind>`, M18 Phase 5) · Allowed agents
 //    (AgentsAllowedClientsSection: remembered "Always" clients, Forget) · Audit log (AgentsAuditSection) · Console capture (AgentsConsoleSection).
 //
 //  While the master switch is off the sections stay on the page (findable by id) but dimmed and disabled, and NOTHING
@@ -49,10 +50,12 @@ final class AgentsSettingsPageView: NSView, AereSettingsPage {
     let sites = AgentsSitesSection()
     let activeSessions = AgentsActiveSessionsSection()
     let monitor = AgentsMonitorSection()
+    /// (M18 Phase 5) The Agent pane's shortcut and per-agent history switches.
+    let pane = AgentsPaneSection()
     let allowedClients = AgentsAllowedClientsSection()
     let audit = AgentsAuditSection()
     let console = AgentsConsoleSection()
-    private var sections: [AgentsSectionView] { [installed, connect, profile, sites, activeSessions, monitor, allowedClients, audit, console] }
+    private var sections: [AgentsSectionView] { [installed, connect, profile, sites, activeSessions, monitor, pane, allowedClients, audit, console] }
     private var observer: NSObjectProtocol?
 
     /// The height the live page last laid out at (so the window and the scroll view follow what is on the page).
@@ -144,8 +147,8 @@ final class AgentsSettingsPageView: NSView, AereSettingsPage {
         let noteHeight = ceil(noteLabel.sizeThatFits(NSSize(width: width - 28, height: .greatestFiniteMagnitude)).height)
         put(noteLabel, NSRect(x: x + 28, y: y, width: width - 28, height: noteHeight))
         y += noteHeight + 22
-        let ordered: [NSView] = [installed, connect, accounts, profile, sites, activeSessions, monitor, allowedClients, audit,
-                                 console]
+        let ordered: [NSView] = [installed, connect, accounts, profile, sites, activeSessions, monitor, pane, allowedClients,
+                                 audit, console]
         for section in ordered {
             let height: CGFloat
             if let section = section as? AgentsSectionView { height = ceil(section.height(forWidth: width)) }

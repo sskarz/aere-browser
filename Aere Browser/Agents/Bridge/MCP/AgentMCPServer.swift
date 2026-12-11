@@ -53,6 +53,9 @@ final class AgentMCPServer {
     private(set) var negotiatedVersion: String?
     private var consent: Task<AgentBridgeConsent.Answer, Never>?
     private(set) var session: (any AgentSessionHandle)?
+    /// (Phase 5) The Agent pane's chat this connection belongs to (its key came in the hello): the session is the chat's own,
+    /// already open, needs no consent card and outlives this connection (the pane closes it).
+    let paneSessionID: AgentSessionID?
     private var opening: Task<any AgentSessionHandle, Error>?
     private var calls: [String: Task<Void, Never>] = [:]
     private(set) var resources: [AgentBridgeResource] = []
@@ -62,11 +65,13 @@ final class AgentMCPServer {
     private(set) var cancelledCalls = 0
 
     init(send: @escaping (Data) -> Void, close: @escaping () -> Void, client: AgentClientTokens.Entry? = nil,
-         caller: AgentBridgeCaller? = nil) {
+         caller: AgentBridgeCaller? = nil, paneSession: (any AgentSessionHandle)? = nil) {
         self.send = send
         self.close = close
         self.client = client
         self.caller = caller
+        self.session = paneSession
+        self.paneSessionID = paneSession?.id
         Self.live[ObjectIdentifier(self)] = { [weak self] in self }
     }
 
@@ -177,7 +182,7 @@ final class AgentMCPServer {
 
     /// Raises the consent card (once per connection) so the user sees it as soon as the agent connects.
     private func startConsent() {
-        guard consent == nil else { return }
+        guard consent == nil, paneSessionID == nil else { return }
         let identity = identity
         let requester = AgentBridgeConsent.Requester(clientID: identity.clientID,
                                                      displayName: client?.name ?? claimedName,
@@ -278,6 +283,13 @@ final class AgentMCPServer {
 
     /// The session, opened once the user allowed this agent.
     private func sessionHandle() async throws -> any AgentSessionHandle {
+        if let paneID = paneSessionID {
+            // The chat's session: gone when the chat closed (its key is revoked then and this connection ends).
+            guard let session, AgentServices.shared.sessions?.openSessionIDs.contains(paneID) == true else {
+                throw AgentError(code: .notAllowed, message: "This chat has ended.", nextStep: "Start a new chat in Aere's Agent pane.")
+            }
+            return session
+        }
         if let session { return session }
         if let opening { return try await opening.value }
         startConsent()
@@ -346,7 +358,8 @@ final class AgentMCPServer {
         for task in calls.values { task.cancel() }
         calls.removeAll()
         consent?.cancel()
-        if let session { AgentServices.shared.sessions?.closeSession(session.id) }
+        // A pane chat's session belongs to the pane: only a connection of its own opening closes its session.
+        if let session, paneSessionID == nil { AgentServices.shared.sessions?.closeSession(session.id) }
         session = nil
     }
 }

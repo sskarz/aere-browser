@@ -42,8 +42,10 @@ final class BrowserRootView: NSView {
             layoutSubtreeIfNeeded()
         }
     }
-    /// The width the layout uses.
-    var effectiveSidebarWidth: CGFloat { SidebarWidth.clamp(sidebarWidth, windowWidth: bounds.width) }
+    /// The width the layout uses, in whole points (#1760): a dragged width such as 280.34 pt made the page card
+    /// (and its web view) a fraction of a point wide, and WebKit then never shows its back / forward swipe snapshots
+    /// (it uses one only when its size equals the view's, taken on whole points), so the swipe slid in a blank page.
+    var effectiveSidebarWidth: CGFloat { swipeAligned(SidebarWidth.clamp(sidebarWidth, windowWidth: bounds.width)) }
     /// The drag handle on the sidebar's inner edge.
     private(set) lazy var resizeHandle = SidebarResizeHandle(root: self)
     /// The sidebar floats over the page (it is collapsed): hidden until the pointer reaches the edge.
@@ -180,6 +182,7 @@ final class BrowserRootView: NSView {
             finishFloatingSlide()
             container.finishTabBlend()
             colorTransition.finish()
+            landAgentPaneMotion()
             onLayoutPass = nil
         }
     }
@@ -195,6 +198,7 @@ final class BrowserRootView: NSView {
         bezel.theme = .paper
         floatingShadow.isHidden = true
         [sidebar, container, floatingShadow, header, zoomIndicator, pageNotice, sharedSpaceOffer, resizeHandle, bezel].forEach(addSubview)
+        agentPaneDivider.isHidden = true
         setAccessibilityValue(layoutDescription)
     }
 
@@ -535,7 +539,8 @@ final class BrowserRootView: NSView {
     private var dockedContainerFrame: NSRect {
         let b = Self.bezelThickness, e = Self.outerEdge, off = AereTheme.shadowOffset
         let sw = effectiveSidebarWidth
-        return mirrored(NSRect(x: b + sw, y: e, width: bounds.width - b - sw - e + off, height: bounds.height - 2 * e + off))
+        return reservingAgentPane(mirrored(NSRect(x: b + sw, y: e, width: bounds.width - b - sw - e + off,
+                                                  height: bounds.height - 2 * e + off)))
     }
 
     // MARK: Floating sidebar
@@ -741,7 +746,7 @@ final class BrowserRootView: NSView {
     /// container is `shadowOffset` bigger at the right and bottom, for the card's checker shadow).
     var floatingContainerFrame: NSRect {
         let e = Self.outerEdge, off = AereTheme.shadowOffset
-        return NSRect(x: e, y: e, width: bounds.width - 2 * e + off, height: bounds.height - 2 * e + off)
+        return reservingAgentPane(NSRect(x: e, y: e, width: bounds.width - 2 * e + off, height: bounds.height - 2 * e + off))
     }
 
     /// Where the pointer must be to slide the sidebar in: a strip along the sidebar's edge of the window.
@@ -807,12 +812,11 @@ final class BrowserRootView: NSView {
             sidebarFrame = mirrored(NSRect(x: b, y: b, width: sidebarWidth, height: h - 2 * b))
             header.frame = NSRect(x: sidebarFrame.minX + 12, y: b + 6, width: sidebarWidth - 24, height: headerHeight)
             sidebar.headerInset = header.frame.maxY - b + 8
-            let e = Self.outerEdge, off = AereTheme.shadowOffset
-            containerFrame = mirrored(NSRect(x: b + sidebarWidth, y: e, width: w - b - sidebarWidth - e + off,
-                                             height: h - 2 * e + off))
+            containerFrame = dockedContainerFrame
         }
         sidebar.frame = sidebarFrame
         container.frame = containerFrame
+        layoutAgentPane(card: containerFrame)
         let edge = isSidebarOnRight ? sidebarFrame.minX : sidebarFrame.maxX
         let thickness = SidebarResizeHandle.thickness
         resizeHandle.frame = NSRect(x: edge - thickness / 2, y: sidebarFrame.minY, width: thickness, height: sidebarFrame.height)
@@ -852,6 +856,194 @@ final class BrowserRootView: NSView {
             onPreviewInputsChanged?()
         }
     }
+
+    // MARK: Agent pane (M18 Phase 5, Agents/Pane/UI)
+
+    /// The docked Agent pane (`aere.agentPane`), nil while closed. A second card beside the page card, the same height,
+    /// on the side away from the sidebar (right; left when the sidebar is on the right), with the outer edge's 8 pt gap.
+    private(set) var agentPane: NSView?
+    /// The handle in the gap between the page card and the pane (`aere.agentPane.divider`).
+    let agentPaneDivider = AgentPaneDivider()
+    /// The pane's width as set (the shared setting or a drag in progress); the layout uses `effectiveAgentPaneWidth`.
+    var agentPaneWidth: CGFloat = AgentPaneWidth.default {
+        didSet {
+            guard agentPaneWidth != oldValue else { return }
+            needsLayout = true
+            layoutSubtreeIfNeeded()
+        }
+    }
+    /// How far the pane is in: 0 = closed (no room taken), 1 = docked. Between the two only while it opens / closes.
+    private(set) var agentPaneShownFraction: CGFloat = 0
+    private var agentPaneLink: CADisplayLink?
+    private var agentPaneMotion: (from: CGFloat, to: CGFloat, start: CFTimeInterval?, duration: TimeInterval, generation: Int)?
+    private var agentPaneGeneration = 0
+    /// Opens / closes started and finished (tests).
+    private(set) var agentPaneMotionsStarted = 0
+    private(set) var agentPaneMotionsFinished = 0
+    /// Tests: the pane's clock only moves when `advanceAgentPane(toFraction:)` is called.
+    static var holdsAgentPaneClock = false
+    var isAgentPaneMoving: Bool { agentPaneMotion != nil }
+    var hasAgentPaneClock: Bool { agentPaneLink != nil }
+
+    /// The pane sits left of the page card (the sidebar is on the right).
+    var isAgentPaneOnLeft: Bool { isSidebarOnRight }
+
+    /// The room the page card and the pane share (the card's width with no pane, without its checker shadow).
+    private var agentPaneSharedWidth: CGFloat {
+        let b = Self.bezelThickness, e = Self.outerEdge
+        return floatsSidebar || transition != nil ? bounds.width - 2 * e : bounds.width - b - effectiveSidebarWidth - e
+    }
+
+    /// The pane's docked width in this window: the setting limited so the page keeps `SidebarWidth.minimumPageWidth`.
+    var effectiveAgentPaneWidth: CGFloat {
+        guard agentPane != nil else { return 0 }
+        return AgentPaneWidth.clamp(agentPaneWidth, sharedWidth: agentPaneSharedWidth)
+    }
+
+    /// What the pane takes from the page card now (its width and the gap, scaled while it opens / closes).
+    private var agentPaneReservation: CGFloat {
+        guard agentPane != nil, agentPaneShownFraction > 0 else { return 0 }
+        let full = effectiveAgentPaneWidth
+        guard full > 0 else { return 0 }
+        return ((full + Self.outerEdge) * agentPaneShownFraction).rounded()
+    }
+
+    /// A container frame with the pane's room taken off its pane side.
+    private func reservingAgentPane(_ frame: NSRect) -> NSRect {
+        let r = min(agentPaneReservation, max(0, frame.width - AereTheme.shadowOffset))
+        guard r > 0 else { return frame }
+        var out = frame
+        out.size.width -= r
+        if isAgentPaneOnLeft { out.origin.x += r }
+        return out
+    }
+
+    /// Lays out the pane and its divider beside `card` (the container frame, with its checker shadow).
+    private func layoutAgentPane(card containerFrame: NSRect) {
+        guard let pane = agentPane else {
+            agentPaneDivider.isHidden = true
+            return
+        }
+        let e = Self.outerEdge, off = AereTheme.shadowOffset
+        let width = effectiveAgentPaneWidth
+        let shown = agentPaneShownFraction
+        let cardMaxX = containerFrame.maxX - off
+        let paneX: CGFloat
+        if isAgentPaneOnLeft {
+            // Slides in from the window's left edge.
+            paneX = containerFrame.minX - e - width
+        } else {
+            paneX = cardMaxX + e
+        }
+        pane.frame = NSRect(x: paneX, y: containerFrame.minY, width: width + off, height: containerFrame.height)
+        pane.isHidden = shown <= 0 || width < 1
+        let thickness = AgentPaneDivider.thickness
+        let gapMid = isAgentPaneOnLeft ? containerFrame.minX - e / 2 : cardMaxX + e / 2
+        agentPaneDivider.frame = NSRect(x: gapMid - thickness / 2, y: containerFrame.minY + 12, width: thickness,
+                                        height: max(0, containerFrame.height - off - 24))
+        agentPaneDivider.isHidden = pane.isHidden || agentPaneMotion != nil
+        agentPaneDivider.updateAccessibilityValue(width: width)
+    }
+
+    /// Docks `view` as the Agent pane (nil closes it). `animated` slides it in / out over
+    /// `AereMotion.Timing.sidebarCollapse` (the page card follows every frame, like a sidebar collapse); at once under
+    /// Reduce Motion, in a hidden window and under the test host without `sidebarAnimationOverride`.
+    func setAgentPane(_ view: NSView?, animated: Bool) {
+        landAgentPaneMotion()
+        if let view {
+            if agentPane !== view {
+                agentPane?.removeFromSuperview()
+                agentPane = view
+                addSubview(view, positioned: .below, relativeTo: floatsSidebar ? floatingShadow : zoomIndicator)
+            }
+            if agentPaneDivider.superview == nil { addSubview(agentPaneDivider, positioned: .below, relativeTo: bezel) }
+            moveAgentPane(to: 1, animated: animated)
+        } else {
+            guard agentPane != nil else { return }
+            moveAgentPane(to: 0, animated: animated)
+        }
+    }
+
+    private func moveAgentPane(to target: CGFloat, animated: Bool) {
+        let from = agentPaneShownFraction
+        guard abs(from - target) > 0.001 else {
+            finishAgentPaneMotion(at: target)
+            return
+        }
+        guard animated, let duration = animationDuration().map({ Self.sidebarAnimationOverride ?? $0 }), bounds.width > 0 else {
+            finishAgentPaneMotion(at: target)
+            return
+        }
+        agentPaneGeneration += 1
+        agentPaneMotionsStarted += 1
+        agentPaneMotion = (from, target, nil, duration, agentPaneGeneration)
+        container.beginTransition()
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+        agentPaneMotion?.start = CACurrentMediaTime()
+        if Self.holdsAgentPaneClock { return }
+        let link = displayLink(target: self, selector: #selector(agentPaneTick(_:)))
+        link.add(to: .main, forMode: .common)
+        agentPaneLink = link
+        let generation = agentPaneGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration + AereMotion.Timing.safetyMargin) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.agentPaneMotion?.generation == generation else { return }
+                self.landAgentPaneMotion()
+            }
+        }
+    }
+
+    @objc private func agentPaneTick(_ link: CADisplayLink) {
+        guard let motion = agentPaneMotion, let start = motion.start else { return }
+        let fraction = CGFloat((CACurrentMediaTime() - start) / motion.duration)
+        if fraction >= 1 { landAgentPaneMotion(); return }
+        applyAgentPaneFraction(fraction)
+    }
+
+    /// Tests: moves the held pane clock (0...1); 1 ends it.
+    func advanceAgentPane(toFraction fraction: CGFloat) {
+        guard agentPaneMotion != nil else { return }
+        if fraction >= 1 { landAgentPaneMotion() } else { applyAgentPaneFraction(max(0, fraction)) }
+    }
+
+    private func applyAgentPaneFraction(_ fraction: CGFloat) {
+        guard let motion = agentPaneMotion else { return }
+        let eased = CGFloat(AereMotion.Curve.fastStart.value(at: Double(fraction)))
+        agentPaneShownFraction = motion.from + (motion.to - motion.from) * eased
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+    }
+
+    /// Lands an open / close in flight at its end.
+    func landAgentPaneMotion() {
+        guard let motion = agentPaneMotion else { return }
+        finishAgentPaneMotion(at: motion.to)
+    }
+
+    private func finishAgentPaneMotion(at target: CGFloat) {
+        let wasMoving = agentPaneMotion != nil
+        agentPaneMotion = nil
+        agentPaneGeneration += 1
+        agentPaneLink?.invalidate()
+        agentPaneLink = nil
+        agentPaneShownFraction = target
+        if target <= 0 {
+            agentPane?.removeFromSuperview()
+            agentPane = nil
+            agentPaneDivider.removeFromSuperview()
+        }
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+        if wasMoving {
+            container.endTransition()
+            agentPaneMotionsFinished += 1
+        }
+        onAgentPaneLayoutChanged?()
+    }
+
+    /// The pane opened / closed or its width settled (the pane controller re-lays out its content).
+    var onAgentPaneLayoutChanged: (() -> Void)?
 
     /// (Claim cost) What `layout()` last reported to `onPreviewInputsChanged`.
     private var lastPreviewGeometry: [CGFloat] = []

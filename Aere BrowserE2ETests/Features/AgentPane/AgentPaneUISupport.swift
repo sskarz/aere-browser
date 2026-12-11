@@ -1,0 +1,354 @@
+@testable import Aere_Browser
+import AereAgentKit
+import AppKit
+import Foundation
+import WebKit
+import XCTest
+
+/// (M18 Phase 5, pane-ui) Helpers for the Agent pane's view tests (`AgentPaneE2ETests+Pane*.swift`).
+///
+/// `FakePaneChatClient` is an in-process stand-in for an agent process, used where a test needs to script exact
+/// streams (chunk timing, tool calls, a permission question, an exit). Its behaviour follows a tag in the message:
+///   `[slow]`   streams "tick " until cancelled (stop reason `cancelled`);
+///   `[tools]`  thinks, runs three tools (one with input and output), sends a plan, then answers;
+///   `[ask]`    asks permission (allow_once / reject_once) and answers with the option chosen (or ends `cancelled`);
+///   `[exit]`   the "process" exits with code 3;
+///   anything else echoes the message and every context block it got ("You said: …", "---", block text).
+/// The final pane tests also run through the real launcher and the fake ACP agent process (acp-client stream).
+@MainActor
+final class FakePaneChatClient: AgentChatClient {
+    nonisolated let events: AsyncStream<AgentChatEvent>
+    private nonisolated let continuation: AsyncStream<AgentChatEvent>.Continuation
+    let kind: AgentPaneAgentKind
+    private(set) var started = false
+    private(set) var closed = false
+    private(set) var sessionOptions: AgentChatSessionOptions?
+    private(set) var prompts: [[AgentChatContent]] = []
+    private(set) var answers: [AgentChatPermissionAnswer] = []
+    private(set) var cancels = 0
+    private var cancelled = false
+    private var permissionWaiter: CheckedContinuation<AgentChatPermissionAnswer, Never>?
+    var chunkDelay: TimeInterval = 0.01
+    var acceptsEmbeddedContext = true
+
+    init(kind: AgentPaneAgentKind) {
+        self.kind = kind
+        let (stream, continuation) = AsyncStream<AgentChatEvent>.makeStream()
+        events = stream
+        self.continuation = continuation
+    }
+
+    var isAlive: Bool { started && !closed }
+
+    func start() async throws -> AgentChatAgentInfo {
+        guard !closed else { throw AgentChatError.closed }
+        started = true
+        return AgentChatAgentInfo(name: "fake-\(kind.rawValue)", version: "1.0", acceptsImages: false,
+                                  acceptsEmbeddedContext: acceptsEmbeddedContext)
+    }
+
+    func newSession(_ options: AgentChatSessionOptions) async throws -> String {
+        guard !closed else { throw AgentChatError.closed }
+        sessionOptions = options
+        return "fake-session-1"
+    }
+
+    private func pause() async {
+        try? await Task.sleep(nanoseconds: UInt64(max(0.001, chunkDelay) * 1_000_000_000))
+    }
+
+    private func emit(_ event: AgentChatEvent) { continuation.yield(event) }
+
+    func prompt(_ content: [AgentChatContent]) async throws -> AgentChatStopReason {
+        guard !closed else { throw AgentChatError.closed }
+        prompts.append(content)
+        cancelled = false
+        guard case .text(let message)? = content.first else { return .endTurn }
+        if message.contains("[slow]") {
+            while !cancelled && !closed {
+                emit(.messageChunk("tick "))
+                await pause()
+            }
+            return .cancelled
+        }
+        if message.contains("[exit]") {
+            emit(.exited(3))
+            closed = true
+            continuation.finish()
+            throw AgentChatError.closed
+        }
+        if message.contains("[tools]") {
+            for word in ["Looking ", "at ", "the ", "page."] {
+                emit(.thoughtChunk(word))
+                await pause()
+            }
+            emit(.plan([AgentChatPlanEntry(content: "Open the page", status: .completed),
+                        AgentChatPlanEntry(content: "Read the list", status: .inProgress),
+                        AgentChatPlanEntry(content: "Write the summary", status: .pending)]))
+            emit(.toolCall(AgentChatToolCall(id: "t1", title: "read the page", kind: "read", status: .inProgress,
+                                             detail: "{\"mode\":\"overview\"}")))
+            await pause()
+            emit(.toolCallUpdate(AgentChatToolCall(id: "t1", title: "", kind: "read", status: .completed,
+                                                   output: "heading “Fixture”; 3 links")))
+            emit(.toolCall(AgentChatToolCall(id: "t2", title: "click ‘More’", kind: "click", status: .completed)))
+            emit(.toolCall(AgentChatToolCall(id: "t3", title: "wait for the page", kind: "wait", status: .completed)))
+            await pause()
+            for word in ["Done ", "with ", "tools."] {
+                emit(.messageChunk(word))
+                await pause()
+            }
+            return .endTurn
+        }
+        if message.contains("[ask]") {
+            emit(.permissionRequest(AgentChatPermissionRequest(
+                id: "p1", toolCall: AgentChatToolCall(id: "t9", title: "Run `ls` in the project", kind: "execute",
+                                                      status: .pending, detail: "ls -la"),
+                options: [.init(id: "allow", name: "Allow once", kind: "allow_once"),
+                          .init(id: "reject", name: "Reject", kind: "reject_once")])))
+            let answer = await withCheckedContinuation { self.permissionWaiter = $0 }
+            answers.append(answer)
+            switch answer {
+            case .cancelled: return .cancelled
+            case .selected(let option):
+                emit(.messageChunk("Answer: \(option)"))
+                return .endTurn
+            }
+        }
+        // Echo, chunked.
+        var reply = "You said: \(message). Context blocks: \(content.count - 1)."
+        for block in content.dropFirst() {
+            switch block {
+            case .text(let text): reply += "\n---\n" + text
+            case .resource(let uri, _, _, let text): reply += "\n---\n[\(uri)]\n" + text
+            }
+        }
+        var index = reply.startIndex
+        while index < reply.endIndex {
+            let end = reply.index(index, offsetBy: 24, limitedBy: reply.endIndex) ?? reply.endIndex
+            emit(.messageChunk(String(reply[index..<end])))
+            index = end
+            await pause()
+        }
+        return .endTurn
+    }
+
+    func respond(to requestID: String, with answer: AgentChatPermissionAnswer) async {
+        let waiter = permissionWaiter
+        permissionWaiter = nil
+        waiter?.resume(returning: answer)
+    }
+
+    func cancel() async {
+        cancels += 1
+        cancelled = true
+        if let waiter = permissionWaiter {
+            permissionWaiter = nil
+            waiter.resume(returning: .cancelled)
+        }
+    }
+
+    func close() async {
+        guard !closed else { return }
+        closed = true
+        cancelled = true
+        permissionWaiter?.resume(returning: .cancelled)
+        permissionWaiter = nil
+        continuation.finish()
+    }
+
+    /// Everything the agent was sent, as one string (context blocks included).
+    var allSentText: String {
+        prompts.flatMap { $0 }.map { block -> String in
+            switch block {
+            case .text(let text): return text
+            case .resource(let uri, let title, _, let text): return "\(uri) \(title) \(text)"
+            }
+        }.joined(separator: "\n")
+    }
+}
+
+/// The pane's launcher for these tests: Claude available, Codex not installed, made clients kept for checks.
+@MainActor
+final class FakePaneLauncher: AgentPaneLaunching {
+    private(set) var clients: [FakePaneChatClient] = []
+    private(set) var serversIssued: [AgentSessionID] = []
+    var choiceList: [AgentPaneAgentChoice] = [
+        AgentPaneAgentChoice(kind: .claude, displayName: "Claude Code", isAvailable: true, unavailableReason: nil,
+                             models: []),
+        AgentPaneAgentChoice(kind: .codex, displayName: "Codex", isAvailable: false,
+                             unavailableReason: "Codex isn't installed (no `codex` on your PATH).", models: []),
+    ]
+    var chunkDelay: TimeInterval = 0.01
+
+    func choices() async -> [AgentPaneAgentChoice] { choiceList }
+
+    func makeClient(for kind: AgentPaneAgentKind, model: String?, projectFolder: URL?) throws -> any AgentChatClient {
+        let client = FakePaneChatClient(kind: kind)
+        client.chunkDelay = chunkDelay
+        clients.append(client)
+        return client
+    }
+
+    func mcpServer(for sessionID: AgentSessionID) throws -> AgentChatMCPServer {
+        serversIssued.append(sessionID)
+        let key = AgentPaneServices.keys?.issueKey(for: sessionID) ?? "none"
+        return AgentChatMCPServer(command: "/nonexistent/aere", environment: ["AERE_SESSION_KEY": key])
+    }
+
+    /// Clients started and not closed (the "processes" still running).
+    var liveClients: [FakePaneChatClient] { clients.filter(\.isAlive) }
+}
+
+@MainActor
+final class FakePaneKeys: AgentPaneSessionKeying {
+    private(set) var issued: [AgentSessionID: String] = [:]
+    private(set) var revoked: [AgentSessionID] = []
+
+    func issueKey(for session: AgentSessionID) -> String {
+        let key = UUID().uuidString
+        issued[session] = key
+        return key
+    }
+
+    func session(forKey key: String?) -> AgentSessionID? {
+        guard let key else { return nil }
+        return issued.first { $0.value == key }?.key
+    }
+
+    func revokeKey(for session: AgentSessionID) {
+        issued[session] = nil
+        revoked.append(session)
+    }
+}
+
+/// A test's pane setup.
+@MainActor
+struct PaneRig {
+    let launcher: FakePaneLauncher
+    let keys: FakePaneKeys
+    let agentRig: AgentRig
+}
+
+enum AgentPaneUIFixtures {
+    static let pageHTML = """
+    <!doctype html><html><head><meta charset="utf-8"><title>Pane Fixture</title></head><body>
+    <h1>Pane Fixture</h1><p id="para">The quick brown fox reads the agent pane fixture.</p>
+    <form><label>Password <input id="pw" type="password" autocomplete="current-password"></label>
+    <label>Street <input id="street" autocomplete="street-address"></label></form>
+    <span id="load-token"></span>
+    <script>document.getElementById('load-token').textContent = String(Math.random()).slice(2);</script>
+    </body></html>
+    """
+
+    static let agentPageHTML = """
+    <!doctype html><html><head><meta charset="utf-8"><title>Agent Work</title><style>
+    html,body{margin:0;height:100%;background:#1E60E0}</style></head><body>
+    <span id="load-token"></span>
+    <script>document.getElementById('load-token').textContent = String(Math.random()).slice(2);</script>
+    </body></html>
+    """
+}
+
+extension AgentPaneE2ETests {
+    /// Fake launcher + keys in the pane's slots, the sessions' fakes (driver, checker), the fixture pages, Agents on,
+    /// and the pane's guard / clock hooks reset afterwards.
+    func paneRig(agentsOn: Bool = true) -> PaneRig {
+        fixtureServer.registerRoute("/pane/page") { _ in .html(AgentPaneUIFixtures.pageHTML) }
+        fixtureServer.registerRoute("/pane/agent") { _ in .html(AgentPaneUIFixtures.agentPageHTML) }
+        AgentSessionManager.resetForTests()
+        let agentRig = AgentRig()
+        let launcher = FakePaneLauncher()
+        let keys = FakePaneKeys()
+        let savedLauncher = AgentPaneServices.launcher
+        let savedKeys = AgentPaneServices.keys
+        AgentPaneServices.launcher = launcher
+        AgentPaneServices.keys = keys
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                AgentPaneFeature.resetForTests()
+                AgentPaneServices.launcher = savedLauncher
+                AgentPaneServices.keys = savedKeys
+                agentRig.restore()
+                AgentMonitorController.enabledUnderTests = false
+                AgentMonitorController.pressGuardSeconds = 0.5
+                AgentMonitorController.expandHandler = AgentMonitorController.bringAgentTabInFront
+                BrowserRootView.sidebarAnimationOverride = nil
+                AgentWatchMode.resetForTests()
+                for key in AgentPaneAgentKind.allCases { AgentPaneContext.setHistoryAllowed(false, for: key) }
+                AereSettings.shared.defaults.removeObject(forKey: AereSettings.agentPaneWidthKey)
+            }
+        }
+        AereSettings.shared.setAgentsEnabled(agentsOn)
+        return PaneRig(launcher: launcher, keys: keys, agentRig: agentRig)
+    }
+
+    func paneWindow() throws -> (BrowserWindowController, NSWindow) {
+        let controller = try browser
+        return (controller, try XCTUnwrap(controller.window))
+    }
+
+    /// ⇧⌘A as a real key equivalent.
+    @discardableResult
+    func panePressShortcut(in window: NSWindow) -> Bool {
+        driver.sendKeyEquivalent(characters: "A", modifierFlags: [.command, .shift], keyCode: 0, in: window)
+    }
+
+    func paneView(_ controller: BrowserWindowController) throws -> AgentPaneView {
+        try XCTUnwrap(controller.agentPaneController.view, "the Agent pane is open")
+    }
+
+    /// A real click at the centre of `view`.
+    func paneClick(_ view: NSView, in window: NSWindow) {
+        window.layoutIfNeeded()
+        driver.clickInWindow(at: view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil), in: window)
+    }
+
+    func paneFind(_ id: String, in window: NSWindow) throws -> NSView {
+        try XCTUnwrap(driver.findView(identifier: id, in: window), "no \(id)")
+    }
+
+    /// Opens the pane by ⇧⌘A and picks Claude Code by a click; waits for the chat to be ready.
+    func paneOpenChat(_ rig: PaneRig, in controller: BrowserWindowController, window: NSWindow) async throws -> FakePaneChatClient {
+        if !controller.isAgentPaneOpen { XCTAssertTrue(panePressShortcut(in: window), "⇧⌘A is handled") }
+        let pane = try paneView(controller)
+        _ = await waitUntil(timeout: 3) { pane.chooserButtons.contains { $0.choice.kind == .claude } }
+        let claude = try paneFind("aere.agentPane.agent.claude", in: window)
+        paneClick(claude, in: window)
+        let ready = await waitUntil(timeout: 5) { controller.agentPaneController.chat?.phase == .ready }
+        XCTAssertTrue(ready, "the chat started: \(String(describing: controller.agentPaneController.chat?.phase))")
+        return try XCTUnwrap(rig.launcher.clients.last)
+    }
+
+    /// Types `text` into the composer with real key presses and presses Return; waits until the message (and the
+    /// context its chips gather, which is asynchronous) has gone to the agent.
+    func paneSend(_ text: String, controller: BrowserWindowController, window: NSWindow) async throws {
+        let pane = try paneView(controller)
+        let before = controller.agentPaneController.sentMessages
+        window.makeFirstResponder(pane.composer)
+        driver.typeKeys(text, in: window)
+        driver.pressReturn(in: window)
+        let sent = await waitUntil(timeout: 5) { controller.agentPaneController.sentMessages > before }
+        XCTAssertTrue(sent, "the message \"\(text)\" went to the agent")
+    }
+
+    /// The transcript's text (every reply / message / notice, joined).
+    func paneTranscriptText(_ controller: BrowserWindowController) -> String {
+        (controller.agentPaneController.chat?.entries ?? []).map { entry -> String in
+            switch entry.kind {
+            case .user(let text, _): return "U: " + text
+            case .agent(let text): return "A: " + text
+            case .notice(let text, _): return "N: " + text
+            case .activity(let activity): return "T: " + activity.summary
+            }
+        }.joined(separator: "\n")
+    }
+
+    /// Waits for the turn to end (the chat back to ready).
+    func paneWaitTurn(_ controller: BrowserWindowController, timeout: TimeInterval = 8) async -> Bool {
+        await waitUntil(timeout: timeout) { controller.agentPaneController.chat?.phase == .ready }
+    }
+
+    func paneSnapshot(_ window: NSWindow, _ name: String) async {
+        await saveComposedSnapshot(window: window, name)
+    }
+}

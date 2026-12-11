@@ -82,7 +82,8 @@ final class PeekCard: OverlayCardView {
     /// Nearly the whole window: Peek is for reading, not a popover.
     override func preferredSize(maxWidth: CGFloat) -> NSSize {
         let available = superview?.bounds.height ?? 800
-        return NSSize(width: max(360, maxWidth * 0.9), height: available)
+        // Whole points (#1760): a page a fraction of a point wide never shows WebKit's back / forward swipe snapshots.
+        return NSSize(width: max(360, (maxWidth * 0.9).rounded(.down)), height: available.rounded(.down))
     }
 
     override func layout() {
@@ -106,11 +107,11 @@ final class PeekCard: OverlayCardView {
         var bottom = face.maxY - 10
         if let panel = summaryPanel {
             // The page gives the panel a fixed band once, at open (and takes it back once, at close).
-            let height = min(Self.summaryPanelHeight, max(0, (bottom - top) * 0.45))
+            let height = min(Self.summaryPanelHeight, max(0, ((bottom - top) * 0.45).rounded()))
             panel.frame = NSRect(x: face.minX + 10, y: bottom - height, width: face.width - 20, height: height)
             bottom -= height + 8
         }
-        pane.frame = NSRect(x: face.minX + 10, y: top, width: face.width - 20, height: max(0, bottom - top))
+        pane.frame = NSIntegralRect(NSRect(x: face.minX + 10, y: top, width: face.width - 20, height: max(0, bottom - top)))
     }
 
     /// The button follows the Settings switches (hidden in a private window, as the address pill's glyph is).

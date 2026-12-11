@@ -1,0 +1,173 @@
+@testable import Aere_Browser
+import AereAgentKit
+import Darwin
+import Foundation
+import XCTest
+
+/// (M18 Phase 5, acp-client) `CodexAppServerClient` against the fake agent's `--codex` mode (a real child process
+/// speaking the app-server's lines: no `"jsonrpc"` member, `thread/*`, `turn/*`, `item/*`).
+extension AgentPaneE2ETests {
+    func testCodexStreamsThoughtsToolsAndPlan() async throws {
+        let scratch = try makeScratch()
+        let (client, log, info) = try await startFake(codex: true, scratch: scratch)
+        XCTAssertEqual(info.name, "Codex")
+        XCTAssertEqual(info.version, "0.0.1")
+        XCTAssertFalse(info.acceptsEmbeddedContext)
+
+        let reason = try await ask(client, "stream")
+        XCTAssertEqual(reason, .endTurn)
+        XCTAssertEqual(log.chunks, ["Hello", ", ", "world"])
+        let ended = await waitUntil { log.turnEnds == [.endTurn] }
+        XCTAssertTrue(ended, "\(log.events)")
+
+        try await ask(client, "think")
+        XCTAssertEqual(log.thoughts, "Thinking hard.")
+
+        try await ask(client, "tool")
+        let started = try XCTUnwrap(log.toolCalls.first)
+        XCTAssertEqual(started.id, "c1")
+        XCTAssertEqual(started.title, "ls -la")
+        XCTAssertEqual(started.kind, "execute")
+        XCTAssertEqual(started.status, .inProgress)
+        let finished = try XCTUnwrap(log.toolUpdates.first)
+        XCTAssertEqual(finished.status, .completed)
+        XCTAssertEqual(finished.output, "total 0")
+
+        try await ask(client, "plan")
+        let plan = try XCTUnwrap(log.plans.last)
+        XCTAssertEqual(plan.map(\.content), ["Look", "Click", "Report"])
+        XCTAssertEqual(plan.map(\.status), [.completed, .inProgress, .pending])
+        await client.close()
+    }
+
+    func testCodexApprovalsBecomePermissionRequests() async throws {
+        let scratch = try makeScratch()
+        let (client, log, _) = try await startFake(codex: true, scratch: scratch)
+        for (answer, expected) in [(AgentChatPermissionAnswer.selected(optionID: "accept"), "permission: accept"),
+                                   (.selected(optionID: "acceptForSession"), "permission: acceptForSession"),
+                                   (.selected(optionID: "decline"), "permission: decline"),
+                                   (.cancelled, "permission: cancel")] {
+            let before = log.permissions.count
+            let turn = Task { try await client.prompt([.text("permission")]) }
+            let asked = await waitUntil { log.permissions.count == before + 1 }
+            XCTAssertTrue(asked)
+            let request = try XCTUnwrap(log.permissions.last)
+            XCTAssertEqual(request.toolCall.title, "rm x")
+            XCTAssertEqual(request.options.map(\.id), ["accept", "acceptForSession", "decline"])
+            XCTAssertEqual(request.options.map(\.kind), ["allow_once", "allow_always", "reject_once"])
+            await client.respond(to: request.id, with: answer)
+            _ = try await turn.value
+            let reported = await waitUntil { log.text.contains(expected) }
+            XCTAssertTrue(reported, "\(expected) in \(log.text)")
+        }
+        // An MCP approval (elicitation) is the same card.
+        let turn = Task { try await client.prompt([.text("elicit")]) }
+        let asked = await waitUntil { log.permissions.count == 5 }
+        XCTAssertTrue(asked)
+        let request = try XCTUnwrap(log.permissions.last)
+        XCTAssertEqual(request.toolCall.title, "Allow aere to run tabs?")
+        XCTAssertEqual(request.options.map(\.id), ["accept", "decline"])
+        await client.respond(to: request.id, with: .selected(optionID: "accept"))
+        _ = try await turn.value
+        let reported = await waitUntil { log.text.contains("elicitation: accept") }
+        XCTAssertTrue(reported, log.text)
+        await client.close()
+    }
+
+    func testCodexCancelInterruptsTheTurn() async throws {
+        let scratch = try makeScratch()
+        let (client, log, _) = try await startFake(codex: true, scratch: scratch)
+        let turn = Task { try await client.prompt([.text("cancel")]) }
+        let waiting = await waitUntil { log.text == "waiting" }
+        XCTAssertTrue(waiting)
+        await client.cancel()
+        let reason = try await turn.value
+        XCTAssertEqual(reason, .cancelled)
+        XCTAssertEqual(log.turnEnds, [.cancelled])
+        await client.close()
+    }
+
+    func testCodexFailedTurnThrowsAndSignedOutIsMapped() async throws {
+        let scratch = try makeScratch()
+        let (client, _, _) = try await startFake(codex: true, scratch: scratch)
+        do {
+            _ = try await client.prompt([.text("failed")])
+            XCTFail("a failed turn throws")
+        } catch let error as AgentChatError {
+            XCTAssertEqual(error, .protocolError("the model said no"))
+        }
+        await client.close()
+
+        let signedOut = CodexAppServerClient(launch: try fakeLaunch(codex: true, ["--auth-required"], scratch: scratch))
+        do {
+            _ = try await signedOut.start()
+            XCTFail("no account is not signed in")
+        } catch let error as AgentChatError {
+            guard case .notSignedIn = error else { return XCTFail("\(error)") }
+        }
+        await signedOut.close()
+    }
+
+    /// Aere's MCP server reaches codex through the thread's own config (over the pipe): the key is never in argv.
+    func testCodexThreadConfigCarriesTheMCPServerAndLimits() async throws {
+        let scratch = try makeScratch()
+        let key = "aere_" + String(repeating: "k", count: 43)
+        let mcp = AgentChatMCPServer(command: "/Applications/Aere.app/Contents/Helpers/aere", environment: ["AERE_CLIENT_TOKEN": key, "AERE_SOCKET": "/tmp/x.sock"])
+        let launch = try fakeLaunch(codex: true, ["--pidfile", scratch.path("c.pid")], scratch: scratch)
+        XCTAssertFalse(launch.arguments.joined(separator: " ").contains(key), "the key isn't on the command line")
+
+        func config(folder: URL?) async throws -> [String: Any] {
+            let client = CodexAppServerClient(launch: launch, projectFolder: folder)
+            let log = AgentChatLog(client)
+            _ = try await client.start()
+            _ = try await client.newSession(AgentChatSessionOptions(mcpServer: mcp, projectFolder: folder, model: "gpt-6-luna"))
+            // The key is in the process's argv? ps shows only what launch.arguments said.
+            let pid = try XCTUnwrap(scratch.pid("c.pid"))
+            let ps = Process()
+            ps.executableURL = URL(fileURLWithPath: "/bin/ps")
+            ps.arguments = ["-o", "command=", "-p", String(pid)]
+            let out = Pipe()
+            ps.standardOutput = out
+            try ps.run()
+            ps.waitUntilExit()
+            let command = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            XCTAssertFalse(command.contains(key), "ps doesn't show the key")
+            try await ask(client, "caps")
+            let seen = await waitUntil { log.text.contains("config: ") }
+            XCTAssertTrue(seen)
+            let json = try XCTUnwrap(log.text.components(separatedBy: "config: ").last)
+            await client.close()
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        }
+
+        let without = try await config(folder: nil)
+        XCTAssertEqual(without["approvalPolicy"] as? String, "on-request")
+        XCTAssertEqual(without["sandbox"] as? String, "read-only", "no project folder = read-only")
+        XCTAssertEqual(without["ephemeral"] as? Bool, true)
+        XCTAssertEqual(without["model"] as? String, "gpt-6-luna")
+        let server = try XCTUnwrap(((without["config"] as? [String: Any])?["mcp_servers"] as? [String: Any])?["aere"] as? [String: Any])
+        XCTAssertEqual(server["command"] as? String, mcp.command)
+        XCTAssertEqual(server["args"] as? [String], ["mcp"])
+        XCTAssertEqual((server["env"] as? [String: String])?["AERE_CLIENT_TOKEN"], key)
+
+        let folder = scratch.folder.appendingPathComponent("proj", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let with = try await config(folder: folder)
+        XCTAssertEqual(with["sandbox"] as? String, "workspace-write")
+        XCTAssertEqual(with["cwd"] as? String, folder.path)
+    }
+
+    func testCodexProcessIsGoneAfterClose() async throws {
+        let scratch = try makeScratch()
+        let launch = try fakeLaunch(codex: true, ["--pidfile", scratch.path("x.pid")], scratch: scratch)
+        let client = CodexAppServerClient(launch: launch)
+        let log = AgentChatLog(client)
+        _ = try await client.start()
+        let pid = try XCTUnwrap(scratch.pid("x.pid"))
+        await client.close()
+        XCTAssertNotEqual(kill(pid, 0), 0)
+        let finished = await waitUntil { log.finished }
+        XCTAssertTrue(finished)
+        XCTAssertEqual(log.exits.count, 1)
+    }
+}

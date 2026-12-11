@@ -1472,6 +1472,10 @@ struct BrowserCommands: Commands {
             Button("Summarise Page") { perform(.summarisePage) }
                 .keyboardShortcut(key(.summarisePage))
                 .disabled(!PageMenuModel.shared.pageActionsEnabled)
+            // (M18 Phase 5) ⇧⌘A (rebindable). With Agents off it opens the pane that says how to turn them on; private
+            // windows refuse it with a notice.
+            Button("Agent Pane") { perform(.toggleAgentPane) }
+                .keyboardShortcut(key(.toggleAgentPane))
             // (Round 2 2026-12-10) Listen to Page (pauses / resumes the page being read) and Highlights.
             Button("Listen to Page") { AereAppController.shared.currentBrowser?.run(.listenToPage) }
                 .disabled(!PageMenuModel.shared.pageActionsEnabled)

@@ -302,3 +302,61 @@ Tests: `ContentBlockingE2ETests+BlockedCountQA.swift` (5 tests, real web views, 
 - **Lead diff changed:** `adblock-request-visible-1b.diff` (full replacement for `-1`, applies on cce184a): adds `tabDidCommitMainFrame` to `WebContentConfigurator` (+ default no-op), calls it in `WebKitTab.webView(_:didCommit:)`, `WebContentServices` implements it and no longer calls `pageWillLoad` from `willNavigateTo`.
 
 Lessons: **#905** Reset per-page state on `didCommit`, not when a navigation starts: until commit the old page is still on screen and still loading, and a navigation can end without ever committing (204, download, error, Stop). **#906** A single `onChange` closure on a shared model breaks with two views (second overwrites, first's cleanup nils it): use a token-keyed observer set.
+
+## Follow-up 2026-12-11: t.co links blocked as pages, `$generichide` switching network blocking off (#1761–#1762)
+
+**Owner's report.** Clicking a link in an X post (`https://t.co/wrnaE2hxK3`) showed "Can't open this page — The URL was
+blocked by a content blocker".
+
+**Which rule.** Peter Lowe's list (on by default) has the plain line `||t.co^`. SafariConverterLib turns a filter with no
+type options into `{"trigger":{"url-filter":"^[^:]+://+([^:/]+\\.)?t\\.co[/:]"},"action":{"type":"block"}}`: no
+`resource-type` (`BlockerEntryFactory.addResourceType` returns early for "all types"), and WebKit then applies the rule to
+every type, the main document included. The other t.co lines are fine: uBlock `||t.co^$frame,3p,domain=uqozy.com` and
+EasyList `||t.co^$subdocument,domain=kshow123.tv` (child frames only), EasyList `||t.co^$popup,domain=hltv.org`
+(documents, on one site). Link cleaning and HTTPS-First were not involved. The built-in starter list had the same shape
+(`/ads/`, `/trackers/`, `/analytics/` without types), so a page such as `site.com/analytics/` could not be opened either.
+
+**Fix (#1761).** `FilterListConverter.plan` now cuts each network shard as: block rules that may hit any type, then one
+`FilterListConverter.topLevelDocumentAllowance`
+(`{"url-filter":".*","resource-type":["document","popup"],"load-context":["top-frame"]}` + `ignore-previous-rules`), then
+the rules that name documents (`namesDocuments`: a `resource-type` holding `"document"`, i.e. `$document` / `$popup`, or
+any action other than a plain block), then the `@@` exceptions as before. A page the user opens (clicked link, link in a
+new tab, typed address, redirects on the way) is no longer stopped by a host or path rule; child-frame documents (ad
+iframes) and every subresource stay blocked; `$document` / `$popup` rules still block pages. The built-in list got the
+same allowance after its three block rules and before its hiding rule and the user's custom rules (custom rules are taken
+as written). `FilterListManager.planCacheFormat` 2 → 3 so a cached plan's old shards are not reused. Not done: a strict
+"page blocked — Go anyway" page for `$document` rules (they still show the existing error card); `$all` rules convert to
+the same JSON as a type-less rule and are treated like one.
+
+**Found while verifying (#1762).** On the real lists t.co was *not* blocked as an image on a 127.0.0.1 page. Cause:
+EasyList's `@@://127.0.0.1$generichide` (and `@@://localhost:$generichide`, uBlock's `@@||site^$ghide`,
+`@@*$ghide,domain=…`) is converted by SafariConverterLib to `{"url-filter":".*","if-domain":["*127.0.0.1"]}` +
+`ignore-previous-rules`, meant to follow the generic hiding rules. Aere puts every `ignore-previous-rules` into the network
+shards, so these hiding exceptions switched **all network blocking** off on those sites: 871 site-wide exceptions in the
+network shards with the real lists on 2026-12-11. `FilterListConverter.convert` now sends `@@` lines whose options are only
+`generichide` / `ghide` / `elemhide` / `ehide` (plus `domain=` / `from=`, `isCosmeticOnlyException`) through their own
+batch that keeps only their advanced form (`documentExceptions`, which already drive generic / element hiding off for
+the page); their WebKit rules are dropped. After: 2 site-wide exceptions left, both real whole-site allow rules.
+`$specifichide` was already applied inside the converter and emits nothing.
+
+**Tests.** `ContentBlockingE2ETests.testListedHostBlocksSubresourcesButNotAClickedTopLevelLink`
+(`ContentBlockingE2ETests+TopLevel.swift`, fixture lists; `localhost` plays t.co): `||localhost^` still blocks an image
+and an iframe on the 127.0.0.1 page (0 requests reach the server) that also has `@@://127.0.0.1$generichide`; a real click
+on the link (same tab, through a 302) and on a `target="_blank"` copy open the landing page; a typed address opens;
+`/tco-strict/$document` still refuses its page; a built-in-list page `/ads/about` opens; the plan puts the host rule before
+the allowance and the `$document` rule after it, with no network exception for 127.0.0.1. With the allowance switched off
+the test fails with the owner's exact card ("The URL was blocked by a content blocker"). `RealAdblockE2ETests` (opt-in,
+real lists) gained `checkRedirectorOnRealLists`: t.co as an image on a loopback page is blocked (`blockedHosts=["t.co"]`),
+the owner's `https://t.co/wrnaE2hxK3` opens (landed on developers.googleblog.com, no failure), and every network shard is
+compiled with and without the allowance in a throwaway store.
+
+**Measured (2026-12-11, Debug test host, real default lists).** Compile of the three network shards: 3.29 s without the
+allowance, 3.29 s with it (per shard 1.34 / 1.34, 1.17 / 1.16, 0.79 / 0.80 s; one rule more per shard). A run before #1762:
+3.87 / 3.92 s. Total rules 145,284 → 141,967 (the dropped hiding exceptions were copied into every network shard); still 4
+shards. CNN / Daily Mail / CNET / weather.com real-site blocking unchanged (blocked 10 / 13 / 15 / 26 loads with blocking
+on, 0 ad-host requests on three of them).
+
+**What was real.** Verified on the real lists and a real site: the t.co rule's source and shape, t.co blocked as a
+subresource, the owner's t.co link opening, compile times, the 871 → 2 count. Fixtures only: same-tab and new-tab clicks,
+iframes, `$document` still blocking, the built-in list's `/ads/` page.
+

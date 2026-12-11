@@ -222,8 +222,9 @@ final class SplitContainerView: FlippedDrawnView {
         let count = panes.count
         guard count > 0 else { return [] }
         let available = max(0, axisLength - Self.dividerWidth * CGFloat(count - 1))
-        let minimum = min(axisMinimum, available / CGFloat(count))
-        var lengths = fractions.map { CGFloat($0) * available }
+        let minimum = swipeAligned(min(axisMinimum, available / CGFloat(count)))
+        // (#1760) Whole points, so every pane's web view keeps WebKit's back / forward swipe snapshots.
+        var lengths = fractions.map { swipeAligned(CGFloat($0) * available) }
         // Clamp: take what small panes lack from the largest ones.
         for _ in 0..<count {
             guard let small = lengths.indices.first(where: { lengths[$0] < minimum - 0.5 }) else { break }
@@ -245,8 +246,8 @@ final class SplitContainerView: FlippedDrawnView {
         let width = max(0, bounds.width - d)
         let height = rows == 2 ? max(0, bounds.height - d) : bounds.height
         let minW = min(Self.minPaneWidth, width / 2), minH = min(Self.minPaneHeight, height / 2)
-        let column = min(max(CGFloat(gridFractions[0]) * width, minW), width - minW)
-        let row = rows == 2 ? min(max(CGFloat(gridFractions[1]) * height, minH), height - minH) : height
+        let column = swipeAligned(min(max(CGFloat(gridFractions[0]) * width, minW), width - minW))
+        let row = rows == 2 ? swipeAligned(min(max(CGFloat(gridFractions[1]) * height, minH), height - minH)) : height
         return (column, row, rows)
     }
 
