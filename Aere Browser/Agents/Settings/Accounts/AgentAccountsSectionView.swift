@@ -357,55 +357,77 @@ final class AgentAccountsSectionView: NSView, NSTextFieldDelegate {
             y += height + 3
         }
         y += 8
-        let statusWidth = min(260, width * 0.45)
-        for row in rows {
-            let titleHeight = ceil(row.title.fittingSize.height)
-            put(row.title, NSRect(x: 0, y: y, width: width - statusWidth - 8, height: titleHeight))
-            put(row.status, NSRect(x: width - statusWidth, y: y, width: statusWidth, height: titleHeight))
-            y += titleHeight + 2
-            let detailHeight = wrapHeight(row.detail, width: width)
-            put(row.detail, NSRect(x: 0, y: y, width: width, height: detailHeight))
-            y += detailHeight + 6
-            // Controls row.
-            let controlHeight: CGFloat = 30 + AereTheme.shadowOffset
-            var x: CGFloat = 0
-            let removeWidth = row.remove.title == "Remove" ? row.remove.intrinsicContentSize.width : 170
-            if let connect = row.connect {
-                let size = connect.intrinsicContentSize
-                put(connect, NSRect(x: x, y: y, width: max(size.width, 110), height: size.height))
-                x += max(size.width, 110) + 10
-                put(row.remove, NSRect(x: x, y: y, width: removeWidth, height: controlHeight))
-            } else if let save = row.save {
-                let saveWidth = max(save.intrinsicContentSize.width, 96)
-                let boxWidth = max(160, width - saveWidth - removeWidth - 20)
-                let box: NSView = row.keyBox ?? row.urlBox!
-                put(box, NSRect(x: 0, y: y, width: boxWidth, height: 32))
-                x = boxWidth + 10
-                put(save, NSRect(x: x, y: y, width: saveWidth, height: save.intrinsicContentSize.height))
-                x += saveWidth + 10
-                put(row.remove, NSRect(x: x, y: y, width: removeWidth, height: controlHeight))
+        // (Settings redesign 2026-12-11) The accounts sit in two columns on a wide page, so the list isn't one long column.
+        let columns = width >= 600 ? 2 : 1
+        let gap: CGFloat = 32
+        let columnWidth = floor((width - CGFloat(columns - 1) * gap) / CGFloat(columns))
+        var index = 0
+        while index < rows.count {
+            var bottom = y
+            for column in 0..<columns where index + column < rows.count {
+                let x = CGFloat(column) * (columnWidth + gap)
+                bottom = max(bottom, y + planRow(rows[index + column], x: x, y: y, width: columnWidth, applying: applying))
             }
-            y += controlHeight + 2
-            if !row.presets.isEmpty {
-                var px: CGFloat = 0
-                for (_, button) in row.presets {
-                    let size = button.intrinsicContentSize
-                    put(button, NSRect(x: px, y: y, width: size.width, height: size.height))
-                    px += size.width + 8
-                }
-                y += (row.presets.first?.1.intrinsicContentSize.height ?? 30) + 2
-            }
-            if !row.problem.stringValue.isEmpty {
-                let height = wrapHeight(row.problem, width: width)
-                put(row.problem, NSRect(x: 0, y: y, width: width, height: height))
-                row.problem.isHidden = false
-                y += height + 2
-            } else {
-                row.problem.isHidden = true
-            }
-            y += 14
+            y = bottom
+            index += columns
         }
         return y
+    }
+
+    /// Lays out one account at (`x`, `y`), `width` wide; returns its height (with the gap below it).
+    private func planRow(_ row: Row, x x0: CGFloat, y y0: CGFloat, width: CGFloat, applying: Bool) -> CGFloat {
+        func put(_ view: NSView, _ frame: NSRect) { if applying { view.frame = frame } }
+        var y = y0
+        let statusWidth = min(130, width * 0.4)
+        let titleHeight = ceil(row.title.fittingSize.height)
+        put(row.title, NSRect(x: x0, y: y, width: width - statusWidth - 8, height: titleHeight))
+        put(row.status, NSRect(x: x0 + width - statusWidth, y: y, width: statusWidth, height: titleHeight))
+        y += titleHeight + 2
+        let detailHeight = wrapHeight(row.detail, width: width)
+        put(row.detail, NSRect(x: x0, y: y, width: width, height: detailHeight))
+        y += detailHeight + 6
+        // Controls row; Remove goes on its own line when it doesn't fit beside them.
+        let controlHeight: CGFloat = 30 + AereTheme.shadowOffset
+        let showsRemove = !row.remove.isHidden
+        let removeWidth = row.remove.title == "Remove" ? row.remove.intrinsicContentSize.width : 170
+        var x = x0
+        if let connect = row.connect {
+            let size = connect.intrinsicContentSize
+            put(connect, NSRect(x: x, y: y, width: max(size.width, 110), height: size.height))
+            x += max(size.width, 110) + 10
+        } else if let save = row.save {
+            let saveWidth = max(save.intrinsicContentSize.width, 96)
+            let boxWidth = max(120, width - saveWidth - 10)
+            let box: NSView = row.keyBox ?? row.urlBox!
+            put(box, NSRect(x: x0, y: y, width: boxWidth, height: 32))
+            x = x0 + boxWidth + 10
+            put(save, NSRect(x: x, y: y, width: saveWidth, height: save.intrinsicContentSize.height))
+            x += saveWidth + 10
+        }
+        if showsRemove, x + removeWidth > x0 + width {
+            y += controlHeight + 2
+            x = x0
+        }
+        put(row.remove, NSRect(x: x, y: y, width: removeWidth, height: controlHeight))
+        y += controlHeight + 2
+        if !row.presets.isEmpty {
+            var px = x0
+            for (_, button) in row.presets {
+                let size = button.intrinsicContentSize
+                put(button, NSRect(x: px, y: y, width: size.width, height: size.height))
+                px += size.width + 8
+            }
+            y += (row.presets.first?.1.intrinsicContentSize.height ?? 30) + 2
+        }
+        if !row.problem.stringValue.isEmpty {
+            let height = wrapHeight(row.problem, width: width)
+            put(row.problem, NSRect(x: x0, y: y, width: width, height: height))
+            row.problem.isHidden = false
+            y += height + 2
+        } else {
+            row.problem.isHidden = true
+        }
+        return y + 14 - y0
     }
 }
 

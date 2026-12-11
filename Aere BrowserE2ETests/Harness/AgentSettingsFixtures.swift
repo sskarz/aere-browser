@@ -127,6 +127,11 @@ final class FakeAgentConnector: AgentConnecting {
         previewed.append(target)
         if previewDelay > 0 { try? await Task.sleep(nanoseconds: previewDelay) }
         if let previewError { throw previewError }
+        if alreadyConnected {
+            statuses = statuses.map {
+                $0.target == target ? AgentConnectTargetStatus(target: $0.target, isInstalled: true, isConnected: true) : $0
+            }
+        }
         return AgentConnectPreview(target: target, filePath: target == .codex ? "/tmp/fake-home/.codex/config.toml" : nil,
                                    command: target == .claudeCode ? ["claude", "mcp", "add", "aere"] : nil,
                                    changeText: "[mcp_servers.aere]\ncommand = \"aere\"", isAlreadyConnected: alreadyConnected)
@@ -136,6 +141,10 @@ final class FakeAgentConnector: AgentConnecting {
         applied.append(preview)
         if applyDelay > 0 { try? await Task.sleep(nanoseconds: applyDelay) }
         if let applyError { throw applyError }
+        // Like the real connector: the next `targets()` reads the agent as connected.
+        statuses = statuses.map {
+            $0.target == preview.target ? AgentConnectTargetStatus(target: $0.target, isInstalled: true, isConnected: true) : $0
+        }
     }
 
     func installSkill(for target: AgentConnectTarget) async throws -> String {

@@ -127,12 +127,19 @@ final class AgentsConnectSection: AgentsSectionView {
         Task { [weak self] in
             do {
                 let preview = try await connectors.preview(target)
+                // Agents turned off, or the connector replaced, while the preview was read: write nothing.
+                guard let self, self.agentsOn, AgentServices.shared.connectors === connectors else {
+                    guard let self else { return }
+                    self.working = nil
+                    if self.agentsOn { self.setMessage("Settings changed while connecting \(target.displayName). Try again.") }
+                    self.render()
+                    return
+                }
                 if !preview.isAlreadyConnected { try await connectors.apply(preview) }
                 var skillProblem: String?
                 if target.takesSkill {
                     do { _ = try await connectors.installSkill(for: target) } catch { skillProblem = Self.describe(error) }
                 }
-                guard let self else { return }
                 self.autoSkillTried.insert(target)
                 self.working = nil
                 if let skillProblem {
@@ -176,7 +183,7 @@ final class AgentsConnectSection: AgentsSectionView {
         if working == target { return ("Connecting…", "connecting", false) }
         guard agentsOn, let status = statuses[target] else { return (agentsOn ? "Checking…" : "—", "unknown", false) }
         if status.isConnected { return ("✓ Connected", "connected", false) }
-        if status.isInstalled { return ("Not connected yet", "notConnected", true) }
+        if status.isInstalled { return ("Not connected", "notConnected", true) }
         return ("Not on this Mac", "notFound", false)
     }
 
@@ -237,10 +244,11 @@ final class AgentsConnectSection: AgentsSectionView {
                 connect.frame = NSRect(x: x + columnWidth - connectSize.width, y: top + (rowHeight - connectSize.height) / 2,
                                        width: connectSize.width, height: connectSize.height)
                 let nameHeight = ceil(name.fittingSize.height)
-                let nameWidth: CGFloat = min(120, columnWidth / 2)
+                // As wide as the longest name, so the status beside it never truncates.
+                let nameWidth = min(columnWidth / 2, nameLabels.values.map { ceil($0.fittingSize.width) }.max() ?? 100)
                 name.frame = NSRect(x: x, y: top + (rowHeight - nameHeight) / 2, width: nameWidth, height: nameHeight)
                 let statusHeight = ceil(status.fittingSize.height)
-                let statusX = x + nameWidth + 8
+                let statusX = x + nameWidth + 16
                 let statusRight = connect.isHidden ? x + columnWidth : connect.frame.minX - 8
                 status.frame = NSRect(x: statusX, y: top + (rowHeight - statusHeight) / 2, width: max(40, statusRight - statusX),
                                       height: statusHeight)

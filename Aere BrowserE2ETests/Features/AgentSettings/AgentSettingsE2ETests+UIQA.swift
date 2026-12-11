@@ -151,93 +151,70 @@ extension AgentSettingsE2ETests {
 
     // MARK: Connect
 
-    /// Slow apply with repeated presses runs once; a failure after Esc is still shown; a preview that arrives after the
-    /// switch went off shows no card; a connector swapped under an open card applies nothing; off with a card open.
+    /// (Settings redesign) Repeated presses during a slow connect run it once; a preview that arrives after the switch went
+    /// off writes nothing; a connector swapped while connecting writes nothing through either; a failure is still shown.
     ///
     /// Guards: #1516, #1517.
     func testQAConnectRacesAndInterruptions() async throws {
         relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
         let connector = FakeAgentConnector()
+        connector.statuses = AgentConnectTarget.allCases.map {
+            AgentConnectTargetStatus(target: $0, isInstalled: true, isConnected: false)
+        }
         AgentServices.shared.connectors = connector
         AereSettings.shared.setAgentsEnabled(true)
         let (window, _) = openAgentsSettings()
-        _ = await waitUntil(timeout: 5) { self.agentValue("aere.settings.agents.connectStatus.codex", in: window) == "connected" }
+        _ = await waitUntil(timeout: 5) { self.isShown("aere.settings.agents.connect.codex", in: window) }
         let page = try page(in: window)
-        let card = page.connect.card
-        func openCard(_ target: String) async {
-            press("aere.settings.agents.connect.\(target)", in: window)
-            _ = await waitUntil(timeout: 5) { self.isShown("aere.settings.agents.connectCard", in: window) }
-            await pause(0.65)
-        }
 
-        // 1. A slow apply and five presses: apply runs once.
-        connector.applyDelay = 1_000_000_000
-        await openCard("codex")
-        for _ in 0..<5 { press("aere.settings.agents.connectConfirm", in: window) }
-        card.onPrimary?()
-        card.onPrimary?()
-        await pause(0.3)
-        XCTAssertEqual(connector.applied.count, 1, "apply ran \(connector.applied.count) times")
-        let closed = await waitUntil(timeout: 8) { !self.isShown("aere.settings.agents.connectCard", in: window) }
-        XCTAssertTrue(closed)
+        // 1. A slow apply and five presses (and presses on other agents meanwhile): apply runs once.
+        connector.applyDelay = 800_000_000
+        press("aere.settings.agents.connect.codex", in: window)
+        for _ in 0..<4 { _ = driver.pressElement(identifier: "aere.settings.agents.connect.codex", in: window) }
+        _ = driver.pressElement(identifier: "aere.settings.agents.connect.claudeCode", in: window)
+        XCTAssertEqual(agentValue("aere.settings.agents.connectStatus.codex", in: window), "connecting")
+        let first = await waitUntil(timeout: 8) { self.agentValue("aere.settings.agents.connectStatus.codex", in: window) == "connected" }
+        XCTAssertTrue(first)
+        XCTAssertEqual(connector.applied.map(\.target), [.codex], "apply ran \(connector.applied.count) times")
+        XCTAssertEqual(page.connect.applyCount, 1)
         connector.applyDelay = 0
 
-        // 2. Esc while apply runs, then apply fails: the failure is not lost with the card.
-        connector.applyDelay = 600_000_000
+        // 2. The failure of a slow apply still shows.
+        connector.applyDelay = 400_000_000
         connector.applyError = FakeAgentConnector.Failure(errorDescription: "disk full")
-        await openCard("codex")
-        press("aere.settings.agents.connectConfirm", in: window)
-        card.cancelOperation(nil)
-        XCTAssertFalse(isShown("aere.settings.agents.connectCard", in: window))
+        press("aere.settings.agents.connect.claudeCode", in: window)
         let shown = await waitUntil(timeout: 5) { (self.agentValue("aere.settings.agents.connectMessage", in: window) ?? "").contains("disk full") }
-        XCTAssertTrue(shown, "The failure after Esc must show as a message")
+        XCTAssertTrue(shown)
+        XCTAssertTrue(isShown("aere.settings.agents.connect.claudeCode", in: window), "The button comes back for another try")
         connector.applyDelay = 0
         connector.applyError = nil
 
-        // 3. The preview arrives after the master switch went off: no card, now or after turning it on again.
-        connector.previewDelay = 800_000_000
-        press("aere.settings.agents.connect.claudeCode", in: window)
+        // 3. The preview arrives after the master switch went off: nothing is written, now or after turning it on again.
+        var applied = connector.applied.count
+        connector.previewDelay = 600_000_000
+        press("aere.settings.agents.connect.geminiCLI", in: window)
         await agents(false)
-        await pause(1.2)
-        XCTAssertFalse(isShown("aere.settings.agents.connectCard", in: window))
+        await pause(1.0)
+        XCTAssertEqual(connector.applied.count, applied, "Nothing written after Agents went off")
         await agents(true)
         await pause(0.3)
-        XCTAssertFalse(isShown("aere.settings.agents.connectCard", in: window))
+        XCTAssertEqual(connector.applied.count, applied)
+        XCTAssertNotEqual(agentValue("aere.settings.agents.connectStatus.geminiCLI", in: window), "connecting")
         connector.previewDelay = 0
 
-        // 4. The connector slot changes while a card is open: nothing is applied by either, the card closes with a note.
-        let appliedBefore = connector.applied.count
-        await openCard("codex")
+        // 4. The connector slot changes while connecting: nothing is applied by either, and the page says so.
+        applied = connector.applied.count
+        connector.previewDelay = 500_000_000
+        _ = await waitUntil(timeout: 5) { self.isShown("aere.settings.agents.connect.geminiCLI", in: window) }
+        press("aere.settings.agents.connect.geminiCLI", in: window)
         let other = FakeAgentConnector()
         AgentServices.shared.connectors = other
-        press("aere.settings.agents.connectConfirm", in: window)
-        await pause(0.3)
-        XCTAssertEqual(connector.applied.count, appliedBefore)
+        let noted = await waitUntil(timeout: 5) { (self.agentValue("aere.settings.agents.connectMessage", in: window) ?? "").contains("changed") }
+        XCTAssertTrue(noted)
+        XCTAssertEqual(connector.applied.count, applied)
         XCTAssertTrue(other.applied.isEmpty)
-        XCTAssertFalse(isShown("aere.settings.agents.connectCard", in: window))
-        XCTAssertTrue((agentValue("aere.settings.agents.connectMessage", in: window) ?? "").contains("changed"))
         AgentServices.shared.connectors = connector
-
-        // 5. Turning Agents off with a card open closes it, and a stale confirm does nothing (also not after turning on).
-        connector.alreadyConnected = false
-        await openCard("codex")
-        let count = connector.applied.count
-        await agents(false)
-        XCTAssertFalse(isShown("aere.settings.agents.connectCard", in: window))
-        card.onPrimary?()
-        card.primaryButton.performClick(nil)
-        await agents(true)
-        card.onPrimary?()
-        await pause(0.3)
-        XCTAssertEqual(connector.applied.count, count)
-
-        // 6. An already-connected preview can't be confirmed, also not after an off / on while it is open.
-        connector.alreadyConnected = true
-        await openCard("codex")
-        card.onPrimary?()
-        card.primaryButton.performClick(nil)
-        await pause(0.2)
-        XCTAssertEqual(connector.applied.count, count)
+        connector.previewDelay = 0
     }
 
     // MARK: Consent

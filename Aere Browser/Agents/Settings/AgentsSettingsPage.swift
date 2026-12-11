@@ -7,8 +7,8 @@
 //    `aere.settings.agents.note`      what it means, in one line
 //  (Settings redesign 2026-12-11) The page reads top to bottom as what most people need, laid out across the width:
 //    Your agents (AgentsConnectSection: one Connect per agent, skills install by themselves) · Sites agents can use
-//    (AgentsSitesSection) · two columns: Your logins (AgentsProfileSection) and Agent chat pane (AgentsPaneSection) |
-//    Watch agents work (AgentsMonitorSection) · Accounts and keys (AgentAccountsSectionView, credentials stream).
+//    (AgentsSitesSection) · two columns: Your logins (AgentsProfileSection) and Watch agents work (AgentsMonitorSection) |
+//    Agent chat pane (AgentsPaneSection) · Accounts and keys (AgentAccountsSectionView, credentials stream).
 //  Then `aere.settings.agents.advancedToggle` ("Show advanced settings" / "Hide advanced settings", value "shown" |
 //  "hidden", remembered in `aere.settings.agents.showAdvanced`, hidden by default) shows the rest: Developer tools
 //  (AgentsConsoleSection) · Agent programs on this Mac (AgentsInstalledSection) · Running now (AgentsActiveSessionsSection)
@@ -222,7 +222,7 @@ final class AgentsSettingsPageView: NSView, AereSettingsPage {
 
         full(connect)
         full(sites)
-        columns([profile, pane], [monitor])
+        columns([profile, monitor], [pane])
         full(accounts)
         let button = advancedButton.intrinsicContentSize
         put(advancedButton, NSRect(x: x, y: y, width: button.width + 6, height: max(button.height, 30)))
