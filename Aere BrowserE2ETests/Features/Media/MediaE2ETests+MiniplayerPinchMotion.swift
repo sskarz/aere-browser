@@ -149,6 +149,21 @@ extension MediaE2ETests {
             XCTAssertFalse(panel.isPinching)
             panel.advancePinchMotion(by: 1)
             XCTAssertFalse(panel.isPinchMotionRunning)
+
+            // (Pinch-in fix) A quick pinch in whose touches stop the moment it starts (macOS took it away, another app
+            // in front): the speed read on the way to the threshold carries it, and the card shrinks.
+            panel.resizeViewport(width: 420)
+            panel.layoutIfNeeded()
+            let before = width(panel)
+            t += 1
+            for d in [200.0, 198.5, 197.0, 195.5] { panel.touchPinchUpdate(distance: d, at: t, anchorInScreen: anchor); t += 0.01 }
+            XCTAssertTrue(panel.isTouchPinching, "The pinch in started on its last touch")
+            XCTAssertLessThan(panel.touchPinchVelocity, -MiniplayerPanel.pinchCoastMinVelocity, "Its speed is known at once")
+            panel.touchesStopped()
+            XCTAssertTrue(panel.isPinchMotionRunning, "No more touches: it coasts")
+            panel.advancePinchMotion(by: 1)
+            XCTAssertLessThan(width(panel), before - 5, "The card got smaller")
+            print("MINIPLAYER-PINCH-IN-COAST \(before) → \(width(panel))")
         }
 
         try await scenario("A short pan just before a pinch is given back: no size jump, the dock comes back (#1608)") {
