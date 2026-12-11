@@ -64,6 +64,8 @@ final class DownloadsActivityButton: ScribbleIconButton {
     static let chaseCycle: CFTimeInterval = 1.3
     /// The one-shot burst when downloads land (a celebration like the update card's, not a UI transition).
     static let landDuration: CFTimeInterval = 0.6
+    /// (2026-12-11) The squash and stretch when the flying slip lands in the button (DownloadNotice.swift).
+    nonisolated static let gulpDuration: CFTimeInterval = 0.45
     /// The ring boils at 8 drawings a second, like Scribble's other boiling ink.
     static let boilRate: Double = 8
     /// Under the XCTest host the button never ticks unless a test asks (`ticksUnderTests`).
@@ -84,6 +86,9 @@ final class DownloadsActivityButton: ScribbleIconButton {
     private(set) var landingRequests = 0
     private var clockStart = CACurrentMediaTime()
     private var landingStart: CFTimeInterval?
+    private var gulpStart: CFTimeInterval?
+    /// Gulps asked for, with or without motion (tests).
+    private(set) var gulpRequests = 0
     private var timer: Timer?
     private var occlusionObserver: NSObjectProtocol?
 
@@ -120,6 +125,27 @@ final class DownloadsActivityButton: ScribbleIconButton {
     private var isOnScreen: Bool {
         guard let window, !isHiddenOrHasHiddenAncestor, alphaValue > 0 else { return false }
         return window.occlusionState.contains(.visible)
+    }
+
+    private var isGulping: Bool {
+        guard let gulpStart else { return false }
+        return CACurrentMediaTime() - gulpStart < Self.gulpDuration
+    }
+
+    /// (2026-12-11) The flying slip landed: the button swallows it with a squash and a stretch that settles.
+    func gulp() {
+        gulpRequests += 1
+        gulpStart = motionAllowed && isOnScreen ? CACurrentMediaTime() : nil
+        updateClock()
+        needsDisplay = true
+    }
+
+    /// The gulp's horizontal / vertical scale `t` seconds in (pure, for tests): a damped wobble, 1 at both ends.
+    nonisolated static func gulpScale(at t: Double) -> (x: CGFloat, y: CGFloat) {
+        guard t > 0, t < gulpDuration else { return (1, 1) }
+        let f = t / gulpDuration
+        let s = CGFloat(0.15 * sin(f * .pi * 2.5) * pow(1 - f, 1.4))
+        return (1 + s, 1 - s)
     }
 
     private var isLanding: Bool {
@@ -161,7 +187,7 @@ final class DownloadsActivityButton: ScribbleIconButton {
 
     /// Starts the ≤ 30 fps clock only while something moves on screen; stops it otherwise.
     func updateClock() {
-        let wants = motionAllowed && isOnScreen && (activity.isDownloading || isLanding)
+        let wants = motionAllowed && isOnScreen && (activity.isDownloading || isLanding || isGulping)
         if wants, timer == nil {
             clockStart = CACurrentMediaTime()
             let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
@@ -173,6 +199,7 @@ final class DownloadsActivityButton: ScribbleIconButton {
             // A burst cut short (window hidden or occluded, sidebar folded away) is dropped, never resumed: a kept
             // `landingStart` with no clock would hold the landing face in .idle (review of #1414).
             landingStart = nil
+            gulpStart = nil
             if let timer {
                 timer.invalidate()
                 self.timer = nil
@@ -186,8 +213,9 @@ final class DownloadsActivityButton: ScribbleIconButton {
         needsDisplay = true
         if !motionAllowed {  // Reduce Motion switched on mid-download
             updateClock()
-        } else if !activity.isDownloading, !isLanding {
+        } else if !activity.isDownloading, !isLanding, !isGulping {
             landingStart = nil
+            gulpStart = nil
             updateClock()
         }
     }
@@ -195,11 +223,19 @@ final class DownloadsActivityButton: ScribbleIconButton {
     // MARK: Drawing
 
     override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        if let gulpStart, isClockRunning {
+            let scale = Self.gulpScale(at: CACurrentMediaTime() - gulpStart)
+            ctx.translateBy(x: bounds.midX, y: bounds.midY)
+            ctx.scaleBy(x: scale.x, y: scale.y)
+            ctx.translateBy(x: -bounds.midX, y: -bounds.midY)
+        }
         if case .idle = activity, !isLanding {
             super.draw(dirtyRect)
             return
         }
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         let moving = isClockRunning
         let t = moving ? CACurrentMediaTime() - clockStart : 0
