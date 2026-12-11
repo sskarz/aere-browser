@@ -73,6 +73,10 @@ All done and merged on `main`. docs/development.md "Roadmap & Status" has the co
 | Tests consolidation (2026-12-06) | Suite cut from 1,391 to ~520 tests in 54 classes; every behaviour and lesson kept, with an old-to-new test map | `test-consolidation.md` |
 | Infra | Dev / Release identities, parallel test slots, Sparkle 2 (on from beta 5: feed on the public main, automatic install) | `build-flavors-and-parallel-testing.md`, `updates-and-releases.md` |
 
+## 4t. Owner's report 2026-12-11: back / forward, miniplayer away from the screen, corners, pinch
+
+Details: `docs/features/backforward-miniplayer-2026-12-11.md`, lessons #1600–#1602, architecture section 38. Back / forward already comes from WebKit's back-forward cache: verified on fixtures (26 ms, same document, 0 requests) and on real Wikipedia / Google search / MDN / Apple (4 of 4 from the cache); the slide animation is kept (owner, after six mock-ups). A playing video now pops into the miniplayer when the window leaves the screen (Space switch, hide, minimise): **fakes only** (test override; a real Space switch wasn't driven). Miniplayer corner resize: real `NSEvent`s through the panel, not a real pointer. Pinch: fix is a best guess (global `.magnify` monitor), **not verified**; needs the owner on a real trackpad with `log stream --predicate 'subsystem == "com.sanskarthapa.Aere-Browser" AND category == "miniplayer"'`.
+
 ## 4w. Gap round 2 (2026-12-10: security, reading, apps)
 
 The owner asked for items 2–11 of the gap list ("build it out", confirm later). Three areas were built in parallel on extension points the Lead made first (Phase 0, commit 3c59b85: schema v24–v28 and `Features/WebContent/AerePageFeatures.swift`; architecture section 37, development item 35), merged, then wired by the Lead (commits after 45c3f06, e.g. 184d431, 44c88e0). Details and lessons: `docs/features/security-2026-12-10.md`, `reading-2026-12-10.md`, `apps-2026-12-10.md` (lessons #1250–#1399). Full suite: 1146 tests: 1027 pass + 119 opt-in skips, 0 fail, 0 data stores left (after the Lead review fixes, 61e635c).
@@ -281,7 +285,7 @@ The owner asked for "3 and 4": performance and the smaller leftovers. Two areas 
 
 - **AI features verified on the real model (2026-12-10, rule 5 in `docs/development.md`, #1415–#1416):** Tidy Tabs on small Todays, Summarise, Ask, link previews, Tidy Tab Titles (model path), Tidy Downloads naming, Command Bar answers (fixed: right tab first 11/12, was 3/12), History meaning search (same fix, checked through `RealLinksAIE2ETests`), Space suggestions (needs 2+ tabs in the other Space). Still open: real browsing data beyond invented titles, non-English titles, the real power source's paused note on a real battery.
 
-- **Input:** real trackpad feel (swipe, pinch, momentum) and the 8 pt strip with a real pointer.
+- **Input:** real trackpad feel (swipe, pinch, momentum; the miniplayer pinch fix of 2026-12-11, #1602), a real macOS Space switch opening the miniplayer (#1600) and the 8 pt strip with a real pointer.
 - **On-screen rendering:** smoothness at 60 / 120 Hz, a real `NSDraggingSession`, real PiP windows, real menus.
 - **Apple services:** Keychain, Touch ID, Notification Center delivery, the Translation framework download, real print and save panels, Full Disk Access grants, the default-browser call.
 - **Network:** real feeds and TLS, real Chrome Web Store downloads, EasyList downloads (never done in development).

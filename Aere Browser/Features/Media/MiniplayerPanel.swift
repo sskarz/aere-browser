@@ -11,9 +11,12 @@
 //
 
 import AppKit
+import os
 import QuartzCore
 import SwiftUI
 import WebKit
+
+private let resizeLog = Logger(subsystem: "com.sanskarthapa.Aere-Browser", category: "miniplayer")
 
 @MainActor
 final class MiniplayerPanel: NSPanel {
@@ -71,6 +74,10 @@ final class MiniplayerPanel: NSPanel {
     internal(set) var dockedCorner: MiniplayerCorner? = .bottomRight
     private(set) var isDragging = false
     private(set) var isPinching = false
+    /// (2026-12-11, #1601) A corner drag in progress: the dragged corner, the opposite card corner that stays put (screen
+    /// coordinates) and whether the panel was docked when it began.
+    private(set) var cornerResize: (corner: MiniplayerCorner, fixed: NSPoint, wasDocked: Bool)?
+    var isCornerResizing: Bool { cornerResize != nil }
 
     private var velocityBuffer = VelocityBuffer()
     private var unclampedPanOrigin: NSPoint?
@@ -316,7 +323,7 @@ final class MiniplayerPanel: NSPanel {
     /// Gestures in flight and a size the user chose keep their width.
     func adoptVideoAspectRatio(_ rawAspect: CGFloat) {
         let clamped = Self.clampedAspectRatio(rawAspect)
-        guard abs(clamped - videoAspectRatio) > 0.01, !isDragging, !isPinching, !isSnapAnimating else { return }
+        guard abs(clamped - videoAspectRatio) > 0.01, !isDragging, !isPinching, !isSnapAnimating, cornerResize == nil else { return }
         videoAspectRatio = clamped
         sizePanel(forAspectRatio: clamped)
         layoutLens()
@@ -528,6 +535,7 @@ final class MiniplayerPanel: NSPanel {
     func endInteraction() {
         isDragging = false
         isPinching = false
+        cornerResize = nil
         velocityBuffer.clear()
         hudContainer.resetHoverState()
         eventRouter.remove()
@@ -590,6 +598,7 @@ final class MiniplayerPanel: NSPanel {
     }
 
     func handleScrollWheel(_ event: NSEvent) {
+        guard cornerResize == nil else { return }
         if event.momentumPhase.isEmpty {
             noteGestureContact()
         }
@@ -659,6 +668,10 @@ final class MiniplayerPanel: NSPanel {
     }
 
     func handleMagnify(_ event: NSEvent) {
+        guard cornerResize == nil else { return }
+        if event.phase.contains(.began) {
+            resizeLog.notice("miniplayer pinch began (to \(event.window === self ? "panel" : event.window == nil ? "other app" : "other window", privacy: .public)), width \(Int(self.cardView.viewportContainer.bounds.width))")
+        }
         noteGestureContact()
         if isDragging, event.phase.contains(.began) || event.phase.contains(.mayBegin) {
             // (2026-12-09) The fingers' first touch reads as a scroll too: the pinch takes over without a snap.
@@ -704,6 +717,72 @@ final class MiniplayerPanel: NSPanel {
         if event.phase.contains(.ended) || cancelled {
             isPinching = false
         }
+    }
+
+    // MARK: Corner resize (#1601)
+
+    func beginCornerResize(_ corner: MiniplayerCorner) {
+        cancelSnapAnimation()
+        if isDragging { abandonPanSession() }
+        guard let card = cardRectOnScreen else { return }
+        let fixed: NSPoint
+        switch corner {
+        case .topLeft: fixed = NSPoint(x: card.maxX, y: card.minY)
+        case .topRight: fixed = NSPoint(x: card.minX, y: card.minY)
+        case .bottomLeft: fixed = NSPoint(x: card.maxX, y: card.maxY)
+        case .bottomRight: fixed = NSPoint(x: card.minX, y: card.maxY)
+        }
+        cornerResize = (corner, fixed, dockedCorner != nil)
+        hasCustomFrame = true
+        resizeLog.notice("miniplayer corner resize began (\(corner.rawValue, privacy: .public)), width \(Int(card.width))")
+    }
+
+    /// The card's corner follows the pointer; the opposite corner stays put and the video keeps its aspect ratio.
+    func updateCornerResize(to pointer: NSPoint) {
+        guard let resize = cornerResize, pointer.x.isFinite, pointer.y.isFinite else { return }
+        let frame = Self.cornerResizedFrame(fixed: resize.fixed, dragged: resize.corner, pointer: pointer,
+                                            aspectRatio: videoAspectRatio, visibleFrame: activeScreenVisibleFrame())
+        // The docked corner stays docked when it is the one that doesn't move.
+        if let docked = dockedCorner, docked != Self.opposite(of: resize.corner) { dockedCorner = nil }
+        setFrame(frame, display: true)
+        cardView.layoutSubtreeIfNeeded()
+        layoutLens()
+    }
+
+    func endCornerResize() {
+        guard let resize = cornerResize else { return }
+        cornerResize = nil
+        resizeLog.notice("miniplayer corner resize ended, width \(Int(self.cardRectOnScreen?.width ?? 0))")
+        // A docked panel that left its corner goes back to the nearest one (keeping its new size).
+        if resize.wasDocked, dockedCorner == nil { snapToNearestCorner() }
+    }
+
+    static func opposite(of corner: MiniplayerCorner) -> MiniplayerCorner {
+        switch corner {
+        case .topLeft: return .bottomRight
+        case .topRight: return .bottomLeft
+        case .bottomLeft: return .topRight
+        case .bottomRight: return .topLeft
+        }
+    }
+
+    /// The panel frame for a corner drag: the card is `fixed`-anchored, as wide as the pointer reaches (horizontally,
+    /// or vertically × the aspect ratio, whichever is larger), within the usual size limits and the screen.
+    static func cornerResizedFrame(fixed: NSPoint, dragged: MiniplayerCorner, pointer: NSPoint, aspectRatio: CGFloat,
+                                   visibleFrame: NSRect) -> NSRect {
+        let aspect = MiniplayerResizeMath.clampedAspectRatio(aspectRatio)
+        let proposed = max(abs(pointer.x - fixed.x), abs(pointer.y - fixed.y) * aspect)
+        let viewport = MiniplayerResizeMath.clampedViewportSize(
+            proposedWidth: proposed, aspectRatio: aspect, visibleFrame: visibleFrame,
+            padding: defaultMargin, panelExtra: MiniplayerCardView.panelExtra)
+        let leftEdgeMoves = dragged == .topLeft || dragged == .bottomLeft
+        let bottomEdgeMoves = dragged == .bottomLeft || dragged == .bottomRight
+        let cardMinX = leftEdgeMoves ? fixed.x - viewport.width : fixed.x
+        let cardMinY = bottomEdgeMoves ? fixed.y - viewport.height : fixed.y
+        let inset = MiniplayerCardView.cardInset
+        let size = MiniplayerCardView.panelSize(forViewportSize: viewport)
+        let origin = NSPoint(x: cardMinX - inset, y: cardMinY - inset - AereTheme.shadowOffset)
+        return MiniplayerResizeMath.clampedToVisibleFrame(NSRect(origin: origin, size: size), visibleFrame: visibleFrame)
     }
 
     func beginMouseDrag() {
@@ -1356,6 +1435,17 @@ final class MiniplayerHUDView: FlippedView {
     private var lastMouseScreen: NSPoint?
     private var didDragPastThreshold = false
     private var pendingDoubleClick = false
+    /// (2026-12-11, #1601) A press within this distance of a card corner resizes the panel from that corner. 14 pt
+    /// keeps clear of the top pill's close button (its right edge is 14 pt in).
+    static let cornerGrabSize: CGFloat = 14
+    /// The corner being dragged (a resize in progress), nil otherwise.
+    private(set) var resizingCorner: MiniplayerCorner?
+    /// The corner under the pointer (drawn in the accent by `gripsView`), nil otherwise.
+    private(set) var hoveredCorner: MiniplayerCorner? {
+        didSet { if hoveredCorner != oldValue { gripsView.highlighted = hoveredCorner } }
+    }
+    /// Small hand-drawn brackets in the four corners, shown with the HUD: the corners can be dragged.
+    let gripsView = MiniplayerResizeGripsView()
 
     /// (2026-12-09) Larger targets: the owner found 22–24 pt "too small and awkwardly precise".
     private static let buttonSize: CGFloat = 30
@@ -1419,7 +1509,8 @@ final class MiniplayerHUDView: FlippedView {
             }
         }
 
-        [minimizeButton, backToTabButton, closeButton, scrubBar, skipBackButton, playPauseButton, skipForwardButton, muteButton]
+        [gripsView, minimizeButton, backToTabButton, closeButton, scrubBar, skipBackButton, playPauseButton,
+         skipForwardButton, muteButton]
             .forEach(addSubview)
     }
 
@@ -1429,6 +1520,40 @@ final class MiniplayerHUDView: FlippedView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     var isHUDVisible: Bool { alphaValue > 0.01 }
+
+    /// (#1601) The card corner whose grab square holds `local` (this view's flipped coordinates), nil elsewhere or on a
+    /// card too small to tell corners from the controls.
+    func resizeCorner(at local: NSPoint) -> MiniplayerCorner? {
+        let grab = Self.cornerGrabSize
+        guard bounds.width > grab * 4, bounds.height > grab * 4, bounds.contains(local) else { return nil }
+        let left = local.x <= grab, right = local.x >= bounds.width - grab
+        let top = local.y <= grab, bottom = local.y >= bounds.height - grab
+        switch (left, right, top, bottom) {
+        case (true, _, true, _): return .topLeft
+        case (_, true, true, _): return .topRight
+        case (true, _, _, true): return .bottomLeft
+        case (_, true, _, true): return .bottomRight
+        default: return nil
+        }
+    }
+
+    private func updateResizeCursor(at local: NSPoint) {
+        let corner = resizeCorner(at: local)
+        guard corner != hoveredCorner || corner != nil else { return }
+        hoveredCorner = corner
+        if let corner { Self.resizeCursor(for: corner).set() } else { NSCursor.arrow.set() }
+    }
+
+    static func resizeCursor(for corner: MiniplayerCorner) -> NSCursor {
+        let position: NSCursor.FrameResizePosition
+        switch corner {
+        case .topLeft: position = .topLeft
+        case .topRight: position = .topRight
+        case .bottomLeft: position = .bottomLeft
+        case .bottomRight: position = .bottomRight
+        }
+        return NSCursor.frameResize(position: position, directions: .all)
+    }
 
     func apply(_ state: MiniplayerMediaState) {
         playPauseButton.glyph = state.isPlaying ? .pause : .play
@@ -1451,6 +1576,9 @@ final class MiniplayerHUDView: FlippedView {
         lastMouseScreen = nil
         didDragPastThreshold = false
         pendingDoubleClick = false
+        if resizingCorner != nil { (window as? MiniplayerPanel)?.endCornerResize() }
+        resizingCorner = nil
+        hoveredCorner = nil
         scrubBar.resetScrubState()
         setHUDVisible(false, immediate: true)
     }
@@ -1498,10 +1626,12 @@ final class MiniplayerHUDView: FlippedView {
             }
             onPointerMoved?()
         }
+        updateResizeCursor(at: local)
     }
 
     override func mouseExited(with event: NSEvent) {
         isPointerInside = false
+        if hoveredCorner != nil, resizingCorner == nil { hoveredCorner = nil; NSCursor.arrow.set() }
         onPointerExited?()
         guard !scrubBar.isScrubbing else { return }
         scheduleHide()
@@ -1519,6 +1649,15 @@ final class MiniplayerHUDView: FlippedView {
         guard let panel = window as? MiniplayerPanel else { return }
         panel.cancelSnapAnimation()
         let screenPoint = panel.convertPoint(toScreen: event.locationInWindow)
+        if let corner = resizeCorner(at: convert(event.locationInWindow, from: nil)) {
+            // (#1601) A press on a corner resizes from it; the opposite corner stays where it is.
+            resizingCorner = corner
+            hoveredCorner = corner
+            cancelHideTimer()
+            setHUDVisible(true)
+            panel.beginCornerResize(corner)
+            return
+        }
         mouseStartScreen = screenPoint
         lastMouseScreen = screenPoint
         didDragPastThreshold = false
@@ -1526,6 +1665,10 @@ final class MiniplayerHUDView: FlippedView {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        if resizingCorner != nil, let panel = window as? MiniplayerPanel {
+            panel.updateCornerResize(to: panel.convertPoint(toScreen: event.locationInWindow))
+            return
+        }
         guard let panel = window as? MiniplayerPanel, let start = mouseStartScreen else { return }
         let screenPoint = panel.convertPoint(toScreen: event.locationInWindow)
         if !didDragPastThreshold {
@@ -1543,6 +1686,13 @@ final class MiniplayerHUDView: FlippedView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if resizingCorner != nil {
+            resizingCorner = nil
+            (window as? MiniplayerPanel)?.endCornerResize()
+            updateResizeCursor(at: convert(event.locationInWindow, from: nil))
+            if !isPointerInside { scheduleHide() }
+            return
+        }
         defer {
             mouseStartScreen = nil
             lastMouseScreen = nil
@@ -1756,11 +1906,15 @@ final class MiniplayerHUDView: FlippedView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
         guard bounds.contains(local) else { return nil }
-        return super.hitTest(point) ?? self
+        // (#1601) The corners win over the controls under them: a press there resizes.
+        if resizeCorner(at: local) != nil { return self }
+        let hit = super.hitTest(point)
+        return hit == nil || hit === gripsView ? self : hit
     }
 
     override func layout() {
         super.layout()
+        gripsView.frame = bounds
         let layout = computeHUDLayout()
         let pill = layout.topPillRect
         let topPad = layout.pillPadding
@@ -1843,4 +1997,50 @@ final class MiniplayerHUDView: FlippedView {
     @objc private func playPauseAction() { onPlayPause?() }
     @objc private func skipForwardAction() { onSkipForward?() }
     @objc private func muteAction() { onMute?() }
+}
+
+
+/// (2026-12-11, #1601) Four small hand-drawn brackets in the card's corners, shown with the HUD: the corners can be
+/// dragged to resize. The hovered / dragged one is drawn in the accent. Takes no events (the HUD does).
+@MainActor
+final class MiniplayerResizeGripsView: FlippedView {
+    var highlighted: MiniplayerCorner? {
+        didSet { if highlighted != oldValue { needsDisplay = true } }
+    }
+    static let armLength: CGFloat = 9
+    static let inset: CGFloat = 5
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        setAccessibilityElement(false)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let arm = Self.armLength, i = Self.inset
+        guard bounds.width > arm * 4, bounds.height > arm * 4 else { return }
+        for corner in MiniplayerCorner.allCases {
+            let x = (corner == .topLeft || corner == .bottomLeft) ? i : bounds.width - i
+            let y = (corner == .topLeft || corner == .topRight) ? i : bounds.height - i
+            let dx: CGFloat = (corner == .topLeft || corner == .bottomLeft) ? arm : -arm
+            let dy: CGFloat = (corner == .topLeft || corner == .topRight) ? arm : -arm
+            let path = NSBezierPath()
+            // A slight hand-drawn bow: the arms meet with a small round, never a sharp machine corner.
+            path.move(to: NSPoint(x: x + dx, y: y + dy * 0.04))
+            path.curve(to: NSPoint(x: x, y: y + dy * 0.05), controlPoint1: NSPoint(x: x + dx * 0.5, y: y - dy * 0.06),
+                       controlPoint2: NSPoint(x: x + dx * 0.1, y: y))
+            path.line(to: NSPoint(x: x + dx * 0.03, y: y + dy))
+            path.lineCapStyle = .round
+            path.lineJoinStyle = .round
+            path.lineWidth = 3.6
+            NSColor.black.withAlphaComponent(0.55).setStroke()
+            path.stroke()
+            path.lineWidth = 1.8
+            (corner == highlighted ? AereTheme.Swatch.accent.resolved(dark: true) : NSColor.white).setStroke()
+            path.stroke()
+        }
+    }
 }

@@ -196,6 +196,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         autoPictureInPicture.hostWindowProvider = { [weak self] in self?.window }
         autoPictureInPicture.onJumpToTab = { [weak self] id in self?.jumpToTab(id: id) }
         autoPictureInPicture.onRestoreTabView = { [weak self] _ in self?.refreshSelection() }
+        startFollowingScreenPresence()
         window.pointerEventInterceptor = { [weak self] event in
             guard let self, !self.privateLock.isLocked else { return false }
             return self.handlePointerEvent(event)
@@ -1086,6 +1087,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     private(set) var lastPictureInPictureResult: String?
     /// (M13b) Pops a playing video into PiP when its tab stops being shown here, and back when it is shown again.
     let autoPictureInPicture = AutoPictureInPicture()
+    /// (2026-12-11, #1600) The window is off screen (another macOS Space, minimized, app hidden): its playing video
+    /// is in the miniplayer as if its tab had been switched away from. BrowserWindowController+ScreenPresence.swift.
+    var isAwayFromScreen = false
+    var screenPresenceObservers: [NSObjectProtocol] = []
 
     var mediaTab: WebKitTab? { mediaItemID.flatMap { workspace.items[$0]?.tab as? WebKitTab } }
 
@@ -1305,7 +1310,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         updateNotesMenu()
         let selected = selectedTab
         favoritePreviews.selectionChanged(to: selected)
-        if let group = currentSplitGroup, let selectedItemID {
+        // (#1600) Away from the screen with a playing video: the card lets go of the page so the miniplayer can take
+        // it; it is shown again when the window comes back.
+        let poppingWhileAway = itemsPoppingOutWhileAway
+        if !poppingWhileAway.isEmpty {
+            rootView.container.suppressNextTabBlend = true
+            rootView.container.show(tab: nil)
+            rootView.container.suppressNextTabBlend = false
+        } else if let group = currentSplitGroup, let selectedItemID {
             let tabs = group.itemIDs.compactMap { workspace.items[$0] }.compactMap { workspace.tab(for: $0) }
             tabs.forEach { $0.wake() }
             rootView.container.showSplit(.init(tabs: tabs, fractions: group.fractions,
@@ -1323,7 +1335,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
         if isFindBarVisible { findSession.retarget(selected as? WebKitTab) }
         updateMediaControls()
-        autoPictureInPicture.update(displayed: Set(displayedItemIDs), workspace: workspace,
+        autoPictureInPicture.update(displayed: isAwayFromScreen ? [] : Set(displayedItemIDs), workspace: workspace,
                                     enabled: AereSettings.shared.autoPictureInPicture)
         let identity = selected.map(ObjectIdentifier.init)
         guard identity != boundTab else { return }
@@ -2675,6 +2687,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         AereAppController.shared.contentServices?.extensions.browserWindowWillClose(self)
         PrivateLockController.shared.windowWillClose(self)  // (Apps 2026-12-10)
         dismissExtensionSidePanel()
+        stopFollowingScreenPresence()
         autoPictureInPicture.tearDownAll()
         favoritePreviews.tearDown()
         if isIncognito {

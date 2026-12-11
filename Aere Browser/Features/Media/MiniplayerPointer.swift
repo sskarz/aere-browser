@@ -316,6 +316,13 @@ final class MiniplayerEventRouter {
 
     private weak var panel: MiniplayerPanel?
     private var monitor: Any?
+    /// (2026-12-11, #1602) Pinches the window server sends to ANOTHER app: with Aere in the background, a pinch over the
+    /// panel goes to the front app's window, never to Aere, so a local monitor and the panel never see it (two-finger
+    /// moves, being scroll events, do reach the panel under the pointer). A global monitor can't keep the event from
+    /// that app, but it lets the panel resize. Mouse-type events need no permission (only key events do).
+    private var globalMonitor: Any?
+    /// Pinch events that reached the panel from another app (tests and diagnostics).
+    private(set) var globalMagnifyEvents = 0
     private(set) var scrollOwner: Owner?
     private(set) var magnifyOwner: Owner?
     /// Events taken from another window and handled by the panel (tests and diagnostics).
@@ -339,11 +346,25 @@ final class MiniplayerEventRouter {
                 return self.route(event)
             }
         }
+        if globalMonitor == nil, !AereLaunchOptions.current.isXCTestHost {
+            globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .magnify) { [weak self] event in
+                MainActor.assumeIsolated { self?.routeFromOtherApp(event) }
+            }
+        }
+    }
+
+    /// A pinch sent to another app: the panel's when it began over the card (`magnifyOwner`'s usual rule).
+    func routeFromOtherApp(_ event: NSEvent) {
+        guard let panel, panel.isVisible, event.type == .magnify, magnifyOwner(for: event) == .panel else { return }
+        globalMagnifyEvents += 1
+        panel.handleMagnify(event)
     }
 
     func remove() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+        if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
+        globalMonitor = nil
         scrollOwner = nil
         magnifyOwner = nil
     }
