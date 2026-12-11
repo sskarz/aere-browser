@@ -14,6 +14,7 @@
 
 import AppKit
 import QuartzCore
+import SwiftUI
 
 final class AgentPaneButton: ScribbleIconButton {
     static let everOpenedKey = "aere.agentPane.everOpened"
