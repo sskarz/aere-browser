@@ -20,6 +20,10 @@ extension BrowserWindowController {
     /// Whether the window is off screen: not on the active macOS Space, or minimized. Under the XCTest
     /// host only a test's override counts (ordered-back test windows are never moved between Spaces).
     var windowIsAwayFromScreen: Bool {
+        // (2026-12-11, fullscreen fix) A video put in fullscreen moves into WebKit's own full-screen window on a new
+        // macOS Space, so this window reads "not on the active Space". The video is on screen, bigger than ever: it
+        // must not pop into the miniplayer, which would take it out of fullscreen at once (owner's report).
+        if hasPageInElementFullscreen { return false }
         if let forced = Self.awayFromScreenOverride[ObjectIdentifier(self)] { return forced }
         if AereLaunchOptions.current.isXCTestHost { return false }
         guard let window else { return false }
@@ -28,12 +32,18 @@ extension BrowserWindowController {
         return window.isMiniaturized || (window.isVisible && !window.isOnActiveSpace)
     }
 
+    /// Whether a page this window shows is in element fullscreen (its web view in WebKit's full-screen window).
+    var hasPageInElementFullscreen: Bool {
+        displayedItemIDs.contains { id in (workspace.items[id]?.tab as? WebKitTab)?.isInElementFullscreen == true }
+    }
+
     /// Starts following Space changes (minimize, and a window moved to another desktop, come through the window
-    /// delegate).
+    /// delegate), and pages entering / leaving element fullscreen.
     func startFollowingScreenPresence() {
         let workspaceCenter = NSWorkspace.shared.notificationCenter
         let names: [(NotificationCenter, Notification.Name)] = [
             (workspaceCenter, NSWorkspace.activeSpaceDidChangeNotification),
+            (NotificationCenter.default, WebKitTab.elementFullscreenDidChange),
         ]
         screenPresenceObservers = names.map { center, name in
             center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
