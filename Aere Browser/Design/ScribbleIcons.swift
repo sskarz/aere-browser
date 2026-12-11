@@ -59,23 +59,29 @@ nonisolated enum ScribbleGlyph: String {
             }
             path.addPath(chevron)
         case .reload:
-            let radius = min(r.width, r.height) * 0.34
-            let center = CGPoint(x: r.midX, y: r.midY)
-            let start = -CGFloat.pi * 0.35, end = CGFloat.pi * 1.45
+            // A clockwise arrow: an open loop with a clear gap at the upper right, and the head at the leading end
+            // (the top), pointing the way the loop turns. Y-down, so a growing angle runs clockwise on screen.
+            let radius = min(r.width, r.height) * 0.3
+            let center = CGPoint(x: r.midX, y: r.midY + radius * 0.04)
+            let start = -CGFloat.pi * 0.16, end = CGFloat.pi * 1.46
             var points: [CGPoint] = []
             for i in 0...28 {
                 let f = CGFloat(i) / 28
                 let a = start + (end - start) * f
-                let k = 1 + CGFloat(ScribbleNoise.wobble(Double(a), seed: seed)) * 0.05
+                let k = 1 + CGFloat(ScribbleNoise.wobble(Double(a), seed: seed)) * 0.04
                 points.append(CGPoint(x: center.x + cos(a) * radius * k, y: center.y + sin(a) * radius * k))
             }
             path.addPath(ScribblePen.curve(through: points).cgPath)
-            let tip = points[0]
-            let head = radius * 0.62
-            path.move(to: tip)
-            path.addLine(to: CGPoint(x: tip.x - head * 0.15, y: tip.y - head))
-            path.move(to: tip)
-            path.addLine(to: CGPoint(x: tip.x - head, y: tip.y + head * 0.05))
+            // The head: an open chevron astride the loop's end, its point a little past the end.
+            let end0 = points[points.count - 1]
+            let tangent = CGPoint(x: -sin(end), y: cos(end)), normal = CGPoint(x: cos(end), y: sin(end))
+            let head = radius * 0.6
+            let tip = CGPoint(x: end0.x + tangent.x * head * 0.25, y: end0.y + tangent.y * head * 0.25)
+            let base = CGPoint(x: tip.x - tangent.x * head, y: tip.y - tangent.y * head)
+            let spread = head * (0.6 + CGFloat(ScribbleNoise.wobble(Double(seed), seed: seed)) * 0.04)
+            path.move(to: CGPoint(x: base.x + normal.x * spread, y: base.y + normal.y * spread))
+            path.addLine(to: tip)
+            path.addLine(to: CGPoint(x: base.x - normal.x * spread, y: base.y - normal.y * spread))
         case .stop, .close:
             let s = min(r.width, r.height) * (self == .close ? 0.34 : 0.42)
             path.addPath(ScribblePen.cross(in: CGRect(x: r.midX - s / 2, y: r.midY - s / 2, width: s, height: s), seed: seed).cgPath)
