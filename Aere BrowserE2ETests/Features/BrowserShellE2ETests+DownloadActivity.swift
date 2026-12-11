@@ -58,6 +58,18 @@ extension BrowserShellE2ETests {
         XCTAssertEqual(reveal.accessibilityLabel(), "Show in Finder")
         browser.dismissOverlay()
         downloads.clearInactive()
+
+        // A run that only ends in a cancel is not a landing (review of the PR: the burst played for cancels).
+        browser.openTab(url: fixtureURL("/download/slow-large.bin"))
+        let again = await waitUntil(timeout: 8) { button.accessibilityValue() as? String == "downloading" }
+        XCTAssertTrue(again)
+        let cancelledItem = try XCTUnwrap(downloads.items.first { $0.status == .inProgress })
+        let landingsBeforeCancel = button.landingRequests
+        downloads.cancel(cancelledItem)
+        let stopped = await waitUntil { button.accessibilityValue() as? String == "idle" }
+        XCTAssertTrue(stopped, "A cancelled run leaves nothing new to show")
+        XCTAssertEqual(button.landingRequests, landingsBeforeCancel, "A cancel alone never plays the landing")
+        downloads.clearInactive()
     }
 
     /// The tooltip used to be set once at creation; a relabelled icon button / toggle kept its first label on hover.

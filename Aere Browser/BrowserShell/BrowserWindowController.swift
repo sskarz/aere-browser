@@ -43,6 +43,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     private var downloadActivityBinding: ObservationLoop?
     /// Finished downloads already shown in the Downloads card (no "new file" dot for them).
     private(set) var seenDownloadIDs: Set<UUID> = []
+    /// (Download activity) The listed downloads running at the last refresh, and whether one of them finished during
+    /// the current run (the button lands only then).
+    private var runningDownloadIDs: Set<UUID> = []
+    private var downloadRunFinishedSomething = false
     /// The collapsed sidebar is held out for a check the user asked for.
     var updateCardHoldsSidebar = false
     private var boundTab: ObjectIdentifier?
@@ -830,7 +834,17 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// ones not yet seen in the card. Reads the items' status and progress, so the binding re-runs as they change.
     func refreshDownloadActivity() {
         let listed = engine.downloads.items.filter { listsDownload($0) }
-        rootView.sidebar.downloadsButton.activity = DownloadActivity.summarize(listed, seenIDs: seenDownloadIDs)
+        let activity = DownloadActivity.summarize(listed, seenIDs: seenDownloadIDs)
+        // A landing = the run ends and something in it finished; a cancel, a failure or a Space switch to another
+        // profile (its downloads are no longer listed) ends the run without one.
+        let running = Set(listed.filter { $0.status == .inProgress }.map(\.id))
+        if listed.contains(where: { $0.status == .finished && runningDownloadIDs.contains($0.id) }) {
+            downloadRunFinishedSomething = true
+        }
+        let landed = running.isEmpty && downloadRunFinishedSomething
+        if running.isEmpty { downloadRunFinishedSomething = false }
+        runningDownloadIDs = running
+        rootView.sidebar.downloadsButton.show(activity, landed: landed)
     }
 
     /// Finished downloads listed in an open Downloads card count as seen.

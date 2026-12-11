@@ -72,7 +72,6 @@ final class DownloadsActivityButton: ScribbleIconButton {
     var activity: DownloadActivity = .idle {
         didSet {
             guard activity != oldValue else { return }
-            if oldValue.isDownloading, !activity.isDownloading { beginLanding() }
             refreshDescription()
             updateClock()
             needsDisplay = true
@@ -94,6 +93,21 @@ final class DownloadsActivityButton: ScribbleIconButton {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    // Main-actor isolated like ScribbleIconButton's own deinit (an override can't change the isolation).
+    isolated deinit {
+        timer?.invalidate()
+        if let occlusionObserver { NotificationCenter.default.removeObserver(occlusionObserver) }
+    }
+
+    /// Shows `activity`. `landed` = the downloads just stopped and at least one of them finished during this run
+    /// (a cancel, a failure or a switch to another profile's Space is not a landing).
+    func show(_ activity: DownloadActivity, landed: Bool) {
+        if landed, !activity.isDownloading { beginLanding() }
+        self.activity = activity
+        updateClock()
+        needsDisplay = true
+    }
 
     var isClockRunning: Bool { timer != nil }
 
@@ -155,18 +169,24 @@ final class DownloadsActivityButton: ScribbleIconButton {
             }
             RunLoop.main.add(timer, forMode: .common)
             self.timer = timer
-        } else if !wants, let timer {
-            timer.invalidate()
-            self.timer = nil
-            if !isLanding { landingStart = nil }
-            needsDisplay = true
+        } else if !wants {
+            // A burst cut short (window hidden or occluded, sidebar folded away) is dropped, never resumed: a kept
+            // `landingStart` with no clock would hold the landing face in .idle (review of #1414).
+            landingStart = nil
+            if let timer {
+                timer.invalidate()
+                self.timer = nil
+                needsDisplay = true
+            }
         }
     }
 
     private func tick() {
         tickCount += 1
         needsDisplay = true
-        if !activity.isDownloading, !isLanding {
+        if !motionAllowed {  // Reduce Motion switched on mid-download
+            updateClock()
+        } else if !activity.isDownloading, !isLanding {
             landingStart = nil
             updateClock()
         }
@@ -175,7 +195,7 @@ final class DownloadsActivityButton: ScribbleIconButton {
     // MARK: Drawing
 
     override func draw(_ dirtyRect: NSRect) {
-        if case .idle = activity, landingStart == nil {
+        if case .idle = activity, !isLanding {
             super.draw(dirtyRect)
             return
         }
