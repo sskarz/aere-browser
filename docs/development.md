@@ -8,6 +8,11 @@ How the project is laid out, how to build and test it, the conventions every cha
 2. **Write E2E tests with every feature or fix,** in the feature's test class (see "Non-Intrusive E2E Testing Conventions" below).
 3. **Keep the docs current:** with every feature or fix, update this file and `docs/` (`docs/architecture.md`, `docs/bugs-and-lessons.md`, `docs/features/*.md`) with concrete explanations of what changed and any bugs or lessons found.
 4. **Clean up after a run:** remove worktrees and branches you made, your slot's derived data (`/tmp/aere-dd-slotN`), snapshots, logs and leftover `/tmp/aere-uitest-<uuid>/` folders. `~/Library/WebKit/<bundle id>/WebsiteDataStore/` must be empty for every slot you used (`tools/e2e.sh` prints the count). Put the display back at 120 Hz after 60 Hz benchmarks.
+5. **A feature isn't done until its real path has run (owner's rule 2026-12-10, after #1415).** Tests on fakes (`FakeAIEngine`, `FakePageEmbedder`, fixture servers, recording sinks) prove the plumbing, not that the feature works. Before calling a feature done:
+   - **Run it once on the real thing** the way a person would: the real model / embedder (`--real-ai`), real sites (`--real-sites`), real lists or stores where an opt-in class exists. If there is no opt-in real test for it, add one.
+   - **Use small, everyday inputs too,** not only the large sets a threshold was tuned on: a handful of mixed tabs, one short page, an empty or nearly empty list. Tidy Tabs passed every fake test and never once worked on a six-tab Today (#1415).
+   - **An empty result is never a success.** A run that did nothing says so plainly ("nothing moved" and why), and logs its outcome at `.notice` or above so it can be traced afterwards.
+   - **Say what was real.** Reports, `docs/current-state.md` and the feature doc list each path as "verified on the real X" or "fakes only"; "fakes only" is an open item, not done.
 
 ---
 

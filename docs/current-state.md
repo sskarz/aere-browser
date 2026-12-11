@@ -279,6 +279,8 @@ The owner asked for "3 and 4": performance and the smaller leftovers. Two areas 
 
 ### 7c. Never verified on real hardware or real services (by design, the suite runs headless in a test host)
 
+- **AI features still verified on fakes only (found in the #1415 investigation, 2026-12-10; rule 5 in `docs/development.md`):** Space suggestions (cosine ≥ 0.91 on mean-pooled vectors where unrelated titles already score 0.74–0.79: likely never fires), Command Bar answers (same 0.8 floor), the model path of Tidy Tab Titles (only its rules have ever run on the owner's Mac), Tidy Downloads naming, and the automatic features' silent skips (battery < 50 %, Low Power Mode, heat: nothing tells the user). Each needs a real-model run on small everyday inputs and a threshold check on real vectors. Verified real on 2026-12-10: Tidy Tabs on small Todays, Summarise, Ask, link previews (`RealPageAIE2ETests`, `RealLinksAIE2ETests`, `RealTidyTabsQualityE2ETests.testSmallTodays`).
+
 - **Input:** real trackpad feel (swipe, pinch, momentum) and the 8 pt strip with a real pointer.
 - **On-screen rendering:** smoothness at 60 / 120 Hz, a real `NSDraggingSession`, real PiP windows, real menus.
 - **Apple services:** Keychain, Touch ID, Notification Center delivery, the Translation framework download, real print and save panels, Full Disk Access grants, the default-browser call.
