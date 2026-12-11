@@ -699,3 +699,8 @@ Details in `docs/features/m18-agent-monitor.md`, lessons #1590–#1598 and #1610
 - **Buttons:** Take over, Pause / Resume, Stop and Expand call the real session API; after the session ended only Take over and Expand remain. Expand and Take over end in `AgentMonitorController.expandHandler`, the seam the Phase 5 Agent pane replaces (decided: docked on the right with a Watch tab).
 - **Thumbnails:** with 2+ sessions, throttled stills (1 s per session, one pending work item, never a repeating timer); a flat-colour still is retried at most 3 times and then shows "No page", like a session whose tab closed (`AgentMarkingHooks.tabDidClose` from `WebKitTab.close`); same-name sessions are numbered in start order.
 
+## 42. Local Web Documents From Finder (2026-12-11)
+
+- Info.plist declares `CFBundleDocumentTypes` (role Viewer, rank Alternate): `public.html`, `public.xhtml`, `com.apple.webarchive`, `public.svg-image`, so Finder lists Aere under Open With and can make it the default for `.html`.
+- Launch Services delivers those files to `AereAppDelegate.application(_:open:)` as `file:` URLs, the same path as web links. `AereAppController.handleExternalURLs` accepts a file only through `isOpenableLocalFile` (existing, regular, readable after resolving symlinks, extension in `openableLocalFileExtensions`) and opens it as a tab in the front window (also queued during first-run onboarding); it never goes to Little Arc or Air Traffic Control, which route by host. Every other `file:` URL stays refused (M7).
+- `WebKitTab.load` already loads file URLs with `loadFileURL(_:allowingReadAccessTo:)` on the file's folder, so stylesheets, scripts and images beside the file load, as in Safari. The M7 navigation rule (a page can't move the top frame to a file) is unchanged.

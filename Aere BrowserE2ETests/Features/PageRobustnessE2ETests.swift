@@ -113,6 +113,10 @@ final class PageRobustnessE2ETests: AereE2ETestCase {
             try self.registerEscapePageRoute()
             try await self.inp_ExternalIntakeOnlyOpensWebURLs()
         }
+        try await scenario("Local web documents from Finder open as tabs (#1710)") {
+            try self.resetScenarioState()
+            try await self.inp_LocalHTMLFilesFromOtherAppsOpenAsTabs()
+        }
     }
 
     /// Offline regressions found on real sites: Reader furniture, shortened hosts, address pill labels and placeholder, resize handle and page tools after an animated collapse.
@@ -676,6 +680,50 @@ final class PageRobustnessE2ETests: AereE2ETestCase {
         let opened = await waitUntil { app.littleArcControllers.first?.tab.state.title == "External" }
         XCTAssertTrue(opened, "http(s) links open in Little Arc")
         XCTAssertEqual(app.refusedExternalURLs.count, 8)
+    }
+
+    /// (#1710) Finder's "Open With ▸ Aere Browser" hands the app a file URL; it used to be refused like any other
+    /// non-web URL, so nothing happened. An existing web document opens as a tab (relative assets beside it load);
+    /// other local files, folders and missing files stay refused.
+    private func inp_LocalHTMLFilesFromOtherAppsOpenAsTabs() async throws {
+        let app = AereAppController.shared
+        let browser = try browser
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("aere-local-html-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let page = folder.appendingPathComponent("Thesis Defense.html")
+        try Data("""
+        <!doctype html><html><head><meta charset="utf-8"><title>Local Defense</title>
+        <link rel="stylesheet" href="style.css"></head><body><p id="p">Slides</p></body></html>
+        """.utf8).write(to: page)
+        try Data("#p { color: rgb(1, 2, 3); }".utf8).write(to: folder.appendingPathComponent("style.css"))
+        let notes = folder.appendingPathComponent("notes.txt")
+        try Data("plain".utf8).write(to: notes)
+        let missing = folder.appendingPathComponent("missing.html")
+        let dir = folder.appendingPathComponent("site.html", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        XCTAssertTrue(AereAppController.isOpenableLocalFile(page))
+        for url in [notes, missing, dir, URL(fileURLWithPath: "/etc/hosts")] {
+            XCTAssertFalse(AereAppController.isOpenableLocalFile(url), url.path)
+        }
+
+        let tabsBefore = browser.tabs.count
+        let refusedBefore = app.refusedExternalURLs.count
+        app.handleExternalURLs([notes, missing, dir, page])
+        XCTAssertEqual(app.refusedExternalURLs.count, refusedBefore + 3, "Only the web document is accepted")
+        let opened = await waitUntil { browser.tabs.contains { $0.state.title == "Local Defense" } }
+        XCTAssertTrue(opened, "The HTML file opened as a tab and loaded")
+        XCTAssertEqual(browser.tabs.count, tabsBefore + 1)
+        XCTAssertTrue(app.littleArcControllers.isEmpty, "Never Little Arc")
+        let tab = try XCTUnwrap(browser.tabs.first { $0.state.title == "Local Defense" })
+        XCTAssertEqual(tab.state.url?.isFileURL, true)
+        let web = try webView(of: tab)
+        let styled = await waitUntilAsync {
+            let color = try? await self.driver.evaluateJavaScript("getComputedStyle(document.getElementById('p')).color", in: web) as? String
+            return color == "rgb(1, 2, 3)"
+        }
+        XCTAssertTrue(styled, "A stylesheet beside the file loads (read access to its folder)")
     }
 
     // MARK: - From RealSiteRegressionsE2ETests

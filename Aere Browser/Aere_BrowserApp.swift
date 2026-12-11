@@ -1173,7 +1173,8 @@ final class AereAppController {
     }
 
     /// URLs from Launch Services (default-browser clicks, `open`, Dock drops). Only http/https links with a
-    /// host are accepted (M7 hardening): they open in Little Arc, or wherever Air Traffic Control sends them.
+    /// host, and (2026-12-11) existing local web documents (`isOpenableLocalFile`, opened as tabs), are accepted
+    /// (M7 hardening): they open in Little Arc, or wherever Air Traffic Control sends them.
     /// Everything else — file:, javascript:, data:, blob:, custom schemes, host-less "http:foo" — is refused
     /// and only recorded in `refusedExternalURLs`, so another app can't make Aere open a local file or run
     /// script by handing it a URL.
@@ -1182,13 +1183,19 @@ final class AereAppController {
         if let onboarding, !onboarding.isReplay {
             // (M8) During first-run onboarding links wait for it (never lost, never blocking): they open as tabs
             // in the first browser window, and the onboarding window offers to skip straight there.
-            let accepted = urls.filter(Self.isAcceptableExternalURL)
-            refusedExternalURLs.append(contentsOf: urls.filter { !Self.isAcceptableExternalURL($0) })
+            let accepted = urls.filter { Self.isAcceptableExternalURL($0) || Self.isOpenableLocalFile($0) }
+            refusedExternalURLs.append(contentsOf: urls.filter { !Self.isAcceptableExternalURL($0) && !Self.isOpenableLocalFile($0) })
             onboarding.queue(accepted)
             return
         }
         var openable: [URL] = []
         for url in urls {
+            // (#1710, 2026-12-11) A web document opened from Finder ("Open With", double click, `open -a`) opens
+            // as a tab in the front window, never Little Arc / Air Traffic Control (they route by host).
+            if Self.isOpenableLocalFile(url) {
+                openable.append(url)
+                continue
+            }
             guard Self.isAcceptableExternalURL(url) else {
                 refusedExternalURLs.append(url)
                 Self.log.info("Refused external URL with scheme \(url.scheme ?? "none", privacy: .public)")
@@ -1230,6 +1237,18 @@ final class AereAppController {
             return false
         }
         return url.absoluteString.utf8.count <= maxExternalURLLength
+    }
+
+    /// (2026-12-11) Local files another app may hand Aere: an existing regular file whose extension is one of the
+    /// web document types Info.plist declares (`CFBundleDocumentTypes`). Anything else local (`/etc/hosts`, a
+    /// folder, an app, a missing file) stays refused, as before (M7 hardening).
+    nonisolated static let openableLocalFileExtensions: Set<String> = [
+        "html", "htm", "shtml", "xhtml", "xht", "webarchive", "svg",
+    ]
+    nonisolated static func isOpenableLocalFile(_ url: URL) -> Bool {
+        guard url.isFileURL, openableLocalFileExtensions.contains(url.pathExtension.lowercased()) else { return false }
+        let values = try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey, .isReadableKey])
+        return values?.isRegularFile == true && values?.isReadable == true
     }
 
     /// Air Traffic Control sent `url` to a Space: a new Today tab there, in the front browser window (which

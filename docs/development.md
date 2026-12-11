@@ -754,6 +754,8 @@ Target settings in `project.xcproj`:
    - **Session rules:** turning off "use my signed-in sessions" ends those sessions; watch mode needs the tab on screen in a user window, the key agent window or the live unfolded monitor lens (`AgentWatchMode`, seam `isOnScreen`); grants kept per origin and scope; per-tab safety state purged.
    - **Performance:** agent tabs sleep like any tab unless a call runs on them, they are the session's current tab, used in the last 60 s or visible, and wake on demand (old refs answer "from before this tab slept"; `tabs` shows `asleep`); snapshot diff on interned lines with a Myers-banded LCS off the main actor; child frames get a ~5 KB stub and the engine on first use, sources compacted; the action script's MutationObserver runs only during actions; console batched (60 ms, ≤ 50, flushed at `pagehide`); screenshots encoded off main; monitor thumbnails only when shown; the helper's line reader keeps its scan offset.
 
+42. **Local HTML files from Finder (2026-12-11 — architecture section 42; lesson #1710):** Info.plist `CFBundleDocumentTypes` (HTML, XHTML, web archive, SVG; rank Alternate); `AereAppController.isOpenableLocalFile` lets an existing readable file with one of `openableLocalFileExtensions` through `handleExternalURLs` as a tab in the front window (never Little Arc / ATC); every other `file:` URL is still refused. Read access covers the file's folder, so relative assets load.
+
 ## Roadmap & Status
 
 Milestones M1–M11 come from the original plan; M12 onwards come from `docs/roadmap.md`, which also says how milestones are run (one feature set at a time: build, review, then adversarial E2E tests). Work milestone by milestone, commit locally after each, and keep docs current.
