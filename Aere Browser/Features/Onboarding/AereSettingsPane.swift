@@ -104,11 +104,11 @@ final class AereSettingsPaneView: NSView {
     private let blockingLabel = AereSettingsPaneView.rowLabel("Block ads and trackers in every Space")
     private let motionLabel = AereSettingsPaneView.rowLabel("Always reduce motion")
     private let askDownloadsLabel = AereSettingsPaneView.rowLabel("Ask where to save each download")
-    private let filterListsLabel = AereSettingsPaneView.rowLabel("Download and use EasyList & EasyPrivacy")
+    private let filterListsLabel = AereSettingsPaneView.rowLabel("Use extra blocking lists (EasyList & EasyPrivacy)")
     private let notificationRequestsLabel = AereSettingsPaneView.rowLabel("Allow websites to ask to send notifications")
     private let addressesLabel = AereSettingsPaneView.rowLabel("Offer to save and fill addresses")
-    private let autoPiPLabel = AereSettingsPaneView.rowLabel("Picture in picture when you leave a playing video")
-    private let refreshRateLabel = AereSettingsPaneView.rowLabel("Match the display's refresh rate (up to 120 Hz)")
+    private let autoPiPLabel = AereSettingsPaneView.rowLabel("Keep a playing video in a floating window when you switch tabs")
+    private let refreshRateLabel = AereSettingsPaneView.rowLabel("Smoother scrolling on 120 Hz displays")
     private let defaultNote = ScribbleLabels.body("macOS asks you to confirm.", size: 12)
     /// Which app this is, beside the title: "Dev build · <bundle id>" in the Dev build, hidden in Release.
     let buildLabel = ScribbleLabels.body(AereBuildIdentity.current.isDev
@@ -278,7 +278,7 @@ final class AereSettingsPaneView: NSView {
     static func height(for group: Group) -> CGFloat {
         if group == .all { return height }
         if let known = pageHeights[group] { return known }
-        let pane = AereSettingsPaneView(frame: NSRect(x: 0, y: 0, width: AereSettingsTabsView.width, height: 1000), group: group)
+        let pane = AereSettingsPaneView(frame: NSRect(x: 0, y: 0, width: AereSettingsTabsView.pageWidth, height: 1000), group: group)
         let value = ceil(pane.plan(applying: false, reservingNote: true)) + 24
         pageHeights[group] = value
         return value

@@ -174,7 +174,10 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
 
     private func startPruning() {
         guard pruneTimer == nil else { return }
-        pruneAuditNow()
+        // (2026-12-11) Not synchronously: at launch this runs inside `AereAppController.shared`'s initializer, and
+        // `AgentAuditLog.store` reads `AereAppController.shared` (re-entering its dispatch_once traps: "trying to
+        // lock recursively"), so every launch with agents on crashed. The first prune waits one main-queue turn.
+        DispatchQueue.main.async { MainActor.assumeIsolated { AgentSafety.shared?.pruneAuditNow() } }
         pruneTimer = Timer.scheduledTimer(withTimeInterval: 24 * 60 * 60, repeats: true) { _ in
             MainActor.assumeIsolated { AgentSafety.shared?.pruneAuditNow() }
         }

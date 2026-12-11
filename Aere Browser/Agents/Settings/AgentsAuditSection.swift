@@ -74,7 +74,7 @@ final class AgentsAuditSection: AgentsSectionView {
         jsonButton = ScribbleNSButton.make("Export JSONL", identifier: "aere.settings.agents.auditExportJSON", target: nil, action: nil)
         csvButton = ScribbleNSButton.make("Export CSV", identifier: "aere.settings.agents.auditExportCSV", target: nil, action: nil)
         clearButton = ScribbleNSButton.make("Clear all", identifier: "aere.settings.agents.auditClear", target: nil, action: nil)
-        super.init(title: "Audit log", identifier: "aere.settings.agents.audit")
+        super.init(title: "Activity log", identifier: "aere.settings.agents.audit")
         jsonButton.target = self; jsonButton.action = #selector(exportJSON)
         csvButton.target = self; csvButton.action = #selector(exportCSV)
         clearButton.target = self; clearButton.action = #selector(clearPressed)

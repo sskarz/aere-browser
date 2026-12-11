@@ -579,7 +579,7 @@ final class AuditsE2ETests: AereE2ETestCase {
         XCTAssertEqual(report, [], "Every card's labels fit")
     }
 
-    /// "Match the display's refresh rate (up to 120 Hz)" is on by default: every web view has WebKit's "near 60 fps"
+    /// "Smoother scrolling on 120 Hz displays" is on by default: every web view has WebKit's "near 60 fps"
     /// feature off. Off reaches the open page at once and the next new tab; it survives a relaunch.
     func settingsAudit_refreshRateSwitchReachesWebViewsAndPersists() async throws {
         let storage = UUID()

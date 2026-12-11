@@ -27,6 +27,12 @@ final class BrowserRootView: NSView {
     let pageNotice = PageNoticeView()
     /// (2026-12-10) "Add as Space" over a shared-Space file shown in the selected tab.
     let sharedSpaceOffer = SharedSpaceOfferView()
+    /// (2026-12-11) The card that springs out of the Downloads button when downloads start and land (DownloadNotice.swift).
+    let downloadTag = DownloadTagView()
+    /// The slip flying from the page into the Downloads button, while it flies.
+    var downloadFlight: DownloadFlightView?
+    /// Flights started (tests).
+    var flightsStarted = 0
     /// The find bar while it is open (⌘F).
     private(set) var findBar: FindBarView?
     /// (M16c) The Ask on Page answer card, under the find bar while it is open.
@@ -197,7 +203,7 @@ final class BrowserRootView: NSView {
         bezel.thickness = Self.bezelThickness
         bezel.theme = .paper
         floatingShadow.isHidden = true
-        [sidebar, container, floatingShadow, header, zoomIndicator, pageNotice, sharedSpaceOffer, resizeHandle, bezel].forEach(addSubview)
+        [sidebar, container, floatingShadow, header, zoomIndicator, pageNotice, sharedSpaceOffer, resizeHandle, bezel, downloadTag].forEach(addSubview)
         agentPaneDivider.isHidden = true
         setAccessibilityValue(layoutDescription)
     }
@@ -847,6 +853,9 @@ final class BrowserRootView: NSView {
             sharedSpaceOffer.frame = NSRect(x: card.midX - offerWidth / 2, y: card.minY + 14, width: offerWidth,
                                             height: SharedSpaceOfferView.height)
         }
+        // (2026-12-11) The download tag follows the Downloads button (or the page card's corner while the sidebar is away).
+        let sidebarAway = floatsSidebar && transition == nil && !isSidebarRevealed && floatingSlide == nil
+        layoutDownloadTag(sidebarFrame: sidebarFrame, card: card, sidebarAway: sidebarAway)
         onLayoutPass?()
         // (Claim cost) The sidebar's size / place or the window's size changed: the neighbours' previews are rebuilt.
         // (Round 3) Not its position: a floating sidebar hidden / revealed is the same stock.

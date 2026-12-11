@@ -3,8 +3,8 @@
 //  Aere Browser
 //
 //  The vertical sidebar (AppKit): address pill, Favorites grid, Pinned section (tabs and nested folders),
-//  Today list with the New Tab row, and a footer with the profile selector, the archive button, the Aere
-//  mark and the Space switcher. It sits directly on the window's paper; the web page is the card.
+//  Today list with the New Tab row, and a footer with the profile selector, the Agent, Downloads and archive
+//  buttons, the Aere mark and the Space switcher. It sits directly on the window's paper; the web page is the card.
 //  The window header (traffic lights, toggle, back/forward/reload) is laid over its top by BrowserRootView.
 //
 
@@ -88,6 +88,8 @@ final class SidebarView: FlippedDrawnView {
     var onShowArchive: (() -> Void)?
     var onShowProfiles: (() -> Void)?
     var onShowDownloads: (() -> Void)?
+    /// (2026-12-11) The footer's Agent button was pressed.
+    var onToggleAgentPane: (() -> Void)?
     var onReader: (() -> Void)?
     var onSiteSettings: (() -> Void)?
     /// (M12d) The translate button over the address pill.
@@ -130,6 +132,8 @@ final class SidebarView: FlippedDrawnView {
     let archiveButton = ScribbleIconButton(glyph: .archive, identifier: "aere.archivedTabsButton", label: "Archived Tabs")
     /// (2026-12-10) Draws this window's download activity around its arrow (`DownloadsActivityButton`).
     let downloadsButton = DownloadsActivityButton()
+    /// (2026-12-11) Opens / closes this window's Agent pane (as ⇧⌘A). Hidden in private windows.
+    let agentButton = AgentPaneButton()
     /// Page tools over the right end of the address pill.
     let readerModeButton = ScribbleIconButton(glyph: .reader, identifier: "aere.readerModeButton", label: "Reader")
     let sitePermissionsButton = ScribbleIconButton(glyph: .sliders, identifier: "aere.sitePermissionsButton",
@@ -240,6 +244,8 @@ final class SidebarView: FlippedDrawnView {
         downloadsButton.target = self
         downloadsButton.action = #selector(downloadsClicked)
         downloadsButton.glyphColor = .inkSecondary
+        agentButton.target = self
+        agentButton.action = #selector(agentClicked)
         readerModeButton.target = self
         readerModeButton.action = #selector(readerClicked)
         readerModeButton.toolTip = "Reader (⇧⌘R)"
@@ -289,7 +295,7 @@ final class SidebarView: FlippedDrawnView {
         [pinnedSection, todaySection].forEach(listView.addSubview)
         extensionsToolbar.isHidden = true
         [addressPill, devModeBar, readerModeButton, sitePermissionsButton, translateButton, aiButton, extensionsToolbar, favoritesGrid, scrollView, profileSelector, archiveButton,
-         downloadsButton, logoMark, spaceSwitcher, newSpaceButton, mediaControls, updateCard]
+         downloadsButton, agentButton, logoMark, spaceSwitcher, newSpaceButton, mediaControls, updateCard]
             .forEach(addSubview)
         mediaControls.isHidden = true
         addSubview(dropIndicator)
@@ -537,6 +543,7 @@ final class SidebarView: FlippedDrawnView {
         setSpaces(content.spaces, current: content.currentSpaceID)
         profileSelector.configure(name: content.profileName, isIncognito: content.isIncognito)
         archiveButton.isHidden = content.isIncognito
+        agentButton.isHidden = content.isIncognito
         newSpaceButton.isHidden = content.isIncognito
         newFolderButton.isEnabled = true
         newEaselButton.isHidden = content.isIncognito || !showsEaselButton
@@ -653,6 +660,7 @@ final class SidebarView: FlippedDrawnView {
     @objc private func archiveClicked() { onShowArchive?() }
     @objc private func profileClicked() { onShowProfiles?() }
     @objc private func downloadsClicked() { onShowDownloads?() }
+    @objc private func agentClicked() { onToggleAgentPane?() }
     @objc private func readerClicked() { onReader?() }
     @objc private func siteSettingsClicked() { onSiteSettings?() }
     @objc private func translateClicked() { onTranslate?() }
@@ -745,11 +753,12 @@ final class SidebarView: FlippedDrawnView {
         favoritesGrid.frame = NSRect(x: inset, y: extensionsToolbar.frame.maxY + (gridHeight > 0 ? 12 : 0), width: innerWidth,
                                      height: gridHeight)
 
-        // Footer: profile selector + archive above; logo, Space dots and "+" below.
+        // Footer: profile selector, then Agent, Downloads and Archive above; logo, Space dots and "+" below.
         let footerY = h - Self.footerHeight - 4
-        profileSelector.frame = NSRect(x: inset, y: footerY + 4, width: min(150, innerWidth - 72), height: 28)
+        profileSelector.frame = NSRect(x: inset, y: footerY + 4, width: min(150, innerWidth - 104), height: 28)
         archiveButton.frame = NSRect(x: w - inset - 28, y: footerY + 4, width: 28, height: 28)
         downloadsButton.frame = archiveButton.frame.offsetBy(dx: -32, dy: 0)
+        agentButton.frame = downloadsButton.frame.offsetBy(dx: -32, dy: 0)
         let bottomRowY = footerY + 44
         logoMark.frame = NSRect(x: inset + 2, y: bottomRowY + 1, width: 38, height: 28)
         let plusSize: CGFloat = 28

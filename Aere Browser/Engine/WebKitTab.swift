@@ -968,8 +968,32 @@ final class WebKitTab: NSObject, BrowserTabHandle {
             webView.observe(\.canGoBack, options: [.new]) { sync($0, $1) },
             webView.observe(\.canGoForward, options: [.new]) { sync($0, $1) },
             webView.observe(\.hasOnlySecureContent, options: [.new]) { sync($0, $1) },
+            // (2026-12-11, fullscreen fix) A page going into / out of element fullscreen (a video's full-screen
+            // button) moves its web view into WebKit's own full-screen window on another macOS Space; the browser
+            // window re-reads whether it is "away from the screen" (BrowserWindowController+ScreenPresence.swift).
+            webView.observe(\.fullscreenState, options: [.new]) { [weak self] _, _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    NotificationCenter.default.post(name: Self.elementFullscreenDidChange, object: self)
+                }
+            },
         ]
         syncState()
+    }
+
+    /// Posted (object: the tab) when the page enters or leaves element fullscreen.
+    static let elementFullscreenDidChange = Notification.Name("AereWebKitTabElementFullscreenDidChange")
+
+    /// (Tests) Forces a tab's element-fullscreen state; tests never put a real full-screen window on the owner's
+    /// desktop (it takes a whole macOS Space).
+    static var elementFullscreenOverride: [UUID: Bool] = [:]
+
+    /// Whether the page is in (or entering / leaving) element fullscreen: its web view is then in WebKit's own
+    /// full-screen window, not in this tab's pane.
+    var isInElementFullscreen: Bool {
+        if let forced = Self.elementFullscreenOverride[id] { return forced }
+        guard !isClosed, let webView else { return false }
+        return webView.fullscreenState != .notInFullscreen
     }
 
     private func syncState() {
@@ -1642,7 +1666,9 @@ extension WebKitTab: WKUIDelegate {
         case .cameraAndMicrophone: permissions = [.camera, .microphone]
         @unknown default: permissions = [.camera, .microphone]
         }
-        handlePermissionRequest(permissions, origin: Self.originString(origin), displayHost: origin.host) { granted in
+        handlePermissionRequest(permissions, origin: Self.originString(origin), displayHost: origin.host) { [weak self] granted in
+            // (2026-12-11) A page allowed to capture is a call: its media may play (Google Meet's "Camera is starting").
+            if granted, let self { AutoplayApplier.allowPlaybackForCapture(in: self) }
             decisionHandler(granted ? .grant : .deny)
         }
     }

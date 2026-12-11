@@ -28,9 +28,12 @@ extension AgentSettingsE2ETests {
         return fake
     }
 
-    /// The Settings window's tabs view on the Agents tab (the same hierarchy the real window has: tab strip, scroll view, page).
-    func openAgentsSettings(dark: Bool = false) -> (NSWindow, AereSettingsTabsView) {
+    /// The Settings window's tabs view on the Agents tab (the same hierarchy the real window has: sidebar, scroll view, page).
+    /// (Settings redesign) `advanced` shows the sections behind "Show advanced settings" (most of these tests use them);
+    /// the choice is in the session's own isolated defaults.
+    func openAgentsSettings(dark: Bool = false, advanced: Bool = true) -> (NSWindow, AereSettingsTabsView) {
         AereSettings.shared.setSelectedSettingsTab("agents")
+        AereSettings.shared.defaults.set(advanced, forKey: AgentsSettingsPageView.showAdvancedKey)
         let view = AereSettingsTabsView(frame: NSRect(origin: .zero, size: AereSettingsTabsView.size(for: "agents")))
         let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -89,8 +92,28 @@ extension AgentSettingsE2ETests {
         XCTAssertTrue(AereSettings.shared.agentsConsoleCapture, "Console capture is on by default")
         XCTAssertEqual(AereSettings.agentsConsoleCaptureKey, "aere.agents.consoleCapture")
 
-        let (window, tabs) = openAgentsSettings()
-        // The Agents tab is the last of the tab strip and pressing it shows the page.
+        let (window, tabs) = openAgentsSettings(advanced: false)
+        // (Settings redesign) Advanced sections are hidden by default: out of the view tree until the button is pressed.
+        XCTAssertEqual(driver.findView(identifier: "aere.settings.agents.advancedToggle", in: window)?.accessibilityValue() as? String, "hidden")
+        for id in ["installed", "activeSessions", "allowedClients", "audit", "console"] {
+            XCTAssertNil(driver.findView(identifier: "aere.settings.agents.\(id)", in: window), "\(id) is hidden by default")
+        }
+        XCTAssertNotNil(driver.findView(identifier: "aere.settings.agents.connect", in: window))
+        // OpenRouter, API keys and the local model are advanced too; only the ChatGPT sign-in (on the Codex row) stays.
+        XCTAssertNil(driver.findView(identifier: "aere.settings.agents.apiKeys", in: window), "API keys are hidden by default")
+        for option in ["anthropic", "openai", "gemini", "openrouterKey", "local"] {
+            XCTAssertNil(driver.findView(identifier: "aere.settings.agents.account.\(option).field", in: window), option)
+        }
+        XCTAssertNotNil(driver.findView(identifier: "aere.settings.agents.account.chatgpt.connect", in: window))
+        XCTAssertNil(driver.findView(identifier: "aere.settings.agents.account.openrouter.connect", in: window))
+        XCTAssertNil(driver.findView(identifier: "aere.settings.agents.accounts.caption", in: window), "No profile caption on the main page")
+        XCTAssertNil(try page(in: window).apiKeys, "Nothing about the keys is loaded before advanced settings are shown")
+        press("aere.settings.agents.advancedToggle", in: window)
+        XCTAssertNotNil(driver.findView(identifier: "aere.settings.agents.account.anthropic.field", in: window))
+        XCTAssertEqual(driver.findView(identifier: "aere.settings.agents.advancedToggle", in: window)?.accessibilityValue() as? String, "shown")
+        XCTAssertTrue(AereSettings.shared.defaults.bool(forKey: AgentsSettingsPageView.showAdvancedKey), "The choice is remembered")
+        tabs.layoutSubtreeIfNeeded()
+        // The Agents tab is the last of the sidebar and pressing it shows the page.
         XCTAssertEqual(AereSettingsTabsView.pages.last?.id, "agents")
         AereSettings.shared.setSelectedSettingsTab("general")
         press("aere.settings.tab.agents", in: window)
@@ -124,12 +147,13 @@ extension AgentSettingsE2ETests {
         XCTAssertFalse((driver.findView(identifier: "aere.settings.agents.detectRefresh", in: window) as? NSButton)?.isEnabled ?? true)
         XCTAssertFalse(try toggle("aere.settings.agents.signedInSessions", in: window).isEnabled)
         XCTAssertTrue(try toggle("aere.settings.agents.enabled", in: window).isEnabled)
-        // The note names what agents are and that it differs from on-device AI.
-        XCTAssertTrue(try XCTUnwrap(agentText("aere.settings.agents.note", in: window)).contains("on-device AI"))
+        // The note says, in plain words, that what agents read goes to their AI service.
+        XCTAssertTrue(try XCTUnwrap(agentText("aere.settings.agents.note", in: window)).contains("goes to the AI service"))
 
         // Section order, top to bottom.
         let page = try page(in: window)
-        let order = ["installed", "connect", "accounts", "profile", "sites", "activeSessions", "allowedClients", "audit", "console"]
+        let order = ["connect", "sites", "permissions", "profile", "pane", "monitor", "advancedToggle", "apiKeys", "console", "installed", "activeSessions",
+                     "allowedClients", "audit"]
             .map { "aere.settings.agents.\($0)" }
         var lastY: CGFloat = -1   // strictly increasing except where a section has no height yet
         for id in order {
@@ -141,8 +165,11 @@ extension AgentSettingsE2ETests {
         // The page is a scroll view's document and as tall as its content (the window can be shorter).
         let scroller = try XCTUnwrap(driver.findView(identifier: "aere.settings.pageScroll.agents", in: window) as? NSScrollView)
         XCTAssertTrue(scroller.documentView === page)
-        let console = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.console", in: window))
-        XCTAssertGreaterThanOrEqual(page.frame.height, page.convert(console.bounds, from: console).maxY)
+        // The page's new height reaches the scroll view on the next turn of the run loop (AgentsSettingsPageView.layout).
+        await pause(0.1)
+        tabs.layoutSubtreeIfNeeded()
+        let audit = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.audit", in: window))
+        XCTAssertGreaterThanOrEqual(page.frame.height, page.convert(audit.bounds, from: audit).maxY)
 
         // The master switch: a real press turns Agents on (sections wake up), another turns them off.
         press("aere.settings.agents.enabled", in: window)
@@ -317,11 +344,12 @@ extension AgentSettingsE2ETests {
 
     // MARK: Connect
 
-    /// Preview → confirm calls `apply` once; cancel (button and Esc) doesn't; the card ignores presses for 0.5 s; errors
-    /// show inline; an already-connected target can't be confirmed; the skill button; no connector → a note.
+    /// (Settings redesign 2026-12-11) One press of Connect previews and applies, then installs Aere's skill where the agent
+    /// takes one. A connected agent shows no Connect button and gets a missing skill by itself; an agent that isn't on this
+    /// Mac has no button. Errors show as the message; no connector → a note.
     ///
     /// Guards: #1506, #1507.
-    func testConnectPreviewConfirmCancelGuardAndErrors() async throws {
+    func testConnectOnePressConnectsAndInstallsTheSkill() async throws {
         relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
         let connector = FakeAgentConnector()
         AgentServices.shared.connectors = connector
@@ -332,91 +360,91 @@ extension AgentSettingsE2ETests {
         XCTAssertEqual(agentValue("aere.settings.agents.connectStatus.claudeCode", in: window), "notConnected")
         XCTAssertEqual(agentValue("aere.settings.agents.connectStatus.cursor", in: window), "notFound")
         XCTAssertFalse(isShown("aere.settings.agents.connectUnavailable", in: window))
-        XCTAssertFalse(isShown("aere.settings.agents.connectCard", in: window), "No card before a press")
+        // Connected and not-on-this-Mac agents have no button; a not-connected one has one.
+        XCTAssertFalse(isShown("aere.settings.agents.connect.codex", in: window), "No Connect on a connected agent")
+        XCTAssertFalse(isShown("aere.settings.agents.connect.cursor", in: window), "No Connect on an agent that isn't here")
+        XCTAssertTrue(isShown("aere.settings.agents.connect.claudeCode", in: window))
+        XCTAssertNil(driver.findView(identifier: "aere.settings.agents.installSkill.codex", in: window), "No Install skill button")
+        XCTAssertNil(driver.findView(identifier: "aere.settings.agents.connectCard", in: window), "No preview card")
+        // (Settings redesign) Agents not on this Mac are one quiet line; Codex's row carries its ChatGPT sign-in.
+        XCTAssertFalse(isShown("aere.settings.agents.connectStatus.cursor", in: window), "No row for an agent that isn't here")
+        XCTAssertEqual(agentText("aere.settings.agents.connectMissing", in: window), "Not on this Mac: Gemini CLI, Antigravity, Cursor")
+        XCTAssertTrue(isShown("aere.settings.agents.account.chatgpt.connect", in: window), "Sign in with ChatGPT is on the Codex row")
+        let codexName = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.connectStatus.codex", in: window))
+        let chatGPT = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.account.chatgpt.connect", in: window))
+        XCTAssertLessThan(chatGPT.convert(chatGPT.bounds, to: nil).maxY, codexName.convert(codexName.bounds, to: nil).minY,
+                          "The ChatGPT line sits right under the Codex row")
+        // Codex is connected and takes a skill it doesn't have yet: the page adds it by itself, once.
+        let autoSkill = await waitUntil(timeout: 5) { connector.skills == [.codex] }
+        XCTAssertTrue(autoSkill, "skills: \(connector.skills)")
         XCTAssertTrue(connector.applied.isEmpty)
 
-        // Preview shows the command and the change; nothing is written.
+        // One press: preview, apply, skill; the row turns Connected and its button goes away.
         press("aere.settings.agents.connect.claudeCode", in: window)
-        let card1 = await waitUntil(timeout: 5) { self.isShown("aere.settings.agents.connectCard", in: window) }
-        XCTAssertTrue(card1)
-        XCTAssertEqual(connector.previewed, [.claudeCode])
-        XCTAssertTrue(try XCTUnwrap(agentText("aere.settings.agents.connectPath", in: window)).contains("claude mcp add aere"))
-        XCTAssertTrue(try XCTUnwrap(agentText("aere.settings.agents.connectChange", in: window)).contains("mcp_servers.aere"))
-        XCTAssertTrue(connector.applied.isEmpty)
-        // A press inside the first 0.5 s is ignored.
-        let card = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.connectCard", in: window) as? AgentsInlineCardView)
-        press("aere.settings.agents.connectConfirm", in: window)
-        XCTAssertEqual(card.ignoredPresses, 1)
-        XCTAssertTrue(connector.applied.isEmpty, "Confirm pressed at once did nothing")
-        XCTAssertTrue(isShown("aere.settings.agents.connectCard", in: window))
-        await pause(0.65)
-        press("aere.settings.agents.connectConfirm", in: window)
-        let applied = await waitUntil(timeout: 5) { connector.applied.count == 1 }
-        XCTAssertTrue(applied)
-        XCTAssertEqual(connector.applied.first?.target, .claudeCode)
-        let closed = await waitUntil(timeout: 5) { !self.isShown("aere.settings.agents.connectCard", in: window) }
-        XCTAssertTrue(closed)
+        let connected = await waitUntil(timeout: 5) {
+            self.agentValue("aere.settings.agents.connectStatus.claudeCode", in: window) == "connected"
+        }
+        XCTAssertTrue(connected)
+        XCTAssertEqual(connector.previewed.last, .claudeCode)
+        XCTAssertEqual(connector.applied.map(\.target), [.claudeCode])
+        XCTAssertEqual(connector.skills, [.codex, .claudeCode])
         XCTAssertTrue(try XCTUnwrap(agentValue("aere.settings.agents.connectMessage", in: window)).contains("Claude Code is connected"))
-        // The statuses are read again after an apply.
+        XCTAssertFalse(isShown("aere.settings.agents.connect.claudeCode", in: window))
         let reread = await waitUntil(timeout: 5) { connector.targetsCalls >= 2 }
-        XCTAssertTrue(reread)
+        XCTAssertTrue(reread, "The statuses are read again after connecting")
+        await pause(0.3)
+        XCTAssertEqual(connector.skills, [.codex, .claudeCode], "The skill isn't installed twice")
 
-        // Cancel: apply isn't called. Shows the file path for a file-based target.
-        press("aere.settings.agents.connect.codex", in: window)
-        _ = await waitUntil(timeout: 5) { self.isShown("aere.settings.agents.connectCard", in: window) }
-        XCTAssertTrue(try XCTUnwrap(agentText("aere.settings.agents.connectPath", in: window)).contains(".codex/config.toml"))
-        await pause(0.65)
-        press("aere.settings.agents.connectCancel", in: window)
-        XCTAssertFalse(isShown("aere.settings.agents.connectCard", in: window))
-        XCTAssertEqual(connector.applied.count, 1)
-        // Esc cancels at once (a real key press).
-        press("aere.settings.agents.connect.codex", in: window)
-        _ = await waitUntil(timeout: 5) { self.isShown("aere.settings.agents.connectCard", in: window) }
-        driver.pressKey("\u{1b}", keyCode: 53, in: window)
-        XCTAssertFalse(isShown("aere.settings.agents.connectCard", in: window))
-        XCTAssertEqual(connector.applied.count, 1)
-
-        // An error shows inline in the card, which stays; the next press can try again.
+        // A failed apply is a message; no skill; the button stays for another try.
+        closeUIWindows()
+        connector.statuses = AgentConnectTarget.allCases.map {
+            AgentConnectTargetStatus(target: $0, isInstalled: $0 != .cursor, isConnected: false)
+        }
+        connector.skillsPresent = []
+        let skillsBefore = connector.skills.count
         connector.applyError = FakeAgentConnector.Failure(errorDescription: "disk full")
-        press("aere.settings.agents.connect.codex", in: window)
-        _ = await waitUntil(timeout: 5) { self.isShown("aere.settings.agents.connectCard", in: window) }
-        await pause(0.65)
-        press("aere.settings.agents.connectConfirm", in: window)
-        let failed = await waitUntil(timeout: 5) { (self.agentText("aere.settings.agents.connectError", in: window) ?? "").contains("disk full") }
+        let (second, _) = openAgentsSettings()
+        _ = await waitUntil(timeout: 5) { self.isShown("aere.settings.agents.connect.geminiCLI", in: second) }
+        press("aere.settings.agents.connect.geminiCLI", in: second)
+        let failed = await waitUntil(timeout: 5) { (self.agentValue("aere.settings.agents.connectMessage", in: second) ?? "").contains("disk full") }
         XCTAssertTrue(failed)
-        XCTAssertTrue(isShown("aere.settings.agents.connectCard", in: window))
-        XCTAssertEqual(connector.applied.count, 2)
+        XCTAssertEqual(connector.skills.count, skillsBefore, "No skill for an agent that didn't connect")
+        XCTAssertEqual(agentValue("aere.settings.agents.connectStatus.geminiCLI", in: second), "notConnected")
+        XCTAssertTrue(isShown("aere.settings.agents.connect.geminiCLI", in: second))
         connector.applyError = nil
-        press("aere.settings.agents.connectConfirm", in: window)
-        let retried = await waitUntil(timeout: 5) { connector.applied.count == 3 }
-        XCTAssertTrue(retried)
-        _ = await waitUntil(timeout: 5) { !self.isShown("aere.settings.agents.connectCard", in: window) }
 
-        // Already connected: nothing to confirm.
-        connector.alreadyConnected = true
-        press("aere.settings.agents.connect.codex", in: window)
-        _ = await waitUntil(timeout: 5) { self.isShown("aere.settings.agents.connectCard", in: window) }
-        XCTAssertFalse((driver.findView(identifier: "aere.settings.agents.connectConfirm", in: window) as? NSButton)?.isEnabled ?? true)
-        await pause(0.65)
-        press("aere.settings.agents.connectConfirm", in: window)
-        await pause(0.2)
-        XCTAssertEqual(connector.applied.count, 3)
-        press("aere.settings.agents.connectCancel", in: window)
-        connector.alreadyConnected = false
-
-        // A preview that fails is a message, not a card.
+        // A failed preview is a message too, and nothing is applied.
+        let appliedBefore = connector.applied.count
         connector.previewError = FakeAgentConnector.Failure(errorDescription: "no config folder")
-        press("aere.settings.agents.connect.geminiCLI", in: window)
-        let message = await waitUntil(timeout: 5) { (self.agentValue("aere.settings.agents.connectMessage", in: window) ?? "").contains("no config folder") }
+        press("aere.settings.agents.connect.geminiCLI", in: second)
+        let message = await waitUntil(timeout: 5) { (self.agentValue("aere.settings.agents.connectMessage", in: second) ?? "").contains("no config folder") }
         XCTAssertTrue(message)
-        XCTAssertFalse(isShown("aere.settings.agents.connectCard", in: window))
+        XCTAssertEqual(connector.applied.count, appliedBefore)
         connector.previewError = nil
 
-        // The skill.
-        press("aere.settings.agents.installSkill.claudeCode", in: window)
-        let skill = await waitUntil(timeout: 5) { (self.agentValue("aere.settings.agents.connectMessage", in: window) ?? "").contains("SKILL.md") }
-        XCTAssertTrue(skill)
-        XCTAssertEqual(connector.skills, [.claudeCode])
+        // Connected, but the skill can't be written: connected all the same, and the message says what failed.
+        connector.skillError = FakeAgentConnector.Failure(errorDescription: "read-only folder")
+        press("aere.settings.agents.connect.geminiCLI", in: second)
+        let skillFailed = await waitUntil(timeout: 5) { (self.agentValue("aere.settings.agents.connectMessage", in: second) ?? "").contains("read-only folder") }
+        XCTAssertTrue(skillFailed)
+        XCTAssertEqual(agentValue("aere.settings.agents.connectStatus.geminiCLI", in: second), "connected")
+        connector.skillError = nil
+
+        // Already set up in the agent: no write, but the skill is still added.
+        connector.alreadyConnected = true
+        let applied = connector.applied.count
+        press("aere.settings.agents.connect.claudeCode", in: second)
+        let done = await waitUntil(timeout: 5) { self.agentValue("aere.settings.agents.connectStatus.claudeCode", in: second) == "connected" }
+        XCTAssertTrue(done)
+        XCTAssertEqual(connector.applied.count, applied)
+        XCTAssertEqual(connector.skills.last, .claudeCode)
+        // An agent without a skills folder connects without a skill.
+        connector.alreadyConnected = false
+        let skillCount = connector.skills.count
+        press("aere.settings.agents.connect.antigravity", in: second)
+        let antigravity = await waitUntil(timeout: 5) { self.agentValue("aere.settings.agents.connectStatus.antigravity", in: second) == "connected" }
+        XCTAssertTrue(antigravity)
+        XCTAssertEqual(connector.skills.count, skillCount)
 
         // No connector in this build: a note, no buttons.
         closeUIWindows()
@@ -424,7 +452,7 @@ extension AgentSettingsE2ETests {
         let (other, _) = openAgentsSettings()
         XCTAssertTrue(isShown("aere.settings.agents.connectUnavailable", in: other))
         XCTAssertFalse(isShown("aere.settings.agents.connect.claudeCode", in: other))
-        XCTAssertEqual(agentText("aere.settings.agents.connectUnavailable", in: other), "Connect isn't available in this build.")
+        XCTAssertEqual(agentText("aere.settings.agents.connectUnavailable", in: other), "Connecting agents isn't available in this build.")
     }
 
     // MARK: Signed-in sessions consent
@@ -730,7 +758,7 @@ extension AgentSettingsE2ETests {
         XCTAssertEqual(row.toggle.accessibilityLabel(), "Use your coding agents in Aere")
         XCTAssertNotNil(driver.findView(identifier: "aere.onboarding.agentsToggle", in: window))
         let note = try XCTUnwrap(agentText("aere.onboarding.agentsNote", in: window))
-        XCTAssertTrue(note.contains("Settings ▸ Agents"), note)
+        XCTAssertTrue(note.contains("Settings ▸ AI Agents"), note)
         XCTAssertTrue(note.contains("doesn't sign you in"), note)
         XCTAssertEqual(agentValue("aere.onboarding.agentsToggle", in: window), "off")
 

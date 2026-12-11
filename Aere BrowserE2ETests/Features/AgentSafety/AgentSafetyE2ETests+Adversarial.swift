@@ -344,6 +344,9 @@ extension AgentSafetyE2ETests {
     func testAuditAtTenThousandRowsAndPrivateRows() async throws {
         _ = realRig()
         let session = try await openAgentSession("Claude Code")
+        // Turning Agents on queues the first prune on the main queue (AgentSafety.startPruning); let it run before
+        // the old rows go in, so the explicit prune below is the one that removes them.
+        await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
         let store = try XCTUnwrap(AereAppController.shared.store)
         let secret = "typed-secret-\(UUID().uuidString.prefix(8))"
         let old = Date().addingTimeInterval(-40 * 24 * 3600)

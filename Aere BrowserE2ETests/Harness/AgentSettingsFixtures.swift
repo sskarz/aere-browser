@@ -1,4 +1,5 @@
 @testable import Aere_Browser
+import AppKit
 import Foundation
 
 /// (M18 Phase 4, settings-ui) Fake coding-agent CLIs, fake login shells and fake `AgentConnecting` / grants sources for
@@ -127,6 +128,11 @@ final class FakeAgentConnector: AgentConnecting {
         previewed.append(target)
         if previewDelay > 0 { try? await Task.sleep(nanoseconds: previewDelay) }
         if let previewError { throw previewError }
+        if alreadyConnected {
+            statuses = statuses.map {
+                $0.target == target ? AgentConnectTargetStatus(target: $0.target, isInstalled: true, isConnected: true) : $0
+            }
+        }
         return AgentConnectPreview(target: target, filePath: target == .codex ? "/tmp/fake-home/.codex/config.toml" : nil,
                                    command: target == .claudeCode ? ["claude", "mcp", "add", "aere"] : nil,
                                    changeText: "[mcp_servers.aere]\ncommand = \"aere\"", isAlreadyConnected: alreadyConnected)
@@ -136,12 +142,23 @@ final class FakeAgentConnector: AgentConnecting {
         applied.append(preview)
         if applyDelay > 0 { try? await Task.sleep(nanoseconds: applyDelay) }
         if let applyError { throw applyError }
+        // Like the real connector: the next `targets()` reads the agent as connected.
+        statuses = statuses.map {
+            $0.target == preview.target ? AgentConnectTargetStatus(target: $0.target, isInstalled: true, isConnected: true) : $0
+        }
     }
 
     func installSkill(for target: AgentConnectTarget) async throws -> String {
         skills.append(target)
         if let skillError { throw skillError }
         return "/tmp/fake-home/skills/\(target.rawValue)/SKILL.md"
+    }
+
+    /// Agents whose skill is already there (an installed one counts too).
+    var skillsPresent: Set<AgentConnectTarget> = []
+
+    func hasSkill(for target: AgentConnectTarget) async -> Bool {
+        skillsPresent.contains(target) || skills.contains(target)
     }
 }
 
@@ -215,5 +232,42 @@ final class FakeGrantsSource: AgentGrantEditing, AgentAuditReading {
         cleared += 1
         clearedSince.append(since)
         audit = since.map { date in audit.filter { $0.at < date } } ?? []
+    }
+}
+
+/// (Settings redesign 2026-12-11) Both parts of Accounts — the ChatGPT line on the Codex row and the advanced "Other AI
+/// services" — stacked in one view, so the credentials UI tests drive every row as before.
+@MainActor
+final class AccountsBothPartsView: NSView {
+    let signIns: AgentAccountsSectionView
+    let keys: AgentAccountsSectionView
+
+    override init(frame frameRect: NSRect) {
+        signIns = AgentAccountsSectionView(frame: .zero, part: .chatGPT)
+        keys = AgentAccountsSectionView(frame: .zero, part: .keys)
+        super.init(frame: frameRect)
+        [signIns, keys].forEach(addSubview)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+
+    var onNeedsRelayout: (() -> Void)? {
+        get { signIns.onNeedsRelayout }
+        set { signIns.onNeedsRelayout = newValue; keys.onNeedsRelayout = newValue }
+    }
+
+    func refresh() { signIns.refresh(); keys.refresh() }
+
+    func height(forWidth width: CGFloat) -> CGFloat {
+        signIns.height(forWidth: width) + 24 + keys.height(forWidth: width)
+    }
+
+    override func layout() {
+        super.layout()
+        let top = signIns.height(forWidth: bounds.width)
+        signIns.frame = NSRect(x: 0, y: 0, width: bounds.width, height: top)
+        keys.frame = NSRect(x: 0, y: top + 24, width: bounds.width, height: keys.height(forWidth: bounds.width))
     }
 }
