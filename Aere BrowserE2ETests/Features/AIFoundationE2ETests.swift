@@ -90,7 +90,7 @@ final class AIFoundationE2ETests: AereE2ETestCase {
                 XCTAssertNotNil(driver.findView(identifier: id, in: window), id)
             }
             let note = try XCTUnwrap(driver.findView(identifier: "aere.settings.ai.note", in: window) as? NSTextField)
-            XCTAssertTrue(note.stringValue.contains("On this Mac only"))
+            XCTAssertTrue(note.stringValue.contains("entirely on this Mac"))
             XCTAssertEqual(statusValue(window), "turnedOff")
             XCTAssertEqual((driver.findView(identifier: "aere.settings.ai.status", in: window) as? NSTextField)?.stringValue,
                            "Status: Off")
@@ -103,12 +103,11 @@ final class AIFoundationE2ETests: AereE2ETestCase {
             lowView.layoutSubtreeIfNeeded()
             let page = try XCTUnwrap(driver.findView(identifier: "aere.settings.page.ai", in: lowWindow) as? AISettingsPageView)
             page.refresh()
-            let groups = page.subviews.compactMap { ($0 as? NSTextField)?.stringValue }.filter { $0.hasPrefix("On their own") }
-            XCTAssertEqual(groups, ["On their own · on power or battery ≥ 50 % · paused now: battery at 30 %"])
+            let groups = page.subviews.compactMap { ($0 as? NSTextField)?.stringValue }.filter { $0.hasPrefix("Automatically") }
+            XCTAssertEqual(groups, ["Automatically · only when plugged in or above 50 % battery · paused now: battery at 30 %"])
             XCTAssertEqual(AISettingsPageView.pausedReason(nil), nil)
-            // Seven tabs fit the window.
-            let strip = AereSettingsTabsView.tabWidth * CGFloat(AereSettingsTabsView.pages.count) + 4 * CGFloat(AereSettingsTabsView.pages.count - 1)
-            XCTAssertLessThanOrEqual(strip, AereSettingsTabsView.width)
+            // Every tab fits the sidebar, which fits the window's shortest height.
+            XCTAssertLessThanOrEqual(AereSettingsTabsView.sidebarHeight, AereSettingsTabsView.minimumContentHeight)
         }
         // The test host's executable never contains the server-side model's name (the ai-guard script checks the
         // sources; this checks what was built).

@@ -19,19 +19,19 @@ import AppKit
 import Foundation
 
 final class AISettingsPageView: NSView, AereSettingsPage, NSTextFieldDelegate {
-    private let titleLabel = ScribbleLabels.title("AI", size: 26)
+    private let titleLabel = ScribbleLabels.title("On-Device AI", size: 26)
     private(set) var enabledToggle: ScribbleToggle!
     private let enabledLabel = ScribbleLabels.body("Use on-device AI", size: 13, swatch: .ink, weight: .medium)
-    let noteLabel = ScribbleLabels.body("On this Mac only — Apple's on-device model; nothing is sent to Apple's servers.",
+    let noteLabel = ScribbleLabels.body("Smart features that run entirely on this Mac with Apple's built-in model. Nothing is sent anywhere.",
                                         size: 12, swatch: .inkSecondary)
     let statusLabel = ScribbleLabels.body("", size: 12, swatch: .inkSecondary)
     private(set) var systemSettingsButton: ScribbleNSButton!
-    /// (#1407) Features in groups, two tiles per row (they were one long column taller than a laptop screen).
+    /// (#1407) Features in groups, three tiles per row (they were one long column taller than a laptop screen).
     static let featureGroups: [(title: String, features: [AIFeature])] = {
         var groups: [(title: String, features: [AIFeature])] = [
             ("When you ask", [.tidyTabs, .tidyTitles, .summarise, .askPage, .linkPreview, .askTabsHistory]),
             ("History", [.historySearch, .historyPageText]),
-            ("On their own · on power or battery ≥ 50 %", [.tidyTitlesAutomatic, .tidyDownloads, .spaceSuggest]),
+            ("Automatically · only when plugged in or above 50 % battery", [.tidyTitlesAutomatic, .tidyDownloads, .spaceSuggest]),
         ]
         let placed = Set(groups.flatMap(\.features))
         let rest = AIFeature.allCases.filter { !placed.contains($0) }
@@ -238,7 +238,7 @@ final class AISettingsPageView: NSView, AereSettingsPage, NSTextFieldDelegate {
     /// The page's height at the Settings window's width.
     static func height() -> CGFloat {
         if let cachedHeight { return cachedHeight }
-        let page = AISettingsPageView(frame: NSRect(x: 0, y: 0, width: AereSettingsTabsView.width, height: 1000))
+        let page = AISettingsPageView(frame: NSRect(x: 0, y: 0, width: AereSettingsTabsView.pageWidth, height: 1000))
         let value = ceil(page.plan(applying: false)) + 24
         cachedHeight = value
         return value
@@ -278,9 +278,10 @@ final class AISettingsPageView: NSView, AereSettingsPage, NSTextFieldDelegate {
             y += 34 + 10
         }
 
-        // Feature groups: two tiles per row.
+        // Feature groups: three tiles per row (the page is as wide as the window right of the sidebar).
+        let perRow = 3
         let gap: CGFloat = 16
-        let column = floor((width - gap) / 2)
+        let column = floor((width - CGFloat(perRow - 1) * gap) / CGFloat(perRow))
         for (index, group) in Self.featureGroups.enumerated() {
             y += 12
             let label = groupLabels[index]
@@ -289,7 +290,7 @@ final class AISettingsPageView: NSView, AereSettingsPage, NSTextFieldDelegate {
             y += labelHeight + 8
             var rowStart = 0
             while rowStart < group.features.count {
-                let row = Array(group.features[rowStart..<min(rowStart + 2, group.features.count)])
+                let row = Array(group.features[rowStart..<min(rowStart + perRow, group.features.count)])
                 var rowHeight: CGFloat = 24
                 for (slot, feature) in row.enumerated() {
                     let cx = x + CGFloat(slot) * (column + gap)
@@ -305,7 +306,7 @@ final class AISettingsPageView: NSView, AereSettingsPage, NSTextFieldDelegate {
                     rowHeight = max(rowHeight, detailTop + detailHeight - y)
                 }
                 y += rowHeight + 12
-                rowStart += 2
+                rowStart += perRow
             }
         }
 

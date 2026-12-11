@@ -58,7 +58,7 @@ final class AgentsActiveSessionsSection: AgentsSectionView {
         runCard = AgentsInlineCardView(identifier: "aere.settings.agents.runCard", primaryID: "aere.settings.agents.runAllow",
                                        primaryTitle: "Allow run", secondaryID: "aere.settings.agents.runCancel",
                                        secondaryTitle: "Cancel")
-        super.init(title: "Active sessions", identifier: "aere.settings.agents.activeSessions")
+        super.init(title: "Running now", identifier: "aere.settings.agents.activeSessions")
         ScribbleLabels.identify(emptyLabel, "aere.settings.agents.activeSessionsEmpty")
         ScribbleLabels.identify(noteLabel, "aere.settings.agents.activeSessionsNote")
         AgentsLayout.wrap(emptyLabel)

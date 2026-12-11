@@ -42,7 +42,7 @@ final class AgentsInstalledSection: AgentsSectionView {
 
     init() {
         refreshButton = ScribbleNSButton.make("Check again", identifier: "aere.settings.agents.detectRefresh", target: nil, action: nil)
-        super.init(title: "Installed agents", identifier: "aere.settings.agents.installed")
+        super.init(title: "Agent programs on this Mac", identifier: "aere.settings.agents.installed")
         refreshButton.target = self
         refreshButton.action = #selector(refreshPressed)
         AgentsLayout.wrap(noteLabel)

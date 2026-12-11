@@ -367,7 +367,7 @@ extension AgentMonitorE2ETests {
         _ = monitorViewRig()
         XCTAssertTrue(AereSettings.shared.agentsShowMonitor, "on by default")
         // The switch on Settings ▸ Agents.
-        let page = AgentsSettingsPageView(frame: NSRect(x: 0, y: 0, width: AereSettingsTabsView.width, height: 900))
+        let page = AgentsSettingsPageView(frame: NSRect(x: 0, y: 0, width: AereSettingsTabsView.pageWidth, height: 900))
         page.layoutSubtreeIfNeeded()
         let toggle = try XCTUnwrap(page.monitor.toggle)
         XCTAssertEqual(toggle.identifier?.rawValue, "aere.settings.agents.showMonitor")
