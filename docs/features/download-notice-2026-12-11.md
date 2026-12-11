@@ -6,15 +6,15 @@ The ring on the Downloads button (`download-activity-2026-12-10.md`) stays. Two 
 
 ## 1. The flight (`DownloadFlightView`, `aere.downloadFlight`)
 
-When a download starts, the file pops out of the middle of the page as a small dog-eared paper slip (ink outline, checker shadow, its extension inked on it: `DownloadSlipPainter`), hops with an overshoot and a puff of ink, then is thrown along a hand-drawn **dotted ink arc** into the Downloads button, spinning and shrinking; the trail is wiped up behind it. The button **gulps** it (`DownloadsActivityButton.gulp()`: a damped squash and stretch, 0.45 s).
+When a download starts, the file pops out of the middle of the page as a dog-eared paper slip (about 37 × 48 pt at the start) (ink outline, checker shadow, its extension inked on it: `DownloadSlipPainter`; the extension fades as the done tick is drawn over it), hops with an overshoot and a puff of ink, then is thrown along a hand-drawn **dotted ink arc** into the Downloads button, spinning and shrinking; the trail is wiped up behind it. The button **gulps** it (`DownloadsActivityButton.gulp()`: a damped squash and stretch, 0.45 s).
 
 | Time | What moves |
 |---|---|
-| 0 – 0.18 s | pop: scale 0 → 1.15 → 1, 9 pt hop, ink puff |
-| 0.18 – 0.78 s | throw: S-curve along a quadratic arc that rises over the page, scale 1 → 0.52, a turn and a wobble; the dotted trail follows (the last half of the way stays visible) |
-| 0.78 – 0.9 s | landing: the slip dives into the button and fades; the trail is wiped up; the button gulps and the tag springs out |
+| 0 – 0.22 s | pop: scale 0 → 1.15 → 1, 9 pt hop, ink puff |
+| 0.22 – 0.96 s | throw: S-curve along a quadratic arc that rises over the page, scale 1 → 0.52, a turn and a wobble; the dotted trail follows (the last half of the way stays visible) |
+| 0.96 – 1.1 s | landing: the slip dives into the button and fades; the trail is wiped up; the button gulps and the tag springs out |
 
-The view covers only the arc's bounds and is removed when the flight ends. It draws at the display's rate up to 60 fps for its 0.9 s (a slip crossing the window at 30 fps read as jumps); everything else in the notice stays at ≤ 30 fps.
+The view covers only the arc's bounds and is removed when the flight ends. It draws at the display's rate up to 60 fps for its 1.1 s (a slip crossing the window at 30 fps read as jumps); everything else in the notice stays at ≤ 30 fps.
 
 ## 2. The tag (`DownloadTagView`, `aere.downloadTag`, value `hidden` / `running` / `done`)
 

@@ -229,7 +229,8 @@ extension BrowserShellE2ETests {
             saveSnapshot(window: window, String(format: "download-notice-frame-%03d", frame))
             frame += 1
         }
-        for _ in 0..<6 { shot() }
+        for _ in 0..<4 { shot() }
+        let button = root.sidebar.downloadsButton
         // The flight.
         let card = root.container.convert(root.container.cardRect, to: root)
         let from = CGPoint(x: card.midX, y: card.minY + card.height * 0.42)
@@ -242,6 +243,7 @@ extension BrowserShellE2ETests {
             t += 1.0 / 30
         }
         flight.removeFromSuperview()
+        button.show(.downloading(count: 1, progress: 0.08), landed: false)
         // The tag springs out, then the line fills.
         let tag = root.downloadTag
         var content = DownloadTagView.Content(phase: .running, title: "Downloading", detail: "field-notes-2026.pdf",
@@ -259,9 +261,11 @@ extension BrowserShellE2ETests {
         for step in 0..<24 {
             content.progress = 0.08 + 0.92 * Double(step) / 23
             tag.update(content)
+            button.show(.downloading(count: 1, progress: content.progress), landed: false)
             shot()
         }
-        // Done: the tick is drawn and the ink bursts.
+        // Done: the tick is drawn and the ink bursts; the button keeps its red "new file" dot.
+        button.show(.unseen(count: 1), landed: false)
         tag.present(.init(phase: .done, title: "Saved to Downloads", detail: "field-notes-2026.pdf", progress: 1,
                           badge: "PDF"))
         tag.pinMotionForFrames(spring: false, stamp: true)
@@ -273,7 +277,17 @@ extension BrowserShellE2ETests {
         }
         tag.timeOverride = nil
         tag.pinMotionForFrames(spring: false, stamp: false)
-        for _ in 0..<30 { shot() }
+        for _ in 0..<24 { shot() }
+        // It folds back into the button.
+        tag.pinMotionForFrames(spring: false, stamp: false, fold: true)
+        t = 0
+        while t < DownloadTagView.foldDuration {
+            tag.timeOverride = t
+            shot()
+            t += 1.0 / 30
+        }
+        tag.timeOverride = nil
         tag.fold()
+        for _ in 0..<12 { shot() }
     }
 }

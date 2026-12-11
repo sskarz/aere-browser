@@ -21,7 +21,7 @@
 //  Only the window in front announces (another window that lists the same download keeps just the ring), and not
 //  while a card is laid over the window. Motion as the rest of Scribble: one-shots and only while visible; the tag
 //  ticks at ≤ 30 fps (its outline boils at 8 drawings a second), the flight at the display's rate up to 60 fps for
-//  its 0.9 s (a slip crossing the window at 30 fps reads as jumps). Reduce Motion and the test host: no flight, no
+//  its 1.1 s (a slip crossing the window at 30 fps reads as jumps). Reduce Motion and the test host: no flight, no
 //  spring, no boil; the tag just appears and goes. `timeOverride` pins frames (tests, recordings).
 //
 
@@ -105,9 +105,12 @@ enum DownloadSlipPainter {
             ])
             let textSize = text.size()
             let origin = CGPoint(x: rect.midX - textSize.width / 2, y: rect.minY + rect.height * 0.6 - textSize.height / 2)
+            ctx.saveGState()
+            ctx.setAlpha(CGFloat(1 - 0.85 * min(1, check * 1.6)))  // the tick takes its place once done
             NSGraphicsContext.saveGraphicsState()
             text.draw(at: origin)
             NSGraphicsContext.restoreGraphicsState()
+            ctx.restoreGState()
         } else {
             let y = rect.minY + rect.height * 0.66
             let line = ScribblePen.linePoints(from: CGPoint(x: rect.minX + rect.width * 0.18, y: y),
@@ -174,10 +177,10 @@ enum DownloadNoticeMotion {
 /// The slip thrown from the page into the Downloads button along a dotted ink arc. One-shot; removes itself.
 final class DownloadFlightView: FlippedDrawnView {
     static let identifier = "aere.downloadFlight"
-    /// The whole flight: pop and hop (0.18 s), the throw (0.6 s), the landing (0.12 s).
-    nonisolated static let duration: Double = 0.9
-    nonisolated static let popEnd: Double = 0.18
-    nonisolated static let flyEnd: Double = 0.78
+    /// The whole flight: pop and hop (0.22 s), the throw (0.74 s), the landing (0.14 s).
+    nonisolated static let duration: Double = 1.1
+    nonisolated static let popEnd: Double = 0.22
+    nonisolated static let flyEnd: Double = 0.96
 
     /// What the flight looks like at `t` seconds (pure, for tests).
     nonisolated struct Pose: Equatable {
@@ -352,7 +355,7 @@ final class DownloadFlightView: FlippedDrawnView {
         ctx.setAlpha(pose.alpha)
         ctx.translateBy(x: at.x, y: at.y + pose.lift)
         ctx.rotate(by: pose.tilt)
-        ctx.scaleBy(x: pose.scale * 1.25, y: pose.scale * 1.25)
+        ctx.scaleBy(x: pose.scale * 1.7, y: pose.scale * 1.7)
         DownloadSlipPainter.draw(ctx, in: CGRect(x: -size.width / 2, y: -size.height / 2, width: size.width, height: size.height),
                                  badge: badge, seed: seed, dark: dark)
         ctx.restoreGState()
@@ -411,7 +414,7 @@ final class DownloadTagView: FlippedDrawnView {
     static let cardSize = NSSize(width: 228, height: 59)
     static let tailLength: CGFloat = 9
     /// Room round the card for the spring's overshoot and the ink burst.
-    static let margin: CGFloat = 16
+    static let margin: CGFloat = 30
     /// How long the tag stays out before it folds into the button (running / done). Tests change them.
     static var runningHold: TimeInterval = 3.5
     static var doneHold: TimeInterval = 4.5
@@ -558,10 +561,10 @@ final class DownloadTagView: FlippedDrawnView {
     }
 
     /// Recordings: marks the spring and / or the done stamp as playing, so `timeOverride` frames show them.
-    func pinMotionForFrames(spring: Bool, stamp: Bool) {
+    func pinMotionForFrames(spring: Bool, stamp: Bool, fold: Bool = false) {
         springStart = spring ? CACurrentMediaTime() : nil
         stampStart = stamp ? CACurrentMediaTime() : nil
-        foldStart = nil
+        foldStart = fold ? CACurrentMediaTime() : nil
         needsDisplay = true
     }
 
@@ -662,7 +665,7 @@ final class DownloadTagView: FlippedDrawnView {
         var pose = Pose()
         pose.scale = CGFloat(f < 0.55 ? 0.35 + 0.73 * ScribbleEase.easeOut(f / 0.55)
                              : 1.08 - 0.08 * ScribbleEase.smooth((f - 0.55) / 0.45))
-        pose.alpha = CGFloat(min(1, f / 0.3))
+        pose.alpha = CGFloat(min(1, 0.45 + f / 0.25))
         pose.tilt = CGFloat(-0.09 * (1 - f) * cos(f * .pi * 2.5))
         return pose
     }
