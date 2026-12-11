@@ -59,11 +59,11 @@ One time (**done 2026-12-10**: key in the owner's login Keychain, account `ed255
 1. Create the signing key: `generate_keys` (in `~/Library/Developer/Xcode/DerivedData/*/SourcePackages/artifacts/sparkle/Sparkle/bin/`, or `/tmp/aere-release-dd/SourcePackages/artifacts/sparkle/Sparkle/bin/` after a Release build). It stores the private key in your login Keychain and prints the public key.
 2. Back it up: `generate_keys -x ~/aere-sparkle-private-key` and keep that file somewhere safe and offline (losing it means old installs can never update).
 3. Put the printed public key into `SUPublicEDKey` in `Aere Browser/Info.plist` and commit. From then on Release builds (not Dev, not tests) check for updates.
-4. For other people's Macs: join the Apple Developer Program, make a *Developer ID Application* certificate and build with `AERE_SIGN_IDENTITY="Developer ID Application: …" tools/make-aere-browser-dmg.sh`, then `xcrun notarytool submit dist/Aere-Browser-<v>-<b>.dmg --keychain-profile <profile> --wait` and `xcrun stapler staple dist/Aere-Browser-<v>-<b>.dmg`. Without this, Gatekeeper rejects the app elsewhere (an Apple Development signature only runs on this Mac).
+4. For other people's Macs (#1412): a *Developer ID Application* certificate (Xcode ▸ Settings ▸ Accounts ▸ Manage Certificates ▸ + ▸ Developer ID Application; only the Account Holder can make one) and notary credentials stored once under the profile name `aere-notary`: `xcrun notarytool store-credentials aere-notary --apple-id <Apple ID> --team-id <team id>` (asks for an app-specific password from account.apple.com). From then on `tools/make-aere-browser-dmg.sh` picks the Developer ID identity by itself, re-signs every piece of code inside the app with it (hardened runtime, secure timestamp), notarizes the dmg, staples the ticket and checks it with `spctl`. Other profile: `AERE_NOTARY_PROFILE=<name>`. Without a Developer ID identity it signs with Apple Development, skips notarization and warns: Gatekeeper on another Mac then says "Apple could not verify … is free of malware" (betas 1–7).
 
 Each release:
 1. `tools/bump-version.sh patch` (or minor / major), commit on `main`.
-2. `tools/make-aere-browser-dmg.sh` → `dist/Aere-Browser-<version>-<build>.dmg` (notarize and staple it, see above).
+2. `tools/make-aere-browser-dmg.sh` → `dist/Aere-Browser-<version>-<build>.dmg`, notarized and stapled when a Developer ID identity exists (see above).
 3. Make the appcast: `tools/update-appcast.sh dist/Aere-Browser-<v>-<b>.dmg <tag> [notes.md]` (what beta releases use, below). By hand instead: `generate_appcast dist/` (signs each archive with your Keychain key and writes `dist/appcast.xml`; keep older dmgs in `dist/` if you want deltas). For a single file: `sign_update dist/Aere-Browser-<v>-<b>.dmg` and paste the `sparkle:edSignature` and `length` into an `<item>`.
 4. Create the GitHub release with both files, so `releases/latest/download/appcast.xml` resolves:
    `gh release create v<version> dist/Aere-Browser-<version>-<build>.dmg dist/appcast.xml --title "Aere Browser <version>" --notes "…"`
@@ -86,4 +86,4 @@ Published: beta 1 (build 579, 2026-12-09), beta 2 (build 581, 2026-12-10: both g
 
 ## Not verified
 
-A real update round trip: beta 5 is the first build that checks; the first real update is beta 5 → beta 6. Notarization and a Developer ID signature (Sparkle requires the new app to be signed by the same team as the installed one; every beta is signed with the same Apple Development certificate).
+A real update round trip: beta 5 is the first build that checks; the first real update is beta 5 → beta 6. A notarized build on another Mac. The Developer ID switch keeps the Team ID (UK7W47N4TX), which is what Sparkle compares, but the first Developer ID build reaching betas 5–7 through Sparkle is untested; if it fails, those users install it by hand once.

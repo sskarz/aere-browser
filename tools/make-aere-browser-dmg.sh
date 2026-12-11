@@ -2,26 +2,44 @@
 # Builds a universal (arm64 + x86_64) Release "Aere Browser.app" (the Release identity: bundle id
 # com.sanskarthapa.Aere-Browser, never the Dev one — AERE_FLAVOR=release is passed explicitly) without the debugger
 # entitlement (get-task-allow) and packages it as dist/Aere-Browser-<version>-<build>.dmg
-# (app + /Applications link). Signs with the first available signing identity, or with
-# $AERE_SIGN_IDENTITY when set (e.g. a "Developer ID Application" identity for notarized
-# distribution). Does not launch, install or notarize anything.
+# (app + /Applications link). Signs with $AERE_SIGN_IDENTITY when set, else a "Developer ID Application" identity
+# when the keychain has one, else the first signing identity. Every piece of code inside the app (Sparkle's
+# XPC services / Autoupdate / Updater.app) is re-signed inside-out with that identity,
+# the hardened runtime and a secure timestamp, because notarization refuses Sparkle's ad-hoc signatures.
+# With a Developer ID identity the dmg is then notarized (`xcrun notarytool`, keychain profile $AERE_NOTARY_PROFILE,
+# default "aere-notary") and stapled, so it opens on other Macs without the "Apple could not verify" warning.
+# --no-notarize skips that (local experiments only). Does not launch or install anything.
 #
 # Versions: the marketing version (CFBundleShortVersionString) is the first line of the VERSION file (x.y.z, see
 # tools/bump-version.sh); the build number (CFBundleVersion) is `git rev-list --count HEAD` (+ 576 on the squashed public
 # history, see SQUASHED_ROOT), which only goes up while releases are cut from one history. A build number must map to one commit, so the script refuses to build with
 # uncommitted changes to tracked files unless --allow-dirty is given (local experiments only; never publish those).
 set -euo pipefail
+# Checks read a command's whole output into a string, never `cmd | grep -q`: under pipefail grep -q exits at the
+# first match, the writer gets SIGPIPE and the pipeline fails even though the text was found.
 
 ROOT="${0:A:h:h}"
 cd "$ROOT"
 
 ALLOW_DIRTY=0
+NOTARIZE=1
 for arg in "$@"; do
   case "$arg" in
     --allow-dirty) ALLOW_DIRTY=1 ;;
-    *) echo "usage: $0 [--allow-dirty]" >&2; exit 64 ;;
+    --no-notarize) NOTARIZE=0 ;;
+    *) echo "usage: $0 [--allow-dirty] [--no-notarize]" >&2; exit 64 ;;
   esac
 done
+
+IDENTITIES="$(security find-identity -v -p codesigning)"
+IDENTITY="${AERE_SIGN_IDENTITY:-$(print -r -- "$IDENTITIES" | awk -F'"' '/"Developer ID Application:/ {print $2; exit}')}"
+[[ -n "$IDENTITY" ]] || IDENTITY="$(print -r -- "$IDENTITIES" | awk -F'"' 'NR==1 {print $2}')"
+[[ -n "$IDENTITY" ]] || { echo "error: no code signing identity in the keychain" >&2; exit 1; }
+NOTARY_PROFILE="${AERE_NOTARY_PROFILE:-aere-notary}"
+if [[ "$IDENTITY" != "Developer ID Application:"* ]]; then
+  echo "warning: signing with '$IDENTITY', not a Developer ID Application identity: the dmg will not be notarized and other Macs will refuse it" >&2
+  NOTARIZE=0
+fi
 
 [[ -f VERSION ]] || { echo "error: VERSION file missing" >&2; exit 1; }
 MARKETING="$(head -n1 VERSION | tr -d '[:space:]')"
@@ -80,11 +98,32 @@ if [[ ! -d "$APP/Contents/Frameworks/Sparkle.framework" ]]; then
   echo "error: Sparkle.framework is not embedded in the app" >&2; exit 1
 fi
 
+# Re-sign inside-out: bare executables, then bundles deepest first (find -depth), then the app with its own
+# entitlements. --preserve-metadata keeps each piece's identifier, entitlements and flags (Sparkle's Downloader.xpc
+# entitlements).
+echo "==> Re-signing nested code with: $IDENTITY"
+resign() { codesign --force --sign "$IDENTITY" --options runtime --timestamp --preserve-metadata=identifier,entitlements,flags "$1"; }
+SPARKLE_B="$APP/Contents/Frameworks/Sparkle.framework/Versions/B"
+[[ -f "$SPARKLE_B/Autoupdate" ]] && resign "$SPARKLE_B/Autoupdate"
+find "$APP/Contents" -depth -type d \( -name '*.xpc' -o -name '*.app' -o -name '*.appex' -o -name '*.framework' \) -print0 |
+  while IFS= read -r -d '' bundle; do resign "$bundle"; done
+find "$APP/Contents" -type f -name '*.dylib' -print0 | while IFS= read -r -d '' lib; do resign "$lib"; done
+resign "$APP"
+if [[ "$IDENTITY" == "Developer ID Application:"* ]]; then
+  # Nothing inside may keep an ad-hoc or Apple Development signature: notarization refuses both.
+  find "$APP" -type f -perm -u+x -print0 | while IFS= read -r -d '' exe; do
+    [[ "$(file -b "$exe")" == *Mach-O* ]] || continue
+    if [[ "$(codesign -d --verbose=2 "$exe" 2>&1)" != *$'\n'"Authority=Developer ID Application:"* ]]; then
+      echo "error: $exe is not signed with the Developer ID identity" >&2; exit 1
+    fi
+  done
+fi
+
 echo "==> Verifying app signature"
 codesign --verify --deep --strict --verbose=2 "$APP"
 codesign -d --verbose=2 "$APP" 2>&1 | grep -E '^(Authority|TeamIdentifier|Runtime Version|flags)' || true
 lipo -info "$APP/Contents/MacOS/Aere Browser"
-if codesign -d --entitlements :- "$APP" 2>/dev/null | grep -q get-task-allow; then
+if [[ "$(codesign -d --entitlements :- "$APP" 2>/dev/null)" == *get-task-allow* ]]; then
   echo "error: get-task-allow is still in the app's entitlements" >&2; exit 1
 fi
 
@@ -102,11 +141,31 @@ rm -f "$DMG"
 echo "==> Creating $DMG"
 hdiutil create -volname "Aere Browser" -srcfolder "$STAGE" -ov -format UDZO -fs APFS "$DMG" >/dev/null
 
-IDENTITY="${AERE_SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk -F'"' 'NR==1 {print $2}')}"
-if [[ -n "$IDENTITY" ]]; then
-  echo "==> Signing dmg with: $IDENTITY"
-  codesign --force --sign "$IDENTITY" --timestamp=none "$DMG"
-  codesign --verify --verbose=2 "$DMG"
+echo "==> Signing dmg with: $IDENTITY"
+codesign --force --sign "$IDENTITY" --timestamp "$DMG"
+codesign --verify --verbose=2 "$DMG"
+
+if (( NOTARIZE )); then
+  echo "==> Notarizing $DMG (keychain profile '$NOTARY_PROFILE'; usually 1–10 minutes)"
+  if ! xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY_PROFILE" --wait --output-format json > "$STAGE/notary.json"; then
+    cat "$STAGE/notary.json" >&2
+    echo "error: notarization failed. No credentials? Run once:" >&2
+    echo "  xcrun notarytool store-credentials $NOTARY_PROFILE --apple-id <Apple ID> --team-id <team id>" >&2
+    exit 1
+  fi
+  STATUS="$(/usr/bin/plutil -extract status raw "$STAGE/notary.json" 2>/dev/null || true)"
+  SUBMISSION="$(/usr/bin/plutil -extract id raw "$STAGE/notary.json" 2>/dev/null || true)"
+  if [[ "$STATUS" != "Accepted" ]]; then
+    echo "error: notarization status '$STATUS'; Apple's log:" >&2
+    [[ -n "$SUBMISSION" ]] && xcrun notarytool log "$SUBMISSION" --keychain-profile "$NOTARY_PROFILE" >&2
+    exit 1
+  fi
+  echo "==> Stapling"
+  xcrun stapler staple "$DMG"
+  xcrun stapler validate "$DMG"
+  spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG"
+else
+  echo "warning: not notarized; Gatekeeper on other Macs will refuse this dmg" >&2
 fi
 
 echo "==> Verifying dmg"
