@@ -489,6 +489,15 @@ class ScribbleIconButton: ScribbleDrawnButton {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    /// (2026-12-10) The tooltip follows the label. It used to be set once in `init`, so a button relabelled later
+    /// (a finished download's "Show in Finder", Play / Pause, Mute / Unmute, Cancel / Close) kept showing its first
+    /// label on hover. A tooltip set on purpose to something else (with a shortcut, say) is left alone.
+    override func setAccessibilityLabel(_ label: String?) {
+        let mirrored = toolTip == nil || toolTip == accessibilityLabel()
+        super.setAccessibilityLabel(label)
+        if mirrored { toolTip = label }
+    }
+
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
     override var intrinsicContentSize: NSSize { NSSize(width: 28, height: 28) }

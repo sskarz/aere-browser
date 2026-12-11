@@ -126,7 +126,8 @@ final class SidebarView: FlippedDrawnView {
     private let spaceSwitcher = NSView()
     let newSpaceButton = ScribbleIconButton(glyph: .plus, identifier: "aere.newSpaceButton", label: "New Space")
     let archiveButton = ScribbleIconButton(glyph: .archive, identifier: "aere.archivedTabsButton", label: "Archived Tabs")
-    let downloadsButton = ScribbleIconButton(glyph: .download, identifier: "aere.downloadsButton", label: "Downloads")
+    /// (2026-12-10) Draws this window's download activity around its arrow (`DownloadsActivityButton`).
+    let downloadsButton = DownloadsActivityButton()
     /// Page tools over the right end of the address pill.
     let readerModeButton = ScribbleIconButton(glyph: .reader, identifier: "aere.readerModeButton", label: "Reader")
     let sitePermissionsButton = ScribbleIconButton(glyph: .sliders, identifier: "aere.sitePermissionsButton",

@@ -33,6 +33,13 @@ final class ScribbleToggle: ScribbleDrawnButton {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    /// (2026-12-10) The tooltip follows a later relabel, as `ScribbleIconButton`'s does.
+    override func setAccessibilityLabel(_ label: String?) {
+        let mirrored = toolTip == nil || toolTip == accessibilityLabel()
+        super.setAccessibilityLabel(label)
+        if mirrored { toolTip = label }
+    }
+
     var isOn: Bool {
         get { state == .on }
         set { state = newValue ? .on : .off }
