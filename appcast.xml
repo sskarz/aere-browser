@@ -5,34 +5,16 @@
         <link>https://raw.githubusercontent.com/sskarz/aere-browser/main/appcast.xml</link>
         <language>en</language>
         <item>
-            <title>Aere Browser 1.0.0 (v1.0.0-beta.10)</title>
-            <pubDate>Fri, 11 Dec 2026 07:17:46 +0000</pubDate>
-            <sparkle:version>601</sparkle:version>
+            <title>Aere Browser 1.0.0 (v1.0.0-beta.11)</title>
+            <pubDate>Fri, 11 Dec 2026 08:41:44 +0000</pubDate>
+            <sparkle:version>603</sparkle:version>
             <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.10</link>
-            <description sparkle:format="markdown"><![CDATA[## Beta 10
-
-- **Command Bar answers find your tabs.** Questions like "which tab had the pasta recipe?" now find the right tab far more often (11 of 12 in testing, was 3), and a tab that shares a word with your question counts. History meaning search uses the same fix.
-- **Settings ▸ AI says when automatic AI is paused** (battery below 50 %, Low Power Mode, or a hot Mac) instead of skipping silently.
-- Every on-device AI feature was checked against Apple's real on-device model with everyday inputs.
+            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.11</link>
+            <description sparkle:format="markdown"><![CDATA[- Videos pop into the miniplayer when the window leaves the screen (another desktop, hidden, minimised).
+- Resize the miniplayer from its corners; pinch works while another app is in front.
 ]]></description>
-            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.10/Aere-Browser-1.0.0-601.dmg" length="15628237" type="application/octet-stream" sparkle:edSignature="mnN1RDYlodGQkl3TVA8pbVOnC+2Qctn8H7oeKe3/7M1bMcjrjRUUSRv7Lei2qUcgBvBSGHVFR4pfleISJWCvAA=="/>
-        </item>
-        <item>
-            <title>Aere Browser 1.0.0 (v1.0.0-beta.9)</title>
-            <pubDate>Fri, 11 Dec 2026 06:50:38 +0000</pubDate>
-            <sparkle:version>598</sparkle:version>
-            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.9</link>
-            <description sparkle:format="markdown"><![CDATA[## Beta 9
-
-- **Tidy Tabs works on small Todays.** With fewer than 12 tabs the on-device model now reads the tabs itself; before, a small Today never reached the model and reported "Tidied 0 tabs into 0 folders". When nothing belongs together it now says so and moves nothing.
-- **Downloads button shows activity:** progress while files download and a short finish mark when one completes. Tooltips follow their button's current label (a finished download no longer says "Cancel Download").
-- On-device AI requests are now logged so problems can be traced.
-]]></description>
-            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.9/Aere-Browser-1.0.0-598.dmg" length="15617736" type="application/octet-stream" sparkle:edSignature="siSHuDZZx4dYYppKc28CkpszYh5OZrxnnZ0MjmVGXUOGzz+jibYmkar3scTLVfmpRfNKMj5/aAQ5Pr4kz6weDQ=="/>
+            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.11/Aere-Browser-1.0.0-603.dmg" length="15653468" type="application/octet-stream" sparkle:edSignature="pnPZFo5VlaGs5ZvvitZjdPspaNktbN/zJpVZHIfnoPWJuQ1aPYBwu5C6mawVLgBwKdzE5xuvItnh/QJTYfRdCw=="/>
         </item>
         <item>
             <title>Aere Browser 1.0.0 (v1.0.0-beta.8)</title>
