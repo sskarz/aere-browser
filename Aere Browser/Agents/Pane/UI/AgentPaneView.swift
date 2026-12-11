@@ -138,6 +138,8 @@ final class AgentPaneView: ScribbleDrawnView {
     let watchTab = ScribbleNSButton(frame: .zero)
     // Body
     let unavailableLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12.5), swatch: .inkSecondary, selectable: false)
+    /// (2026-12-11) Under the off note: switches Agents on right here (the same switch as Settings ▸ Agents).
+    let turnOnButton = ScribbleNSButton(frame: .zero)
     let chooser = FlippedView()
     private(set) var chooserButtons: [(choice: AgentPaneAgentChoice, button: ScribbleNSButton, reason: NSTextField?)] = []
     let transcript = AgentPaneTranscriptView(frame: .zero)
@@ -156,6 +158,8 @@ final class AgentPaneView: ScribbleDrawnView {
 
     enum Mode { case chooser, chat, unavailable }
     var mode: Mode = .chooser { didSet { if mode != oldValue { needsLayout = true } } }
+    /// The off note shows "Turn on Agents" (Agents are switched off, rather than unavailable for another reason).
+    var offersTurnOn = false { didSet { if offersTurnOn != oldValue { needsLayout = true } } }
     var isWatching = false { didSet { if isWatching != oldValue { needsLayout = true } } }
     var showsTabs = false { didSet { if showsTabs != oldValue { needsLayout = true } } }
     /// A turn runs: Stop instead of Send, "esc stops".
@@ -189,6 +193,11 @@ final class AgentPaneView: ScribbleDrawnView {
             ScribbleLabels.identify(button, id, label: title)
         }
         ScribbleLabels.identify(unavailableLabel, "aere.agentPane.unavailable", label: "Agents unavailable")
+        turnOnButton.title = "Turn on Agents"
+        turnOnButton.style = .primary
+        turnOnButton.seed = AereTheme.seed(for: "aere.agentPane.turnOn")
+        turnOnButton.refusesFirstResponder = true
+        ScribbleLabels.identify(turnOnButton, "aere.agentPane.turnOn", label: "Turn on Agents")
         ScribbleLabels.identify(chooser, "aere.agentPane.chooser", label: "Choose an agent")
 
         composer.isRichText = false
@@ -233,7 +242,7 @@ final class AgentPaneView: ScribbleDrawnView {
         ScribbleLabels.identify(chipHint, "aere.agentPane.chipHint", label: "What goes with the message")
         ScribbleLabels.identify(watchPane, "aere.agentPane.watch", label: "Agent tab")
 
-        [titleLabel, statusLabel, newChatButton, closeButton, chatTab, watchTab, unavailableLabel, chooser, transcript, plan,
+        [titleLabel, statusLabel, newChatButton, closeButton, chatTab, watchTab, unavailableLabel, turnOnButton, chooser, transcript, plan,
          chipHint, composerScroll, sendButton, stopButton, escHint, watchPane].forEach(addSubview)
         chipButtons.values.forEach(addSubview)
     }
@@ -415,10 +424,15 @@ final class AgentPaneView: ScribbleDrawnView {
         transcript.isHidden = chatHidden || mode != .chat
         chooser.isHidden = chatHidden || mode != .chooser
         unavailableLabel.isHidden = chatHidden || mode != .unavailable
+        turnOnButton.isHidden = unavailableLabel.isHidden || !offersTurnOn
         let middle = NSRect(x: pad - 6, y: y, width: inner + 12, height: max(0, bottom - y))
         if !transcript.isHidden { transcript.frame = NSRect(x: 0, y: y, width: cardRect.width, height: max(0, bottom - y)) }
         if !unavailableLabel.isHidden {
             unavailableLabel.frame = NSRect(x: pad, y: y + 12, width: inner, height: AgentPaneRowView.textHeight(unavailableLabel, width: inner))
+            if !turnOnButton.isHidden {
+                let size = turnOnButton.intrinsicContentSize
+                turnOnButton.frame = NSRect(x: pad, y: unavailableLabel.frame.maxY + 12, width: min(inner, size.width), height: size.height)
+            }
         }
         if !chooser.isHidden {
             chooser.frame = middle

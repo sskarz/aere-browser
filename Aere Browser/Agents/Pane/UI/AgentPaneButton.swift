@@ -1,0 +1,125 @@
+//
+//  AgentPaneButton.swift
+//  Aere Browser
+//
+//  (2026-12-11, owner: "there is no button that is obvious to me on how to spawn the ai agent stuff") The sidebar
+//  footer's Agent button (`aere.agentPaneButton`): a hand-drawn speech bubble with a sparkle, beside Downloads and
+//  Archived Tabs. A click does what ⇧⌘A does. While the pane is open a red hand-drawn underline sits under it
+//  (accessibility value "open" / "closed").
+//
+//  Until the pane has been opened once (`aere.agentPane.everOpened`), the button says hello once per launch, in the
+//  first window that shows it: the bubble boils (its scribble is redrawn with a new seed a few times a second) and the sparkle pops, for about
+//  two seconds, then it goes still. Reduce Motion and the XCTest host never start it.
+//
+
+import AppKit
+import QuartzCore
+
+final class AgentPaneButton: ScribbleIconButton {
+    static let everOpenedKey = "aere.agentPane.everOpened"
+
+    /// The pane is open in this button's window.
+    var isPaneOpen = false {
+        didSet {
+            guard isPaneOpen != oldValue else { return }
+            setAccessibilityValue(isPaneOpen ? "open" : "closed")
+            glyphColor = isPaneOpen ? .ink : .inkSecondary
+            if isPaneOpen { stopHello() }
+            needsDisplay = true
+        }
+    }
+
+    /// Tests: whether the hello is running.
+    var isSayingHello: Bool { helloTimer != nil }
+    private var helloTimer: Timer?
+    private var helloStart: CFTimeInterval = 0
+    private var baseSeed = 0
+    private static var saidHelloThisLaunch = false
+    static let helloDuration: CFTimeInterval = 2.2
+
+    init() {
+        super.init(glyph: .agent, identifier: "aere.agentPaneButton", label: "Agent")
+        baseSeed = seed
+        toolTip = "Ask an agent (⇧⌘A)"
+        glyphColor = .inkSecondary
+        setAccessibilityValue("closed")
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    /// Records that the pane was opened at least once (the hello stops for good).
+    static func noteOpened() {
+        UserDefaults.standard.set(true, forKey: everOpenedKey)
+    }
+
+    private var motionAllowed: Bool {
+        if AereTheme.reduceMotion { return false }
+        if AereLaunchOptions.current.isUITesting { return false }
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return false }
+        return true
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil else { stopHello(); return }
+        guard !Self.saidHelloThisLaunch, motionAllowed, !UserDefaults.standard.bool(forKey: Self.everOpenedKey) else { return }
+        // A beat after the window appears, so it reads as a wave rather than part of the launch.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in
+            MainActor.assumeIsolated { self?.startHello() }
+        }
+    }
+
+    private func startHello() {
+        guard !Self.saidHelloThisLaunch, helloTimer == nil, window?.isVisible == true, !isHiddenOrHasHiddenAncestor,
+              !isPaneOpen else { return }
+        Self.saidHelloThisLaunch = true
+        helloStart = CACurrentMediaTime()
+        // Line boil at ~8 fps (hand-drawn animation runs "on twos"), cheaper than a 30 fps clock.
+        let timer = Timer(timeInterval: 1.0 / 8, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tickHello() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        helloTimer = timer
+        tickHello()
+    }
+
+    private func tickHello() {
+        let t = CACurrentMediaTime() - helloStart
+        guard t < Self.helloDuration, motionAllowed else { stopHello(); return }
+        seed = baseSeed &+ Int(t * 8) &+ 1
+        needsDisplay = true
+    }
+
+    private func stopHello() {
+        helloTimer?.invalidate()
+        helloTimer = nil
+        if seed != baseSeed { seed = baseSeed }
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return super.draw(dirtyRect) }
+        if let helloTimer, helloTimer.isValid {
+            // The sparkle pops: the whole glyph swells a little and settles (scale about the centre).
+            let t = CACurrentMediaTime() - helloStart
+            let wave = sin(min(1, t / Self.helloDuration) * .pi * 3) * (1 - t / Self.helloDuration)
+            let scale = 1 + 0.12 * CGFloat(max(0, wave))
+            ctx.saveGState()
+            ctx.translateBy(x: bounds.midX, y: bounds.midY)
+            ctx.scaleBy(x: scale, y: scale)
+            ctx.translateBy(x: -bounds.midX, y: -bounds.midY)
+            super.draw(dirtyRect)
+            ctx.restoreGState()
+        } else {
+            super.draw(dirtyRect)
+        }
+        guard isPaneOpen else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let mark = NSRect(x: bounds.minX + 6, y: bounds.maxY - 4, width: bounds.width - 12, height: 3)
+        ctx.addPath(ScribblePen.underline(in: mark, seed: baseSeed &+ 5).cgPath)
+        ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
+        ctx.setLineWidth(AereTheme.line)
+        ctx.setLineCap(.round)
+        ctx.strokePath()
+    }
+}
