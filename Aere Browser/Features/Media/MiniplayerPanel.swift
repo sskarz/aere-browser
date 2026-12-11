@@ -1025,6 +1025,10 @@ final class MiniplayerPanel: NSPanel {
         var active: Bool
         var startCentre: CGPoint?
         var touchIDs: Set<AnyHashable>?
+        /// (Pinch-in fix) The spacings read before the pinch started (time, points), so the fingers' speed is known
+        /// the moment it starts: macOS often stops sending touches right after (another app in front), and a pinch
+        /// with no speed neither resized nor coasted.
+        var spacingSamples: [(time: TimeInterval, distance: CGFloat)] = []
     }
     private var touchPinch: TouchPinch? {
         didSet {
@@ -1103,10 +1107,14 @@ final class MiniplayerPanel: NSPanel {
         armTouchPinchWatchdog()
         guard var pinch = touchPinch else {
             touchPinch = TouchPinch(startDistance: distance, startWidth: max(1, cardView.viewportContainer.bounds.width),
-                                    active: false, startCentre: centre, touchIDs: touchIDs)
+                                    active: false, startCentre: centre, touchIDs: touchIDs,
+                                    spacingSamples: [(timestamp, distance)])
             return
         }
         if !pinch.active {
+            pinch.spacingSamples.append((timestamp, distance))
+            pinch.spacingSamples.removeAll { timestamp - $0.time > Self.touchVelocityWindow * 2 }
+            touchPinch = pinch
             let spacingChange = abs(distance - pinch.startDistance)
             // (Review, #1607) A two-finger pan whose fingers drift apart a little is still a pan: the spacing must
             // change by a good share of the distance the midpoint travelled. A pan measures from where it is now,
@@ -1117,6 +1125,7 @@ final class MiniplayerPanel: NSPanel {
                     if travel > Self.touchPinchThreshold * 4 {
                         pinch.startDistance = distance
                         pinch.startCentre = centre
+                        pinch.spacingSamples = [(timestamp, distance)]
                         touchPinch = pinch
                     }
                     return
@@ -1131,11 +1140,18 @@ final class MiniplayerPanel: NSPanel {
             pinch.startWidth = max(1, cardView.viewportContainer.bounds.width)
             pinch.active = true
             pinch.startCentre = centre
+            let startLog = log(pinch.startWidth)
+            // (Pinch-in fix) The speed so far, from the spacings read on the way to the threshold (no jump: the width
+            // starts where it is). In the background macOS often sends nothing more once the fingers have moved this
+            // far (a pinch in, from wide fingers, got no touch at all after it started): the gap timer then coasts it
+            // on at this speed, in or out alike.
+            touchSamples = pinch.spacingSamples.map { ($0.time, startLog + ($0.distance - distance) / Self.touchPinchPointsPerE) }
+            pinch.spacingSamples = []
             touchPinch = pinch
             isPinching = true
             latchPinchOrigin(anchor: anchorInScreen)
-            touchSamples = [(timestamp, log(pinch.startWidth))]
-            resizeLog.notice("miniplayer pinch began (raw touches), width \(Int(pinch.startWidth))")
+            resizeLog.notice("miniplayer pinch began (raw touches), width \(Int(pinch.startWidth)), speed \(String(format: "%.2f", self.touchPinchVelocity), privacy: .public)")
+            armTouchGapTimer()
             return
         }
         let k = Self.touchPinchPointsPerE
