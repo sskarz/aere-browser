@@ -108,10 +108,12 @@ final class DownloadsActivityButton: ScribbleIconButton {
     /// Shows `activity`. `landed` = the downloads just stopped and at least one of them finished during this run
     /// (a cancel, a failure or a switch to another profile's Space is not a landing).
     func show(_ activity: DownloadActivity, landed: Bool) {
-        if landed, !activity.isDownloading { beginLanding() }
+        let landing = landed && !activity.isDownloading
+        if landing { beginLanding() }
         self.activity = activity
         updateClock()
-        needsDisplay = true
+        // `activity`'s didSet redraws a change; an equal refresh (a tab switch) draws nothing (PerfAndDeadCode).
+        if landing { needsDisplay = true }
     }
 
     var isClockRunning: Bool { timer != nil }
