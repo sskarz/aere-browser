@@ -99,13 +99,14 @@ extension AgentSettingsE2ETests {
             XCTAssertNil(driver.findView(identifier: "aere.settings.agents.\(id)", in: window), "\(id) is hidden by default")
         }
         XCTAssertNotNil(driver.findView(identifier: "aere.settings.agents.connect", in: window))
-        // API keys and the local model are advanced too; the browser sign-ins stay on the main page.
+        // OpenRouter, API keys and the local model are advanced too; only the ChatGPT sign-in (on the Codex row) stays.
         XCTAssertNil(driver.findView(identifier: "aere.settings.agents.apiKeys", in: window), "API keys are hidden by default")
         for option in ["anthropic", "openai", "gemini", "openrouterKey", "local"] {
             XCTAssertNil(driver.findView(identifier: "aere.settings.agents.account.\(option).field", in: window), option)
         }
         XCTAssertNotNil(driver.findView(identifier: "aere.settings.agents.account.chatgpt.connect", in: window))
-        XCTAssertNotNil(driver.findView(identifier: "aere.settings.agents.account.openrouter.connect", in: window))
+        XCTAssertNil(driver.findView(identifier: "aere.settings.agents.account.openrouter.connect", in: window))
+        XCTAssertNil(driver.findView(identifier: "aere.settings.agents.accounts.caption", in: window), "No profile caption on the main page")
         XCTAssertNil(try page(in: window).apiKeys, "Nothing about the keys is loaded before advanced settings are shown")
         press("aere.settings.agents.advancedToggle", in: window)
         XCTAssertNotNil(driver.findView(identifier: "aere.settings.agents.account.anthropic.field", in: window))
@@ -151,7 +152,7 @@ extension AgentSettingsE2ETests {
 
         // Section order, top to bottom.
         let page = try page(in: window)
-        let order = ["connect", "sites", "profile", "accounts", "advancedToggle", "apiKeys", "console", "installed", "activeSessions",
+        let order = ["connect", "sites", "permissions", "profile", "pane", "monitor", "advancedToggle", "apiKeys", "console", "installed", "activeSessions",
                      "allowedClients", "audit"]
             .map { "aere.settings.agents.\($0)" }
         var lastY: CGFloat = -1   // strictly increasing except where a section has no height yet
@@ -365,6 +366,14 @@ extension AgentSettingsE2ETests {
         XCTAssertTrue(isShown("aere.settings.agents.connect.claudeCode", in: window))
         XCTAssertNil(driver.findView(identifier: "aere.settings.agents.installSkill.codex", in: window), "No Install skill button")
         XCTAssertNil(driver.findView(identifier: "aere.settings.agents.connectCard", in: window), "No preview card")
+        // (Settings redesign) Agents not on this Mac are one quiet line; Codex's row carries its ChatGPT sign-in.
+        XCTAssertFalse(isShown("aere.settings.agents.connectStatus.cursor", in: window), "No row for an agent that isn't here")
+        XCTAssertEqual(agentText("aere.settings.agents.connectMissing", in: window), "Not on this Mac: Gemini CLI, Antigravity, Cursor")
+        XCTAssertTrue(isShown("aere.settings.agents.account.chatgpt.connect", in: window), "Sign in with ChatGPT is on the Codex row")
+        let codexName = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.connectStatus.codex", in: window))
+        let chatGPT = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.account.chatgpt.connect", in: window))
+        XCTAssertLessThan(chatGPT.convert(chatGPT.bounds, to: nil).maxY, codexName.convert(codexName.bounds, to: nil).minY,
+                          "The ChatGPT line sits right under the Codex row")
         // Codex is connected and takes a skill it doesn't have yet: the page adds it by itself, once.
         let autoSkill = await waitUntil(timeout: 5) { connector.skills == [.codex] }
         XCTAssertTrue(autoSkill, "skills: \(connector.skills)")

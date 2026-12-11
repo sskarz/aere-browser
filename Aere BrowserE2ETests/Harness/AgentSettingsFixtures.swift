@@ -235,15 +235,15 @@ final class FakeGrantsSource: AgentGrantEditing, AgentAuditReading {
     }
 }
 
-/// (Settings redesign 2026-12-11) Both parts of Accounts — the main page's sign-ins and the advanced "API keys and local
-/// models" — stacked in one view, so the credentials UI tests drive every row as before.
+/// (Settings redesign 2026-12-11) Both parts of Accounts — the ChatGPT line on the Codex row and the advanced "Other AI
+/// services" — stacked in one view, so the credentials UI tests drive every row as before.
 @MainActor
 final class AccountsBothPartsView: NSView {
     let signIns: AgentAccountsSectionView
     let keys: AgentAccountsSectionView
 
     override init(frame frameRect: NSRect) {
-        signIns = AgentAccountsSectionView(frame: .zero, part: .signIns)
+        signIns = AgentAccountsSectionView(frame: .zero, part: .chatGPT)
         keys = AgentAccountsSectionView(frame: .zero, part: .keys)
         super.init(frame: frameRect)
         [signIns, keys].forEach(addSubview)

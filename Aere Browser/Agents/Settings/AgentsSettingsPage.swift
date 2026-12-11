@@ -5,13 +5,15 @@
 //  Settings ▸ AI Agents (`aere.settings.page.agents`, tab `aere.settings.tab.agents`, the last tab).
 //    `aere.settings.agents.enabled`   "Let AI agents use Aere" (key `aere.agents.enabled`, OFF by default)
 //    `aere.settings.agents.note`      what it means, in one line
-//  (Settings redesign 2026-12-11) The page reads top to bottom as what most people need, laid out across the width:
-//    Your agents (AgentsConnectSection: one Connect per agent, skills install by themselves) · Sites agents can use
-//    (AgentsSitesSection) · two columns: Your logins (AgentsProfileSection) and Watch agents work (AgentsMonitorSection) |
-//    Agent chat pane (AgentsPaneSection) · Accounts and keys (AgentAccountsSectionView, credentials stream).
+//  (Settings redesign 2026-12-11) The page reads top to bottom as what most people need, organized around the agent:
+//    Your agents (AgentsConnectSection: one row per agent on this Mac with its status and Connect; Codex's row carries
+//    its ChatGPT sign-in, `accounts` = AgentAccountsSectionView part .chatGPT; agents not on this Mac in one line) ·
+//    Sites agents can use (AgentsSitesSection) · What agents can do (`aere.settings.agents.permissions`): the
+//    signed-in sessions switch (AgentsProfileSection, consent card), history in the agent chat (AgentsPaneSection) and
+//    the floating monitor (AgentsMonitorSection), one column with their own headers hidden.
 //  Then `aere.settings.agents.advancedToggle` ("Show advanced settings" / "Hide advanced settings", value "shown" |
-//  "hidden", remembered in `aere.settings.agents.showAdvanced`, hidden by default) shows the rest: API keys and local
-//  models (`apiKeys`, AgentAccountsSectionView part .keys: Anthropic, OpenAI, Gemini, OpenRouter key, local model) · Developer tools
+//  "hidden", remembered in `aere.settings.agents.showAdvanced`, hidden by default) shows the rest: Other AI services
+//  (`apiKeys`, AgentAccountsSectionView part .keys: Connect OpenRouter, API keys, local model) · Developer tools
 //  (AgentsConsoleSection) · Agent programs on this Mac (AgentsInstalledSection) · Running now (AgentsActiveSessionsSection)
 //  · Agents that connect without asking (AgentsAllowedClientsSection) · Activity log (AgentsAuditSection). While hidden,
 //  those sections are out of the view tree, so they load nothing (and tests find them only after `setShowsAdvanced(true)`).
@@ -50,7 +52,7 @@ final class AgentsSettingsPageView: NSView, AereSettingsPage {
     let installed = AgentsInstalledSection()
     let connect = AgentsConnectSection()
     let accounts = AgentAccountsSectionView(frame: .zero)
-    /// "API keys and local models" (advanced): made the first time advanced settings are shown, so nothing reads the
+    /// "Other AI services" (advanced: OpenRouter, API keys, local model): made the first time advanced settings are shown, so nothing reads the
     /// stored keys' accounts before then; out of the view tree while advanced settings are hidden.
     private(set) var apiKeys: AgentAccountsSectionView?
     let profile = AgentsProfileSection()
@@ -62,6 +64,8 @@ final class AgentsSettingsPageView: NSView, AereSettingsPage {
     let allowedClients = AgentsAllowedClientsSection()
     let audit = AgentsAuditSection()
     let console = AgentsConsoleSection()
+    /// One header over the three switches (Your logins, history in the chat, the monitor).
+    private let permissionsLabel = ScribbleLabels.body("What agents can do", size: 15, swatch: .ink, weight: .semibold)
     /// "Show advanced settings": the sections most people never need.
     private(set) var advancedButton: ScribbleNSButton!
     private var sections: [AgentsSectionView] { [installed, connect, profile, sites, activeSessions, monitor, pane, allowedClients, audit, console] }
@@ -88,8 +92,15 @@ final class AgentsSettingsPageView: NSView, AereSettingsPage {
                                                target: self, action: #selector(advancedPressed))
         [titleLabel, enabledToggle!, enabledLabel, noteLabel, advancedButton!].forEach(addSubview)
         for section in sections { section.onNeedsRelayout = { [weak self] in self?.needsLayout = true } }
-        accounts.onNeedsRelayout = { [weak self] in self?.needsLayout = true }
-        addSubview(accounts)
+        // (Settings redesign) Sign in with ChatGPT is part of the Codex row, not a section of its own.
+        accounts.onNeedsRelayout = { [weak self] in
+            self?.connect.relayout()
+            self?.needsLayout = true
+        }
+        connect.setAccessory(accounts, for: .codex) { [weak accounts] width in accounts?.height(forWidth: width) ?? 0 }
+        ScribbleLabels.identify(permissionsLabel, "aere.settings.agents.permissions")
+        addSubview(permissionsLabel)
+        for section in [profile, pane, monitor] as [AgentsSectionView] { section.showsHeader = false }
         placeSections()
         observer = NotificationCenter.default.addObserver(forName: AereSettings.didChangeNotification, object: nil,
                                                           queue: .main) { [weak self] _ in
@@ -221,28 +232,19 @@ final class AgentsSettingsPageView: NSView, AereSettingsPage {
             put(view, NSRect(x: x, y: y, width: width, height: height))
             y += height + (height > 0 ? 28 : 0)
         }
-        /// Two columns, each a stack of sections; the row ends below the taller one.
-        func columns(_ left: [NSView], _ right: [NSView]) {
-            let gap: CGFloat = 32
-            let column = floor((width - gap) / 2)
-            var bottom = y
-            for (index, stack) in [left, right].enumerated() {
-                var cy = y
-                let cx = x + CGFloat(index) * (column + gap)
-                for view in stack {
-                    let height = sectionHeight(view, column)
-                    put(view, NSRect(x: cx, y: cy, width: column, height: height))
-                    cy += height + (height > 0 ? 24 : 0)
-                }
-                bottom = max(bottom, cy)
-            }
-            y = bottom + 4
-        }
 
         full(connect)
         full(sites)
-        columns([profile, monitor], [pane])
-        full(accounts)
+        // One group, one column: each switch with at most a line or two under it.
+        let permissionsHeight = ceil(permissionsLabel.fittingSize.height)
+        put(permissionsLabel, NSRect(x: x, y: y, width: width, height: permissionsHeight))
+        y += permissionsHeight + 10
+        for section in [profile, pane, monitor] as [AgentsSectionView] {
+            let height = sectionHeight(section, width)
+            put(section, NSRect(x: x, y: y, width: width, height: height))
+            y += height + 14
+        }
+        y += 14
         let button = advancedButton.intrinsicContentSize
         put(advancedButton, NSRect(x: x, y: y, width: button.width + 6, height: max(button.height, 30)))
         y += max(button.height, 30)

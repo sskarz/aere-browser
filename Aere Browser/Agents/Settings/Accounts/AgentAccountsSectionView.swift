@@ -5,10 +5,11 @@
 //  (M18 Phase 4) Settings ▸ Agents ▸ "Accounts and keys". Owned by the credentials stream; the page
 //  (`AgentsSettingsPageView`, settings-ui stream) embeds it only through this interface:
 //    init(frame:), refresh(), height(forWidth:), onNeedsRelayout.
-//  (Settings redesign 2026-12-11) The page shows it twice: `init(frame:)` is "Accounts" on the main page with
-//  the browser sign-ins only (Sign in with ChatGPT, Connect OpenRouter) and the profile caption / notes;
-//  `init(frame:part: .keys)` is "API keys and local models" (`aere.settings.agents.apiKeys`), the API-key and
-//  local-model rows, shown only under "Show advanced settings" (out of the view tree, and never refreshed, while hidden).
+//  (Settings redesign 2026-12-11) The page shows it in two parts. `init(frame:)` (part `.chatGPT`) is the ChatGPT
+//  sign-in alone, drawn as one compact line ("ChatGPT plan · Not signed in   [Sign In]") under the Codex row of
+//  "Your agents" (`aere.settings.agents.accounts`). `init(frame:part: .keys)` is "Other AI services"
+//  (`aere.settings.agents.apiKeys`): the profile caption and Claude / Copilot notes, Connect OpenRouter, the API keys
+//  and the local model, shown only under "Show advanced settings" (out of the view tree, never refreshed, while hidden).
 //
 //  Ids (all AppKit, so tests find and press them):
 //    aere.settings.agents.accounts                    the section
@@ -62,9 +63,9 @@ final class AgentAccountsSectionView: NSView, NSTextFieldDelegate {
 
     /// Which rows this section holds.
     enum Part {
-        /// Browser sign-ins, with the profile caption and the Claude / Copilot notes (the main page).
-        case signIns
-        /// API keys and the local model (behind "Show advanced settings").
+        /// Sign in with ChatGPT, one compact line (the Codex row on the main page).
+        case chatGPT
+        /// The profile caption and notes, Connect OpenRouter, API keys and the local model (advanced).
         case keys
     }
 
@@ -81,16 +82,16 @@ final class AgentAccountsSectionView: NSView, NSTextFieldDelegate {
     /// How long the first Remove press stays armed.
     static var armSeconds: TimeInterval = 4
 
-    override convenience init(frame frameRect: NSRect) { self.init(frame: frameRect, part: .signIns) }
+    override convenience init(frame frameRect: NSRect) { self.init(frame: frameRect, part: .chatGPT) }
 
     init(frame frameRect: NSRect, part: Part) {
         self.part = part
-        let title = part == .signIns ? "Accounts" : "API keys and local models"
-        headerLabel = ScribbleLabels.body(title, size: 13, swatch: .ink, weight: .semibold)
+        let title = part == .chatGPT ? "ChatGPT plan" : "Other AI services"
+        headerLabel = ScribbleLabels.body(title, size: 15, swatch: .ink, weight: .semibold)
         super.init(frame: frameRect)
-        ScribbleLabels.identify(self, part == .signIns ? "aere.settings.agents.accounts" : "aere.settings.agents.apiKeys",
+        ScribbleLabels.identify(self, part == .chatGPT ? "aere.settings.agents.accounts" : "aere.settings.agents.apiKeys",
                                 label: title)
-        if part == .signIns {
+        if part == .keys {
             ScribbleLabels.identify(captionLabel, "aere.settings.agents.accounts.caption")
             ScribbleLabels.identify(claudeNote, "aere.settings.agents.accounts.claudeNote")
             ScribbleLabels.identify(copilotNote, "aere.settings.agents.accounts.copilotNote")
@@ -100,8 +101,16 @@ final class AgentAccountsSectionView: NSView, NSTextFieldDelegate {
             }
             [captionLabel, claudeNote, copilotNote].forEach(addSubview)
         }
-        addSubview(headerLabel)
+        if part == .keys { addSubview(headerLabel) }
         for option in AgentAccountCatalog.options where Self.part(of: option) == part { buildRow(option) }
+        if part == .chatGPT, let row = rows.first {
+            // One line under the Codex row: "ChatGPT plan  Not signed in  [Sign In]".
+            row.title.stringValue = "ChatGPT plan"
+            row.title.font = AereTheme.nsBodyFont(size: 12.5, weight: .medium)
+            row.detail.isHidden = true
+            row.status.alignment = .left
+            row.status.font = AereTheme.nsBodyFont(size: 12.5)
+        }
         observer = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { if self?.window != nil { self?.refresh() } }
         }
@@ -113,8 +122,8 @@ final class AgentAccountsSectionView: NSView, NSTextFieldDelegate {
     /// The part of the page an account option belongs to.
     static func part(of option: AgentAccountOption) -> Part {
         switch option.kind {
-        case .signInChatGPT, .connectOpenRouter: .signIns
-        case .apiKey, .localModel: .keys
+        case .signInChatGPT: .chatGPT
+        case .connectOpenRouter, .apiKey, .localModel: .keys
         }
     }
 
@@ -141,7 +150,8 @@ final class AgentAccountsSectionView: NSView, NSTextFieldDelegate {
         [row.title, row.detail, row.status, row.problem].forEach(addSubview)
         switch option.kind {
         case .signInChatGPT, .connectOpenRouter:
-            let button = ScribbleNSButton.make(option.actionTitle, identifier: base + ".connect", style: .primary,
+            let button = ScribbleNSButton.make(option.actionTitle, identifier: base + ".connect",
+                                               style: part == .chatGPT ? .secondary : .primary,
                                                target: self, action: #selector(connectPressed(_:)))
             row.connect = button
             addSubview(button)
@@ -242,7 +252,7 @@ final class AgentAccountsSectionView: NSView, NSTextFieldDelegate {
             }
         } else {
             value = "notConnected"
-            text = target == nil ? "No profile" : "Not connected"
+            text = target == nil ? "No profile" : (row.option.kind == .signInChatGPT ? "Not signed in" : "Not connected")
         }
         row.status.stringValue = text
         row.status.setAccessibilityHelp(value)
@@ -373,12 +383,13 @@ final class AgentAccountsSectionView: NSView, NSTextFieldDelegate {
     }
 
     private func plan(width: CGFloat, applying: Bool) -> CGFloat {
+        if part == .chatGPT { return planCompact(width: width, applying: applying) }
         func put(_ view: NSView, _ frame: NSRect) { if applying { view.frame = frame } }
         var y: CGFloat = 0
         let headerHeight = ceil(headerLabel.fittingSize.height)
         put(headerLabel, NSRect(x: 0, y: y, width: width, height: headerHeight))
         y += headerHeight + 4
-        if part == .signIns {
+        if part == .keys {
             let captionHeight = wrapHeight(captionLabel, width: width)
             put(captionLabel, NSRect(x: 0, y: y, width: width, height: captionHeight))
             y += captionHeight + 6
@@ -402,6 +413,40 @@ final class AgentAccountsSectionView: NSView, NSTextFieldDelegate {
             }
             y = bottom
             index += columns
+        }
+        return y
+    }
+
+    /// The ChatGPT sign-in as one line: "ChatGPT plan", its status, the button at the right; a problem below.
+    private func planCompact(width: CGFloat, applying: Bool) -> CGFloat {
+        func put(_ view: NSView, _ frame: NSRect) { if applying { view.frame = frame } }
+        guard let row = rows.first else { return 0 }
+        let lineHeight: CGFloat = 30 + AereTheme.shadowOffset
+        var right = width
+        if let connect = row.connect {
+            let size = connect.intrinsicContentSize
+            let w = max(size.width, 96)
+            put(connect, NSRect(x: right - w, y: (lineHeight - size.height) / 2, width: w, height: size.height))
+            right -= w + 10
+        }
+        if !row.remove.isHidden {
+            let w = row.remove.intrinsicContentSize.width
+            put(row.remove, NSRect(x: right - w, y: 0, width: w, height: lineHeight))
+            right -= w + 10
+        }
+        let titleWidth = ceil(row.title.fittingSize.width)
+        let titleHeight = ceil(row.title.fittingSize.height)
+        put(row.title, NSRect(x: 0, y: (lineHeight - titleHeight) / 2, width: titleWidth, height: titleHeight))
+        let statusX = titleWidth + 12
+        put(row.status, NSRect(x: statusX, y: (lineHeight - titleHeight) / 2, width: max(40, right - statusX), height: titleHeight))
+        var y = lineHeight
+        if !row.problem.stringValue.isEmpty {
+            let height = wrapHeight(row.problem, width: width)
+            put(row.problem, NSRect(x: 0, y: y + 2, width: width, height: height))
+            row.problem.isHidden = false
+            y += height + 4
+        } else {
+            row.problem.isHidden = true
         }
         return y
     }

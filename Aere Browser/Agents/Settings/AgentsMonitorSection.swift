@@ -32,7 +32,7 @@ final class AgentsMonitorSection: AgentsSectionView {
     private(set) var toggle: ScribbleToggle!
     let toggleLabel = ScribbleLabels.body("Show a floating monitor while an agent works", size: 13, swatch: .ink,
                                           weight: .medium)
-    let noteLabel = ScribbleLabels.body("A small window shows what the agent is doing, with Pause, Stop and Take over.",
+    let noteLabel = ScribbleLabels.body("Pause, stop or take over at any time.",
                                         size: 12, swatch: .inkSecondary)
 
     init() {
@@ -59,10 +59,7 @@ final class AgentsMonitorSection: AgentsSectionView {
     }
 
     private func plan(width: CGFloat, apply: Bool) -> CGFloat {
-        var y: CGFloat = 0
-        let headerHeight = ceil(headerLabel.fittingSize.height)
-        if apply { headerLabel.frame = NSRect(x: 0, y: y, width: width, height: headerHeight) }
-        y += headerHeight + 8
+        var y = headerBlock(width: width, apply: apply)
         let labelWidth = width - 28
         let labelHeight = max(AgentsLayout.height(of: toggleLabel, width: labelWidth), 18)
         if apply {

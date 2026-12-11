@@ -32,6 +32,12 @@ final class AgentsConnectSection: AgentsSectionView {
     let messageLabel = AgentsLayout.valueLabel()
     let noteLabel = ScribbleLabels.body("Connect sets Aere up inside the agent and teaches it how to browse. "
                                         + "It still only gets the sites you allow.", size: 11.5, swatch: .inkSecondary)
+    /// (Settings redesign) Agents that aren't on this Mac, in one quiet line instead of a row each.
+    let missingLabel = ScribbleLabels.body("", size: 12, swatch: .inkSecondary)
+    /// A view shown under an agent's row while that agent is on this Mac (the ChatGPT sign-in under Codex).
+    private var accessories: [AgentConnectTarget: NSView] = [:]
+    /// Measures an accessory's height for a width.
+    private var accessoryHeights: [AgentConnectTarget: (CGFloat) -> CGFloat] = [:]
     /// The agent being connected right now (its row says "Connecting…").
     private var working: AgentConnectTarget?
     private var loadedAt: Date?
@@ -50,7 +56,10 @@ final class AgentsConnectSection: AgentsSectionView {
         AgentsLayout.wrap(noteLabel)
         AgentsLayout.wrap(messageLabel)
         AgentsLayout.expose(messageLabel, "aere.settings.agents.connectMessage", value: "")
-        [unavailableLabel, messageLabel, noteLabel].forEach(addSubview)
+        ScribbleLabels.identify(missingLabel, "aere.settings.agents.connectMissing")
+        AgentsLayout.wrap(missingLabel)
+        noteLabel.isHidden = true   // (Settings redesign) Less text: the page's note already says what agents may do.
+        [unavailableLabel, messageLabel, noteLabel, missingLabel].forEach(addSubview)
         for target in AgentConnectTarget.allCases {
             let raw = target.rawValue
             let name = ScribbleLabels.body(target.displayName, size: 13, swatch: .ink, weight: .medium)
@@ -64,6 +73,15 @@ final class AgentsConnectSection: AgentsSectionView {
             connectButtons[target] = connect
             [name, status, connect].forEach(addSubview)
         }
+        render()
+    }
+
+    /// Shows `view` under `target`'s row whenever that agent is on this Mac.
+    func setAccessory(_ view: NSView, for target: AgentConnectTarget, height: @escaping (CGFloat) -> CGFloat) {
+        accessories[target]?.removeFromSuperview()
+        accessories[target] = view
+        accessoryHeights[target] = height
+        addSubview(view)
         render()
     }
 
@@ -191,17 +209,22 @@ final class AgentsConnectSection: AgentsSectionView {
         let available = hasConnector
         unavailableLabel.isHidden = available
         messageLabel.isHidden = !available
-        noteLabel.isHidden = !available
+        var missing: [String] = []
         for target in AgentConnectTarget.allCases {
             let (text, value, canConnect) = state(of: target)
-            nameLabels[target]?.isHidden = !available
-            statusLabels[target]?.isHidden = !available
+            if value == "notFound" { missing.append(target.displayName) }
+            let shown = available && value != "notFound"
+            nameLabels[target]?.isHidden = !shown
+            statusLabels[target]?.isHidden = !shown
+            accessories[target]?.isHidden = !shown || !agentsOn
             connectButtons[target]?.isHidden = !available || !canConnect
             statusLabels[target]?.stringValue = text
             statusLabels[target]?.expose(value: value)
             statusLabels[target]?.textColor = (value == "connected" ? AereTheme.Swatch.ink : AereTheme.Swatch.inkSecondary).nsColor
             nameLabels[target]?.alphaValue = value == "notFound" ? 0.5 : 1
         }
+        missingLabel.stringValue = missing.isEmpty ? "" : "Not on this Mac: " + missing.joined(separator: ", ")
+        missingLabel.isHidden = !available || missing.isEmpty
         AgentsLayout.setControls(in: self, enabled: agentsOn)
         if working != nil { connectButtons.values.forEach { $0.isEnabled = false } }
         relayout()
@@ -226,38 +249,39 @@ final class AgentsConnectSection: AgentsSectionView {
             if apply { unavailableLabel.frame = NSRect(x: 0, y: y, width: width, height: height) }
             return y + height
         }
-        // Rows in two columns: the agents fill the left column first.
-        let targets = AgentConnectTarget.allCases
-        let columns = width >= 520 ? 2 : 1
-        let gap: CGFloat = 28
-        let columnWidth = floor((width - CGFloat(columns - 1) * gap) / CGFloat(columns))
-        let perColumn = Int((Double(targets.count) / Double(columns)).rounded(.up))
-        let rowHeight: CGFloat = 32
-        for (index, target) in targets.enumerated() {
-            guard let name = nameLabels[target], let status = statusLabels[target], let connect = connectButtons[target] else { continue }
-            let column = index / perColumn
-            let row = index % perColumn
-            let x = CGFloat(column) * (columnWidth + gap)
-            let top = y + CGFloat(row) * (rowHeight + 4)
+        // (Settings redesign) One row per agent on this Mac: name, status, and Connect at the right; an agent's
+        // accessory (Codex: the ChatGPT sign-in) sits under its row. Agents not on this Mac are one line below.
+        let rowHeight: CGFloat = 34
+        let nameWidth = nameLabels.values.map { ceil($0.fittingSize.width) }.max() ?? 100
+        let statusX = nameWidth + 24
+        // The rows keep to a readable width, so each Connect stays close to the agent it belongs to.
+        let rowWidth = min(width, 560)
+        for target in AgentConnectTarget.allCases {
+            guard let name = nameLabels[target], let status = statusLabels[target], let connect = connectButtons[target],
+                  !name.isHidden else { continue }
             if apply {
                 let connectSize = connect.intrinsicContentSize
-                connect.frame = NSRect(x: x + columnWidth - connectSize.width, y: top + (rowHeight - connectSize.height) / 2,
+                connect.frame = NSRect(x: rowWidth - connectSize.width, y: y + (rowHeight - connectSize.height) / 2,
                                        width: connectSize.width, height: connectSize.height)
                 let nameHeight = ceil(name.fittingSize.height)
-                // As wide as the longest name, so the status beside it never truncates.
-                let nameWidth = min(columnWidth / 2, nameLabels.values.map { ceil($0.fittingSize.width) }.max() ?? 100)
-                name.frame = NSRect(x: x, y: top + (rowHeight - nameHeight) / 2, width: nameWidth, height: nameHeight)
+                name.frame = NSRect(x: 0, y: y + (rowHeight - nameHeight) / 2, width: nameWidth, height: nameHeight)
                 let statusHeight = ceil(status.fittingSize.height)
-                let statusX = x + nameWidth + 16
-                let statusRight = connect.isHidden ? x + columnWidth : connect.frame.minX - 8
-                status.frame = NSRect(x: statusX, y: top + (rowHeight - statusHeight) / 2, width: max(40, statusRight - statusX),
+                let statusRight = connect.isHidden ? rowWidth : connect.frame.minX - 8
+                status.frame = NSRect(x: statusX, y: y + (rowHeight - statusHeight) / 2, width: max(40, statusRight - statusX),
                                       height: statusHeight)
             }
+            y += rowHeight
+            if let accessory = accessories[target], !accessory.isHidden, let measure = accessoryHeights[target] {
+                let height = measure(rowWidth - statusX)
+                if apply { accessory.frame = NSRect(x: statusX, y: y - 4, width: rowWidth - statusX, height: height) }
+                y += height
+            }
         }
-        y += CGFloat(perColumn) * (rowHeight + 4) + 4
-        let noteHeight = AgentsLayout.height(of: noteLabel, width: width)
-        if apply { noteLabel.frame = NSRect(x: 0, y: y, width: width, height: noteHeight) }
-        y += noteHeight
+        if !missingLabel.isHidden {
+            let height = AgentsLayout.height(of: missingLabel, width: width)
+            if apply { missingLabel.frame = NSRect(x: 0, y: y + 6, width: width, height: height) }
+            y += height + 6
+        }
         let messageHeight = AgentsLayout.height(of: messageLabel, width: width)
         if messageHeight > 0 {
             y += 6

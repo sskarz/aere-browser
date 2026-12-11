@@ -28,7 +28,7 @@ final class AgentsProfileSection: AgentsSectionView {
 
     private(set) var toggle: ScribbleToggle!
     let toggleLabel = ScribbleLabels.body("Let agents use my signed-in sessions", size: 13, swatch: .ink, weight: .medium)
-    let noteLabel = ScribbleLabels.body("Normally agents browse in a separate, empty profile: none of your logins, cookies or history.",
+    let noteLabel = ScribbleLabels.body("Off: agents use a separate, empty profile. Turning it on asks you first.",
                                         size: 12, swatch: .inkSecondary)
     let infoLabel = AgentsLayout.valueLabel(size: 11.5)
     let card: AgentsInlineCardView
@@ -112,10 +112,7 @@ final class AgentsProfileSection: AgentsSectionView {
     }
 
     private func plan(width: CGFloat, apply: Bool) -> CGFloat {
-        var y: CGFloat = 0
-        let headerHeight = ceil(headerLabel.fittingSize.height)
-        if apply { headerLabel.frame = NSRect(x: 0, y: y, width: width, height: headerHeight) }
-        y += headerHeight + 8
+        var y = headerBlock(width: width, apply: apply)
         let labelWidth = width - 28
         let labelHeight = max(AgentsLayout.height(of: toggleLabel, width: labelWidth), 18)
         if apply {
