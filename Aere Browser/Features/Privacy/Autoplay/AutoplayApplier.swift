@@ -115,7 +115,7 @@ enum AutoplayApplier {
         // A fresh object with the configuration's public defaults: WebKit replaces the page's whole set of website
         // policies with it (Aere sets nothing else per navigation). No data store or content controller on it: WebKit
         // raises if either is set outside a navigation.
-        let defaults = webView.configuration.defaultWebpagePreferences
+        let defaults: WKWebpagePreferences = webView.configuration.defaultWebpagePreferences ?? WKWebpagePreferences()
         let preferences = WKWebpagePreferences()
         preferences.allowsContentJavaScript = defaults.allowsContentJavaScript
         preferences.preferredContentMode = defaults.preferredContentMode
