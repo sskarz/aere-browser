@@ -569,12 +569,8 @@ final class MiniplayerPanel: NSPanel {
         } else if event.type == .leftMouseUp || event.type == .rightMouseUp || event.type == .otherMouseUp {
             cursorAutoHide.released() // (PiP QA) the held button's dwell starts now
         }
-        if event.type == .gesture {
-            if event.window === self {
-                handleRawTouches(event)
-            } else if event.phase.contains(.mayBegin) {
-                resizeLog.notice("miniplayer touches arrived for another window (#\(event.windowNumber, privacy: .public))")
-            }
+        if event.type == .gesture, event.window === self {
+            handleRawTouches(event)
         }
         if event.windowNumber == 0, event.type == .scrollWheel || event.type == .magnify {
             let pointInWindow = convertPoint(fromScreen: event.locationInWindow)
@@ -760,7 +756,7 @@ final class MiniplayerPanel: NSPanel {
         view.subviews.forEach(acceptIndirectTouches(in:))
     }
 
-    private func handleRawTouches(_ event: NSEvent) {
+    func handleRawTouches(_ event: NSEvent) {
         // Every touch on the trackpad for this event (nil: not only those of one view; #1603 follow-up: asking for the
         // card's touches found none in the real app, the touches belonged to the HUD).
         let touches = Array(event.touches(matching: .touching, in: nil))

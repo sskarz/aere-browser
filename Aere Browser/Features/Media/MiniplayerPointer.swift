@@ -312,10 +312,16 @@ final class MiniplayerEventRouter {
     enum Owner: Equatable { case panel, elsewhere }
 
     static let routedTypes: NSEvent.EventTypeMask = [.scrollWheel, .magnify, .smartMagnify, .rotate, .swipe,
-                                                     .beginGesture, .endGesture]
+                                                     .beginGesture, .endGesture, .gesture]
 
     private weak var panel: MiniplayerPanel?
     private var monitor: Any?
+    /// (#1605) macOS sends an app raw trackpad touches (`.gesture`) only while that app has asked for them: a global
+    /// monitor for `.gesture` is that request (measured with a probe on a real trackpad: with it, every panel got both
+    /// touches of each pinch, pointer hidden or not; without it, none did). It does nothing with what it sees; the
+    /// touches then reach the panel's own `sendEvent`, where the pinch is read (#1603). Installed only while the
+    /// miniplayer is shown.
+    private var touchRequest: Any?
     private(set) var scrollOwner: Owner?
     private(set) var magnifyOwner: Owner?
     /// Events taken from another window and handled by the panel (tests and diagnostics).
@@ -324,6 +330,7 @@ final class MiniplayerEventRouter {
     private(set) var passedLatchedEvents = 0
 
     var isInstalled: Bool { monitor != nil }
+    var asksForTouches: Bool { touchRequest != nil }
 
     init(panel: MiniplayerPanel) {
         self.panel = panel
@@ -333,6 +340,9 @@ final class MiniplayerEventRouter {
         guard monitor == nil else { return }
         scrollOwner = nil
         magnifyOwner = nil
+        if touchRequest == nil {
+            touchRequest = NSEvent.addGlobalMonitorForEvents(matching: .gesture) { _ in }
+        }
         monitor = NSEvent.addLocalMonitorForEvents(matching: Self.routedTypes) { [weak self] event in
             MainActor.assumeIsolated {
                 guard let self else { return event }
@@ -344,6 +354,8 @@ final class MiniplayerEventRouter {
     func remove() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+        if let touchRequest { NSEvent.removeMonitor(touchRequest) }
+        touchRequest = nil
         scrollOwner = nil
         magnifyOwner = nil
     }
@@ -417,6 +429,11 @@ final class MiniplayerEventRouter {
             consumedEvents += 1
             panel.handleMagnify(event)
             return nil
+        case .gesture:
+            // (#1605) Raw touches addressed to another of our windows (a browser window under the panel) while the
+            // fingers are on the card: the panel reads the pinch from them too. Never consumed.
+            if !addressedToPanel, isOverCard(event) { panel.handleRawTouches(event) }
+            return event
         case .beginGesture, .endGesture:
             // The legacy bracket around a pinch / rotate: never let the page behind start a zoom gesture.
             guard magnifyOwner == .panel || isOverCard(event), !addressedToPanel else { return event }
