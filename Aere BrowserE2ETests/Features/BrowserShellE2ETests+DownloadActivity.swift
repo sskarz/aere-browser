@@ -91,3 +91,120 @@ extension BrowserShellE2ETests {
         XCTAssertEqual(toggle.toolTip, "Always translate German")
     }
 }
+
+// MARK: - (2026-12-11) The download notice: flight, gulp and the tag
+
+@MainActor
+extension BrowserShellE2ETests {
+    /// A download that starts flies into the Downloads button (landing at once under the host), which gulps it, and
+    /// the tag springs out above the button with the file; when it lands the tag says "Saved to Downloads"; clicking
+    /// the tag opens the Downloads card and folds the tag.
+    func testDownloadStartFliesIntoButtonAndTagFollowsItToDone() async throws {
+        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        let browser = try browser
+        let downloads = browser.engine.downloads
+        let root = browser.rootView
+        let button = root.sidebar.downloadsButton
+        let tag = try XCTUnwrap(driver.findView(identifier: "aere.downloadTag", in: window) as? DownloadTagView)
+        XCTAssertEqual(tag.stateDescription, "hidden")
+        XCTAssertTrue(tag.isHidden)
+        let flightsBefore = root.flightsStarted, gulpsBefore = button.gulpRequests
+
+        browser.openTab(url: fixtureURL("/download/slow-large.bin"))
+        let running = await waitUntil(timeout: 8) { tag.stateDescription == "running" }
+        XCTAssertTrue(running, "The tag springs out when a download starts")
+        XCTAssertEqual(root.flightsStarted, flightsBefore + 1, "One flight per started download")
+        XCTAssertEqual(button.gulpRequests, gulpsBefore + 1, "The button gulps the slip")
+        XCTAssertNil(root.downloadFlight, "Without motion the flight lands at once and goes")
+        XCTAssertEqual(tag.content?.detail, "slow-large.bin")
+        XCTAssertEqual(tag.content?.badge, "BIN")
+        // Docked sidebar: the tag hangs over the button, its tail touching it.
+        let buttonRect = root.convert(button.bounds, from: button)
+        let tip = root.convert(tag.tip, from: tag)
+        XCTAssertEqual(tip.x, buttonRect.midX, accuracy: 1)
+        XCTAssertEqual(tip.y, buttonRect.minY - 2, accuracy: 1)
+        XCTAssertLessThan(root.convert(tag.cardRect, from: tag).maxY, buttonRect.minY)
+        XCTAssertFalse(tag.isClockRunning, "No animation clock under the XCTest host")
+        let slow = try XCTUnwrap(downloads.items.first { $0.filename == "slow-large.bin" })
+        let percent = await waitUntil(timeout: 8) { tag.content?.percentText != nil && slow.progress > 0.02 }
+        XCTAssertTrue(percent, "The out tag follows the progress: \(String(describing: tag.content))")
+        saveSnapshot(window: window, "download-notice-running")
+
+        // A small download finishes while the slow one runs; the run lands when the slow one is cancelled.
+        browser.openTab(url: fixtureURL("/download/sample.txt"))
+        let small = await waitUntil { downloads.items.first { $0.filename == "aere-sample.txt" }?.status == .finished }
+        XCTAssertTrue(small)
+        XCTAssertEqual(root.flightsStarted, flightsBefore + 2)
+        downloads.cancel(slow)
+        let done = await waitUntil { tag.stateDescription == "done" }
+        XCTAssertTrue(done, "Landing stamps the tag done")
+        XCTAssertEqual(tag.content?.title, "Saved to Downloads")
+        XCTAssertEqual(tag.content?.detail, "aere-sample.txt")
+        XCTAssertGreaterThanOrEqual(tag.stampCount, 1)
+        saveSnapshot(window: window, "download-notice-done")
+
+        // The tag opens the Downloads card and folds.
+        XCTAssertTrue(tag.accessibilityPerformPress())
+        XCTAssertNotNil(driver.findView(identifier: "aere.downloadRevealButton.aere-sample.txt", in: window))
+        XCTAssertEqual(tag.stateDescription, "hidden")
+        browser.dismissOverlay()
+        downloads.clearInactive()
+    }
+
+    /// With the sidebar collapsed the tag waits at the page card's bottom corner on the sidebar's side, pointing at
+    /// the edge; it folds by itself after its hold.
+    func testDownloadTagSitsAtCardCornerWithSidebarCollapsedAndFoldsAfterHold() async throws {
+        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        let browser = try browser
+        let root = browser.rootView
+        let hold = DownloadTagView.runningHold
+        DownloadTagView.runningHold = 0.6
+        defer { DownloadTagView.runningHold = hold }
+        root.setSidebarCollapsed(true, animated: false)
+        root.layoutSubtreeIfNeeded()
+        let tag = root.downloadTag
+        browser.openTab(url: fixtureURL("/download/slow-large.bin"))
+        let shown = await waitUntil(timeout: 8) { tag.stateDescription == "running" }
+        XCTAssertTrue(shown)
+        XCTAssertEqual(tag.tail, .leading)
+        let card = root.container.convert(root.container.cardRect, to: root)
+        let face = root.convert(tag.cardRect, from: tag)
+        XCTAssertGreaterThan(face.minX, card.minX)
+        XCTAssertLessThan(face.maxY, card.maxY)
+        XCTAssertGreaterThan(face.midY, card.midY, "Bottom corner")
+        saveSnapshot(window: window, "download-notice-collapsed")
+        let folded = await waitUntil(timeout: 4) { tag.stateDescription == "hidden" && tag.isHidden }
+        XCTAssertTrue(folded, "The tag folds into the button after its hold")
+        if let item = browser.engine.downloads.items.first(where: { $0.status == .inProgress }) {
+            browser.engine.downloads.cancel(item)
+        }
+        root.setSidebarCollapsed(false, animated: false)
+        browser.engine.downloads.clearInactive()
+        _ = window
+    }
+
+    /// The motion curves start and end where they should (pure).
+    func testDownloadNoticeMotionCurves() {
+        let start = DownloadFlightView.pose(at: 0), end = DownloadFlightView.pose(at: DownloadFlightView.duration - 0.001)
+        XCTAssertEqual(start.along, 0)
+        XCTAssertEqual(start.scale, 0, accuracy: 0.01)
+        XCTAssertEqual(end.along, 1)
+        XCTAssertLessThan(end.scale, 0.02)
+        XCTAssertTrue(end.landed)
+        let mid = DownloadFlightView.pose(at: (DownloadFlightView.popEnd + DownloadFlightView.flyEnd) / 2)
+        XCTAssertGreaterThan(mid.along, 0.3)
+        XCTAssertLessThan(mid.along, 0.7)
+        XCTAssertGreaterThan(mid.trailTo, mid.trailFrom)
+        XCTAssertEqual(DownloadTagView.springPose(at: DownloadTagView.springDuration).scale, 1, accuracy: 0.001)
+        XCTAssertGreaterThan(DownloadTagView.springPose(at: DownloadTagView.springDuration * 0.55).scale, 1.05,
+                             "The spring overshoots")
+        XCTAssertEqual(DownloadTagView.foldPose(at: DownloadTagView.foldDuration).alpha, 0, accuracy: 0.001)
+        let rest = DownloadsActivityButton.gulpScale(at: 0), after = DownloadsActivityButton.gulpScale(at: 1)
+        XCTAssertEqual(rest.x, 1)
+        XCTAssertEqual(after.y, 1)
+        XCTAssertNotEqual(DownloadsActivityButton.gulpScale(at: 0.08).x, 1)
+        XCTAssertEqual(DownloadSlipPainter.badge(for: "report.pdf"), "PDF")
+        XCTAssertEqual(DownloadSlipPainter.badge(for: "README"), "")
+        XCTAssertEqual(DownloadSlipPainter.badge(for: "a.verylongext"), "")
+    }
+}

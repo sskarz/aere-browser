@@ -55,7 +55,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// (Download activity) The listed downloads running at the last refresh, and whether one of them finished during
     /// the current run (the button lands only then).
     private var runningDownloadIDs: Set<UUID> = []
-    private var downloadRunFinishedSomething = false
+    /// Listed downloads that finished during the current run, in order (2026-12-11: the tag names them).
+    private var downloadRunFinishedIDs: [UUID] = []
+    /// (2026-12-11) Every download this window has looked at (a new one is announced once), and whether the first
+    /// refresh has run (downloads already there when the window opened are not announced).
+    private var announcedDownloadIDs: Set<UUID> = []
+    private var downloadAnnouncementsPrimed = false
     /// The collapsed sidebar is held out for a check the user asked for.
     var updateCardHoldsSidebar = false
     private var boundTab: ObjectIdentifier?
@@ -309,6 +314,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         sidebar.onShowProfiles = { [weak self] in self?.showProfileSwitcher() }
         sidebar.menuProvider = { [weak self] target in self?.menu(for: target) }
         sidebar.onShowDownloads = { [weak self] in self?.showDownloads() }
+        rootView.downloadTag.onOpen = { [weak self] in self?.showDownloads() }
         downloadActivityBinding = ObservationLoop { [weak self] in self?.refreshDownloadActivity() }
         sidebar.onReader = { [weak self] in self?.showReader() }
         sidebar.onSiteSettings = { [weak self] in self?.showSiteSettings() }
@@ -839,24 +845,37 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         commandBar.dismiss()
         let card = DownloadsCard(center: engine.downloads) { [weak self] item in self?.listsDownload(item) ?? false }
         card.onSeen = { [weak self] ids in self?.markDownloadsSeen(ids) }
+        rootView.downloadTag.fold()  // (2026-12-11) the card says it all now
         presentCard(card, besides: rootView.sidebar.downloadsButton)
     }
 
     /// (2026-12-10) What the sidebar's Downloads button shows: running downloads (overall progress), else finished
     /// ones not yet seen in the card. Reads the items' status and progress, so the binding re-runs as they change.
     func refreshDownloadActivity() {
-        let listed = engine.downloads.items.filter { listsDownload($0) }
+        let all = engine.downloads.items
+        let listed = all.filter { listsDownload($0) }
         let activity = DownloadActivity.summarize(listed, seenIDs: seenDownloadIDs)
+        // (2026-12-11) Downloads new to this window: the listed ones are announced (flight + tag). Those of another
+        // profile are only remembered, so a later switch to that profile's Space announces nothing.
+        let fresh = all.filter { !announcedDownloadIDs.contains($0.id) }
+        announcedDownloadIDs.formUnion(fresh.map(\.id))
+        let started = downloadAnnouncementsPrimed
+            ? fresh.filter { listsDownload($0) && ($0.status == .inProgress || $0.status == .finished) } : []
+        downloadAnnouncementsPrimed = true
         // A landing = the run ends and something in it finished; a cancel, a failure or a Space switch to another
-        // profile (its downloads are no longer listed) ends the run without one.
+        // profile (its downloads are no longer listed) ends the run without one. A file so small it finished before
+        // a refresh saw it running counts too.
         let running = Set(listed.filter { $0.status == .inProgress }.map(\.id))
-        if listed.contains(where: { $0.status == .finished && runningDownloadIDs.contains($0.id) }) {
-            downloadRunFinishedSomething = true
+        for item in listed where item.status == .finished && !downloadRunFinishedIDs.contains(item.id)
+            && (runningDownloadIDs.contains(item.id) || started.contains { $0 === item }) {
+            downloadRunFinishedIDs.append(item.id)
         }
-        let landed = running.isEmpty && downloadRunFinishedSomething
-        if running.isEmpty { downloadRunFinishedSomething = false }
+        let finishedInRun = downloadRunFinishedIDs
+        let landed = running.isEmpty && !finishedInRun.isEmpty
+        if running.isEmpty { downloadRunFinishedIDs = [] }
         runningDownloadIDs = running
         rootView.sidebar.downloadsButton.show(activity, landed: landed)
+        noticeDownloads(listed: listed, started: started, landed: landed ? finishedInRun : [])
     }
 
     /// Finished downloads listed in an open Downloads card count as seen.
