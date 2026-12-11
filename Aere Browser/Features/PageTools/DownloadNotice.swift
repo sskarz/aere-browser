@@ -175,12 +175,12 @@ enum DownloadNoticeMotion {
 final class DownloadFlightView: FlippedDrawnView {
     static let identifier = "aere.downloadFlight"
     /// The whole flight: pop and hop (0.18 s), the throw (0.6 s), the landing (0.12 s).
-    static let duration: Double = 0.9
-    static let popEnd: Double = 0.18
-    static let flyEnd: Double = 0.78
+    nonisolated static let duration: Double = 0.9
+    nonisolated static let popEnd: Double = 0.18
+    nonisolated static let flyEnd: Double = 0.78
 
     /// What the flight looks like at `t` seconds (pure, for tests).
-    struct Pose: Equatable {
+    nonisolated struct Pose: Equatable {
         /// 0…1 along the arc.
         var along: Double = 0
         var scale: CGFloat = 1
@@ -417,9 +417,9 @@ final class DownloadTagView: FlippedDrawnView {
     static var doneHold: TimeInterval = 4.5
     /// After the pointer leaves the tag.
     static var hoverHold: TimeInterval = 1.2
-    static let springDuration: Double = 0.36
-    static let foldDuration: Double = 0.2
-    static let stampDuration: Double = 0.6
+    nonisolated static let springDuration: Double = 0.36
+    nonisolated static let foldDuration: Double = 0.2
+    nonisolated static let stampDuration: Double = 0.6
     static let boilRate: Double = 8
     static let chaseCycle: Double = 1.3
 
@@ -557,6 +557,14 @@ final class DownloadTagView: FlippedDrawnView {
         toolTip = isShown ? "Show Downloads" : nil
     }
 
+    /// Recordings: marks the spring and / or the done stamp as playing, so `timeOverride` frames show them.
+    func pinMotionForFrames(spring: Bool, stamp: Bool) {
+        springStart = spring ? CACurrentMediaTime() : nil
+        stampStart = stamp ? CACurrentMediaTime() : nil
+        foldStart = nil
+        needsDisplay = true
+    }
+
     // MARK: Pointer
 
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -641,7 +649,7 @@ final class DownloadTagView: FlippedDrawnView {
 
     // MARK: Motion curves (pure, so tests can check them)
 
-    struct Pose: Equatable {
+    nonisolated struct Pose: Equatable {
         var scale: CGFloat = 1
         var tilt: CGFloat = 0
         var alpha: CGFloat = 1

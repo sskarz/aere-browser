@@ -208,3 +208,72 @@ extension BrowserShellE2ETests {
         XCTAssertEqual(DownloadSlipPainter.badge(for: "a.verylongext"), "")
     }
 }
+
+// MARK: - Recording (opt-in)
+
+@MainActor
+extension BrowserShellE2ETests {
+    /// Opt-in (`touch /tmp/aere-record-download-notice`): saves the notice's motion as frames at 30 fps with pinned
+    /// clocks (`download-notice-frame-NNN.png`): the flight, the tag springing out, a few progress frames, the done
+    /// stamp. `ffmpeg -framerate 30 -i download-notice-frame-%03d.png` makes the clip.
+    func testRecordDownloadNoticeFrames() async throws {
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: "/tmp/aere-record-download-notice"), "Opt-in recording")
+        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        let browser = try browser
+        let root = browser.rootView
+        browser.openTab(url: fixtureURL("/"))
+        _ = await waitUntil(timeout: 3) { false }
+        root.layoutSubtreeIfNeeded()
+        var frame = 0
+        func shot() {
+            saveSnapshot(window: window, String(format: "download-notice-frame-%03d", frame))
+            frame += 1
+        }
+        for _ in 0..<6 { shot() }
+        // The flight.
+        let card = root.container.convert(root.container.cardRect, to: root)
+        let from = CGPoint(x: card.midX, y: card.minY + card.height * 0.42)
+        let flight = DownloadFlightView(from: from, to: root.downloadFlightTarget, in: root.bounds, badge: "PDF")
+        root.addSubview(flight, positioned: .above, relativeTo: root.downloadTag)
+        var t = 0.0
+        while t < DownloadFlightView.duration {
+            flight.timeOverride = t
+            shot()
+            t += 1.0 / 30
+        }
+        flight.removeFromSuperview()
+        // The tag springs out, then the line fills.
+        let tag = root.downloadTag
+        var content = DownloadTagView.Content(phase: .running, title: "Downloading", detail: "field-notes-2026.pdf",
+                                              progress: 0.08, badge: "PDF")
+        tag.present(content)
+        tag.pinMotionForFrames(spring: true, stamp: false)
+        t = 0
+        while t < DownloadTagView.springDuration {
+            tag.timeOverride = t
+            shot()
+            t += 1.0 / 30
+        }
+        tag.pinMotionForFrames(spring: false, stamp: false)
+        tag.timeOverride = nil
+        for step in 0..<24 {
+            content.progress = 0.08 + 0.92 * Double(step) / 23
+            tag.update(content)
+            shot()
+        }
+        // Done: the tick is drawn and the ink bursts.
+        tag.present(.init(phase: .done, title: "Saved to Downloads", detail: "field-notes-2026.pdf", progress: 1,
+                          badge: "PDF"))
+        tag.pinMotionForFrames(spring: false, stamp: true)
+        t = 0
+        while t < DownloadTagView.stampDuration {
+            tag.timeOverride = t
+            shot()
+            t += 1.0 / 30
+        }
+        tag.timeOverride = nil
+        tag.pinMotionForFrames(spring: false, stamp: false)
+        for _ in 0..<30 { shot() }
+        tag.fold()
+    }
+}

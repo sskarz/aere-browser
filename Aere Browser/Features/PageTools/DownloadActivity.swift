@@ -65,7 +65,7 @@ final class DownloadsActivityButton: ScribbleIconButton {
     /// The one-shot burst when downloads land (a celebration like the update card's, not a UI transition).
     static let landDuration: CFTimeInterval = 0.6
     /// (2026-12-11) The squash and stretch when the flying slip lands in the button (DownloadNotice.swift).
-    static let gulpDuration: CFTimeInterval = 0.45
+    nonisolated static let gulpDuration: CFTimeInterval = 0.45
     /// The ring boils at 8 drawings a second, like Scribble's other boiling ink.
     static let boilRate: Double = 8
     /// Under the XCTest host the button never ticks unless a test asks (`ticksUnderTests`).
