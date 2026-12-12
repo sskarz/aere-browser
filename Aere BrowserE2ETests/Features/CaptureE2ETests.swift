@@ -28,6 +28,7 @@ final class CaptureE2ETests: AereE2ETestCase {
         try FileManager.default.createDirectory(at: outputFolder, withIntermediateDirectories: true)
         registerCaptureFixtures()
         registerQAFixtures()
+        registerSnapFixtures()
     }
 
     /// Every static test hook the merged scenarios set; run before each scenario and in tearDown (a knob left by one

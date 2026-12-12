@@ -63,6 +63,11 @@ final class CaptureOverlayView: ScribbleDrawnView {
     private var queryTask: Task<Void, Never>?
     private var pendingQuery: CGPoint?
     private var queryGeneration = 0
+    /// Asks again once a scroll over the veil settles.
+    private var scrollSettle: Task<Void, Never>?
+    /// A scroll came after the last question was asked: its answer may be of the page before the scroll.
+    private var scrolledSinceQuery = false
+    static let scrollSettleDelay: UInt64 = 120_000_000
     /// A click is waiting for the parts under it before it captures.
     private(set) var isResolvingClick = false
     /// Queries asked of the page (tests).
@@ -150,6 +155,10 @@ final class CaptureOverlayView: ScribbleDrawnView {
         guard !isFinished, !isDragging, !isResolvingClick else { return }
         guard let point, targetRect.contains(point) else {
             pointer = nil
+            // Answers still on their way are for a pointer that left.
+            queryGeneration += 1
+            queryTask = nil
+            pendingQuery = nil
             setChain(.empty, at: nil)
             return
         }
@@ -174,6 +183,7 @@ final class CaptureOverlayView: ScribbleDrawnView {
             self.queryTask = nil
             if !self.isDragging { self.setChain(chain, at: point) }
             if let then {
+                self.pendingQuery = nil
                 then(chain)
             } else if let next = self.pendingQuery, !self.isDragging {
                 self.pendingQuery = nil
@@ -187,7 +197,8 @@ final class CaptureOverlayView: ScribbleDrawnView {
     private func setChain(_ chain: CaptureSnapChain, at point: CGPoint?) {
         let previous = snapped
         snapChain = chain
-        snapPoint = chain.parts.isEmpty ? nil : point
+        snapPoint = chain.parts.isEmpty || scrolledSinceQuery ? nil : point
+        scrolledSinceQuery = false
         if let previous, let kept = chain.parts.firstIndex(where: { Self.sameBox($0.frame, previous.frame) }) {
             snapLevel = kept
         } else {
@@ -204,10 +215,17 @@ final class CaptureOverlayView: ScribbleDrawnView {
         guard !isFinished else { return }
         guard let page = scrollTarget() else { return }
         page.scrollWheel(with: event)
-        // The parts moved with the page: ask again where the pointer is.
-        guard !isDragging, let pointer else { return }
+        // The parts move with the page: what was measured is stale (a click measures again), and once the scroll
+        // settles (WebKit scrolls on its own thread, with momentum) the pointer's part is asked for again.
         snapPoint = nil
-        query(pointer)
+        scrolledSinceQuery = true
+        scrollSettle?.cancel()
+        scrollSettle = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: Self.scrollSettleDelay)
+            guard let self, !Task.isCancelled, !self.isFinished, !self.isDragging, !self.isResolvingClick,
+                  let pointer = self.pointer else { return }
+            self.query(pointer)
+        }
     }
 
     // MARK: Mouse
@@ -251,11 +269,11 @@ final class CaptureOverlayView: ScribbleDrawnView {
         self.anchor = nil
         let min = CaptureImage.minimumRegion
         guard selection.width >= min, selection.height >= min else {
-            // A click, not a drag: the part under it, or start over.
             self.selection = nil
             selectionView.setAccessibilityValue("")
             outlineChanged()
-            if let anchor { clickPart(at: anchor) }
+            // A click (the pointer barely moved): the part under it. A thin drag: start over.
+            if let anchor, hypot(selection.width, selection.height) < min { clickPart(at: anchor) }
             return
         }
         onComplete?(selection.integral.intersection(CGRect(origin: .zero, size: targetRect.size)))
@@ -321,6 +339,8 @@ final class CaptureOverlayView: ScribbleDrawnView {
         queryTask?.cancel()
         queryTask = nil
         pendingQuery = nil
+        scrollSettle?.cancel()
+        scrollSettle = nil
         stopGlide()
         setAccessibilityHidden(true)
         selectionView.setAccessibilityHidden(true)

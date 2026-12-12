@@ -67,6 +67,8 @@ nonisolated enum CaptureSnapRules {
     static let maximumViewportShare = 0.9
     /// At most this many parts, innermost first.
     static let maximumLevels = 10
+    /// The longest the picker waits for the page to say what is under the pointer (then: nothing).
+    static let answerTimeout: TimeInterval = 0.5
 
     /// Finds the parts at (x, y) CSS px. Returns `{ s: [scrollX, scrollY], p: [[fx, fy, fw, fh, vx, vy, vw, vh,
     /// pinned, label], …] }` in CSS px.
@@ -95,11 +97,21 @@ nonisolated enum CaptureSnapRules {
     // An SVG's shapes are the SVG.
     if (hit.ownerSVGElement) { let svg = hit.ownerSVGElement; while (svg.ownerSVGElement) svg = svg.ownerSVGElement; hit = svg; }
     const alpha = (color) => {
+      // rgb()/rgba() with commas, and any colour function with "/ alpha" (color(), oklch(), lab(), …).
       if (!color || color === 'transparent') return 0;
-      const m = color.match(/rgba?\\(([^)]*)\\)/);
+      const m = color.match(/^[a-z-]+\\(([^)]*)\\)$/i);
       if (!m) return 1;
-      const parts = m[1].split(/[ ,\\/]+/).filter(Boolean);
-      return parts.length >= 4 ? parseFloat(parts[3]) : 1;
+      const body = m[1];
+      const slash = body.lastIndexOf('/');
+      let a = null;
+      if (slash >= 0) a = body.slice(slash + 1).trim();
+      else if (/^rgba?$/i.test(color.slice(0, color.indexOf('(')))) {
+        const parts = body.split(',');
+        if (parts.length === 4) a = parts[3].trim();
+      }
+      if (a === null) return 1;
+      const v = a.endsWith('%') ? parseFloat(a) / 100 : parseFloat(a);
+      return isFinite(v) ? v : 1;
     };
     const drawsBox = (cs) => {
       if (alpha(cs.backgroundColor) > 0.05 || cs.backgroundImage !== 'none') return true;
@@ -110,13 +122,16 @@ nonisolated enum CaptureSnapRules {
       }
       return false;
     };
+    // One style lookup per element per question (the clip walk revisits ancestors).
+    const styles = new Map();
+    const styleOf = (e) => { let cs = styles.get(e); if (!cs) { cs = getComputedStyle(e); styles.set(e, cs); } return cs; };
     const isInline = (cs) => cs.display === 'inline' || cs.display === 'contents' || cs.display === 'none';
     const clipOf = (e) => {
       // What can be seen of e: its box cut by every ancestor that clips its overflow.
       let r = e.getBoundingClientRect();
       let left = r.left, top = r.top, right = r.right, bottom = r.bottom, pinned = false;
       for (let a = e; a && a !== document.documentElement; a = parentOf(a)) {
-        const cs = getComputedStyle(a);
+        const cs = styleOf(a);
         if (cs.position === 'fixed' || cs.position === 'sticky') pinned = true;
         if (a !== e && (cs.overflowX !== 'visible' || cs.overflowY !== 'visible') && a !== document.body) {
           const c = a.getBoundingClientRect();
@@ -129,7 +144,7 @@ nonisolated enum CaptureSnapRules {
     const candidates = [];
     let fallback = null, last = null;
     for (let e = hit; e && e !== document.body && e !== document.documentElement; e = parentOf(e)) {
-      const cs = getComputedStyle(e);
+      const cs = styleOf(e);
       if (cs.visibility === 'hidden' || parseFloat(cs.opacity) < 0.05) continue;
       const name = tag(e);
       const media = MEDIA.has(name);
@@ -163,12 +178,20 @@ extension WebKitTab {
     /// The parts of the page at `point` (web view points, top-left origin), innermost first. Empty when there are
     /// none or the script couldn't run.
     func captureSnapChain(at point: CGPoint) async -> CaptureSnapChain {
-        guard let webView, captureProblem == nil else { return .empty }
-        let scale = max(0.1, Double(webView.pageZoom) * Double(webView.magnification))
+        // A pinch-magnified page is panned in ways the page's own coordinates don't show: no snapping there (a drag
+        // still works).
+        guard let webView, captureProblem == nil, abs(webView.magnification - 1) < 0.001 else { return .empty }
+        let scale = max(0.1, Double(webView.pageZoom))
         let arguments: [String: Any] = ["x": Double(point.x) / scale, "y": Double(point.y) / scale]
+        // A page busy in its own script may not answer for a long time: the picker never waits on it for long.
         let value: Any? = await withCheckedContinuation { continuation in
+            let once = SnapAnswer(continuation)
             webView.callAsyncJavaScript(CaptureSnapRules.script, arguments: arguments, in: nil, in: AerePageScript.world) { result in
-                continuation.resume(returning: try? result.get())
+                once.resume(try? result.get())
+            }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: UInt64(CaptureSnapRules.answerTimeout * 1_000_000_000))
+                once.resume(nil)
             }
         }
         return Self.snapChain(from: value, scale: scale)
@@ -219,5 +242,16 @@ extension WebKitTab {
             area.size.height = allowed
         }
         return PageCaptureResult(rendered: try await capturePDFArea(area, token: token), cutNote: cutNote)
+    }
+}
+
+/// Resumes a snap question's continuation once: with the page's answer or, after the timeout, with nothing.
+@MainActor
+private final class SnapAnswer {
+    private var continuation: CheckedContinuation<Any?, Never>?
+    init(_ continuation: CheckedContinuation<Any?, Never>) { self.continuation = continuation }
+    func resume(_ value: Any?) {
+        continuation?.resume(returning: value)
+        continuation = nil
     }
 }

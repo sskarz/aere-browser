@@ -68,12 +68,11 @@ extension CaptureE2ETests {
     /// boxes never); ↑ / ↓ walk out and back in, moving inside a grown part keeps it; Return captures it fitted to
     /// its edges; a click with no hover first captures what is under it; a click on bare page keeps picking.
     func partHoverOutlinesNestedPartsAndAClickCapturesThemFittedToTheirEdges() async throws {
-        registerSnapFixtures()
         let window = start()
         let browser = try browser
         let (_, webView) = try await openCapturePage("/capture/parts")
         let up = await openPicker(in: browser, window: window)
-        XCTAssertTrue(up, "The picker opens")
+        XCTAssertTrue(up, "The picker opens (outcome \(String(describing: browser.capture.lastOutcome)), url \(String(describing: webView.url)), picks \(browser.capture.pickCount), first responder \(String(describing: window.firstResponder)))")
         let overlay = try XCTUnwrap(browser.capture.overlay)
         let selection = try XCTUnwrap(driver.findView(identifier: "aere.captureSelection", in: window))
         XCTAssertNil(overlay.snapped, "Nothing is outlined before the pointer moves")
@@ -106,7 +105,8 @@ extension CaptureE2ETests {
         try await Task.sleep(nanoseconds: 300_000_000)
         XCTAssertEqual(overlay.snapped?.label, "article", "Still the article while the pointer stays in it")
 
-        // An SVG's shape: the SVG.
+        // An SVG's shape: the SVG (from bare page first: the grown article would otherwise stay outlined).
+        _ = await hoverPart(700, 300, expecting: nil, overlay: overlay, webView: webView)
         found = await hoverPart(100, 180, expecting: "svg", overlay: overlay, webView: webView)
         XCTAssertTrue(found, "The SVG (got \(String(describing: overlay.snapped?.label)))")
         assertBox(overlay.snapped?.frame, CGRect(x: 60, y: 140, width: 160, height: 100), "The SVG")
@@ -183,7 +183,6 @@ extension CaptureE2ETests {
     /// place in the page; the outline's size is the whole part's; page zoom scales the parts; scrolling over the veil
     /// scrolls the page and the outline follows.
     func partATallPartOnAScrolledOrZoomedPageIsCapturedWhole() async throws {
-        registerSnapFixtures()
         let window = start()
         let browser = try browser
         let (_, webView) = try await openCapturePage("/capture/parts")
@@ -236,6 +235,7 @@ extension CaptureE2ETests {
             }
             XCTAssertTrue(moved, "The page scrolled under the veil")
             let followed = await waitUntil(timeout: 5) { (scrolling.snapped?.frame.minY ?? 102) < 101 }
+            // (The pointer is the hover point above; the settle re-asks there.)
             XCTAssertTrue(followed, "The outline moved up with the page (\(String(describing: scrolling.snapped?.frame)))")
         }
         driver.pressKey("\u{1b}", keyCode: 53, in: window)
