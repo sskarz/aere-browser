@@ -176,7 +176,9 @@ nonisolated enum AgentAdapterInstaller {
         let node = try await AgentNodeRuntime.ensure(searchPath: search, environment: env, progress: progress)
         let npm = (node.bin as NSString).appendingPathComponent("npm")
         guard FileManager.default.isExecutableFile(atPath: npm) else { throw Failure.noNode }
-        env["PATH"] = node.bin + ":" + search
+        // The system folders always come last, so npm finds `sh`, `mkdir` and friends even when the login PATH is odd.
+        let system = ["/usr/bin", "/bin"].filter { !search.split(separator: ":").map(String.init).contains($0) }
+        env["PATH"] = ([node.bin, search] + system).joined(separator: ":")
         // npm's cache stays in Aere's folder too, never ~/.npm.
         env["npm_config_cache"] = root.appendingPathComponent(".npm-cache", isDirectory: true).path
         env["npm_config_update_notifier"] = "false"

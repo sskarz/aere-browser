@@ -141,13 +141,14 @@ final class AgentPaneLauncher: AgentPaneLaunching {
             try await running.value
             return
         }
+        let reportLine: @MainActor (String) -> Void = { [weak self] line in self?.report(kind, line) }
         let task = Task { @MainActor [weak self] in
             defer {
                 self?.setUpTasks[kind] = nil
                 self?.setUpProgress[kind] = nil
             }
             let report: @Sendable (String) -> Void = { line in
-                Task { @MainActor [weak self] in self?.report(kind, line) }
+                Task { @MainActor in reportLine(line) }
             }
             if let override = AgentPaneServices.testSetUpOverride {
                 try await override(kind)

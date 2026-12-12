@@ -252,9 +252,13 @@ extension AgentPaneE2ETests {
         let installing = await waitUntil(timeout: 3) { reason.stringValue.hasPrefix("Installing Gemini CLI") }
         XCTAssertTrue(installing, reason.stringValue)
 
-        let left = await waitUntil(timeout: 5) { reason.stringValue.contains("is installed") }
-        XCTAssertTrue(left, reason.stringValue)
-        XCTAssertTrue(reason.stringValue.contains("Gemini API key"), reason.stringValue)
+        // After setup the chooser rows are built again from the new list: look the note up afresh.
+        func note() -> String {
+            (driver.findView(identifier: "aere.agentPane.agentReason.gemini", in: window) as? NSTextField)?.stringValue ?? ""
+        }
+        let left = await waitUntil(timeout: 5) { note().contains("is installed") }
+        XCTAssertTrue(left, note())
+        XCTAssertTrue(note().contains("Gemini API key"), note())
         XCTAssertNil(controller.agentPaneController.chat, "no chat without the key")
         XCTAssertEqual(rig.launcher.setUps, [.gemini])
     }
