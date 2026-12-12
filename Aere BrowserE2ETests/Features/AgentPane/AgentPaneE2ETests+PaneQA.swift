@@ -264,7 +264,8 @@ extension AgentPaneE2ETests {
         let shadowSelection = await AgentPaneContext.selection(in: try XCTUnwrap(shadow as? WebKitTab))
         XCTAssertNil(shadowSelection, "a selection while the focus is in a shadow-root field is not read (#1742)")
 
-        // A page that hangs (an endless script) with Page text on: the read gives up, the message goes without it, and
+        // A page that hangs (an endless script) with This page on (it sends the page's text with the first message about
+        // a page): the read gives up, the message goes without it, and
         // the composer works again (it stayed locked for good before #1741).
         fixtureServer.registerRoute("/pane/hang") { _ in .html("""
             <!doctype html><html><head><meta charset="utf-8"><title>Hangs</title></head><body><p>Busy page text.</p>
@@ -274,8 +275,7 @@ extension AgentPaneE2ETests {
         let hangPid = try XCTUnwrap(try webView(of: hang).value(forKey: "_webProcessIdentifier") as? Int32)
         try await Task.sleep(for: .milliseconds(600))
         let client = try await paneOpenChat(rig, in: controller, window: window)
-        paneClick(try paneFind("aere.agentPane.chip.pageText", in: window), in: window)
-        paneClick(try paneFind("aere.agentPane.chip.selection", in: window), in: window)
+        XCTAssertTrue(controller.agentPaneController.chipsOn.contains(.page), "This page is on by default")
         let started = Date()
         try await paneSend("while it hangs", controller: controller, window: window)
         XCTAssertLessThan(Date().timeIntervalSince(started), 5, "the send didn't wait for the hung page")
@@ -310,7 +310,7 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(incognito.agentPaneAvailability.enabled)
         XCTAssertFalse(incognito.agentPaneController.open(animated: false))
         XCTAssertEqual(rig.launcher.clients.count, launchesBefore, "no agent started for a private window")
-        let gathered = await AgentPaneContext.gather([.page, .pageText, .tabs, .selection], from: incognito, agent: .claude,
+        let gathered = await AgentPaneContext.gather([.page, .tabs, .selection], from: incognito, agent: .claude,
                                                      embedded: false)
         XCTAssertTrue(gathered.blocks.isEmpty, "a private window gives no context")
         // An Expand routed to a private front window doesn't open a pane there either.

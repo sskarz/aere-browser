@@ -322,7 +322,8 @@ extension EaselsE2ETests {
         teardownSession(removeStorage: false)
 
         // The document is damaged on disk (cut off mid-way), mentioning the picture.
-        let damaged = #"{"texts":[{"text":"kept words","x":1,"y":2}],"clips":[{"imageFile":"\#(picture)","title":"Cl"#"        sqlite(file, "UPDATE easels SET document = CAST('\(damaged)' AS BLOB) WHERE title = 'Trip';")
+        let damaged = #"{"texts":[{"text":"kept words","x":1,"y":2}],"clips":[{"imageFile":"\#(picture)","title":"Cl"#
+        sqlite(file, "UPDATE easels SET document = CAST('\(damaged)' AS BLOB) WHERE title = 'Trip';")
         let damagedBytes = Data(damaged.utf8)
         XCTAssertEqual(storedDocument(file, title: "Trip"), damagedBytes)
 

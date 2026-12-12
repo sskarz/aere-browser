@@ -321,15 +321,19 @@ extension AgentPaneE2ETests {
         let pane = try paneView(controller)
         XCTAssertEqual(pane.composerCard.tokens.map(\.kind), [.page], "this tab goes by default")
         try paneOpenMenu("add", in: window)
-        paneClick(try paneFind("aere.agentPane.chip.pageText", in: window), in: window)
+        // The add menu: Files · Photos · Screenshot tiles, then one-line toggles (This page, All tabs); the selection
+        // isn't one: it comes from the page's selection popup.
+        for tile in ["files", "photos", "screenshot"] { XCTAssertNotNil(driver.findView(identifier: "aere.agentPane.add.\(tile)", in: window)) }
+        XCTAssertNil(driver.findView(identifier: "aere.agentPane.chip.selection", in: window))
+        paneClick(try paneFind("aere.agentPane.chip.tabs", in: window), in: window)
         XCTAssertNotNil(pane.popUpMenu, "toggles keep the menu open")
-        XCTAssertEqual(pane.composerCard.tokens.map(\.kind), [.page, .pageText])
+        XCTAssertEqual(pane.composerCard.tokens.map(\.kind), [.page, .tabs])
         // Esc closes the menu (and doesn't stop anything).
         XCTAssertTrue(controller.agentPaneController.handleEscape())
         XCTAssertNil(pane.popUpMenu)
         // × on a token turns it off.
         paneClick(try paneFind("aere.agentPane.token.page.remove", in: window), in: window)
-        XCTAssertEqual(pane.composerCard.tokens.map(\.kind), [.pageText])
+        XCTAssertEqual(pane.composerCard.tokens.map(\.kind), [.tabs])
         // A click outside closes an open menu (in the chat area: the header sits under the window's titlebar strip, where
         // AppKit keeps plain-view clicks for moving the window).
         try paneOpenMenu("add", in: window)
