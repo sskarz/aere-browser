@@ -12,8 +12,11 @@ extension AgentPaneE2ETests {
         let args = cli.root.appendingPathComponent("env-shell-args.txt").path
         let body = entries.map { $0.replacingOccurrences(of: "'", with: "'\\''") + "\\0" }.joined()
         let refuse = failInteractive ? "case \"$2\" in -i) exit 1;; esac\n" : ""
+        // The detector's own PATH question (no marker in it) gets a plain PATH line, as a real shell would answer.
+        let path = entries.first { $0.hasPrefix("PATH=") }.map { String($0.dropFirst(5)) } ?? "/usr/bin:/bin"
         return try cli.installScript("env-shell", body: """
-        echo "$@" >> '\(args)'
+        printf '%s\\n' "$*" >> '\(args)'
+        case "$*" in *\(AgentDetector.environmentMarker)*) ;; *) printf '%s\\n' '\(path)'; exit 0;; esac
         \(refuse)echo 'welcome from the rc file'
         printf '\\n%s\\n' \(AgentDetector.environmentMarker)
         printf '\(body)'
