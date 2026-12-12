@@ -14,6 +14,7 @@
 
 import AppKit
 import Foundation
+import ObjectiveC
 import WebKit
 
 @MainActor
@@ -340,7 +341,9 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         state.isHibernated = true
     }
 
-    private func tearDownWebView() {
+    /// `closingPage`: the tab itself is closing (not hibernating or swapping web views), so WebKit is told to close
+    /// the page at once instead of whenever the web view is finally freed.
+    private func tearDownWebView(closingPage: Bool = false) {
         privacyNavigation.reset()
         popupNotice = nil
         openOncePopup = nil
@@ -354,6 +357,10 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         // (M12d) The page (and its translation) goes with the web view.
         engine?.translation?.tabDidLoseDocument(self)
         guard let webView else { return }
+        // (Closed-tab audio, 2026-12-12) Releasing a WKWebView does not stop its sound: the page keeps playing until
+        // WebKit frees it, and anything still holding it (a picture-in-picture presentation, a pending script reply,
+        // a fading tab-switch ghost) keeps it alive. So the page is silenced before it goes.
+        Self.silence(webView)
         webView.stopLoading()
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
@@ -361,6 +368,27 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         (webView as? AereWebView)?.tab = nil
         self.webView = nil
         setMedia(nil)
+        if closingPage { Self.closePage(of: webView) }
+    }
+
+    /// Stops every sound and video of `webView` and leaves picture in picture: WebKit's page mute (also covers Web
+    /// Audio), pause, and suspension so the page can't start playing again before it goes.
+    static func silence(_ webView: WKWebView) {
+        PageAudio.setPageMuted(true, in: webView)
+        webView.pauseAllMediaPlayback(completionHandler: nil)
+        webView.setAllMediaPlaybackSuspended(true, completionHandler: nil)
+        webView.closeAllMediaPresentations { }
+    }
+
+    private static let closePageSelector = NSSelectorFromString("_close")
+
+    /// Closes the page in its web process now (WKWebView's private `_close`, what Safari does when a tab closes),
+    /// instead of when the last reference to the web view goes. Looked up first; without it `silence` still holds.
+    static func closePage(of webView: WKWebView) {
+        guard webView.responds(to: closePageSelector),
+              let method = class_getInstanceMethod(type(of: webView), closePageSelector) else { return }
+        typealias Close = @convention(c) (AnyObject, Selector) -> Void
+        unsafeBitCast(method_getImplementation(method), to: Close.self)(webView, closePageSelector)
     }
 
     // MARK: Commands
@@ -490,7 +518,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         engine?.notifications?.tabDidClose(self)
         // (M15b) Extensions hear tabs.onRemoved.
         Self.extensionEvents?.tabWillClose(self)
-        tearDownWebView()
+        tearDownWebView(closingPage: true)
         savedInteractionState = nil
         host = nil
         // (M18b) The agent monitor drops this tab's thumbnail picture.
