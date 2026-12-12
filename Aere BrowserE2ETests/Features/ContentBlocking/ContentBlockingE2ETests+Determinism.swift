@@ -20,7 +20,7 @@ extension ContentBlockingE2ETests {
         ]
         for (name, texts) in inputs {
             let runs = await Task.detached(priority: .userInitiated) { () -> [FilterListConverter.ShardPlan] in
-                (0..<5).map { _ in FilterListConverter.plan(FilterListConverter.merge(texts.map(FilterListConverter.convert))) }
+                (0..<5).map { _ in FilterListConverter.plan(FilterListConverter.merge(texts.map { FilterListConverter.convert($0) })) }
             }.value
             let first = runs[0]
             XCTAssertFalse(first.hashes.isEmpty, "\(name): converted into shards")
