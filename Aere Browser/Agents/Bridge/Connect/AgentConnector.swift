@@ -355,7 +355,8 @@ final class AgentConnector: AgentConnecting {
         if target == .codex {
             return try planTOML(file: file, data: data, fingerprint: fingerprint, helper: helper, token: token, known: known)
         }
-        return try planJSON(file: file, data: data, fingerprint: fingerprint, helper: helper, token: token, known: known)
+        return try planJSON(file: file, data: data, fingerprint: fingerprint, helper: helper, token: token, known: known,
+                            blankIsNew: target == .antigravity)
     }
 
     private nonisolated static func refused(_ file: URL, _ reason: String) -> AgentError {
@@ -368,12 +369,14 @@ final class AgentConnector: AgentConnecting {
     }
 
     private nonisolated static func planJSON(file: URL, data: Data?, fingerprint: String, helper: String, token: String,
-                                             known: Set<String>) throws -> Plan {
+                                             known: Set<String>, blankIsNew: Bool = false) throws -> Plan {
         let entry = "\"aere\": { \"command\": \(AgentConnectJSON.quoted(helper)), \"args\": [\"mcp\"], "
             + "\"env\": { \"\(AgentClientTokens.environmentName)\": \(AgentConnectJSON.quoted(keyPlaceholder)) } }"
-        // (Antigravity, beta 21) An empty file (Antigravity leaves ~/.gemini/config/mcp_config.json at 0 bytes) is no
-        // servers yet, not broken JSON: it gets the same content as a new file.
-        let isBlank = data.map { String(decoding: $0, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? true
+        // (Antigravity, beta 21) Antigravity itself leaves ~/.gemini/config/mcp_config.json at 0 bytes: for that file only,
+        // empty or whitespace means "no servers yet" and gets the content of a new file. Every other agent's blank file
+        // is still refused untouched (it may be a config cut short).
+        let isBlank = blankIsNew && (data.map { String(decoding: $0, as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? false)
         guard let data, !isBlank else {
             return Plan(file: file, fingerprint: fingerprint, connected: false,
                         newData: AgentConnectJSON.newFile(helper: helper, token: token),
