@@ -371,6 +371,10 @@ public protocol AgentChatClient: AnyObject, Sendable {
     /// "false"). Returns the whole list as it is now (also sent as a `.configOptions` event). Throws when the agent
     /// refuses; the old value then stays.
     func setConfigOption(_ id: String, value: String) async throws -> [AgentChatConfigOption]
+    /// True when every `prompt` that returns puts `.turnEnded` into `events` first, so a turn can wait for that marker
+    /// instead of guessing from a quiet moment that the stream is drained. No default (review): a wrapper that forgot
+    /// it silently said false. Clients that answer false are drained until the stream goes quiet.
+    var sendsTurnEnded: Bool { get }
 }
 
 extension AgentChatClient {

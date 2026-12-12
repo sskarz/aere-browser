@@ -65,6 +65,8 @@ enum AereMotion {
         /// (M14 Capture) The capture overlay's veil fading in / out over the page.
         static let captureIn: TimeInterval = 0.12
         static let captureOut: TimeInterval = 0.08
+        /// (Capture snapping) The outline gliding from one part of the page to the next under the pointer.
+        static let captureSnap: TimeInterval = 0.10
         // Windows and toasts
         /// Settings tab switch (crossfade + window resize).
         static let settingsTab: TimeInterval = 0.18
@@ -86,7 +88,7 @@ enum AereMotion {
             ("tabSwitch", tabSwitch), ("overlayIn", overlayIn), ("overlayOut", overlayOut),
             ("commandBarIn", commandBarIn), ("commandBarOut", commandBarOut), ("peekIn", peekIn),
             ("peekOut", peekOut), ("findBarIn", findBarIn), ("findBarOut", findBarOut),
-            ("captureIn", captureIn), ("captureOut", captureOut),
+            ("captureIn", captureIn), ("captureOut", captureOut), ("captureSnap", captureSnap),
             ("settingsTab", settingsTab), ("toastFade", toastFade), ("easelZoom", easelZoom),
         ]
         /// No transition is longer than this.
@@ -135,7 +137,7 @@ enum AereMotion {
     /// Every kind of change that blends. Durations are the real-app values (seconds).
     enum Kind: String, CaseIterable {
         case tabSwitch, overlayIn, overlayOut, commandBarIn, commandBarOut, peekIn, peekOut, sidebarRows, findBarIn, findBarOut
-        case captureIn, captureOut
+        case captureIn, captureOut, captureSnap
         case splitStapleIn, splitStapleOut, splitCursor
 
         var duration: TimeInterval {
@@ -152,6 +154,7 @@ enum AereMotion {
             case .findBarOut: return Timing.findBarOut
             case .captureIn: return Timing.captureIn
             case .captureOut: return Timing.captureOut
+            case .captureSnap: return Timing.captureSnap
             case .splitStapleIn: return Timing.splitStapleIn
             case .splitStapleOut: return Timing.splitStapleOut
             case .splitCursor: return Timing.splitCursor

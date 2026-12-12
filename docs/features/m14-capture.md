@@ -1,6 +1,6 @@
 # M14: Capture
 
-Arc's Capture, drawn in Scribble: take a picture of part of a page, or of the whole page from its top to its bottom, and send it to the clipboard, a file, or an Easel. No SQLite schema change (v17 is Notes, v18 Live Folders, on other branches).
+Aere's Capture, drawn in Scribble: take a picture of part of a page, or of the whole page from its top to its bottom, and send it to the clipboard, a file, or an Easel. No SQLite schema change (v17 is Notes, v18 Live Folders, on other branches).
 
 ## Commands, shortcut, menu
 
@@ -21,6 +21,16 @@ Which page: the Peek's when a Peek is open, else the focused Split View pane (th
 - A flat ink veil (alpha 0.22, no blur, no gradient), a crosshair cursor, and while dragging a hand-drawn rough outline (`aere.captureSelection`, accessibility value `x,y,w,h` in page points) with the veil cut out of the rectangle and a size label ("230 × 150") on a Scribble tag.
 - Mouse up captures. Esc, a right click, or a press outside the page card cancels; a click without a drag keeps the picker open; a rectangle under 4 pt on a side is refused ("too small").
 - It fades in through `AereMotion` (`Timing.captureIn` 0.12 s, `captureOut` 0.08 s, `Kind.captureIn/captureOut`); instant under Reduce Motion, hidden windows and the test host unless a hook is set. Opening it never closes a Peek; opening it dismisses any other overlay card and the Command Bar. A second ⇧⌘2 closes it. A selection change (another tab, a Split focus change) cancels it.
+
+### Snapping to parts of the page (`Engine/CaptureSnap.swift`)
+
+While the picker is up, the part of the page under the pointer is outlined (the veil is cut out around it, its size on a tag) and one click captures it fitted to its edges, no drag needed:
+- A part is found in Aere's script world from `elementFromPoint` (through open shadow roots; an SVG's shapes count as the SVG; an iframe is one part). Walking up, media (img, picture, video, canvas, svg, iframe, embed, object), meaningful blocks (article, section, figure, table, pre, blockquote, li, p, headings, lists, form, …, or a matching ARIA role) and any block that draws its own box (background, border, shadow) count. Inline text never does (it outlines its paragraph); hidden, transparent and tiny (< 12 CSS px) elements are skipped; a wrapper with the same box as its child adds nothing; walking stops at anything covering 90 % of the viewport (media excepted).
+- The innermost part is outlined first; ↑ grows it to the part around it, ↓ shrinks it back; moving inside a grown part keeps it. Click, Return or Space captures. A click on bare page keeps picking; a drag of 4 pt or more still picks any rectangle; a thin drag starts over.
+- The outline glides between parts (`AereMotion.Timing.captureSnap`, 0.10 s, fast-start curve; instant under Reduce Motion and in the test host). A hint tag sits at the bottom of the page.
+- Scrolling over the veil scrolls the page; the parts are asked for again once the scroll settles (120 ms), and a click after a scroll measures again.
+- A part all on screen (or fixed / sticky to it) is captured from the screen; a part that runs past the screen is drawn whole from WebKit's page PDF at its place in the page (no scrolling), cut at the capture limits with a notice. Parts are clipped by their scrolling ancestors.
+- No snapping on a pinch-magnified page; a page that doesn't answer within 0.5 s gets no outline. Tests: `CaptureE2ETests+Snap.swift`.
 
 `WebKitTab.captureRegion` uses `WKWebView.takeSnapshot` with `afterScreenUpdates` at the window's backing scale (2× here: 230 × 150 pt gives 460 × 300 px).
 

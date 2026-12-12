@@ -1151,7 +1151,12 @@ extension WebKitTab: WKNavigationDelegate {
         // (M15a QA, #312) A restored back/forward list whose current page was a form's result (POST) would send the
         // form again on its own: a page reopened in another profile, a relaunch, a woken tab. Load the address
         // instead (a GET, no form data); sending a form again is only ever the user's Back or Reload.
-        if isRestoringSession, navigationAction.navigationType == .formResubmitted,
+        // WebKit on macOS 27 asks for that restore as a `.backForward` navigation whose request is the POST (older
+        // WebKit said `.formResubmitted`); allowing it ended in a cancelled load and a waiting "Resend the form?" card
+        // with no page at all, so the request's method counts too.
+        let resendsForm = navigationAction.navigationType == .formResubmitted
+            || navigationAction.request.httpMethod?.uppercased() == "POST"
+        if isRestoringSession, resendsForm,
            navigationAction.targetFrame?.isMainFrame ?? true, let url = navigationAction.request.url {
             decisionHandler(.cancel)
             isRestoringSession = false
