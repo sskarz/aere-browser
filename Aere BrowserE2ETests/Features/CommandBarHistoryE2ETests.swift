@@ -154,6 +154,43 @@ final class CommandBarHistoryE2ETests: AereE2ETestCase {
         XCTAssertEqual(list.filter { $0.kind == .history }.count, 0, describe(list))
     }
 
+    /// (Review) The top site arrives with History, after the user typed, above the Search row: an unmoved cursor stays on
+    /// the first row so Return opens the site; a cursor the user moved stays on the row they chose.
+    func testTheCursorStaysOnTheFirstRowWhenTheTopSiteArrives() async throws {
+        func bar(_ text: String, entries: [CommandBarSuggestion.Entry] = []) -> CommandBarController {
+            let bar = CommandBarController()
+            bar.entriesProvider = { entries }
+            bar.isTesting = true
+            bar.webSuggestionsAllowed = { false }
+            bar.answersEnabled = { false }
+            bar.askProvider = { _ in nil }
+            bar.siteSearchProvider = { [] }
+            let history = messengerHistory
+            bar.historyProvider = { _ in history }
+            bar.historyDelayForTesting = 0.1
+            bar.input.stringValue = text
+            bar.updateSuggestions()
+            return bar
+        }
+        let still = bar("mess")
+        XCTAssertEqual(still.suggestions.first?.kind, .search, "Before History: only the search")
+        XCTAssertEqual(still.selectedIndex, 0)
+        let arrived = await waitUntil(timeout: 5) { !still.isQueryingHistory }
+        XCTAssertTrue(arrived)
+        XCTAssertEqual(still.suggestions.first?.action, .open(URL(string: "https://www.messenger.com/")!), describe(still.suggestions))
+        XCTAssertEqual(still.selectedIndex, 0, "The cursor stays on the top site")
+
+        let tab = CommandBarSuggestion.Entry(id: UUID(), kind: .tab, title: "Messenger notes", url: URL(string: "https://notes.test/"))
+        let moved = bar("messenger", entries: [tab])
+        let movedRows = moved.suggestions
+        moved.moveSelection(1)
+        let chosen = moved.suggestions[moved.selectedIndex]
+        XCTAssertGreaterThan(moved.selectedIndex, 0, describe(movedRows))
+        let movedArrived = await waitUntil(timeout: 5) { !moved.isQueryingHistory }
+        XCTAssertTrue(movedArrived)
+        XCTAssertEqual(moved.suggestions[moved.selectedIndex], chosen, "A moved cursor follows its row")
+    }
+
     // MARK: The real bar
 
     /// History written by real visits, read back by the real bar: the bug's list is one site row, the search, and the

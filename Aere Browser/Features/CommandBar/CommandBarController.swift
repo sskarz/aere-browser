@@ -880,13 +880,15 @@ final class CommandBarController: NSObject {
             self.history = hits
             self.noteHits = notes
             self.historyQuery = query
-            self.render(self.input.stringValue, keepingSelection: true)
+            // (Review) A cursor the user hasn't moved stays on the first row: the top site can arrive above Search, and
+            // Return must then open it, not search (the same rule the answers use).
+            self.render(self.input.stringValue, keepingSelection: self.selectedIndex > 0)
             // (M16d) Fewer than 3 text matches: the history index adds pages by meaning below them.
             if hits.count < 3, query.count >= 3, let meaningProvider = self.meaningProvider {
                 let found = await meaningProvider(query)
                 guard ticket == self.generation, !Task.isCancelled else { return }
                 self.meaningHits = found
-                self.render(self.input.stringValue, keepingSelection: true)
+                self.render(self.input.stringValue, keepingSelection: self.selectedIndex > 0)
             }
         }
     }
