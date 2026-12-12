@@ -342,3 +342,59 @@ and protocol code:
   agent's own default stays.
 - **Slash commands**: typing `/` lists the agent's own commands (`available_commands_update`) above the composer
   (`aere.agentPane.command.<name>`); a click fills in `/name `, and the message goes as typed, as in the terminal.
+
+## Session history and resume (2026-12-12)
+
+Owner: "an interface for people's agents" with session history that isn't Aere-specific, and "if I just used Claude
+Code in a session and I close the agent tab, it should reopen me to that same session where I left off". So the pane
+lists the harness's OWN sessions and reopens one through the harness's own protocol; Aere keeps no transcript store.
+
+- **What's listed**: every session the agent itself keeps, including ones started in a terminal or another app.
+  ACP: `session/list` {cursor?} with **no `cwd` filter**, each `{sessionId, cwd, title?, updatedAt? (ISO 8601)}`, paged
+  by the agent's `nextCursor`. Codex: `thread/list` {cursor?, limit 50, sortKey `updated_at`}, each `{id, name?, preview,
+  cwd, updatedAt (unix seconds)}`, title = `name` else `preview`. API: `AgentChatClient.listSessions(cursor:)` →
+  `AgentChatSessionPage {sessions: [AgentChatSessionSummary {id, title, cwd?, updatedAt?}], nextCursor?}`;
+  `AgentPaneChat.listSessions(cursor:)` (throws until the chat is ready). Bounded by `AgentChatSessionParsing`: ≤ 200
+  sessions a page, titles one line ≤ 200 characters with control / bidi / line characters dropped (as
+  `AgentChatText.line`), ids ≤ 512, paths and cursors ≤ 4096.
+- **What's loaded**: `AgentPaneChat(choice:model:resume: AgentPaneResume(id, cwd, title))` calls
+  `AgentChatClient.loadSession(_:cwd:options:)` instead of `newSession`. ACP `session/load` {sessionId, cwd, mcpServers:
+  [Aere's, as in session/new]}: the agent replays the history as `session/update`s before answering (the client sets the
+  session id first so none is dropped); `user_message_chunk` → `.userMessageChunk`, agent text / thoughts / tool calls
+  as usual; after the answer `.historyLoaded`; the answer's `configOptions` / `models` / `modes` are read exactly like
+  `session/new`'s. Codex `thread/resume` {threadId, cwd, config.mcp_servers.aere, model only when picked; **no approval
+  policy or sandbox**}: the answer's `thread.turns[].items[]` are replayed (`userMessage` text parts → `.userMessageChunk`,
+  `agentMessage` → `.messageChunk`, every other item skipped, newest 2,000 items at most), then `.historyLoaded`; no
+  turns in the answer = just `.historyLoaded`. In the chat, replayed user chunks in a row make one `.user` row (no
+  context), agent text makes agent rows, and every replayed activity row is finished (its tools count as completed,
+  no "thought N s"). `start()` returns once `.historyLoaded` was handled (at most `drainLimit`).
+- **Capability rules**: read live from the agent, never assumed. ACP `agentCapabilities.loadSession` →
+  `AgentChatAgentInfo.canLoadSessions`; `agentCapabilities.sessionCapabilities.list` (an object) → `canListSessions`.
+  Codex: both true (part of the app-server). A chat with a `resume` whose agent can't load starts a new session with the
+  notice "Couldn't reopen that chat: <agent> can't reopen its earlier chats. This is a new one." Clients that don't
+  implement history (test doubles) inherit default `listSessions` / `loadSession` that throw.
+- **The folder**: agents file sessions by folder (Claude Code under `~/.claude/projects/<folder>`), so a session reopens
+  in the folder it ran in (`AgentChatResumeFolder.resolve`). An Aere chat without a project ran in a temporary
+  `aere-agent-chat-<uuid>` that was removed on close: that exact folder (under the temporary directory, UUID name) is
+  made again, empty, 0700, and removed again when the reopened chat closes (`AgentPaneDeferredClient`). Any other
+  folder that's gone, or no folder, falls back to the launch's own working folder.
+- **Fallback**: a failed load (unknown session, the agent's error) starts a new session in the same process and adds the
+  notice "Couldn't reopen that chat: <the agent's reason>. This is a new one." (rows replayed before the failure stay
+  above it). If the agent process is gone the chat fails as any start does.
+- **The last chat** (`AgentPaneLastChat`, Codable {kind, sessionID, cwd?, title?}, JSON in `AereSettings.shared.defaults`
+  under `aere.agentPane.lastChat`, `load()` / `save(_:)` / `clear()`): saved whenever a chat gets its agent session id
+  (`AgentPaneChat.agentSessionID`), with the folder the client sent (`AgentChatClient.sessionWorkingDirectory()`); the
+  first message sent becomes its title when it has none. Only ids, a path and a one-line title: the transcript stays
+  with the agent. `AgentPaneServices.resetForTests()` clears it so no test reopens another's chat. Reopening it when the
+  pane opens again is the pane controller's job (`AgentPaneLastChat.load()?.resume`).
+- **No steering**: listing and loading send only the fields above; no prompt, instruction or policy is added.
+
+Tests (`AgentPaneE2ETests+SessionHistory.swift`, fake agent `--sessions FILE` [`--page-size N`] [`--no-history`]
+[`--no-turns`]): parsing bounds; ACP list (a "terminal" session with a bidi, 400-character title; paging; dates), reopen
+with the transcript in order (user rows joined, activity finished, settings read), the Aere chat folder made again vs
+another gone folder falling back, a failed reopen's notice and new session, an agent without history; Codex list (name
+vs preview, unix dates), resume replay (pictures and commands left out), `thread/resume` params carry the MCP server and
+no policy, a resume without turns, a failed resume. **Fakes only**: not yet run against real `claude-agent-acp`,
+`codex app-server`, `agy acp` or `copilot` (open item). Open: Codex's `thread/list` defaults to interactive sources
+(`cli`, `vscode`); threads Aere itself started over the app-server may only appear if Codex counts them as interactive
+(not checked on a real codex; the last chat reopens by id either way).

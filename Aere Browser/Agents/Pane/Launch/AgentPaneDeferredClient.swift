@@ -114,6 +114,41 @@ nonisolated final class AgentPaneDeferredClient: AgentChatClient, @unchecked Sen
         return try await client.setConfigOption(id, value: value)
     }
 
+    func listSessions(cursor: String?) async throws -> AgentChatSessionPage {
+        guard let client = current else { throw AgentChatError.protocolError("start() first.") }
+        return try await client.listSessions(cursor: cursor)
+    }
+
+    func loadSession(_ id: String, cwd: String?, options: AgentChatSessionOptions) async throws -> String {
+        guard let client = current else { throw AgentChatError.protocolError("start() first.") }
+        // (Session history) An Aere chat's temporary folder that is gone is made again for the reopened session
+        // (`AgentChatResumeFolder`); like the chat's own temporary folder it is removed when this chat closes.
+        let remade = cwd.map { URL(fileURLWithPath: $0, isDirectory: true).standardizedFileURL }.flatMap { folder in
+            AgentChatResumeFolder.isAereChatFolder(folder) && !FileManager.default.fileExists(atPath: folder.path) ? folder : nil
+        }
+        let loaded: String
+        do {
+            loaded = try await client.loadSession(id, cwd: cwd, options: options)
+        } catch {
+            if let remade { try? FileManager.default.removeItem(at: remade) }
+            throw error
+        }
+        if let remade {
+            lock.withLock {
+                let earlier = cleanup
+                cleanup = {
+                    earlier?()
+                    try? FileManager.default.removeItem(at: remade)
+                }
+            }
+        }
+        return loaded
+    }
+
+    func sessionWorkingDirectory() async -> String? {
+        await current?.sessionWorkingDirectory()
+    }
+
     func close() async {
         lock.withLock { closedBeforeStart = true }
         if let client = current { await client.close() }

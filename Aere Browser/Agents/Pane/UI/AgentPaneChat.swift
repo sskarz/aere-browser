@@ -13,6 +13,12 @@
 //  (`flushDelay`), with the indexes of the entries that changed, so a fast agent never makes the transcript relayout per
 //  chunk.
 //
+//  (Session history) A chat can reopen one of the agent's OWN sessions (`resume`: any session the agent lists, also one
+//  started in a terminal) when the agent says it can (`canLoadSessions`): the agent replays the transcript (the person's
+//  messages become `.user` rows, the agent's answers and activity rows as usual, all finished), then the chat is ready.
+//  When reopening fails, a new session starts and a notice says so. The last chat's session is kept
+//  (`AgentPaneLastChat`) so the pane can reopen it where the person left off.
+//
 
 import AereAgentKit
 import Foundation
@@ -62,6 +68,61 @@ struct AgentPaneActivity: Equatable {
         let failed = tools.filter { $0.status == .failed }.count
         if failed > 0 { parts.append("\(failed) failed") }
         return parts.joined(separator: " · ")
+    }
+}
+
+/// (Session history) Which of the agent's own sessions a chat reopens (from `AgentChatClient.listSessions` or
+/// `AgentPaneLastChat`).
+nonisolated struct AgentPaneResume: Equatable, Sendable {
+    /// The agent's session id.
+    var id: String
+    /// The folder the session ran in, as the agent reported it.
+    var cwd: String?
+    var title: String?
+
+    init(id: String, cwd: String?, title: String?) {
+        self.id = id
+        self.cwd = cwd
+        self.title = title
+    }
+}
+
+/// (Session history) The pane's last chat: the agent and its session, so closing the pane and opening it again goes
+/// back to where the person left off. Saved in Aere's defaults (`aere.agentPane.lastChat`) whenever a chat gets its
+/// agent session; only ids, a folder path and a one-line title, never the transcript (that stays with the agent).
+nonisolated struct AgentPaneLastChat: Codable, Equatable, Sendable {
+    var kind: AgentPaneAgentKind
+    var sessionID: String
+    var cwd: String?
+    var title: String?
+
+    init(kind: AgentPaneAgentKind, sessionID: String, cwd: String?, title: String?) {
+        self.kind = kind
+        self.sessionID = sessionID
+        self.cwd = cwd
+        self.title = title
+    }
+
+    static let defaultsKey = "aere.agentPane.lastChat"
+
+    var resume: AgentPaneResume { AgentPaneResume(id: sessionID, cwd: cwd, title: title) }
+
+    @MainActor
+    static func load() -> AgentPaneLastChat? {
+        guard let data = AereSettings.shared.defaults.data(forKey: defaultsKey), data.count <= 16 * 1024,
+              let chat = try? JSONDecoder().decode(AgentPaneLastChat.self, from: data), !chat.sessionID.isEmpty else { return nil }
+        return chat
+    }
+
+    @MainActor
+    static func save(_ chat: AgentPaneLastChat) {
+        guard let data = try? JSONEncoder().encode(chat) else { return }
+        AereSettings.shared.defaults.set(data, forKey: defaultsKey)
+    }
+
+    @MainActor
+    static func clear() {
+        AereSettings.shared.defaults.removeObject(forKey: defaultsKey)
     }
 }
 
@@ -116,6 +177,13 @@ final class AgentPaneChat {
     /// The model the agent is asked to use (nil = its own default).
     let choice: AgentPaneAgentChoice
     let model: String?
+    /// (Session history) The agent session this chat reopens (nil = a new one).
+    let resume: AgentPaneResume?
+    /// (Session history) The agent's own id for this chat's session (from `newSession` / `loadSession`).
+    private(set) var agentSessionID: String?
+    /// (Session history) The reopened session's transcript is being replayed (until `.historyLoaded`).
+    private(set) var isReplayingHistory = false
+    private var historyLoadedSeen = false
 
     private(set) var phase: Phase = .idle
     private(set) var sessionID: AgentSessionID?
@@ -160,9 +228,23 @@ final class AgentPaneChat {
     private(set) var cancelCount = 0
     private(set) var closeCount = 0
 
-    init(choice: AgentPaneAgentChoice, model: String? = nil) {
+    init(choice: AgentPaneAgentChoice, model: String? = nil, resume: AgentPaneResume? = nil) {
         self.choice = choice
         self.model = model
+        self.resume = resume
+    }
+
+    /// (Session history) The agent lists its own sessions (known once the chat has started).
+    var canListSessions: Bool { agentInfo?.canListSessions ?? false }
+
+    /// (Session history) One page of the agent's own sessions (all of them, wherever they ran). Throws when the chat
+    /// isn't ready or the agent can't list them.
+    func listSessions(cursor: String?) async throws -> AgentChatSessionPage {
+        guard let client, phase == .ready || phase == .running else {
+            throw AgentChatError.protocolError("The chat isn't ready yet.")
+        }
+        guard canListSessions else { throw AgentChatError.protocolError("\(choice.displayName) can't list its chats.") }
+        return try await client.listSessions(cursor: cursor)
     }
 
     var isRunning: Bool { phase == .running }
@@ -202,7 +284,37 @@ final class AgentPaneChat {
             guard phase == .starting else { return }
             agentInfo = info
             let server = try launcher.mcpServer(for: handle.id)
-            _ = try await client.newSession(AgentChatSessionOptions(mcpServer: server, projectFolder: nil, model: model))
+            let options = AgentChatSessionOptions(mcpServer: server, projectFolder: nil, model: model)
+            let id: String
+            var reopened = false
+            if let resume, info.canLoadSessions {
+                do {
+                    isReplayingHistory = true
+                    id = try await client.loadSession(resume.id, cwd: resume.cwd, options: options)
+                    guard phase == .starting else { return }
+                    await waitForHistory()
+                    reopened = true
+                } catch {
+                    guard phase == .starting else { return }
+                    // The process is gone: no new session either (the outer catch says why).
+                    if case .closed = error as? AgentChatError { throw error }
+                    await waitForQuietEvents()
+                    endReplay()
+                    appendEntry(.notice(text: "Couldn't reopen that chat: \(Self.reopenReason(error)). This is a new one.", isProblem: true))
+                    id = try await client.newSession(options)
+                }
+            } else {
+                if resume != nil {
+                    appendEntry(.notice(text: "Couldn't reopen that chat: \(choice.displayName) can't reopen its earlier chats. This is a new one.",
+                                        isProblem: true))
+                }
+                id = try await client.newSession(options)
+            }
+            guard phase == .starting else { return }
+            agentSessionID = id
+            let cwd = await client.sessionWorkingDirectory() ?? (reopened ? resume?.cwd : nil)
+            AgentPaneLastChat.save(AgentPaneLastChat(kind: choice.kind, sessionID: id, cwd: cwd,
+                                                     title: reopened ? resume?.title : nil))
             guard phase == .starting else { return }
             setPhase(.ready)
         } catch {
@@ -215,6 +327,60 @@ final class AgentPaneChat {
                 fail(Self.describe(error))
             }
             shutDownAgent()
+        }
+    }
+
+    /// Why a session couldn't be reopened, as one plain clause.
+    static func reopenReason(_ error: Error) -> String {
+        let why: String
+        switch error as? AgentChatError {
+        case .protocolError(let text), .notSignedIn(let text), .launchFailed(let text): why = text
+        case .closed: why = "the agent closed"
+        case nil: why = describe(error)
+        }
+        let line = AgentAttentionCaption.singleLine(why, limit: 300)
+        return line.hasSuffix(".") ? String(line.dropLast()) : line
+    }
+
+    /// Waits (bounded by `drainLimit`) until the replay's `.historyLoaded` has been handled, so the chat is ready with
+    /// its whole transcript drawn.
+    private func waitForHistory() async {
+        let deadline = Date().addingTimeInterval(Self.drainLimit)
+        while !historyLoadedSeen, Date() < deadline, phase == .starting {
+            await Task.yield()
+            if !historyLoadedSeen { try? await Task.sleep(for: .milliseconds(2)) }
+        }
+        endReplay()
+    }
+
+    /// Waits until no event has come for a few milliseconds (at most a second): a failed reopen's replayed rows are
+    /// drawn before the notice that says it failed.
+    private func waitForQuietEvents() async {
+        let deadline = Date().addingTimeInterval(1)
+        var last = -1
+        var quiet = 0
+        while Date() < deadline, quiet < 3 {
+            try? await Task.sleep(for: .milliseconds(5))
+            if eventsHandled == last { quiet += 1 } else { quiet = 0; last = eventsHandled }
+        }
+    }
+
+    /// The replay is over: every activity row of it stops and its tool calls count as done (they ran in the past; an
+    /// answer row after one already stopped the row, not its tools). Only replayed rows exist at this point.
+    private func endReplay() {
+        guard isReplayingHistory else { return }
+        isReplayingHistory = false
+        for index in entries.indices {
+            guard case .activity(var activity) = entries[index].kind,
+                  activity.isRunning || activity.tools.contains(where: { $0.status == .pending || $0.status == .inProgress })
+            else { continue }
+            activity.isRunning = false
+            if activity.thoughtStarted != nil, activity.thoughtEnded == nil { activity.thoughtEnded = activity.thoughtStarted }
+            for tool in activity.tools.indices where activity.tools[tool].status == .pending || activity.tools[tool].status == .inProgress {
+                activity.tools[tool].status = .completed
+            }
+            entries[index].kind = .activity(activity)
+            markDirty(index)
         }
     }
 
@@ -238,6 +404,7 @@ final class AgentPaneChat {
     func send(_ text: String, context: [AgentChatContent], contextNames: String?) -> Bool {
         guard phase == .ready, let client else { return false }
         let files = attachments.takePending()
+        rememberTitle(text)
         appendEntry(.user(text: text, context: contextNames))
         entries[entries.count - 1].attachments = files
         setPhase(.running)
@@ -257,6 +424,16 @@ final class AgentPaneChat {
             }
         }
         return true
+    }
+
+    /// (Session history) The last chat gets the first message as its title when it has none yet.
+    private func rememberTitle(_ text: String) {
+        guard let agentSessionID, var last = AgentPaneLastChat.load(), last.sessionID == agentSessionID,
+              last.title?.isEmpty ?? true else { return }
+        let line = AgentAttentionCaption.singleLine(text, limit: AgentChatSessionParsing.maxTitleCharacters)
+        guard !line.isEmpty else { return }
+        last.title = line
+        AgentPaneLastChat.save(last)
     }
 
     /// Esc / Stop: cancels the turn (and answers a waiting permission question `.cancelled`).
@@ -453,10 +630,19 @@ final class AgentPaneChat {
             chunkCount += 1
             finishActivity()
             appendReply(Self.displayText(raw))
+        case .userMessageChunk(let raw):
+            // (Session history) The person's own earlier message, replayed: chunks in a row make one row.
+            finishActivity()
+            appendReplayedUserText(Self.displayText(raw))
+        case .historyLoaded:
+            historyLoadedSeen = true
+            endReplay()
         case .thoughtChunk(let text):
             chunkCount += 1
+            let replaying = isReplayingHistory
             updateActivity { activity in
-                if activity.thoughtStarted == nil { activity.thoughtStarted = Date() }
+                // A replayed thought has no timing of its own: no "thought N s".
+                if activity.thoughtStarted == nil, !replaying { activity.thoughtStarted = Date() }
                 activity.thoughtEnded = nil
                 // (#1738) Kept up to a cap (the expanded row shows its first 600 characters anyway).
                 let room = Self.maxThoughtCharacters - activity.thought.utf16.count
@@ -532,6 +718,20 @@ final class AgentPaneChat {
             }
             fail(why)
             shutDownAgent()
+        }
+    }
+
+    /// A replayed message of the person: joined to the `.user` row right above, else a new row (capped like answers).
+    private func appendReplayedUserText(_ text: String) {
+        guard !text.isEmpty else { return }
+        if let last = entries.indices.last, case .user(let earlier, let context) = entries[last].kind {
+            let room = Self.maxReplyCharacters - earlier.utf16.count
+            guard room > 0 else { return }
+            entries[last].kind = .user(text: earlier + (text.utf16.count <= room ? text : String(text.prefix(room))), context: context)
+            markDirty(last)
+        } else {
+            appendEntry(.user(text: text.utf16.count <= Self.maxReplyCharacters ? text : String(text.prefix(Self.maxReplyCharacters)),
+                              context: nil))
         }
     }
 

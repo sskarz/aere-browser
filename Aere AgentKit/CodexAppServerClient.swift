@@ -13,6 +13,10 @@
 //  requestApproval`, `item/fileChange/requestApproval`, `mcpServer/elicitation/request`) become `.permissionRequest`;
 //  `turn/interrupt` is cancel.
 //
+//  (Session history) `thread/list` {limit 50, sortKey updated_at, cursor?} (no folder filter) lists Codex's own threads;
+//  `thread/resume` {threadId, cwd, config with Aere's MCP server, model only when picked} reopens one: the answer's
+//  `thread.turns[].items[]` are replayed as `.userMessageChunk` / `.messageChunk`, then `.historyLoaded`.
+//
 //  Aere's MCP server reaches codex through the PER-THREAD `config` of `thread/start` (the same override as
 //  `-c mcp_servers.aere.…`, but over the pipe): the chat key travels in that JSON line, never in argv (`ps`) and never in
 //  a config file. Context chips arrive as text with a header (`acceptsEmbeddedContext` false).
@@ -31,6 +35,8 @@ public actor CodexAppServerClient: AgentChatClient {
 
     private var consumer: Task<Void, Never>?
     private var threadID: String?
+    /// (Session history) The folder the thread runs in (as codex reported it, else as sent).
+    private var sessionCwd: String?
     private var started = false
     private var exitedEmitted = false
     private var closed = false
@@ -137,27 +143,131 @@ public actor CodexAppServerClient: AgentChatClient {
             }
         }
         // Images go as `localImage` items (the copy in the chat's folder).
-        return AgentChatAgentInfo(name: "Codex", version: version, acceptsImages: true, acceptsEmbeddedContext: false)
+        // (Session history) `thread/list` and `thread/resume` are part of every app-server this client speaks to.
+        return AgentChatAgentInfo(name: "Codex", version: version, acceptsImages: true, acceptsEmbeddedContext: false,
+                                  canListSessions: true, canLoadSessions: true)
     }
 
     public func newSession(_ options: AgentChatSessionOptions) async throws -> String {
-        let server = options.mcpServer
         // (2026-12-11, owner rule) Aere adds its MCP server and the folder, nothing else: no approval policy, sandbox or
         // ephemeral flag, so Codex runs the way the person's own Codex config says (Aere provides the UI, not the rules).
+        var params = Self.threadParams(options)
+        let folder = options.projectFolder ?? launch.workingDirectory
+        if let folder { params["cwd"] = folder.path }
+        let answer: AgentJSON?
+        do {
+            answer = try await call("thread/start", params, timeout: Self.requestTimeout)
+        } catch let error as AgentRPCError {
+            throw AgentChatError.protocolError(AgentChatText.line(error.message))
+        }
+        guard let id = (answer?.object?["thread"] as? [String: Any])?["id"] as? String, !id.isEmpty else {
+            throw AgentChatError.protocolError("codex didn't return a thread id.")
+        }
+        threadID = id
+        let object = answer?.object ?? [:]
+        sessionCwd = (object["cwd"] as? String) ?? folder?.path
+        await adoptThread(object, options: options)
+        return id
+    }
+
+    /// What `thread/start` and `thread/resume` both carry: Aere's MCP server in the per-thread config, and the model
+    /// only when the person picked one.
+    private nonisolated static func threadParams(_ options: AgentChatSessionOptions) -> [String: Any] {
+        let server = options.mcpServer
         var params: [String: Any] = [
             "config": ["mcp_servers": [server.name: [
                 "command": server.command, "args": server.arguments, "env": server.environment,
             ] as [String: Any]]],
         ]
-        if let cwd = options.projectFolder ?? launch.workingDirectory { params["cwd"] = cwd.path }
         if let model = options.model, !model.isEmpty { params["model"] = model }
-        let answer = try await call("thread/start", params, timeout: Self.requestTimeout)
-        guard let id = (answer?.object?["thread"] as? [String: Any])?["id"] as? String, !id.isEmpty else {
-            throw AgentChatError.protocolError("codex didn't return a thread id.")
+        return params
+    }
+
+    // MARK: Session history
+
+    public func listSessions(cursor: String?) async throws -> AgentChatSessionPage {
+        guard started, !closed else { throw AgentChatError.protocolError("start() first.") }
+        // No folder filter: every thread Codex lists, newest activity first.
+        var params: [String: Any] = ["limit": Self.listPageSize, "sortKey": "updated_at"]
+        if let cursor, !cursor.isEmpty { params["cursor"] = cursor }
+        let answer: AgentJSON?
+        do {
+            answer = try await call("thread/list", params, timeout: Self.requestTimeout)
+        } catch let error as AgentRPCError {
+            throw AgentChatError.protocolError(AgentChatText.line(error.message))
         }
+        let object = answer?.object ?? [:]
+        let list = (object["data"] as? [[String: Any]]) ?? []
+        let sessions = list.prefix(AgentChatSessionParsing.maxSessionsPerPage).compactMap { thread -> AgentChatSessionSummary? in
+            // The thread's own name, else its preview (usually the first message).
+            let name = (thread["name"] as? String).flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+            let title = name ?? (thread["preview"] as? String)
+            return AgentChatSessionParsing.summary(id: thread["id"], title: title, cwd: thread["cwd"],
+                                                   updatedAt: thread["updatedAt"])
+        }
+        return AgentChatSessionPage(sessions: sessions, nextCursor: AgentChatSessionParsing.cursor(object["nextCursor"]))
+    }
+
+    public nonisolated static let listPageSize = 50
+    /// Items of a resumed thread turned into events, at most (the newest are kept).
+    public nonisolated static let maxReplayItems = 2_000
+
+    public func loadSession(_ id: String, cwd: String?, options: AgentChatSessionOptions) async throws -> String {
+        guard started, !closed else { throw AgentChatError.protocolError("start() first.") }
+        guard threadID == nil else { throw AgentChatError.protocolError("This chat already has a thread.") }
+        guard !id.isEmpty else { throw AgentChatError.protocolError("No thread to resume.") }
+        var params = Self.threadParams(options)
+        params["threadId"] = id
+        let folder = AgentChatResumeFolder.resolve(cwd, fallback: options.projectFolder ?? launch.workingDirectory)
+        if let folder { params["cwd"] = folder.path }
+        // Notifications for the thread (an unfinished item's `item/started`) may come before the answer.
         threadID = id
-        // (Chat redesign) The model picker: codex's own list, the thread's model and effort as the current values.
-        let thread = answer?.object ?? [:]
+        let answer: AgentJSON?
+        do {
+            answer = try await call("thread/resume", params, timeout: Self.requestTimeout)
+        } catch let error as AgentRPCError {
+            threadID = nil
+            throw AgentChatError.protocolError(AgentChatText.line(error.message))
+        } catch {
+            threadID = nil
+            throw error
+        }
+        let object = answer?.object ?? [:]
+        let thread = object["thread"] as? [String: Any]
+        if let resumed = thread?["id"] as? String, !resumed.isEmpty { threadID = resumed }
+        sessionCwd = (object["cwd"] as? String) ?? (thread?["cwd"] as? String) ?? folder?.path
+        replay(thread?["turns"])
+        continuation.yield(.historyLoaded)
+        await adoptThread(object, options: options)
+        return threadID ?? id
+    }
+
+    public func sessionWorkingDirectory() async -> String? { sessionCwd }
+
+    /// A resumed thread's `turns[].items[]` as events: the person's messages (`userMessage`, its text parts joined) and
+    /// the agent's (`agentMessage`); every other item is left out. Missing or odd fields are skipped.
+    private func replay(_ rawTurns: Any?) {
+        guard let turns = rawTurns as? [[String: Any]] else { return }
+        let items = turns.flatMap { ($0["items"] as? [[String: Any]]) ?? [] }.suffix(Self.maxReplayItems)
+        for item in items {
+            switch item["type"] as? String {
+            case "userMessage":
+                let parts = ((item["content"] as? [[String: Any]]) ?? []).compactMap { part -> String? in
+                    guard (part["type"] as? String) == "text", let text = part["text"] as? String, !text.isEmpty else { return nil }
+                    return text
+                }
+                if !parts.isEmpty { continuation.yield(.userMessageChunk(parts.joined(separator: "\n\n"))) }
+            case "agentMessage":
+                if let text = item["text"] as? String, !text.isEmpty { continuation.yield(.messageChunk(text)) }
+            default:
+                break
+            }
+        }
+    }
+
+    /// (Chat redesign) The model picker from a `thread/start` or `thread/resume` answer: codex's own list, the thread's
+    /// model and effort as the current values.
+    private func adoptThread(_ thread: [String: Any], options: AgentChatSessionOptions) async {
         chosenModel = (thread["model"] as? String) ?? options.model
         chosenEffort = thread["reasoningEffort"] as? String
         configPermission = Self.preset(approval: thread["approvalPolicy"], sandbox: thread["sandbox"])
@@ -167,7 +277,6 @@ public actor CodexAppServerClient: AgentChatClient {
         if let model = options.model, !model.isEmpty, models.contains(where: { $0.id == model }) { chosenModel = model }
         rebuildOptions()
         if !configOptions.isEmpty { continuation.yield(.configOptions(configOptions)) }
-        return id
     }
 
     private func loadModels() async {

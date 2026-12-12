@@ -11,6 +11,14 @@
 # model/list. Keywords: `settings` reports the current settings, `diff` sends a tool call with a diff, `markdown`
 # answers in Markdown, `commands` sends available_commands_update.
 #
+# (Session history) --sessions FILE keeps the sessions this agent has (JSON: {"sessions": [{id, cwd, title, name,
+# updatedAt (seconds since 1970), turns: [{user, agent, tool}]}]}; a test may write it first, as if they were started in a
+# terminal). Every session this run creates or reopens is added / updated there after each prompt. ACP advertises
+# `loadSession` and `sessionCapabilities.list` (unless --no-history) and answers session/list (no cwd filter, --page-size N
+# per page, cursor = offset) and session/load (replays each turn as user_message_chunk (in two pieces), a tool_call left
+# in_progress when the turn has "tool", agent_message_chunk; an unknown id or a cwd that doesn't exist is an error). The
+# codex side answers thread/list and thread/resume (the turns in the answer as userMessage / agentMessage items).
+#
 # --acp speaks the Agent Client Protocol (JSON-RPC 2.0 lines); --codex speaks enough of `codex app-server` for
 # CodexAppServerClient. Behaviour comes from keywords in the prompt text (first matching keyword wins):
 #
@@ -47,6 +55,9 @@ CONFIG = "--config" in args
 LEGACY = "--legacy-models" in args
 CODEX_MODELS = "--models" in args
 STDERR_LINE = arg_value("--stderr-line")
+SESSIONS_FILE = arg_value("--sessions")
+HISTORY = "--no-history" not in args
+PAGE_SIZE = int(arg_value("--page-size") or "100")
 
 if PIDFILE:
     with open(PIDFILE, "w") as f:
@@ -166,6 +177,69 @@ def ask(method, params, timeout=20):
         return responses.pop(rid)
 
 
+# ---------------------------------------------------------------------------------------------------- session store
+
+memory_sessions = {"sessions": []}
+
+
+def load_store():
+    if not SESSIONS_FILE:
+        return memory_sessions
+    try:
+        with open(SESSIONS_FILE) as f:
+            data = json.load(f)
+            return data if isinstance(data.get("sessions"), list) else {"sessions": []}
+    except Exception:
+        return {"sessions": []}
+
+
+def save_store(data):
+    global memory_sessions
+    if not SESSIONS_FILE:
+        memory_sessions = data
+        return
+    tmp = SESSIONS_FILE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(data, f)
+    os.replace(tmp, SESSIONS_FILE)
+
+
+def find_session(data, sid):
+    return next((x for x in data["sessions"] if x.get("id") == sid), None)
+
+
+def new_session_id(prefix):
+    data = load_store()
+    n = len(data["sessions"]) + 1
+    while find_session(data, "%s-%d" % (prefix, n)):
+        n += 1
+    sid = "%s-%d" % (prefix, n)
+    data["sessions"].append({"id": sid, "cwd": state.get("cwd"), "title": None, "name": None, "updatedAt": time.time(), "turns": []})
+    save_store(data)
+    return sid
+
+
+def record_turn(sid, user, agent):
+    data = load_store()
+    entry = find_session(data, sid)
+    if entry is None:
+        entry = {"id": sid, "cwd": state.get("cwd"), "title": None, "name": None, "turns": []}
+        data["sessions"].append(entry)
+    entry.setdefault("turns", []).append({"user": user, "agent": agent})
+    if not entry.get("title"):
+        entry["title"] = user[:80]
+    entry["updatedAt"] = time.time()
+    save_store(data)
+
+
+def iso(seconds):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(seconds))
+
+
+def sorted_sessions():
+    return sorted(load_store()["sessions"], key=lambda x: -(x.get("updatedAt") or 0))
+
+
 # ---------------------------------------------------------------------------------------------------- MCP client
 
 def run_mcp(spec, tool, arguments):
@@ -235,6 +309,7 @@ def acp_update(update):
 
 
 def acp_message(text):
+    state.setdefault("reply", []).append(text)
     acp_update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}})
 
 
@@ -243,6 +318,14 @@ def acp_prompt(msg):
     text = " ".join(b.get("text", "") for b in blocks if b.get("type") == "text")
     stop = "end_turn"
     cancelled.clear()
+    state["reply"] = []
+    acp_answer(msg, text, blocks)
+    record_turn(state["session"], text, "".join(state["reply"]))
+    send({"id": msg["id"], "result": {"stopReason": state.get("stop", "end_turn")}})
+
+
+def acp_answer(msg, text, blocks):
+    stop = "end_turn"
     if "mcp:" in text:
         spec = state["mcp"]
         if not spec:
@@ -347,7 +430,61 @@ def acp_prompt(msg):
         acp_message("caps: " + json.dumps(state["caps"], sort_keys=True))
     else:
         acp_message("ok: " + text)
-    send({"id": msg["id"], "result": {"stopReason": stop}})
+    state["stop"] = stop
+
+
+def acp_list(msg):
+    params = msg.get("params") or {}
+    if "cwd" in params:
+        state["list_cwd_filter"] = params["cwd"]
+    offset = int(params.get("cursor") or 0)
+    every = sorted_sessions()
+    page = every[offset:offset + PAGE_SIZE]
+    sessions = []
+    for x in page:
+        item = {"sessionId": x["id"], "cwd": x.get("cwd") or "/"}
+        if x.get("title") is not None:
+            item["title"] = x["title"]
+        if x.get("updatedAt"):
+            item["updatedAt"] = iso(x["updatedAt"])
+        sessions.append(item)
+    result = {"sessions": sessions}
+    if offset + PAGE_SIZE < len(every):
+        result["nextCursor"] = str(offset + PAGE_SIZE)
+    send({"id": msg["id"], "result": result})
+
+
+def acp_load(msg):
+    params = msg.get("params") or {}
+    sid, cwd = params.get("sessionId"), params.get("cwd")
+    entry = find_session(load_store(), sid)
+    if entry is None:
+        send({"id": msg["id"], "error": {"code": -32002, "message": "Session not found: %s" % sid}})
+        return
+    if not cwd or not os.path.isdir(cwd):
+        send({"id": msg["id"], "error": {"code": -32602, "message": "cwd doesn't exist: %s" % cwd}})
+        return
+    servers = params.get("mcpServers", [])
+    if servers:
+        s = servers[0]
+        state["mcp"] = {"command": s["command"], "args": s.get("args", []), "env": {e["name"]: e["value"] for e in s.get("env", [])}}
+    state["session"] = sid
+    state["cwd"] = cwd
+    state["load_cwd"] = cwd
+    for i, turn in enumerate(entry.get("turns", [])):
+        user = turn.get("user", "")
+        half = len(user) // 2
+        for piece in (user[:half], user[half:]):
+            if piece:
+                acp_update({"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": piece}})
+        if turn.get("tool"):
+            acp_update({"sessionUpdate": "tool_call", "toolCallId": "h%d" % i, "title": "Read file", "kind": "read", "status": "in_progress"})
+        if turn.get("agent"):
+            acp_update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": turn["agent"]}})
+    result = {}
+    if CONFIG:
+        result["configOptions"] = config_options()
+    send({"id": msg["id"], "result": result})
 
 
 def acp_main():
@@ -358,8 +495,12 @@ def acp_main():
         method = msg.get("method")
         if method == "initialize":
             state["caps"] = msg["params"].get("clientCapabilities")
+            capabilities = {"promptCapabilities": {"image": IMAGES, "audio": False, "embeddedContext": EMBEDDED}}
+            if HISTORY:
+                capabilities["loadSession"] = True
+                capabilities["sessionCapabilities"] = {"list": {}}
             result = {"protocolVersion": 1,
-                      "agentCapabilities": {"promptCapabilities": {"image": IMAGES, "audio": False, "embeddedContext": EMBEDDED}},
+                      "agentCapabilities": capabilities,
                       "agentInfo": {"name": "fake-acp", "title": "Fake ACP Agent", "version": "0.1"},
                       "authMethods": [{"id": "agent", "name": "Log in"}] if AUTH_REQUIRED else []}
             send({"id": msg["id"], "result": result})
@@ -373,6 +514,8 @@ def acp_main():
                 state["mcp"] = {"command": s["command"], "args": s.get("args", []),
                                 "env": {e["name"]: e["value"] for e in s.get("env", [])}}
             state["cwd"] = msg["params"].get("cwd")
+            if SESSIONS_FILE:
+                state["session"] = new_session_id("sess")
             result = {"sessionId": state["session"]}
             if CONFIG:
                 result["configOptions"] = config_options()
@@ -415,6 +558,10 @@ def acp_main():
             acp_update({"sessionUpdate": "current_mode_update", "currentModeId": state["legacy"]["mode"]})
         elif method == "session/set_model":
             send({"id": msg["id"], "error": {"code": -32601, "message": "Method not found"}})
+        elif method == "session/list" and HISTORY:
+            acp_list(msg)
+        elif method == "session/load" and HISTORY:
+            acp_load(msg)
         elif method == "session/prompt":
             # Prompts run on their own thread so a `cancel` notification (read by the reader) is seen while waiting.
             t = threading.Thread(target=acp_prompt, args=(msg,), daemon=True)
@@ -440,7 +587,10 @@ def cx_prompt(msg):
     cx_notify("turn/started", {"threadId": thread, "turn": {"id": turn_id, "status": "inProgress", "items": []}})
     status, error = "completed", None
 
+    reply = []
+
     def delta(t):
+        reply.append(t)
         cx_notify("item/agentMessage/delta", {"threadId": thread, "turnId": turn_id, "itemId": "m1", "delta": t})
 
     if "mcp:" in text:
@@ -511,7 +661,25 @@ def cx_prompt(msg):
     turn = {"id": turn_id, "status": status, "items": []}
     if error:
         turn["error"] = error
+    record_turn(thread, text, "".join(reply))
     cx_notify("turn/completed", {"threadId": thread, "turn": turn})
+
+
+def cx_thread(entry, with_turns):
+    turns = []
+    if with_turns:
+        for i, t in enumerate(entry.get("turns", [])):
+            items = [{"type": "userMessage", "id": "u%d" % i, "content": [
+                {"type": "text", "text": t.get("user", ""), "text_elements": []},
+                {"type": "localImage", "path": "/tmp/x.png"}]}]
+            if t.get("tool"):
+                items.append({"type": "commandExecution", "id": "c%d" % i, "command": "ls", "cwd": "/", "status": "completed"})
+            if t.get("agent"):
+                items.append({"type": "agentMessage", "id": "a%d" % i, "text": t["agent"]})
+            turns.append({"id": "turn-h%d" % i, "status": "completed", "items": items})
+    first = (entry.get("turns") or [{}])[0].get("user", "")
+    return {"id": entry["id"], "preview": entry.get("preview") or first, "name": entry.get("name"), "cwd": entry.get("cwd") or "/",
+            "createdAt": int(entry.get("updatedAt") or 0), "updatedAt": int(entry.get("updatedAt") or 0), "turns": turns}
 
 
 def codex_main():
@@ -532,8 +700,34 @@ def codex_main():
             if "aere" in servers:
                 s = servers["aere"]
                 state["mcp"] = {"command": s["command"], "args": s.get("args", []), "env": s.get("env", {})}
-            state["thread"] = "thr-1"
-            send({"id": msg["id"], "result": {"thread": {"id": "thr-1"}, "model": "fake", "cwd": params.get("cwd", "/"),
+            state["cwd"] = params.get("cwd")
+            state["thread"] = new_session_id("thr") if SESSIONS_FILE else "thr-1"
+            send({"id": msg["id"], "result": {"thread": {"id": state["thread"]}, "model": "fake", "cwd": params.get("cwd", "/"),
+                                              "approvalPolicy": "on-request", "sandbox": {"type": "readOnly"}}})
+        elif method == "thread/list":
+            params = msg.get("params") or {}
+            state["list_params"] = params
+            offset = int(params.get("cursor") or 0)
+            limit = min(int(params.get("limit") or PAGE_SIZE), PAGE_SIZE)
+            every = sorted_sessions()
+            data = [cx_thread(x, False) for x in every[offset:offset + limit]]
+            send({"id": msg["id"], "result": {"data": data, "nextCursor": str(offset + limit) if offset + limit < len(every) else None,
+                                              "backwardsCursor": None}})
+        elif method == "thread/resume":
+            params = msg.get("params") or {}
+            entry = find_session(load_store(), params.get("threadId"))
+            if entry is None:
+                send({"id": msg["id"], "error": {"code": -32600, "message": "no rollout found for thread id %s" % params.get("threadId")}})
+                continue
+            state["thread_params"] = params
+            servers = (params.get("config") or {}).get("mcp_servers", {})
+            if "aere" in servers:
+                s = servers["aere"]
+                state["mcp"] = {"command": s["command"], "args": s.get("args", []), "env": s.get("env", {})}
+            state["thread"] = entry["id"]
+            state["cwd"] = params.get("cwd") or entry.get("cwd")
+            thread = cx_thread(entry, "--no-turns" not in args)
+            send({"id": msg["id"], "result": {"thread": thread, "model": "fake", "cwd": state["cwd"] or "/",
                                               "approvalPolicy": "on-request", "sandbox": {"type": "readOnly"}}})
         elif method == "model/list" and CODEX_MODELS:
             send({"id": msg["id"], "result": {"data": [

@@ -102,12 +102,54 @@ nonisolated public struct AgentChatAgentInfo: Sendable, Equatable {
     /// The agent accepts images / embedded context in prompts (ACP `promptCapabilities`).
     public var acceptsImages: Bool
     public var acceptsEmbeddedContext: Bool
+    /// (Session history) The agent lists its own sessions (ACP `sessionCapabilities.list`, codex `thread/list`).
+    public var canListSessions: Bool
+    /// (Session history) The agent reopens one of its sessions with its transcript (ACP `loadSession`, codex
+    /// `thread/resume`).
+    public var canLoadSessions: Bool
 
-    public init(name: String, version: String?, acceptsImages: Bool, acceptsEmbeddedContext: Bool) {
+    public init(name: String, version: String?, acceptsImages: Bool, acceptsEmbeddedContext: Bool,
+                canListSessions: Bool = false, canLoadSessions: Bool = false) {
         self.name = name
         self.version = version
         self.acceptsImages = acceptsImages
         self.acceptsEmbeddedContext = acceptsEmbeddedContext
+        self.canListSessions = canListSessions
+        self.canLoadSessions = canLoadSessions
+    }
+}
+
+/// (Session history) One of the agent's OWN sessions, as the agent lists it: every session it knows, including ones
+/// started in a terminal or another app, not an Aere store. Cleaned and bounded by the client
+/// (`AgentChatSessionParsing`).
+nonisolated public struct AgentChatSessionSummary: Sendable, Equatable, Identifiable {
+    /// The agent's session id (ACP `sessionId`, codex thread id).
+    public var id: String
+    /// One clean line (≤ 200 characters); may be empty when the agent has no title for it.
+    public var title: String
+    /// The folder the session ran in, as the agent reported it.
+    public var cwd: String?
+    /// Its last activity, when the agent says.
+    public var updatedAt: Date?
+
+    public init(id: String, title: String, cwd: String?, updatedAt: Date?) {
+        self.id = id
+        self.title = title
+        self.cwd = cwd
+        self.updatedAt = updatedAt
+    }
+}
+
+/// (Session history) One page of `AgentChatClient.listSessions`.
+nonisolated public struct AgentChatSessionPage: Sendable, Equatable {
+    /// At most `AgentChatSessionParsing.maxSessionsPerPage`, in the agent's order.
+    public var sessions: [AgentChatSessionSummary]
+    /// Pass to the next `listSessions` call; nil = no more.
+    public var nextCursor: String?
+
+    public init(sessions: [AgentChatSessionSummary], nextCursor: String?) {
+        self.sessions = sessions
+        self.nextCursor = nextCursor
     }
 }
 
@@ -335,6 +377,11 @@ nonisolated public enum AgentChatEvent: Sendable, Equatable {
     case configOptions([AgentChatConfigOption])
     /// (Chat redesign) The agent's slash commands (the whole list).
     case commands([AgentChatCommand])
+    /// (Session history) While a session is reopened (`loadSession`), the person's own earlier message text (chunks of
+    /// one message come in order; agent text, thoughts and tool calls of the replay come as the usual events).
+    case userMessageChunk(String)
+    /// (Session history) The reopened session's replay is over (always after its last replayed event).
+    case historyLoaded
     /// The current prompt's turn ended.
     case turnEnded(AgentChatStopReason)
     /// Something went wrong that the person should see (one line, already cleaned); the chat may continue.
@@ -371,12 +418,107 @@ public protocol AgentChatClient: AnyObject, Sendable {
     /// "false"). Returns the whole list as it is now (also sent as a `.configOptions` event). Throws when the agent
     /// refuses; the old value then stays.
     func setConfigOption(_ id: String, value: String) async throws -> [AgentChatConfigOption]
+    /// (Session history) One page of the agent's own sessions (ACP `session/list` with no folder filter, codex
+    /// `thread/list`). Only when `AgentChatAgentInfo.canListSessions`; call after `start()`.
+    func listSessions(cursor: String?) async throws -> AgentChatSessionPage
+    /// (Session history) Reopens one of the agent's sessions instead of `newSession` (ACP `session/load`, codex
+    /// `thread/resume`) with Aere's MCP server, as `newSession` would. Its transcript arrives first as events
+    /// (`.userMessageChunk`, `.messageChunk`, thoughts, tool calls), then `.historyLoaded`. `cwd` is the folder the
+    /// session ran in (nil or gone: see `AgentChatResumeFolder`). Returns the session id.
+    func loadSession(_ id: String, cwd: String?, options: AgentChatSessionOptions) async throws -> String
+    /// (Session history) The folder the current session runs in, as sent to the agent (nil before a session, or
+    /// when the client doesn't know).
+    func sessionWorkingDirectory() async -> String?
 }
 
 extension AgentChatClient {
     /// Clients without settings (test doubles) refuse every change.
     public func setConfigOption(_ id: String, value: String) async throws -> [AgentChatConfigOption] {
         throw AgentChatError.protocolError("This agent has no settings to change.")
+    }
+
+    public func listSessions(cursor: String?) async throws -> AgentChatSessionPage {
+        throw AgentChatError.protocolError("This agent can't list its sessions.")
+    }
+
+    public func loadSession(_ id: String, cwd: String?, options: AgentChatSessionOptions) async throws -> String {
+        throw AgentChatError.protocolError("This agent can't load its sessions.")
+    }
+
+    public func sessionWorkingDirectory() async -> String? { nil }
+}
+
+/// (Session history) Reading the agents' session lists into `AgentChatSessionSummary`s: strict and bounded.
+nonisolated public enum AgentChatSessionParsing {
+    public static let maxSessionsPerPage = 200
+    public static let maxTitleCharacters = 200
+    static let maxIDCharacters = 512
+    static let maxPathCharacters = 4096
+    static let maxCursorCharacters = 4096
+
+    /// A summary, or nil when the id is missing, empty or too long. `title`: control, bidi and line characters
+    /// dropped (as `AgentChatText.line`), one line, ≤ 200 characters.
+    public static func summary(id: Any?, title: Any?, cwd: Any?, updatedAt: Any?) -> AgentChatSessionSummary? {
+        guard let id = id as? String, !id.isEmpty, id.utf16.count <= maxIDCharacters else { return nil }
+        let line = AgentChatText.line((title as? String) ?? "")
+        let path = (cwd as? String).flatMap { $0.isEmpty || $0.utf16.count > maxPathCharacters ? nil : $0 }
+        return AgentChatSessionSummary(id: id, title: String(line.prefix(maxTitleCharacters)), cwd: path, updatedAt: date(updatedAt))
+    }
+
+    /// An ISO 8601 text (with or without fractional seconds) or a number of seconds since 1970.
+    public static func date(_ raw: Any?) -> Date? {
+        if let number = raw as? NSNumber, CFGetTypeID(number as CFTypeRef) != CFBooleanGetTypeID() {
+            var seconds = number.doubleValue
+            if seconds > 100_000_000_000 { seconds /= 1000 }  // milliseconds
+            return seconds > 0 ? Date(timeIntervalSince1970: seconds) : nil
+        }
+        guard let text = raw as? String, !text.isEmpty, text.count <= 64 else { return nil }
+        let plain = ISO8601DateFormatter()
+        if let date = plain.date(from: text) { return date }
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return fractional.date(from: text)
+    }
+
+    /// A page cursor as the agent gave it, or nil (absent, empty, not text, too long).
+    public static func cursor(_ raw: Any?) -> String? {
+        guard let text = raw as? String, !text.isEmpty, text.utf16.count <= maxCursorCharacters else { return nil }
+        return text
+    }
+}
+
+/// (Session history) The folder a reopened session runs in. The agents keep a session's history by its folder (Claude
+/// Code under `~/.claude/projects/<folder>`), so it is reopened in the folder it ran in. An Aere chat without a project
+/// ran in a temporary `aere-agent-chat-<uuid>` folder that was removed when it closed: that one is made again (0700,
+/// empty). Any other folder that is gone (or no folder) → `fallback`, the launch's own working folder.
+nonisolated public enum AgentChatResumeFolder {
+    public static let aereChatPrefix = "aere-agent-chat-"
+
+    public static func resolve(_ cwd: String?, fallback: URL?) -> URL? {
+        guard let cwd, !cwd.isEmpty, cwd.hasPrefix("/") else { return fallback }
+        let url = URL(fileURLWithPath: cwd, isDirectory: true).standardizedFileURL
+        var isDirectory: ObjCBool = false
+        if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) {
+            return isDirectory.boolValue ? url : fallback
+        }
+        guard isAereChatFolder(url) else { return fallback }
+        do {
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false,
+                                                    attributes: [.posixPermissions: 0o700])
+            return url
+        } catch {
+            return fallback
+        }
+    }
+
+    /// `<temporary directory>/aere-agent-chat-<uuid>` (the temporary directory compared with symlinks resolved:
+    /// `/var/…` and `/private/var/…` are the same folder).
+    public static func isAereChatFolder(_ url: URL) -> Bool {
+        let name = url.lastPathComponent
+        guard name.hasPrefix(aereChatPrefix), UUID(uuidString: String(name.dropFirst(aereChatPrefix.count))) != nil else { return false }
+        let parent = url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path
+        let temporary = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().standardizedFileURL.path
+        return parent == temporary
     }
 }
 

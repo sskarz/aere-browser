@@ -11,6 +11,11 @@
 //  the prompt's answer ends the turn. `session/request_permission` becomes `.permissionRequest` and is answered by
 //  `respond`. `session/cancel` is a notification; the agent then ends the turn with stopReason `cancelled`.
 //
+//  (Session history) `session/list` {cursor?} (no folder filter: every session the agent keeps, also ones started in a
+//  terminal) when the agent advertises `sessionCapabilities.list`; `session/load` {sessionId, cwd, mcpServers} when it
+//  advertises `loadSession`: the agent replays the history as `session/update`s (`user_message_chunk` →
+//  `.userMessageChunk`, the rest as usual), then answers; the client then yields `.historyLoaded`. Nothing else is sent.
+//
 //  Capabilities offered to the agent:
 //  - `fs.readTextFile` / `fs.writeTextFile` ONLY when the chat has a project folder, and then only inside it
 //    (`AgentChatFileSandbox`: symlinks resolved, escapes refused, 2 MB caps);
@@ -39,6 +44,8 @@ public actor ACPClient: AgentChatClient {
     private var info: AgentChatAgentInfo?
     private var authMethods: [[String: Any]] = []
     private var sessionID: String?
+    /// (Session history) The folder sent with `session/new` / `session/load`.
+    private var sessionCwd: String?
     private var started = false
     private var exitedEmitted = false
     private var closed = false
@@ -111,12 +118,18 @@ public actor ACPClient: AgentChatClient {
         }
         authMethods = (object["authMethods"] as? [[String: Any]]) ?? []
         let agent = object["agentInfo"] as? [String: Any]
-        let prompt = (object["agentCapabilities"] as? [String: Any])?["promptCapabilities"] as? [String: Any]
+        let agentCapabilities = object["agentCapabilities"] as? [String: Any]
+        let prompt = agentCapabilities?["promptCapabilities"] as? [String: Any]
+        // (Session history) `loadSession: true`; `sessionCapabilities.list` is an object (`{}`) when supported.
+        let sessionCapabilities = agentCapabilities?["sessionCapabilities"] as? [String: Any]
+        let listCapability = sessionCapabilities?["list"]
         let agentInfo = AgentChatAgentInfo(
             name: (agent?["title"] as? String) ?? (agent?["name"] as? String) ?? launch.executable.lastPathComponent,
             version: agent?["version"] as? String,
             acceptsImages: (prompt?["image"] as? Bool) ?? false,
-            acceptsEmbeddedContext: (prompt?["embeddedContext"] as? Bool) ?? false)
+            acceptsEmbeddedContext: (prompt?["embeddedContext"] as? Bool) ?? false,
+            canListSessions: listCapability is [String: Any] || (listCapability as? Bool) == true,
+            canLoadSessions: (agentCapabilities?["loadSession"] as? Bool) ?? false)
         info = agentInfo
         return agentInfo
     }
@@ -124,27 +137,93 @@ public actor ACPClient: AgentChatClient {
     public func newSession(_ options: AgentChatSessionOptions) async throws -> String {
         guard info != nil else { throw AgentChatError.protocolError("start() first.") }
         let cwd = (options.projectFolder ?? launch.workingDirectory)?.path ?? FileManager.default.temporaryDirectory.path
-        let server = options.mcpServer
-        let mcp: [String: Any] = [
-            "name": server.name, "command": server.command, "args": server.arguments,
-            "env": server.environment.sorted { $0.key < $1.key }.map { ["name": $0.key, "value": $0.value] },
-        ]
-        let params: [String: Any] = ["cwd": cwd, "mcpServers": [mcp]]
-        var answer: AgentJSON?
-        do {
-            answer = try await call("session/new", params, timeout: Self.requestTimeout)
-        } catch let error as AgentRPCError {
-            guard Self.isAuthRequired(error) else { throw AgentChatError.protocolError(AgentChatText.line(error.message)) }
-            // The agent wants a sign-in method run first: only an API-key method with a key already in the environment.
-            guard try await authenticateWithKey() else { throw AgentChatError.notSignedIn(AgentChatText.line(error.message)) }
-            answer = try await call("session/new", params, timeout: Self.requestTimeout)
-        }
+        let params: [String: Any] = ["cwd": cwd, "mcpServers": [Self.mcpEntry(options.mcpServer)]]
+        let answer = try await sessionCall("session/new", params)
         guard let id = answer?.object?["sessionId"] as? String, !id.isEmpty else {
             throw AgentChatError.protocolError("The agent didn't return a session id.")
         }
         sessionID = id
-        // (Chat redesign) The session's settings: config options, else the older `models` / `modes` fields.
+        sessionCwd = cwd
+        await adoptSettings(answer?.object ?? [:], id: id, options: options)
+        return id
+    }
+
+    /// Aere's MCP server in ACP's stdio form (`session/new`, `session/load`).
+    private nonisolated static func mcpEntry(_ server: AgentChatMCPServer) -> [String: Any] {
+        [
+            "name": server.name, "command": server.command, "args": server.arguments,
+            "env": server.environment.sorted { $0.key < $1.key }.map { ["name": $0.key, "value": $0.value] },
+        ]
+    }
+
+    /// `session/new` / `session/load`, running an API-key sign-in once when the agent asks for one first.
+    private func sessionCall(_ method: String, _ params: [String: Any]) async throws -> AgentJSON? {
+        do {
+            return try await call(method, params, timeout: Self.requestTimeout)
+        } catch let error as AgentRPCError {
+            guard Self.isAuthRequired(error) else { throw AgentChatError.protocolError(AgentChatText.line(error.message)) }
+            // The agent wants a sign-in method run first: only an API-key method with a key already in the environment.
+            guard try await authenticateWithKey() else { throw AgentChatError.notSignedIn(AgentChatText.line(error.message)) }
+            do {
+                return try await call(method, params, timeout: Self.requestTimeout)
+            } catch let again as AgentRPCError {
+                throw AgentChatError.protocolError(AgentChatText.line(again.message))
+            }
+        }
+    }
+
+    // MARK: Session history
+
+    public func listSessions(cursor: String?) async throws -> AgentChatSessionPage {
+        guard let info else { throw AgentChatError.protocolError("start() first.") }
+        guard info.canListSessions else { throw AgentChatError.protocolError("This agent can't list its sessions.") }
+        // No `cwd` filter: every session the agent knows, wherever it ran.
+        var params: [String: Any] = [:]
+        if let cursor, !cursor.isEmpty { params["cursor"] = cursor }
+        let answer: AgentJSON?
+        do {
+            answer = try await call("session/list", params, timeout: Self.requestTimeout)
+        } catch let error as AgentRPCError {
+            if Self.isAuthRequired(error) { throw AgentChatError.notSignedIn(AgentChatText.line(error.message)) }
+            throw AgentChatError.protocolError(AgentChatText.line(error.message))
+        }
         let object = answer?.object ?? [:]
+        let list = (object["sessions"] as? [[String: Any]]) ?? []
+        let sessions = list.prefix(AgentChatSessionParsing.maxSessionsPerPage).compactMap {
+            AgentChatSessionParsing.summary(id: $0["sessionId"], title: $0["title"], cwd: $0["cwd"], updatedAt: $0["updatedAt"])
+        }
+        return AgentChatSessionPage(sessions: sessions, nextCursor: AgentChatSessionParsing.cursor(object["nextCursor"]))
+    }
+
+    public func loadSession(_ id: String, cwd: String?, options: AgentChatSessionOptions) async throws -> String {
+        guard let info else { throw AgentChatError.protocolError("start() first.") }
+        guard info.canLoadSessions else { throw AgentChatError.protocolError("This agent can't load its sessions.") }
+        guard sessionID == nil else { throw AgentChatError.protocolError("This chat already has a session.") }
+        guard !id.isEmpty else { throw AgentChatError.protocolError("No session to load.") }
+        let folder = AgentChatResumeFolder.resolve(cwd, fallback: options.projectFolder ?? launch.workingDirectory)
+        let path = folder?.path ?? FileManager.default.temporaryDirectory.path
+        let params: [String: Any] = ["sessionId": id, "cwd": path, "mcpServers": [Self.mcpEntry(options.mcpServer)]]
+        // The agent replays the history as `session/update`s for this id before it answers: take them.
+        sessionID = id
+        let answer: AgentJSON?
+        do {
+            answer = try await sessionCall("session/load", params)
+        } catch {
+            sessionID = nil
+            throw error
+        }
+        sessionCwd = path
+        // Updates and answers share one ordered stream, so every replayed update was handled before this answer.
+        continuation.yield(.historyLoaded)
+        await adoptSettings(answer?.object ?? [:], id: id, options: options)
+        return id
+    }
+
+    public func sessionWorkingDirectory() async -> String? { sessionCwd }
+
+    /// (Chat redesign) The session's settings from a `session/new` or `session/load` answer: config options, else the
+    /// older `models` / `modes` fields; the person's model pick applied when the agent offers it.
+    private func adoptSettings(_ object: [String: Any], id: String, options: AgentChatSessionOptions) async {
         var found = AgentChatConfigParsing.options(object["configOptions"])
         if !found.contains(where: \.isModel), let models = AgentChatConfigParsing.legacyModels(object["models"]) { found.insert(models, at: 0) }
         if !found.contains(where: { $0.category == "mode" }), let modes = AgentChatConfigParsing.legacyModes(object["modes"]) { found.append(modes) }
@@ -161,7 +240,6 @@ public actor ACPClient: AgentChatClient {
             }
         }
         if !configOptions.isEmpty { continuation.yield(.configOptions(configOptions)) }
-        return id
     }
 
     public func setConfigOption(_ configID: String, value: String) async throws -> [AgentChatConfigOption] {
@@ -414,6 +492,9 @@ public actor ACPClient: AgentChatClient {
         switch kind {
         case "agent_message_chunk":
             if let text = Self.text(of: update["content"]), !text.isEmpty { continuation.yield(.messageChunk(text)) }
+        case "user_message_chunk":
+            // Only a reopened session's replay carries these (the person's own earlier messages).
+            if let text = Self.text(of: update["content"]), !text.isEmpty { continuation.yield(.userMessageChunk(text)) }
         case "agent_thought_chunk":
             if let text = Self.text(of: update["content"]), !text.isEmpty { continuation.yield(.thoughtChunk(text)) }
         case "tool_call":

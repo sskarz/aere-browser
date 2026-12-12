@@ -1,0 +1,327 @@
+@testable import Aere_Browser
+import AereAgentKit
+import Foundation
+import XCTest
+
+/// (Session history) The agent's OWN sessions in the pane, against the fake agent as a real child process for both
+/// protocols: ACP `session/list` / `session/load` (Claude Code's adapter, Antigravity, Copilot) and Codex's `thread/list`
+/// / `thread/resume`. The fake keeps its sessions in a JSON file (`--sessions`); a test writes one first as if it had been
+/// started in a terminal. `AgentPaneChat` is driven directly (not the pane UI): list, reopen with the transcript, the
+/// fallback to a new chat, and the last chat kept in `aere.agentPane.lastChat`.
+extension AgentPaneE2ETests {
+    // MARK: Helpers
+
+    /// A session as the fake agent stores it (`turns`: user, agent, tool).
+    private func historySession(_ id: String, cwd: String?, title: String?, name: String? = nil, updatedAt: TimeInterval,
+                                turns: [[String: Any]]) -> [String: Any] {
+        var session: [String: Any] = ["id": id, "updatedAt": updatedAt, "turns": turns]
+        if let cwd { session["cwd"] = cwd }
+        if let title { session["title"] = title }
+        if let name { session["name"] = name }
+        return session
+    }
+
+    private func writeHistory(_ sessions: [[String: Any]], scratch: AgentPaneScratch) throws -> String {
+        let path = scratch.path("sessions.json")
+        let data = try JSONSerialization.data(withJSONObject: ["sessions": sessions])
+        try data.write(to: URL(fileURLWithPath: path))
+        return path
+    }
+
+    private func readHistory(_ path: String) throws -> [[String: Any]] {
+        let data = try Data(contentsOf: URL(fileURLWithPath: path))
+        let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        return (object["sessions"] as? [[String: Any]]) ?? []
+    }
+
+    /// Agents on, the real launcher and keys, every chat started as the fake agent with `extra` arguments.
+    private func historySetup(codex: Bool, _ extra: [String], scratch: AgentPaneScratch) async throws {
+        try await startAgentsForPane(scratch: scratch)
+        AgentPaneLauncher.install()
+        AgentPaneServices.testLaunchOverride = { [weak self] _ in
+            try? self?.fakeLaunch(codex: codex, extra, scratch: scratch)
+        }
+        AgentPaneLastChat.clear()
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                AgentPaneServices.resetForTests()
+                AgentPaneLastChat.clear()
+            }
+        }
+    }
+
+    private func historyChoice(codex: Bool) -> AgentPaneAgentChoice {
+        AgentPaneAgentChoice(kind: codex ? .codex : .claude, displayName: codex ? "Codex" : "Claude Code", isAvailable: true,
+                             unavailableReason: nil, models: [])
+    }
+
+    /// A started chat (closed when the test ends).
+    private func startHistoryChat(codex: Bool, resume: AgentPaneResume? = nil) async throws -> AgentPaneChat {
+        let chat = AgentPaneChat(choice: historyChoice(codex: codex), resume: resume)
+        addTeardownBlock { MainActor.assumeIsolated { chat.close() } }
+        await chat.start()
+        XCTAssertEqual(chat.phase, .ready, "the chat started: \(historyRows(chat))")
+        return chat
+    }
+
+    /// The transcript as short lines: "user: …", "agent: …", "activity: done|running tools=N", "notice: …".
+    private func historyRows(_ chat: AgentPaneChat) -> [String] {
+        chat.entries.map { entry -> String in
+            switch entry.kind {
+            case .user(let text, _):
+                return "user: \(text)"
+            case .agent(let text):
+                return "agent: \(text)"
+            case .activity(let activity):
+                let statuses = activity.tools.map(\.status.rawValue).joined(separator: ",")
+                return "activity: \(activity.isRunning ? "running" : "done") tools=\(activity.tools.count) \(statuses)"
+            case .notice(let text, _):
+                return "notice: \(text)"
+            }
+        }
+    }
+
+    /// Sends one message and waits for the turn to end.
+    private func historySend(_ chat: AgentPaneChat, _ text: String, expect: String) async {
+        XCTAssertTrue(chat.send(text, context: [], contextNames: nil))
+        let done = await waitUntil(timeout: 10) {
+            chat.phase == .ready && chat.entries.contains { if case .agent(let reply) = $0.kind { reply.contains(expect) } else { false } }
+        }
+        XCTAssertTrue(done, "the turn ended with \(expect): \(historyRows(chat))")
+    }
+
+    // MARK: Parsing
+
+    func testSessionSummariesAreCleanedAndBounded() {
+        let long = String(repeating: "word ", count: 100)
+        let summary = AgentChatSessionParsing.summary(id: "s1", title: "Fix\u{202E}the\nbug\u{0007} " + long, cwd: "/tmp",
+                                                      updatedAt: "2026-12-01T10:20:30.250Z")
+        XCTAssertEqual(summary?.title.hasPrefix("Fix the bug"), true, summary?.title ?? "")
+        XCTAssertLessThanOrEqual(summary?.title.count ?? 999, AgentChatSessionParsing.maxTitleCharacters)
+        XCTAssertFalse(summary?.title.unicodeScalars.contains { $0.properties.generalCategory == .format } ?? true, "no bidi controls")
+        XCTAssertEqual(summary?.updatedAt?.timeIntervalSince1970 ?? 0, 1_796_120_430.25, accuracy: 0.01, "fractional ISO 8601")
+        XCTAssertEqual(AgentChatSessionParsing.date("2026-12-01T10:20:30Z")?.timeIntervalSince1970, 1_796_120_430)
+        XCTAssertEqual(AgentChatSessionParsing.date(1_700_000_000)?.timeIntervalSince1970, 1_700_000_000, "codex: seconds")
+        XCTAssertNil(AgentChatSessionParsing.date(true))
+        XCTAssertNil(AgentChatSessionParsing.summary(id: "", title: "x", cwd: nil, updatedAt: nil), "an empty id is dropped")
+        XCTAssertNil(AgentChatSessionParsing.summary(id: 42, title: "x", cwd: nil, updatedAt: nil))
+        XCTAssertEqual(AgentChatSessionParsing.summary(id: "s2", title: nil, cwd: "", updatedAt: nil),
+                       AgentChatSessionSummary(id: "s2", title: "", cwd: nil, updatedAt: nil))
+        XCTAssertNil(AgentChatSessionParsing.cursor(""))
+        XCTAssertEqual(AgentChatSessionParsing.cursor("abc"), "abc")
+        XCTAssertFalse(AgentChatResumeFolder.isAereChatFolder(URL(fileURLWithPath: "/tmp/aere-agent-chat-../x")))
+        XCTAssertFalse(AgentChatResumeFolder.isAereChatFolder(URL(fileURLWithPath: "/Users/x/aere-agent-chat-\(UUID().uuidString)")))
+        XCTAssertTrue(AgentChatResumeFolder.isAereChatFolder(
+            FileManager.default.temporaryDirectory.appendingPathComponent("aere-agent-chat-\(UUID().uuidString.lowercased())")))
+    }
+
+    // MARK: ACP
+
+    func testACPListsTheAgentsOwnSessionsAndKeepsTheLastChat() async throws {
+        let scratch = try makeScratch()
+        let store = try writeHistory([
+            historySession("term-1", cwd: "/tmp", title: "From the \u{202E}terminal " + String(repeating: "x", count: 400),
+                           updatedAt: 1_700_000_000, turns: [["user": "hello there", "agent": "hi back"]]),
+        ], scratch: scratch)
+        try await historySetup(codex: false, ["--sessions", store, "--page-size", "1"], scratch: scratch)
+        let chat = try await startHistoryChat(codex: false)
+        XCTAssertTrue(chat.canListSessions)
+        let id = try XCTUnwrap(chat.agentSessionID, "the agent's own session id is kept")
+        XCTAssertNotEqual(id, "term-1")
+        var last = try XCTUnwrap(AgentPaneLastChat.load(), "the chat is remembered as soon as it has a session")
+        XCTAssertEqual(last.kind, .claude)
+        XCTAssertEqual(last.sessionID, id)
+        XCTAssertEqual(last.cwd, scratch.folder.path, "the folder the session runs in (needed to reopen it)")
+        XCTAssertNil(last.title)
+
+        await historySend(chat, "stream please", expect: "Hello, world")
+        last = try XCTUnwrap(AgentPaneLastChat.load())
+        XCTAssertEqual(last.title, "stream please", "the first message names the chat")
+
+        // Every session the agent keeps, newest first, one per page here (the agent's own paging).
+        let first = try await chat.listSessions(cursor: nil)
+        XCTAssertEqual(first.sessions.map(\.id), [id])
+        XCTAssertEqual(first.sessions.first?.title, "stream please")
+        XCTAssertNotNil(first.sessions.first?.updatedAt)
+        let cursor = try XCTUnwrap(first.nextCursor, "more sessions on the next page")
+        let second = try await chat.listSessions(cursor: cursor)
+        XCTAssertNil(second.nextCursor)
+        let terminal = try XCTUnwrap(second.sessions.first)
+        XCTAssertEqual(terminal.id, "term-1", "a session started in a terminal is listed too")
+        XCTAssertEqual(terminal.cwd, "/tmp")
+        XCTAssertEqual(terminal.updatedAt, Date(timeIntervalSince1970: 1_700_000_000))
+        XCTAssertTrue(terminal.title.hasPrefix("From the terminal"), terminal.title)
+        XCTAssertLessThanOrEqual(terminal.title.count, AgentChatSessionParsing.maxTitleCharacters)
+        XCTAssertFalse(terminal.title.unicodeScalars.contains("\u{202E}"))
+
+        // The fake kept the new session's turn in its own store: nothing of it is kept by Aere beyond the last chat.
+        let stored = try readHistory(store)
+        XCTAssertEqual((stored.first { ($0["id"] as? String) == id }?["turns"] as? [Any])?.count, 1)
+    }
+
+    func testACPReopensASessionWithItsTranscript() async throws {
+        let scratch = try makeScratch()
+        let store = try writeHistory([
+            historySession("term-1", cwd: scratch.folder.path, title: "From the terminal", updatedAt: 1_700_000_000, turns: [
+                ["user": "hello there", "agent": "hi back", "tool": true],
+                ["user": "second question", "agent": "second answer"],
+            ]),
+        ], scratch: scratch)
+        try await historySetup(codex: false, ["--sessions", store, "--config"], scratch: scratch)
+        let chat = try await startHistoryChat(codex: false, resume: AgentPaneResume(id: "term-1", cwd: scratch.folder.path,
+                                                                                     title: "From the terminal"))
+        XCTAssertEqual(chat.agentSessionID, "term-1")
+        XCTAssertFalse(chat.isReplayingHistory)
+        XCTAssertEqual(historyRows(chat), [
+            "user: hello there",                       // two user_message_chunks, one row
+            "activity: done tools=1 completed",       // replayed tool calls ran in the past
+            "agent: hi back",
+            "user: second question",
+            "agent: second answer",
+        ])
+        XCTAssertFalse(chat.configOptions.isEmpty, "the load answer's settings are read like session/new's")
+        let last = try XCTUnwrap(AgentPaneLastChat.load())
+        XCTAssertEqual(last.sessionID, "term-1")
+        XCTAssertEqual(last.title, "From the terminal")
+        XCTAssertEqual(last.cwd, scratch.folder.path)
+
+        // The conversation goes on in the same session of the agent.
+        await historySend(chat, "stream", expect: "Hello, world")
+        let turns = try readHistory(store).first { ($0["id"] as? String) == "term-1" }?["turns"] as? [Any]
+        XCTAssertEqual(turns?.count, 3)
+    }
+
+    func testACPReopenMakesAnAereChatFolderAgainOrFallsBack() async throws {
+        let scratch = try makeScratch()
+        let gone = FileManager.default.temporaryDirectory
+            .appendingPathComponent("aere-agent-chat-\(UUID().uuidString.lowercased())", isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: gone) }
+        let elsewhere = "/tmp/aere-pane-gone-\(UUID().uuidString.lowercased())"
+        let store = try writeHistory([
+            historySession("aere-1", cwd: gone.path, title: "An earlier Aere chat", updatedAt: 1_700_000_100,
+                           turns: [["user": "first", "agent": "one"]]),
+            historySession("moved-1", cwd: elsewhere, title: "A project that moved", updatedAt: 1_700_000_000,
+                           turns: [["user": "second", "agent": "two"]]),
+        ], scratch: scratch)
+        try await historySetup(codex: false, ["--sessions", store], scratch: scratch)
+
+        // The fake refuses a folder that doesn't exist: the Aere chat's removed temporary folder is made again.
+        let chat = try await startHistoryChat(codex: false, resume: AgentPaneResume(id: "aere-1", cwd: gone.path, title: nil))
+        XCTAssertEqual(historyRows(chat), ["user: first", "agent: one"])
+        var isDirectory: ObjCBool = false
+        XCTAssertTrue(FileManager.default.fileExists(atPath: gone.path, isDirectory: &isDirectory) && isDirectory.boolValue)
+        let mode = try FileManager.default.attributesOfItem(atPath: gone.path)[.posixPermissions] as? NSNumber
+        XCTAssertEqual(mode?.intValue, 0o700)
+        XCTAssertEqual(AgentPaneLastChat.load()?.cwd.map { URL(fileURLWithPath: $0).standardizedFileURL.path }, gone.standardizedFileURL.path)
+        chat.close()
+
+        // Any other folder that is gone isn't made: the session opens in the launch's own folder.
+        let moved = try await startHistoryChat(codex: false, resume: AgentPaneResume(id: "moved-1", cwd: elsewhere, title: nil))
+        XCTAssertEqual(historyRows(moved), ["user: second", "agent: two"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: elsewhere))
+        XCTAssertEqual(AgentPaneLastChat.load()?.cwd, scratch.folder.path)
+    }
+
+    func testACPFailedReopenStartsANewChatWithANotice() async throws {
+        let scratch = try makeScratch()
+        let store = try writeHistory([], scratch: scratch)
+        try await historySetup(codex: false, ["--sessions", store], scratch: scratch)
+        let chat = try await startHistoryChat(codex: false, resume: AgentPaneResume(id: "missing", cwd: scratch.folder.path, title: "Old"))
+        XCTAssertEqual(historyRows(chat), ["notice: Couldn't reopen that chat: Session not found: missing. This is a new one."])
+        let id = try XCTUnwrap(chat.agentSessionID)
+        XCTAssertNotEqual(id, "missing")
+        XCTAssertEqual(AgentPaneLastChat.load()?.sessionID, id, "the new session is the last chat now")
+        XCTAssertNil(AgentPaneLastChat.load()?.title, "the old title doesn't carry over")
+        await historySend(chat, "stream", expect: "Hello, world")
+    }
+
+    func testACPAgentWithoutHistoryStartsANewChat() async throws {
+        let scratch = try makeScratch()
+        try await historySetup(codex: false, ["--no-history"], scratch: scratch)
+        let chat = try await startHistoryChat(codex: false, resume: AgentPaneResume(id: "sess-1", cwd: nil, title: nil))
+        XCTAssertFalse(chat.canListSessions)
+        XCTAssertEqual(historyRows(chat), ["notice: Couldn't reopen that chat: Claude Code can't reopen its earlier chats. This is a new one."])
+        do {
+            _ = try await chat.listSessions(cursor: nil)
+            XCTFail("an agent that doesn't list its sessions is never asked")
+        } catch {}
+        XCTAssertEqual(AgentPaneLastChat.load()?.sessionID, "sess-1")
+    }
+
+    func testListSessionsBeforeTheChatIsReadyThrows() async throws {
+        let chat = AgentPaneChat(choice: historyChoice(codex: false))
+        do {
+            _ = try await chat.listSessions(cursor: nil)
+            XCTFail("a chat that hasn't started can't list")
+        } catch {}
+        XCTAssertNil(chat.agentSessionID)
+    }
+
+    // MARK: Codex
+
+    func testCodexListsThreadsAndReopensOneWithItsTranscript() async throws {
+        let scratch = try makeScratch()
+        let store = try writeHistory([
+            historySession("thr-term", cwd: scratch.folder.path, title: nil, name: "Named in the terminal", updatedAt: 1_700_000_200,
+                           turns: [["user": "look at main.swift", "agent": "it prints hi", "tool": true],
+                                   ["user": "and now?", "agent": "now it prints bye"]]),
+            historySession("thr-preview", cwd: "/tmp", title: nil, updatedAt: 1_700_000_000,
+                           turns: [["user": "first message is the preview", "agent": "ok"]]),
+        ], scratch: scratch)
+        try await historySetup(codex: true, ["--sessions", store], scratch: scratch)
+
+        let listing = try await startHistoryChat(codex: true)
+        XCTAssertTrue(listing.canListSessions)
+        let page = try await listing.listSessions(cursor: nil)
+        let byID = Dictionary(uniqueKeysWithValues: page.sessions.map { ($0.id, $0) })
+        XCTAssertEqual(byID["thr-term"]?.title, "Named in the terminal", "the thread's name")
+        XCTAssertEqual(byID["thr-preview"]?.title, "first message is the preview", "else its preview")
+        XCTAssertEqual(byID["thr-term"]?.updatedAt, Date(timeIntervalSince1970: 1_700_000_200), "unix seconds")
+        XCTAssertEqual(byID["thr-preview"]?.cwd, "/tmp")
+        XCTAssertNotNil(listing.agentSessionID.flatMap { byID[$0] }, "the chat's own new thread is listed too")
+        XCTAssertNil(page.nextCursor)
+        listing.close()
+
+        let chat = try await startHistoryChat(codex: true, resume: AgentPaneResume(id: "thr-term", cwd: scratch.folder.path,
+                                                                                    title: "Named in the terminal"))
+        XCTAssertEqual(chat.agentSessionID, "thr-term")
+        XCTAssertEqual(historyRows(chat), [
+            "user: look at main.swift",               // the text part; the picture is left out
+            "agent: it prints hi",                    // other items (commands) aren't replayed
+            "user: and now?",
+            "agent: now it prints bye",
+        ])
+        XCTAssertEqual(AgentPaneLastChat.load()?.sessionID, "thr-term")
+        XCTAssertEqual(AgentPaneLastChat.load()?.title, "Named in the terminal")
+
+        // thread/resume carried Aere's MCP server and the folder, no forced policy.
+        await historySend(chat, "caps", expect: "config:")
+        let reply = chat.entries.compactMap { if case .agent(let text) = $0.kind { text } else { nil } }.last ?? ""
+        XCTAssertTrue(reply.contains("\"threadId\": \"thr-term\""), reply)
+        XCTAssertTrue(reply.contains("mcp_servers"), reply)
+        XCTAssertFalse(reply.contains("approvalPolicy"), reply)
+        XCTAssertFalse(reply.contains("sandbox"), reply)
+        let turns = try readHistory(store).first { ($0["id"] as? String) == "thr-term" }?["turns"] as? [Any]
+        XCTAssertEqual(turns?.count, 3, "the turn went to the same thread")
+    }
+
+    func testCodexResumeWithoutTurnsAndFailedResume() async throws {
+        let scratch = try makeScratch()
+        let store = try writeHistory([
+            historySession("thr-1", cwd: scratch.folder.path, title: nil, updatedAt: 1_700_000_000,
+                           turns: [["user": "hidden", "agent": "hidden too"]]),
+        ], scratch: scratch)
+        try await historySetup(codex: true, ["--sessions", store, "--no-turns"], scratch: scratch)
+        let quiet = try await startHistoryChat(codex: true, resume: AgentPaneResume(id: "thr-1", cwd: scratch.folder.path, title: nil))
+        XCTAssertEqual(quiet.agentSessionID, "thr-1")
+        XCTAssertEqual(historyRows(quiet), [], "an answer without turns reopens with an empty transcript")
+        quiet.close()
+
+        let chat = try await startHistoryChat(codex: true, resume: AgentPaneResume(id: "thr-gone", cwd: nil, title: nil))
+        XCTAssertEqual(historyRows(chat), ["notice: Couldn't reopen that chat: no rollout found for thread id thr-gone. This is a new one."])
+        let id = try XCTUnwrap(chat.agentSessionID)
+        XCTAssertNotEqual(id, "thr-gone")
+        XCTAssertEqual(AgentPaneLastChat.load()?.sessionID, id)
+        await historySend(chat, "stream", expect: "Hello, world")
+    }
+}
