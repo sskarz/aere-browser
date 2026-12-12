@@ -95,15 +95,6 @@ extension SpaceSwipeE2ETests {
         browser.spaceSlide.finishNow()
     }
 
-    private func movePointer(to point: NSPoint, in browser: BrowserWindowController) {
-        let root = browser.rootView
-        guard let window = root.window,
-              let event = NSEvent.mouseEvent(with: .mouseMoved, location: root.convert(point, to: nil), modifierFlags: [],
-                                             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                                             context: nil, eventNumber: 0, clickCount: 0, pressure: 0) else { return }
-        window.sendEvent(event)
-    }
-
     private func goHome(_ browser: BrowserWindowController, _ all: [Space]) {
         browser.spaceSlide.finishNow()
         browser.switchToSpace(all[0].id)

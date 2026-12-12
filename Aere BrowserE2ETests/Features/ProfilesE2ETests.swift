@@ -427,8 +427,6 @@ final class ProfilesE2ETests: AereE2ETestCase {
     // profile with the same name, moving a tab or a Space across profiles, links routed into another profile, and a
     // relaunch after creating / deleting.
 
-    var app: AereAppController { AereAppController.shared }
-
     func sql(_ query: String, _ arguments: [SQLiteValue] = []) throws -> Int {
         let store = try XCTUnwrap(app.store)
         store.flush()

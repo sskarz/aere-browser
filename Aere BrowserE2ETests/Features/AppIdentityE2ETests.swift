@@ -140,14 +140,7 @@ final class AppIdentityE2ETests: AereE2ETestCase {
         guard let mainMenu = NSApp.mainMenu, !mainMenu.items.isEmpty else {
             throw XCTSkip("The test host has no main menu")
         }
-        func walk(_ menu: NSMenu) -> NSMenuItem? {
-            for item in menu.items {
-                if item.title == "Check for Updates…" { return item }
-                if let sub = item.submenu, let found = walk(sub) { return found }
-            }
-            return nil
-        }
-        let item = try XCTUnwrap(walk(mainMenu), "App menu has Check for Updates…")
+        let item = try XCTUnwrap(menuItem(titled: "Check for Updates…", in: mainMenu), "App menu has Check for Updates…")
         item.menu?.update()
         XCTAssertFalse(item.isEnabled, "Disabled while the updater is inert")
         XCTAssertFalse(AppCommand.toolsMenuCommands.contains(.checkForUpdates), "It lives in the app menu, not Tools")

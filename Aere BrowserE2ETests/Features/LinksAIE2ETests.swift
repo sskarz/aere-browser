@@ -121,8 +121,6 @@ final class LinksAIE2ETests: AereE2ETestCase {
 
     let light = ["-AppleInterfaceStyle", "Light"]
 
-    var app: AereAppController { AereAppController.shared }
-
     func start(loopback: Bool = true, storage: UUID? = nil, arguments: [String] = []) throws -> LinkPreviewController {
         relaunchSession(storageID: storage, arguments: light + arguments)
         registerPreviewRoutes()
@@ -184,15 +182,6 @@ final class LinksAIE2ETests: AereE2ETestCase {
             })
         }
         return result
-    }
-
-    func exec(_ file: URL, _ script: String) -> String? {
-        var db: OpaquePointer?
-        guard sqlite3_open(file.path, &db) == SQLITE_OK else { return "open failed" }
-        defer { sqlite3_close(db) }
-        var message: UnsafeMutablePointer<CChar>?
-        guard sqlite3_exec(db, script, nil, nil, &message) == SQLITE_OK else { return message.map { String(cString: $0) } ?? "error" }
-        return nil
     }
 
     /// A gzip stream of `count` zero bytes, made by /usr/bin/gzip.

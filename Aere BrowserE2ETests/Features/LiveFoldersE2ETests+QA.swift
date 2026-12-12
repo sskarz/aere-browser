@@ -13,8 +13,6 @@ import XCTest
 /// migration on top of a rebuilt `sidebar_items`. Feeds come only from loopback servers; nothing real is fetched.
 @MainActor
 extension LiveFoldersE2ETests {
-    private var app: AereAppController { AereAppController.shared }
-
     // MARK: Helpers
 
     private func parse(_ data: Data, base: String = "https://feeds.test/feed.xml") -> Result<ParsedFeed, FeedParseError> {

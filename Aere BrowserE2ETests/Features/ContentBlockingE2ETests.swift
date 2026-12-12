@@ -121,8 +121,6 @@ final class ContentBlockingE2ETests: AereE2ETestCase {
     // per-site switch and the per-Space switch turn it off and back on; custom rules add to it, malformed ones
     // show a banner while the built-in list keeps working; Peek and Little Arc are covered too.
 
-    var app: AereAppController { AereAppController.shared }
-
     func services() throws -> WebContentServices {
         try XCTUnwrap(app.contentServices)
     }

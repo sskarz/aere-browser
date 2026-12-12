@@ -54,12 +54,12 @@ extension EaselCanvasE2ETests {
         workspace.updateEasel(easel.id, document: document)
         XCTAssertEqual(document.texts.count + document.clips.count + document.strokes.count, 520)
 
-        let before = footprintMB_Performance()
+        let before = footprintMB()
         browser.selectTab(id: easel.id)
         window.layoutIfNeeded()
         let canvas = try XCTUnwrap(driver.findView(identifier: "aere.easelCanvas", in: window) as? EaselCanvasView)
         canvas.board.displayIfNeeded()
-        let opened = footprintMB_Performance()
+        let opened = footprintMB()
         let extent = canvas.extentRect
         XCTAssertGreaterThan(extent.width, 19_000, "The extent is canvas-sized")
         XCTAssertGreaterThan(extent.height, 19_000)
@@ -89,7 +89,7 @@ extension EaselCanvasE2ETests {
             XCTAssertGreaterThanOrEqual(canvas.board.drawCount - draws0, 40, "The board really drew while scrolling")
             steps.sort()
             let median = steps[steps.count / 2], p95 = steps[Int(Double(steps.count) * 0.95)]
-            let footprint = footprintMB_Performance()
+            let footprint = footprintMB()
             print(String(format: "EASEL-METRIC scroll zoom=%.0f%% cardsInBoard=%d median=%.2fms p95=%.2fms max=%.2fms footprint=%.1fMB",
                          zoom * 100, attached, median, p95, steps.last ?? 0, footprint))
             budgets.append((zoom, median, p95))
@@ -126,14 +126,14 @@ extension EaselCanvasE2ETests {
         workspace.updateEasel(easel.id, document: document)
         func millis(since start: UInt64) -> Double { Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000 }
 
-        let before = footprintMB_Performance()
+        let before = footprintMB()
         let loadStart = DispatchTime.now().uptimeNanoseconds
         browser.selectTab(id: easel.id)
         window.layoutIfNeeded()
         let canvas = try XCTUnwrap(driver.findView(identifier: "aere.easelCanvas", in: window) as? EaselCanvasView)
         canvas.board.displayIfNeeded()
         let loadMs = millis(since: loadStart)
-        let opened = footprintMB_Performance()
+        let opened = footprintMB()
         print(String(format: "EASEL-METRIC items=5000 load=%.0fms views=%d footprint=%.1fMB delta=%.1fMB", loadMs,
                      canvas.cardViews.count, opened, opened - before))
 
@@ -158,7 +158,7 @@ extension EaselCanvasE2ETests {
             steps.sort()
             let median = steps[steps.count / 2], p95 = percentile(steps, 0.95)
             print(String(format: "EASEL-METRIC items=5000 scroll zoom=%.0f%% views=%d median=%.2fms p95=%.2fms max=%.2fms footprint=%.1fMB",
-                         zoom * 100, views, median, p95, steps.last ?? 0, footprintMB_Performance()))
+                         zoom * 100, views, median, p95, steps.last ?? 0, footprintMB()))
             scrollMedians.append((zoom, median, p95))
 
             // What the layer-backed window pays per scroll step: the cards are layers (their pictures are kept and
@@ -205,7 +205,7 @@ extension EaselCanvasE2ETests {
         }
         let addMs = time { canvas.addText("fresh") }
         let deleteMs = time { canvas.deleteSelected() }
-        let footprint = footprintMB_Performance()
+        let footprint = footprintMB()
         print(String(format: "EASEL-METRIC items=5000 add=%.2fms delete=%.2fms footprintAfter=%.1fMB growth=%.1fMB",
                      addMs, deleteMs, footprint, footprint - before))
 

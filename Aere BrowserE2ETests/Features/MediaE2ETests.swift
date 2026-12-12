@@ -278,8 +278,6 @@ final class MediaE2ETests: AereE2ETestCase {
     // `RecordingNowPlayingSink` (so tests never take over the user's Now Playing widget), and tests call the
     // installed command handler / `perform(_:)` directly.
 
-    private var app: AereAppController { AereAppController.shared }
-
     private var sink: RecordingNowPlayingSink {
         get throws { try XCTUnwrap(app.nowPlaying.sink as? RecordingNowPlayingSink) }
     }

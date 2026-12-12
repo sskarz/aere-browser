@@ -41,11 +41,6 @@ extension SpaceSwitchE2ETests {
         return true
     }
 
-    private func sidebarPoint(_ browser: BrowserWindowController) -> NSPoint {
-        let view = browser.rootView.sidebar
-        return view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
-    }
-
     private func launch() -> NSWindow { relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"]) }
 
     private func spaces(pinned: Int, today: Int) throws -> (BrowserWindowController, [Space]) {

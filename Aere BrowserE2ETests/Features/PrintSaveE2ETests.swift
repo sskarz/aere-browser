@@ -131,14 +131,7 @@ final class PrintSaveE2ETests: AereE2ETestCase {
     }
 
     func menuItem(_ title: String) -> NSMenuItem? {
-        func walk(_ menu: NSMenu) -> NSMenuItem? {
-            for item in menu.items {
-                if item.title == title { return item }
-                if let sub = item.submenu, let found = walk(sub) { return found }
-            }
-            return nil
-        }
-        return NSApp.mainMenu.flatMap(walk)
+        NSApp.mainMenu.flatMap { menuItem(titled: title, in: $0) }
     }
 
     func runMenuItem(_ title: String, file: StaticString = #filePath, line: UInt = #line) throws {

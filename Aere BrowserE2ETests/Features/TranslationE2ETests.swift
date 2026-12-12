@@ -101,14 +101,6 @@ final class TranslationE2ETests: AereE2ETestCase {
         }
     }
 
-    nonisolated static func page(lang: String?, title: String, body: String) -> String {
-        let attribute = lang.map { " lang=\"\($0)\"" } ?? ""
-        return """
-        <!doctype html><html\(attribute)><head><meta charset="utf-8"><title>\(title)</title></head>
-        <body style="font: 16px sans-serif; margin: 20px">\(body)</body></html>
-        """
-    }
-
     // MARK: Helpers
 
     var manager: PageTranslationManager {
@@ -952,16 +944,7 @@ final class TranslationE2ETests: AereE2ETestCase {
         // View ▸ Translate Page / Show Original.
         browser.selectTab(id: tab.id)
         guard let mainMenu = NSApp.mainMenu, !mainMenu.items.isEmpty else { throw XCTSkip("The test host has no main menu") }
-        func item(_ title: String) -> NSMenuItem? {
-            func walk(_ menu: NSMenu) -> NSMenuItem? {
-                for item in menu.items {
-                    if item.title == title { return item }
-                    if let sub = item.submenu, let found = walk(sub) { return found }
-                }
-                return nil
-            }
-            return walk(mainMenu)
-        }
+        func item(_ title: String) -> NSMenuItem? { self.menuItem(titled: title, in: mainMenu) }
         let menuItem = try XCTUnwrap(item(TranslationMenuModel.translateTitle), "View ▸ Translate Page")
         XCTAssertEqual(menuItem.keyEquivalent, "", "No shortcut")
         let menu = try XCTUnwrap(menuItem.menu)

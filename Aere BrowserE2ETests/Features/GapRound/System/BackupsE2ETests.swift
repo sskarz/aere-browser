@@ -11,7 +11,6 @@ import XCTest
 /// the hooks themselves.
 @MainActor
 final class BackupsE2ETests: AereE2ETestCase {
-    private var app: AereAppController { AereAppController.shared }
     private var temporaryFolders: [URL] = []
 
     override func setUpWithError() throws {

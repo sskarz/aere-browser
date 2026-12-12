@@ -69,8 +69,6 @@ final class ScenariosE2ETests: AereE2ETestCase {
     // M7 Tier 4, part 1: real-world journeys that chain several features (TEST_INFRA T4-01 … T4-06). Each one is
     // a short story told through the real chrome; each runs in a few seconds.
 
-    var app: AereAppController { AereAppController.shared }
-
     func count(_ path: String, _ origin: LocalHTTPFixtureServer.Origin = .primary) -> Int {
         fixtureServer.requestCount(matchingPath: path, origin: origin)
     }

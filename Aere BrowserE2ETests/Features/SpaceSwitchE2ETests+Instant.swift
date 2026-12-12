@@ -139,10 +139,6 @@ extension SpaceSwitchE2ETests {
 
     private func previewPane(_ browser: BrowserWindowController) -> TabPaneView { browser.rootView.container.previewPane }
 
-    private func isInPreview(_ tab: WebKitTab, _ browser: BrowserWindowController) -> Bool {
-        tab.webView.map { $0.isDescendant(of: previewPane(browser)) } ?? false
-    }
-
     private func centerColor(of web: WKWebView) async throws -> (Int, Int, Int) {
         let snap = await snapshotImage(of: web)
         let image = try XCTUnwrap(snap, "snapshot of the web view")
@@ -354,22 +350,6 @@ extension SpaceSwitchE2ETests {
 
     // MARK: Swipe
 
-    private func scroll(_ window: NSWindow, at point: NSPoint, dx: Int32, phase: Int64) {
-        guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: dx, wheel3: 0)
-        else { return XCTFail("event") }
-        let screen = window.convertPoint(toScreen: point)
-        let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
-        cg.location = CGPoint(x: screen.x, y: primaryHeight - screen.y)
-        cg.timestamp = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
-        cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-        cg.setIntegerValueField(.scrollWheelEventPointDeltaAxis2, value: Int64(dx))
-        cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
-        cg.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(window.windowNumber))
-        cg.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(window.windowNumber))
-        if let inverted = CGEventField(rawValue: 137) { cg.setIntegerValueField(inverted, value: 1) }
-        if let event = NSEvent(cgEvent: cg) { window.sendEvent(event) }
-    }
-
     /// A swipe: the claim wakes the target before any progress; the live page follows the fingers; letting go
     /// settles it into the card.
     func scenarioSwipeWakesTheTargetAtTheClaimAndShowsItsPageWhileFollowingTheFingers() async throws {
@@ -380,19 +360,19 @@ extension SpaceSwitchE2ETests {
         XCTAssertNil(target.webView)
         let sidebar = browser.rootView.sidebar
         let point = sidebar.convert(NSPoint(x: sidebar.bounds.midX, y: sidebar.bounds.midY), to: nil)
-        scroll(window, at: point, dx: -4, phase: 1)
-        scroll(window, at: point, dx: -8, phase: 2)
-        scroll(window, at: point, dx: -8, phase: 2)
+        sendSwipeScroll(window, at: point, dx: -4, phase: 1)
+        sendSwipeScroll(window, at: point, dx: -8, phase: 2)
+        sendSwipeScroll(window, at: point, dx: -8, phase: 2)
         XCTAssertNotNil(target.webView, "woken when the swipe was claimed")
-        for _ in 0..<6 { scroll(window, at: point, dx: -10, phase: 2) }
+        for _ in 0..<6 { sendSwipeScroll(window, at: point, dx: -10, phase: 2) }
         let container = browser.rootView.container
         XCTAssertTrue(container.hasSpacePreview)
         XCTAssertTrue(isInPreview(target, browser))
         XCTAssertGreaterThan(container.spacePreviewOpacity, 0)
         do { let painted = await waitPainted(target); XCTAssertTrue(painted) }
         let requests = fixtureServer.requestCount(matchingPath: "/instant/page")
-        for _ in 0..<12 { scroll(window, at: point, dx: -10, phase: 2) }
-        scroll(window, at: point, dx: 0, phase: 4)
+        for _ in 0..<12 { sendSwipeScroll(window, at: point, dx: -10, phase: 2) }
+        sendSwipeScroll(window, at: point, dx: 0, phase: 4)
         browser.spaceSlide.advance(toFraction: 1)
         XCTAssertEqual(browser.currentSpaceID, spaces[1].id)
         XCTAssertTrue(isInCard(target, browser))

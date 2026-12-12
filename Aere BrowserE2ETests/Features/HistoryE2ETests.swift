@@ -764,16 +764,7 @@ final class HistoryE2ETests: AereE2ETestCase {
 
         // The History menu: Show All History (⌘Y) and Clear History….
         if let mainMenu = NSApp.mainMenu, !mainMenu.items.isEmpty {
-            func item(_ title: String) -> NSMenuItem? {
-                func walk(_ menu: NSMenu) -> NSMenuItem? {
-                    for item in menu.items {
-                        if item.title == title { return item }
-                        if let sub = item.submenu, let found = walk(sub) { return found }
-                    }
-                    return nil
-                }
-                return walk(mainMenu)
-            }
+            func item(_ title: String) -> NSMenuItem? { self.menuItem(titled: title, in: mainMenu) }
             let show = try XCTUnwrap(item("Show All History"))
             XCTAssertEqual(show.keyEquivalent, "y")
             XCTAssertEqual(show.keyEquivalentModifierMask, .command)

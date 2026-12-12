@@ -10,8 +10,6 @@ import XCTest
 /// (`BrowserWindowController.hasNoPageSelected`, `PageMenuModel`).
 @MainActor
 extension NotesE2ETests {
-    private var app: AereAppController { AereAppController.shared }
-
     private func key(_ characters: String, _ flags: NSEvent.ModifierFlags = .command, in window: NSWindow) {
         XCTAssertTrue(driver.sendKeyEquivalent(characters: characters, modifierFlags: flags, in: window),
                       "\(flags) \(characters) was handled")

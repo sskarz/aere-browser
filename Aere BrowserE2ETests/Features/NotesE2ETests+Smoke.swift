@@ -10,8 +10,6 @@ import XCTest
 /// restoring with the text intact, and the tab-only shortcuts leaving a note alone.
 @MainActor
 extension NotesE2ETests {
-    private var app: AereAppController { AereAppController.shared }
-
     // MARK: Helpers
 
     private func editor(in browser: BrowserWindowController) throws -> NoteEditorView {

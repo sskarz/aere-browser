@@ -11,7 +11,34 @@ import XCTest
 /// private pasteboards, page-only shortcuts, private windows, narrow windows and Light / Dark.
 @MainActor
 extension NotesE2ETests {
-    private var app: AereAppController { AereAppController.shared }
+    /// The schema before Notes (old CHECK, no notes tables, version 16), for the migration tests to go back to.
+    static let preNotesSchemaScript = """
+        PRAGMA foreign_keys = OFF;
+        DROP TABLE IF EXISTS notes_fts;
+        DROP TABLE IF EXISTS notes;
+        CREATE TABLE sidebar_items_old (
+            id TEXT PRIMARY KEY,
+            profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+            space_id TEXT REFERENCES spaces(id) ON DELETE CASCADE,
+            section TEXT NOT NULL CHECK (section IN ('favorite', 'pinned', 'today')),
+            kind TEXT NOT NULL CHECK (kind IN ('tab', 'folder', 'easel')),
+            parent_id TEXT REFERENCES sidebar_items_old(id) ON DELETE CASCADE,
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            url TEXT,
+            title TEXT NOT NULL DEFAULT '',
+            interaction_state BLOB,
+            is_expanded INTEGER NOT NULL DEFAULT 1,
+            last_active_at REAL NOT NULL,
+            created_at REAL NOT NULL
+        );
+        INSERT INTO sidebar_items_old SELECT id, profile_id, space_id, section, kind, parent_id, sort_order, url, title,
+            interaction_state, is_expanded, last_active_at, created_at FROM sidebar_items WHERE kind != 'note';
+        DROP TABLE sidebar_items;
+        ALTER TABLE sidebar_items_old RENAME TO sidebar_items;
+        CREATE INDEX sidebar_items_space ON sidebar_items(space_id, section, parent_id, sort_order);
+        CREATE INDEX sidebar_items_profile ON sidebar_items(profile_id, section);
+        PRAGMA user_version = 16;
+        """
 
     private var light: [String] { ["-AppleInterfaceStyle", "Light"] }
 
@@ -54,15 +81,6 @@ extension NotesE2ETests {
             })
         }
         return rows
-    }
-
-    private func exec(_ file: URL, _ script: String) -> String? {
-        var db: OpaquePointer?
-        guard sqlite3_open(file.path, &db) == SQLITE_OK else { return "open failed" }
-        defer { sqlite3_close(db) }
-        var message: UnsafeMutablePointer<CChar>?
-        guard sqlite3_exec(db, script, nil, nil, &message) == SQLITE_OK else { return message.map { String(cString: $0) } ?? "error" }
-        return nil
     }
 
     // MARK: Data safety
@@ -410,33 +428,7 @@ extension NotesE2ETests {
         teardownSession(removeStorage: false)
         let file = root.appendingPathComponent("aere.sqlite")
         // The schema before Notes: old CHECK, no notes tables, version 16.
-        let script = """
-            PRAGMA foreign_keys = OFF;
-            DROP TABLE IF EXISTS notes_fts;
-            DROP TABLE IF EXISTS notes;
-            CREATE TABLE sidebar_items_old (
-                id TEXT PRIMARY KEY,
-                profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
-                space_id TEXT REFERENCES spaces(id) ON DELETE CASCADE,
-                section TEXT NOT NULL CHECK (section IN ('favorite', 'pinned', 'today')),
-                kind TEXT NOT NULL CHECK (kind IN ('tab', 'folder', 'easel')),
-                parent_id TEXT REFERENCES sidebar_items_old(id) ON DELETE CASCADE,
-                sort_order INTEGER NOT NULL DEFAULT 0,
-                url TEXT,
-                title TEXT NOT NULL DEFAULT '',
-                interaction_state BLOB,
-                is_expanded INTEGER NOT NULL DEFAULT 1,
-                last_active_at REAL NOT NULL,
-                created_at REAL NOT NULL
-            );
-            INSERT INTO sidebar_items_old SELECT id, profile_id, space_id, section, kind, parent_id, sort_order, url, title,
-                interaction_state, is_expanded, last_active_at, created_at FROM sidebar_items WHERE kind != 'note';
-            DROP TABLE sidebar_items;
-            ALTER TABLE sidebar_items_old RENAME TO sidebar_items;
-            CREATE INDEX sidebar_items_space ON sidebar_items(space_id, section, parent_id, sort_order);
-            CREATE INDEX sidebar_items_profile ON sidebar_items(profile_id, section);
-            PRAGMA user_version = 16;
-            """
+        let script = Self.preNotesSchemaScript
         XCTAssertNil(exec(file, script))
         return file
     }

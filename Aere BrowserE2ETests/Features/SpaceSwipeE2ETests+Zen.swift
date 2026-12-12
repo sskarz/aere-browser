@@ -425,11 +425,6 @@ extension SpaceSwipeE2ETests {
         }
     }
 
-    private func sidebarPoint(_ browser: BrowserWindowController) -> NSPoint {
-        let sidebar = browser.rootView.sidebar
-        return sidebar.convert(NSPoint(x: sidebar.bounds.midX, y: sidebar.bounds.midY), to: nil)
-    }
-
     private func pagePoint(_ browser: BrowserWindowController) -> NSPoint {
         let container = browser.rootView.container
         return container.convert(NSPoint(x: container.bounds.midX, y: container.bounds.midY), to: nil)

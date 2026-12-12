@@ -1,12 +1,16 @@
 @testable import Aere_Browser
 import AppKit
+import Darwin
 import Foundation
+import SQLite3
 import WebKit
 import XCTest
 
 /// Browser-shell helpers for E2E tests (M3+): reach the window controller, open tabs through the real
 /// shell, drive the Command Bar's text field through its real delegate, and wait for pages.
 extension AereE2ETestCase {
+    var app: AereAppController { AereAppController.shared }
+
     var browser: BrowserWindowController {
         get throws {
             try XCTUnwrap(AereAppController.shared.browserControllers.first, "Expected a browser window controller")
@@ -144,6 +148,15 @@ extension AereE2ETestCase {
     }
 
     /// Identifiers of the context-menu items for `target` (top level and submenus).
+    /// The first item titled `title` in `menu` or its submenus, depth first (`leavesOnly`: skip items with a submenu).
+    func menuItem(titled title: String, in menu: NSMenu, leavesOnly: Bool = false) -> NSMenuItem? {
+        for item in menu.items {
+            if item.title == title, !leavesOnly || item.submenu == nil { return item }
+            if let sub = item.submenu, let found = menuItem(titled: title, in: sub, leavesOnly: leavesOnly) { return found }
+        }
+        return nil
+    }
+
     func menuIdentifiers(for target: SidebarMenuTarget, in controller: BrowserWindowController) -> [String] {
         guard let menu = controller.menu(for: target) else { return [] }
         func walk(_ menu: NSMenu) -> [String] {
@@ -157,6 +170,11 @@ extension AereE2ETestCase {
     /// The text field with `identifier` inside the window (overlay cards).
     func textField(_ identifier: String, in window: NSWindow) throws -> NSTextField {
         try XCTUnwrap(driver.findView(identifier: identifier, in: window) as? NSTextField, "Missing field \(identifier)")
+    }
+
+    /// The banner / notice button with `identifier` inside the window.
+    func button(_ identifier: String, in window: NSWindow) throws -> ScribbleNSButton {
+        try XCTUnwrap(driver.findView(identifier: identifier, in: window) as? ScribbleNSButton, "No \(identifier)")
     }
 
     /// Writes a PNG of `view` to /tmp/aere-e2e-snapshots/<name>.png (per slot, `E2EPaths`) for visual review.
@@ -256,5 +274,101 @@ extension AereE2ETestCase {
         for controller in AereAppController.shared.browserControllers {
             controller.rootView.setSidebarCollapsed(collapsed, animated: false)
         }
+    }
+}
+
+extension AereE2ETestCase {
+    /// phys_footprint of this process in MB (what Activity Monitor calls Memory).
+    func footprintMB() -> Double {
+        var info = rusage_info_current()
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(getpid(), RUSAGE_INFO_CURRENT, $0) }
+        }
+        return result == 0 ? Double(info.ri_phys_footprint) / 1_048_576 : 0
+    }
+
+    /// Runs `script` on the SQLite file; nil when it ran, else the error (or "open failed").
+    func exec(_ file: URL, _ script: String) -> String? {
+        var db: OpaquePointer?
+        guard sqlite3_open(file.path, &db) == SQLITE_OK else { return "open failed" }
+        defer { sqlite3_close(db) }
+        var message: UnsafeMutablePointer<CChar>?
+        guard sqlite3_exec(db, script, nil, nil, &message) == SQLITE_OK else { return message.map { String(cString: $0) } ?? "error" }
+        return nil
+    }
+
+    /// A real mouse-moved event at `point` (root-view coordinates) through the window.
+    /// `@nonobjc`: SidebarCollapseE2ETests has its own `movePointer(to:in:)` (of a root view) with the same selector.
+    @nonobjc func movePointer(to point: NSPoint, in browser: BrowserWindowController) {
+        let root = browser.rootView
+        guard let window = root.window else { return }
+        let location = root.convert(point, to: nil)
+        guard let event = NSEvent.mouseEvent(with: .mouseMoved, location: location, modifierFlags: [],
+                                             timestamp: ProcessInfo.processInfo.systemUptime,
+                                             windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                             clickCount: 0, pressure: 0) else { return }
+        window.sendEvent(event)
+    }
+
+    /// Mouse entered (or exited) `tile`, delivered straight to the tile.
+    func hoverTile(_ tile: NSView, entering: Bool = true, in window: NSWindow) {
+        guard let event = NSEvent.enterExitEvent(with: entering ? .mouseEntered : .mouseExited,
+                                                 location: tile.convert(NSPoint(x: 10, y: 10), to: nil), modifierFlags: [],
+                                                 timestamp: ProcessInfo.processInfo.systemUptime,
+                                                 windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                                 trackingNumber: 0, userData: nil) else { return }
+        if entering { tile.mouseEntered(with: event) } else { tile.mouseExited(with: event) }
+    }
+
+    /// Kills the tab's web process and waits until the tab shows it crashed.
+    func crash(_ tab: BrowserTabHandle) async throws {
+        let pid = try XCTUnwrap(try webView(of: tab).value(forKey: "_webProcessIdentifier") as? Int32)
+        XCTAssertGreaterThan(pid, 0)
+        XCTAssertEqual(Darwin.kill(pid, SIGKILL), 0)
+        let crashed = await waitUntil(timeout: 10) { tab.state.isCrashed }
+        XCTAssertTrue(crashed, "The tab's web process crashed")
+    }
+
+    /// Starts an alert in `tab` without waiting on it (#21) and waits for the tab's prompt.
+    func openAlert(in tab: BrowserTabHandle) async throws {
+        _ = try await evaluateJavaScript("setTimeout(function () { document.getElementById('btn-alert').click(); }, 0); 0",
+                                         in: webView(of: tab))
+        let shown = await waitUntil(timeout: 5) { tab.state.pendingPrompt != nil }
+        XCTAssertTrue(shown, "The alert is pending")
+    }
+
+    /// The M15a pages (WindowsE2ETests, PeekLittleArcE2ETests): a POST form and its result, and a 4,000-character
+    /// right-to-left title.
+    func registerM15aRoutes() {
+        fixtureServer.registerRoute("/m15a/post-form") { _ in
+            .html("""
+            <!doctype html><html><head><meta charset="utf-8"><title>Order Form</title></head><body>
+            <form id="order" method="post" action="/m15a/posted"><input name="item" value="one-order"></form>
+            </body></html>
+            """)
+        }
+        fixtureServer.registerRoute("/m15a/posted") { request in
+            .html("""
+            <!doctype html><html><head><meta charset="utf-8"><title>Posted</title></head><body>
+            <h1 id="method">\(request.method)</h1><div id="body">\(String(decoding: request.body, as: UTF8.self))</div>
+            </body></html>
+            """)
+        }
+        fixtureServer.registerRoute("/m15a/long-title") { _ in
+            let title = String(repeating: "\u{202E}שלום abc ", count: 400)
+            return .html("<!doctype html><html><head><meta charset=\"utf-8\"><title>\(title)</title></head><body>long</body></html>")
+        }
+    }
+
+    func navigation(of tab: BrowserTabHandle) -> PrivacyNavigation {
+        (tab as! WebKitTab).privacyNavigation  // swiftlint:disable:this force_cast
+    }
+
+    /// Opens the Command Bar (a new tab, or this tab), types `text` and presses Return; returns the tab it loads in.
+    func typeAddress(_ text: String, newTab: Bool, in browser: BrowserWindowController) async throws -> BrowserTabHandle {
+        browser.showCommandBar(newTab ? .newTab : .currentTab)
+        try typeInCommandBar(text)
+        try commandBarCommand(#selector(NSResponder.insertNewline(_:)))
+        return try XCTUnwrap(browser.selectedTab)
     }
 }

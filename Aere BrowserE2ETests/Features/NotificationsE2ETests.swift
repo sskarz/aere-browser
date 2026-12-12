@@ -107,10 +107,6 @@ final class NotificationsE2ETests: AereE2ETestCase {
         driver.findView(identifier: "aere.notificationPrompt", in: window) as? TabNoticeView
     }
 
-    func button(_ identifier: String, in window: NSWindow) throws -> ScribbleNSButton {
-        try XCTUnwrap(driver.findView(identifier: identifier, in: window) as? ScribbleNSButton, "No \(identifier)")
-    }
-
     /// Clicks "Turn on notifications" for real (user activation) and waits for the prompt.
     @discardableResult
     func ask(_ tab: BrowserTabHandle, in window: NSWindow, expectPrompt: Bool = true,

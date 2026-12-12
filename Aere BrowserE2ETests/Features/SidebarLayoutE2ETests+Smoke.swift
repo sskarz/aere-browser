@@ -462,14 +462,7 @@ extension SidebarLayoutE2ETests {
     func mainMenuItem(_ title: String) -> NSMenuItem? {
         guard let mainMenu = NSApp.mainMenu else { return nil }
         mainMenu.update()
-        func walk(_ menu: NSMenu) -> NSMenuItem? {
-            for item in menu.items {
-                if item.title == title { return item }
-                if let sub = item.submenu, let found = walk(sub) { return found }
-            }
-            return nil
-        }
-        return walk(mainMenu)
+        return menuItem(titled: title, in: mainMenu)
     }
 
     func startPlayback(of tab: BrowserTabHandle) async throws {

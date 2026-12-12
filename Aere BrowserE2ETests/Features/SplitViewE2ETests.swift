@@ -310,14 +310,7 @@ final class SplitViewE2ETests: AereE2ETestCase {
     func mainMenuItem(_ title: String) -> NSMenuItem? {
         guard let mainMenu = NSApp.mainMenu, !mainMenu.items.isEmpty else { return nil }
         mainMenu.update()
-        func walk(_ menu: NSMenu) -> NSMenuItem? {
-            for item in menu.items {
-                if item.title == title { return item }
-                if let sub = item.submenu, let found = walk(sub) { return found }
-            }
-            return nil
-        }
-        return walk(mainMenu)
+        return menuItem(titled: title, in: mainMenu)
     }
 
     func splitLayoutsSmoke_stackedAndGridLayoutsDragInBothAxesKeepPagesLiveAndPersist() async throws {
@@ -688,8 +681,6 @@ final class SplitViewE2ETests: AereE2ETestCase {
     //
     // Fixture server only; real mouse events through `window.sendEvent`; drags tracked in-process (#77).
 
-    var app: AereAppController { AereAppController.shared }
-
     func row(_ id: UUID, in window: NSWindow) throws -> NSView {
         try XCTUnwrap(driver.findView(identifier: "aere.tabRow.\(id.uuidString)", in: window), "No row for \(id)")
     }
@@ -723,33 +714,6 @@ final class SplitViewE2ETests: AereE2ETestCase {
             return nil
         }
         return window.contentView.flatMap(walk)
-    }
-
-    func crash(_ tab: BrowserTabHandle) async throws {
-        let pid = try XCTUnwrap(try webView(of: tab).value(forKey: "_webProcessIdentifier") as? Int32)
-        XCTAssertGreaterThan(pid, 0)
-        XCTAssertEqual(Darwin.kill(pid, SIGKILL), 0)
-        let crashed = await waitUntil(timeout: 10) { tab.state.isCrashed }
-        XCTAssertTrue(crashed, "The tab's web process crashed")
-    }
-
-    /// Starts an alert in `tab` without waiting on it (#21) and waits for the tab's prompt.
-    func openAlert(in tab: BrowserTabHandle) async throws {
-        _ = try await evaluateJavaScript("setTimeout(function () { document.getElementById('btn-alert').click(); }, 0); 0",
-                                         in: webView(of: tab))
-        let shown = await waitUntil(timeout: 5) { tab.state.pendingPrompt != nil }
-        XCTAssertTrue(shown, "The alert is pending")
-    }
-
-    func movePointer(to point: NSPoint, in browser: BrowserWindowController) {
-        let root = browser.rootView
-        guard let window = root.window else { return }
-        let location = root.convert(point, to: nil)
-        guard let event = NSEvent.mouseEvent(with: .mouseMoved, location: location, modifierFlags: [],
-                                             timestamp: ProcessInfo.processInfo.systemUptime,
-                                             windowNumber: window.windowNumber, context: nil, eventNumber: 0,
-                                             clickCount: 0, pressure: 0) else { return }
-        window.sendEvent(event)
     }
 
     func sqlite(_ file: URL, _ sql: String, file sourceFile: StaticString = #filePath, line: UInt = #line) {

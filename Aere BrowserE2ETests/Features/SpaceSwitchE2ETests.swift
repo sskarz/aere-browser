@@ -220,4 +220,22 @@ final class SpaceSwitchE2ETests: AereE2ETestCase {
         try await scenario("AdversarialSpacePushQAE2ETests.testLittleArcIsNotAWindowThatSwipesBetweenSpaces", .slideWarming) { scenarioLittleArcIsNotAWindowThatSwipesBetweenSpaces() }
         try await scenario("AdversarialSpacePushQAE2ETests.testTheOuterEdgeStillDragsAndDoubleClicksAfterASwipeFromIt", .slideWarming, startsSession: true) { try await scenarioTheOuterEdgeStillDragsAndDoubleClicksAfterASwipeFromIt() }
     }
+
+    /// A horizontal trackpad scroll event (`phase`: 1 began, 2 changed, 4 ended, 8 cancelled) at `point`, stamped now,
+    /// sent straight to `window`.
+    func sendSwipeScroll(_ window: NSWindow, at point: NSPoint, dx: Int32, phase: Int64) {
+        guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: dx, wheel3: 0)
+        else { return XCTFail("event") }
+        let screen = window.convertPoint(toScreen: point)
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+        cg.location = CGPoint(x: screen.x, y: primaryHeight - screen.y)
+        cg.timestamp = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+        cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+        cg.setIntegerValueField(.scrollWheelEventPointDeltaAxis2, value: Int64(dx))
+        cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+        cg.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(window.windowNumber))
+        cg.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(window.windowNumber))
+        if let inverted = CGEventField(rawValue: 137) { cg.setIntegerValueField(inverted, value: 1) }
+        if let event = NSEvent(cgEvent: cg) { window.sendEvent(event) }
+    }
 }

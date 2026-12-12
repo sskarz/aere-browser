@@ -492,17 +492,6 @@ final class HTTPSAndLinksQAE2ETests: AereE2ETestCase {
         HTTPSUpgradePolicy.setTestOverride(host: "127.0.0.1", port: fixturePort, to: (host: "127.0.0.1", port: port))
     }
 
-    private func navigation(of tab: BrowserTabHandle) -> PrivacyNavigation {
-        (tab as! WebKitTab).privacyNavigation  // swiftlint:disable:this force_cast
-    }
-
-    private func typeAddress(_ text: String, newTab: Bool, in browser: BrowserWindowController) async throws -> BrowserTabHandle {
-        browser.showCommandBar(newTab ? .newTab : .currentTab)
-        try typeInCommandBar(text)
-        try commandBarCommand(#selector(NSResponder.insertNewline(_:)))
-        return try XCTUnwrap(browser.selectedTab)
-    }
-
     private func registerRoutes() {
         let port = fixturePort
         let securePort = secure.port

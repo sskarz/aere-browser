@@ -675,18 +675,6 @@ extension SidebarLayoutE2ETests {
         try XCTUnwrap(driver.findView(identifier: "aere.tabRow.\(id.uuidString)", in: window) as? TabRowView, "No row for \(id)")
     }
 
-    /// A real mouse-moved event at `point` (root-view coordinates) through the window.
-    func movePointer(to point: NSPoint, in browser: BrowserWindowController) {
-        let root = browser.rootView
-        guard let window = root.window else { return }
-        let location = root.convert(point, to: nil)
-        guard let event = NSEvent.mouseEvent(with: .mouseMoved, location: location, modifierFlags: [],
-                                             timestamp: ProcessInfo.processInfo.systemUptime,
-                                             windowNumber: window.windowNumber, context: nil, eventNumber: 0,
-                                             clickCount: 0, pressure: 0) else { return }
-        window.sendEvent(event)
-    }
-
     /// A real click on an AppKit view's centre (or `point` in it), through the window.
     func click(_ view: NSView, at point: NSPoint? = nil) {
         guard let window = view.window else { return }

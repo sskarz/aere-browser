@@ -168,14 +168,6 @@ final class PageAIE2ETests: AereE2ETestCase {
             <p style="visibility:hidden">Even this second paragraph is invisible to every person who opens the page.</p>
             """))
         }
-        fixtureServer.registerRoute("/qa/spa") { _ in
-            .html(Self.aiPage(title: "SPA Page", body: """
-            <article><h1>Single page app</h1>
-            <p>The tram timetable lists a departure every ten minutes from the central station until midnight.</p>
-            <p>Night buses replace the trams after midnight and run every half hour along the same route.</p>
-            </article>
-            """))
-        }
     }
 
     func startQA(contextSize: Int? = nil) -> NSWindow {
