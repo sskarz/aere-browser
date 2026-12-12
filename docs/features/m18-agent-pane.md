@@ -398,3 +398,40 @@ no policy, a resume without turns, a failed resume. **Fakes only**: not yet run 
 `codex app-server`, `agy acp` or `copilot` (open item). Open: Codex's `thread/list` defaults to interactive sources
 (`cli`, `vscode`); threads Aere itself started over the app-server may only appear if Codex counts them as interactive
 (not checked on a real codex; the last chat reopens by id either way).
+
+## Overhaul: agent tabs, chat as a tab, no spoonfed context (2026-12-12)
+
+Owner feedback: pages an agent controls should be normal sidebar tabs, not pages inside the pane; the pane's tab strip
+felt clunky; the chat should also open full width as a tab; reopening should go back to the last session; "Send with
+the message", the "This page" chip and the screenshot attachment are redundant because agents can look things up
+themselves. This supersedes the Watch mode, context chip and screenshot parts above (kept for history).
+
+- **Agent pages are sidebar tabs.** The pane's chat session has `homeWindow` = the pane's window; its tabs open in that
+  window's current Space (see m18-agent-safety "Where tabs live"), marked as the agent's. Selecting one shows the live
+  web view in the page card (no reload) and counts as in front for watch-mode sites. Watch mode, the Chat / Watch tab
+  strip (`chatTab`, `watchTab`, `watchPane`) and `TabPaneView` lending from the pane are gone. External sessions' rows
+  keep Take over / Stop; their Watch and the monitor's Expand select the agent tab in a window that shows it, else hand
+  it to the monitor's lens (`AgentMonitorController.expandFromPane`).
+- **The pill caption** next to the sidebar address bar is no longer drawn (it said "Paused — you have control").
+- **Chat as a tab.** Header button `aere.agentPane.placement` (value `side` / `tab`). In tab mode the window's sidebar
+  gets a row `aere.agentChatRow` (`SidebarContent` kind `.agentChat`, top of Today, not draggable, × closes the chat);
+  selecting it shows the pane full width in the page card (no card drawn, content in a centred 780 pt column). Any other
+  tab in front hides it; the row stays. The placement is remembered under `aere.agentPane.placement` ("tab", absent =
+  side) and ⇧⌘A reopens it the same way. `BrowserWindowController`: `agentChatRowID`, `agentChatTabOpen`,
+  `isShowingAgentChat`, `showAgentChatTab()` / `leaveAgentChatTab()` / `removeAgentChatTab()`.
+- **History button** `aere.agentPane.history` (clock glyph), shown only when the agent lists its sessions
+  (`canListSessions`). The menu asks the agent when it opens: rows `aere.agentPane.history.<n>` (title, "2 h ago ·
+  ~/folder"), `aere.agentPane.history.more` for the agent's next page. Picking one starts the agent again on it
+  (`AgentPaneResume`), its messages replayed.
+- **Last chat.** Opening the pane (once per opening) restarts the last chat's agent on its session when that agent is
+  still available; New Chat shows the picker. Only saved for agents that can reopen sessions (`canLoadSessions`);
+  otherwise cleared.
+- **Context.** Nothing is attached by default. The + menu is Files and Photos only (no screenshot, no This page /
+  All tabs / History toggles; the Settings history switch is gone). Only a selection picked from the page's selection
+  popup goes, once, as a token (`aere.agentPane.token.selection`). The agent gets the page, tabs and history through
+  its MCP tools (`page`, `browser`, `history`; see m18-agent-bridge), each behind the usual grant cards.
+
+Tests: `AgentPaneE2ETests+AgentTabs.swift` (agent pages in the sidebar with no reload and no caption; external rows;
+chat as a tab, back to the side, placement remembered; history menu with paging and reopen; no history button and no
+resume for an agent without history; reopening goes back to the last chat). `+ChatRedesign`, `+PaneChat`, `+PaneQA`,
+`+PaneLooks`, `+PaneProcess`, `+RealPane` updated; `+PaneWatch` and `+PaneQAWatch` removed.

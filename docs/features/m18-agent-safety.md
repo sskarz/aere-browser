@@ -40,12 +40,19 @@ Stream sessions-profile. Code: `Aere Browser/Agents/Sessions/` (`AgentSessionMan
   (tabs stay in the Agents Space). With `agentsUseSignedInSessions` on **and** `agentsSignedInConsentAt != nil`, tabs open in
   the user's front non-incognito, non-agent window's profile and Space and are woken without being selected. Never an
   incognito workspace (`.blocked`, also when a private window is in front).
+  **(2026-12-12) A pane chat's tabs live in the person's sidebar.** A session opened by the Agent pane
+  (`openSession(for:homeWindow:)`, `AgentSession.homeWindow`) opens its tabs in that window's current Space, as normal
+  sidebar tabs marked as the agent's (ring, chip), not selected, so the person clicks one to watch it live. They keep the
+  hidden Agent profile's data store (`Workspace.openTab(..., dataProfile:)`; history is recorded under `tab.profile.id`,
+  so the agent's visits stay out of the person's history) unless signed-in sessions are on. When the home window is gone
+  (or for external MCP / command-line agents) tabs go to the Agents Space as before.
 - **Occlusion.** Each agent tab's web view gets `WebKitTab.ignoreWindowOcclusion` so WebKit doesn't throttle a page whose window
   sits behind others (it is a static function; no Engine edit needed).
 - **Marking** (`AgentMarking`, subviews of the slots): `aere.agentRing.row` (hand-drawn ring, session colour),
   `aere.agentRing.card` + chip `aere.agentChip` (label `aere.agentChipLabel` "<Agent> is browsing" / "Paused — you have
   control", button `aere.agentTakeOver` or `aere.agentGiveBack` (one button that switches id, title and action), `aere.agentStop`),
-  `aere.agentPillCaption`, cursor `aere.agentCursor` (an arrow, one per tab, moved by each `showCursor`, removed 0.6 s after
+  `aere.agentPillCaption` (2026-12-12: always empty. It used to say "Paused — you have control" next to the sidebar's
+  address bar, which read like a bug; the paused state shows on the chip and the dashed ring only), cursor `aere.agentCursor` (an arrow, one per tab, moved by each `showCursor`, removed 0.6 s after
   the last one; instantly under Reduce Motion / the test host). Decorators are called on every state change and update
   in place; `(slot, nil)` removes everything. A paused ring is dashed and faded.
 - **Control** (`AgentControl`): `AgentInputHooks.userInput`: a real mouse or key press pauses that tab (take over, calls in
