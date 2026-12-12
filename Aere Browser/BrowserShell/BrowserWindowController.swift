@@ -445,14 +445,20 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             easelCanvases[id] = nil
         }
         if item.kind == .note { releaseNoteEditor(id) }  // (M14) pending edits are saved before the note is archived
-        if item.kind == .tab, item.section == .today, let url = item.tab?.state.url ?? item.url {
-            closedItems.push(.tab(url: url), profileID: item.profileID)
-        }
+        // A tab in a folder remembers its spot (and the folder, should its close take the emptied folder away) so
+        // ⇧⌘T puts it back there.
+        var spot = workspace.closedTabSpot(of: item)
+        let folderRecord = spot.flatMap { workspace.items[$0.folderID]?.record }
+        let closedURL = item.kind == .tab && item.section == .today ? item.tab?.state.url ?? item.url : nil
         if selectedItemID == id {
             selectedItemID = fallbackSelection(closing: item)
             workspace.setSelectedItem(selectedItemID, in: currentSpace)
         }
         workspace.closeItem(id)
+        if let url = closedURL {
+            if let folderID = spot?.folderID, workspace.items[folderID] == nil { spot?.prunedFolder = folderRecord }
+            closedItems.push(.tab(url: url, spot: spot), profileID: item.profileID)
+        }
         if item.kind != .tab {
             // A Today Easel is in the archive now (restored with its drawing); a pinned one is only freed (its row
             // stays), so reopening it selects it again. (M14) The same for a note: a Today note is archived with its
@@ -607,8 +613,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// new kind of item (see `ClosedItem`).
     private func reopen(_ item: ClosedItem) async -> Bool {
         switch item {
-        case .tab(let url):
-            openTab(url: url)
+        case .tab(let url, let spot):
+            guard spot != nil else {
+                openTab(url: url)
+                return true
+            }
+            let item = workspace.reopenTab(url: url, at: spot, in: currentSpace)
+            selectTab(id: item.id)
             return true
         case .archivedEasel(let id):
             return await restoreClosed(id) { await self.workspace.restoreArchived(id, into: $0) }

@@ -725,6 +725,12 @@ final class Workspace {
         item.interactionState = interactionState
         items[item.id] = item
         placeToday(item, after: openerID, in: space, isNew: true)
+        return attachNewTab(to: item, url: url, in: space, load: load, interactionState: interactionState)
+    }
+
+    /// Gives a new tab item its tab handle.
+    private func attachNewTab(to item: SidebarItem, url: URL?, in space: Space, load: Bool = true,
+                              interactionState: Data? = nil) -> SidebarItem {
         guard let profile = profile(space.profileID) else { return item }
         let tab = engine.makeTab(id: item.id, profile: profile.tabProfile, spaceID: space.id, url: url, title: "",
                                  interactionState: interactionState,
@@ -733,6 +739,58 @@ final class Workspace {
         item.tab = tab
         notify()
         return item
+    }
+
+    /// Where a Today tab inside a folder sits (for ⇧⌘T, read before it closes); nil for a tab not in a folder.
+    func closedTabSpot(of item: SidebarItem) -> ClosedTabSpot? {
+        guard item.kind == .tab, item.section == .today, let spaceID = item.spaceID, let folderID = item.parentID,
+              items[folderID]?.kind == .folder else { return nil }
+        let list = siblings(of: item)
+        guard let index = list.firstIndex(where: { $0 === item }) else { return nil }
+        return ClosedTabSpot(spaceID: spaceID, folderID: folderID, sortOrder: item.sortOrder,
+                             previousID: index > 0 ? list[index - 1].id : nil,
+                             nextID: index + 1 < list.count ? list[index + 1].id : nil)
+    }
+
+    /// ⇧⌘T for a closed Today tab: back in the folder it sat in, at the same place (between the rows that were around
+    /// it), the folder coming back too if closing its last tab took it away. Anything else (no folder, the folder
+    /// moved to another Space or to Pinned, or was removed on purpose since) opens it at the top of Today as before.
+    @discardableResult
+    func reopenTab(url: URL, at spot: ClosedTabSpot?, in space: Space) -> SidebarItem {
+        guard let spot, spot.spaceID == space.id, let folder = folderForReopen(spot, in: space) else {
+            return openTab(url: url, in: space)
+        }
+        let item = SidebarItem(profileID: space.profileID, spaceID: space.id, section: .today, kind: .tab,
+                               parentID: folder.id, url: url)
+        items[item.id] = item
+        var list = siblings(of: item).filter { $0 !== item }
+        let index = spot.previousID.flatMap { id in list.firstIndex { $0.id == id }.map { $0 + 1 } }
+            ?? spot.nextID.flatMap { id in list.firstIndex { $0.id == id } }
+            ?? list.filter { $0.sortOrder < spot.sortOrder }.count
+        list.insert(item, at: min(index, list.count))
+        renumber(list)
+        return attachNewTab(to: item, url: url, in: space)
+    }
+
+    /// The Today folder a closed tab goes back into: the folder if it is still a Today folder of `space`, else the
+    /// emptied folder its close removed, put back where it was. Nil when it can't come back.
+    private func folderForReopen(_ spot: ClosedTabSpot, in space: Space) -> SidebarItem? {
+        if let folder = items[spot.folderID] {
+            return folder.kind == .folder && folder.section == .today && folder.spaceID == space.id ? folder : nil
+        }
+        guard var record = spot.prunedFolder, record.id == spot.folderID, record.kind == .folder,
+              record.section == .today, record.spaceID == space.id, record.profileID == space.profileID else { return nil }
+        // Its own parent folder went meanwhile: it comes back at the top level.
+        if let parentID = record.parentID {
+            let parent = items[parentID]
+            if parent?.kind != .folder || parent?.section != .today || parent?.spaceID != space.id { record.parentID = nil }
+        }
+        let folder = SidebarItem(record: record)
+        folder.savedPlacement = nil
+        items[folder.id] = folder
+        let index = siblings(of: folder).filter { $0 !== folder && $0.sortOrder < folder.sortOrder }.count
+        place(folder, at: index)
+        return folder
     }
 
     // MARK: Site settings (M5)
