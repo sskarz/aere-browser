@@ -149,4 +149,52 @@ extension AgentSettingsE2ETests {
         XCTAssertEqual(connector.applied.count, 2, "nothing connects by itself while the switch is off")
         XCTAssertEqual(agentValue("aere.settings.agents.autoConnect", in: second), "off")
     }
+    /// (Empty panel after Connect) Settings starts with its chosen tab focused, never a text field: the first text field
+    /// in the key-view loop (Sites' "example.com" field) used to get the focus, and macOS AutoFill answered with an
+    /// empty, blurred suggestions panel (SafariPlatformSupport's SPRoundedWindow) that showed once Connect changed the
+    /// page. Pressing Connect leaves no new window, visible or not, and no AutoFill panel.
+    func testConnectPressLeavesNoEmptyAutoFillPanel() async throws {
+        relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        let connector = FakeAgentConnector()
+        AgentServices.shared.connectors = connector
+        _ = setupLauncher()
+        AgentConnectFlow.autoConnect = false
+        AereSettings.shared.defaults.set(true, forKey: "aere.agents.showMonitor")
+        func autoFillPanels() -> [NSWindow] {
+            NSApp.windows.filter { Bundle(for: type(of: $0)).bundlePath.hasSuffix("SafariPlatformSupport.framework") }
+        }
+        let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+        AereSettings.shared.setAgentsEnabled(true)
+        let (window, tabs) = openAgentsSettings()
+        XCTAssertFalse(window.firstResponder is NSText, "no text field focused on opening: \(String(describing: window.firstResponder))")
+        XCTAssertTrue(window.firstResponder === tabs.selectedTabButton, "the chosen tab holds the focus")
+        let id = "aere.settings.agents.connectStatus.claudeCode"
+        _ = await waitUntil(timeout: 5) { self.agentValue(id, in: window) == "notConnected" }
+        await pause(0.5)
+
+        press("aere.settings.agents.connect.claudeCode", in: window)
+        var sawPanel = false
+        let connected = await waitUntil(timeout: 8) {
+            if autoFillPanels().contains(where: \.isVisible) { sawPanel = true }
+            return self.agentValue(id, in: window) == "connected"
+        }
+        XCTAssertTrue(connected, agentValue("aere.settings.agents.connectMessage", in: window) ?? "")
+        for _ in 0..<20 {
+            if autoFillPanels().contains(where: \.isVisible) { sawPanel = true }
+            await pause(0.05)
+        }
+        XCTAssertFalse(sawPanel, "no AutoFill panel shows")
+        XCTAssertTrue(autoFillPanels().isEmpty, "AutoFill never made its panel: \(autoFillPanels().map { "\($0.frame)" })")
+        XCTAssertFalse(window.firstResponder is NSText, "still no text field focused after Connect")
+        let stray = NSApp.windows.filter { $0.isVisible && !before.contains(ObjectIdentifier($0)) && $0 !== window }
+        XCTAssertTrue(stray.isEmpty, "no window appears after Connect: \(stray.map { "\(type(of: $0)) \($0.frame) level \($0.level.rawValue)" })")
+
+        // The real Settings window starts the same way.
+        let controller = AereSettingsWindowController(nonIntrusive: true)
+        controller.show(nonIntrusive: true)
+        defer { controller.window?.orderOut(nil) }
+        XCTAssertFalse(controller.window?.firstResponder is NSText,
+                       "Settings window focus: \(String(describing: controller.window?.firstResponder))")
+        XCTAssertTrue(controller.window?.firstResponder === controller.tabsView.selectedTabButton)
+    }
 }
