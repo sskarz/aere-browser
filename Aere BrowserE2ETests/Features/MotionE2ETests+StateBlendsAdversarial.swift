@@ -197,6 +197,10 @@ extension MotionE2ETests {
         XCTAssertTrue(container.hasTabBlend)
         XCTAssertTrue(browser.addToSplit(a.id))
         XCTAssertFalse(container.hasTabBlend)
+        // Only the sidebar's split card (split staples) may still be growing; the blend itself has landed.
+        let splitKinds: Set<AereMotion.Kind> = [.splitStapleIn, .splitStapleOut, .splitCursor]
+        XCTAssertEqual(AereMotion.active.filter { !splitKinds.contains($0.kind) }.count, 0)
+        AereMotion.finishAll()
         XCTAssertEqual(AereMotion.activeCount, 0)
         window.contentView?.layoutSubtreeIfNeeded()
         assertFills(try webView(of: a), "pane A")

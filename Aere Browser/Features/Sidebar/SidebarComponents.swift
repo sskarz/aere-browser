@@ -499,6 +499,12 @@ final class TabRowView: ScribbleDrawnView, SidebarDraggable {
         }
     }
 
+    /// (Split staples) The row sits in its split's card (`SplitStapleView`), which draws the card: the row draws
+    /// only its hover wash.
+    var isStapled = false {
+        didSet { if isStapled != oldValue { needsDisplay = true } }
+    }
+
     private let titleLabel = NSTextField(labelWithString: "")
     private let closeButton: ScribbleIconButton
     /// (M13a) Shown while the tab makes sound or is muted. Value "playing" / "muted".
@@ -738,7 +744,8 @@ final class TabRowView: ScribbleDrawnView, SidebarDraggable {
     /// (#1036) One height per font, scale and appearance for plain ASCII titles.
     private static var plainTextHeights: [LabelHeightKey: CGFloat] = [:]
 
-    private var faceRect: CGRect {
+    /// The row's card face (also where a split's card puts this row, SplitStaples.swift).
+    var faceRect: CGRect {
         let off = AereTheme.compactShadowOffset
         return CGRect(x: 1 + indent, y: 1, width: bounds.width - off - 2 - indent, height: bounds.height - off - 2)
     }
@@ -810,7 +817,7 @@ final class TabRowView: ScribbleDrawnView, SidebarDraggable {
         let off = AereTheme.compactShadowOffset
         let face = faceRect
 
-        if isSelected {
+        if isSelected && !isStapled {
             let shadow = ScribblePen.roughRoundedRect(face.offsetBy(dx: off, dy: off), radius: 9, seed: seed, wobble: 0.5,
                                                       outline: false).cgPath
             ScribbleTexture.fillChecker(ctx, area: shadow, color: AereTheme.Swatch.ink.cgColor(dark: dark),
@@ -822,7 +829,7 @@ final class TabRowView: ScribbleDrawnView, SidebarDraggable {
             ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
             ctx.setLineWidth(AereTheme.line * 0.85)
             ctx.strokePath()
-        } else if isInSplit {
+        } else if isInSplit && !isStapled {
             ctx.addPath(ScribblePen.roughRoundedRect(face, radius: 9, seed: seed, wobble: 0.5, outline: false).cgPath)
             ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark))
             ctx.fillPath()
@@ -830,7 +837,7 @@ final class TabRowView: ScribbleDrawnView, SidebarDraggable {
             ctx.setStrokeColor(AereTheme.Swatch.inkSecondary.cgColor(dark: dark))
             ctx.setLineWidth(AereTheme.hairline)
             ctx.strokePath()
-        } else if isHovering {
+        } else if isHovering && !(isStapled && isSelected) {
             ctx.addPath(ScribblePen.roughRoundedRect(face, radius: 9, seed: seed, wobble: 0.5, outline: false).cgPath)
             ctx.setFillColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark).copy(alpha: 0.35)!)
             ctx.fillPath()

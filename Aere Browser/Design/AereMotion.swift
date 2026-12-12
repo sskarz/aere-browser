@@ -33,6 +33,11 @@ enum AereMotion {
         static let floatingHide: TimeInterval = 0.15
         /// Sidebar rows moving to their new places.
         static let sidebarRows: TimeInterval = 0.15
+        /// (Split staples) The card that holds a Split View's tabs growing around them / shrinking back to one row.
+        static let splitStapleIn: TimeInterval = 0.19
+        static let splitStapleOut: TimeInterval = 0.12
+        /// The red focus cursor hopping to another pane's row inside the card.
+        static let splitCursor: TimeInterval = 0.12
         /// The page tools fading over the address pill.
         static let pageTools: TimeInterval = 0.10
         // Spaces
@@ -84,6 +89,7 @@ enum AereMotion {
         static let all: [(name: String, seconds: TimeInterval)] = [
             ("sidebarCollapse", sidebarCollapse),
             ("floatingReveal", floatingReveal), ("floatingHide", floatingHide), ("sidebarRows", sidebarRows),
+            ("splitStapleIn", splitStapleIn), ("splitStapleOut", splitStapleOut), ("splitCursor", splitCursor),
             ("pageTools", pageTools), ("spaceSlide", spaceSlide),
             ("spaceSettleMax", spaceSettleBase + spaceSettleRange), ("spaceColorFade", spaceColorFade),
             ("tabSwitch", tabSwitch), ("overlayIn", overlayIn), ("overlayOut", overlayOut),
@@ -140,6 +146,7 @@ enum AereMotion {
     enum Kind: String, CaseIterable {
         case tabSwitch, overlayIn, overlayOut, commandBarIn, commandBarOut, peekIn, peekOut, sidebarRows, findBarIn, findBarOut
         case captureIn, captureOut
+        case splitStapleIn, splitStapleOut, splitCursor
 
         var duration: TimeInterval {
             switch self {
@@ -155,13 +162,16 @@ enum AereMotion {
             case .findBarOut: return Timing.findBarOut
             case .captureIn: return Timing.captureIn
             case .captureOut: return Timing.captureOut
+            case .splitStapleIn: return Timing.splitStapleIn
+            case .splitStapleOut: return Timing.splitStapleOut
+            case .splitCursor: return Timing.splitCursor
             }
         }
 
         /// Leaving kinds use the exit curve, everything else the fast start.
         var curve: Curve {
             switch self {
-            case .overlayOut, .commandBarOut, .peekOut, .findBarOut, .captureOut: return .exit
+            case .overlayOut, .commandBarOut, .peekOut, .findBarOut, .captureOut, .splitStapleOut: return .exit
             default: return .fastStart
             }
         }

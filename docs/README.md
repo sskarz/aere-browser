@@ -35,6 +35,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 **Browsing features**
 [Split View, Peek, Little Arc, page tools, media](features/split-peek-littlearc-chrome-media.md) ·
 [Split View layouts, drag and drop (M15a)](features/m15a-split-dnd-colour-littlearc.md) ·
+[Split tabs stapled in the sidebar](features/split-staples.md) ·
 [ATC, blocking, Boosts, extensions, Easels](features/atc-blocking-boosts-extensions-easels.md) ·
 [extensions, Easels, ATC (M15b)](features/m15b-extensions-easels-atc.md) ·
 [Easel canvas](features/easel-canvas.md) ·

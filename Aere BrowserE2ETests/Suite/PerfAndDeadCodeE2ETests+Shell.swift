@@ -583,6 +583,7 @@ extension PerfAndDeadCodeE2ETests {
         fresh.isLiveUnread = row.isLiveUnread
         fresh.isSelected = row.isSelected
         fresh.isInSplit = row.isInSplit
+        fresh.isStapled = row.isStapled
         fresh.frame = row.frame
         fresh.layoutSubtreeIfNeeded()
         return fresh
