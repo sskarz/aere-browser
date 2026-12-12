@@ -163,7 +163,7 @@ final class SpaceSwitchE2ETests: AereE2ETestCase {
     func testPushGeometry() async throws {
         try await scenario("SpaceWrapAndPushE2ETests.testPushAtQuarterHalfAndThreeQuarters", .slideWarming, startsSession: true) { try await scenarioPushAtQuarterHalfAndThreeQuarters() }
         try await scenario("SpaceWrapAndPushE2ETests.testSwipeMovesTheCardOneToOneWithTheFingersAndSettlesBothTogether", .slideWarming, startsSession: true) { try await scenarioSwipeMovesTheCardOneToOneWithTheFingersAndSettlesBothTogether() }
-        try await scenario("SpaceWrapAndPushE2ETests.testPushTravelMapsWithPixelRoundingAndNeverOverlaps", .slideWarming) { try scenarioPushTravelMapsWithPixelRoundingAndNeverOverlaps() }
+        try await scenario("SpaceWrapAndPushE2ETests.testPushTravelMapsWithPixelRoundingAndNeverOverlaps", .slideWarming) { scenarioPushTravelMapsWithPixelRoundingAndNeverOverlaps() }
     }
 
     /// Non-page targets push the paper face; leaving an Easel, Note or Split View moves out; Reduce Motion switches at once with no push; interruptions leave nothing offset or hidden; per-frame cost of the push (metric).
@@ -218,7 +218,7 @@ final class SpaceSwitchE2ETests: AereE2ETestCase {
     func testSwipesStartOverChromeNothingOverTheCardLittleArcAndTheOuterEdge() async throws {
         try await scenario("AdversarialSpacePushQAE2ETests.testSwipesStartOverTrafficLightsPillDotsAndTheMiniPlayer", .slideWarming, startsSession: true) { try await scenarioSwipesStartOverTrafficLightsPillDotsAndTheMiniPlayer() }
         try await scenario("AdversarialSpacePushQAE2ETests.testNothingLaidOverTheCardStartsASwipe", .slideWarming, startsSession: true) { try await scenarioNothingLaidOverTheCardStartsASwipe() }
-        try await scenario("AdversarialSpacePushQAE2ETests.testLittleArcIsNotAWindowThatSwipesBetweenSpaces", .slideWarming) { try scenarioLittleArcIsNotAWindowThatSwipesBetweenSpaces() }
+        try await scenario("AdversarialSpacePushQAE2ETests.testLittleArcIsNotAWindowThatSwipesBetweenSpaces", .slideWarming) { scenarioLittleArcIsNotAWindowThatSwipesBetweenSpaces() }
         try await scenario("AdversarialSpacePushQAE2ETests.testTheOuterEdgeStillDragsAndDoubleClicksAfterASwipeFromIt", .slideWarming, startsSession: true) { try await scenarioTheOuterEdgeStillDragsAndDoubleClicksAfterASwipeFromIt() }
     }
 }

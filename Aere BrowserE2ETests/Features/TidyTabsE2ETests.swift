@@ -251,7 +251,7 @@ final class TidyTabsE2ETests: AereE2ETestCase {
     ///
     /// Merged from: TidyTabsSmokeE2ETests.testBroomStatusAndCancelIds, TidyTabsSmokeE2ETests.testEscapeAndPressingAgainCancel, TidyTabsSmokeE2ETests.testCommandMenuAndDefaultKey.
     func testBroomStatusCancelAndCommandEntryPoints() async throws {
-        try await scenario("TidyTabsSmokeE2ETests.testBroomStatusAndCancelIds") {
+        try scenario("TidyTabsSmokeE2ETests.testBroomStatusAndCancelIds") {
             tidyFresh()
             try addTodayTabs()
             let win = try window()
@@ -272,7 +272,7 @@ final class TidyTabsE2ETests: AereE2ETestCase {
             XCTAssertFalse(broom.isHidden)
             XCTAssertTrue(status.isHidden)
         }
-        try await scenario("TidyTabsSmokeE2ETests.testEscapeAndPressingAgainCancel") {
+        try scenario("TidyTabsSmokeE2ETests.testEscapeAndPressingAgainCancel") {
             tidyFresh()
             try addTodayTabs()
             let win = try window()
@@ -319,7 +319,7 @@ final class TidyTabsE2ETests: AereE2ETestCase {
     ///
     /// Merged from: TidyTabsSmokeE2ETests.testSettingsSwitchHidesTheBroom, TidyTabsSmokeE2ETests.testAIOffShowsTheNoticeAndLeavesTheSidebarAlone, TidyTabsSmokeE2ETests.testPrivateWindowHasNoBroomAndRefuses.
     func testSettingsSwitchAIOffAndPrivateWindow() async throws {
-        try await scenario("TidyTabsSmokeE2ETests.testSettingsSwitchHidesTheBroom") {
+        try scenario("TidyTabsSmokeE2ETests.testSettingsSwitchHidesTheBroom") {
             tidyFresh()
             let win = try window()
             XCTAssertNotNil(driver.findView(identifier: "aere.tidyTabsButton", in: win))
@@ -340,7 +340,7 @@ final class TidyTabsE2ETests: AereE2ETestCase {
             XCTAssertEqual(try todaySnapshot(), before)
             XCTAssertTrue(fakeAI.requests.isEmpty)
         }
-        try await scenario("TidyTabsSmokeE2ETests.testPrivateWindowHasNoBroomAndRefuses") {
+        try scenario("TidyTabsSmokeE2ETests.testPrivateWindowHasNoBroomAndRefuses") {
             tidyFresh()
             let normal = try browser
             normal.showProfileSwitcher()
@@ -405,7 +405,7 @@ final class TidyTabsE2ETests: AereE2ETestCase {
     ///
     /// Merged from: TidyTabsSmokeE2ETests.testTodayFolderCreateRenameDeleteAndMove, TidyTabsSmokeE2ETests.testTodayFoldersSurviveARelaunchAndAnEmptiedFolderGoes.
     func testTodayFolderLifecycleAndRelaunch() async throws {
-        try await scenario("TidyTabsSmokeE2ETests.testTodayFolderCreateRenameDeleteAndMove") {
+        try scenario("TidyTabsSmokeE2ETests.testTodayFolderCreateRenameDeleteAndMove") {
             tidyFresh()
             let tabs = try addTodayTabs()
             let space = try browser.currentSpace
@@ -460,7 +460,7 @@ final class TidyTabsE2ETests: AereE2ETestCase {
         // What nothing can rescue: not JSON, no `groups` list, a group without its name or ids. The sidebar stays as it was.
         try await scenario("AdversarialTidyTabsE2ETests.testUnrepairableAnswersLeaveTheSidebarAlone") {
             tidyFresh()
-            try sixTabs()
+            _ = try sixTabs()
             let before = try todaySnapshot()
             let cases: [(String, String)] = [
                 ("not json", "oops"),
@@ -483,7 +483,7 @@ final class TidyTabsE2ETests: AereE2ETestCase {
         // least two tabs, every tab in at most one group, nothing invented. Anything it can't make valid does nothing.
         try await scenario("AdversarialTidyTabsE2ETests.testNearMissAnswersAreRepairedIntoValidPlansOrDoNothing") {
             tidyFresh()
-            try sixTabs()
+            _ = try sixTabs()
             let before = try todaySnapshot()
             let longName = String(repeating: "word ", count: 8)
             let cases: [(String, String, Int)] = [
@@ -515,7 +515,7 @@ final class TidyTabsE2ETests: AereE2ETestCase {
             }
         }
         // The mod's validation, as a pure function: the strict rules for the complete-partition shape.
-        try await scenario("AdversarialTidyTabsE2ETests.testTheModsStrictValidationRejectsEveryBrokenPartition") {
+        try scenario("AdversarialTidyTabsE2ETests.testTheModsStrictValidationRejectsEveryBrokenPartition") {
             tidyFresh()
             let ids = (0..<6).map { "t\($0)" }
             let longName = String(repeating: "x", count: 25)
@@ -550,7 +550,7 @@ final class TidyTabsE2ETests: AereE2ETestCase {
             }
             XCTAssertNoThrow(try TidyPlanValidator.validate(try TidyPlanValidator.decode(json: empty), ids: ids, hadExistingGroups: false))
         }
-        try await scenario("AdversarialTidyTabsE2ETests.testRepairRulesOnTheModelsRealMistakes") {
+        try scenario("AdversarialTidyTabsE2ETests.testRepairRulesOnTheModelsRealMistakes") {
             tidyFresh()
             let ids = (0..<12).map { "t\($0)" }
             let groups = [
@@ -579,7 +579,7 @@ final class TidyTabsE2ETests: AereE2ETestCase {
     func testSmallTodayAsksTheModelAndNoGroupsIsSaidPlainly() async throws {
         tidyFreshEmbeddings()
         TidyTabsPlanner.embedMinimumTabs = 12
-        try sixTabs()
+        _ = try sixTabs()
         let before = try todaySnapshot()
         let result = try await runTidy()
         guard case .applied = result else { return XCTFail("Six related tabs are grouped by the model: \(result)") }
@@ -599,7 +599,7 @@ final class TidyTabsE2ETests: AereE2ETestCase {
         // At 12+ tabs the embedding pipeline runs; when nothing clusters it still asks the model (one call's worth of tabs).
         fakeAI.reset()
         TidyTabsPlanner.clusterThreshold = 0.99  // nothing clusters
-        try manyTabs(6)
+        _ = try manyTabs(6)
         let large = try await runTidy()
         XCTAssertNotEqual(large, .noGroupsFound, "Twelve tabs in three topics still get grouped by the model")
         XCTAssertTrue(fakeAI.requests.map(\.taskID).contains(AITask.tidyVocab.id), "No cluster → the model reads the tabs")
@@ -612,7 +612,7 @@ final class TidyTabsE2ETests: AereE2ETestCase {
     func testStrategiesPartitionAutoAndVocabulary() async throws {
         try await scenario("AdversarialTidyTabsE2ETests.testThePartitionStrategyStillWorksOnItsOwnTask") {
             tidyFresh()
-            try sixTabs()
+            _ = try sixTabs()
             // (2026-12-09) The complete-partition strategy was removed (the app never ran it); the groups-only form is what
             // `.auto` uses for long lists without embeddings, so the same checks run on that task.
             try browser.tidy.strategy = .groups
@@ -629,7 +629,7 @@ final class TidyTabsE2ETests: AereE2ETestCase {
         try await scenario("AdversarialTidyTabsE2ETests.testTheAutoStrategyAsksForCategoriesThenAssignsEveryTab") {
             tidyFresh()
             TidyTabsPlanner.usesEmbeddings = false
-            try sixTabs()
+            _ = try sixTabs()
             try browser.tidy.strategy = .auto
             let result = try await runTidy()
             XCTAssertEqual(result, .applied(groups: 3, grouped: 6))
@@ -642,14 +642,14 @@ final class TidyTabsE2ETests: AereE2ETestCase {
         try await scenario("AdversarialTidyTabsE2ETests.testAutoUsesGroupsAndAMergePassWhenTheListNeedsBatches") {
             tidyFresh()
             TidyTabsPlanner.usesEmbeddings = false
-            try sixTabs()
+            _ = try sixTabs()
             TidyTabsPlanner.maxTabsPerCall = 3
             try browser.tidy.strategy = .auto
             let result = try await runTidy()
             guard case .applied = result else { return XCTFail("\(result)") }
             XCTAssertTrue(fakeAI.requests.allSatisfy { $0.taskID == AITask.tidyGroups.id || $0.taskID == AITask.tidyGroupsMerge.id })
         }
-        try await scenario("AdversarialTidyTabsE2ETests.testVocabularyAndAssignmentAnswersAreFilteredAndBounded") {
+        scenario("AdversarialTidyTabsE2ETests.testVocabularyAndAssignmentAnswersAreFilteredAndBounded") {
             tidyFresh()
             XCTAssertEqual(TidyTabsPlanner.categoryNames(["Travel", "travels", "Other", "None", "  Swift   Coding ", String(repeating: "x", count: 60), "Travel"]),
                            ["Travel", "Swift Coding", String(repeating: "x", count: 24)])
@@ -665,7 +665,7 @@ final class TidyTabsE2ETests: AereE2ETestCase {
     func testModelFailuresDissolvedGroupsAndTabOpenedMidRun() async throws {
         try await scenario("AdversarialTidyTabsE2ETests.testTheModelFailingInOtherWaysLeavesTheSidebarAlone") {
             tidyFresh()
-            try sixTabs()
+            _ = try sixTabs()
             let before = try todaySnapshot()
             for failure in [AIFailure.refused, .blockedBySafety, .busy(retryAfter: nil), .tooLong, .failed("boom")] {
                 fakeAI.respond(to: .tidyGroups, with: .failure(failure))
@@ -677,7 +677,7 @@ final class TidyTabsE2ETests: AereE2ETestCase {
         }
         try await scenario("AdversarialTidyTabsE2ETests.testAnAnswerThatDissolvesEveryExistingGroupIsRefused") {
             tidyFresh()
-            try sixTabs()
+            _ = try sixTabs()
             _ = try await runTidy()
             let tidied = try todaySnapshot()
             XCTAssertEqual(workspaceFolders().count, 3)
@@ -689,7 +689,7 @@ final class TidyTabsE2ETests: AereE2ETestCase {
         }
         try await scenario("AdversarialTidyTabsE2ETests.testATabOpenedWhileTheModelWorksDiscardsTheResult") {
             tidyFresh()
-            try sixTabs()
+            _ = try sixTabs()
             fakeAI.setDelay(.milliseconds(400), for: .tidyGroups)
             try browser.tidyToday()
             let requested = await waitForTidyRequest()
@@ -715,7 +715,7 @@ final class TidyTabsE2ETests: AereE2ETestCase {
             let space = try browser.currentSpace
             let changes: [(String, () -> Void)] = [
                 ("closed", { self.ws.closeItem(tabs[2].id) }),
-                ("moved", { _ = self.ws.move(tabs[3].id, to: .today, parentID: nil, index: 0, in: space) }),
+                ("moved", { self.ws.move(tabs[3].id, to: .today, parentID: nil, index: 0, in: space) }),
             ]
             for (label, change) in changes {
                 fakeAI.setDelay(.milliseconds(300), for: .tidyGroups)
@@ -735,7 +735,7 @@ final class TidyTabsE2ETests: AereE2ETestCase {
         }
         try await scenario("AdversarialTidyTabsE2ETests.testSwitchingSpaceWhileTheModelWorksDiscardsTheResult") {
             tidyFresh()
-            try sixTabs()
+            _ = try sixTabs()
             let second = try ws.createSpace(name: "Other", theme: .blue, profileID: try browser.currentSpace.profileID)
             fakeAI.setDelay(.milliseconds(400), for: .tidyGroups)
             let first = try browser.currentSpaceID
@@ -751,7 +751,7 @@ final class TidyTabsE2ETests: AereE2ETestCase {
         }
         try await scenario("AdversarialTidyTabsE2ETests.testCancelledRunIgnoresTheLateAnswer") {
             tidyFresh()
-            try sixTabs()
+            _ = try sixTabs()
             let before = try todaySnapshot()
             fakeAI.setDelay(.milliseconds(600), for: .tidyGroups)
             try browser.tidyToday()
@@ -775,7 +775,7 @@ final class TidyTabsE2ETests: AereE2ETestCase {
     func testDeadlinePowerAndFailedApplyRollbacks() async throws {
         try await scenario("AdversarialTidyTabsE2ETests.testTheDeadlineEndsARunThatNeverAnswers") {
             tidyFresh()
-            try sixTabs()
+            _ = try sixTabs()
             let before = try todaySnapshot()
             try browser.tidy.deadlineSeconds = 0.4
             fakeAI.setDelay(.seconds(10), for: .tidyGroups)
@@ -788,14 +788,14 @@ final class TidyTabsE2ETests: AereE2ETestCase {
         }
         try await scenario("AdversarialTidyTabsE2ETests.testPowerRestrictionDoesNotBlockAUserStartedRun") {
             tidyFresh()
-            try sixTabs()
+            _ = try sixTabs()
             simulatedPower.snapshot = AIPowerSnapshot(onACPower: false, batteryPercent: 5, lowPowerMode: true, thermalState: .serious)
             let result = try await runTidy()
             XCTAssertEqual(result, .applied(groups: 3, grouped: 6), "Asked for by the user, so power rules don't apply")
         }
         try await scenario("AdversarialTidyTabsE2ETests.testAFailedApplyRollsBackExactly") {
             tidyFresh()
-            try sixTabs()
+            _ = try sixTabs()
             let before = try todaySnapshot()
             let itemCount = ws.items.count
             for step in [0, 1, 4, 8] {
@@ -812,7 +812,7 @@ final class TidyTabsE2ETests: AereE2ETestCase {
         }
         try await scenario("AdversarialTidyTabsE2ETests.testAFailedApplyRestoresEmptiedFoldersAndExpansion") {
             tidyFresh()
-            try sixTabs()
+            _ = try sixTabs()
             _ = try await runTidy()
             // Collapse a folder, then fail a second tidy that would empty / reuse folders.
             let folder = try XCTUnwrap(workspaceFolders().first)
@@ -831,7 +831,7 @@ final class TidyTabsE2ETests: AereE2ETestCase {
     func testUndoRefusalsAndBigSpacesBatched() async throws {
         try await scenario("AdversarialTidyTabsE2ETests.testUndoRefusesWhenTodayChangedAfterTheTidy") {
             tidyFresh()
-            try sixTabs()
+            _ = try sixTabs()
             _ = try await runTidy()
             try addTodayTabs([("Another tab", "https://another.example/")])
             let after = try todaySnapshot()

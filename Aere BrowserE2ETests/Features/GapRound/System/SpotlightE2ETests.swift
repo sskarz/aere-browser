@@ -56,14 +56,14 @@ final class SpotlightE2ETests: AereE2ETestCase {
         let noteID = try XCTUnwrap(browser.newNote())
         workspace.updateNote(noteID, document: NoteDocument.fromPlainText("Secret recipe\nthe body must never be indexed"))
 
-        try await scenario("Off by default: nothing is indexed, nothing sent") {
+        scenario("Off by default: nothing is indexed, nothing sent") {
             XCTAssertFalse(AereSettings.shared.spotlightEnabled)
             XCTAssertFalse(AereSettings.shared.spotlightIncludesOpenTabs)
             XCTAssertTrue(sink.items.isEmpty)
             XCTAssertEqual(sink.indexCalls, 0)
         }
 
-        try await scenario("On: pinned tab, Favorite and Note title are indexed; open tabs and note text are not") {
+        await scenario("On: pinned tab, Favorite and Note title are indexed; open tabs and note text are not") {
             AereSettings.shared.setSpotlightEnabled(true)
             let on = await settle { sink.items.count == 3 }
             XCTAssertTrue(on, "Indexed: \(sink.items.values.map(\.title))")
@@ -76,7 +76,7 @@ final class SpotlightE2ETests: AereE2ETestCase {
             XCTAssertTrue(sink.items.values.allSatisfy { $0.domain == SpotlightItem.domain(profile: pinned.profileID) })
         }
 
-        try await scenario("Include open tabs adds Today tabs; unchecking removes only them") {
+        await scenario("Include open tabs adds Today tabs; unchecking removes only them") {
             AereSettings.shared.setSpotlightIncludesOpenTabs(true)
             let todayID = SpotlightItem.identifier(profile: today.profileID, kind: .tab, item: today.id)
             let added = await settle { sink.items[todayID] != nil }
@@ -87,7 +87,7 @@ final class SpotlightE2ETests: AereE2ETestCase {
             XCTAssertEqual(sink.items.count, 3)
         }
 
-        try await scenario("Unpinning, un-favoriting and deleting a note remove their items") {
+        scenario("Unpinning, un-favoriting and deleting a note remove their items") {
             let id = SpotlightItem.identifier(profile: pinned.profileID, kind: .pinned, item: pinned.id)
             workspace.unpin(pinned.id, to: space)
             XCTAssertNil(sink.items[id])
@@ -98,7 +98,7 @@ final class SpotlightE2ETests: AereE2ETestCase {
             XCTAssertTrue(sink.titles(of: .note).isEmpty)
         }
 
-        try await scenario("Switching it off deletes everything; back on re-indexes") {
+        await scenario("Switching it off deletes everything; back on re-indexes") {
             workspace.pin(pinned.id)
             XCTAssertEqual(sink.items.count, 1)
             AereSettings.shared.setSpotlightEnabled(false)
@@ -214,14 +214,14 @@ final class SpotlightE2ETests: AereE2ETestCase {
         let favoriteID = try XCTUnwrap(sink.items.keys.first { $0.contains("/favorite/") })
         let pinnedID = SpotlightItem.identifier(profile: hidden.profileID, kind: .pinned, item: hidden.id)
 
-        try await scenario("A pinned tab's result opens its Space and selects the tab") {
+        scenario("A pinned tab's result opens its Space and selects the tab") {
             XCTAssertEqual(browser.currentSpaceID, home.id)
             XCTAssertTrue(SystemServices.continueUserActivity(activity(for: pinnedID)))
             XCTAssertEqual(browser.currentSpaceID, work.id)
             XCTAssertEqual(browser.selectedItemID, hidden.id)
         }
 
-        try await scenario("A Favorite's result selects it in the window's own Space") {
+        scenario("A Favorite's result selects it in the window's own Space") {
             XCTAssertTrue(SystemServices.continueUserActivity(activity(for: favoriteID)))
             XCTAssertEqual(browser.currentSpaceID, work.id, "Favorites are profile-wide: no switch needed")
             XCTAssertEqual(browser.selectedItemID, favorite.id)
@@ -239,7 +239,7 @@ final class SpotlightE2ETests: AereE2ETestCase {
             XCTAssertEqual(browser.selectedNoteID, note)
         }
 
-        try await scenario("A tab closed a moment ago still opens its address; garbage and foreign activities do nothing") {
+        await scenario("A tab closed a moment ago still opens its address; garbage and foreign activities do nothing") {
             workspace.unpin(hidden.id, to: work)
             workspace.closeItem(hidden.id)
             let gone = await settle { sink.items[pinnedID] == nil }

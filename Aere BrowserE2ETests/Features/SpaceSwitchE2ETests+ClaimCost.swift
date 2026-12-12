@@ -396,7 +396,7 @@ extension SpaceSwitchE2ETests {
         let (browser, _) = try self.spaces(pinned: 4, today: 4)
         browser.spaceSlide.prepareNeighbours()
         XCTAssertEqual(browser.spaceSlide.prepared.count, 2, "both wrapped neighbours")
-        weak var ghost = browser.spaceSlide.prepared[1]?.ghost
+        weak let ghost = browser.spaceSlide.prepared[1]?.ghost
         XCTAssertNotNil(ghost)
         window.close()
         XCTAssertTrue(browser.spaceSlide.prepared.isEmpty)

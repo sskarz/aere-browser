@@ -2013,8 +2013,8 @@ final class ExtensionsE2ETests: AereE2ETestCase {
         XCTAssertTrue(removed, "\(logged(record.id, in: window))")
         try await Task.sleep(for: .seconds(1))
         XCTAssertEqual(logged(record.id, in: window)["removed"] ?? 0, removedBefore, "The pinned tab lives on in the first window")
-        XCTAssertTrue(browser.extensionTabs.contains { $0 === pinned as? WebKitTab })
-        XCTAssertFalse((pinned as? WebKitTab)?.isClosed ?? true)
+        XCTAssertTrue(browser.extensionTabs.contains { $0 === pinned })
+        XCTAssertFalse(pinned.isClosed)
     }
 
     private func m15b_SiteAccessPromptsQueueIgnoreEarlyPressesStayPerExtensionAndPrivateAnswersArentSaved() async throws {

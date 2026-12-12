@@ -744,12 +744,12 @@ final class PrintSaveE2ETests: AereE2ETestCase {
         // File ▸ Save Page As… (⇧⌘S) and the Command Bar.
         XCTAssertEqual(menuItem("Save Page As…")?.keyEquivalent.lowercased(), "s")
         XCTAssertEqual(menuItem("Save Page As…")?.keyEquivalentModifierMask, [.command, .shift])
-        try engine.savePanelResponder = { [folder = outputFolder!] _ in folder.appendingPathComponent("menu.webarchive") }
+        engine.savePanelResponder = { [folder = outputFolder!] _ in folder.appendingPathComponent("menu.webarchive") }
         var next = browser.pageOutputCount
         try runMenuItem("Save Page As…")
         var menuOutcome = await waitForOutcome(after: next, in: browser)
         XCTAssertEqual(menuOutcome, .saved(outputFolder.appendingPathComponent("menu.webarchive")))
-        try engine.savePanelResponder = { [folder = outputFolder!] _ in folder.appendingPathComponent("bar.webarchive") }
+        engine.savePanelResponder = { [folder = outputFolder!] _ in folder.appendingPathComponent("bar.webarchive") }
         next = browser.pageOutputCount
         try runCommand("save page as", in: browser)
         menuOutcome = await waitForOutcome(after: next, in: browser)

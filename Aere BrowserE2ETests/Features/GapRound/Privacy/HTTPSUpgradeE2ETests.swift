@@ -183,7 +183,7 @@ final class HTTPSUpgradeE2ETests: AereE2ETestCase {
     /// global switch off; I switch "Upgrade to HTTPS" off for one site in Site Settings (real click) and it stays off
     /// after a relaunch; an incognito window doesn't share the normal profile's memory.
     func testExemptHostsSwitchesRelaunchAndIncognito() async throws {
-        try scenario("Never upgraded") {
+        scenario("Never upgraded") {
             for address in ["http://localhost/", "http://app.localhost/", "http://127.0.0.1/", "http://127.1/", "http://[::1]/",
                             "http://10.0.0.1/", "http://192.168.1.1/admin", "http://router/", "http://printer.local/",
                             "http://site.test/", "http://db.internal/", "http://nas.home.arpa/", "http://example.com:8080/",

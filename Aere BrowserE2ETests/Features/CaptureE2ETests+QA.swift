@@ -346,7 +346,7 @@ extension CaptureE2ETests {
         let browser = try browser
 
         // about:blank has no page; a data: page can't be captured; neither opens a picker.
-        let blank = try browser.openTab(url: URL(string: "about:blank")!)
+        let blank = browser.openTab(url: URL(string: "about:blank")!)
         _ = await waitUntil { !blank.state.isLoading }
         var finished = browser.capture.finishedCount
         browser.run(.captureRegion)
@@ -358,7 +358,7 @@ extension CaptureE2ETests {
         let blankOutcome = await waitForCaptureOutcome(after: finished, in: browser)
         XCTAssertEqual(blankOutcome, .refused(.noPage))
         XCTAssertFalse(browser.capture.isRunning)
-        let dataTab = try browser.openTab(url: URL(string: "data:text/html,<title>Data</title><h1>hello</h1>")!)
+        let dataTab = browser.openTab(url: URL(string: "data:text/html,<title>Data</title><h1>hello</h1>")!)
         _ = await waitForLoad(of: dataTab, title: "Data")
         finished = browser.capture.finishedCount
         browser.run(.captureRegion)
@@ -441,7 +441,7 @@ extension CaptureE2ETests {
         driver.pressKey("\u{1b}", keyCode: 53, in: window)
 
         // A PDF document in the tab: finishes one way or the other, in bounded time, leaving nothing running.
-        let pdf = try browser.openTab(url: fixtureURL("/qa/doc.pdf"))
+        let pdf = browser.openTab(url: fixtureURL("/qa/doc.pdf"))
         _ = await waitUntil(timeout: 10) { !pdf.state.isLoading && pdf.state.url != nil }
         finished = browser.capture.finishedCount
         browser.run(.captureWholePage)

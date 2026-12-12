@@ -348,7 +348,7 @@ final class SplitViewE2ETests: AereE2ETestCase {
         XCTAssertEqual(split.kind, .vertical)
         XCTAssertEqual(split.accessibilityValue() as? String, "vertical")
         XCTAssertEqual(workspace.splitGroup(containing: a.id)?.layout, .vertical)
-        var top = try pane(0, in: window), bottom = try pane(1, in: window)
+        let top = try pane(0, in: window), bottom = try pane(1, in: window)
         XCTAssertLessThanOrEqual(top.frame.maxY, bottom.frame.minY + 0.5, "Pane 0 is above pane 1")
         XCTAssertEqual(top.frame.width, split.bounds.width, accuracy: 0.5)
         XCTAssertEqual(bottom.frame.width, split.bounds.width, accuracy: 0.5)

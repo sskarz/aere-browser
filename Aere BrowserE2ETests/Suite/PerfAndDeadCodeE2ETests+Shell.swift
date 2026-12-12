@@ -232,7 +232,7 @@ extension PerfAndDeadCodeE2ETests {
         let workspace = try workspace
         let space = browser.currentSpace
         let rowCount = 300
-        try workspace.performBatch {
+        workspace.performBatch {
             for index in 0..<rowCount {
                 _ = workspace.openTab(url: URL(string: "https://aere.test/probe/\(index)"), in: space, load: false)
             }
@@ -414,7 +414,7 @@ extension PerfAndDeadCodeE2ETests {
         let first = browser.currentSpace
         let second = try workspace.createSpace(name: "Probe", theme: .allCases[1])
         for space in [first, second] {
-            try workspace.performBatch {
+            workspace.performBatch {
                 for index in 0..<39 {
                     _ = workspace.openTab(url: URL(string: "https://aere.test/\(space.name)/\(index)"), in: space, load: false)
                 }
@@ -486,7 +486,7 @@ extension PerfAndDeadCodeE2ETests {
         let browser = try browser
         let workspace = try workspace
         let space = browser.currentSpace
-        try workspace.performBatch {
+        workspace.performBatch {
             for index in 0..<300 {
                 _ = workspace.openTab(url: URL(string: "https://site\(index % 40).aere.test/article/\(index)"), in: space, load: false)
             }
@@ -541,7 +541,7 @@ extension PerfAndDeadCodeE2ETests {
         let a = try await openTabAndWait(fixtureURL("/page-a"))
         let b = try await openTabAndWait(fixtureURL("/page-b"))
         var flip = false
-        try await shellSampled("tabswitch") {
+        await shellSampled("tabswitch") {
             flip.toggle()
             browser.selectTab(id: (flip ? a : b).id)
             shellFlush(window)
@@ -550,20 +550,20 @@ extension PerfAndDeadCodeE2ETests {
         browser.switchToSpace(second.id)
         _ = try await openTabAndWait(fixtureURL("/page-c"))
         let first = try XCTUnwrap(workspace.spaces.first)
-        try await shellSampled("spaceswitch") {
+        await shellSampled("spaceswitch") {
             flip.toggle()
             browser.switchToSpace(flip ? first.id : second.id)
             shellFlush(window)
         }
         browser.switchToSpace(first.id)
         let space = browser.currentSpace
-        try workspace.performBatch {
+        workspace.performBatch {
             for index in 0..<300 {
                 _ = workspace.openTab(url: URL(string: "https://aere.test/probe/\(index)"), in: space, load: false)
             }
         }
         var count = 0
-        try await shellSampled("addtab") {
+        await shellSampled("addtab") {
             count += 1
             _ = workspace.openTab(url: URL(string: "https://aere.test/more/\(count)"), in: space, load: false)
             shellFlush(window)
@@ -1199,7 +1199,7 @@ extension PerfAndDeadCodeE2ETests {
         let window = try XCTUnwrap(browser.window)
         let workspace = try workspace
         let space = browser.currentSpace
-        try workspace.performBatch {
+        workspace.performBatch {
             for index in 0..<300 {
                 _ = workspace.openTab(url: URL(string: "https://site\(index % 40).aere.test/article/\(index)"), in: space, load: false)
             }
@@ -2001,7 +2001,7 @@ extension PerfAndDeadCodeE2ETests {
             let storageID = UUID()
             relaunchSession(storageID: storageID, arguments: ["-AppleInterfaceStyle", "Light"])
             try await shellLaunchSeed(100)
-            try await shellSampled("launch100", seconds: 8) {
+            await shellSampled("launch100", seconds: 8) {
                 teardownSession(removeStorage: false)
                 startSession(arguments: shellLaunchArguments(storageID))
             }

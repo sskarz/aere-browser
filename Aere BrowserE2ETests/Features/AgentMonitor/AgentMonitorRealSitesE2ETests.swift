@@ -154,7 +154,6 @@ extension RealAgentsE2ETests {
         var gaveBack = false
         var fieldsEmptyAtHandoff: Bool?
         var needSeenAt: Date?
-        var redirectedTo: [String] = []
     }
 
     var openAgentSession: AgentSession? {

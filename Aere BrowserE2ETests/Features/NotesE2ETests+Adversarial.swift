@@ -96,7 +96,7 @@ extension NotesE2ETests {
             XCTAssertEqual(loaded.string, storage.string)
         }
 
-        try await scenario("AdversarialNotesE2ETests.testRTFWithAttachmentAndOddCharactersIsReducedToText") {
+        try scenario("AdversarialNotesE2ETests.testRTFWithAttachmentAndOddCharactersIsReducedToText") {
             _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
             let browser = try browser
             let id = try XCTUnwrap(browser.newNote())
@@ -126,7 +126,7 @@ extension NotesE2ETests {
             }
         }
 
-        try await scenario("AdversarialNotesE2ETests.testPastingAPictureOrFileDoesNothingAndAHugePasteIsCapped") {
+        try scenario("AdversarialNotesE2ETests.testPastingAPictureOrFileDoesNothingAndAHugePasteIsCapped") {
             _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
             let browser = try browser
             let id = try XCTUnwrap(browser.newNote())
@@ -349,7 +349,7 @@ extension NotesE2ETests {
             XCTAssertTrue(PageMenuModel.shared.pageActionsEnabled, "...and back when a tab is selected")
         }
 
-        try await scenario("AdversarialNotesE2ETests.testPageCommandsAreQuietNoOpsOnANote") {
+        try scenario("AdversarialNotesE2ETests.testPageCommandsAreQuietNoOpsOnANote") {
             _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
             let browser = try browser
             let workspace = try workspace

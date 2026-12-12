@@ -385,7 +385,7 @@ extension LiveFoldersE2ETests {
     /// [testCardIsLaidOutAndRejectsBadAddressesInLightAndDark] 
     /// [testStoredSchemaHasTheLiveFolderTablesWithCascades] 
     func testIncognitoRefusesTheCardLayoutAndTheSchema() async throws {
-        try await scenario("LiveFoldersSmokeE2ETests.testIncognitoWindowsRefuseLiveFolders") {
+        try scenario("LiveFoldersSmokeE2ETests.testIncognitoWindowsRefuseLiveFolders") {
             _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
             fixtureServer.clearRequests()  // the parts of one test share a server: count only this part's own requests
             let incognito = AereAppController.shared.openIncognitoWindow()

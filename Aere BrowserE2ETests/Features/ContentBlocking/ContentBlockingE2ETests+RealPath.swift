@@ -288,7 +288,7 @@ extension ContentBlockingE2ETests {
         assertRPUnblocked(report0, "before lists")
 
         // The lists finish compiling while the tab exists. Its NEXT load is protected (same tab, no new web view).
-        try workspace.contentBlocking.setFilterListsEnabled(true)
+        workspace.contentBlocking.setFilterListsEnabled(true)
         let active = await waitForActiveLists(services)
         XCTAssertTrue(active)
         (_, report) = try await rpLoad(primaryPage, in: browser, tab: tab, thirdParty: .secondary)

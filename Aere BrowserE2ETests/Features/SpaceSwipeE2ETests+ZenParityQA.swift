@@ -965,7 +965,7 @@ extension SpaceSwipeE2ETests {
         // 2c. Cancel spring-back: 0.10 <= duration <= 0.25, monotonic return to 0, zero leaks.
         browser.switchToSpace(spaces[0].id)
         _ = qaSendScroll(at: pt, in: window, dx: -10, dy: 0, cgPhase: .began, t: t, base: base)
-        for i in 1...3 {
+        for _ in 1...3 {
             t += 0.05
             _ = qaSendScroll(at: pt, in: window, dx: -10, dy: 0, cgPhase: .changed, t: t, base: base)
         }

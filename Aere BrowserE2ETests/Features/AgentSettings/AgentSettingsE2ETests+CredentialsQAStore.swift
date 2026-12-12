@@ -12,7 +12,7 @@ extension AgentSettingsE2ETests {
         let secret = "SECRET-VALUE-do-not-leak-0123456789"
         let refresh = "REFRESH-VALUE-do-not-leak-9876543210"
 
-        try await scenario("unicode, empty, colon-laden and very long account names stay separate and exact") {
+        await scenario("unicode, empty, colon-laden and very long account names stay separate and exact") {
             let store = InMemoryAgentCredentialStore()
             let profile = UUID()
             let names = ["Zoë ✓ 日本語", "", ":", "a:b:c", "default", "key", String(repeating: "n", count: 10_000), "line\nbreak", "\u{202E}rtl"]
@@ -49,7 +49,7 @@ extension AgentSettingsE2ETests {
             XCTAssertEqual(store.secretReads.withLock { $0 }, 0, "listing never reads a secret")
         }
 
-        try await scenario("a 2 MB metadata value and 3,000 accounts round-trip and list in order") {
+        await scenario("a 2 MB metadata value and 3,000 accounts round-trip and list in order") {
             let store = InMemoryAgentCredentialStore()
             let profile = UUID()
             let big = String(repeating: "m", count: 2_000_000)
@@ -62,7 +62,7 @@ extension AgentSettingsE2ETests {
             XCTAssertEqual(listed.map(\.id), listed.map(\.id).sorted())
         }
 
-        try await scenario("hundreds of racing saves, removes, reads, listings and removeAll leave a consistent store") {
+        await scenario("hundreds of racing saves, removes, reads, listings and removeAll leave a consistent store") {
             let store = InMemoryAgentCredentialStore()
             let profile = UUID(), other = UUID()
             _ = await store.save(AgentCredential(secret: "other-profile"), provider: .openai, account: "default", profileID: other)
@@ -85,7 +85,7 @@ extension AgentSettingsE2ETests {
             XCTAssertLessThanOrEqual(final.count, 1)
         }
 
-        try await scenario("a declined confirmation reads nothing; listing and saving never ask") {
+        await scenario("a declined confirmation reads nothing; listing and saving never ask") {
             let authorizer = CountingAuthorizer()
             authorizer.allows = false
             let store = InMemoryAgentCredentialStore(authorizer: authorizer)
@@ -154,7 +154,7 @@ extension AgentSettingsE2ETests {
         let secret = "sk-test-SECRETVALUE-0123456789"
         let exe = URL(fileURLWithPath: "/usr/bin/env")
 
-        try await scenario("every spelling of a key variable is scrubbed when Aere delivers, innocent names are kept") {
+        try scenario("every spelling of a key variable is scrubbed when Aere delivers, innocent names are kept") {
             let inherited = [
                 "PATH": "/usr/bin", "HOME": "/tmp/h", "LANG": "en_US.UTF-8",
                 "OPENAI_API_KEY": "old", "openai_api_key": "old", "Anthropic_Api_Key": "old", "GEMINI_API_KEY": "old", "GOOGLE_API_KEY": "old",
@@ -173,7 +173,7 @@ extension AgentSettingsE2ETests {
             XCTAssertFalse(plan.environment.values.contains("old"))
         }
 
-        try await scenario("the secret never goes into arguments, in any position; a plan never prints it") {
+        try scenario("the secret never goes into arguments, in any position; a plan never prints it") {
             for args in [[secret], ["--api-key=\(secret)"], ["x", "pre\(secret)post"], ["-p", "\(secret) --verbose"]] {
                 XCTAssertThrowsError(try AgentCredentialLaunch.plan(executable: exe, arguments: args, inheritedEnvironment: [:], credential: secret,
                                                                    delivery: .standardInput), "\(args)") { XCTAssertEqual($0 as? AgentSignInError, .secretInArguments) }
@@ -186,7 +186,7 @@ extension AgentSettingsE2ETests {
             XCTAssertEqual(plan.arguments, ["--fine"])
         }
 
-        try await scenario("an empty credential or the program's own login passes nothing and leaves the environment alone") {
+        try scenario("an empty credential or the program's own login passes nothing and leaves the environment alone") {
             let inherited = ["OPENAI_API_KEY": "users-own", "PATH": "/usr/bin"]
             let empty = try AgentCredentialLaunch.plan(executable: exe, arguments: [], inheritedEnvironment: inherited, credential: "",
                                                        delivery: .environment("OPENAI_API_KEY"))
@@ -206,7 +206,7 @@ extension AgentSettingsE2ETests {
             XCTAssertNil(AgentCredentialLaunch.chooseDelivery(hasOwnLogin: false, readsStandardInput: false, environmentVariable: nil))
         }
 
-        try await scenario("a variable name that can't be set, or a value with NUL, is refused") {
+        try scenario("a variable name that can't be set, or a value with NUL, is refused") {
             for name in ["", "A=B", "NUL\0NAME"] {
                 XCTAssertThrowsError(try AgentCredentialLaunch.plan(executable: exe, arguments: [], inheritedEnvironment: [:], credential: secret,
                                                                    delivery: .environment(name)), name)
@@ -215,7 +215,7 @@ extension AgentSettingsE2ETests {
                                                                delivery: .environment("OPENAI_API_KEY")))
         }
 
-        try await scenario("the real child sees the delivered variable once, none of the user's key variables, and never the host's stdin") {
+        try scenario("the real child sees the delivered variable once, none of the user's key variables, and never the host's stdin") {
             let inherited = ["PATH": "/usr/bin:/bin", "openai_api_key": "old", "ANTHROPIC_API_KEY": "old", "HARMLESS": "yes"]
             let plan = try AgentCredentialLaunch.plan(executable: exe, arguments: [], inheritedEnvironment: inherited, credential: secret,
                                                       delivery: .environment("OPENAI_API_KEY"))
@@ -232,7 +232,7 @@ extension AgentSettingsE2ETests {
             XCTAssertTrue(process.standardInput is FileHandle, "stdin is the null device, not the host's")
         }
 
-        try await scenario("a 4 KB secret reaches a reading child through stdin, byte for byte") {
+        try scenario("a 4 KB secret reaches a reading child through stdin, byte for byte") {
             let big = String(repeating: "Z", count: 4096)
             let plan = try AgentCredentialLaunch.plan(executable: URL(fileURLWithPath: "/bin/cat"), arguments: [], inheritedEnvironment: [:],
                                                       credential: big, delivery: .standardInput)
@@ -246,7 +246,7 @@ extension AgentSettingsE2ETests {
             XCTAssertEqual(text, big + "\n")
         }
 
-        try await scenario("a child that exits without reading must not kill Aere with SIGPIPE") {
+        try scenario("a child that exits without reading must not kill Aere with SIGPIPE") {
             for _ in 0..<5 {
                 let plan = try AgentCredentialLaunch.plan(executable: URL(fileURLWithPath: "/usr/bin/true"), arguments: [], inheritedEnvironment: [:],
                                                           credential: secret, delivery: .standardInput)

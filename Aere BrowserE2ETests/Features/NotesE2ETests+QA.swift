@@ -92,7 +92,7 @@ extension NotesE2ETests {
             XCTAssertEqual(workspace.noteDocument(id).plainText, "Quick thought")
         }
 
-        try await scenario("AdversarialNotesQAE2ETests.testTypingThenImmediateRelaunchKeepsTheText") {
+        try scenario("AdversarialNotesQAE2ETests.testTypingThenImmediateRelaunchKeepsTheText") {
             NoteEditorView.saveDelay = 30
             defer { NoteEditorView.saveDelay = 0.2 }  // every old test started at the class default; the next part must too
             let storageID = UUID()
@@ -240,7 +240,7 @@ extension NotesE2ETests {
             XCTAssertTrue(saved)
         }
 
-        try await scenario("AdversarialNotesQAE2ETests.testASelectedNoteSurvivesRelaunchAndIsShownAgain") {
+        try scenario("AdversarialNotesQAE2ETests.testASelectedNoteSurvivesRelaunchAndIsShownAgain") {
             let storageID = UUID()
             let window = relaunchSession(storageID: storageID, arguments: light)
             let browser = try browser
@@ -596,7 +596,7 @@ extension NotesE2ETests {
         try await scenario("AdversarialNotesQAE2ETests.testTenThousandNotesSearchQuicklyAndTheBarStaysResponsive") {
             _ = relaunchSession(storageID: nil, arguments: light)
             let browser = try browser
-            let workspace = try workspace
+            _ = try workspace
             let store = try XCTUnwrap(app.store)
             let space = browser.currentSpace
             let words = ["apple", "banana", "cherry", "delta", "echo", "foxtrot", "golf", "hotel", "india", "juliet"]
@@ -731,7 +731,7 @@ extension NotesE2ETests {
             XCTAssertEqual(textView.currentDocument().blocks.first?.checked, true, "An even number of clicks lands where it started")
         }
 
-        try await scenario("AdversarialNotesQAE2ETests.testLinkSchemesTypedThroughCommandKAreRefusedExceptWebAndMail") {
+        try scenario("AdversarialNotesQAE2ETests.testLinkSchemesTypedThroughCommandKAreRefusedExceptWebAndMail") {
             let window = relaunchSession(storageID: nil, arguments: light)
             let browser = try browser
             let id = try XCTUnwrap(browser.newNote())
@@ -924,7 +924,7 @@ extension NotesE2ETests {
     /// [testEditorKeysDontTriggerBrowserShortcutsAndBrowserKeysStillWork] 
     /// [testPageOnlyShortcutsAndCommandsAreSilentOnANote] 
     func testEditorKeysAndPageOnlyShortcuts() async throws {
-        try await scenario("AdversarialNotesQAE2ETests.testEditorKeysDontTriggerBrowserShortcutsAndBrowserKeysStillWork") {
+        try scenario("AdversarialNotesQAE2ETests.testEditorKeysDontTriggerBrowserShortcutsAndBrowserKeysStillWork") {
             let window = relaunchSession(storageID: nil, arguments: light)
             let browser = try browser
             let workspace = try workspace
@@ -951,7 +951,7 @@ extension NotesE2ETests {
             browser.commandBar.dismiss()
         }
 
-        try await scenario("AdversarialNotesQAE2ETests.testPageOnlyShortcutsAndCommandsAreSilentOnANote") {
+        try scenario("AdversarialNotesQAE2ETests.testPageOnlyShortcutsAndCommandsAreSilentOnANote") {
             let window = relaunchSession(storageID: nil, arguments: light)
             let browser = try browser
             let workspace = try workspace
@@ -998,7 +998,7 @@ extension NotesE2ETests {
         // ⌃⌘N as a real key equivalent.
         driver.sendKeyEquivalent(characters: "n", modifierFlags: [.control, .command], keyCode: 45, in: incognitoWindow)
         // Menu action, Command Bar command, the Workspace itself.
-        incognito.perform(.newNote)
+        _ = incognito.perform(.newNote)
         incognito.run(.newNote)
         XCTAssertNil(incognito.workspace.newNote(in: incognito.currentSpace))
         incognito.showCommandBar(.newTab)
@@ -1024,7 +1024,7 @@ extension NotesE2ETests {
     /// [testReduceMotionAndAnimatedSelectionSwitchKeepTheText] 
     /// Lessons guarded: #557.
     func testNarrowWindowReduceMotionAndAnimatedSelection() async throws {
-        try await scenario("AdversarialNotesQAE2ETests.testNarrowWindowToolbarFitsAndLightDarkLayoutWalk (#557)") {
+        try scenario("AdversarialNotesQAE2ETests.testNarrowWindowToolbarFitsAndLightDarkLayoutWalk (#557)") {
             for style in ["Light", "Dark"] {
                 let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", style])
                 let browser = try browser
@@ -1057,7 +1057,7 @@ extension NotesE2ETests {
             }
         }
 
-        try await scenario("AdversarialNotesQAE2ETests.testReduceMotionAndAnimatedSelectionSwitchKeepTheText") {
+        try scenario("AdversarialNotesQAE2ETests.testReduceMotionAndAnimatedSelectionSwitchKeepTheText") {
             let window = relaunchSession(storageID: nil, arguments: light + ["--reduce-motion"])
             let browser = try browser
             let a = try XCTUnwrap(browser.newNote())

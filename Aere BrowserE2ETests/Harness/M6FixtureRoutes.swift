@@ -102,9 +102,4 @@ extension LocalHTTPFixtureServer {
 
     /// A 1×1 transparent GIF.
     nonisolated static let onePixelGIF = Data(base64Encoded: "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")!
-
-    nonisolated static func m6Escaped(_ string: String) -> String {
-        string.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
-    }
 }

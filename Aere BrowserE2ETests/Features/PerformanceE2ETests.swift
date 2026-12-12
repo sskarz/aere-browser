@@ -41,9 +41,9 @@ final class PerformanceE2ETests: AereE2ETestCase {
     ///
     /// Merged from: MemoryPressureSmokeE2ETests.testBatchSizes, MemoryPressureSmokeE2ETests.testPressureUnloadsLeastRecentlyUsedBackgroundTabsInBatches, MemoryPressureSmokeE2ETests.testPressureNeverUnloadsShownOrBusyTabs, MemoryPressureSmokeE2ETests.testPressureReachesIncognitoTabs.
     func testMemoryPressureUnloadsInBatchesNeverShownOrBusyTabs() async throws {
-        try scenario("MemoryPressureSmokeE2ETests.testBatchSizes") {
+        scenario("MemoryPressureSmokeE2ETests.testBatchSizes") {
             defer { try? self.endSimulatedMemoryPressure() }
-            try self.mpr_BatchSizes()
+            self.mpr_BatchSizes()
         }
         try await scenario("MemoryPressureSmokeE2ETests.testPressureUnloadsLeastRecentlyUsedBackgroundTabsInBatches") {
             try self.resetScenarioState()

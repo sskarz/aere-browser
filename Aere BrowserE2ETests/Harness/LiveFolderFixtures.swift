@@ -38,10 +38,6 @@ nonisolated final class FixtureFeed: @unchecked Sendable {
         lock.withLock { $0.body = body; $0.version += 1 }
     }
 
-    func setRaw(_ body: String) {
-        lock.withLock { $0.body = body; $0.version += 1 }
-    }
-
     /// 200 with an ETag, or 304 when the request's `If-None-Match` matches it.
     func response(for request: LocalHTTPFixtureServer.RecordedRequest) -> LocalHTTPFixtureServer.HTTPResponse {
         let (body, version) = lock.withLock { ($0.body, $0.version) }

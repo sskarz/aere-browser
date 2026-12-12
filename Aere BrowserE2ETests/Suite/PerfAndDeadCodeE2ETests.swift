@@ -587,7 +587,7 @@ final class PerfAndDeadCodeE2ETests: AereE2ETestCase {
         HistoryVectorIndex.dwellOverride = 0.2
         relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
         let store = try XCTUnwrap(AereAppController.shared.store)
-        let profile = try browser.currentSpace.profileID
+        _ = try browser.currentSpace.profileID
         let workspace = try XCTUnwrap(AereAppController.shared.workspace)
         _ = try await openTabAndWait(fixtureURL("/page-a?title=Early%20One"))
         _ = try await openTabAndWait(fixtureURL("/page-a?title=Early%20Two"))

@@ -171,7 +171,7 @@ final class SpaceSuggestE2ETests: AereE2ETestCase {
             XCTAssertEqual(try space(of: tabID), cooking.id, "nothing moves without a click")
         }
 
-        try await scenario("a press in the first moments is ignored (a page can't aim a click at it)") {
+        try scenario("a press in the first moments is ignored (a page can't aim a click at it)") {
             let banner = try XCTUnwrap(bannerViews(in: window).first as? TabNoticeView)
             let move = try XCTUnwrap(driver.findView(identifier: "aere.spaceSuggestMove", in: window) as? ScribbleNSButton)
             move.performClick(nil)
@@ -468,11 +468,11 @@ final class SpaceSuggestE2ETests: AereE2ETestCase {
         let suggest = try controller()
         let second = try XCTUnwrap(AereAppController.shared.openBrowserWindow())
         let secondWindow = try XCTUnwrap(second.window)
-        try second.switchToSpace(travel.id)
+        second.switchToSpace(travel.id)
         let first = try browser  // the first window
         XCTAssertTrue(first !== second)
 
-        let tab = try first.openTab(url: page("Fixing a Swift compiler bug", id: "two1"))
+        let tab = first.openTab(url: page("Fixing a Swift compiler bug", id: "two1"))
         _ = try await expectBanner(in: window)
         XCTAssertTrue(driver.findViews(identifier: "aere.spaceSuggestBanner", in: secondWindow).isEmpty, "the other window shows another Space")
         XCTAssertEqual(bannerViews(in: window).count, 1)
@@ -568,7 +568,7 @@ final class SpaceSuggestE2ETests: AereE2ETestCase {
         let store = try XCTUnwrap(AereAppController.shared.store)
         let ghost = UUID()
         store.saveSpaceSuggestMemoryJSON(#"{"moves":{"a.example":{"x":1}},"never":[],"recent":["a.example"]}"#, profileID: ghost)
-        let real = try cooking.profileID
+        let real = cooking.profileID
         store.saveSpaceSuggestMemoryJSON(#"{"moves":{},"never":["b.example"],"recent":["b.example"]}"#, profileID: real)
         _ = await store.spaceSuggestMemoryJSON(profileID: ghost)  // ordered behind the writes
         _ = try startSuggest(storageID: storageID, seed: false)

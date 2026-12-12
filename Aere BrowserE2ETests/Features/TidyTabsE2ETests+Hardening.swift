@@ -198,7 +198,7 @@ extension TidyTabsE2ETests {
             XCTAssertTrue(driver.pressElement(identifier: "aere.tidyTabsButton", in: win))
             driver.sendKeyEquivalent(characters: "t", modifierFlags: [.control, .command], keyCode: 17, in: win)
             XCTAssertFalse(controller.tidy.isRunning)
-            controller.perform(.tidyTabs)
+            _ = controller.perform(.tidyTabs)
             XCTAssertTrue(controller.tidy.isRunning)
             driver.sendKeyEquivalent(characters: "t", modifierFlags: [.control, .command], keyCode: 17, in: win)
             XCTAssertFalse(controller.tidy.isRunning)
@@ -245,7 +245,7 @@ extension TidyTabsE2ETests {
             let again = await waitUntil(timeout: 5) { !controller.tidy.isRunning }
             XCTAssertTrue(again)
         }
-        try await scenario("AdversarialTidyTabsQAE2ETests.testTheKeyInAPrivateWindowRefusesWithoutARun") {
+        try scenario("AdversarialTidyTabsQAE2ETests.testTheKeyInAPrivateWindowRefusesWithoutARun") {
             tidyFresh()
             let incognito = AereAppController.shared.openIncognitoWindow()
             let win = try mainWindow(of: incognito)
@@ -304,7 +304,7 @@ extension TidyTabsE2ETests {
             let controller = try browser
             let space = try browser.currentSpace
             let changes: [(String, () -> Void)] = [
-                ("moved", { _ = self.ws.move(tabs[6].id, to: .today, parentID: nil, index: 0, in: space) }),
+                ("moved", { self.ws.move(tabs[6].id, to: .today, parentID: nil, index: 0, in: space) }),
                 ("closed", { self.ws.closeItem(tabs[5].id) }),
                 ("opened", { _ = self.ws.openTab(url: URL(string: "https://late.example/"), in: space, load: false) }),
             ]
@@ -787,7 +787,7 @@ extension TidyTabsE2ETests {
             XCTAssertEqual(embedder.embedCount, 200)
             XCTAssertTrue(fakeAI.requests.allSatisfy { [AITask.tidyName.id, AITask.tidyRefine.id].contains($0.taskID) })
         }
-        try await scenario("TidyEmbeddingsE2ETests.testClusteringIsDeterministicAndRespectsTheSizeCap") {
+        scenario("TidyEmbeddingsE2ETests.testClusteringIsDeterministicAndRespectsTheSizeCap") {
             tidyFreshEmbeddings()
             let vectors = (0..<12).map { index -> [Float] in
                 var v = [Float](repeating: 0, count: 8)

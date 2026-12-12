@@ -29,13 +29,13 @@ extension SpotlightE2ETests {
         tab.load(titled)
         let pinnedID = SpotlightItem.identifier(profile: pinned.profileID, kind: .pinned, item: pinned.id)
 
-        try await scenario("(#1210) A pinned tab's page title arriving after it was indexed reaches the index") {
+        await scenario("(#1210) A pinned tab's page title arriving after it was indexed reaches the index") {
             let arrived = await waitUntil(timeout: 8) { sink.items[pinnedID]?.title == "Late Title" }
             XCTAssertTrue(arrived, "Index title: \(sink.items[pinnedID]?.title ?? "none")")
             XCTAssertEqual(sink.items.values.filter { $0.kind == .pinned }.count, 1, "Updated in place, never duplicated")
         }
 
-        try await scenario("An item moved to another Space keeps its identifier and its detail follows") {
+        await scenario("An item moved to another Space keeps its identifier and its detail follows") {
             XCTAssertTrue(sink.items[pinnedID]?.detail.hasSuffix(home.name) == true)
             workspace.unpin(pinned.id, to: home)
             workspace.move(pinned.id, to: .pinned, parentID: nil, index: nil, in: work)
@@ -53,7 +53,7 @@ extension SpotlightE2ETests {
             XCTAssertEqual(sink.items.values.filter { $0.kind == .pinned }.count, 1)
         }
 
-        try await scenario("A Space deleted with pinned tabs and a note in it removes them; a result for one only brings Aere forward") {
+        try scenario("A Space deleted with pinned tabs and a note in it removes them; a result for one only brings Aere forward") {
             let doomed = try addSpace("Doomed", in: browser)
             let doomedPin = workspace.openTab(url: fixtureURL("/doomed-pin"), in: doomed)
             workspace.pin(doomedPin.id)

@@ -117,10 +117,6 @@ final class HighlightsE2ETests: AereE2ETestCase {
         try XCTUnwrap(value, file: file, line: line)
     }
 
-    func expectNil(_ value: Any?, _ message: String = "", file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertNil(value, message, file: file, line: line)
-    }
-
     var controller: HighlightsController { HighlightsController.shared }
 
     func aereTab(_ tab: BrowserTabHandle) throws -> WebKitTab { try XCTUnwrap(tab as? WebKitTab) }
@@ -337,7 +333,7 @@ final class HighlightsE2ETests: AereE2ETestCase {
             expectEqual((await status(page))["tools"] as? Bool, false, "The button hides once used")
         }
 
-        try await scenario("A reload anchors both again") {
+        await scenario("A reload anchors both again") {
             web.reload()
             _ = await waitForLoad(of: tab)
             let back = await waitUntilAsync(timeout: 6) {
@@ -510,7 +506,7 @@ final class HighlightsE2ETests: AereE2ETestCase {
             XCTAssertEqual(controller.record(second)?.pageKey, keyB)
         }
 
-        try await scenario("Back (popstate) shows the first view's highlight again") {
+        await scenario("Back (popstate) shows the first view's highlight again") {
             web.goBack()
             let back = await waitUntilAsync(timeout: 4) {
                 let s = await self.status(page)
@@ -578,7 +574,7 @@ final class HighlightsE2ETests: AereE2ETestCase {
             XCTAssertEqual(frameHasScript, "undefined")
         }
 
-        try await scenario("Forged messages are refused natively") {
+        await scenario("Forged messages are refused natively") {
             let before = controller.rejectedMessages
             _ = await page.evaluateInAereWorld("""
                 const h = window.webkit.messageHandlers.aereHighlights;
@@ -651,7 +647,7 @@ final class HighlightsE2ETests: AereE2ETestCase {
         let browser = try browser
         let window = try XCTUnwrap(browser.window)
 
-        try await scenario("Right-click ▸ Show Highlights… lists both; Send to Note") {
+        try scenario("Right-click ▸ Show Highlights… lists both; Send to Note") {
             try choosePageMenuItem("aere.menu.showHighlights", for: tab, in: browser)
             let card = try XCTUnwrap(browser.highlightsCard)
             XCTAssertEqual(card.records.map(\.id), [a, b])
@@ -671,7 +667,7 @@ final class HighlightsE2ETests: AereE2ETestCase {
             XCTAssertTrue(card.noticeText.contains("Sent to the note"))
         }
 
-        try await scenario("Add All to Sketchbook ▸ New Sketchbook: a text card per quote with its source") {
+        try scenario("Add All to Sketchbook ▸ New Sketchbook: a text card per quote with its source") {
             let card = try XCTUnwrap(browser.highlightsCard)
             _ = card
             try choose("aere.highlightsEasel.new", inPicker: "aere.highlightsAddAllToEasel", in: window)
@@ -772,7 +768,7 @@ final class HighlightsE2ETests: AereE2ETestCase {
             expectEqual(await store?.highlightCount(profileID: made.profile.id), 0)
         }
 
-        try await scenario("With a Sketchbook selected there is no page to act on") {
+        try scenario("With a Sketchbook selected there is no page to act on") {
             _ = try XCTUnwrap(normal.newEasel())
             let refused = normal.highlightsTargetTab
             XCTAssertNil(refused)

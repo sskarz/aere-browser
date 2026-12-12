@@ -273,7 +273,7 @@ extension AgentDriverE2ETests {
         _ = try await pageValue("console.log('hello ring'); 0", in: tab)
         _ = try await agentDriver.console(id(tab), since: nil)
         let state = try XCTUnwrap(agentDriver.state(of: tab))
-        weak var weakState = state
+        weak let weakState = state
         await agentDriver.detach(id(tab))
         XCTAssertNil(agentDriver.state(of: tab))
         let disarmed = try await pageString("""

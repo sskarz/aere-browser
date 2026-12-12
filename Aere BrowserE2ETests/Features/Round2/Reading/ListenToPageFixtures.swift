@@ -20,8 +20,6 @@ enum ListenToPageFixtures {
 
     /// What a listener hears, in order: the title, then each block's sentences.
     static let expectedSentences = [title] + p1 + p2 + [heading] + p3 + [item] + p4
-    /// Paragraph starts (sentence indexes) for the skip buttons: title, p1, p2, heading, p3, item, p4.
-    static let paragraphStarts = [0, 1, 3, 5, 6, 8, 9]
 
     static let furnitureMarkers = ["NAVTEXT", "HEADERNAV", "COOKIEBAR", "ASIDETEXT", "SHAREBAR", "HIDDENTEXT", "SRONLY",
                                    "FOOTERTEXT", "By Ada North", "Accept all", "CRUMBNAV"]

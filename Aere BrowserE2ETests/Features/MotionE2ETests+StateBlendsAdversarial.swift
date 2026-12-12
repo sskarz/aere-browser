@@ -423,7 +423,7 @@ extension MotionE2ETests {
         at(0.4)
         driver.pressKey("\u{1b}", keyCode: 53, in: window)
         XCTAssertNil(browser.spaceColorPreview, "Esc reverts the preview at once, not when the fade ends")
-        XCTAssertNil(try workspace.space(home.id)?.color)
+        XCTAssertNil(workspace.space(home.id)?.color)
         AereMotion.finishAll()
         XCTAssertNil(driver.findView(identifier: "aere.spaceColorPicker", in: window))
     }

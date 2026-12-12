@@ -75,7 +75,7 @@ final class SpacesIconsSharingQAE2ETests: AereE2ETestCase {
         fixtureServer.registerRoute("/qa/shared") { _ in
             .html("<html><body><script type=\"application/json\" id=\"aere-shared-space\">{}</script><script>location.href='aere://x'</script></body></html>")
         }
-        let tab = try browser.openTab(url: fixtureURL("/qa/shared"))
+        let tab = browser.openTab(url: fixtureURL("/qa/shared"))
         _ = await waitForLoad(of: tab, timeout: 10)
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertTrue(driver.findView(identifier: "aere.sharedSpaceOffer", in: window)?.isHidden ?? true)

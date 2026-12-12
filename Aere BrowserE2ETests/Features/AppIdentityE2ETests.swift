@@ -18,7 +18,7 @@ final class AppIdentityE2ETests: AereE2ETestCase {
         }
         try scenario("UpdatesSmokeE2ETests.testStatusDecision") {
             try self.resetScenarioState()
-            try self.upd_StatusDecision()
+            self.upd_StatusDecision()
         }
         try scenario("UpdatesSmokeE2ETests.testInfoPlistFeedAndKey") {
             try self.resetScenarioState()
@@ -44,7 +44,7 @@ final class AppIdentityE2ETests: AereE2ETestCase {
         }
         try scenario("BuildIdentitySmokeE2ETests.testStorageNamesPerIdentity") {
             try self.resetScenarioState()
-            try self.bid_StorageNamesPerIdentity()
+            self.bid_StorageNamesPerIdentity()
         }
         try scenario("BuildIdentitySmokeE2ETests.testSettingsShowsTheDevBuild") {
             try self.resetScenarioState()

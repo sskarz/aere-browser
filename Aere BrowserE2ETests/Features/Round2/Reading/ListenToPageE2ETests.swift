@@ -383,7 +383,7 @@ final class ListenToPageE2ETests: AereE2ETestCase {
             XCTAssertTrue(stopped, "Closing the Fold stops Listen")
         }
 
-        try await scenario("Sketchbook selected: nothing to read") {
+        scenario("Sketchbook selected: nothing to read") {
             _ = browser.newEasel()
             XCTAssertFalse(ListenToPage.perform(in: browser), "A Sketchbook has no page to read")
             XCTAssertNil(listen.speakingTabID)

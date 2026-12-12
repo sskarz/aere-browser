@@ -181,7 +181,7 @@ extension AgentSettingsE2ETests {
             XCTAssertEqual(qaProblem("chatgpt", window), "", "cancelling is not an error")
         }
 
-        try await scenario("a sign-in denied in the browser says so and leaves nothing stored") {
+        await scenario("a sign-in denied in the browser says so and leaves nothing stored") {
             fixture.mode = .deny
             credentials.openURL = { url in
                 let session = URLSession(configuration: .ephemeral)
@@ -195,7 +195,7 @@ extension AgentSettingsE2ETests {
             fixture.mode = .approve
         }
 
-        try await scenario("no view shows a token, refresh token or key after all of that") {
+        scenario("no view shows a token, refresh token or key after all of that") {
             for text in qaAllStrings(section) {
                 XCTAssertFalse(text.contains("0123456789ABCDEF"))
                 XCTAssertFalse(text.contains("replacement-key"))

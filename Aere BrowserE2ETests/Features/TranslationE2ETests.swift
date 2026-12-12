@@ -771,7 +771,7 @@ final class TranslationE2ETests: AereE2ETestCase {
         XCTAssertTrue(pickerItems("aere.translateTargetPicker", in: window).contains("aere.translateTarget.es"))
         XCTAssertFalse(pickerItems("aere.translateTargetPicker", in: window).contains("aere.translateTarget.fr"), "Not the page's own language")
 
-        try press("aere.translateConfirmButton", in: window)
+        press("aere.translateConfirmButton", in: window)
         let translated = await waitForPhase(.translated, of: tab)
         XCTAssertTrue(translated)
         XCTAssertEqual(status(in: window), "Translated from French to English.")
@@ -815,7 +815,7 @@ final class TranslationE2ETests: AereE2ETestCase {
         XCTAssertLessThanOrEqual(fake.counters.largestBatch, PageTranslationManager.batchItems)
         await saveComposedSnapshot(window: window, "m12d-translated-card-light")
 
-        try press("aere.translateShowOriginalButton", in: window)
+        press("aere.translateShowOriginalButton", in: window)
         let restored = await waitForPhase(.original, of: tab)
         XCTAssertTrue(restored)
         let after = try await bodyHTML(tab)
@@ -826,11 +826,11 @@ final class TranslationE2ETests: AereE2ETestCase {
         XCTAssertEqual(pageTitle, "Le Chat")
 
         // Translate again, then the page changes a translated node itself: Show Original keeps the page's text.
-        try press("aere.translateConfirmButton", in: window)
+        press("aere.translateConfirmButton", in: window)
         let again = await waitForPhase(.translated, of: tab)
         XCTAssertTrue(again)
         _ = try await js("document.getElementById('h').firstChild.data = 'Page text'; 0", in: tab)
-        try press("aere.translateShowOriginalButton", in: window)
+        press("aere.translateShowOriginalButton", in: window)
         _ = await waitForPhase(.original, of: tab)
         let kept = try await text("#h", in: tab), back = try await text("#p1", in: tab)
         XCTAssertTrue(kept == "Page text" || kept == "Bonjour le monde", "The page's own change isn't overwritten by a translation")
@@ -949,7 +949,7 @@ final class TranslationE2ETests: AereE2ETestCase {
         XCTAssertTrue(empty)
 
         // View ▸ Translate Page / Show Original.
-        try browser.selectTab(id: tab.id)
+        browser.selectTab(id: tab.id)
         guard let mainMenu = NSApp.mainMenu, !mainMenu.items.isEmpty else { throw XCTSkip("The test host has no main menu") }
         func item(_ title: String) -> NSMenuItem? {
             func walk(_ menu: NSMenu) -> NSMenuItem? {
@@ -1312,7 +1312,7 @@ final class TranslationE2ETests: AereE2ETestCase {
         let ready = await waitUntil { self.card(in: window)?.model.availability == .installed }
         XCTAssertTrue(ready)
         XCTAssertEqual(self.card(in: window)?.confirmButton.isEnabled, true)
-        try press("aere.translateConfirmButton", in: window)
+        press("aere.translateConfirmButton", in: window)
         let translated = await waitForPhase(.translated, of: tab)
         XCTAssertTrue(translated)
         let h = try await text("#h", in: tab)
@@ -1334,13 +1334,13 @@ final class TranslationE2ETests: AereE2ETestCase {
         XCTAssertEqual(card.confirmButton.title, "Download and Translate")
         XCTAssertEqual(status(in: window), PageTranslationManager.downloadMessage("fr", "en"))
         XCTAssertFalse(card.settingsButton.isHidden)
-        try press("aere.translateSettingsButton", in: window)
+        press("aere.translateSettingsButton", in: window)
         XCTAssertEqual(manager.languageSettingsRequests, 1, "Recorded, never opened under tests")
         XCTAssertLessThanOrEqual(card.showOriginalButton.frame.maxX, card.confirmButton.frame.minX, "The buttons don't overlap")
         XCTAssertLessThanOrEqual(card.confirmButton.frame.maxX, card.faceRect.maxX)
         saveSnapshot(of: card, "m12d-card-download-light")
 
-        try press("aere.translateConfirmButton", in: window)
+        press("aere.translateConfirmButton", in: window)
         let translated = await waitForPhase(.translated, of: tab)
         XCTAssertTrue(translated)
         XCTAssertEqual(fake.counters.downloadRequests, ["fr>en"])
@@ -1355,7 +1355,7 @@ final class TranslationE2ETests: AereE2ETestCase {
         let german = try await open("/m12d/de-nolang", language: "de")
         let germanCard = try await openCard(in: window)
         XCTAssertEqual(germanCard.model.availability, .downloadable)
-        try press("aere.translateConfirmButton", in: window)
+        press("aere.translateConfirmButton", in: window)
         let failed = await waitUntil { self.status(in: window).hasPrefix("Couldn't download German.") }
         XCTAssertTrue(failed, "Got: \(status(in: window))")
         XCTAssertEqual(german.state.translation.phase, .original)
@@ -1386,7 +1386,7 @@ final class TranslationE2ETests: AereE2ETestCase {
         configuration.failureReason = "The translation model stopped responding."
         fake.configuration = configuration
         _ = try await openCard(in: window)
-        try press("aere.translateConfirmButton", in: window)
+        press("aere.translateConfirmButton", in: window)
         let failed = await waitForPhase(.failed, of: tab)
         XCTAssertTrue(failed)
         XCTAssertEqual(status(in: window),
@@ -1493,7 +1493,7 @@ final class TranslationE2ETests: AereE2ETestCase {
         XCTAssertTrue(incognito.availableCommands.contains(.translatePage))
         let tab = try await open("/m12d/fr", language: "fr", in: incognito)
         await expectButton("offered", in: privateWindow)
-        try press("aere.translateButton", in: privateWindow)
+        press("aere.translateButton", in: privateWindow)
         let shown = await waitUntil { self.card(in: privateWindow)?.model.availability == .installed }
         XCTAssertTrue(shown)
         let card = try XCTUnwrap(card(in: privateWindow))
@@ -1504,7 +1504,7 @@ final class TranslationE2ETests: AereE2ETestCase {
         XCTAssertNil(AereSettings.shared.translationTarget, "The choice isn't saved")
         let readyToTranslate = await waitUntil { self.card(in: privateWindow)?.model.availability == .installed }
         XCTAssertTrue(readyToTranslate)
-        try press("aere.translateConfirmButton", in: privateWindow)
+        press("aere.translateConfirmButton", in: privateWindow)
         let translated = await waitForPhase(.translated, of: tab)
         let events = (try? manager.events) ?? []
         XCTAssertTrue(translated, "\(tab.state.translation) events: \(events)")

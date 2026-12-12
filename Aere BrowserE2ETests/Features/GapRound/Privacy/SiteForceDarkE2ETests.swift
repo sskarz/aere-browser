@@ -61,7 +61,7 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
     private func luminance(_ c: (r: Double, g: Double, b: Double)) -> Double { 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b }
 
     private func mode(of tab: BrowserTabHandle) async throws -> String? {
-        try await (tab as? WebKitTab)?.evaluateInAereWorld("return window.__aereDark ? window.__aereDark.mode : 'none'") as? String
+        await (tab as? WebKitTab)?.evaluateInAereWorld("return window.__aereDark ? window.__aereDark.mode : 'none'") as? String
     }
 
     /// The id the Site Settings card gives the dark switch (the column's raw value now, camelCase once the https stream's fix lands).
@@ -422,7 +422,7 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
         let tab = browserOpen(hung)
         _ = await waitUntil { (try? self.webView(of: tab).window) != nil }
         try await Task.sleep(for: .seconds(2))
-        let pendingCSS = try await (tab as? WebKitTab)?.evaluateInAereWorld("const s = document.getElementById('aere-force-dark'); return s ? s.textContent : 'none'") as? String
+        let pendingCSS = await (tab as? WebKitTab)?.evaluateInAereWorld("const s = document.getElementById('aere-force-dark'); return s ? s.textContent : 'none'") as? String
         let hungMode = try await mode(of: tab)
         XCTAssertFalse((pendingCSS ?? "").contains("visibility"), "The pending paint is gone after 1.2 s (mode \(hungMode ?? "nil"))")
         XCTAssertNotEqual(hungMode, "pending")

@@ -36,7 +36,7 @@ extension NotesE2ETests {
     /// [testMixedSequenceComesBackInCloseOrder] 
     /// [testANoteDeletedFromTheArchiveIsSkipped] 
     func testClosedItemsStackPushesOrdersAndSkipsDeletedNotes() async throws {
-        try await scenario("NotesClosedItemsE2ETests.testCommandWOnANotePushesExactlyOneEntry") {
+        try scenario("NotesClosedItemsE2ETests.testCommandWOnANotePushesExactlyOneEntry") {
             let window = relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
             let browser = try browser
             let workspace = try XCTUnwrap(app.workspace)

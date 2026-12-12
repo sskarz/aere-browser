@@ -386,7 +386,7 @@ extension PageAIE2ETests {
             XCTAssertTrue(toggle.isHidden, "No Ask toggle in a private window")
             XCTAssertEqual(incognito.pageAI.summaryCacheHits, 0)
         }
-        try await scenario("AdversarialPageAIE2ETests.testShortcutIsRebindableAndInTheCommandBar") {
+        scenario("AdversarialPageAIE2ETests.testShortcutIsRebindableAndInTheCommandBar") {
             _ = paStart()
             XCTAssertTrue(BrowserShortcut.all.contains(.summarisePage))
             XCTAssertEqual(AereSettings.shared.shortcuts.combos(for: .summarisePage), [KeyCombo("s", [.command, .option])])

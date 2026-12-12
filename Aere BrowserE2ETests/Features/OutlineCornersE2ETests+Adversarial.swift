@@ -229,7 +229,7 @@ extension OutlineCornersE2ETests {
                 let context = NSAnimationContext.current
                 context.allowsImplicitAnimation = true
                 context.duration = 1
-                for strip in strips.subviews { (strip as? NSView)?.needsDisplay = true; strip.viewDidChangeBackingProperties() }
+                for strip in strips.subviews { strip.needsDisplay = true; strip.viewDidChangeBackingProperties() }
                 strips.frame.size.width -= 30
                 strips.layoutSubtreeIfNeeded()
                 strips.displayIfNeeded()

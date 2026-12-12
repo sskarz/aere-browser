@@ -650,7 +650,7 @@ final class ProfilesE2ETests: AereE2ETestCase {
         XCTAssertNil(browser.peek, "The Fold went with its profile")
         XCTAssertEqual(browser.currentSpaceID, personal.id)
         XCTAssertFalse(app.engine.downloads.items.contains { $0.profile?.id == made.profile.id })
-        XCTAssertTrue((app.engine as? WebKitTabEngine)?.openTabs.allSatisfy { $0.profile.id != made.profile.id } ?? false,
+        XCTAssertTrue(app.engine.openTabs.allSatisfy { $0.profile.id != made.profile.id },
                       "No web view still holds the deleted data store")
     }
 

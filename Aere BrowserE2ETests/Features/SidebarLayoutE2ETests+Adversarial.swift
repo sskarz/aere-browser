@@ -43,7 +43,7 @@ extension SidebarLayoutE2ETests {
         let dataAway = await waitUntil { pinnedRow.isAwayFromHome }
         XCTAssertTrue(dataAway, "A pinned tab showing a data: page is away from its pinned URL")
         XCTAssertTrue(browser.isAwayFromPinnedURL(item))
-        var menu = try XCTUnwrap(browser.menu(for: .item(tab.id)))
+        let menu = try XCTUnwrap(browser.menu(for: .item(tab.id)))
         XCTAssertEqual(menu.item(withIdentifier: "aere.menu.backToPinnedURL")?.isEnabled, true, "Back is offered")
         XCTAssertEqual(menu.item(withIdentifier: "aere.menu.setPinnedURL")?.isEnabled, false, "A data: page can't be home")
         XCTAssertFalse(workspace.setPinnedURLToCurrent(tab.id), "Refused for a data: page")

@@ -1129,7 +1129,7 @@ extension SpaceSwipeE2ETests {
         // 2. Cancel: smooth spring-back to 0 using settleDuration (0.10...0.25 s).
         t = 1.0
         _ = sendScrollEvent(at: point, in: window, dx: -10, dy: 0, phase: 1, t: t, base: base)
-        for i in 1...3 {
+        for _ in 1...3 {
             t += 0.05 // slow 40 pt total -> below 70.56 pt and slow -> cancels
             _ = sendScrollEvent(at: point, in: window, dx: -10, dy: 0, phase: 2, t: t, base: base)
         }

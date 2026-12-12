@@ -227,7 +227,7 @@ extension AgentSettingsE2ETests {
             rotating.delay = 0
         }
 
-        try await scenario("an unreachable endpoint fails with a message and keeps the sign-in") {
+        await scenario("an unreachable endpoint fails with a message and keeps the sign-in") {
             let store = InMemoryAgentCredentialStore()
             var config = AgentChatGPTConfig.live
             config.tokenURL = URL(string: "http://127.0.0.1:1/token")!

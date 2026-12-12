@@ -467,7 +467,7 @@ final class ReadmeMediaE2ETests: AereE2ETestCase {
         func p(_ x: CGFloat, _ y: CGFloat) -> NSPoint { canvas.board.convert(NSPoint(x: area.width * x, y: area.height * y), to: nil) }
         // Ink around the clipped page, then a line from it to where the note will go.
         let clip = try XCTUnwrap(driver.findViews(identifier: "aere.easelClipCard.", in: window).first
-            ?? canvas.board.subviews.first { ($0.accessibilityIdentifier() ?? "").hasPrefix("aere.easelClipCard.") })
+            ?? canvas.board.subviews.first { $0.accessibilityIdentifier().hasPrefix("aere.easelClipCard.") })
         let box = clip.convert(clip.bounds, to: nil)
         let centre = NSPoint(x: box.midX, y: box.midY)
         rec.camera(focus: NSPoint(x: centre.x + 160, y: centre.y - 60), zoom: 1.6, seconds: 0.8)

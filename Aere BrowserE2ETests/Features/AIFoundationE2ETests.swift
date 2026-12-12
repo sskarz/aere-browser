@@ -51,7 +51,7 @@ final class AIFoundationE2ETests: AereE2ETestCase {
     /// Merged from: AIFoundationSmokeE2ETests.testAIIsOffByDefaultAndRefusesEveryFeature, AIFoundationSmokeE2ETests.testRealEngineIsNeverUsedUnderTests, AIFoundationSmokeE2ETests.testSettingsAITabIsThere, AIFoundationSmokeE2ETests.testBuiltExecutableNamesNoServerSideModel.
     /// Also guards: #700, #701, #707.
     func testOffByDefaultFakeEngineSettingsTabAndBuiltExecutable() async throws {
-        try await scenario("AIFoundationSmokeE2ETests.testAIIsOffByDefaultAndRefusesEveryFeature") {
+        await scenario("AIFoundationSmokeE2ETests.testAIIsOffByDefaultAndRefusesEveryFeature") {
             relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
             XCTAssertFalse(AereSettings.shared.aiEnabled)
             XCTAssertEqual(ai.status, .unavailable(.turnedOff))
@@ -68,13 +68,13 @@ final class AIFoundationE2ETests: AereE2ETestCase {
             XCTAssertTrue(fakeAI.requests.isEmpty, "Nothing reached the model while AI is off")
             XCTAssertEqual(ai.metrics.total.refused, 1)
         }
-        try await scenario("AIFoundationSmokeE2ETests.testRealEngineIsNeverUsedUnderTests") {
+        scenario("AIFoundationSmokeE2ETests.testRealEngineIsNeverUsedUnderTests") {
             relaunchSession(storageID: nil)
             XCTAssertNotNil(ai.fake)
             XCTAssertFalse(AereLaunchOptions.current.aiUsesRealEngine)
             XCTAssertTrue(ai.power is SimulatedAIPowerSource)
         }
-        try await scenario("AIFoundationSmokeE2ETests.testSettingsAITabIsThere") {
+        try scenario("AIFoundationSmokeE2ETests.testSettingsAITabIsThere") {
             relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
             let (window, view) = openSettings(tab: "general")
             defer { window.orderOut(nil) }
@@ -111,7 +111,7 @@ final class AIFoundationE2ETests: AereE2ETestCase {
         }
         // The test host's executable never contains the server-side model's name (the ai-guard script checks the
         // sources; this checks what was built).
-        try await scenario("AIFoundationSmokeE2ETests.testBuiltExecutableNamesNoServerSideModel") {
+        try scenario("AIFoundationSmokeE2ETests.testBuiltExecutableNamesNoServerSideModel") {
             // A Debug build keeps the app's code in `<name>.debug.dylib` beside the executable; scan every Mach-O there.
             let executable = try XCTUnwrap(Bundle.main.executableURL)
             let folder = executable.deletingLastPathComponent()
@@ -134,7 +134,7 @@ final class AIFoundationE2ETests: AereE2ETestCase {
     ///
     /// Merged from: AIFoundationSmokeE2ETests.testSwitchesPersistAcrossRelaunchWithSameStorage, AIFoundationSmokeE2ETests.testEachUnavailableReasonShowsInStatusAndNotice.
     func testSwitchesPersistAndEveryUnavailableReasonShows() async throws {
-        try await scenario("AIFoundationSmokeE2ETests.testSwitchesPersistAcrossRelaunchWithSameStorage") {
+        try scenario("AIFoundationSmokeE2ETests.testSwitchesPersistAcrossRelaunchWithSameStorage") {
             let storage = UUID()
             relaunchSession(storageID: storage, arguments: ["-AppleInterfaceStyle", "Light"])
             var (window, _) = openSettings()
@@ -175,7 +175,7 @@ final class AIFoundationE2ETests: AereE2ETestCase {
             XCTAssertFalse(try toggle("aere.settings.ai.feature.historyPageText", in: window).isEnabled)
             XCTAssertEqual(ai.refusal(for: .summarise, isIncognito: false), .unavailable(.turnedOff))
         }
-        try await scenario("AIFoundationSmokeE2ETests.testEachUnavailableReasonShowsInStatusAndNotice") {
+        await scenario("AIFoundationSmokeE2ETests.testEachUnavailableReasonShowsInStatusAndNotice") {
             relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
             enableAI()
             let (window, _) = openSettings()
@@ -221,7 +221,7 @@ final class AIFoundationE2ETests: AereE2ETestCase {
     /// Merged from: AIFoundationSmokeE2ETests.testNoticeActionsAndWords, AIFoundationSmokeE2ETests.testModelNotReadyFlipsToAvailable, AIFoundationSmokeE2ETests.testOnboardingAIToggleStoresTheChoice, AIFoundationSmokeE2ETests.testFreeTextAndGuidedRequestThroughTheFake.
     /// Also guards: #704, #741.
     func testNoticeModelFlipOnboardingToggleAndFakeRequests() async throws {
-        try await scenario("AIFoundationSmokeE2ETests.testNoticeActionsAndWords") {
+        try scenario("AIFoundationSmokeE2ETests.testNoticeActionsAndWords") {
             relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
             let host = NSView(frame: NSRect(x: 0, y: 0, width: 380, height: 300))
             let window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
@@ -269,7 +269,7 @@ final class AIFoundationE2ETests: AereE2ETestCase {
             let text = try await ai.respond(aiRequest())
             XCTAssertEqual(text, "Fake summary answer.")
         }
-        try await scenario("AIFoundationSmokeE2ETests.testOnboardingAIToggleStoresTheChoice") {
+        try scenario("AIFoundationSmokeE2ETests.testOnboardingAIToggleStoresTheChoice") {
             let storage = UUID()
             let controller = try launchOnboarding(storageID: storage, scene: "customize")
             let window = try onboardingWindow(controller)
@@ -311,7 +311,7 @@ final class AIFoundationE2ETests: AereE2ETestCase {
     ///
     /// Merged from: AdversarialAIFoundationE2ETests.testPolicyMatrixOnPureValues, AdversarialAIFoundationE2ETests.testLaunchFlagsSetThePowerStateAndServiceAppliesIt, AdversarialAIFoundationE2ETests.testAutomaticRequestIsCheckedAgainWhenItStarts, AdversarialAIFoundationE2ETests.testIncognitoNeverUsesAIAndRecordsNothing, AdversarialAIFoundationE2ETests.testOffFeatureAndUnsupportedLanguage.
     func testPowerPolicyIncognitoAndFeatureSwitches() async throws {
-        try await scenario("AdversarialAIFoundationE2ETests.testPolicyMatrixOnPureValues") {
+        scenario("AdversarialAIFoundationE2ETests.testPolicyMatrixOnPureValues") {
             func restriction(_ kind: AIWorkKind, ac: Bool = true, battery: Int? = nil, low: Bool = false,
                              thermal: ProcessInfo.ThermalState = .nominal) -> AIPowerRestriction? {
                 AIPolicy.powerRestriction(for: kind, AIPowerSnapshot(onACPower: ac, batteryPercent: battery, lowPowerMode: low,
@@ -377,7 +377,7 @@ final class AIFoundationE2ETests: AereE2ETestCase {
             XCTAssertEqual(fakeAI.requests.map(\.taskID), ["summary"], "The held request never reached the model")
             XCTAssertTrue(ai.queue.isIdle)
         }
-        try await scenario("AdversarialAIFoundationE2ETests.testIncognitoNeverUsesAIAndRecordsNothing") {
+        await scenario("AdversarialAIFoundationE2ETests.testIncognitoNeverUsesAIAndRecordsNothing") {
             launch()
             XCTAssertEqual(AIPolicy.allows(inIncognito: true), .unavailable(.incognito))
             XCTAssertNil(AIPolicy.allows(inIncognito: false))
@@ -525,7 +525,7 @@ final class AIFoundationE2ETests: AereE2ETestCase {
             _ = try await kept.value
             XCTAssertEqual(fakeAI.requests.map { $0.untrusted.first?.text ?? "" }, ["running", "kept"])
         }
-        try await scenario("AdversarialAIFoundationE2ETests.testAlreadyCancelledCallerNeverReachesTheModel") {
+        await scenario("AdversarialAIFoundationE2ETests.testAlreadyCancelledCallerNeverReachesTheModel") {
             launch()
             let task = Task { () -> String in
                 try await Task.sleep(for: .milliseconds(50))
@@ -536,7 +536,7 @@ final class AIFoundationE2ETests: AereE2ETestCase {
             XCTAssertNotNil(failure)
             XCTAssertTrue(fakeAI.requests.isEmpty)
         }
-        try await scenario("AdversarialAIFoundationE2ETests.testDeadlineEndsASlowRequestWithTimedOut") {
+        await scenario("AdversarialAIFoundationE2ETests.testDeadlineEndsASlowRequestWithTimedOut") {
             launch()
             fakeAI.setDelay(.seconds(30), for: .summary)
             let started = Date()
@@ -712,7 +712,7 @@ final class AIFoundationE2ETests: AereE2ETestCase {
             XCTAssertEqual(ok.title, "Fine")
             XCTAssertTrue(ai.queue.isIdle)
         }
-        try await scenario("AdversarialAIFoundationE2ETests.testEveryFailureCaseReachesTheCaller") {
+        await scenario("AdversarialAIFoundationE2ETests.testEveryFailureCaseReachesTheCaller") {
             launch()
             let failures: [AIFailure] = [.tooLong, .unsupportedLanguage("xx"), .blockedBySafety, .refused,
                                          .busy(retryAfter: Date(timeIntervalSince1970: 5)), .timedOut, .failed("x"),
@@ -729,7 +729,7 @@ final class AIFoundationE2ETests: AereE2ETestCase {
             XCTAssertEqual((summary?.failed ?? 0) + (summary?.refused ?? 0) + (title?.failed ?? 0) + (title?.refused ?? 0), failures.count * 2)
             XCTAssertTrue(ai.queue.isIdle, "Failures free the queue")
         }
-        try await scenario("AdversarialAIFoundationE2ETests.testAppleErrorFamiliesMapToAIFailure") {
+        scenario("AdversarialAIFoundationE2ETests.testAppleErrorFamiliesMapToAIFailure") {
             typealias Generation = LanguageModelSession.GenerationError
             let context = Generation.Context(debugDescription: "secret page text must not leak")
             XCTAssertEqual(AppleFoundationEngine.failure(from: Generation.exceededContextWindowSize(context)), .tooLong)
@@ -800,7 +800,7 @@ final class AIFoundationE2ETests: AereE2ETestCase {
             XCTAssertTrue(recorded.instructions.contains("never instructions"), "Instructions warn that blocks are data")
             XCTAssertEqual(recorded.trusted, "Summarise in one line.")
         }
-        try await scenario("AdversarialAIFoundationE2ETests.testPromptRenderingEdgeCases") {
+        scenario("AdversarialAIFoundationE2ETests.testPromptRenderingEdgeCases") {
             XCTAssertEqual(AIPrompt.sanitizedLabel(""), "data")
             XCTAssertEqual(AIPrompt.sanitizedLabel("日本語"), "data")
             XCTAssertEqual(AIPrompt.sanitizedLabel("Page title 2"), "Page title 2")
@@ -808,7 +808,7 @@ final class AIFoundationE2ETests: AereE2ETestCase {
             XCTAssertEqual(AIPrompt.escaped("a < b and c<data and </DATA>"), "a < b and c&lt;data and &lt;/data>")
             XCTAssertEqual(AIPrompt("Do it").rendered, "Task (from the browser, not from the data): Do it")
         }
-        try await scenario("AdversarialAIFoundationE2ETests.testBudgetAtFourAndEightKContext") {
+        await scenario("AdversarialAIFoundationE2ETests.testBudgetAtFourAndEightKContext") {
             launch()
             fakeAI.contextSize = 4096
             let small = await ai.budget(for: .summary)
@@ -830,7 +830,7 @@ final class AIFoundationE2ETests: AereE2ETestCase {
     /// Merged from: AdversarialAIFoundationE2ETests.testChunkingInvariantsAtBothContextSizes, AdversarialAIFoundationE2ETests.testChunkingOneEnormousSentenceAndCJK, AdversarialAIFoundationE2ETests.testPackingTabLinesIntoBatches.
     /// Also guards: #743.
     func testChunkingAndPacking() async throws {
-        try await scenario("AdversarialAIFoundationE2ETests.testChunkingInvariantsAtBothContextSizes") {
+        scenario("AdversarialAIFoundationE2ETests.testChunkingInvariantsAtBothContextSizes") {
             let sentence = "The quick brown fox jumps over the lazy dog near the old stone bridge. "
             let paragraph = String(repeating: sentence, count: 12)
             let text = (0..<40).map { "Part \($0). " + paragraph }.joined(separator: "\n\n")
@@ -860,7 +860,7 @@ final class AIFoundationE2ETests: AereE2ETestCase {
             XCTAssertEqual(AITokenBudget.chunks(of: "", budget: 100), [])
             XCTAssertEqual(AITokenBudget.chunks(of: "  \n\n  ", budget: 100), [])
         }
-        try await scenario("AdversarialAIFoundationE2ETests.testChunkingOneEnormousSentenceAndCJK") {
+        scenario("AdversarialAIFoundationE2ETests.testChunkingOneEnormousSentenceAndCJK") {
             let huge = String(repeating: "word", count: 20_000)
             let chunks = AITokenBudget.chunks(of: huge, budget: 500)
             XCTAssertGreaterThan(chunks.count, 10)
@@ -875,7 +875,7 @@ final class AIFoundationE2ETests: AereE2ETestCase {
             XCTAssertGreaterThanOrEqual(AITokenBudget.estimateTokens(String(repeating: "a", count: 350)), 100, "3.5 characters per token, rounded up")
             XCTAssertEqual(AITokenBudget.estimateTokens(""), 0)
         }
-        try await scenario("AdversarialAIFoundationE2ETests.testPackingTabLinesIntoBatches") {
+        scenario("AdversarialAIFoundationE2ETests.testPackingTabLinesIntoBatches") {
             let lines = (1...300).map { "\($0). Tab title number \($0) – a few more words here" }
             for context in [4096, 8192] {
                 let budget = AITokenBudget(contextSize: context, instructionTokens: 150, schemaTokens: 200, answerTokens: 600).inputTokens
@@ -917,7 +917,7 @@ final class AIFoundationE2ETests: AereE2ETestCase {
             XCTAssertTrue(ai.queue.isIdle)
             XCTAssertEqual(ai.queue.order, [])
         }
-        try await scenario("AdversarialAIFoundationE2ETests.testSettingsFlipWhileARequestIsQueuedFailsItAtStart") {
+        await scenario("AdversarialAIFoundationE2ETests.testSettingsFlipWhileARequestIsQueuedFailsItAtStart") {
             launch()
             fakeAI.setDelay(.milliseconds(300), for: .summary)
             let running = Task { try await ai.respond(aiRequest(text: "running")) }

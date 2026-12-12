@@ -97,7 +97,7 @@ final class PopupsE2ETests: AereE2ETestCase {
         let tab = try await openTabAndWait(popupPage(auto: true))
         let web = try webView(of: tab)
 
-        try await scenario("A window the page opens on its own is blocked with a notice") {
+        await scenario("A window the page opens on its own is blocked with a notice") {
             let shown = await waitUntil(timeout: 5) { self.notice(in: window) != nil }
             XCTAssertTrue(shown, "The banner shows (blocked \(Self.blocked(tab)))")
             XCTAssertEqual(noticeCount(in: window), "1")

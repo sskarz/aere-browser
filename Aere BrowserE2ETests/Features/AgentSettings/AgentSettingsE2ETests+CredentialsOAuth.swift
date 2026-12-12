@@ -106,7 +106,7 @@ extension AgentSettingsE2ETests {
             XCTAssertNil(second, "nothing listens after the first valid callback")
         }
 
-        try await scenario("a forged state from the provider side never reaches the token endpoint (times out)") {
+        await scenario("a forged state from the provider side never reaches the token endpoint (times out)") {
             fixture.mode = .wrongState
             var config = fixture.chatGPTConfig
             config.timeout = 1.0
@@ -133,7 +133,7 @@ extension AgentSettingsE2ETests {
             XCTAssertNil(after)
         }
 
-        try await scenario("denied in the browser stores nothing") {
+        await scenario("denied in the browser stores nothing") {
             fixture.mode = .deny
             credentials.chatGPTConfig = fixture.chatGPTConfig
             await credentials.removeAllAccounts(profileID: profile)
@@ -144,7 +144,7 @@ extension AgentSettingsE2ETests {
             XCTAssertTrue(accounts.isEmpty)
         }
 
-        try await scenario("cancelling while the browser is open ends the wait at once") {
+        await scenario("cancelling while the browser is open ends the wait at once") {
             fixture.mode = .stall
             credentials.chatGPTConfig = fixture.chatGPTConfig
             let trace = BrowserTrace()
@@ -286,7 +286,7 @@ extension AgentSettingsE2ETests {
             XCTAssertEqual(token, "access-3")
         }
 
-        try await scenario("no sign-in or no refresh token") {
+        await scenario("no sign-in or no refresh token") {
             do { _ = try await refresher.accessToken(profileID: UUID()); XCTFail("no account") } catch {
                 XCTAssertEqual(error as? AgentSignInError, .noRefreshToken)
             }

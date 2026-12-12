@@ -212,7 +212,7 @@ final class PageAIE2ETests: AereE2ETestCase {
             XCTAssertEqual(request.feature, .summarise)
             XCTAssertTrue(request.untrusted.contains { $0.label == "page" && $0.text.contains("Alder Street") }, "The page text is an untrusted block")
             XCTAssertFalse(request.trusted.contains("Alder Street"), "Page text never enters the trusted task")
-            XCTAssertEqual(try windowController(window)?.pageAI.summaryRuns, 1)
+            XCTAssertEqual(windowController(window)?.pageAI.summaryRuns, 1)
         }
         try await scenario("SummarisePageSmokeE2ETests.testSecondPressClosesTheCardAndEscapeToo") {
             let window = startPageAI()
@@ -585,7 +585,7 @@ final class PageAIE2ETests: AereE2ETestCase {
     /// Merged from: AskProviderSmokeE2ETests.testBuiltInProvidersPrefillOnlyWhereDocumented, AskProviderSmokeE2ETests.testCustomTemplateIsValidatedLikeSiteSearch, AskProviderSmokeE2ETests.testSettingsPickerListsEveryProviderAndPersists.
     /// Also guards: #753, #758.
     func testAskProvidersTemplateAndSettingsPicker() async throws {
-        try await scenario("AskProviderSmokeE2ETests.testBuiltInProvidersPrefillOnlyWhereDocumented") {
+        scenario("AskProviderSmokeE2ETests.testBuiltInProvidersPrefillOnlyWhereDocumented") {
             resetAskProviderHooks()
             let question = "why is the sky blue & green?"
             let chatgpt = AskAI.destination(for: question, provider: .chatGPT, customTemplate: "")
@@ -604,7 +604,7 @@ final class PageAIE2ETests: AereE2ETestCase {
             XCTAssertNil(AskAI.destination(for: "   ", provider: .chatGPT, customTemplate: ""))
             XCTAssertNil(AskAI.destination(for: question, provider: .custom, customTemplate: ""), "Custom with no address: no row")
         }
-        try await scenario("AskProviderSmokeE2ETests.testCustomTemplateIsValidatedLikeSiteSearch") {
+        scenario("AskProviderSmokeE2ETests.testCustomTemplateIsValidatedLikeSiteSearch") {
             resetAskProviderHooks()
             relaunchSession(storageID: nil)
             let settings = AereSettings.shared

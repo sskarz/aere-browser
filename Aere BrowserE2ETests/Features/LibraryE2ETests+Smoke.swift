@@ -94,10 +94,10 @@ extension LibraryE2ETests {
     /// [testOpensByShortcutMenuAndCommandBarAndClosesByEscapeOutsideClickAndAskingAgain] 
     /// [testOpeningAndClosingAnimateThroughTheMotionTokens] 
     func testOpensByEveryRouteClosesEveryWayAndAnimates() async throws {
-        try await scenario("LibrarySmokeE2ETests.testOpensByShortcutMenuAndCommandBarAndClosesByEscapeOutsideClickAndAskingAgain") {
+        try scenario("LibrarySmokeE2ETests.testOpensByShortcutMenuAndCommandBarAndClosesByEscapeOutsideClickAndAskingAgain") {
             let window = relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
             let browser = try browser
-            let workspace = try workspace
+            _ = try workspace
 
             XCTAssertTrue(driver.sendKeyEquivalent(characters: "l", modifierFlags: [.command, .shift], in: window), "⇧⌘L is handled")
             XCTAssertNotNil(browser.libraryCard)
@@ -131,7 +131,7 @@ extension LibraryE2ETests {
             XCTAssertEqual(browser.library.openCount, 3)
         }
 
-        try await scenario("LibrarySmokeE2ETests.testOpeningAndClosingAnimateThroughTheMotionTokens") {
+        try scenario("LibrarySmokeE2ETests.testOpeningAndClosingAnimateThroughTheMotionTokens") {
             AereMotion.durationOverride = 0.4
             AereMotion.holdsClock = true
             let window = relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
@@ -199,9 +199,9 @@ extension LibraryE2ETests {
         try await scenario("LibrarySmokeE2ETests.testSearchFiltersAcrossSectionsWithRealTyping") {
             let window = relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
             let browser = try browser
-            let workspace = try workspace
-            try seedEasel("Invoice sketch", in: browser)
-            try seedEasel("Garden plan", in: browser)
+            _ = try workspace
+            _ = try seedEasel("Invoice sketch", in: browser)
+            _ = try seedEasel("Garden plan", in: browser)
             try seedNote("Invoice notes\nsend by friday", in: browser)
             try seedNote("Recipes\nsoup", in: browser)
             try seedCapture("Invoice screenshot", in: browser)
@@ -367,7 +367,7 @@ extension LibraryE2ETests {
         try await scenario("LibrarySmokeE2ETests.testDownloadsOpenRevealAndRemoveFromTheList") {
             let window = relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
             let browser = try browser
-            let workspace = try workspace
+            _ = try workspace
             let engine = try engine
             browser.openTab(url: fixtureURL("/download/sample.txt"))
             let finished = await waitUntil { engine.downloads.items.first { $0.filename == "aere-sample.txt" }?.status == .finished }
@@ -386,10 +386,10 @@ extension LibraryE2ETests {
             XCTAssertTrue(engine.downloads.items.isEmpty)
         }
 
-        try await scenario("LibrarySmokeE2ETests.testIncognitoListsOnlyItsOwnDownloads") {
+        try scenario("LibrarySmokeE2ETests.testIncognitoListsOnlyItsOwnDownloads") {
             let window = relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
             let normal = try browser
-            try seedEasel("Private? no", in: normal)
+            _ = try seedEasel("Private? no", in: normal)
             _ = window
             let incognito = AereAppController.shared.openIncognitoWindow()
             let incognitoWindow = try XCTUnwrap(incognito.window)
@@ -439,9 +439,9 @@ extension LibraryE2ETests {
     func testEverySectionIsLaidOutInLightAndDark() async throws {
         let window = relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
         let browser = try browser
-        let workspace = try workspace
+        _ = try workspace
         let engine = try engine
-        try seedEasel("Sketch", in: browser)
+        _ = try seedEasel("Sketch", in: browser)
         try seedNote("Shopping\nmilk eggs bread", in: browser)
         try seedCapture("Red square", in: browser, url: "http://localhost/a")
         try seedCapture("Another", in: browser)

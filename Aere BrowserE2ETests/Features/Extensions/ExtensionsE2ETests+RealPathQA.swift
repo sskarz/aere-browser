@@ -577,18 +577,18 @@ extension ExtensionsE2ETests {
                 "manifest.json": "{ \"manifest_version\": 3, \"name\": \"\(name)\", \"version\": \"1.0\", \"permissions\": [\"storage\"] }",
             ])
             let record = try await installAndAllow(folder, named: name, in: browser)
-            let context = try XCTUnwrap(try manager.context(for: record.id))
+            let context = try XCTUnwrap(manager.context(for: record.id))
             XCTAssertEqual(context.baseURL, ExtensionManager.baseURL(for: record.id))
             XCTAssertEqual(context.baseURL.absoluteString, "webkit-extension://\(record.id.uuidString.lowercased())/")
             XCTAssertTrue(seen.insert(context.baseURL.absoluteString).inserted, "Two extensions share an origin")
             // Off and on keeps it.
             let registry = try XCTUnwrap(AereAppController.shared.workspace?.extensions)
             registry.setEnabled(record.id, false)
-            _ = await waitUntil(timeout: 5) { (try? manager.context(for: record.id)) == nil }
+            _ = await waitUntil(timeout: 5) { manager.context(for: record.id) == nil }
             registry.setEnabled(record.id, true)
-            let back = await waitUntil(timeout: 8) { (try? manager.context(for: record.id)) != nil }
+            let back = await waitUntil(timeout: 8) { manager.context(for: record.id) != nil }
             XCTAssertTrue(back)
-            XCTAssertEqual(try manager.context(for: record.id)?.baseURL, ExtensionManager.baseURL(for: record.id))
+            XCTAssertEqual(manager.context(for: record.id)?.baseURL, ExtensionManager.baseURL(for: record.id))
         }
     }
 

@@ -313,7 +313,7 @@ extension ContentBlockingE2ETests {
         let services = try services()
         let browser = try browser
         let workspace = try workspace
-        try workspace.contentBlocking.setFilterListsEnabled(true)
+        workspace.contentBlocking.setFilterListsEnabled(true)
         let active = await waitForActiveLists(services)
         XCTAssertTrue(active)
 

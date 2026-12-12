@@ -51,7 +51,7 @@ extension LiveFoldersE2ETests {
     /// [testDeepNestingTooMuchTextAndNonFeedsAreRefused] 
     /// Lessons guarded: #565.
     func testParserKeepsOneLinePlainTitlesWebLinksAndRefusesEntitiesAndDeepNesting() async throws {
-        try await scenario("AdversarialLiveFoldersE2ETests.testTitlesAreOneLinePlainTextWithoutControlOrBidiCharacters (#66)") {
+        try scenario("AdversarialLiveFoldersE2ETests.testTitlesAreOneLinePlainTextWithoutControlOrBidiCharacters (#66)") {
             let hostile = "  Hello\u{202E}\u{7F}\u{85}\u{200B} <b>World</b>\n\tsecond &amp; &lt;i&gt;line&lt;/i&gt; &#x41;&#66; \u{2028}end  "
             let xml = rss("<item><title><![CDATA[\(hostile)]]></title><link>https://a.test/1</link></item>")
             let feed = try parse(xml).get()
@@ -67,7 +67,7 @@ extension LiveFoldersE2ETests {
             XCTAssertEqual(empty.items.first?.title, "host.test")
         }
 
-        try await scenario("AdversarialLiveFoldersE2ETests.testOnlyWebLinksSurviveAndRelativeOnesResolveAgainstTheFeed") {
+        try scenario("AdversarialLiveFoldersE2ETests.testOnlyWebLinksSurviveAndRelativeOnesResolveAgainstTheFeed") {
             _ = relaunchSession(storageID: nil)  // fresh session, like the separate test had
             let items = [
                 "<item><title>js</title><link>javascript:alert(1)</link></item>",
@@ -87,7 +87,7 @@ extension LiveFoldersE2ETests {
             XCTAssertEqual(urls["creds"], "https://a.test/p", "Credentials never reach a row")
         }
 
-        try await scenario("AdversarialLiveFoldersE2ETests.testAtomPicksTheAlternateLinkThenTheFirstAndHandlesXHTMLTitles") {
+        try scenario("AdversarialLiveFoldersE2ETests.testAtomPicksTheAlternateLinkThenTheFirstAndHandlesXHTMLTitles") {
             _ = relaunchSession(storageID: nil)  // fresh session, like the separate test had
             let xml = """
             <?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><title>A</title>
@@ -102,7 +102,7 @@ extension LiveFoldersE2ETests {
             XCTAssertEqual(feed.items.map(\.guid), ["urn:2", "urn:1", "urn:3"])
         }
 
-        try await scenario("AdversarialLiveFoldersE2ETests.testEntityDeclarationsAreRefusedInEveryEncoding") {
+        try scenario("AdversarialLiveFoldersE2ETests.testEntityDeclarationsAreRefusedInEveryEncoding") {
             _ = relaunchSession(storageID: nil)  // fresh session, like the separate test had
             let bomb = """
             <?xml version="1.0"?><!DOCTYPE lolz [<!ENTITY lol "lol"><!ENTITY lol2 "&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;">
@@ -117,7 +117,7 @@ extension LiveFoldersE2ETests {
             XCTAssertEqual(error, .forbidden("entity declarations"))
         }
 
-        try await scenario("AdversarialLiveFoldersE2ETests.testDeepNestingTooMuchTextAndNonFeedsAreRefused") {
+        scenario("AdversarialLiveFoldersE2ETests.testDeepNestingTooMuchTextAndNonFeedsAreRefused") {
             _ = relaunchSession(storageID: nil)  // fresh session, like the separate test had
             let deep = String(repeating: "<a>", count: 200) + String(repeating: "</a>", count: 200)
             XCTAssertEqual(parse("<?xml version=\"1.0\"?><rss version=\"2.0\"><channel>\(deep)</channel></rss>"), .failure(.tooDeep))
@@ -133,7 +133,7 @@ extension LiveFoldersE2ETests {
     /// [testAThousandItemsKeepTheNewest25AndParseStopsAt500] 
     /// [testAThousandItemFeedBecomesTwentyFiveRowsAndHostileTitlesAreCleanInTheSidebar] 
     func testAThousandItemFeedsKeepTheNewest25() async throws {
-        try await scenario("AdversarialLiveFoldersE2ETests.testAThousandItemsKeepTheNewest25AndParseStopsAt500") {
+        try scenario("AdversarialLiveFoldersE2ETests.testAThousandItemsKeepTheNewest25AndParseStopsAt500") {
             let items = (1...1000).map { index in
                 "<item><title>Item \(index)</title><link>https://a.test/\(index)</link><pubDate>\(FixtureFeed.rfc822(index))</pubDate></item>"
             }.joined()

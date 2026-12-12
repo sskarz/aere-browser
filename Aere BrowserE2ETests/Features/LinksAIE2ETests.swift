@@ -252,7 +252,7 @@ final class LinksAIE2ETests: AereE2ETestCase {
             XCTAssertEqual(fakeAI.requests.first?.taskID, "linkPreview")
             controller.dismiss()
         }
-        try await scenario("LinkPreviewSmokeE2ETests.testHoverWithoutShiftOrWithOtherModifiersDoesNothing") {
+        try scenario("LinkPreviewSmokeE2ETests.testHoverWithoutShiftOrWithOtherModifiersDoesNothing") {
             resetLinksAI()
             fixtureServer.clearRequests()
             let (_, _, controller) = try lpStart()
@@ -791,7 +791,7 @@ final class LinksAIE2ETests: AereE2ETestCase {
             XCTAssertEqual(controller.service.fetchCount, 0)
             XCTAssertTrue(fakeAI.requests.isEmpty)
         }
-        try await scenario("AdversarialLinksAIE2ETests.testTheLoopbackSwitchCannotBeTurnedOnOutsideTheTestHost") {
+        scenario("AdversarialLinksAIE2ETests.testTheLoopbackSwitchCannotBeTurnedOnOutsideTheTestHost") {
             resetLinksAI()
             fixtureServer.clearRequests()
             // The guard reads the test configuration the XCTest host always has; the switch is a plain static otherwise.
@@ -974,7 +974,7 @@ final class LinksAIE2ETests: AereE2ETestCase {
     ///
     /// Merged from: AdversarialLinksAIE2ETests.testAskQuestionsWithOddTextAreEncodedNotInterpreted, AdversarialLinksAIE2ETests.testHistoryIndexIgnoresEmptyAndHugeTitles, AdversarialLinksAIE2ETests.testRealHoverCallbackIsAGuardedPrivateSelector.
     func testOddAskTextHugeTitlesAndPrivateHoverSelector() async throws {
-        try await scenario("AdversarialLinksAIE2ETests.testAskQuestionsWithOddTextAreEncodedNotInterpreted") {
+        scenario("AdversarialLinksAIE2ETests.testAskQuestionsWithOddTextAreEncodedNotInterpreted") {
             resetLinksAI()
             fixtureServer.clearRequests()
             relaunchSession(storageID: nil)

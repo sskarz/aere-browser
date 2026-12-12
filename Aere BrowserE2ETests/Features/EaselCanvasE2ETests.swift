@@ -143,10 +143,6 @@ final class EaselCanvasE2ETests: AereE2ETestCase {
         return (browser, window, try shownCanvas(in: window))
     }
 
-    func windowFrame_QA(of card: EaselCardView) -> CGRect? {
-        card.superview == nil ? nil : card.convert(card.bounds, to: nil)
-    }
-
     func mouse_QA(_ type: NSEvent.EventType, _ point: NSPoint, in window: NSWindow, time: Double = 0) {
         let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
                                        timestamp: ProcessInfo.processInfo.systemUptime + time,
