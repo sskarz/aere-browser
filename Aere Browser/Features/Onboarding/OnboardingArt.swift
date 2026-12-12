@@ -63,6 +63,9 @@ enum OnboardingArt {
             header(p, t, title: "Bring your bookmarks along.", body: state.importSubtitle)
         case .customize:
             header(p, t, title: "Make it yours.", body: "All optional. You can change every choice later in Settings.")
+        case .agents:
+            header(p, t, title: "Set up your agents.",
+                   body: "Aere looked for coding agents on this Mac. It connects them so they can browse for you, only on sites you allow.")
         case .done: done(p, t, state: state)
         }
     }

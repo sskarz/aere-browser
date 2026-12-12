@@ -837,6 +837,7 @@ final class AereAppController {
         }
         // (M18) Feature rows of the Customize step (Agents may open Settings ▸ Agents), after the browser window.
         for row in controller.customizePanel.extraRows { row.onboardingDidFinish(completed: outcome == .finished) }
+        controller.agentsStep?.onboardingDidFinish(completed: outcome == .finished && controller.includesAgentsStep)
         controller.window?.orderOut(nil)
         controller.window?.close()
     }

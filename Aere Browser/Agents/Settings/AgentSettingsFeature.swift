@@ -31,5 +31,6 @@ enum AgentSettingsFeature {
         guard !isInstalled else { return }
         isInstalled = true
         OnboardingCustomizePanel.extraRowFactories.append { AgentsOnboardingRow.makeRow() }
+        OnboardingAgentsStepFactory.make = { AgentsOnboardingStep.make() }
     }
 }

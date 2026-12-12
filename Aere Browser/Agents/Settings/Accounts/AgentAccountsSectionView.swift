@@ -32,6 +32,8 @@ import Foundation
 final class AgentAccountsSectionView: NSView, NSTextFieldDelegate {
     /// The page calls this after its own layout changes; the section calls `onNeedsRelayout` when its height changes.
     var onNeedsRelayout: (() -> Void)?
+    /// (2026-12-12) The OpenAI mark before "ChatGPT plan".
+    private let chatGPTLogo = AgentBrandLogoView(logo: .openai, size: 18)
 
     private final class Row {
         let option: AgentAccountOption
@@ -104,7 +106,8 @@ final class AgentAccountsSectionView: NSView, NSTextFieldDelegate {
         if part == .keys { addSubview(headerLabel) }
         for option in AgentAccountCatalog.options where Self.part(of: option) == part { buildRow(option) }
         if part == .chatGPT, let row = rows.first {
-            // One line under the Codex row: "ChatGPT plan  Not signed in  [Sign In]".
+            // One line under the Codex row: "(logo) ChatGPT plan · Not signed in   [Sign In]".
+            addSubview(chatGPTLogo)
             row.title.stringValue = "ChatGPT plan"
             row.title.font = AereTheme.nsBodyFont(size: 12.5, weight: .medium)
             row.detail.isHidden = true
@@ -421,23 +424,28 @@ final class AgentAccountsSectionView: NSView, NSTextFieldDelegate {
     private func planCompact(width: CGFloat, applying: Bool) -> CGFloat {
         func put(_ view: NSView, _ frame: NSRect) { if applying { view.frame = frame } }
         guard let row = rows.first else { return 0 }
-        let lineHeight: CGFloat = 30 + AereTheme.shadowOffset
+        // (2026-12-12) Roomy: a full-height button in the same column as the agents' Connect buttons, the text centred
+        // on it, the OpenAI mark first.
+        let buttonHeight = row.connect?.intrinsicContentSize.height ?? (30 + AereTheme.shadowOffset)
+        let lineHeight = max(36, buttonHeight + 2)
         var right = width
         if let connect = row.connect {
             let size = connect.intrinsicContentSize
-            let w = max(size.width, 96)
+            let w = max(size.width, 104)
             put(connect, NSRect(x: right - w, y: (lineHeight - size.height) / 2, width: w, height: size.height))
-            right -= w + 10
+            right -= w + 12
         }
         if !row.remove.isHidden {
             let w = row.remove.intrinsicContentSize.width
-            put(row.remove, NSRect(x: right - w, y: 0, width: w, height: lineHeight))
+            put(row.remove, NSRect(x: right - w, y: (lineHeight - buttonHeight) / 2, width: w, height: buttonHeight))
             right -= w + 10
         }
+        put(chatGPTLogo, NSRect(x: 0, y: (lineHeight - 18) / 2, width: 18, height: 18))
+        let titleX: CGFloat = 26
         let titleWidth = ceil(row.title.fittingSize.width)
         let titleHeight = ceil(row.title.fittingSize.height)
-        put(row.title, NSRect(x: 0, y: (lineHeight - titleHeight) / 2, width: titleWidth, height: titleHeight))
-        let statusX = titleWidth + 12
+        put(row.title, NSRect(x: titleX, y: (lineHeight - titleHeight) / 2, width: titleWidth, height: titleHeight))
+        let statusX = titleX + titleWidth + 10
         put(row.status, NSRect(x: statusX, y: (lineHeight - titleHeight) / 2, width: max(40, right - statusX), height: titleHeight))
         var y = lineHeight
         if !row.problem.stringValue.isEmpty {
