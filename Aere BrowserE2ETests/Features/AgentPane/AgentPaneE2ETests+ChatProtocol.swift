@@ -201,7 +201,8 @@ extension AgentPaneE2ETests {
         // A listed model from the person's Codex config stays the current one.
         do {
             let (client, log, _) = try await startFake(codex: true, ["--models", "--thread-model", "gpt-fast"], scratch: scratch)
-            let model = try XCTUnwrap(await waitOptions(log).first { $0.isModel })
+            let offered = await waitOptions(log)
+            let model = try XCTUnwrap(offered.first { $0.isModel })
             XCTAssertEqual(model.currentValue, "gpt-fast")
             try await ask(client, "settings")
             _ = await waitUntil { log.text.contains("settings:") }
@@ -211,7 +212,8 @@ extension AgentPaneE2ETests {
         // A hidden model the config names is shown (and sent) as the current one; other hidden models stay out.
         do {
             let (client, log, _) = try await startFake(codex: true, ["--models", "--thread-model", "gpt-secret"], scratch: scratch)
-            let model = try XCTUnwrap(await waitOptions(log).first { $0.isModel })
+            let offered = await waitOptions(log)
+            let model = try XCTUnwrap(offered.first { $0.isModel })
             XCTAssertEqual(model.currentValue, "gpt-secret")
             XCTAssertEqual(model.choices.map(\.value), ["gpt-fast", "gpt-deep", "gpt-secret"])
             try await ask(client, "settings")
@@ -222,7 +224,8 @@ extension AgentPaneE2ETests {
         // With an API key, or another provider, model/list is only Codex's catalog: the configured model is kept.
         for extra in [["--api-key"], ["--provider", "ollama"]] {
             let (client, log, _) = try await startFake(codex: true, ["--models", "--thread-model", "llama3"] + extra, scratch: scratch)
-            let model = try XCTUnwrap(await waitOptions(log).first { $0.isModel })
+            let offered = await waitOptions(log)
+            let model = try XCTUnwrap(offered.first { $0.isModel })
             XCTAssertEqual(model.currentValue, "llama3", "\(extra)")
             XCTAssertEqual(model.choices.last?.value, "llama3")
             try await ask(client, "settings")
@@ -233,7 +236,8 @@ extension AgentPaneE2ETests {
         // Signed in with ChatGPT on OpenAI's models, a model the plan doesn't list gives way to the account's default.
         do {
             let (client, log, _) = try await startFake(codex: true, ["--models", "--thread-model", "gpt-6.1-sol"], scratch: scratch)
-            let model = try XCTUnwrap(await waitOptions(log).first { $0.isModel })
+            let offered = await waitOptions(log)
+            let model = try XCTUnwrap(offered.first { $0.isModel })
             XCTAssertEqual(model.currentValue, "gpt-deep")
             try await ask(client, "settings")
             _ = await waitUntil { log.text.contains("settings:") }
