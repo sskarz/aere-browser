@@ -98,7 +98,15 @@ extension AgentPaneE2ETests {
     static func tinyPNG(side: Int = 8) -> Data {
         let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8, samplesPerPixel: 4,
                                    hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
-        for x in 0..<side { for y in 0..<side { rep.setColor(NSColor(srgbRed: 0.79, green: 0.16, blue: 0.16, alpha: 1), atX: x, y: y) } }
+        // Red pixels written as bytes: setColor(_:atX:y:) with an sRGB colour on this device-RGB rep leaves every pixel
+        // transparent ("Unrecognized colorspace"), which made the thumbnails look blank.
+        let bytes = rep.bitmapData!
+        for row in 0..<side {
+            for x in 0..<side {
+                let i = row * rep.bytesPerRow + x * 4
+                bytes[i] = 201; bytes[i + 1] = 41; bytes[i + 2] = 41; bytes[i + 3] = 255
+            }
+        }
         return rep.representation(using: .png, properties: [:])!
     }
 
