@@ -104,7 +104,8 @@ final class AgentPaneButton: ScribbleIconButton {
         let sink: CGFloat = isHighlighted ? 1 : 0
         let box = bounds.insetBy(dx: 2, dy: 2).offsetBy(dx: sink, dy: sink)
         ctx.addPath(ScribbleGlyph.agentTip(in: box))
-        ctx.setFillColor(AereTheme.Swatch.accent.cgColor(dark: AereTheme.Swatch.isDark(effectiveAppearance)))
+        let swatch = isEnabled ? AereTheme.Swatch.accent : AereTheme.Swatch.inkFaint
+        ctx.setFillColor(swatch.cgColor(dark: AereTheme.Swatch.isDark(effectiveAppearance)))
         ctx.fillPath()
     }
 

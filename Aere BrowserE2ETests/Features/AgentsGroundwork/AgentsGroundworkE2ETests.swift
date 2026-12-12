@@ -48,6 +48,7 @@ final class AgentsGroundworkE2ETests: AereE2ETestCase {
         AgentMarkingHooks.decorateCard = nil
         AgentMarkingHooks.decoratePill = nil
         AgentMarkingHooks.drawCursor = nil
+        AgentMarkingHooks.drawCursorAction = nil
         AgentInputHooks.userInput = nil
         AgentInputHooks.stopRequested = nil
         AgentDriverHooks.openPanel = nil

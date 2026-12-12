@@ -9,15 +9,16 @@
 //    click → on arrival it presses down and draws a hand-drawn red loop around the spot, which then fades
 //    type  → it sits on the field and writes (a small bob) while the text goes in
 //  A name chip in ink rides beside it ("Claude Code", with a dot in the session's colour). It stays a moment after
-//  the agent's last action, then fades (instant removal under Reduce Motion and the test host, no glide, no loop).
+//  the agent's last action, then fades (instant removal under Reduce Motion and the test host: no glide, no loop).
 //  Everything is Core Animation on shape layers, so the render server runs it at the display's rate.
 //
-//  `AgentNib` holds the nib's geometry, shared with the agent icon (`ScribbleGlyph.agent`) and the monitor's
-//  cursor: one nib everywhere.
+//  `AgentNib` holds the cursor nib's geometry, also drawn by the monitor's cursor. The sidebar's agent icon
+//  (`ScribbleGlyph.agent`) is the same nib drawn upright in the glyph style.
 //
 
 import AppKit
 import QuartzCore
+import SwiftUI
 
 /// The pen nib, in its own coordinates: y-down, the writing tip at the origin, the body up and to the right.
 nonisolated enum AgentNib {
@@ -178,7 +179,9 @@ final class AgentNibCursorView: NSView {
         chipText.font = AereTheme.nsBodyFont(size: 11, weight: .semibold)
         chipText.alignmentMode = .left
         chip.addSublayer(chipText)
-        nib.addSublayer(chip)
+        // A sibling of the nib (not a sublayer) so the press, bob and drop don't shake the label.
+        root.addSublayer(chip)
+        chip.opacity = 0
         nib.opacity = 0
         restyle()
         layoutChip()
@@ -191,39 +194,68 @@ final class AgentNibCursorView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        let scale = window?.backingScaleFactor ?? 2
-        chipText.contentsScale = scale
+        placeRoot()
         restyle()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        restyle()
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        placeRoot()
     }
 
     override func layout() {
         super.layout()
+        placeRoot()
+    }
+
+    /// Draw y-down in the slot's coordinates, whatever the backing layer's own flip.
+    private func placeRoot() {
         withoutActions {
-            // Draw y-down in the slot's coordinates, whatever the backing layer's own flip.
             root.isGeometryFlipped = !(layer?.contentsAreFlipped() ?? false)
             root.frame = bounds
         }
     }
 
+    /// A checkerboard image filling `size` (symmetric, so it reads the same in a flipped layer tree).
+    private static func checkerImage(size: CGSize, color: CGColor, scale: CGFloat) -> CGImage? {
+        let w = Int((size.width * scale).rounded(.up)), h = Int((size.height * scale).rounded(.up))
+        guard w > 0, h > 0, let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.scaleBy(x: scale, y: scale)
+        ScribbleTexture.fillChecker(ctx, area: CGPath(rect: CGRect(origin: .zero, size: size), transform: nil), color: color,
+                                    cell: AereTheme.checkerCell)
+        return ctx.makeImage()
+    }
+
     private func restyle() {
-        let dark = dark
+        let dark = self.dark
         let ink = AereTheme.Swatch.ink.cgColor(dark: dark)
         let card = AereTheme.Swatch.card.cgColor(dark: dark)
         let accent = AereTheme.Swatch.accent.cgColor(dark: dark)
         let scale = window?.backingScaleFactor ?? 2
-        let checker = ScribbleTexture.checker(ink, cell: AereTheme.checkerCell, scale: scale)
-            .map { NSColor(patternImage: NSImage(cgImage: $0, size: NSSize(width: AereTheme.checkerCell * 2,
-                                                                            height: AereTheme.checkerCell * 2))).cgColor }
+        let nibChecker = Self.checkerImage(size: nibShadow.bounds.size, color: ink, scale: scale)
+        let chipChecker = Self.checkerImage(size: chipShadow.bounds.size, color: ink, scale: scale)
         withoutActions {
+            chipText.contentsScale = scale
             trail.strokeColor = accent
             ring.strokeColor = accent
-            nibShadow.backgroundColor = checker ?? ink.copy(alpha: 0.5)
+            nibShadow.contentsScale = scale
+            nibShadow.contents = nibChecker
+            nibShadow.backgroundColor = nibChecker == nil ? ink.copy(alpha: 0.5) : nil
             nibFace.fillColor = card
             nibFace.strokeColor = ink
             nibSlit.strokeColor = ink
             nibHole.fillColor = ink
             nibTip.fillColor = accent
-            chipShadow.backgroundColor = checker ?? ink.copy(alpha: 0.5)
+            chipShadow.contentsScale = scale
+            chipShadow.contents = chipChecker
+            chipShadow.backgroundColor = chipChecker == nil ? ink.copy(alpha: 0.5) : nil
             chipFace.fillColor = ink
             chipFace.strokeColor = ink
             chipText.foregroundColor = AereTheme.Swatch.onInk.cgColor(dark: dark)
@@ -239,9 +271,8 @@ final class AgentNibCursorView: NSView {
             let font = AereTheme.nsBodyFont(size: 11, weight: .semibold)
             let textWidth = ceil((agentName as NSString).size(withAttributes: [.font: font]).width)
             let size = CGSize(width: textWidth + 26, height: 20)
-            // Beside the nib, a little below the tip's height, clear of the nib's body.
-            let tip = CGPoint(x: Self.tipInset.x, y: nib.bounds.height - Self.tipInset.y)
-            chip.frame = CGRect(x: tip.x + 24 * Self.nibScale, y: tip.y - 12, width: size.width, height: size.height)
+            // Beside the nib, a little below the tip's height, clear of the nib's body (placed by `moveChip`).
+            chip.bounds = CGRect(origin: .zero, size: size)
             let box = CGRect(origin: .zero, size: size)
             let face = CGPath(roundedRect: box, cornerWidth: 6, cornerHeight: 6, transform: nil)
             chipFace.path = face
@@ -253,6 +284,12 @@ final class AgentNibCursorView: NSView {
             chipDot.path = CGPath(ellipseIn: CGRect(x: 8, y: size.height / 2 - 3.5, width: 7, height: 7), transform: nil)
             chipText.frame = CGRect(x: 19, y: (size.height - 14) / 2, width: textWidth + 4, height: 15)
         }
+        restyle()
+    }
+
+    /// The chip's top-left corner for a tip at `tip`.
+    private static func chipOrigin(for tip: CGPoint) -> CGPoint {
+        CGPoint(x: tip.x + 24 * nibScale, y: tip.y - 12)
     }
 
     // MARK: Showing
@@ -262,31 +299,43 @@ final class AgentNibCursorView: NSView {
         showCount += 1
         lastAction = action
         setAccessibilityValue("\(Int(point.x.rounded())),\(Int(point.y.rounded()))")
+        // A fade-out in flight (AppKit's opacity animation on the backing layer) stops here, or it would keep playing.
+        layer?.removeAnimation(forKey: "opacity")
         alphaValue = 1
-        let from = (nib.opacity > 0 && tipPoint != nil) ? (nib.presentation()?.position ?? tipPoint!) : nil
+        let previous = tipPoint
+        let from = (nib.opacity > 0 && previous != nil) ? (nib.presentation()?.position ?? previous!) : nil
         tipPoint = point
+        // Typing right after the click that focused the field: same spot, so the nib keeps its glide and just writes.
+        let sameSpot = previous.map { hypot($0.x - point.x, $0.y - point.y) < 2 } ?? false
         lingerTimer?.invalidate()
         guard animates else {
             withoutActions {
                 nib.removeAllAnimations()
                 nib.position = point
                 nib.opacity = 1
-                if action == .click {
-                    ring.path = loopPath(around: point, seed: showCount)
-                    ring.opacity = 1
-                    ring.strokeEnd = 1
-                }
+                chip.position = Self.chipOrigin(for: point)
+                chip.opacity = 1
             }
             scheduleLinger(after: 0)
             return
         }
         var arrival: TimeInterval = 0
+        let now = CACurrentMediaTime()
+        if action == .type, sameSpot, nib.opacity > 0 {
+            // Still arriving from the click (or already there): write once it lands.
+            let landing = nib.animation(forKey: "glide").map { $0.beginTime + $0.duration - now } ?? 0
+            nib.removeAnimation(forKey: "bob")
+            write(from: now + max(0, landing))
+            scheduleLinger(after: max(0, landing))
+            return
+        }
         withoutActions {
             nib.removeAnimation(forKey: "bob")
             nib.position = point
             nib.opacity = 1
+            chip.position = Self.chipOrigin(for: point)
+            chip.opacity = 1
         }
-        let now = CACurrentMediaTime()
         if let from, hypot(point.x - from.x, point.y - from.y) > 2 {
             let distance = hypot(point.x - from.x, point.y - from.y)
             let duration = Self.glideDuration(distance: distance)
@@ -297,7 +346,16 @@ final class AgentNibCursorView: NSView {
             glide.calculationMode = .paced
             glide.duration = duration
             glide.timingFunction = ease
+            glide.beginTime = now
             nib.add(glide, forKey: "glide")
+            let chipGlide = CAKeyframeAnimation(keyPath: "position")
+            var shift = CGAffineTransform(translationX: Self.chipOrigin(for: .zero).x, y: Self.chipOrigin(for: .zero).y)
+            chipGlide.path = curve.copy(using: &shift)
+            chipGlide.calculationMode = .paced
+            chipGlide.duration = duration
+            chipGlide.timingFunction = ease
+            chipGlide.beginTime = now
+            chip.add(chipGlide, forKey: "glide")
             // The ink trail: dots appear behind the nib and dry up a beat later.
             withoutActions {
                 trail.path = curve
@@ -333,6 +391,7 @@ final class AgentNibCursorView: NSView {
             fade.duration = 0.12
             nib.add(drop, forKey: "drop")
             nib.add(fade, forKey: "fadeIn")
+            chip.add(fade, forKey: "fadeIn")
             arrival = 0.12
         }
         switch action {
@@ -340,6 +399,8 @@ final class AgentNibCursorView: NSView {
             press(at: now + arrival)
             drawLoop(around: point, at: now + arrival)
         case .type:
+            withoutActions { ring.opacity = 0 }
+            ring.removeAllAnimations()
             write(from: now + arrival)
         }
         scheduleLinger(after: arrival)
