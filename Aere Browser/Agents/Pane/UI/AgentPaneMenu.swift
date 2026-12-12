@@ -5,8 +5,9 @@
 //  (Agent pane redesign) The pane's own pop-up menus: the add menu (+), the model menu and the options menu. A paper
 //  card that rises from its button inside the pane (`aere.agentPane.menu`), not an NSMenu: tests press its rows with
 //  real clicks, and it looks like the rest of Aere. A click outside it, Esc, or picking a row that isn't a toggle
-//  closes it. Rows: section headings, plain actions ("Photos and files…  ⌘U"), choices with a red tick on the current
-//  one, and toggles that stay open (page context).
+//  closes it. Rows: section headings, plain actions, choices with a red tick on the current one, toggles that stay open
+//  (page context), and tiles: a row of small drawn icons with a word under each (the add menu's Files · Photos ·
+//  Screenshot, 2026-12-12: smaller and quicker to read than a list).
 //
 
 import AppKit
@@ -14,7 +15,7 @@ import Foundation
 import SwiftUI
 
 struct AgentPaneMenuItem {
-    enum Kind { case heading, action, choice, toggle, note }
+    enum Kind { case heading, action, choice, toggle, note, tile }
     var kind: Kind
     /// The row's identifier (`aere.agentPane.add.files`, `aere.agentPane.option.model.2`); headings have none.
     var id: String
@@ -24,6 +25,12 @@ struct AgentPaneMenuItem {
     /// Choice: the current one. Toggle: on.
     var isOn = false
     var isEnabled = true
+    /// Tile: its icon.
+    var glyph: ScribbleGlyph?
+
+    static func tile(_ id: String, _ title: String, glyph: ScribbleGlyph, help: String, isEnabled: Bool = true) -> AgentPaneMenuItem {
+        AgentPaneMenuItem(kind: .tile, id: id, title: title, detail: help, isEnabled: isEnabled, glyph: glyph)
+    }
 
     static func heading(_ title: String) -> AgentPaneMenuItem { AgentPaneMenuItem(kind: .heading, id: "", title: title) }
     static func note(_ title: String) -> AgentPaneMenuItem { AgentPaneMenuItem(kind: .note, id: "", title: title) }
@@ -70,6 +77,8 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
         switch item.kind {
         case .heading: return 24
         case .note: return 22
+        case .tile: return 52
+        case .toggle: return 28   // (2026-12-12) one line; what it sends is the tooltip
         default: return item.detail == nil ? 28 : 40
         }
     }
@@ -94,6 +103,10 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
             text.draw(at: NSPoint(x: 10, y: item.kind == .heading ? 8 : 4), withAttributes: [
                 .font: font, .foregroundColor: AereTheme.Swatch.inkSecondary.resolved(dark: dark), .kern: item.kind == .heading ? 0.6 : 0,
             ])
+            return
+        }
+        if item.kind == .tile {
+            drawTile(ctx, dark: dark)
             return
         }
         if (isHovering || isHighlighted) && isEnabled {
@@ -131,7 +144,7 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
             .font: item.kind == .choice && item.isOn ? AereTheme.nsBodyFont(size: 12.5, weight: .semibold) : Self.titleFont,
             .foregroundColor: ink, .paragraphStyle: style,
         ])
-        if let detail = item.detail {
+        if let detail = item.detail, item.kind != .toggle {
             let rect = NSRect(x: x, y: 22, width: max(0, bounds.width - x - 10), height: 14)
             (detail as NSString).draw(with: rect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: [
                 .font: Self.detailFont, .foregroundColor: AereTheme.Swatch.inkSecondary.resolved(dark: dark), .paragraphStyle: style,
@@ -143,6 +156,37 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
                 .font: Self.detailFont, .foregroundColor: AereTheme.Swatch.inkSecondary.resolved(dark: dark),
             ])
         }
+    }
+}
+
+extension AgentPaneMenuRow {
+    /// A tile: a hand-drawn icon in a soft box, its word under it.
+    fileprivate func drawTile(_ ctx: CGContext, dark: Bool) {
+        let box = bounds.insetBy(dx: 3, dy: 2)
+        if (isHovering || isHighlighted) && isEnabled {
+            ctx.addPath(CGPath(roundedRect: box, cornerWidth: 8, cornerHeight: 8, transform: nil))
+            ctx.setFillColor(AereTheme.Swatch.paper.cgColor(dark: dark))
+            ctx.fillPath()
+        }
+        let ink = (isEnabled ? AereTheme.Swatch.ink : AereTheme.Swatch.inkFaint).cgColor(dark: dark)
+        if let glyph = item.glyph {
+            let icon = CGRect(x: box.midX - 13, y: box.minY + 3, width: 26, height: 26)
+            ctx.addPath(glyph.path(in: icon, seed: AereTheme.seed(for: item.id)))
+            ctx.setStrokeColor(ink)
+            ctx.setLineWidth(1.5)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+            ctx.strokePath()
+        }
+        let style = NSMutableParagraphStyle()
+        style.alignment = .center
+        style.lineBreakMode = .byTruncatingTail
+        (item.title as NSString).draw(with: NSRect(x: box.minX, y: box.minY + 31, width: box.width, height: 15),
+                                      options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: [
+            .font: AereTheme.nsBodyFont(size: 11, weight: .medium),
+            .foregroundColor: (isEnabled ? AereTheme.Swatch.ink : AereTheme.Swatch.inkFaint).resolved(dark: dark),
+            .paragraphStyle: style,
+        ])
     }
 }
 
@@ -201,16 +245,18 @@ final class AgentPaneMenuView: FlippedDrawnView {
     @objc private func rowPressed(_ sender: AgentPaneMenuRow) { onPick?(sender.item) }
 
     var preferredWidth: CGFloat {
-        let widest = rows.map { row -> CGFloat in
+        let tiles = CGFloat(rows.filter { $0.item.kind == .tile }.count)
+        let widest = rows.filter { $0.item.kind != .tile }.map { row -> CGFloat in
             let title = (row.item.title as NSString).size(withAttributes: [.font: AgentPaneMenuRow.titleFont]).width
-            let detail = row.item.detail.map { ($0 as NSString).size(withAttributes: [.font: AgentPaneMenuRow.detailFont]).width } ?? 0
+            let detail = row.item.kind == .toggle ? 0
+                : row.item.detail.map { ($0 as NSString).size(withAttributes: [.font: AgentPaneMenuRow.detailFont]).width } ?? 0
             let shortcut: CGFloat = row.item.shortcut == nil ? 0 : 44
             return max(title + shortcut, detail) + 44
         }.max() ?? 160
-        return min(320, max(200, ceil(widest)))
+        return min(320, max(tiles > 0 ? 70 * tiles + 14 : 0, max(200, ceil(widest))))
     }
 
-    private var contentHeight: CGFloat { rows.reduce(CGFloat(8)) { $0 + $1.height(forWidth: 200) } + 8 }
+    private var contentHeight: CGFloat { placed(width: 200, apply: false) + 5 }
 
     func height(forWidth width: CGFloat) -> CGFloat { min(Self.maxHeight, contentHeight) + AereTheme.compactShadowOffset }
 
@@ -220,13 +266,32 @@ final class AgentPaneMenuView: FlippedDrawnView {
         let card = NSRect(x: 0, y: 0, width: bounds.width - off, height: bounds.height - off)
         scroll.frame = card.insetBy(dx: 3, dy: 3)
         let width = scroll.contentSize.width
-        var y: CGFloat = 5
-        for row in rows {
-            let h = row.height(forWidth: width)
-            row.frame = NSRect(x: 0, y: y, width: width, height: h)
-            y += h
-        }
+        let y = placed(width: width, apply: true)
         content.frame = NSRect(x: 0, y: 0, width: width, height: y + 5)
+    }
+
+    /// Lays the rows out top to bottom (tiles next to each other in one row); returns the bottom.
+    @discardableResult
+    private func placed(width: CGFloat, apply: Bool) -> CGFloat {
+        var y: CGFloat = 5
+        var index = 0
+        while index < rows.count {
+            let row = rows[index]
+            if row.item.kind == .tile {
+                var run: [AgentPaneMenuRow] = []
+                while index < rows.count, rows[index].item.kind == .tile { run.append(rows[index]); index += 1 }
+                let h = row.height(forWidth: width)
+                let w = (width - 8) / CGFloat(run.count)
+                if apply { for (i, tile) in run.enumerated() { tile.frame = NSRect(x: 4 + CGFloat(i) * w, y: y, width: w, height: h) } }
+                y += h + 2
+                continue
+            }
+            let h = row.height(forWidth: width)
+            if apply { row.frame = NSRect(x: 0, y: y, width: width, height: h) }
+            y += h
+            index += 1
+        }
+        return y
     }
 
     override func draw(_ dirtyRect: NSRect) {

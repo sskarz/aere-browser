@@ -40,6 +40,8 @@ nonisolated enum ScribbleGlyph: String {
     case terminal
     // (2026-12-11) The Agent pane's sidebar button: a speech bubble with a small sparkle inside.
     case agent
+    // (2026-12-12) The Agent pane's add menu: a photo (a framed hill and sun) and a screenshot (a frame's four corners).
+    case photo, screenshot
 
     /// A hand-drawn straight stroke.
     private static func stroke(_ path: CGMutablePath, _ a: CGPoint, _ b: CGPoint, seed: Int, wobble: CGFloat = 0.3) {
@@ -459,6 +461,33 @@ nonisolated enum ScribbleGlyph: String {
                 path.addQuadCurve(to: next, control: CGPoint(x: c.x + (tips[i].x + next.x - 2 * c.x) * 0.18 * wob,
                                                              y: c.y + (tips[i].y + next.y - 2 * c.y) * 0.18 * wob))
             }
+        case .photo:
+            let s = min(r.width, r.height)
+            let frame = CGRect(x: r.midX - s * 0.34, y: r.midY - s * 0.26, width: s * 0.68, height: s * 0.52)
+            path.addPath(ScribblePen.roughRoundedRect(frame, radius: s * 0.06, seed: seed, wobble: 0.3, outline: true).cgPath)
+            // A hill rising from the bottom left, and a small sun.
+            path.move(to: CGPoint(x: frame.minX + s * 0.04, y: frame.maxY - s * 0.06))
+            path.addQuadCurve(to: CGPoint(x: frame.midX + s * 0.02, y: frame.maxY - s * 0.07),
+                              control: CGPoint(x: frame.minX + s * 0.2, y: frame.midY - s * 0.06))
+            path.move(to: CGPoint(x: frame.midX - s * 0.06, y: frame.maxY - s * 0.12))
+            path.addQuadCurve(to: CGPoint(x: frame.maxX - s * 0.04, y: frame.maxY - s * 0.06),
+                              control: CGPoint(x: frame.midX + s * 0.14, y: frame.midY))
+            let sun = s * 0.1
+            path.addEllipse(in: CGRect(x: frame.maxX - s * 0.2, y: frame.minY + s * 0.08, width: sun, height: sun))
+        case .screenshot:
+            // Four corner brackets around a small dot (what's on screen now).
+            let s = min(r.width, r.height)
+            let box = CGRect(x: r.midX - s * 0.34, y: r.midY - s * 0.28, width: s * 0.68, height: s * 0.56)
+            let arm = s * 0.16
+            let corners: [(CGFloat, CGFloat, CGFloat, CGFloat)] = [(box.minX, box.minY, 1, 1), (box.maxX, box.minY, -1, 1),
+                                                                    (box.minX, box.maxY, 1, -1), (box.maxX, box.maxY, -1, -1)]
+            for (i, corner) in corners.enumerated() {
+                let p = CGPoint(x: corner.0, y: corner.1)
+                Self.stroke(path, CGPoint(x: p.x + arm * corner.2, y: p.y), p, seed: seed &+ i, wobble: 0.15)
+                Self.stroke(path, p, CGPoint(x: p.x, y: p.y + arm * corner.3), seed: seed &+ i &+ 7, wobble: 0.15)
+            }
+            let dot = s * 0.12
+            path.addEllipse(in: CGRect(x: box.midX - dot / 2, y: box.midY - dot / 2, width: dot, height: dot))
         case .magnifier:
             let s = min(r.width, r.height)
             let center = CGPoint(x: r.midX - s * 0.06, y: r.midY - s * 0.06)

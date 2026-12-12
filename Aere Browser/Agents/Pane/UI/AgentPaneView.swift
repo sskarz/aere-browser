@@ -99,7 +99,7 @@ final class AgentPaneEmptyView: FlippedView {
     let subtitle = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12), swatch: .inkSecondary, selectable: false)
     private(set) var suggestions: [ScribbleNSButton] = []
     var onSuggestion: ((String) -> Void)?
-    static let prompts = ["Summarize this page", "What are the key points here?", "Explain the selection simply"]
+    static let prompts = ["Summarize this page", "What are the key points here?", "Explain this page simply"]
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)

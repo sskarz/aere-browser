@@ -25,6 +25,10 @@ final class AgentPaneController {
     private(set) var chat: AgentPaneChat?
     private(set) var choices: [AgentPaneAgentChoice] = []
     private(set) var chipsOn: Set<AgentPaneChipKind> = [.page]
+    /// Text picked on a page with the selection popup's agent button, sent with the next message.
+    private(set) var pickedSelection: AgentPanePickedSelection?
+    /// The page whose text this chat already has (This page sends a page's text once, then only its title and address).
+    private var pageTextSentFor: String?
     /// The agent tab the Watch tab shows (nil = no Watch tab).
     private(set) var watchTabID: UUID?
     private(set) var watchSessionID: AgentSessionID?
@@ -152,6 +156,7 @@ final class AgentPaneController {
         }
         card.onRemoveToken = { [weak self] kind in
             self?.chipsOn.remove(kind)
+            if kind == .selection { self?.pickedSelection = nil }
             self?.refreshChips()
         }
         pane.composer.onSubmit = { [weak self] in self?.sendFromComposer() }
@@ -427,6 +432,8 @@ final class AgentPaneController {
         let chat = AgentPaneChat(choice: choice, model: model ?? choice.models.first)
         self.chat = chat
         chipsOn = [.page]
+        pageTextSentFor = nil
+        if pickedSelection != nil { chipsOn.insert(.selection) }
         chat.onChange = { [weak self, weak chat] change in
             guard let self, let chat, chat === self.chat else { return }
             self.chatChanged(change)
@@ -547,10 +554,14 @@ final class AgentPaneController {
         isSending = true
         let chips = visibleChips.filter { chipsOn.contains($0) }
         let embedded = chat.agentInfo?.acceptsEmbeddedContext ?? false
+        // This page: the text goes with the first message about a page, then again only when the page changed.
+        let pageKey = (browser.selectedTab as? WebKitTab).flatMap { AgentPaneContext.cleaned($0.state.currentItemURL ?? $0.state.url, dropQuery: false) }
+        let sendsText = pageKey != nil && pageKey != pageTextSentFor
+        let picked = pickedSelection
         Task { [weak self, weak chat, weak browser] in
             guard let browser else { return }
             let gathered = await AgentPaneContext.gather(Set(chips), from: browser, agent: chat?.choice.kind ?? .claude,
-                                                         embedded: embedded)
+                                                         embedded: embedded, pageText: sendsText, selection: picked)
             guard let self else { return }
             self.isSending = false
             guard let chat, chat === self.chat, chat.phase == .ready else { return }
@@ -563,6 +574,8 @@ final class AgentPaneController {
                 self.view?.composer.needsDisplay = true
                 self.view?.composerDidChange()
                 self.chipsOn = self.chipsOn.filter { !$0.isOneShot }
+                if chips.contains(.page), sendsText { self.pageTextSentFor = pageKey }
+                if chips.contains(.selection) { self.pickedSelection = nil }
                 self.refreshChips()
             }
         }
@@ -593,11 +606,30 @@ final class AgentPaneController {
 
     // MARK: Chips
 
-    /// The chips this pane offers now (history only when allowed for the chat's agent).
+    /// The chips this pane offers now (history only when allowed for the chat's agent; the selection only while one
+    /// was picked on the page).
     var visibleChips: [AgentPaneChipKind] {
-        var kinds: [AgentPaneChipKind] = [.page, .pageText, .selection, .tabs]
+        var kinds: [AgentPaneChipKind] = [.page]
+        if pickedSelection != nil { kinds.append(.selection) }
+        kinds.append(.tabs)
         if let kind = chat?.choice.kind, AgentPaneContext.historyAllowed(for: kind) { kinds.append(.history) }
         return kinds
+    }
+
+    /// The chips the add menu lists (the selection comes from the page's selection popup instead).
+    var menuChips: [AgentPaneChipKind] { visibleChips.filter { $0 != .selection } }
+
+    /// The selection popup's agent button: `text` (selected on `url`) goes with the next message. Opens the pane when it
+    /// is closed and focuses the composer.
+    func attachSelection(_ text: String, url: String, title: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, browser?.isIncognito != true else { return }
+        pickedSelection = AgentPanePickedSelection(text: String(trimmed.prefix(AgentPaneContext.maxSelectionCharacters)),
+                                                   url: url, title: title)
+        chipsOn.insert(.selection)
+        if !isOpen { _ = open(animated: true) }
+        refreshChips()
+        view.map { browserWindowFocus($0.composer) }
     }
 
     /// Turns one kind of page context on or off (the add menu's toggles).
@@ -707,21 +739,24 @@ final class AgentPaneController {
         openMenuName = name
     }
 
+    /// (2026-12-12) Compact: a row of icons to add things, then what goes with the message, one line each.
     private func addMenuItems() -> [AgentPaneMenuItem] {
         let canAdd = (chat?.attachments.pending.count ?? 0) < AgentPaneAttachmentStore.maxFiles
         let images = chat?.agentInfo?.acceptsImages ?? true
+        let agent = chat?.choice.displayName ?? "This agent"
+        let canShoot = canAdd && browser?.isIncognito != true && browser?.selectedTab is WebKitTab
         var items: [AgentPaneMenuItem] = [
-            AgentPaneMenuItem(kind: .action, id: "aere.agentPane.add.files", title: "Photos and files…",
-                              detail: images ? nil : "\(chat?.choice.displayName ?? "This agent") gets the file's path, not the picture",
-                              shortcut: "⌘U", isEnabled: canAdd),
-            AgentPaneMenuItem(kind: .action, id: "aere.agentPane.add.screenshot", title: "Screenshot of this page",
-                              isEnabled: canAdd && browser?.isIncognito != true && browser?.selectedTab is WebKitTab),
-            .heading("Page context"),
+            .tile("aere.agentPane.add.files", "Files", glyph: .note, help: "Attach files (⌘U)", isEnabled: canAdd),
+            .tile("aere.agentPane.add.photos", "Photos", glyph: .photo,
+                  help: images ? "Attach photos" : "\(agent) gets the photo's path, not the picture", isEnabled: canAdd),
+            .tile("aere.agentPane.add.screenshot", "Screenshot", glyph: .screenshot, help: "A picture of this page as you see it",
+                  isEnabled: canShoot),
+            .heading("Send with the message"),
         ]
         if browser?.isIncognito == true {
             items.append(.note("Nothing is sent from private windows."))
         }
-        for kind in visibleChips {
+        for kind in menuChips {
             items.append(AgentPaneMenuItem(kind: .toggle, id: kind.identifier, title: kind.title, detail: AgentPaneTokenView.help(kind),
                                            isOn: chipsOn.contains(kind)))
         }
@@ -829,6 +864,9 @@ final class AgentPaneController {
         case "aere.agentPane.add.files":
             pane.closeMenu()
             chooseFiles()
+        case "aere.agentPane.add.photos":
+            pane.closeMenu()
+            chooseFiles(photosOnly: true)
         case "aere.agentPane.add.screenshot":
             pane.closeMenu()
             attachScreenshot()
@@ -857,8 +895,8 @@ final class AgentPaneController {
     /// Tests: what the file panel returns (the panel itself isn't shown).
     static var testFilePanelResult: [URL]?
 
-    /// + ▸ Photos and files… / ⌘U.
-    func chooseFiles() {
+    /// + ▸ Files (⌘U), or + ▸ Photos (`photosOnly`: the panel shows pictures only).
+    func chooseFiles(photosOnly: Bool = false) {
         guard let chat, let window = browser?.window else { return }
         if let urls = Self.testFilePanelResult {
             attach(urls: urls)
@@ -869,7 +907,8 @@ final class AgentPaneController {
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
         panel.resolvesAliases = true
-        panel.message = "Choose photos or files for \(chat.choice.displayName)"
+        panel.message = photosOnly ? "Choose photos for \(chat.choice.displayName)" : "Choose files for \(chat.choice.displayName)"
+        if photosOnly { panel.allowedContentTypes = [.image] }
         panel.prompt = "Attach"
         panel.beginSheetModal(for: window) { [weak self, weak panel] response in
             MainActor.assumeIsolated {
@@ -938,7 +977,6 @@ final class AgentPaneController {
     /// The empty chat's suggestion: sent as typed, with this tab.
     private func sendSuggestion(_ prompt: String) {
         guard let pane = view, chat?.phase == .ready else { return }
-        if prompt.lowercased().contains("selection") { chipsOn.insert(.selection) }
         chipsOn.insert(.page)
         pane.composer.string = prompt
         sendFromComposer()
