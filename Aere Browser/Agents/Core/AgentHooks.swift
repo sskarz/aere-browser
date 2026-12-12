@@ -144,11 +144,8 @@ enum AgentMarkingHooks {
     static var tabDidClose: (@MainActor (UUID) -> Void)?
     /// Draws the agent cursor at `point` (the card slot's coordinates, flipped) when `showCursor` is asked for a click.
     static var drawCursor: (@MainActor (AgentDecorationSlot, CGPoint) -> Void)?
-    /// (2026-12-12, pen nib cursor) Draws it for any other action (typing); unset → `drawCursor`.
+    /// (2026-12-12, pen nib cursor) Draws it for any other action (typing, resting after typing); unset → `drawCursor`.
     static var drawCursorAction: (@MainActor (AgentDecorationSlot, CGPoint, AgentCursorAction) -> Void)?
-    /// Seconds until the cursor drawn by the last `showCursor` reaches its point (0 = already there, or no motion);
-    /// the driver waits that long before a click so the click lands with the nib. Set by the drawer.
-    static var cursorArrival: TimeInterval = 0
 
     static func decorator(for surface: AgentDecorationSlot.Surface) -> Decorator? {
         switch surface {
@@ -182,7 +179,6 @@ enum AgentMarkingHooks {
     /// when no window shows the tab or no `drawCursor` is set.
     @discardableResult
     static func showCursor(at point: CGPoint, tabID: UUID, action: AgentCursorAction = .click) -> Bool {
-        cursorArrival = 0
         guard let slot = cardSlot(for: tabID), let drawCursor else { return false }
         if action != .click, let drawCursorAction {
             drawCursorAction(slot, point, action)

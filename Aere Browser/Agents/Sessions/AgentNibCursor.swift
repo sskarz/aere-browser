@@ -8,7 +8,7 @@
 //            behind it
 //    click → on arrival it presses down and draws a hand-drawn red loop around the spot, which then fades
 //    type  → it writes on the field (a small bob), then rests where the typed text ends
-//  A click waits for the nib to land (the driver reads `AgentMarkingHooks.cursorArrival`, at most 0.24 s).
+//  The glide is short (≤ 0.18 s); the driver never waits for it (its click stays in the probe's main-actor turn).
 //  A name chip in ink rides beside it ("Claude Code", with a dot in the session's colour). It stays a moment after
 //  the agent's last action, then fades (instant removal under Reduce Motion and the test host: no glide, no loop).
 //  Everything is Core Animation on shape layers, so the render server runs it at the display's rate.
@@ -66,6 +66,8 @@ nonisolated enum AgentNib {
 nonisolated enum AgentCursorAction: String, Sendable {
     case click
     case type
+    /// After typing: the nib moves to where the text ends and rests there.
+    case rest
 }
 
 /// The agent's pen nib over the page. It fills its slot (so it can glide anywhere in it) and never takes a click.
@@ -78,7 +80,7 @@ final class AgentNibCursorView: NSView {
     static let nibScale: CGFloat = 1.15
     /// Glide length: proportional to distance, kept within Aere's quick motion range.
     static func glideDuration(distance: CGFloat) -> TimeInterval {
-        min(0.24, max(0.12, TimeInterval(distance) / 2000))
+        min(0.18, max(0.1, TimeInterval(distance) / 2400))
     }
 
     var colorHex = "#2F6FDE" { didSet { if colorHex != oldValue { restyle() } } }
@@ -410,6 +412,8 @@ final class AgentNibCursorView: NSView {
             withoutActions { ring.opacity = 0 }
             ring.removeAllAnimations()
             write(from: now + arrival)
+        case .rest:
+            break
         }
         scheduleLinger(after: arrival)
         return glided ? arrival : 0
