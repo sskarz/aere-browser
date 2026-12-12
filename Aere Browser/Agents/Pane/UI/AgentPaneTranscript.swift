@@ -427,6 +427,14 @@ final class AgentPaneSpinnerView: NSView {
     }
 }
 
+/// Which trails and steps the person opened or folded, by entry id, so a row that is made again (the chat was
+/// trimmed or shown afresh) keeps them. One per transcript, emptied when it shows a different chat.
+final class AgentPaneExpansionMemory {
+    var activities: [Int: Bool] = [:]
+    var openSteps: Set<String> = []
+    func clear() { activities = [:]; openSteps = [] }
+}
+
 /// One step of the trail: a dot on the dashed line (red ring while it runs, a tick when done, a red cross when it
 /// failed), the verb, the call's title; a click shows its input, output and file changes.
 final class AgentPaneToolStepView: FlippedDrawnView {
@@ -436,6 +444,8 @@ final class AgentPaneToolStepView: FlippedDrawnView {
     private let body = AgentPaneTextBlockView()
     private(set) var isExpanded = false
     var onHeightChange: (() -> Void)?
+    /// The person opened (true) or folded (false) this step.
+    var onToggle: ((Bool) -> Void)?
     static let headerHeight: CGFloat = 22
     /// The open step's text (tests).
     var bodyText: String { body.isHidden ? "" : body.string }
@@ -516,11 +526,19 @@ final class AgentPaneToolStepView: FlippedDrawnView {
 
     @objc private func toggled() {
         guard hasDetails else { return }
-        isExpanded.toggle()
+        setExpanded(!isExpanded)
+        onToggle?(isExpanded)
+        onHeightChange?()
+    }
+
+    /// Opens or folds the step without telling anyone (a remade row restoring the person's choice).
+    func setExpanded(_ open: Bool) {
+        guard open != isExpanded, !open || hasDetails else { return }
+        isExpanded = open
         body.isHidden = !isExpanded
         if isExpanded { body.show(details()) }
         header.setAccessibilityValue(isExpanded ? "expanded" : call.status.rawValue)
-        onHeightChange?()
+        needsLayout = true
     }
 
     func height(forWidth width: CGFloat) -> CGFloat {
@@ -606,8 +624,17 @@ final class AgentPaneActivityRow: AgentPaneRowView {
     private let thought = AgentPaneTextBlockView()
     private let moreLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 11), swatch: .inkSecondary, selectable: false)
     private var steps: [AgentPaneToolStepView] = []
-    /// nil until the person clicks: then their choice wins over "open while running".
-    private var userExpanded: Bool?
+    /// nil until the person clicks: then their choice wins over "open while running". Kept in `memory` too, so a
+    /// remade row stays as the person left it.
+    private var localExpanded: Bool?
+    private var userExpanded: Bool? {
+        get { memory?.activities[entry.id] ?? localExpanded }
+        set { localExpanded = newValue; memory?.activities[entry.id] = newValue }
+    }
+    /// The transcript's memory of opened trails and steps (set right after the row is made).
+    weak var memory: AgentPaneExpansionMemory? {
+        didSet { apply(); onHeightChange?() }
+    }
     /// Output and input are cut to this many characters per tool in the text of `details`.
     static let maxPartLength = 600
     /// Steps drawn (older ones are counted on one line).
@@ -684,8 +711,13 @@ final class AgentPaneActivityRow: AgentPaneRowView {
                 existing.update(call)
                 next.append(existing)
             } else {
-                let step = AgentPaneToolStepView(call: call, identifier: "aere.agentPane.tool.\(entry.id).\(i)")
+                let identifier = "aere.agentPane.tool.\(entry.id).\(i)"
+                let step = AgentPaneToolStepView(call: call, identifier: identifier)
                 step.onHeightChange = { [weak self] in self?.onHeightChange?() }
+                step.onToggle = { [weak self] open in
+                    if open { self?.memory?.openSteps.insert(identifier) } else { self?.memory?.openSteps.remove(identifier) }
+                }
+                if memory?.openSteps.contains(identifier) == true { step.setExpanded(true) }
                 details.addSubview(step)
                 next.append(step)
             }
@@ -1039,6 +1071,9 @@ final class AgentPaneTranscriptView: NSScrollView {
     private let document = FlippedView()
     private(set) var rows: [AgentPaneRowView] = []
     private var heights: [CGFloat] = []
+    /// Trails and steps the person opened or folded (kept when rows are made again for the same chat).
+    let expansion = AgentPaneExpansionMemory()
+    private var shownChat: ObjectIdentifier?
     private var laidOutWidth: CGFloat = 0
     /// Row relayouts (tests: a streamed chunk relays out one row, not all).
     private(set) var measuredRows = 0
@@ -1069,8 +1104,10 @@ final class AgentPaneTranscriptView: NSScrollView {
         return visible.maxY >= document.frame.height - 24
     }
 
-    /// Replaces every row (a different chat).
-    func reload(_ entries: [AgentPaneEntry]) {
+    /// Replaces every row (a different chat, or the same one trimmed / shown again: then opened trails stay open).
+    func reload(_ entries: [AgentPaneEntry], chat: ObjectIdentifier? = nil) {
+        if chat != shownChat { expansion.clear() }
+        shownChat = chat
         rows.forEach { $0.removeFromSuperview() }
         rows = []
         heights = []
@@ -1120,6 +1157,7 @@ final class AgentPaneTranscriptView: NSScrollView {
             self.heights[index] = row.height(forWidth: self.rowWidth)
             self.place()
         }
+        (row as? AgentPaneActivityRow)?.memory = expansion
         if let agent = row as? AgentPaneAgentRow {
             agent.onOpenLink = { [weak self] url in self?.onOpenLink?(url) }
         }

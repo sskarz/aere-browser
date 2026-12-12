@@ -206,7 +206,17 @@ extension AgentPaneE2ETests {
         paneClick(failed, in: window)
         let failedStep = try XCTUnwrap(failed.superview as? AgentPaneToolStepView)
         XCTAssertTrue(failedStep.bodyText.contains("error: boom"), failedStep.bodyText)
+        // Rows made again for the same chat (a trim, the pane shown afresh) keep what the person opened.
+        pane.transcript.reload(chat.entries, chat: ObjectIdentifier(chat))
+        window.layoutIfNeeded()
+        let remade = try XCTUnwrap(pane.transcript.activityRow(entry.id))
+        XCTAssertFalse(remade === row, "a new row")
+        XCTAssertEqual(remade.toggle.accessibilityValue() as? String, "expanded", "the trail stays open")
+        let reopened = try XCTUnwrap(try paneFind("aere.agentPane.tool.\(entry.id).0", in: window).superview as? AgentPaneToolStepView)
+        XCTAssertTrue(reopened.isExpanded, "and so does the step")
         await paneSnapshot(window, "agent-pane-tool-trail-light")
+        XCTAssertEqual(pane.transcript.activityRow(entry.id)?.toggle.accessibilityValue() as? String, "expanded",
+                       "still open after the snapshot")
     }
 
     // MARK: Composer: files, screenshot, paste, context

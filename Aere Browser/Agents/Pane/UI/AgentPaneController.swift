@@ -251,7 +251,7 @@ final class AgentPaneController {
         if let chat {
             pane.mode = .chat
             pane.titleLabel.stringValue = chat.choice.displayName
-            pane.transcript.reload(chat.entries)
+            pane.transcript.reload(chat.entries, chat: ObjectIdentifier(chat))
             pane.plan.show(chat.plan)
             refreshEmpty()
         } else {
@@ -469,7 +469,7 @@ final class AgentPaneController {
             refreshEmpty()
             refreshWorking()
         case .reloaded:
-            pane.transcript.reload(chat.entries)
+            pane.transcript.reload(chat.entries, chat: ObjectIdentifier(chat))
             refreshEmpty()
             refreshWorking()
         case .options:
