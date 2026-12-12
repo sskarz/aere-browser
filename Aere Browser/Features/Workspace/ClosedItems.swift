@@ -23,8 +23,9 @@ import Foundation
 
 /// What can be reopened. Plain values (ids and addresses), so a stale entry can be skipped when it no longer applies.
 enum ClosedItem: Equatable {
-    /// A Today tab: reopens as a new tab of that address at the top of Today.
-    case tab(url: URL)
+    /// A Today tab: reopens as a new tab of that address at the top of Today, or, when it sat in a folder (`spot`),
+    /// back in that folder at the same place.
+    case tab(url: URL, spot: ClosedTabSpot? = nil)
     /// A Today Easel, archived when it closed: restored from the archive with its drawing, pictures and undo.
     case archivedEasel(id: UUID)
     /// A Pinned Easel closed in this window (its canvas freed; the row and the drawing stay): reopening selects it.
@@ -67,8 +68,23 @@ struct ClosedItemsStack: Equatable {
 
     /// The web addresses of the closed tabs, oldest first.
     var tabURLs: [URL] {
-        items.compactMap { if case .tab(let url) = $0 { url } else { nil } }
+        items.compactMap { if case .tab(let url, _) = $0 { url } else { nil } }
     }
+}
+
+/// Where a closed Today tab sat inside a folder, so ⇧⌘T puts it back in that folder at the same place
+/// (`Workspace.reopenTab(url:at:in:)`, which also brings back a folder that went because it emptied). Plain values: if
+/// the folder moved to Pinned or was removed on purpose, the tab comes back at the top of Today as any closed tab does.
+struct ClosedTabSpot: Equatable {
+    /// The closed tab's own id: it comes back under it, so the spots of tabs closed around it still find it.
+    var itemID: UUID
+    var spaceID: UUID
+    var folderID: UUID
+    /// Its position in the folder when it closed (a fallback when both neighbours are gone).
+    var index: Int
+    /// The rows right before and after it in the folder: it goes back between them when they are still there.
+    var previousID: UUID?
+    var nextID: UUID?
 }
 
 /// A deleted sidebar folder and everything that was in it, the folder first and parents before children, so Undo or

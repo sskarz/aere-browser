@@ -33,7 +33,7 @@ extension EaselsE2ETests {
         XCTAssertEqual(selected, tab.id)
         key("w", in: window)
         XCTAssertNil(workspace.items[tab.id])
-        if case .tab(let url)? = browser.closedItems.items.last { XCTAssertEqual(url.path, "/page-a") } else {
+        if case .tab(let url, _)? = browser.closedItems.items.last { XCTAssertEqual(url.path, "/page-a") } else {
             XCTFail("The closed tab is on the stack: \(browser.closedItems.items)")
         }
 
