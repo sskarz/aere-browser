@@ -295,6 +295,37 @@ function prepareText(ref, head, willKey) {
   }
   return { ok: true, before: readText(el), fallback: usedFallback, focused: deepActive() === el, inputs: Object.assign({}, cnt) };
 }
+// (Pen nib cursor) Where the typed text ends, in this frame's viewport (CSS px): the nib rests there after typing.
+// Measures only; never touches the DOM (an OffscreenCanvas, no document involved).
+let measureCtx = null;
+function caretPoint(el) {
+  try {
+    const r = el.getBoundingClientRect();
+    if (!(r.width >= 1 && r.height >= 1)) return null;
+    const mid = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    const clamp = (p) => ({ x: Math.max(r.left, Math.min(r.right, p.x)), y: Math.max(r.top, Math.min(r.bottom, p.y)) });
+    if (el.localName === 'input' && typeof el.value === 'string') {
+      const cs = getComputedStyle(el);
+      if (!measureCtx && typeof OffscreenCanvas === 'function') measureCtx = new OffscreenCanvas(1, 1).getContext('2d');
+      if (!measureCtx) return mid;
+      measureCtx.font = '10px sans-serif';
+      measureCtx.font = cs.font || (cs.fontSize + ' ' + cs.fontFamily);
+      const left = r.left + (parseFloat(cs.borderLeftWidth) || 0) + (parseFloat(cs.paddingLeft) || 0);
+      const right = r.right - (parseFloat(cs.borderRightWidth) || 0) - (parseFloat(cs.paddingRight) || 0);
+      if (cs.direction === 'rtl' || (cs.textAlign !== 'start' && cs.textAlign !== 'left')) return mid;
+      const x = left + measureCtx.measureText(String(el.value)).width - (el.scrollLeft || 0);
+      return clamp({ x: Math.max(left, Math.min(right, x)), y: mid.y });
+    }
+    // Textareas wrap and scroll: the field's centre. Editable regions: the caret, when it is still inside the field.
+    if (el.localName === 'textarea') return mid;
+    const sel = getSelection();
+    if (sel && sel.rangeCount && sel.focusNode && (el === sel.focusNode || el.contains(sel.focusNode))) {
+      const cr = sel.getRangeAt(0).getBoundingClientRect();
+      if (cr.height >= 1) return clamp({ x: cr.right, y: cr.top + cr.height / 2 });
+    }
+    return mid;
+  } catch { return null; }
+}
 async function afterText(ref, tail, before, base) {
   arm();
   const el = A.element(ref);
@@ -311,7 +342,7 @@ async function afterText(ref, tail, before, base) {
     }
   }
   const text = readText(el);
-  return { ok: true, value: (type === 'password' || secretKind(el)) ? null : text.slice(0, 200), length: text.length, type, fallback: !!fallback, inputs: Object.assign({}, cnt) };
+  return { ok: true, value: (type === 'password' || secretKind(el)) ? null : text.slice(0, 200), length: text.length, type, fallback: !!fallback, inputs: Object.assign({}, cnt), caret: caretPoint(el) };
 }
 
 // ---- waits ----
