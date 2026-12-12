@@ -115,6 +115,9 @@ nonisolated enum AerePageScript {
 
     @MainActor static func install(in controller: WKUserContentController, router: ScriptMessageRouter) {
         addScripts(in: controller)
+        // An extension page's configuration is a copy of the extension controller's, and copies share their user
+        // content controller (lesson 161): adding a second "aere" handler to it raises an exception (a crash).
+        controller.removeScriptMessageHandler(forName: messageHandlerName, contentWorld: world)
         controller.add(router, contentWorld: world, name: messageHandlerName)
     }
 

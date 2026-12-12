@@ -112,8 +112,17 @@ nonisolated public final class AgentChatProcess: @unchecked Sendable {
         var attributes: posix_spawnattr_t?
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
-        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP))
+        // (Security audit 2026-12-12, BR-1) `POSIX_SPAWN_CLOEXEC_DEFAULT`: the child gets ONLY the three pipes dup'ed above
+        // (as `Process` does). Without it every descriptor Aere holds that isn't close-on-exec was
+        // inherited by the agent and everything it starts: the bridge's listening socket (a child could `accept` helper
+        // connections and read their hellos, pane keys included), live helper connections and other chats' pipes.
+        // `POSIX_SPAWN_SETSIGDEF` for SIGPIPE: Aere ignores SIGPIPE (native messaging), which a child would inherit.
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGDEF))
         posix_spawnattr_setpgroup(&attributes, 0)
+        var defaultSignals = sigset_t()
+        sigemptyset(&defaultSignals)
+        sigaddset(&defaultSignals, SIGPIPE)
+        posix_spawnattr_setsigdefault(&attributes, &defaultSignals)
 
         let argv = ([launch.executable.path] + launch.arguments).map { strdup($0) } + [nil]
         let envp = launch.environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
@@ -132,6 +141,8 @@ nonisolated public final class AgentChatProcess: @unchecked Sendable {
         _ = fcntl(outPipe[0], F_SETFL, fcntl(outPipe[0], F_GETFL) | O_NONBLOCK)
         _ = fcntl(errPipe[0], F_SETFL, fcntl(errPipe[0], F_GETFL) | O_NONBLOCK)
         _ = fcntl(inPipe[1], F_SETFD, FD_CLOEXEC)
+        _ = fcntl(outPipe[0], F_SETFD, FD_CLOEXEC)
+        _ = fcntl(errPipe[0], F_SETFD, FD_CLOEXEC)
         lock.withLock {
             pid = child
             stdinFD = inPipe[1]

@@ -189,6 +189,10 @@ nonisolated final class AereStore: @unchecked Sendable {
             // across app crashes (only a power loss can drop the last commits).
             _ = try connection.scalarString("PRAGMA journal_mode=WAL")
             try connection.execute("PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA temp_store=MEMORY;")
+            // (Security audit 2026-12-12, DA-2) Deleted rows (Clear History, Forget This Site, deleted notes, a deleted
+            // profile) are overwritten where that costs no extra I/O, instead of lingering readable in free space of
+            // the file. FAST, not ON: no extra page writes on the hot paths. Never fails the open.
+            try? connection.execute("PRAGMA secure_delete=FAST;")
             try Self.migrate(connection)
             // (M15b) Clip pictures out of the documents (the database sits in the storage root). Never fails the
             // open: a database that opened is not damaged because a picture couldn't move.

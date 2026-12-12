@@ -75,6 +75,32 @@ nonisolated enum ScriptletCatalog {
             "acs": "abort-current-inline-script",
         ]) { vetted, _ in vetted }
 
+    /// (Security audit 2026-12-12) Scriptlets that rewrite what a site's own code receives. uBO and AdGuard run them
+    /// only from lists they trust; here only from the built-in lists, never from a list the user subscribed to by
+    /// address (a hostile or hijacked custom list could otherwise rewrite, say, a bank's API answers on any site).
+    static let trustedOnlyNames: Set<String> = ["trusted-replace-fetch-response"]
+
+    /// `set-constant` values a custom list may use: the keywords the runtime knows and small numbers (uBO's and
+    /// AdGuard's rule for their non-trusted `set-constant`). Any other text would be assigned as a string, so a list
+    /// could point a page setting (a script or API address) at a server of its choosing.
+    static let untrustedConstantValues: Set<String> = [
+        "undefined", "false", "true", "null", "NaN", "emptyObj", "emptyArr", "emptyStr", "noopFunc", "trueFunc",
+        "falseFunc", "throwFunc", "noopPromiseResolve", "noopPromiseReject", "", "''", "\"\"", "yes", "no",
+    ]
+
+    /// Whether a list that isn't one of the built-in ones may run `rule`. Exceptions only switch scriptlets off.
+    static func isAllowedFromUntrustedList(_ rule: ScriptletRule) -> Bool {
+        if rule.isException { return true }
+        if trustedOnlyNames.contains(rule.name) { return false }
+        guard rule.name == "set-constant", rule.args.count > 1 else { return true }
+        let value = rule.args[1].trimmingCharacters(in: .whitespacesAndNewlines)
+        if untrustedConstantValues.contains(value) { return true }
+        let digits = value.hasPrefix("-") ? value.dropFirst() : Substring(value)
+        guard !digits.isEmpty, digits.count <= 5, digits.allSatisfy({ $0.isASCII && $0.isNumber }),
+              let number = Int(digits) else { return false }
+        return number <= 32_767
+    }
+
     static func canonicalName(for rawName: String) -> String? {
         var name = rawName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if name.hasPrefix("ubo-") || name.hasPrefix("abp-") { name.removeFirst(4) }

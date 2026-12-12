@@ -116,6 +116,10 @@ struct AereLaunchOptions: Sendable {
         let isXCTestHost = (environment["XCTestConfigurationFilePath"]
             ?? ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"]) != nil
         let isUITesting = arguments.contains("--ui-testing") || isXCTestHost
+        // Switches that point the app's data or traffic somewhere else (downloads folder, search engine, filter lists,
+        // import source) exist for tests and benchmarks. The shipped Release app ignores them, so another program
+        // that launches it (`open --args`, `launchctl setenv`) can't redirect a real session (supply-chain audit SC-5).
+        let allowsTestHooks = AereBuildIdentity.current.isDev
         let explicitID = value(forPrefix: "--ui-testing-storage-id=", in: arguments).flatMap { isValidStorageID($0) ? $0 : nil }
         let storageID = explicitID ?? UUID().uuidString
 
@@ -135,7 +139,8 @@ struct AereLaunchOptions: Sendable {
         }
 
         let downloadsDirectory: URL
-        if let customDownloads = value(forPrefix: "--ui-testing-downloads-dir=", in: arguments), !customDownloads.isEmpty {
+        if allowsTestHooks, let customDownloads = value(forPrefix: "--ui-testing-downloads-dir=", in: arguments),
+           !customDownloads.isEmpty {
             downloadsDirectory = URL(fileURLWithPath: customDownloads, isDirectory: true)
         } else if isUITesting {
             downloadsDirectory = isolatedStorageRoot.appendingPathComponent("Downloads", isDirectory: true)
@@ -152,12 +157,12 @@ struct AereLaunchOptions: Sendable {
                   value.isFinite else { return fallback }
             return value
         }
-        let blocklistURLs = value(forPrefix: "--blocklist-urls=", in: arguments).map { raw in
+        let blocklistURLs = value(forPrefix: "--blocklist-urls=", in: arguments).flatMap { allowsTestHooks ? $0 : nil }.map { raw in
             raw.split(separator: ",").compactMap { URL(string: String($0)) }.filter {
                 ["http", "https"].contains($0.scheme?.lowercased() ?? "") && $0.host != nil
             }
         }
-        let importHome = value(forPrefix: "--import-home=", in: arguments).map {
+        let importHome = value(forPrefix: "--import-home=", in: arguments).flatMap { allowsTestHooks ? $0 : nil }.map {
             URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath, isDirectory: true).standardizedFileURL
         }
 
@@ -174,8 +179,10 @@ struct AereLaunchOptions: Sendable {
             interfaceStyle: value(forFlag: "-AppleInterfaceStyle", in: arguments),
             fixtureBaseURL: environment["AERE_FIXTURE_BASE_URL"].flatMap(URL.init(string:)),
             fixtureSecondaryURL: environment["AERE_FIXTURE_SECONDARY_URL"].flatMap(URL.init(string:)),
-            extensionFixtureDir: environment["AERE_EXTENSION_FIXTURE_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) },
-            searchURLTemplate: environment["AERE_SEARCH_URL_TEMPLATE"].flatMap { $0.contains("%s") ? $0 : nil },
+            extensionFixtureDir: environment["AERE_EXTENSION_FIXTURE_DIR"].flatMap {
+                allowsTestHooks ? URL(fileURLWithPath: $0, isDirectory: true) : nil
+            },
+            searchURLTemplate: environment["AERE_SEARCH_URL_TEMPLATE"].flatMap { allowsTestHooks && $0.contains("%s") ? $0 : nil },
             hibernationThreshold: seconds("--hibernation-threshold-seconds=", default: defaultHibernationThreshold),
             backgroundTabs: BackgroundTabBudget.Configuration.parse(arguments: arguments, underTests: isUITesting),
             archiveThreshold: seconds("--archive-threshold-seconds=", default: defaultArchiveThreshold),

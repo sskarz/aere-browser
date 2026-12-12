@@ -27,6 +27,10 @@ done
 DEST="${DEST:A}"
 
 DD="${AERE_DEV_DD:-/tmp/aere-dev-install-dd}"
+# /tmp is shared by every account: never build from derived data someone else owns or can write.
+if [[ -e "$DD" || -L "$DD" ]] && { [[ -L "$DD" || ! -O "$DD" ]] || [[ -n "$(find "$DD" -maxdepth 0 -perm -0002)" ]]; }; then
+  echo "error: $DD is not a folder owned by $(id -un) and closed to others; remove it or set AERE_DEV_DD" >&2; exit 1
+fi
 NAME="Aere Browser Dev"
 EXPECTED_ID="com.sanskarthapa.Aere-Browser.dev"
 

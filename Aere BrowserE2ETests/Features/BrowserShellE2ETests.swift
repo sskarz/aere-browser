@@ -1193,6 +1193,8 @@ final class BrowserShellE2ETests: AereE2ETestCase {
         webKitTab.handlePermissionRequest([.microphone], origin: origin, displayHost: "127.0.0.1") { answers.append($0) }
         let prompted = await waitUntil { self.driver.findView(identifier: "aere.permissionPrompt", in: window) != nil }
         XCTAssertTrue(prompted, "First request asks")
+        // (EN-2) A permission card ignores presses in its first moment.
+        try await Task.sleep(for: .seconds(TabNoticeView.answerDelay + 0.1))
         XCTAssertTrue(driver.pressElement(identifier: "aere.permissionDenyButton", in: window))
         XCTAssertEqual(answers, [false])
         XCTAssertEqual(workspace.permissionDecision(.microphone, origin: origin, profileID: profileID), false)

@@ -145,6 +145,7 @@ extension ExtensionsE2ETests {
         XCTAssertFalse(rec.grantedPermissions.contains("storage"), "New permission not granted before the user answers")
         XCTAssertFalse(rec.grantedMatchPatterns.contains("http://example.com/*"))
         XCTAssertEqual(manager.context(for: rec.id)?.hasPermission(.storage), false)
+        try await Task.sleep(for: .milliseconds(600))  // update cards ignore presses for 0.5 s (EX-6)
         await answerExtensionPermission(allow: false, in: window)
         let denied = await waitUntil(timeout: 5) {
             (try? self.extensionRecord(named: "Perm Update"))?.deniedPermissions.contains("storage") == true
@@ -163,6 +164,7 @@ extension ExtensionsE2ETests {
         XCTAssertEqual(r3.updatedCount, 1)
         try await waitForExtensionsIdle()
         XCTAssertFalse(try extensionRecord(named: "Perm Update").grantedPermissions.contains("alarms"))
+        try await Task.sleep(for: .milliseconds(600))  // update cards ignore presses for 0.5 s (EX-6)
         await answerExtensionPermission(allow: true, in: window)
         let allowed = await waitUntil(timeout: 5) {
             (try? self.extensionRecord(named: "Perm Update"))?.grantedPermissions.contains("alarms") == true

@@ -110,6 +110,13 @@ extension AgentSafety {
                 if let url = URL(string: frame), let reason = AgentHardBlocks.reason(for: url) { throw Self.blocked(reason) }
                 frameOrigins[tab.id, default: [:]][ref] = frame
                 if frame != pageOrigin { frameChecks[frame] = needed }
+                // (Security audit 2026-12-12) Watch mode follows the element's site too: a framed banking / health /
+                // government page inside an ordinary page is only acted on while the tab is in front.
+                if needed == .act, frame != pageOrigin, let frameHost = AgentOrigin.host(of: frame),
+                   AgentHardBlocks.isWatchModeHost(frameHost), !AgentWatchMode.isInFront(tab) {
+                    throw Self.blocked("Watch mode: this frame's site (\(frameHost)) is only acted on while its tab is in front.",
+                                       next: "Ask the user to bring the tab to the front, then try again.")
+                }
             }
             if !describable, types {
                 throw Self.blocked("Aere can't tell what kind of field this is, so it won't type into it.",
@@ -233,7 +240,10 @@ extension AgentSafety {
         let post = isPost(request)
         let question: AgentGrantQuestion
         if request.kind == .download {
-            question = .download(origin: origin, fileName: url.lastPathComponent.isEmpty ? "a file" : String(url.lastPathComponent.prefix(80)))
+            // (Security audit 2026-12-12) Page-chosen: one line with no bidi / control characters, so "invoice<U+202E>fdp.exe"
+            // can't read as "invoiceexe.pdf" on the card.
+            let name = AgentUntrustedText.line(url.lastPathComponent, limit: 80)
+            question = .download(origin: origin, fileName: name.isEmpty ? "a file" : name)
         } else if post {
             question = .act(origin: origin)
         } else {

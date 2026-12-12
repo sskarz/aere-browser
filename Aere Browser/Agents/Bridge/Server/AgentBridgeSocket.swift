@@ -238,6 +238,8 @@ nonisolated final class AgentBridgeListener: @unchecked Sendable {
         }
         let socketFD = socket(AF_UNIX, SOCK_STREAM, 0)
         guard socketFD >= 0 else { throw AgentBridgeSocketError(call: "socket", code: errno) }
+        // (Security audit 2026-12-12, BR-1) Never inherited by a program Aere starts.
+        _ = fcntl(socketFD, F_SETFD, FD_CLOEXEC)
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
         let bytes = Array(path.utf8)
@@ -281,6 +283,7 @@ nonisolated final class AgentBridgeListener: @unchecked Sendable {
             if client < 0 { return }  // EAGAIN: nothing more waiting
             // Accepted sockets inherit O_NONBLOCK from the listener on Darwin: connections use blocking I/O.
             _ = fcntl(client, F_SETFL, fcntl(client, F_GETFL) & ~O_NONBLOCK)
+            _ = fcntl(client, F_SETFD, FD_CLOEXEC)
             onAccept(client)
         }
     }

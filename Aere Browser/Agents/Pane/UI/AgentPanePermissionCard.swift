@@ -46,6 +46,10 @@ final class AgentPanePermissionCard: ScribbleDrawnView {
         detailLabel.textColor = AereTheme.Swatch.inkSecondary.nsColor
         detailLabel.maximumNumberOfLines = 3
         detailLabel.isHidden = detailLabel.stringValue.isEmpty
+        // (Security audit 2026-12-12) The card shows 240 characters of the command; the rest of a longer one (where a
+        // prompt-injected agent could put the harmful part) is in the tooltip, so the person can read all of it first.
+        let fullDetail = AgentAttentionCaption.singleLine(request.toolCall.detail ?? "", limit: 4000)
+        if fullDetail != detailLabel.stringValue { detailLabel.toolTip = fullDetail }
         [titleLabel, detailLabel].forEach(addSubview)
         var used: [String: Int] = [:]
         for option in request.options.prefix(6) {

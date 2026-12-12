@@ -935,10 +935,13 @@ final class TabPaneView: FlippedView {
                          secondary: .init(title: "Cancel", identifier: "aere.jsDialogCancelButton"), tertiary: block,
                          coversPage: false)
         case .permission:
+            // (Security audit 2026-12-12, EN-2) Guarded too: a page asks for the camera, microphone or location (or to
+            // open another app) from its own key handler, so a Return the user meant for the page must not answer
+            // "Allow" (which is remembered for the site), nor a click already on its way.
             return .init(identifier: "aere.permissionPrompt", title: prompt.title, message: prompt.message,
                          primary: .init(title: "Allow", identifier: "aere.permissionAllowButton"),
                          secondary: .init(title: "Don't Allow", identifier: "aere.permissionDenyButton"),
-                         coversPage: false)
+                         coversPage: false, guardsAnswers: true)
         case .notificationPermission:
             // (M12e) No Return / Esc answers and no focus taken, and clicks in the first moment are ignored: the page
             // asked during a click or key press, and the next press must not answer for the user.

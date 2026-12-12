@@ -57,9 +57,21 @@ if (( ALLOW_DIRTY == 0 )) && ! git diff --quiet HEAD --; then
   git status --short -uno >&2
   exit 1
 fi
+# The app's targets are folder-synchronized: an untracked file under a source folder is compiled into the build too.
+UNTRACKED="$(git ls-files --others --exclude-standard -- "Aere Browser" "Aere AgentKit" aere "Aere Browser.xcodeproj")"
+if (( ALLOW_DIRTY == 0 )) && [[ -n "$UNTRACKED" ]]; then
+  echo "error: untracked files in the app's source folders would be built in; commit or remove them, or pass --allow-dirty" >&2
+  print -r -- "$UNTRACKED" >&2
+  exit 1
+fi
 (( ALLOW_DIRTY == 0 )) || echo "warning: --allow-dirty: build $BUILD_NUMBER does not match a commit; do not publish this build" >&2
 
 DD="${AERE_RELEASE_DD:-/tmp/aere-release-dd}"
+# /tmp is shared by every account: derived data (package checkouts, Sparkle's binaries, build products) that this
+# user doesn't own, or that others can write, could put someone else's code into a signed, notarized release.
+if [[ -e "$DD" || -L "$DD" ]] && { [[ -L "$DD" || ! -O "$DD" ]] || [[ -n "$(find "$DD" -maxdepth 0 -perm -0002)" ]]; }; then
+  echo "error: $DD is not a folder owned by $(id -un) and closed to others; remove it or set AERE_RELEASE_DD" >&2; exit 1
+fi
 STAGE="$(mktemp -d /tmp/aere-dmg-stage.XXXXXX)"
 trap 'rm -rf "$STAGE"' EXIT
 

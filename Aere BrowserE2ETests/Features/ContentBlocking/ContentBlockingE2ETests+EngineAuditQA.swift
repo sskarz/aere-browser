@@ -360,6 +360,33 @@ extension ContentBlockingE2ETests {
         XCTAssertNil(ExtendedCssEngine.userScript(for: [css(selector: "@import 'http://evil.test/a.css'; y", raw: ".ad", style: "display:none")]), "selector @import")
     }
 
+    /// (Security audit 2026-12-12) A list subscribed to by address can't rewrite responses or plant arbitrary strings;
+    /// the built-in lists keep both, and a custom list keeps the scriptlets that only remove or neutralise.
+    func testEngineAuditCustomListsCannotUseTrustedScriptletsOrArbitraryConstants() async throws {
+        _ = launch()
+        let list = """
+        [Adblock Plus 2.0]
+        bank.example##+js(trusted-replace-fetch-response, ORIGINAL_IBAN, EVIL_IBAN, /api/)
+        bank.example##+js(replace-fetch-response, ORIGINAL, EVIL)
+        bank.example##+js(set-constant, config.scriptBase, https://evil.example/)
+        bank.example##+js(set-constant, config.retries, 99999)
+        bank.example##+js(set-constant, ads.enabled, false)
+        bank.example##+js(set-constant, ads.count, 0)
+        bank.example##+js(set-constant, ads.slots, -1)
+        bank.example##+js(set-constant, ads.init, noopFunc)
+        bank.example##+js(json-prune, adPlacements)
+        """
+        let custom = FilterListConverter.convert(list, trusted: false)
+        XCTAssertEqual(custom.skipped["untrusted-scriptlet"], 4, "both response rewriters and both unsafe constants dropped")
+        XCTAssertFalse(custom.scriptlets.contains { $0.name == "trusted-replace-fetch-response" })
+        XCTAssertFalse(custom.scriptlets.contains { $0.args.contains("https://evil.example/") })
+        XCTAssertEqual(custom.scriptlets.count, 5, "safe constants and json-prune kept")
+
+        let builtIn = FilterListConverter.convert(list)
+        XCTAssertNil(builtIn.skipped["untrusted-scriptlet"], "built-in lists keep their trusted scriptlets")
+        XCTAssertTrue(builtIn.scriptlets.contains { $0.name == "trusted-replace-fetch-response" })
+    }
+
     // MARK: Plan cache: what a damaged or edited cache can and cannot do
 
     /// A session whose lists are downloaded, compiled and cached. Returns the cache file and the primed plan.

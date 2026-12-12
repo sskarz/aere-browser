@@ -10,6 +10,10 @@ set -euo pipefail
 ROOT="${0:A:h:h:h}"
 DEST="${1:?usage: build-bench-app.sh <dest dir>}"
 DD="${AERE_BENCH_DD:-/tmp/aere-bench-dd}"
+# /tmp is shared by every account: never build from derived data someone else owns or can write (audit SC-2).
+if [[ -e "$DD" || -L "$DD" ]] && { [[ -L "$DD" || ! -O "$DD" ]] || [[ -n "$(find "$DD" -maxdepth 0 -perm -0002)" ]]; }; then
+  echo "error: $DD is not a folder owned by $(id -un) and closed to others; remove it or set AERE_BENCH_DD" >&2; exit 1
+fi
 cd "$ROOT"
 xcodebuild -skipPackagePluginValidation -project "Aere Browser.xcodeproj" -scheme "Aere Browser" -configuration Release \
   -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$DD" \

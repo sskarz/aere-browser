@@ -96,7 +96,18 @@ nonisolated enum HelperSocket {
                 Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
             }
         }
-        if result == 0 { return .success(fd) }
+        if result == 0 {
+            // (Security audit 2026-12-12, BR-2) The hello carries the agent's key: only send it to a listener run by this
+            // user (a socket in a shared folder, e.g. the /private/tmp fallback or an `AERE_SOCKET` there, could be
+            // another user's).
+            var uid: uid_t = 0
+            var gid: gid_t = 0
+            guard getpeereid(fd, &uid, &gid) == 0, uid == getuid() else {
+                close(fd)
+                return .failure(.other(EPERM))
+            }
+            return .success(fd)
+        }
         let code = errno
         close(fd)
         return [ENOENT, ECONNREFUSED, ENOTSOCK].contains(code) ? .failure(.unreachable(code)) : .failure(.other(code))
