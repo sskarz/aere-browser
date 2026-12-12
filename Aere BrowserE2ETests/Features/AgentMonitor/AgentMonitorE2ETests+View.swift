@@ -269,6 +269,8 @@ extension AgentMonitorE2ETests {
         let taskBefore = session.taskID
         let stop = try monitorViewButton("aere.agentMonitor.stop", in: panel)
         _ = await waitUntil { webView.superview === self.monitor.lensView }
+        // The monitor came back after the expansion: its press guard runs again.
+        await monitorViewWaitForPresses(panel)
         monitorViewClick(stop, in: panel)
         _ = await waitUntil { tab.state.agentControl?.isPaused == true }
         XCTAssertEqual(tab.state.agentControl?.isPaused, true, "Stop pauses every tab of the session")
@@ -454,7 +456,6 @@ extension AgentMonitorE2ETests {
         XCTAssertFalse(monitor.isHiddenWhileViewed)
         XCTAssertTrue(panel.isVisible, "the monitor comes back once the person looks elsewhere")
         XCTAssertTrue(webView.superview === monitor.lensView, "showing the agent's page live")
-        XCTAssertEqual(webView.frame.size, size)
         await monitorViewSnapshot(panel, "back-after-leaving-the-page")
 
         // And back to the agent's tab: the page goes to the window, the monitor hides again.

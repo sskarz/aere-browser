@@ -443,6 +443,8 @@ final class WebViewHostContainerView: NSView {
     private func endTabBlend() {
         guard let blend = tabBlend else { return }
         tabBlend = nil
+        // (2026-12-12) The leaving page is out of sight only now: the agent monitor may come back for it.
+        defer { AgentMonitorController.shared.selectionDidChange() }
         blend.waiting?.cancel()
         blend.timeout?.cancel()
         CATransaction.begin()

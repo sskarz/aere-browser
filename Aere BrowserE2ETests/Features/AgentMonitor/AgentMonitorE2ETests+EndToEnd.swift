@@ -806,6 +806,8 @@ extension AgentMonitorE2ETests {
         XCTAssertEqual(expanded.last, AgentMonitorExpandRequest(sessionID: session.id, tabID: tab.id, fromTakeOver: true))
         XCTAssertEqual(AgentMonitorCenter.shared.entry(for: session.id)?.state, .done, "looking makes it done")
         XCTAssertFalse(AgentAttentionModel.shared.isWaitingForLook(session.id))
+        // The expanded tab is in front of the person, so the monitor hid; they look away and it shows the tick.
+        monitor.endExpansionForTests()
         _ = await waitUntil(timeout: 2) { self.e2eVisibleMarks(panel).contains("aere.agentAttention.tick") }
         XCTAssertTrue(e2eVisibleMarks(panel).contains("aere.agentAttention.tick"))
         XCTAssertNil(system.badge, "badge cleared")

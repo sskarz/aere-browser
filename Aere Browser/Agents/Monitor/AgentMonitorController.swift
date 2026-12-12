@@ -180,6 +180,8 @@ final class AgentMonitorController {
             status = tab == nil ? .noPage : .shownInWindow
             if tab != nil, isFolded { status = .noPage }
         }
+        // The lens just gave the page back to a window now in front (an agent window became main): hide on the next pass.
+        if status == .shownInWindow, isViewedByPerson(entry) { scheduleViewRefresh() }
         var pageSize = lender.pageSize
         if pageSize == nil, let size = tab?.webView?.frame.size, size.width >= 2, size.height >= 2 { pageSize = size }
         if let tabID = entry.tabID {
@@ -241,6 +243,10 @@ final class AgentMonitorController {
               let view = tab.webView, view.superview != nil, view.superview !== lender?.lens,
               let window = view.window, !(window is AgentMonitorPanel) else { return false }
         guard AgentMonitorLender.isShownToUser(view, expanded: expandedTabs.contains(tabID)) else { return false }
+        // In a browser window only a page in a tab pane counts: a page leaving in the tab-switch fade (the blend's ghost)
+        // is on its way out (the blend's end refreshes again).
+        if AereAppController.shared.browserControllers.contains(where: { $0.window === window }),
+           !(view.superview is TabPaneView) { return false }
         // Under the XCTest host windows sit behind other apps (occluded) by design.
         return isTestHost || window.occlusionState.contains(.visible)
     }
