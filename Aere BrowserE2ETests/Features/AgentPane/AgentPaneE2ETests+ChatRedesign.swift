@@ -120,6 +120,59 @@ extension AgentPaneE2ETests {
         XCTAssertLessThan(row.markdown.viewsMade, 20, "streaming updates blocks in place: \(row.markdown.viewsMade) views made")
     }
 
+    /// (Perf) Code streaming into a code block is coloured again from the old text's last line only; the result is the
+    /// same as colouring the whole block, character by character (colour under the Aqua look, font).
+    func testPaneStreamedCodeColoursEqualAFreshColouring() {
+        let code = """
+        import Foundation // a comment with "quotes"
+        let name = "a \\"quoted\\" string" + 'x' + `tick`
+        let path = "continues \\
+        on the next line" // after a backslash
+        func answer() -> Int { return 42 } # not a comment in swift
+        var s = "unterminated
+        for i in 0..<10 { print(i, "\\\\") }\\
+        -- sql comment? no
+        """
+        func keys(_ text: NSAttributedString) -> [String] {
+            var out: [String] = []
+            let aqua = NSAppearance(named: .aqua)
+            for index in 0..<text.length {
+                var color = "-"
+                if let value = text.attribute(.foregroundColor, at: index, effectiveRange: nil) as? NSColor {
+                    aqua?.performAsCurrentDrawingAppearance {
+                        if let rgb = value.usingColorSpace(.sRGB) {
+                            color = "\(rgb.redComponent) \(rgb.greenComponent) \(rgb.blueComponent) \(rgb.alphaComponent)"
+                        }
+                    }
+                }
+                let font = (text.attribute(.font, at: index, effectiveRange: nil) as? NSFont).map { "\($0.fontName) \($0.pointSize)" } ?? "-"
+                out.append(color + " | " + font)
+            }
+            return out
+        }
+        for language in ["swift", "python", "sql"] {
+            var old = ""
+            var index = code.startIndex
+            while index < code.endIndex {
+                index = code.index(index, offsetBy: 5, limitedBy: code.endIndex) ?? code.endIndex
+                let new = String(code[..<index])
+                guard let restart = AgentPaneSyntax.restartOffset(old: old, new: new) else {
+                    return XCTFail("a streamed block restarts colouring (\(language), \(new.count) characters)")
+                }
+                let composed = NSMutableAttributedString(attributedString: AgentPaneSyntax.highlight(old, language: language))
+                composed.replaceCharacters(in: NSRange(location: restart, length: composed.length - restart),
+                                           with: AgentPaneSyntax.highlight((new as NSString).substring(from: restart), language: language))
+                let fresh = AgentPaneSyntax.highlight(new, language: language)
+                XCTAssertEqual(composed.string, fresh.string)
+                XCTAssertEqual(keys(composed), keys(fresh), "same colours (\(language), \(new.count) characters)")
+                old = new
+            }
+        }
+        XCTAssertNil(AgentPaneSyntax.restartOffset(old: "let a = 1", new: "let b = 1"), "another text is coloured whole")
+        XCTAssertNil(AgentPaneSyntax.restartOffset(old: "", new: String(repeating: "x", count: AgentPaneSyntax.maxColouredLength + 1)),
+                     "a block past the colouring limit is drawn whole")
+    }
+
     /// (Perf) A streamed answer's text views are edited from the first changed block on, never rebuilt whole; after every
     /// chunk each text view holds exactly what a fresh render of the same text holds (characters, fonts, paragraph
     /// styles, links, strikethrough).

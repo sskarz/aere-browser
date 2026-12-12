@@ -460,11 +460,32 @@ enum AgentPaneSyntax {
         "super", "void", "int", "string", "bool", "select", "insert", "update", "delete", "create", "table", "echo",
     ]
 
+    /// Longer blocks (UTF-16 units) are drawn in plain ink.
+    static let maxColouredLength = 40_000
+
+    /// (Perf) Where colouring must start again when `new` only adds to `old` (an answer streaming into an open code
+    /// block): the start of `old`'s last line. `highlight` never carries a token across a line break except a string
+    /// whose line ends with a backslash, so every earlier line keeps exactly its colours (lines ending with a backslash
+    /// are coloured again too). Nil when the whole block must be coloured again: another text, or longer than
+    /// `maxColouredLength` (the block turns plain).
+    static func restartOffset(old: String, new: String) -> Int? {
+        guard new.utf16.count <= maxColouredLength, new.utf8.starts(with: old.utf8) else { return nil }
+        let text = new as NSString
+        let previous = old as NSString
+        let lastBreak = previous.range(of: "\n", options: .backwards)
+        var start = lastBreak.location == NSNotFound ? 0 : lastBreak.location + 1
+        while start >= 2, text.character(at: start - 2) == 92 {
+            let earlier = text.range(of: "\n", options: .backwards, range: NSRange(location: 0, length: start - 1))
+            start = earlier.location == NSNotFound ? 0 : earlier.location + 1
+        }
+        return start
+    }
+
     static func highlight(_ code: String, language: String) -> NSAttributedString {
         let font = AgentPaneMarkdownStyle.codeFont
         let out = NSMutableAttributedString(string: code, attributes: [.font: font, .foregroundColor: AereTheme.Swatch.ink.nsColor])
         // Very long blocks keep plain ink (colouring is a nicety, never a stall).
-        guard code.utf16.count <= 40_000 else { return out }
+        guard code.utf16.count <= maxColouredLength else { return out }
         let hashComments = ["py", "python", "sh", "bash", "zsh", "shell", "rb", "ruby", "yaml", "yml", "toml", "r", "perl", "make",
                             "dockerfile", "conf", "ini"].contains(language.lowercased())
         let ns = code as NSString
@@ -560,6 +581,18 @@ final class AgentPaneTextBlockView: NSTextView, NSTextViewDelegate {
         guard textStorage?.isEqual(to: text) != true else { return }
         textStorage?.setAttributedString(text)
         setAccessibilityValue(text.string)
+    }
+
+    /// (Perf) Replaces the text from `location` on with `tail`; the caller knows the text before it stays as it is
+    /// (`AgentPaneCodeBlockView` while code streams in), so layout restarts there.
+    func replaceTail(from location: Int, with tail: NSAttributedString) {
+        guard let storage = textStorage, location <= storage.length else { return }
+        shownBlocks = nil
+        blockTexts = []
+        storage.beginEditing()
+        storage.replaceCharacters(in: NSRange(location: location, length: storage.length - location), with: tail)
+        storage.endEditing()
+        setAccessibilityValue(storage.string)
     }
 
     /// (Perf) The Markdown blocks on show (nil: the text came from `show(_:)`) and what each put down
@@ -672,11 +705,21 @@ final class AgentPaneCodeBlockView: FlippedDrawnView {
 
     func show(code: String, language: String) {
         guard code != self.code || language != self.language else { return }
+        let previous = self.code
+        let sameLanguage = language == self.language
         self.code = code
         self.language = language
         languageLabel.stringValue = language.isEmpty ? "code" : language
-        let text = AgentPaneSyntax.highlight(code, language: language)
-        codeView.show(text)
+        // (Perf) Code streaming into the block: only its last line and what came after it are coloured and laid out
+        // again (the result equals colouring the whole block).
+        if sameLanguage, let restart = AgentPaneSyntax.restartOffset(old: previous, new: code),
+           let storage = codeView.textStorage, storage.length == previous.utf16.count, restart <= storage.length {
+            let tail = AgentPaneSyntax.highlight((code as NSString).substring(from: restart), language: language)
+            codeView.replaceTail(from: restart, with: tail)
+        } else {
+            let text = AgentPaneSyntax.highlight(code, language: language)
+            codeView.show(text)
+        }
         if let container = codeView.textContainer, let layout = codeView.layoutManager {
             layout.ensureLayout(for: container)
             let used = layout.usedRect(for: container)
