@@ -92,7 +92,32 @@ wakeups over mW.
 **Reading.** Memory is flat to slightly lower after the branch (−11 MB at 30 tabs, −34 MB at 60, −15 MB at 100), and
 idle CPU and wakeups are unchanged. Article load and the workload are within a millisecond. Cold start reads slower
 after the branch (868 vs 660 ms), but that comes from 2 runs each, with spreads of 100–180 ms, on a machine that two
-sibling sessions were building and testing on. It is not a result either way and needs a quiet re-run.
+sibling sessions were building and testing on. It is not a result either way; the quiet re-run below settles it.
+
+### Cold-start check: Aere only, quiet machine (2026-12-12 04:46–05:14 PST)
+
+The cold-start gap above touches 5f18c31 and 7caf514, so it was checked again with the two Aere builds alone:
+`bench.py --browsers aerebase,aere --runs 5 --max-tabs 30`, load average 2.7 at the start and 1.3 at the end, with no
+builds or tests running (raw: `m17-bench-results/2026-12-12-overnight-ab-coldstart-runs.jsonl`). Run 1 was the warm-up
+(before 1506 ms, after 824 ms). Runs 2–5: before 779, 521, 535, 632 ms; after 501, 528, 522, 536 ms.
+
+| Measure | Aere before | Aere |
+|---|---|---|
+| Cold start to first paint | 584 ms (521–779) | 525 ms (501–536) |
+| Article load (median of 5 tabs) | 10 ms (9–10) | 10 ms (9–10) |
+| Memory, 10 tabs | 414 MB (411–426) | 412 MB (410–419) |
+| Memory, 30 tabs | 413 MB (403–429) | 425 MB (401–454) |
+| Processes, 30 tabs | 16 | 16 |
+| Idle CPU, 10 tabs | 1.9 % (1.9–2.0) | 1.9 % (1.9–2.0) |
+| Idle CPU, 30 tabs | 1.9 % (1.9–2.0) | 1.9 % (1.9–1.9) |
+| Idle energy, 10 tabs | 1.7 mW (1.6–1.7) | 1.7 mW (1.7–1.8) |
+| Idle energy, 30 tabs | 1.7 mW (1.6–1.7) | 1.7 mW (1.6–1.7) |
+| Idle wakeups/s, 30 tabs | 233 (231–238) | 237 (234–240) |
+| JS + DOM workload (lower is better) | 37 ms (36–38) | 36 ms (34–36) |
+
+**The branch doesn't slow cold start.** First paint is 525 ms (501–536) after against 584 ms (521–779) before, and the
+after build is the steadier of the two. The 868 ms in the loaded overnight run was noise. Memory, idle CPU,
+wakeups and the workload are unchanged within run-to-run spread.
 
 ## Speedometer / MotionMark
 
