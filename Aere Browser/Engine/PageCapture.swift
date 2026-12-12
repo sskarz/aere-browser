@@ -314,19 +314,27 @@ extension WebKitTab {
                 ? "The page is too large to capture whole: the top \(limit) pt were captured."
                 : "The page is taller than \(limit) pt: the top \(limit) pt were captured."
         }
-        // A long page is asked for in slices of `CaptureImage.sliceHeight` (one PDF page each), each checked against the mark.
+        let rendered = try await capturePDFArea(CGRect(x: 0, y: 0, width: width, height: height), token: token)
+        return PageCaptureResult(rendered: rendered, cutNote: cutNote)
+    }
+
+    /// `rect` of the page (web view points from the top-left of the page, not of the viewport) drawn from WebKit's
+    /// page PDF, in slices of `CaptureImage.sliceHeight` (one PDF page each), each checked against the mark `token`.
+    /// The caller keeps `rect` inside the capture limits.
+    func capturePDFArea(_ rect: CGRect, token: String?) async throws -> RenderedCapture {
+        guard let webView else { throw CaptureError.noPage }
         var pdfs: [Data] = []
-        var top: CGFloat = 0
-        while top < height - 0.5 {
-            let slice = min(CaptureImage.sliceHeight, height - top)
+        var top = rect.minY
+        while top < rect.maxY - 0.5 {
+            let slice = min(CaptureImage.sliceHeight, rect.maxY - top)
             do {
-                pdfs.append(try await Self.createPDF(webView, rect: CGRect(x: 0, y: top, width: width, height: slice),
+                pdfs.append(try await Self.createPDF(webView, rect: CGRect(x: rect.minX, y: top, width: rect.width, height: slice),
                                                      emptyMessage: "WebKit made an empty picture."))
             } catch let error as PageOutputError {
                 throw CaptureError(error)
             }
             top += slice
-            if top < height - 0.5 {
+            if top < rect.maxY - 0.5 {
                 guard await captureMarkHolds(token) else { throw CaptureError.pageChanged }
                 if isClosed { throw CaptureError.noPage }
             }
@@ -339,7 +347,7 @@ extension WebKitTab {
         guard let rendered = await Task.detached(priority: .userInitiated, operation: {
             CaptureImage.rasterize(pdfs: pdfs, maxScale: scale)
         }).value else { throw CaptureError.failed("The picture couldn't be drawn.") }
-        return PageCaptureResult(rendered: rendered, cutNote: cutNote)
+        return rendered
     }
 
     /// The document's height in CSS pixels, read in Aere's world (nil if the script couldn't run).
