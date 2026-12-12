@@ -76,10 +76,12 @@ struct ClosedItemsStack: Equatable {
 /// (`Workspace.reopenTab(url:at:in:)`). Plain values: if the folder moved away (another Space, Pinned) or was removed
 /// on purpose, the tab comes back at the top of Today as any closed tab does.
 struct ClosedTabSpot: Equatable {
+    /// The closed tab's own id: it comes back under it, so the spots of tabs closed around it still find it.
+    var itemID: UUID
     var spaceID: UUID
     var folderID: UUID
-    /// Its order in the folder when it closed (a fallback when both neighbours are gone).
-    var sortOrder: Int
+    /// Its position in the folder when it closed (a fallback when both neighbours are gone).
+    var index: Int
     /// The rows right before and after it in the folder: it goes back between them when they are still there.
     var previousID: UUID?
     var nextID: UUID?

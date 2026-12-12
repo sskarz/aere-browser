@@ -747,7 +747,7 @@ final class Workspace {
               items[folderID]?.kind == .folder else { return nil }
         let list = siblings(of: item)
         guard let index = list.firstIndex(where: { $0 === item }) else { return nil }
-        return ClosedTabSpot(spaceID: spaceID, folderID: folderID, sortOrder: item.sortOrder,
+        return ClosedTabSpot(itemID: item.id, spaceID: spaceID, folderID: folderID, index: index,
                              previousID: index > 0 ? list[index - 1].id : nil,
                              nextID: index + 1 < list.count ? list[index + 1].id : nil)
     }
@@ -760,13 +760,14 @@ final class Workspace {
         guard let spot, spot.spaceID == space.id, let folder = folderForReopen(spot, in: space) else {
             return openTab(url: url, in: space)
         }
-        let item = SidebarItem(profileID: space.profileID, spaceID: space.id, section: .today, kind: .tab,
-                               parentID: folder.id, url: url)
+        // Under its old id (unless that is taken again), so the spots of its neighbours closed after it still find it.
+        let item = SidebarItem(id: items[spot.itemID] == nil ? spot.itemID : UUID(), profileID: space.profileID,
+                               spaceID: space.id, section: .today, kind: .tab, parentID: folder.id, url: url)
         items[item.id] = item
         var list = siblings(of: item).filter { $0 !== item }
         let index = spot.previousID.flatMap { id in list.firstIndex { $0.id == id }.map { $0 + 1 } }
             ?? spot.nextID.flatMap { id in list.firstIndex { $0.id == id } }
-            ?? list.filter { $0.sortOrder < spot.sortOrder }.count
+            ?? spot.index
         list.insert(item, at: min(index, list.count))
         renumber(list)
         return attachNewTab(to: item, url: url, in: space)
