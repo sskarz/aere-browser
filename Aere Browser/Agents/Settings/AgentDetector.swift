@@ -134,6 +134,66 @@ nonisolated enum AgentDetector {
         return (line.trimmingCharacters(in: .whitespaces), nil)
     }
 
+    // MARK: The login environment (agents run with it, as in Terminal)
+
+    /// Printed before the environment so an rc file's banner never mixes into it.
+    static let environmentMarker = "__AERE_LOGIN_ENVIRONMENT__"
+    /// Shell-session bookkeeping that describes the shell that printed the list, not the person's setup.
+    static let sessionOnlyVariables: Set<String> = ["_", "SHLVL", "PWD", "OLDPWD"]
+
+    /// (Owner, 2026-12-12: "full for all agents … 1:1 parity" with the harness in a terminal.) The person's whole
+    /// environment as their Terminal has it: `$SHELL -l -i -c` (login and interactive, so ~/.zprofile AND ~/.zshrc are
+    /// read) prints it after a marker with `env -0`. An rc file that waits or fails falls back to a login shell without
+    /// `-i`; both failing gives nil (the caller then uses the app's own environment). Each try is killed after
+    /// `shellTimeout`. The shell starts from the app's own environment (what launchd gave it, as Terminal's shells get),
+    /// minus the loader / XPC variables that belong to this process.
+    static func readLoginEnvironment(_ environment: Environment) async -> [String: String]? {
+        let shell = environment.shell.flatMap { $0.isEmpty ? nil : $0 } ?? "/bin/zsh"
+        let script = "printf '\\n%s\\n' \(environmentMarker); /usr/bin/env -0"
+        var seed = Self.appEnvironment()
+        for (key, value) in baseEnvironment(environment) where seed[key] == nil || environment.extra[key] != nil || key == "HOME" {
+            seed[key] = value
+        }
+        for flags in [["-l", "-i", "-c"], ["-l", "-c"]] {
+            let result = await run(shell, flags + [script], environment: seed, timeout: environment.shellTimeout, keepsTail: true)
+            guard result.status == 0, !result.timedOut, let parsed = parseEnvironment(result.output) else { continue }
+            return parsed
+        }
+        return nil
+    }
+
+    /// This app's own environment without what only this process should have (dyld, XPC, Xcode's test runner).
+    static func appEnvironment() -> [String: String] {
+        ProcessInfo.processInfo.environment.filter { key, _ in
+            !(key.hasPrefix("DYLD_") || key.hasPrefix("__XPC_") || key.hasPrefix("XPC_") || key.hasPrefix("XCTest")
+              || key == "__CFBundleIdentifier" || key == "OS_ACTIVITY_DT_MODE" || key.hasPrefix("AERE_"))
+        }
+    }
+
+    /// The variables after the last marker line, from `env -0` output (`NAME=value\0` each; a fragment after the last
+    /// NUL is noise an rc file printed on exit). Nil when there is no marker or no PATH.
+    static func parseEnvironment(_ output: String) -> [String: String]? {
+        guard let marker = output.range(of: "\n" + environmentMarker + "\n", options: .backwards) else { return nil }
+        var entries = output[marker.upperBound...].split(separator: "\0", omittingEmptySubsequences: false)
+        guard entries.count > 1 else { return nil }
+        entries.removeLast()
+        var result: [String: String] = [:]
+        for entry in entries {
+            guard let equals = entry.firstIndex(of: "=") else { continue }
+            let name = String(entry[..<equals])
+            guard isVariableName(name), !sessionOnlyVariables.contains(name) else { continue }
+            result[name] = String(entry[entry.index(after: equals)...])
+        }
+        return result["PATH"] == nil ? nil : result
+    }
+
+    private static func isVariableName(_ name: String) -> Bool {
+        guard let first = name.unicodeScalars.first, first == "_" || (first.isASCII && CharacterSet.letters.contains(first)) else {
+            return false
+        }
+        return name.unicodeScalars.allSatisfy { $0 == "_" || ($0.isASCII && CharacterSet.alphanumerics.contains($0)) }
+    }
+
     /// The first executable regular file called `name` in the colon-separated `path` (absolute entries only).
     static func resolve(_ name: String, inPath path: String) -> String? {
         let manager = FileManager.default

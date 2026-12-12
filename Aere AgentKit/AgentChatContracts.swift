@@ -34,17 +34,23 @@ nonisolated public struct AgentChatLaunch: Sendable, Equatable, CustomStringConv
     public var protocolKind: AgentChatProtocolKind
     public var executable: URL
     public var arguments: [String]
-    /// The direct child's whole environment (the launcher builds it: PATH, HOME, the key it delivers, …).
+    /// The direct child's whole environment (the launcher builds it: the person's own login environment, as in Terminal,
+    /// plus the key it delivers, if any).
     public var environment: [String: String]
     public var workingDirectory: URL?
+    /// The variable holding a key Aere itself delivered, or nil. Only then may a client sign the agent in with an
+    /// API-key method: a key the person keeps in their own environment is theirs and the agent uses it (or not) as it
+    /// would in Terminal.
+    public var deliveredKeyVariable: String?
 
     public init(protocolKind: AgentChatProtocolKind, executable: URL, arguments: [String], environment: [String: String],
-                workingDirectory: URL?) {
+                workingDirectory: URL?, deliveredKeyVariable: String? = nil) {
         self.protocolKind = protocolKind
         self.executable = executable
         self.arguments = arguments
         self.environment = environment
         self.workingDirectory = workingDirectory
+        self.deliveredKeyVariable = deliveredKeyVariable
     }
 
     /// (#1722) Never prints the environment values (a delivered API key lives there): a test failure, a `print` or a log line

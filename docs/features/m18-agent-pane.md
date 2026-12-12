@@ -24,7 +24,7 @@ Code: `Aere AgentKit/` (`AgentChatProcess`, `AgentRPCChannel`, `ACPClient`, `Cod
 | Antigravity (replaced Gemini CLI, beta 21) | `agy acp` | its own Google sign-in (`agy login`); no key |
 | Copilot | `copilot --acp --stdio` | its own CLI sign-in |
 
-The environment is built from nothing (HOME, PATH, TERM, LANG, USER, LOGNAME, TMPDIR, SHELL). The working folder is the picked project folder, else an empty `aere-agent-chat-<uuid>` temp folder (0700) removed when the chat closes. Detection (`AgentDetector`) runs the first time `choices()` is asked and is cached; nothing runs before.
+(Beta 21, owner: "1:1 parity" with the harness in a terminal) Every agent gets the person's whole login environment, read once with the detection from `$SHELL -l -i -c` (falling back to `-l -c`, then to the app's own environment with the login PATH), minus the shell's PWD / OLDPWD / SHLVL / `_`. Before beta 21 it was built from nothing (HOME, PATH, TERM, LANG, USER, LOGNAME, TMPDIR, SHELL). Only a key Aere delivers (`AgentChatLaunch.deliveredKeyVariable`) may be used for an ACP `authenticate`; a key in the person's own environment is left to the agent. The working folder is the picked project folder, else an empty `aere-agent-chat-<uuid>` temp folder (0700) removed when the chat closes. Detection (`AgentDetector`) runs the first time `choices()` is asked and is cached; nothing runs before.
 
 ### Claude Code's chat adapter (one-press setup, beta 19)
 
@@ -273,4 +273,5 @@ didn't check properly." Google moved Gemini CLI users to the Antigravity CLI, `a
   "Your agents" no longer lists Gemini CLI (`AgentConnectTarget.allCases` leaves `geminiCLI` out; it still decodes). The
   Antigravity row counts as installed with its app, its CLI folder (`~/.gemini/antigravity-cli`) or `~/.local/bin/agy`,
   and now takes Aere's skill in `~/.gemini/skills/aere` (read by both the app and the CLI).
+- Full environment for every agent (see Launch commands), `AgentPaneE2ETests+LoginEnvironment.swift`.
 - Tests: `AgentPaneE2ETests+Antigravity.swift`; Settings and Connect tests moved from Gemini CLI to Antigravity.
