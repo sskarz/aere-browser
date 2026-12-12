@@ -143,6 +143,14 @@ final class CommandBarHistoryE2ETests: AereE2ETestCase {
         // No History: the suggestions take what is left.
         let only = rows("webkit", history: [], web: web)
         XCTAssertEqual(only.map(\.kind), [.search] + Array(repeating: .searchSuggestion, count: 6), describe(only))
+        // (Review) One History hit: the suggestions fill the rest of the card instead of stopping at four.
+        let one = rows("webkit", history: Array(history.prefix(1)), web: web, entries: [tab])
+        XCTAssertEqual(one.map(\.kind), [.search, .tab] + Array(repeating: .searchSuggestion, count: 6) + [.history],
+                       describe(one))
+        // Two History hits and more suggestions than fit: History keeps its rows, suggestions take the rest.
+        let two = rows("webkit", history: Array(history.prefix(2)), web: web + ["webkit seven", "webkit eight"], entries: [tab])
+        XCTAssertEqual(two.count, CommandBarSuggestion.maxRows, describe(two))
+        XCTAssertEqual(two.filter { $0.kind == .history }.count, 2, describe(two))
         // No suggestions: History fills the card as before.
         let noWeb = rows("webkit", history: history)
         XCTAssertEqual(noWeb.filter { $0.kind == .history }.count, CommandBarSuggestion.maxRows - 1)

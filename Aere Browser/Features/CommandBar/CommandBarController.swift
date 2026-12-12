@@ -158,7 +158,7 @@ struct CommandBarSuggestion: Equatable {
                                                 action: .switchTab(hit.id)))
         }
         for hit in pages where !offered.contains(HistorySuggestions.pageKey(hit.url)) {
-            guard results.count < maxRows + minWebSuggestionRows else { break }
+            guard results.count < maxRows + maxWebSuggestionRows else { break }
             offered.insert(HistorySuggestions.pageKey(hit.url))
             let title = hit.title.isEmpty ? (hit.url.host() ?? hit.url.absoluteString) : hit.title
             results.append(CommandBarSuggestion(kind: .history, title: title,
@@ -169,7 +169,7 @@ struct CommandBarSuggestion: Equatable {
         if pages.count < 3 {
             for hit in meaning.prefix(3) where !offered.contains(HistorySuggestions.pageKey(hit.url))
                 && !HistorySuggestions.isPassThrough(hit) {
-                guard results.count < maxRows + minWebSuggestionRows else { break }
+                guard results.count < maxRows + maxWebSuggestionRows else { break }
                 offered.insert(HistorySuggestions.pageKey(hit.url))
                 let title = hit.title.isEmpty ? (hit.url.host() ?? hit.url.absoluteString) : hit.title
                 var row = CommandBarSuggestion(kind: .history, title: title,
@@ -227,12 +227,14 @@ struct CommandBarSuggestion: Equatable {
         let room = maxRows - head.count
         guard !web.isEmpty, room > 0 else { return Array((head + tail).prefix(maxRows)) }
         let tailShare = min(tail.count, room / 3)
-        let webCount = min(web.count, tail.isEmpty ? room : min(minWebSuggestionRows, room - tailShare))
+        // (Review) Never leave the card short: suggestions fill whatever History can't.
+        let webCount = min(web.count, max(room - tail.count,
+                                          tail.isEmpty ? room : min(maxWebSuggestionRows, room - tailShare)))
         return head + web.prefix(webCount) + tail.prefix(room - webCount)
     }
 
-    /// Most rows the search engine's suggestions take.
-    static let minWebSuggestionRows = 4
+    /// Most rows the search engine's suggestions take while History has enough rows to fill the rest of the card.
+    static let maxWebSuggestionRows = 4
 
     /// (Apps 2026-12-10) One "search for this" row per suggestion not already on the card.
     private static func webSuggestionRows(_ suggestions: [String], query: String, template: String,
