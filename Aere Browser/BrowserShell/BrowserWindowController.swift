@@ -25,6 +25,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         return made
     }
     private var hasAgentPaneController: Bool { agentPaneStorage != nil }
+    /// (2026-12-12) The agent chat opened as a tab: its sidebar row's id (never a workspace item, never saved).
+    let agentChatRowID = UUID()
+    /// The chat's row is in the sidebar.
+    private(set) var agentChatTabOpen = false
+    /// The chat fills the page card (its row is the selection) over `agentChatFrontOver`, the item selected under it.
+    private var agentChatIsFront = false
+    private var agentChatFrontOver: UUID?
+    /// True while the page card shows the agent chat (selecting anything else, by any path, ends it).
+    var isShowingAgentChat: Bool { agentChatTabOpen && agentChatIsFront && agentChatFrontOver == selectedItemID }
     let commandBar = CommandBarController()
     /// (M16d) ⇧-hover link previews and the link menu's "Preview Link".
     private(set) lazy var linkPreviews = LinkPreviewController(browser: self)
@@ -395,9 +404,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// Selects a tab item of this Space (Today, pinned or favorite), waking it if it is unloaded — or (M6) an
     /// Easel, whose canvas then fills the page card.
     func selectTab(id: UUID) {
+        if id == agentChatRowID {
+            if agentChatTabOpen { showAgentChatTab() }
+            return
+        }
         guard let item = workspace.items[id], item.isSelectable, workspace.isItem(item, visibleIn: currentSpace) else {
             return
         }
+        agentChatIsFront = false
         if selectedItemID != id { noteLeavingSelection() }
         // (M16b QA, #711) A tab selected inside a collapsed Today folder (⌃Tab, a closed neighbour, ⌘1…9) opens the folder:
         // the selected row is never hidden.
@@ -434,6 +448,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// Easel closes the same way in its section, except that a Today Easel is archived (the drawing is never lost).
     /// Everything that can come back is pushed on `closedItems`.
     func closeTab(id: UUID) {
+        // (2026-12-12) The agent chat's row: its × closes the chat (it reopens where it left off next time).
+        if id == agentChatRowID {
+            agentPaneController.close(animated: false)
+            return
+        }
         // (M16b QA) Closing a Today folder row deletes the folder, with everything in it (as Delete Folder does).
         if let folder = workspace.items[id], folder.kind == .folder, folder.section == .today {
             deleteFolder(id)
@@ -1348,7 +1367,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         let space = currentSpace
         var content = sidebarContent(for: space)
         content.profileName = currentProfile?.name ?? ""
-        content.selectedID = selectedItemID
+        content.selectedID = isShowingAgentChat ? agentChatRowID : selectedItemID
         content.splitIDs = Set(currentSplitGroup?.itemIDs ?? [])
         rootView.sidebar.apply(content)
         favoritePreviews.sidebarDidReload(favorites: Set(content.favorites.map(\.id)))
@@ -1383,7 +1402,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                 return .init(id: entry.item.id, kind: .note(name: entry.item.title), depth: entry.depth)
             }
         }
-        content.today = workspace.todayTree(in: space).compactMap { entry in
+        // (2026-12-12) The agent chat opened as a tab sits at the top of Today in every Space of this window.
+        if agentChatTabOpen, hasAgentPaneController {
+            content.today.append(.init(id: agentChatRowID, kind: .agentChat(name: agentPaneController.tabTitle), depth: 0))
+        }
+        content.today += workspace.todayTree(in: space).compactMap { entry in
             let item = entry.item
             switch item.kind {
             case .easel: return .init(id: item.id, kind: .easel(name: item.title), depth: entry.depth)
@@ -1418,7 +1441,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         workspace.reconcileHistoryDwells()
         cancelCaptureIfTargetChanged()
         updateNotesMenu()
-        let selected = selectedTab
+        let showsChat = isShowingAgentChat
+        let selected = showsChat ? nil : selectedTab
         favoritePreviews.selectionChanged(to: selected)
         // (#1600) Away from the screen with a playing video: the card lets go of the page so the miniplayer can take
         // it; it is shown again when the window comes back.
@@ -1434,6 +1458,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             rootView.container.showSplit(.init(tabs: tabs, fractions: group.fractions,
                                                focusedIndex: group.itemIDs.firstIndex(of: selectedItemID) ?? 0,
                                                kind: group.layout, gridFractions: group.gridFractions))
+        } else if showsChat, let chat = agentPaneController.view {
+            // (2026-12-12) The agent chat as a tab fills the card like an Easel.
+            rootView.container.show(easel: chat)
         } else if let easel = selectedEaselID {
             rootView.container.show(easel: easelCanvas(for: easel))
         } else if let note = selectedNoteID {
@@ -1483,6 +1510,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     }
 
     func focusSelectedContent() {
+        if isShowingAgentChat {
+            agentPaneController.focusComposer()
+            return
+        }
         if let note = selectedNoteID, let window {
             let editor = noteEditor(for: note)
             if editor.window === window { window.makeFirstResponder(editor.textView) }
@@ -3022,6 +3053,43 @@ extension BrowserWindowController {
     }
 
     var isAgentPaneOpen: Bool { hasAgentPaneController && agentPaneController.isOpen }
+
+    // MARK: The agent chat as a tab (2026-12-12)
+
+    /// Adds the chat's row (if needed) and shows the chat in the page card over the current selection.
+    func showAgentChatTab() {
+        agentChatTabOpen = true
+        agentChatIsFront = true
+        agentChatFrontOver = selectedItemID
+        reloadSidebar()
+        refreshSelection()
+        agentPaneController.focusComposer()
+    }
+
+    /// The page under the chat comes back; the chat's row stays.
+    func leaveAgentChatTab() {
+        guard agentChatIsFront else { return }
+        agentChatIsFront = false
+        reloadSidebar()
+        refreshSelection()
+        focusSelectedContent()
+    }
+
+    /// Takes the chat's row away (the chat went back beside the page, or ended).
+    func removeAgentChatTab() {
+        guard agentChatTabOpen else { return }
+        let wasFront = isShowingAgentChat
+        agentChatTabOpen = false
+        agentChatIsFront = false
+        reloadSidebar()
+        refreshSelection()
+        if wasFront { focusSelectedContent() }
+    }
+
+    /// The chat row's title changed (another agent).
+    func agentChatTabTitleChanged() {
+        if agentChatTabOpen { reloadSidebar() }
+    }
 
     /// Whether the toggle can act here, and why not (the View menu item and the Command Bar row show the reason).
     var agentPaneAvailability: (enabled: Bool, reason: String?) {

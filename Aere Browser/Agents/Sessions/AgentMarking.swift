@@ -7,7 +7,8 @@
 //    row  → a hand-drawn ring in the session's colour                  (`aere.agentRing.row`)
 //    card → a ring around the page + a chip "<Agent> is browsing" with Take over / Give back and Stop
 //           (`aere.agentRing.card`, `aere.agentChip`, `aere.agentTakeOver` / `aere.agentGiveBack`, `aere.agentStop`)
-//    pill → a caption "<Agent> is browsing" / "Paused — you have control" (`aere.agentPillCaption`)
+//    pill → nothing (2026-12-12: its caption covered the address and the pill's buttons; the card's chip and the row's
+//           ring already say who has the tab)
 //    cursor → an arrow the driver shows where it acts, gone after ~0.6 s   (`aere.agentCursor`)
 //  Decorators are called on every state change, so each one updates what is there instead of adding again.
 //
@@ -97,10 +98,10 @@ enum AgentMarking {
         chip.apply(state, slotBounds: slot.bounds)
     }
 
+    /// (2026-12-12) Draws nothing: the caption laid over the address pill hid the address and its buttons ("Paused —
+    /// you have control" over google.com). The page card's chip says the same, with Give back and Stop.
     private static func decoratePill(_ slot: AgentDecorationSlot, _ state: AgentControlState?) {
-        guard let state else { return clear(slot) }
-        let caption = subview(AgentCaptionField.self, id: pillCaptionID, in: slot) { AgentCaptionField() }
-        caption.apply(state, slotBounds: slot.bounds)
+        clear(slot)
     }
 
     // MARK: Cursor

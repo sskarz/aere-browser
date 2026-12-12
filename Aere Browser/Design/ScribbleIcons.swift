@@ -42,6 +42,8 @@ nonisolated enum ScribbleGlyph: String {
     case agent
     // (2026-12-12) The Agent pane's add menu: a photo (a framed hill and sun) and a screenshot (a frame's four corners).
     case photo, screenshot
+    // (2026-12-12) The Agent pane's chat history: a hand-drawn clock face with two hands.
+    case clock
 
     /// The glyph's path inside `rect` (y-down).
     func path(in rect: CGRect, seed: Int) -> CGPath {
@@ -483,6 +485,19 @@ nonisolated enum ScribbleGlyph: String {
             }
             let dot = s * 0.12
             path.addEllipse(in: CGRect(x: box.midX - dot / 2, y: box.midY - dot / 2, width: dot, height: dot))
+        case .clock:
+            let s = min(r.width, r.height)
+            let center = CGPoint(x: r.midX, y: r.midY)
+            let radius = s * 0.32
+            var points: [CGPoint] = []
+            for i in 0...36 {
+                let a = CGFloat(i) / 36 * 2 * .pi
+                let k = 1 + CGFloat(ScribbleNoise.wobble(Double(a), seed: seed)) * 0.04
+                points.append(CGPoint(x: center.x + cos(a) * radius * k, y: center.y + sin(a) * radius * k))
+            }
+            path.addPath(ScribblePen.curve(through: points).cgPath)
+            ScribblePen.stroke(path, center, CGPoint(x: center.x, y: center.y - radius * 0.62), seed: seed &+ 1, wobble: 0.15)
+            ScribblePen.stroke(path, center, CGPoint(x: center.x + radius * 0.46, y: center.y + radius * 0.2), seed: seed &+ 2, wobble: 0.15)
         case .magnifier:
             let s = min(r.width, r.height)
             let center = CGPoint(x: r.midX - s * 0.06, y: r.midY - s * 0.06)

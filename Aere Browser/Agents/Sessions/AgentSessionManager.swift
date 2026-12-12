@@ -99,6 +99,11 @@ final class AgentSessionManager: AgentSessionProviding {
     // MARK: AgentSessionProviding
 
     func openSession(for agent: AgentIdentity) async throws -> any AgentSessionHandle {
+        try await openSession(for: agent, homeWindow: nil)
+    }
+
+    /// (2026-12-12) `homeWindow`: the Agent pane's window; the session's pages open as tabs there.
+    func openSession(for agent: AgentIdentity, homeWindow: BrowserWindowController?) async throws -> any AgentSessionHandle {
         let settings = AereSettings.shared
         guard settings.agentsEnabled else {
             throw AgentError.make(.agentsOff, "Agents are switched off in Aere.",
@@ -110,8 +115,9 @@ final class AgentSessionManager: AgentSessionProviding {
         let signedIn = settings.agentsMayUseSignedInSessions
         let profileID: UUID
         let agentProfile = try AgentProfile.ensure(in: workspace)
+        let home = homeWindow.flatMap { $0.isIncognito || windows.isAgentWindow($0) ? nil : $0 }
         if signedIn {
-            profileID = userBrowser()?.currentSpace.profileID ?? workspace.visibleProfiles.first?.id ?? agentProfile.profile.id
+            profileID = (home ?? userBrowser())?.currentSpace.profileID ?? workspace.visibleProfiles.first?.id ?? agentProfile.profile.id
         } else {
             profileID = agentProfile.profile.id
         }
@@ -119,6 +125,7 @@ final class AgentSessionManager: AgentSessionProviding {
         let color = Self.palette.first { !used.contains($0) } ?? Self.palette[sessions.count % Self.palette.count]
         let session = AgentSession(id: .make(), agent: agent, colorHex: color, profileID: profileID,
                                    usesSignedInSessions: signedIn, manager: self)
+        session.homeWindow = home
         sessions[session.id] = session
         openOrder.append(session.id)
         NotificationCenter.default.post(name: AgentSessionDirectory.didChangeNotification, object: nil)
@@ -168,7 +175,25 @@ final class AgentSessionManager: AgentSessionProviding {
         let target: Workspace
         let space: Space
         var agentWindow: BrowserWindowController?
-        if session.usesSignedInSessions {
+        /// The data (cookies, storage) the tab uses when it isn't its Space's own (the Agent profile's, in a Space of
+        /// the person's).
+        var dataProfile: Profile?
+        if let home = session.homeWindow, !home.isIncognito, home.window != nil,
+           AereAppController.shared.browserControllers.contains(where: { $0 === home }) {
+            // (2026-12-12) The pane's chat: a tab in the window's sidebar, in the Space it shows, marked as the agent's.
+            // Without signed-in sessions it keeps the Agent profile's separate data.
+            target = home.workspace
+            if session.usesSignedInSessions {
+                guard let found = home.currentSpace.profileID == session.profileID ? home.currentSpace
+                    : target.spaces.first(where: { $0.profileID == session.profileID }) else {
+                    throw AgentError.make(.internalError, "The session's profile has no Space.")
+                }
+                space = found
+            } else {
+                space = home.currentSpace
+                dataProfile = try AgentProfile.ensure(in: target).profile
+            }
+        } else if session.usesSignedInSessions {
             guard let browser = userBrowser() else {
                 throw AgentError.make(.internalError, "There is no window of the user's to open the tab in.",
                                       "Ask the user to open an Aere window.")
@@ -187,7 +212,7 @@ final class AgentSessionManager: AgentSessionProviding {
             agentWindow = try windows.controller(for: workspace, showing: space)
         }
         guard !target.isIncognito else { throw AgentError.make(.blocked, "Private windows are off limits to agents.") }
-        let item = target.openTab(url: url, in: space, load: false)
+        let item = target.openTab(url: url, in: space, load: false, dataProfile: dataProfile)
         guard let tab = target.tab(for: item) as? WebKitTab else {
             throw AgentError.make(.internalError, "The tab couldn't be created.")
         }

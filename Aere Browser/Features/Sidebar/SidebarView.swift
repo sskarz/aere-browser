@@ -21,6 +21,8 @@ struct SidebarContent {
             case easel(name: String)
             /// (M14) A Note (its name is the first line of its text).
             case note(name: String)
+            /// (2026-12-12) The window's agent chat opened as a tab (presentation only: no workspace item, never saved).
+            case agentChat(name: String)
         }
         let id: UUID
         let kind: Kind
@@ -461,6 +463,8 @@ final class SidebarView: FlippedDrawnView {
         for case let easel as EaselRowView in pinnedRows + todayRows { existingEasels[easel.itemID] = easel }
         var existingNotes: [UUID: NoteRowView] = [:]
         for case let note as NoteRowView in pinnedRows + todayRows { existingNotes[note.itemID] = note }
+        var existingChats: [UUID: AgentChatRowView] = [:]
+        for case let chat as AgentChatRowView in pinnedRows + todayRows { existingChats[chat.itemID] = chat }
         var used = Set<ObjectIdentifier>()
 
         func tabRow(_ tab: BrowserTabHandle, depth: Int, homeURL: URL? = nil, liveUnread: Bool = false) -> TabRowView {
@@ -495,6 +499,11 @@ final class SidebarView: FlippedDrawnView {
                 note.configure(name: name, depth: entry.depth, isSelected: entry.id == content.selectedID, isPinned: true)
                 used.insert(ObjectIdentifier(note))
                 newPinned.append(note)
+            case .agentChat(let name):
+                let chat = existingChats.removeValue(forKey: entry.id) ?? makeAgentChatRow(entry.id)
+                chat.configure(name: name, depth: entry.depth, isSelected: entry.id == content.selectedID, isPinned: true)
+                used.insert(ObjectIdentifier(chat))
+                newPinned.append(chat)
             }
         }
         var newToday: [NSView] = []
@@ -512,6 +521,11 @@ final class SidebarView: FlippedDrawnView {
                 note.configure(name: name, depth: entry.depth, isSelected: entry.id == content.selectedID, isPinned: false)
                 used.insert(ObjectIdentifier(note))
                 newToday.append(note)
+            case .agentChat(let name):
+                let chat = existingChats.removeValue(forKey: entry.id) ?? makeAgentChatRow(entry.id)
+                chat.configure(name: name, depth: entry.depth, isSelected: entry.id == content.selectedID, isPinned: false)
+                used.insert(ObjectIdentifier(chat))
+                newToday.append(chat)
             case .folder(let name, let isExpanded):
                 let folder = existingFolders.removeValue(forKey: entry.id) ?? makeFolderRow(entry.id)
                 folder.configure(name: name, isExpanded: isExpanded, depth: entry.depth)
@@ -554,7 +568,7 @@ final class SidebarView: FlippedDrawnView {
         if sameSpace { blendRows(from: before) }
         animateStaples(from: staplesBefore, gone: goneStaples, animated: sameSpace)
         let selectedEasel = (pinnedRows + todayRows).first {
-            ($0 as? EaselRowView)?.isSelected == true || ($0 as? NoteRowView)?.isSelected == true
+            ($0 as? GlyphItemRowView)?.isSelected == true
         }
         if let selected = rows.first(where: \.isSelected) ?? selectedEasel {
             listView.scrollToVisible(selected.convert(selected.bounds, to: listView))
@@ -646,6 +660,14 @@ final class SidebarView: FlippedDrawnView {
         row.onSelect = { [weak self] in self?.onSelectTab?(id) }
         row.onClose = { [weak self] in self?.onCloseTab?(id) }
         row.menuProvider = { [weak self] in self?.menuProvider?(.item(id)) }
+        return row
+    }
+
+    /// (2026-12-12) The agent chat's row (the chat opened as a tab): a click shows it, × puts it back beside the page.
+    private func makeAgentChatRow(_ id: UUID) -> AgentChatRowView {
+        let row = AgentChatRowView(itemID: id)
+        row.onSelect = { [weak self] in self?.onSelectTab?(id) }
+        row.onClose = { [weak self] in self?.onCloseTab?(id) }
         return row
     }
 

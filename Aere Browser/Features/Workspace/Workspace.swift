@@ -719,13 +719,15 @@ final class Workspace {
     /// Opens a Today tab at the top of `space` (or right after `openerID` when the opener is a Today tab).
     @discardableResult
     /// (M15a) `interactionState` restores a back/forward list (a page reopened in another profile).
+    /// (2026-12-12) `dataProfile`: the profile whose website data the tab uses instead of its Space's (an agent's tab in
+    /// a Space of the person's keeps the Agent profile's separate cookies and storage). The row is the Space's.
     func openTab(url: URL?, in space: Space, after openerID: UUID? = nil, load: Bool = true,
-                 interactionState: Data? = nil) -> SidebarItem {
+                 interactionState: Data? = nil, dataProfile: Profile? = nil) -> SidebarItem {
         let item = SidebarItem(profileID: space.profileID, spaceID: space.id, section: .today, kind: .tab, url: url)
         item.interactionState = interactionState
         items[item.id] = item
         placeToday(item, after: openerID, in: space, isNew: true)
-        guard let profile = profile(space.profileID) else { return item }
+        guard let profile = dataProfile ?? profile(space.profileID) else { return item }
         let tab = engine.makeTab(id: item.id, profile: profile.tabProfile, spaceID: space.id, url: url, title: "",
                                  interactionState: interactionState,
                                  load: load)
@@ -2781,9 +2783,12 @@ extension Workspace: TabHost {
         guard !isIncognito, let store else { return }
         store.saveInteractionState(tab.captureInteractionState(), for: item.id)
         if !restoring, let url = state.url, ["http", "https", "file"].contains(url.scheme?.lowercased() ?? "") {
-            store.recordVisit(profileID: item.profileID, url: url, title: state.title)
+            // (2026-12-12) History goes to the profile whose data the tab uses (an agent's tab in a Space of the
+            // person's that keeps the Agent profile's data records in the Agent profile, not in the person's history).
+            let historyProfile = tab.profile.id
+            store.recordVisit(profileID: historyProfile, url: url, title: state.title)
             if AereSettings.shared.aiFeatureEnabled(.historySearch) {
-                historyIndex?.noteVisit(profileID: item.profileID, url: url, title: state.title, tab: tab, itemID: item.id)
+                historyIndex?.noteVisit(profileID: historyProfile, url: url, title: state.title, tab: tab, itemID: item.id)
             }
         }
     }
@@ -2796,8 +2801,8 @@ extension Workspace: TabHost {
             save([item])
         }
         if !isIncognito, let url = state.url {
-            store?.updateHistoryTitle(profileID: item.profileID, url: url, title: state.title)
-            if !state.title.isEmpty, AereSettings.shared.aiFeatureEnabled(.historySearch) { historyIndex?.noteTitle(profileID: item.profileID, url: url, title: state.title) }
+            store?.updateHistoryTitle(profileID: tab.profile.id, url: url, title: state.title)
+            if !state.title.isEmpty, AereSettings.shared.aiFeatureEnabled(.historySearch) { historyIndex?.noteTitle(profileID: tab.profile.id, url: url, title: state.title) }
         }
     }
 }

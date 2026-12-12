@@ -309,12 +309,7 @@ final class AgentPaneTokenView: FlippedDrawnView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     static func help(_ kind: AgentPaneChipKind) -> String {
-        switch kind {
-        case .page: return "Sends this page's title and address, and its text the first time you ask about it"
-        case .selection: return "Sends the text you picked on the page with the next message"
-        case .tabs: return "Sends the titles and addresses of this window's tabs with the next message"
-        case .history: return "Sends your recent history with each message"
-        }
+        "Sends the text you picked on the page with the next message"
     }
 
     var preferredWidth: CGFloat { ceil(text.attributedStringValue.size().width) + 44 }
@@ -363,7 +358,7 @@ final class AgentPaneTokenView: FlippedDrawnView {
 final class AgentPaneComposerView: FlippedDrawnView {
     let scroll = NSScrollView()
     let textView: AgentPaneComposerTextView
-    let addButton = AgentPaneRoundButton(glyph: .plus, identifier: "aere.agentPane.add", label: "Add files, photos, a screenshot or page context")
+    let addButton = AgentPaneRoundButton(glyph: .plus, identifier: "aere.agentPane.add", label: "Add files or photos")
     let modelButton = AgentPanePillButton(identifier: "aere.agentPane.model", label: "Model")
     let permissionButton = AgentPanePillButton(identifier: "aere.agentPane.permissions", label: "Permissions")
     let optionsButton = AgentPanePillButton(identifier: "aere.agentPane.options", label: "Options")

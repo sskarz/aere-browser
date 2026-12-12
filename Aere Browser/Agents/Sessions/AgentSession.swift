@@ -38,6 +38,10 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
     let colorHex: String
     let profileID: UUID
     let usesSignedInSessions: Bool
+    /// (2026-12-12) The browser window whose Agent pane chat owns this session: its pages open as tabs in that
+    /// window's sidebar (in its current Space), marked as the agent's. Nil for agents connected from outside (MCP /
+    /// command line), whose tabs stay in the Agents Space.
+    weak var homeWindow: BrowserWindowController?
     private(set) var taskID = UUID()
     /// When the session last made a call (the task ends after `AgentSessionContextRules.taskIdleTimeout` without one).
     var lastCallAt: Date

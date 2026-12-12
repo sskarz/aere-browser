@@ -8,7 +8,7 @@ import XCTest
 extension AgentSafetyE2ETests {
     private func waitForMarking(in window: NSWindow) async -> Bool {
         await waitUntil(timeout: 4) {
-            ["aere.agentRing.row", "aere.agentRing.card", "aere.agentChip", "aere.agentPillCaption"].allSatisfy {
+            ["aere.agentRing.row", "aere.agentRing.card", "aere.agentChip"].allSatisfy {
                 !self.slotViews($0, in: window).isEmpty
             }
         }
@@ -22,9 +22,9 @@ extension AgentSafetyE2ETests {
         let tab = try await navigateAgent(session)
         let window = try agentWindow()
         let marked = await waitForMarking(in: window)
-        XCTAssertTrue(marked, "ring on the row and the card, chip and pill caption")
-        let caption = try XCTUnwrap(slotViews("aere.agentPillCaption", in: window).first as? NSTextField)
-        XCTAssertEqual(caption.stringValue, "Claude Code is browsing")
+        XCTAssertTrue(marked, "ring on the row and the card, and the chip")
+        // (2026-12-12) The address pill no longer gets a caption (it covered the address and the pill's buttons).
+        XCTAssertTrue(slotViews("aere.agentPillCaption", in: window).isEmpty)
         let label = try XCTUnwrap(slotViews("aere.agentChipLabel", in: window).first as? NSTextField)
         XCTAssertEqual(label.stringValue, "Claude Code is browsing")
         XCTAssertNotNil(driver.findView(identifier: "aere.agentTakeOver", in: window))
@@ -44,7 +44,7 @@ extension AgentSafetyE2ETests {
 
         session.close()
         let gone = await waitUntil(timeout: 4) {
-            ["aere.agentRing.row", "aere.agentRing.card", "aere.agentChip", "aere.agentPillCaption"].allSatisfy {
+            ["aere.agentRing.row", "aere.agentRing.card", "aere.agentChip"].allSatisfy {
                 self.slotViews($0, in: window).isEmpty
             }
         }
@@ -82,8 +82,7 @@ extension AgentSafetyE2ETests {
         let window = try agentWindow()
         let paused = await waitUntil { self.driver.findView(identifier: "aere.agentGiveBack", in: window) != nil }
         XCTAssertTrue(paused, "Give back replaces Take over")
-        let caption = try XCTUnwrap(slotViews("aere.agentPillCaption", in: window).first as? NSTextField)
-        XCTAssertEqual(caption.stringValue, "Paused — you have control")
+        XCTAssertTrue(slotViews("aere.agentPillCaption", in: window).isEmpty, "no caption over the address pill")
         let ring = try XCTUnwrap(slotViews("aere.agentRing.card", in: window).first as? AgentRingView)
         XCTAssertTrue(ring.value.hasSuffix(":paused"))
     }

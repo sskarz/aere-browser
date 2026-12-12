@@ -2,40 +2,25 @@
 //  AgentPaneContext.swift
 //  Aere Browser
 //
-//  (M18 Phase 5, pane-ui) The context chips under the composer (`aere.agentPane.chip.<kind>`) and what each one adds to
-//  a message. The rules (owner, 2026-12-10; simplified 2026-12-12):
-//    - "This page" is on by default and stays as set. It sends the page's title and address with every message, and
-//      the page's text with the first message about that page (again only when the page changes), so one chip covers
-//      what "This tab" and "Page text" did;
-//    - a selection comes from the page itself: select text, press the agent button on the selection popup, and it
-//      goes with the next message (read when the button is pressed, not when the message is sent);
-//    - open tabs go with ONE message, then switch themselves off again;
-//    - history is off by default and only offered when Settings ▸ Agents turned it on for this agent;
-//    - never passwords, addresses, cookies or form values: page text is `AIPageText` (rendered text, no form fields),
-//      the selection is refused while the focus is in a field, and addresses lose their user name / password (and, for
-//      other tabs and history, their query and fragment);
-//    - a private window has no Agent pane at all, so no chip can read a private page.
-//  Every message with context leaves one audit row for the chat's session: the chip kinds, the page's host and byte
-//  counts, never the text.
+//  (M18 Phase 5, pane-ui) What Aere itself adds to a message in the Agent pane. Since 2026-12-12 (owner: "agents are good
+//  enough to figure out what context they need; these should be tools the agent has access to in the MCP") that is only
+//  text the person picked on a page with the selection popup's agent button: it goes with the next message. The page,
+//  the window's tabs and history are no longer sent with messages; the agent looks them up itself with the MCP tools
+//  `browser`, `page` and `history` (Agents/Sessions/AgentSession+UserContext.swift), which ask the person first where
+//  needed. A message with a selection leaves one audit row (kind, host, byte count; never the text).
 //
 
 import AereAgentKit
 import Foundation
 
 enum AgentPaneChipKind: String, CaseIterable {
-    case page, selection, tabs, history
+    /// Text picked on a page with the selection popup's agent button.
+    case selection
 
-    var title: String {
-        switch self {
-        case .page: return "This page"
-        case .selection: return "Selection"
-        case .tabs: return "All tabs"
-        case .history: return "History"
-        }
-    }
+    var title: String { "Selection" }
 
-    /// Chips that switch themselves off after one message.
-    var isOneShot: Bool { self == .selection || self == .tabs }
+    /// Switches itself off after one message.
+    var isOneShot: Bool { true }
 
     var identifier: String { "aere.agentPane.chip.\(rawValue)" }
 }
@@ -73,25 +58,8 @@ struct AgentPaneGatheredContext {
 
 @MainActor
 enum AgentPaneContext {
-    /// Page text and selection are capped (characters) so one message stays reasonable.
-    static let maxPageTextCharacters = 40_000
+    /// A selection is capped (characters) so one message stays reasonable.
     static let maxSelectionCharacters = 8_000
-    static let maxTabs = 50
-    static let maxHistory = 25
-
-    // MARK: History per agent (Settings ▸ Agents)
-
-    static func historyKey(_ kind: AgentPaneAgentKind) -> String { "aere.agentPane.history.\(kind.rawValue)" }
-
-    static func historyAllowed(for kind: AgentPaneAgentKind) -> Bool {
-        AereSettings.shared.defaults.bool(forKey: historyKey(kind))
-    }
-
-    static func setHistoryAllowed(_ on: Bool, for kind: AgentPaneAgentKind) {
-        if on { AereSettings.shared.defaults.set(true, forKey: historyKey(kind)) }
-        else { AereSettings.shared.defaults.removeObject(forKey: historyKey(kind)) }
-        NotificationCenter.default.post(name: AereSettings.didChangeNotification, object: AereSettings.shared)
-    }
 
     // MARK: Addresses
 
@@ -121,75 +89,17 @@ enum AgentPaneContext {
 
     // MARK: Gathering
 
-    /// Reads what `chips` ask for from `browser`'s page on screen. A private window gives nothing.
-    /// `pageText`: also send the page's text with "This page" (the first message about a page). `selection`: what the
-    /// person picked with the selection popup (sent with `.selection`).
-    static func gather(_ chips: Set<AgentPaneChipKind>, from browser: BrowserWindowController,
-                       agent: AgentPaneAgentKind, embedded: Bool, pageText: Bool = true,
-                       selection picked: AgentPanePickedSelection? = nil) async -> AgentPaneGatheredContext {
+    /// The person's picked selection as a block for the next message. A private window gives nothing.
+    static func gather(selection picked: AgentPanePickedSelection?, from browser: BrowserWindowController,
+                       embedded: Bool) -> AgentPaneGatheredContext {
         var out = AgentPaneGatheredContext()
-        guard !browser.isIncognito, !chips.isEmpty else { return out }
-        let tab = browser.selectedTab as? WebKitTab
-        let pageURL = tab.flatMap { cleaned($0.state.currentItemURL ?? $0.state.url, dropQuery: false) }
-        let pageTitle = tab.map { line($0.state.title) } ?? ""
-        out.origin = tab.flatMap { ($0.state.currentItemURL ?? $0.state.url).flatMap(AgentOrigin.string(of:)) }
-
-        if chips.contains(.page) {
-            if let pageURL {
-                let text = "The page I'm looking at: \(pageTitle.isEmpty ? "(untitled)" : "“\(pageTitle)”") — \(pageURL)"
-                add(.page, .text(text), text: text, to: &out)
-            } else {
-                out.skipped.append("This page: not a web page")
-            }
-        }
-        if chips.contains(.page), pageText {
-            if let tab, pageURL != nil, let page = await withDeadline({ await tab.extractAIPageText() }), !page.text.isEmpty {
-                let text = String(page.text.prefix(maxPageTextCharacters))
-                let block: AgentChatContent = embedded
-                    ? .resource(uri: pageURL!, title: pageTitle, mimeType: "text/plain", text: fenced(text))
-                    : .text("Text of the page \(pageURL!):\n\(fenced(text))")
-                add(.page, block, text: text, to: &out)
-            } else {
-                out.skipped.append("Page text: nothing to read")
-            }
-        }
-        if chips.contains(.selection) {
-            if let picked, !picked.text.isEmpty {
-                let text = String(picked.text.prefix(maxSelectionCharacters))
-                let block: AgentChatContent = embedded
-                    ? .resource(uri: picked.url + "#selection", title: "Selection on \(picked.title)", mimeType: "text/plain", text: fenced(text))
-                    : .text("What I selected on \(picked.url):\n\(fenced(text))")
-                add(.selection, block, text: text, to: &out)
-            } else {
-                out.skipped.append("Selection: nothing selected")
-            }
-        }
-        if chips.contains(.tabs) {
-            let items = browser.workspace.visibleTabItems(in: browser.currentSpace)
-            var lines: [String] = []
-            for item in items {
-                guard let address = cleaned(item.url, dropQuery: true) else { continue }
-                lines.append("- \(line(item.title, limit: 120)) — \(address)")
-                if lines.count >= maxTabs { break }
-            }
-            if lines.isEmpty {
-                out.skipped.append("All tabs: no web pages")
-            } else {
-                let text = "My open tabs:\n" + fenced(lines.joined(separator: "\n"))
-                add(.tabs, .text(text), text: text, to: &out)
-            }
-        }
-        if chips.contains(.history), historyAllowed(for: agent), let store = browser.workspace.store {
-            let hits = await store.historyEntries(profileID: browser.currentSpace.profileID, limit: maxHistory)
-            let lines = hits.compactMap { hit -> String? in
-                guard let address = cleaned(hit.url, dropQuery: true) else { return nil }
-                return "- \(line(hit.title, limit: 120)) — \(address)"
-            }
-            if !lines.isEmpty {
-                let text = "Pages I visited recently:\n" + fenced(lines.joined(separator: "\n"))
-                add(.history, .text(text), text: text, to: &out)
-            }
-        }
+        guard !browser.isIncognito, let picked, !picked.text.isEmpty else { return out }
+        out.origin = URL(string: picked.url).flatMap(AgentOrigin.string(of:))
+        let text = String(picked.text.prefix(maxSelectionCharacters))
+        let block: AgentChatContent = embedded
+            ? .resource(uri: picked.url + "#selection", title: "Selection on \(picked.title)", mimeType: "text/plain", text: fenced(text))
+            : .text("What I selected on \(picked.url):\n\(fenced(text))")
+        add(.selection, block, text: text, to: &out)
         return out
     }
 

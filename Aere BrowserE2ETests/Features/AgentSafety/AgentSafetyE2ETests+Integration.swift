@@ -121,7 +121,7 @@ extension AgentSafetyE2ETests {
         XCTAssertEqual(tab.state.title, "Agent Form")
         let window = try agentWindow()
         let marked = await waitUntil(timeout: 4) {
-            ["aere.agentRing.row", "aere.agentRing.card", "aere.agentChip", "aere.agentPillCaption"].allSatisfy {
+            ["aere.agentRing.row", "aere.agentRing.card", "aere.agentChip"].allSatisfy {
                 !self.slotViews($0, in: window).isEmpty
             }
         }

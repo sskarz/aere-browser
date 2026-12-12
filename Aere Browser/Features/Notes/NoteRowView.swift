@@ -19,6 +19,24 @@ final class NoteRowView: GlyphItemRowView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 }
 
+/// (2026-12-12) The sidebar row of the window's agent chat opened as a tab: the agent glyph + the agent's name.
+final class AgentChatRowView: GlyphItemRowView {
+    init(itemID: UUID) {
+        super.init(itemID: itemID, glyph: .agent, kind: "agentChat", closeLabel: "Move Chat to the Side") { _ in
+            "aere.agentChatRow"
+        }
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    // Not a workspace item: it can't be dragged anywhere, a click selects it.
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseDragged(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+        guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+        onSelect?()
+    }
+}
+
 /// The sidebar row of an Easel or a Note: glyph + name, a × on hover or selection; selected like a tab row.
 class GlyphItemRowView: ScribbleDrawnView, SidebarDraggable {
     let itemID: UUID

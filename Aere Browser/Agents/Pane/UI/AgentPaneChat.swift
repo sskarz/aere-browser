@@ -221,6 +221,8 @@ final class AgentPaneChat {
     private(set) var turnStartedAt: Date?
 
     var onChange: ((Change) -> Void)?
+    /// (2026-12-12) The pane's window: the agent's pages open as tabs in its sidebar.
+    weak var homeWindow: BrowserWindowController?
 
     // Counters (tests).
     private(set) var flushCount = 0
@@ -267,7 +269,7 @@ final class AgentPaneChat {
         do {
             let identity = AgentIdentity(displayName: choice.displayName, clientID: "pane.\(choice.kind.rawValue)",
                                          kind: .pane, version: nil)
-            let handle = try await AgentSessionManager.shared.openSession(for: identity)
+            let handle = try await AgentSessionManager.shared.openSession(for: identity, homeWindow: homeWindow)
             session = handle
             sessionID = handle.id
             guard phase == .starting else { return releaseSession() }
