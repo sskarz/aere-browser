@@ -140,7 +140,7 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
 
     // MARK: The pipeline's checks
 
-    private func preflight() throws {
+    func preflight() throws {
         guard !isClosed else { throw AgentError.make(.noSession, "This session ended.", "Open a new session.") }
         guard AereSettings.shared.agentsEnabled else {
             throw AgentError.make(.agentsOff, "Agents are switched off in Aere.",
@@ -171,7 +171,7 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
         if tab.state.agentControl?.isPaused == true { throw AgentError.pausedByUser }
     }
 
-    private func requireChecker() throws -> any AgentSafetyChecking {
+    func requireChecker() throws -> any AgentSafetyChecking {
         guard let checker = AgentSafetyServices.checker else {
             throw AgentError.make(.internalError, "Safety is unavailable, so Aere refuses every call.",
                                   "Ask the user to restart Aere.")
@@ -190,7 +190,7 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
 
     /// The error as an `AgentError`, audited (when a checker exists): `denied:<code>: <message>` before the driver ran,
     /// `allowed` plus the failure after it.
-    private func refuse(_ error: Error, step: AgentStep, tab: WebKitTab?, authorization: AgentAuthorization?) -> AgentError {
+    func refuse(_ error: Error, step: AgentStep, tab: WebKitTab?, authorization: AgentAuthorization?) -> AgentError {
         let agentError: AgentError
         if let known = error as? AgentError {
             agentError = known
@@ -208,7 +208,7 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
     /// A call that was waiting (for a grant card, say) when the user stopped the task fails as `.paused`, whatever the
     /// cancelled question made of it (`.notGranted` from the denied card).
     /// The same for a call waiting on a tab the user took over: its card was dismissed, which reads as `.notGranted`.
-    private func ifStopped(_ error: Error, since task: UUID, tab: WebKitTab? = nil) -> Error {
+    func ifStopped(_ error: Error, since task: UUID, tab: WebKitTab? = nil) -> Error {
         guard !isClosed, let known = error as? AgentError, known.code != .paused, known.code != .noSession else { return error }
         if taskID != task { return AgentError.stoppedByUser }
         if known.code == .notGranted, tab?.state.agentControl?.isPaused == true { return AgentError.pausedByUser }
@@ -487,6 +487,9 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
             return .tabs(try await tabs())
         case .batch:
             return .reply(try await runBatch(step))
+        case .browser, .page, .history:
+            // (2026-12-12) The user's own context: not a tab of this session (AgentSession+UserContext.swift).
+            return try await userContext(step)
         default:
             return try await runSingle(step)
         }
@@ -624,7 +627,7 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
                                                                               note: "Needs you: log in or solve the check"))
                 return .text("The user has control of this tab. Wait until they give it back.")
             }
-        case .navigate, .tabs, .batch:
+        case .navigate, .tabs, .batch, .browser, .page, .history:
             throw AgentError.make(.invalidArguments, "\(tool.rawValue) can't run here.")
         }
     }
@@ -661,7 +664,7 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
             try ensureNotPaused(target)
             markCurrent(target)
             for sub in steps {
-                if [.navigate, .tabs, .batch].contains(sub.tool) {
+                if [.navigate, .tabs, .batch].contains(sub.tool) || sub.tool.isUserContext {
                     throw AgentError.make(.invalidArguments, "\(sub.tool.rawValue) can't be a step of a batch.",
                                           "Call it on its own.")
                 }

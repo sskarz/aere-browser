@@ -148,13 +148,14 @@ final class AgentGrants {
     }
 
     /// Origins an agent session may load things from (strict mode keeps requests to these).
+    /// Reserved keys (`AgentOrigin.history`) aren't origins and are left out.
     func grantedOrigins(session: any AgentSessionContext) -> [String] {
         var origins = Set(folderGrants(profileID: session.profileID).map(\.origin))
         for (origin, entries) in sessionEntries[session.id] ?? [:]
         where entries.values.contains(where: { $0.scope != .task || $0.taskID == session.taskID }) {
             origins.insert(origin)
         }
-        return origins.sorted()
+        return origins.filter { !AgentOrigin.isReserved($0) }.sorted()
     }
 
     func taskDidEnd(_ session: AgentSessionID) {

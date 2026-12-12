@@ -11,6 +11,9 @@
 //  pointer ignores the press), no Return / Esc default, never first responder. One card at a time, at most 8 queued,
 //  an unanswered card is a deny after `answerTimeout` seconds, closing the tab / session denies.
 //
+//  (2026-12-12) "<Agent> wants to search your history" (`.history`, the `history` tool) has the same three answers:
+//  Allow = this session, Always allow = remembered under the reserved key `AgentOrigin.history`.
+//
 //  (Simpler card, Sanskar 2026-12-12) Three answers only: Deny · Always allow · Allow (`aere.agentGrant.deny`,
 //  `…always`, `…allow`). Allow lets the agent read and act on the site until its chat (session) ends; Always allow keeps
 //  that for the site. The old Once / This task / This session picker and the Read vs Read-and-act split are gone; the
@@ -29,10 +32,13 @@ nonisolated enum AgentGrantQuestion: Equatable, Sendable {
     case act(origin: String)
     /// A download from an origin.
     case download(origin: String, fileName: String)
+    /// (2026-12-12) Search the user's browsing history (the `history` tool). Its grant key is `AgentOrigin.history`.
+    case history
 
     var origin: String {
         switch self {
         case .open(let origin), .act(let origin), .download(let origin, _): origin
+        case .history: AgentOrigin.history
         }
     }
 }
@@ -88,6 +94,9 @@ final class AgentGrantCardView: ScribbleDrawnView {
         case .download(_, let file):
             title = "\(agentName) wants to download \(file)"
             message = "The file is saved to your Downloads folder, like any download."
+        case .history:
+            title = "\(agentName) wants to search your history"
+            message = "It can see the titles and addresses of pages you visited and when you visited them."
         }
         ScribbleLabels.identify(self, "aere.agentGrantCard", label: title)
         setAccessibilityValue(title)
@@ -98,7 +107,7 @@ final class AgentGrantCardView: ScribbleDrawnView {
         messageLabel.stringValue = message
         messageLabel.font = AereTheme.nsBodyFont(size: 12)
         messageLabel.textColor = AereTheme.Swatch.inkSecondary.nsColor
-        detailLabel.stringValue = question.origin
+        detailLabel.stringValue = question == .history ? "Your browsing history" : question.origin
         detailLabel.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
         detailLabel.textColor = AereTheme.Swatch.inkSecondary.nsColor
         detailLabel.lineBreakMode = .byTruncatingMiddle

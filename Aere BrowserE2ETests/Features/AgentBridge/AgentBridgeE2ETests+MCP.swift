@@ -26,7 +26,8 @@ extension AgentBridgeE2ETests {
     }
 
     /// initialize: a supported version is echoed, an unknown one gets the newest, an old one is kept; instructions
-    /// ≤ 250 tokens; tools/list has 18 tools with hints, within budget; ping, unknown method, parse error, bad tool.
+    /// ≤ 250 tokens; tools/list has 21 tools with hints (2026-12-12: + browser, page, history), within budget; ping,
+    /// unknown method, parse error, bad tool.
     func testInitializeAndToolList() async throws {
         try await startAgents()
         let client = try mcpClient()
@@ -61,12 +62,18 @@ extension AgentBridgeE2ETests {
         let coreSize = AgentMCPTools.estimatedTokens(core)
         let allSize = AgentMCPTools.estimatedTokens(tools)
         print("AGENT-METRIC bridge.tools core=12 bytes=\(coreSize.bytes) tokens=\(coreSize.tokens)")
-        print("AGENT-METRIC bridge.tools all=18 bytes=\(allSize.bytes) tokens=\(allSize.tokens)")
+        print("AGENT-METRIC bridge.tools all=\(tools.count) bytes=\(allSize.bytes) tokens=\(allSize.tokens)")
+        XCTAssertEqual(tools.count, 21)
         XCTAssertLessThanOrEqual(coreSize.tokens, 1500)
         XCTAssertLessThanOrEqual(allSize.tokens, 2300)
+        // (2026-12-12) The three user-context tools add ≈ 220 tokens; they are read-only.
+        let user = tools.filter { AgentMCPTools.user.map(\.rawValue).contains($0["name"] as! String) }
+        XCTAssertEqual(user.count, 3)
+        XCTAssertLessThanOrEqual(AgentMCPTools.estimatedTokens(user).tokens, 300)
+        for tool in AgentMCPTools.user { XCTAssertTrue(tool.isReadOnly, tool.rawValue) }
         // Property names are AgentStep's keys (plus inline).
         let keys: Set<String> = ["tab", "ref", "url", "text", "submit", "fields", "values", "key", "direction", "amount", "wait",
-                                 "timeout", "query", "mode", "boxes", "since", "js", "newTab", "steps", "inline"]
+                                 "timeout", "query", "mode", "boxes", "since", "js", "newTab", "steps", "inline", "limit"]
         for tool in tools {
             let properties = ((tool["inputSchema"] as? [String: Any])?["properties"] as? [String: Any]) ?? [:]
             XCTAssertTrue(Set(properties.keys).isSubset(of: keys), "\(tool["name"]!): \(properties.keys)")

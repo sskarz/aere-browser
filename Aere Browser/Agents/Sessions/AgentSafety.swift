@@ -212,7 +212,9 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         switch tool {
         case .read, .find, .wait, .screenshot, .console, .network, .inspect, .scroll: .read
         case .click, .type, .fill, .select, .key, .run: .act
-        case .navigate, .tabs, .handoff, .batch: nil
+        // The user-context tools aren't page tools: `page` and `history` are gated by `authorizeUserPage` /
+        // `authorizeHistory` (AgentSafety+UserContext.swift), `browser` needs none.
+        case .navigate, .tabs, .handoff, .batch, .browser, .page, .history: nil
         }
     }
 
@@ -220,7 +222,9 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
 
     /// Records a grant after the user's answer. `once` is not stored: the call that asked is the one it allows.
     func record(_ answer: AgentGrantAnswer, origin: String, session: any AgentSessionContext) -> AgentGrantScope? {
-        guard case .allow(let level, let scope) = answer else { return nil }
+        guard case .allow(let answered, let scope) = answer else { return nil }
+        // The history key is only ever read (the card's Allow says "act" for sites).
+        let level: AgentGrantLevel = AgentOrigin.isReserved(origin) ? .read : answered
         if scope != .once { grants.add(origin: origin, level: level, scope: scope, session: session) }
         strictRefreshIfNeeded(session)
         return scope
@@ -305,8 +309,12 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
             waiting.forEach { $0.resume() }
         }
         var questions: [AgentGrantQuestion] = []
-        if grants.heldLevel(origin: origin, session: session) == nil { questions.append(.open(origin: origin)) }
-        if needed == .act { questions.append(.act(origin: origin)) }
+        if origin == AgentOrigin.history {
+            questions.append(.history)  // read only: "<Agent> wants to search your history"
+        } else {
+            if grants.heldLevel(origin: origin, session: session) == nil { questions.append(.open(origin: origin)) }
+            if needed == .act { questions.append(.act(origin: origin)) }
+        }
         for question in questions {
             let answer = await presenter.ask(question, tab: tab, session: session)
             if session.taskID != task {
@@ -334,6 +342,7 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         case .open(let origin): "card open \(origin)"
         case .act(let origin): "card act \(origin)"
         case .download(let origin, _): "card download \(origin)"
+        case .history: "card history"
         }
     }
 
@@ -355,6 +364,14 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
     /// isn't a web origin and for hard-blocked sites.
     func setStoredGrant(_ grant: AgentStoredGrant) async throws {
         await grants.ensureFolderLoaded()
+        // (2026-12-12) The reserved history key is kept as it is (it isn't a web origin), read only. Only an existing
+        // "Always allow" from the card can be edited (its expiry in Settings); Settings never types it.
+        if AgentOrigin.isReserved(grant.origin) {
+            var kept = grant
+            kept.level = .read
+            grants.setFolderGrant(kept)
+            return
+        }
         guard let origin = AgentOrigin.normalized(grant.origin), let url = URL(string: origin) else {
             throw Self.blocked("\"\(grant.origin)\" isn't a web address.", next: "Use an http(s) address like https://example.com.")
         }

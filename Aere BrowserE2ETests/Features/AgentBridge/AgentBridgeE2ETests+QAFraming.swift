@@ -232,7 +232,7 @@ extension AgentBridgeE2ETests {
         let result = try XCTUnwrap((listed?["result"] as? [String: Any])?["tools"] as? [[String: Any]])
         let toolsBytes = try JSONSerialization.data(withJSONObject: result).count
         print("AGENT-METRIC bridge.qa.toolsWire bytes=\(wire.count) toolsBytes=\(toolsBytes) tokens(3.5)=\(Int(ceil(Double(toolsBytes) / 3.5))) tokens(3.0)=\(Int(ceil(Double(toolsBytes) / 3.0)))")
-        XCTAssertEqual(result.count, 18)
+        XCTAssertEqual(result.count, 21, "18 page tools + browser, page, history (2026-12-12)")
         XCTAssertLessThanOrEqual(Int(ceil(Double(toolsBytes) / 3.5)), 2300)
         let core = Set(AgentMCPTools.core.map(\.rawValue))
         let coreBytes = try JSONSerialization.data(withJSONObject: result.filter { core.contains($0["name"] as! String) }).count

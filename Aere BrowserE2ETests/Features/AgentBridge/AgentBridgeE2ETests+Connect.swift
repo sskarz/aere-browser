@@ -511,6 +511,7 @@ extension AgentBridgeE2ETests {
                           "aere wait <navigation|quiet|text|ref|time> [value] [--timeout S]", "aere tabs",
                           "aere screenshot [ref] [--boxes] [--out file]", "aere batch <file.json|->", "aere console [--since N]",
                           "aere network [--since N]", "aere inspect <ref>", "aere handoff", "aere run <script.js|->", "aere close",
+                          "aere browser", "aere page", "aere history [words...] [--limit N]",
                           "--tab <id>", "--json", "<untrusted nonce=", "64 usage", home.appendingPathComponent(folder + "/aere").path] {
                 XCTAssertTrue(text.contains(token), "skill lacks \(token)")
             }
