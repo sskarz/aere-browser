@@ -521,7 +521,8 @@ final class TabRowView: ScribbleDrawnView, SidebarDraggable {
 
     /// (M13a) "/" after the icon while a pinned tab is away from its home URL.
     let homeButton: PinnedHomeButton
-    private let loadingMark = AereBrowserMarkView()
+    /// Made the first time the tab loads: most rows of a restored session are unloaded tabs that never show it.
+    private var loadingMark: AereBrowserMarkView?
     /// (M14) The unread dot of a Live Folder's feed item (`aere.liveFolderUnreadDot.<id>`).
     let unreadDot: LiveUnreadDotView
     /// (2026-12-10) A pinned row's unread count from the page's own title (`aere.unreadBadge.<id>`); never in incognito.
@@ -562,9 +563,6 @@ final class TabRowView: ScribbleDrawnView, SidebarDraggable {
         closeButton.lineWidth = 1.4
         closeButton.target = self
         closeButton.action = #selector(closeClicked)
-        loadingMark.showsShadow = false
-        loadingMark.mode = .still
-        loadingMark.isHidden = true
         muteButton.lineWidth = 1.4
         muteButton.glyphColor = .inkSecondary
         muteButton.target = self
@@ -573,7 +571,7 @@ final class TabRowView: ScribbleDrawnView, SidebarDraggable {
         homeButton.target = self
         homeButton.action = #selector(homeClicked)
         homeButton.isHidden = true
-        [titleLabel, loadingMark, homeButton, muteButton, unreadDot, unreadBadge, closeButton].forEach(addSubview)
+        [titleLabel, homeButton, muteButton, unreadDot, unreadBadge, closeButton].forEach(addSubview)
         unreadDot.isHidden = true
         updateCloseVisibility()
 
@@ -675,10 +673,13 @@ final class TabRowView: ScribbleDrawnView, SidebarDraggable {
         setAccessibilityLabel(title)
         badgeLetter = letter
         isLoading = loading
-        loadingMark.isHidden = !loading
-        // (M17) Only a loading row's mark animates: a hidden `.working` mark still held a display link (#260).
-        let mode: AereBrowserMarkView.Mode = loading ? .working : .still
-        if loadingMark.mode != mode { loadingMark.mode = mode }
+        if loading || loadingMark != nil {
+            let mark = loadingMark ?? makeLoadingMark()
+            mark.isHidden = !loading
+            // (M17) Only a loading row's mark animates: a hidden `.working` mark still held a display link (#260).
+            let mode: AereBrowserMarkView.Mode = loading ? .working : .still
+            if mark.mode != mode { mark.mode = mode }
+        }
         toolTip = tab.state.url.map(URLDisplay.withoutCredentials)?.absoluteString
     }
 
@@ -686,10 +687,22 @@ final class TabRowView: ScribbleDrawnView, SidebarDraggable {
         closeButton.isHidden = !(isSelected || isHovering)
     }
 
+    /// The loading mark in its place among the row's views (above the title, below the home button).
+    private func makeLoadingMark() -> AereBrowserMarkView {
+        let mark = AereBrowserMarkView()
+        mark.showsShadow = false
+        mark.mode = .still
+        mark.isHidden = true
+        addSubview(mark, positioned: .above, relativeTo: titleLabel)
+        loadingMark = mark
+        needsLayout = true
+        return mark
+    }
+
     override func layout() {
         super.layout()
         let h = bounds.height
-        loadingMark.frame = NSRect(x: 9 + indent, y: (h - 14) / 2, width: 20, height: 14)
+        loadingMark?.frame = NSRect(x: 9 + indent, y: (h - 14) / 2, width: 20, height: 14)
         closeButton.frame = NSRect(x: bounds.width - 30, y: (h - 24) / 2 - 1, width: 24, height: 24)
         // (M13a) The speaker sits just before the close button's slot (it doesn't move when × appears on hover).
         muteButton.frame = closeButton.frame.offsetBy(dx: -24, dy: 0)
