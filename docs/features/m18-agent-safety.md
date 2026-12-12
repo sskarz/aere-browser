@@ -46,7 +46,8 @@ Stream sessions-profile. Code: `Aere Browser/Agents/Sessions/` (`AgentSessionMan
   `aere.agentRing.card` + chip `aere.agentChip` (label `aere.agentChipLabel` "<Agent> is browsing" / "Paused — you have
   control", button `aere.agentTakeOver` or `aere.agentGiveBack` (one button that switches id, title and action), `aere.agentStop`),
   `aere.agentPillCaption`, cursor `aere.agentCursor` (a pen nib, `AgentNibCursorView`, one per tab: each `showCursor` glides it there
-  along a dotted red ink trail; a click rings the spot with a red loop, `action: .type` makes it write on the field; it
+  along a dotted red ink trail (≤ 0.24 s; the driver's click waits for it to land via `cursorArrival`); a click rings
+  the spot with a red loop, `action: .type` makes it write on the field and then rest where the typed text ends; it
   fades 1.2 s after the last one; no glide or loop and an instant removal under Reduce Motion / the test host). Decorators are called on every state change and update
   in place; `(slot, nil)` removes everything. A paused ring is dashed and faded.
 - **Control** (`AgentControl`): `AgentInputHooks.userInput`: a real mouse or key press pauses that tab (take over, calls in

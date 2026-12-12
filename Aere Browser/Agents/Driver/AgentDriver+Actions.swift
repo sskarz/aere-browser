@@ -312,7 +312,11 @@ extension AgentDriver {
         }
         let webView = try webViewForInput(tab)
         let point = try viewPoint(for: target, in: webView)
-        AgentMarkingHooks.showCursor(at: point, tabID: tab.id)
+        if AgentMarkingHooks.showCursor(at: point, tabID: tab.id), AgentMarkingHooks.cursorArrival > 0 {
+            // (Pen nib) The click lands when the nib does, so what the person sees matches what happens (≤ 0.24 s).
+            try? await Task.sleep(nanoseconds: UInt64(min(AgentMarkingHooks.cursorArrival, 0.25) * 1_000_000_000))
+            try ctx.ensureStillDriving("click")
+        }
         AgentInput.click(at: point, in: webView)
         await awaitInput(tab, frame: target.frame, key: false, baseline: target.inputs)
     }
@@ -505,6 +509,13 @@ extension AgentDriver {
                                           arguments: ["ref": target.localRef, "tail": tail ?? "", "before": before,
                                                       "base": ["mouseup": baseline.0, "keyup": baseline.1]])
         if after["reason"] as? String == "sensitive" { throw AgentError.sensitiveField }
+        // The nib rests where the typed text ends.
+        if !target.viaJS, let caret = after["caret"] as? [String: Any], let x = caret["x"] as? Double, let y = caret["y"] as? Double,
+           let webView = try? webViewForInput(tab), let offset = try? await frameOffset(target.frame, in: tab) {
+            let zoom = webView.pageZoom
+            let end = CGPoint(x: (x + offset.x) * zoom + 3, y: (y + offset.y) * zoom)
+            if webView.bounds.contains(end) { AgentMarkingHooks.showCursor(at: end, tabID: tab.id, action: .type) }
+        }
         let isPassword = target.type.lowercased() == "password"
         var fragment = "type \(ref) " + (isPassword ? "(\(text.count) chars)" : Self.quoted(text, 40))
         if !isPassword, target.kind == .text, let value = after["value"] as? String, text.count <= 200, value != text {

@@ -112,7 +112,7 @@ enum AgentMarking {
         let cursor = subview(AgentNibCursorView.self, id: cursorID, in: slot) { AgentNibCursorView() }
         cursor.colorHex = tab?.state.agentControl?.colorHex ?? "#2F6FDE"
         cursor.agentName = tab?.state.agentControl?.agentName ?? ""
-        cursor.show(at: point, action: action)
+        AgentMarkingHooks.cursorArrival = cursor.show(at: point, action: action)
         AgentMonitorCenter.shared.cursor(at: point, tabID: slot.tabID)
     }
 }

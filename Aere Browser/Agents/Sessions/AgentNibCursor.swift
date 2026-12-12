@@ -7,7 +7,8 @@
 //    move  → the nib glides on a gentle arc from where it last was, leaving a dotted red ink trail that dries up
 //            behind it
 //    click → on arrival it presses down and draws a hand-drawn red loop around the spot, which then fades
-//    type  → it sits on the field and writes (a small bob) while the text goes in
+//    type  → it writes on the field (a small bob), then rests where the typed text ends
+//  A click waits for the nib to land (the driver reads `AgentMarkingHooks.cursorArrival`, at most 0.24 s).
 //  A name chip in ink rides beside it ("Claude Code", with a dot in the session's colour). It stays a moment after
 //  the agent's last action, then fades (instant removal under Reduce Motion and the test host: no glide, no loop).
 //  Everything is Core Animation on shape layers, so the render server runs it at the display's rate.
@@ -77,7 +78,7 @@ final class AgentNibCursorView: NSView {
     static let nibScale: CGFloat = 1.15
     /// Glide length: proportional to distance, kept within Aere's quick motion range.
     static func glideDuration(distance: CGFloat) -> TimeInterval {
-        min(0.34, max(0.16, TimeInterval(distance) / 1400))
+        min(0.24, max(0.12, TimeInterval(distance) / 2000))
     }
 
     var colorHex = "#2F6FDE" { didSet { if colorHex != oldValue { restyle() } } }
@@ -240,7 +241,8 @@ final class AgentNibCursorView: NSView {
         let accent = AereTheme.Swatch.accent.cgColor(dark: dark)
         let scale = window?.backingScaleFactor ?? 2
         let nibChecker = Self.checkerImage(size: nibShadow.bounds.size, color: ink, scale: scale)
-        let chipChecker = Self.checkerImage(size: chipShadow.bounds.size, color: ink, scale: scale)
+        let chipChecker = Self.checkerImage(size: chipShadow.bounds.size, color: AereTheme.Swatch.ink.cgColor(dark: false),
+                                            scale: scale)
         withoutActions {
             chipText.contentsScale = scale
             trail.strokeColor = accent
@@ -255,10 +257,12 @@ final class AgentNibCursorView: NSView {
             nibTip.fillColor = accent
             chipShadow.contentsScale = scale
             chipShadow.contents = chipChecker
-            chipShadow.backgroundColor = chipChecker == nil ? ink.copy(alpha: 0.5) : nil
-            chipFace.fillColor = ink
-            chipFace.strokeColor = ink
-            chipText.foregroundColor = AereTheme.Swatch.onInk.cgColor(dark: dark)
+            chipShadow.backgroundColor = chipChecker == nil ? AereTheme.Swatch.ink.cgColor(dark: false).copy(alpha: 0.5) : nil
+            // The chip sits on the web page, not on Aere's chrome: always dark ink with a paper edge, so it reads on
+            // light and dark pages alike (a dark-mode chip turned light grey and vanished on white pages).
+            chipFace.fillColor = AereTheme.Swatch.ink.cgColor(dark: false)
+            chipFace.strokeColor = AereTheme.Swatch.card.cgColor(dark: false)
+            chipText.foregroundColor = AereTheme.Swatch.onInk.cgColor(dark: false)
             chipDot.fillColor = AgentMarking.color(colorHex).cgColor
         }
     }
@@ -294,8 +298,10 @@ final class AgentNibCursorView: NSView {
 
     // MARK: Showing
 
-    /// Moves the nib to `point` (slot coordinates, y-down) for `action`, gliding from where it was.
-    func show(at point: CGPoint, action: AgentCursorAction) {
+    /// Moves the nib to `point` (slot coordinates, y-down) for `action`, gliding from where it was. Answers how long the
+    /// glide takes to arrive (0 without one).
+    @discardableResult
+    func show(at point: CGPoint, action: AgentCursorAction) -> TimeInterval {
         showCount += 1
         lastAction = action
         setAccessibilityValue("\(Int(point.x.rounded())),\(Int(point.y.rounded()))")
@@ -317,9 +323,10 @@ final class AgentNibCursorView: NSView {
                 chip.opacity = 1
             }
             scheduleLinger(after: 0)
-            return
+            return 0
         }
         var arrival: TimeInterval = 0
+        var glided = false
         let now = CACurrentMediaTime()
         if action == .type, sameSpot, nib.opacity > 0 {
             // Still arriving from the click (or already there): write once it lands.
@@ -327,7 +334,7 @@ final class AgentNibCursorView: NSView {
             nib.removeAnimation(forKey: "bob")
             write(from: now + max(0, landing))
             scheduleLinger(after: max(0, landing))
-            return
+            return 0
         }
         withoutActions {
             nib.removeAnimation(forKey: "bob")
@@ -378,6 +385,7 @@ final class AgentNibCursorView: NSView {
             trail.add(draw, forKey: "draw")
             trail.add(dry, forKey: "dry")
             arrival = duration
+            glided = true
         } else if from == nil {
             // The first show: the nib drops in where it acts.
             let drop = CABasicAnimation(keyPath: "transform.scale")
@@ -404,6 +412,7 @@ final class AgentNibCursorView: NSView {
             write(from: now + arrival)
         }
         scheduleLinger(after: arrival)
+        return glided ? arrival : 0
     }
 
     /// A short press on arrival: the nib dips toward the page and springs back.
