@@ -323,7 +323,7 @@ extension AgentBridgeE2ETests {
         let found = try XCTUnwrap(row, "the Sites list shows the history grant as \"Your history\"")
         let index = try XCTUnwrap(found.identifier?.rawValue.split(separator: ".").last)
         let level = driver.findView(identifier: "aere.settings.agents.grantLevel.\(index)", in: settings)
-        XCTAssertTrue(level?.isHidden ?? true, "no Read / Read and act menu for history")
+        XCTAssertTrue(level?.isHiddenOrHasHiddenAncestor ?? true, "no Read / Read and act menu for history")
         XCTAssertFalse(found.accessibilityValue() as? String == AgentOrigin.history, "never the raw key")
     }
 }

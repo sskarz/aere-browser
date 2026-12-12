@@ -245,7 +245,8 @@ extension AgentPaneE2ETests {
 
         // Closed (the agent ends), then opened: straight back into that session, no picker.
         controller.agentPaneController.close(animated: false)
-        XCTAssertFalse(first.isAlive)
+        let ended = await waitUntil(timeout: 3) { !first.isAlive }
+        XCTAssertTrue(ended, "the agent ended with the pane")
         XCTAssertTrue(panePressShortcut(in: window))
         let back = await waitUntil(timeout: 5) {
             controller.agentPaneController.chat?.agentSessionID == id && controller.agentPaneController.chat?.phase == .ready

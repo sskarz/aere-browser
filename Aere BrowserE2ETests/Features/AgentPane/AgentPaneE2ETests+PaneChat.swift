@@ -37,10 +37,9 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(text.contains("A: You said: hello pane."), text)
         XCTAssertTrue(pane.composer.string.isEmpty, "the composer empties after sending")
         XCTAssertLessThan(chat.flushCount, chat.chunkCount, "chunks are drawn per frame, not one redraw each")
-        // The default chip, This page: the page's title and address, and its text with the first message about it.
-        XCTAssertTrue(client.allSentText.contains("Pane Fixture"))
-        XCTAssertTrue(client.allSentText.contains(fixtureURL("/pane/page").absoluteString))
-        XCTAssertTrue(client.allSentText.contains("quick brown fox"), "the page's text goes with the first message about it")
+        // (2026-12-12) Nothing is spoonfed: the agent asks for the page through its tools.
+        XCTAssertFalse(client.allSentText.contains(fixtureURL("/pane/page").absoluteString))
+        XCTAssertFalse(client.allSentText.contains("quick brown fox"), "no page text goes with the message")
         _ = page
 
         // ⇧Return makes a new line, Return sends.
@@ -118,6 +117,7 @@ extension AgentPaneE2ETests {
         // A long turn: Stop shows instead of Send; Esc in the composer stops it.
         try await paneSend("[slow] go", controller: controller, window: window)
         _ = await waitUntil(timeout: 3) { chat.isRunning && pane.isTurnRunning }
+        window.layoutIfNeeded()  // Send / Stop swap in the composer's layout
         let stop = try paneFind("aere.agentPane.stop", in: window)
         XCTAssertFalse(stop.isHidden)
         XCTAssertTrue(try paneFind("aere.agentPane.send", in: window).isHidden)

@@ -111,8 +111,9 @@ extension AgentPaneE2ETests {
         // What the agent got with a message: the tab's title + address as one text line (echoed back by the agent).
         try await paneSend("echo", controller: controller, window: window)
         _ = await paneWaitTurn(controller, timeout: 10)
-        XCTAssertTrue(paneTranscriptText(controller).contains("[text] The page I'm looking at: “Pane Fixture” — "),
-                      paneTranscriptText(controller))
+        XCTAssertFalse(paneTranscriptText(controller).contains("The page I'm looking at"),
+                       "nothing about the page rides along: \(paneTranscriptText(controller))")
+        XCTAssertTrue(paneTranscriptText(controller).contains("[text] echo"), paneTranscriptText(controller))
 
         // The pane's × ends the process, the key and the session.
         XCTAssertEqual(AgentPaneKeys.shared.liveKeyCount, 1, "the chat holds one key")

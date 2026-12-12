@@ -366,6 +366,15 @@ final class AgentPaneView: ScribbleDrawnView {
         // Menus from the composer rise above the whole card, clear of its files and tokens.
         if anchor.isDescendant(of: composerCard) { a.origin.y = composerCard.frame.minY + 4; a.size.height = 0 }
         let width = min(menu.preferredWidth, bounds.width - 20)
+        // (2026-12-12) A header button's menu (history) drops down below the header instead of rising off the top.
+        if a.maxY <= Self.headerHeight {
+            let top = a.maxY + 6
+            let height = min(menu.height(forWidth: width), max(80, bounds.height - top - 10))
+            let x = min(max(8, a.maxX - width + 4), bounds.width - width - 10)
+            menu.frame = NSRect(x: x, y: top, width: width, height: height)
+            menuShield.frame = bounds
+            return
+        }
         let height = min(menu.height(forWidth: width), max(80, a.minY - Self.headerHeight - 6))
         let x = min(max(8, a.minX - 4), bounds.width - width - 10)
         menu.frame = NSRect(x: x, y: a.minY - 6 - height, width: width, height: height)

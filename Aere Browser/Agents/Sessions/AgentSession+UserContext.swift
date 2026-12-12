@@ -163,7 +163,8 @@ extension AgentSession {
                          checker: any AgentSafetyChecking) async throws -> AgentToolResult {
         // The page may have moved on while the card was up: only the granted site is read, and never a blocked page.
         guard !tab.isClosed, let url = tab.state.currentItemURL ?? tab.state.url,
-              AgentOrigin.string(of: url) == authorization.origin else {
+              let origin = AgentOrigin.string(of: url),
+              origin == authorization.origin || AgentOrigin.pageKey(origin) == authorization.origin else {
             throw AgentError.make(.pageError, "The user's page changed while Aere was asking.", "Call page again.")
         }
         if let reason = AgentHardBlocks.reason(for: url) { throw AgentError.make(.blocked, reason) }
@@ -182,7 +183,7 @@ extension AgentSession {
         let address = AgentUserContext.cleaned(url, dropQuery: false) ?? ""
         let header = "\(title.isEmpty ? "(untitled)" : "“\(title)”") — \(address)\n"
             + "\(text.count) characters\(cut ? " (cut; the page has more)" : "")"
-        checker.auditUserContext(.page, origin: authorization.origin,
+        checker.auditUserContext(.page, origin: origin,
                                  action: AgentAuditText.action(for: step) + " text=\(text.utf8.count) B",
                                  decision: "allowed", authorization: authorization, session: self)
         return .text(header + "\n\n" + text)
