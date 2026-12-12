@@ -820,6 +820,8 @@ final class BrowserRootView: NSView {
             sidebar.headerInset = header.frame.maxY - b + 8
             containerFrame = dockedContainerFrame
         }
+        // `headerInset` no longer lays the sidebar out on every pass: a new size still does (as it always did).
+        if sidebar.frame.size != sidebarFrame.size { sidebar.needsLayout = true }
         sidebar.frame = sidebarFrame
         container.frame = containerFrame
         layoutAgentPane(card: containerFrame)

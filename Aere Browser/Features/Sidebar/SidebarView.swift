@@ -102,7 +102,9 @@ final class SidebarView: FlippedDrawnView {
     var menuProvider: ((SidebarMenuTarget) -> NSMenu?)?
 
     /// Height reserved at the top for the window header row.
-    var headerInset: CGFloat = 46 { didSet { needsLayout = true } }
+    /// (Shell memory) Only a change lays the sidebar out: the root view sets it on every one of its layout passes (a tab
+    /// switch, a load starting or ending), and each set laid out the whole sidebar, every row included, for nothing.
+    var headerInset: CGFloat = 46 { didSet { if headerInset != oldValue { needsLayout = true } } }
 
     let addressPill = AddressPillView()
     /// (2026-12-10) Developer mode: the port and the quick actions under the pill (hidden on other pages).
@@ -956,9 +958,13 @@ final class ChromeHeaderView: NSView {
         forwardButton.isEnabled = canGoForward
         reloadStopButton.isEnabled = hasPage || loading
         reloadStopButton.glyph = loading ? .stop : .reload
-        reloadStopButton.setAccessibilityLabel(loading ? "Stop" : "Reload")
-        reloadStopButton.setAccessibilityValue(loading ? "stop" : "reload")
-        reloadStopButton.toolTip = loading ? "Stop" : "Reload (⌘R)"
+        // (Shell memory) Only on a change: this runs on every tab switch and every change of the tab's navigation state.
+        let label = loading ? "Stop" : "Reload"
+        if reloadStopButton.accessibilityLabel() != label { reloadStopButton.setAccessibilityLabel(label) }
+        let value = loading ? "stop" : "reload"
+        if reloadStopButton.accessibilityValue() as? String != value { reloadStopButton.setAccessibilityValue(value) }
+        let tip = loading ? "Stop" : "Reload (⌘R)"
+        if reloadStopButton.toolTip != tip { reloadStopButton.toolTip = tip }
     }
 
     override func layout() {
