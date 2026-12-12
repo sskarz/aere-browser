@@ -224,9 +224,15 @@ extension SpaceSwipeE2ETests {
     }
 
     /// Resolves once the page has run two animation frames (it has been laid out and drawn since this was asked).
+    /// (Review) A throttled page may never run a frame: after 2 s it answers 0 (false) instead of hanging the test.
     private func waitForTwoFrames(_ tab: BrowserTabHandle) async throws -> Bool {
         let result = try await webView(of: tab).callAsyncJavaScript(
-            "await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); return 1",
+            """
+            return await Promise.race([
+                new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(1)))),
+                new Promise(r => setTimeout(() => r(0), 2000)),
+            ]);
+            """,
             arguments: [:], in: nil, contentWorld: .page)
         return (result as? NSNumber)?.intValue == 1
     }
