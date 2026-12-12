@@ -3,8 +3,12 @@
 //  Aere Browser
 //
 //  (Antigravity, beta 21) Google deprecated Gemini CLI in favour of the Antigravity CLI, `agy`. Aere chats with it in the
-//  Agent pane through its own Agent Client Protocol server, `agy acp --process-per-session` (the launch the ACP registry
-//  lists for "antigravity-acp"), and it signs in with the person's own Google account (`agy login`). No API key.
+//  Agent pane through its own Agent Client Protocol server, `agy acp`, and it signs in with the person's own Google
+//  account (`agy login`). No API key.
+//
+//  Owner's rule: Aere provides the UI, the skill and the MCP server, and never changes how the harness behaves. So the
+//  launch is `agy acp` and nothing more (no permission, sandbox, model, telemetry or process flags); Aere never edits
+//  Antigravity's own settings, and its copy keeps Google's own self-update.
 //
 //  Finding it. Google's installer (antigravity.google/cli/install.sh) puts the program at `~/.local/bin/agy` and adds
 //  that folder to PATH in ~/.zprofile and ~/.zshrc; the Homebrew cask `antigravity-cli` links `agy` into Homebrew's bin.
@@ -40,8 +44,8 @@ nonisolated enum AgentAntigravityRuntime {
     ]
     /// The program inside the archive (one file).
     static let archivedProgram = "antigravity"
-    /// The arguments that start its ACP server over stdio.
-    static let acpArguments = ["acp", "--process-per-session"]
+    /// The arguments that start its ACP server over stdio: only what ACP needs (owner's rule, see above).
+    static let acpArguments = ["acp"]
     /// Folders Google's installer and Homebrew put `agy` in, searched after the login PATH (`AgentDetector`).
     static func knownDirectories(home: String) -> [String] {
         [home + "/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"]

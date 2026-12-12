@@ -115,7 +115,7 @@ extension AgentPaneE2ETests {
 
         let plan = try XCTUnwrap(AgentPaneLauncher.shared.plan(for: .antigravity))
         XCTAssertEqual(plan.executable.path, agy.path)
-        XCTAssertEqual(plan.arguments, ["acp", "--process-per-session"])
+        XCTAssertEqual(plan.arguments, ["acp"], "only what starting ACP needs: no flags that change how Antigravity behaves")
         XCTAssertNil(plan.keyVariable, "Antigravity signs in with Google itself: no key")
         XCTAssertEqual(plan.protocolKind, .acp)
         // Signing in is `agy login`, for the person's own copy too (they may never have signed in).

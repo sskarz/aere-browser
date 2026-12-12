@@ -11,7 +11,7 @@
 //                                                         login PATH, else the copy Aere installs on Set up
 //                                                         (`AgentAdapterInstaller`).
 //    codex    `codex-acp` if present, else `codex app-server`   ACP / codex app-server; the user's own Codex login
-//    antigravity `agy acp --process-per-session`          ACP; the user's own Google sign-in to Antigravity (`agy login`).
+//    antigravity `agy acp`                                ACP; the user's own Google sign-in to Antigravity (`agy login`).
 //                                                         Google's Antigravity CLI replaced the deprecated Gemini CLI. On the
 //                                                         login PATH or in its installer's ~/.local/bin, else the official
 //                                                         build Aere downloads on Set up (`AgentAntigravityRuntime`).

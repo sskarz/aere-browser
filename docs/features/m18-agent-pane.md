@@ -21,7 +21,7 @@ Code: `Aere AgentKit/` (`AgentChatProcess`, `AgentRPCChannel`, `ACPClient`, `Cod
 |---|---|---|
 | Claude Code | `claude-agent-acp` | the user's own Claude login; no key is passed |
 | Codex | `codex-acp`, else `codex app-server` | the user's own Codex login |
-| Antigravity (replaced Gemini CLI, beta 21) | `agy acp --process-per-session` | its own Google sign-in (`agy login`); no key |
+| Antigravity (replaced Gemini CLI, beta 21) | `agy acp` | its own Google sign-in (`agy login`); no key |
 | Copilot | `copilot --acp --stdio` | its own CLI sign-in |
 
 The environment is built from nothing (HOME, PATH, TERM, LANG, USER, LOGNAME, TMPDIR, SHELL). The working folder is the picked project folder, else an empty `aere-agent-chat-<uuid>` temp folder (0700) removed when the chat closes. Detection (`AgentDetector`) runs the first time `choices()` is asked and is cached; nothing runs before.
@@ -257,7 +257,7 @@ Owner: "it says Gemini CLI but that's deprecated, should be Antigravity, also i 
 didn't check properly." Google moved Gemini CLI users to the Antigravity CLI, `agy`.
 
 - **Pane row** `AgentPaneAgentKind.antigravity` (raw value `antigravity`; a stored `"gemini"` decodes to it), shown as
-  "Antigravity". It starts `agy acp --process-per-session`, the launch the ACP registry lists for `antigravity-acp`, and
+  "Antigravity". It starts `agy acp` and nothing more (owner: Aere provides UI, skill and MCP, never harness behaviour), and
   signs in with the person's own Google account; there is no API-key gate any more. When it says it isn't signed in, the
   pane opens Terminal with `agy login`, for the person's own copy too.
 - **Finding it** (`AgentDetector`): `agy` replaces `gemini` in `programNames`, and `Environment.alsoSearched` adds the

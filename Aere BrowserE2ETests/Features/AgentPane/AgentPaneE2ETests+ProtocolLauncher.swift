@@ -46,7 +46,7 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(copilot.arguments, ["--acp", "--stdio"])
         // Antigravity: `agy acp`, its own Google sign-in, no key of any kind.
         let agy = try AgentPaneLauncher.launch(plan: plan(.antigravity, "agy", AgentAntigravityRuntime.acpArguments), credential: nil, workingDirectory: folder)
-        XCTAssertEqual(agy.arguments, ["acp", "--process-per-session"])
+        XCTAssertEqual(agy.arguments, ["acp"])
         XCTAssertEqual(agy.executable.path, "/usr/local/bin/agy")
         XCTAssertNil(agy.environment["GEMINI_API_KEY"])
     }
