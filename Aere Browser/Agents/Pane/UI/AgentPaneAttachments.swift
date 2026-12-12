@@ -36,7 +36,7 @@ struct AgentPaneAttachment: Identifiable, Equatable {
     func content() -> AgentChatContent {
         var imageData: Data?
         var text: String?
-        if isImage, byteCount <= AgentChatAttachment.maxInlineImageBytes {
+        if AgentChatAttachment.inlineImageTypes.contains(mimeType.lowercased()), byteCount <= AgentChatAttachment.maxInlineImageBytes {
             imageData = try? Data(contentsOf: fileURL)
         } else if !isImage, byteCount <= AgentChatAttachment.maxInlineTextBytes, Self.looksLikeText(mimeType: mimeType),
                   let data = try? Data(contentsOf: fileURL), !data.contains(0), let string = String(data: data, encoding: .utf8) {
@@ -175,10 +175,18 @@ final class AgentPaneAttachmentStore {
         guard size.width > 0, size.height > 0 else { return image }
         let scale = min(1, side / max(size.width, size.height))
         let target = NSSize(width: max(1, size.width * scale), height: max(1, size.height * scale))
-        return NSImage(size: target, flipped: false) { rect in
-            image.draw(in: rect, from: .zero, operation: .copy, fraction: 1)
-            return true
-        }
+        // Drawn once into a bitmap of the small size: a drawing-handler image would keep the original alive.
+        guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(target.width * 2), pixelsHigh: Int(target.height * 2),
+                                            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return image }
+        bitmap.size = target
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        image.draw(in: NSRect(origin: .zero, size: target), from: .zero, operation: .copy, fraction: 1)
+        NSGraphicsContext.restoreGraphicsState()
+        let small = NSImage(size: target)
+        small.addRepresentation(bitmap)
+        return small
     }
 
     func remove(_ id: UUID) {

@@ -129,7 +129,11 @@ nonisolated enum AgentPaneMarkdownParser {
                 continue
             }
             // A table: a row with pipes followed by a separator row.
-            if trimmed.contains("|"), index + 1 < lines.count, isTableSeparator(lines[index + 1]) {
+            // A table: a header row and a separator with the same number of cells, and a pipe in the separator unless
+            // the header has several cells (so "a | b" text followed by a `---` rule stays a paragraph and a rule).
+            if trimmed.contains("|"), index + 1 < lines.count, isTableSeparator(lines[index + 1]),
+               cells(trimmed).count == cells(lines[index + 1]).count,
+               lines[index + 1].contains("|") || cells(trimmed).count > 1 {
                 flushAll()
                 let header = cells(trimmed)
                 let alignments = cells(lines[index + 1]).map { cell -> NSTextAlignment in

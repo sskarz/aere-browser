@@ -63,6 +63,12 @@ public actor CodexAppServerClient: AgentChatClient {
     private var configPermission: String?
     /// The preset the person picked (nil = Codex's own config).
     private var chosenPermission: String?
+    /// What `thread/start` reported (the person's Codex config), sent back when they return to "Your Codex config"
+    /// after a preset: a turn's overrides stay for the turns after it, so leaving them out wouldn't undo the preset.
+    private var configApproval: String?
+    private var configSandbox: Any?
+    /// A preset went out in a turn, so going back to the config has to be sent too.
+    private var presetSent = false
     private var toolOrder: [String] = []
     private nonisolated static let maxTrackedTools = 500
     public nonisolated static let maxPendingPermissions = 16
@@ -157,6 +163,8 @@ public actor CodexAppServerClient: AgentChatClient {
         chosenModel = (thread["model"] as? String) ?? options.model
         chosenEffort = thread["reasoningEffort"] as? String
         configPermission = Self.preset(approval: thread["approvalPolicy"], sandbox: thread["sandbox"])
+        configApproval = thread["approvalPolicy"] as? String
+        configSandbox = thread["sandbox"]
         await loadModels()
         if let model = options.model, !model.isEmpty, models.contains(where: { $0.id == model }) { chosenModel = model }
         rebuildOptions()
@@ -179,6 +187,16 @@ public actor CodexAppServerClient: AgentChatClient {
                               description: (item["description"] as? String).map { AgentChatText.line($0) }, efforts: efforts,
                               defaultEffort: item["defaultReasoningEffort"] as? String)
         }
+    }
+
+    /// A `sandboxPolicy` for `turn/start` from what `thread/start` reported: the policy object as is, or a mode string
+    /// (`read-only`, `workspace-write`, `danger-full-access`) turned into `{type: readOnly…}`.
+    nonisolated static func sandboxPolicy(_ reported: Any?) -> [String: Any]? {
+        if let object = reported as? [String: Any], object["type"] is String { return object }
+        guard let mode = reported as? String, !mode.isEmpty else { return nil }
+        let parts = mode.split(separator: "-").map(String.init)
+        guard let first = parts.first else { return nil }
+        return ["type": first + parts.dropFirst().map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined()]
     }
 
     /// The preset matching what Codex reports (`approvalPolicy` string, `sandbox` policy object or mode string).
@@ -287,6 +305,12 @@ public actor CodexAppServerClient: AgentChatClient {
                 sandbox["excludeSlashTmp"] = false
             }
             params["sandboxPolicy"] = sandbox
+            presetSent = true
+        } else if presetSent, let configApproval, let policy = Self.sandboxPolicy(configSandbox) {
+            // Back to the person's own config after a preset: send what the thread started with.
+            params["approvalPolicy"] = configApproval
+            params["sandboxPolicy"] = policy
+            presetSent = false
         }
         let answer: AgentJSON?
         do {
@@ -468,7 +492,11 @@ public actor CodexAppServerClient: AgentChatClient {
             call.paths = Array(paths.prefix(20))
             call.diffs = (item["changes"] as? [[String: Any]] ?? []).prefix(8).compactMap { change in
                 guard let path = change["path"] as? String, let diff = change["diff"] as? String else { return nil }
-                return AgentChatDiff(path: path, oldText: nil, newText: String(diff.prefix(16 * 1024)))
+                // A deleted file carries its old content, not a diff: show it as removed lines.
+                let kind = ((change["kind"] as? [String: Any])?["type"] as? String) ?? (change["kind"] as? String)
+                let body = String(diff.prefix(16 * 1024))
+                if kind == "delete" { return AgentChatDiff(path: path, oldText: body, newText: "") }
+                return AgentChatDiff(path: path, oldText: nil, newText: body)
             }
             call.status = Self.status(item["status"] as? String)
         case "mcpToolCall":

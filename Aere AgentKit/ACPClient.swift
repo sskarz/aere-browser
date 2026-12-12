@@ -149,9 +149,16 @@ public actor ACPClient: AgentChatClient {
         if !found.contains(where: \.isModel), let models = AgentChatConfigParsing.legacyModels(object["models"]) { found.insert(models, at: 0) }
         if !found.contains(where: { $0.category == "mode" }), let modes = AgentChatConfigParsing.legacyModes(object["modes"]) { found.append(modes) }
         configOptions = found
-        if let model = options.model, !model.isEmpty, let option = found.first(where: \.isModel),
-           option.currentValue != model, option.choices.contains(where: { $0.value == model }) {
-            _ = try? await setConfigOption(option.id, value: model)
+        if let model = options.model, !model.isEmpty {
+            if let option = found.first(where: \.isModel) {
+                if option.currentValue != model, option.choices.contains(where: { $0.value == model }) {
+                    _ = try? await setConfigOption(option.id, value: model)
+                }
+            } else {
+                // The agent lists no models: try `session/set_model` as before (unstable in the spec; an agent without
+                // it answers "method not found" and keeps its default).
+                _ = try? await call("session/set_model", ["sessionId": id, "modelId": model], timeout: Self.requestTimeout)
+            }
         }
         if !configOptions.isEmpty { continuation.yield(.configOptions(configOptions)) }
         return id
@@ -159,10 +166,9 @@ public actor ACPClient: AgentChatClient {
 
     public func setConfigOption(_ configID: String, value: String) async throws -> [AgentChatConfigOption] {
         guard let sessionID else { throw AgentChatError.protocolError("No session yet.") }
-        guard let index = configOptions.firstIndex(where: { $0.id == configID }) else {
+        guard let option = configOptions.first(where: { $0.id == configID }) else {
             throw AgentChatError.protocolError("The agent has no setting called \(configID).")
         }
-        let option = configOptions[index]
         guard option.isBoolean ? (value == "true" || value == "false") : option.choices.contains(where: { $0.value == value }) else {
             throw AgentChatError.protocolError("\(value) isn't one of the choices for \(option.name).")
         }
@@ -170,10 +176,10 @@ public actor ACPClient: AgentChatClient {
             switch configID {
             case AgentChatConfigParsing.legacyModelID:
                 _ = try await call("session/set_model", ["sessionId": sessionID, "modelId": value], timeout: Self.requestTimeout)
-                configOptions[index].currentValue = value
+                setCurrent(configID, value)
             case AgentChatConfigParsing.legacyModeID:
                 _ = try await call("session/set_mode", ["sessionId": sessionID, "modeId": value], timeout: Self.requestTimeout)
-                configOptions[index].currentValue = value
+                setCurrent(configID, value)
             default:
                 var params: [String: Any] = ["sessionId": sessionID, "configId": configID]
                 if option.isBoolean {
@@ -185,11 +191,9 @@ public actor ACPClient: AgentChatClient {
                 let answer = try await call("session/set_config_option", params, timeout: Self.requestTimeout)
                 let updated = AgentChatConfigParsing.options(answer?.object?["configOptions"])
                 if updated.isEmpty {
-                    configOptions[index].currentValue = value
+                    setCurrent(configID, value)
                 } else {
-                    // The agent's whole list; settings Aere made from the older fields stay unless the list has their kind.
-                    let legacy = configOptions.filter { $0.id.hasPrefix("aere.legacy.") && !updated.map(\.category).contains($0.category) }
-                    configOptions = updated + legacy
+                    configOptions = keepingLegacy(updated)
                 }
             }
         } catch let error as AgentRPCError {
@@ -197,6 +201,20 @@ public actor ACPClient: AgentChatClient {
         }
         continuation.yield(.configOptions(configOptions))
         return configOptions
+    }
+
+    /// Sets `configID`'s value, looked up again by id: the list can change while a call awaits (a
+    /// `config_option_update`, another change), so an index found before the await may point elsewhere or past the end.
+    private func setCurrent(_ configID: String, _ value: String) {
+        guard let index = configOptions.firstIndex(where: { $0.id == configID }) else { return }
+        configOptions[index].currentValue = value
+    }
+
+    /// The agent's whole list, plus the settings Aere made from the older `models` / `modes` fields whose kind the
+    /// list doesn't have (so the model or mode pill doesn't vanish when the agent updates other options).
+    private func keepingLegacy(_ updated: [AgentChatConfigOption]) -> [AgentChatConfigOption] {
+        let categories = Set(updated.map(\.category))
+        return updated + configOptions.filter { $0.id.hasPrefix("aere.legacy.") && !categories.contains($0.category) }
     }
 
     public func prompt(_ content: [AgentChatContent]) async throws -> AgentChatStopReason {
@@ -407,7 +425,7 @@ public actor ACPClient: AgentChatClient {
         case "config_option_update":
             let updated = AgentChatConfigParsing.options(update["configOptions"])
             guard !updated.isEmpty else { return }
-            configOptions = updated
+            configOptions = keepingLegacy(updated)
             continuation.yield(.configOptions(configOptions))
         case "current_mode_update":
             guard let mode = (update["currentModeId"] as? String) ?? (update["modeId"] as? String),

@@ -881,7 +881,8 @@ final class AgentPaneController {
 
     /// Attaches files (copies them into the chat's own folder). Problems show as one notice.
     func attach(urls: [URL]) {
-        guard let chat else { return }
+        // A chat that ended while the file panel was open has removed its folder: nothing is copied for it.
+        guard let chat, chat.phase != .closed else { return }
         var problems: [String] = []
         for url in urls {
             do { try chat.attachments.add(fileURL: url) } catch {
@@ -920,7 +921,7 @@ final class AgentPaneController {
         guard let browser, !browser.isIncognito, let tab = browser.selectedTab as? WebKitTab else { return }
         let host = tab.state.url?.host() ?? "page"
         tab.snapshot(width: 1440) { [weak self] data in
-            guard let self, let chat = self.chat else { return }
+            guard let self, let chat = self.chat, chat.phase != .closed else { return }
             guard let data else {
                 self.browser?.rootView.pageNotice.show("Couldn't take a screenshot of this page.", kind: .problem)
                 return

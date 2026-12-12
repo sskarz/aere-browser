@@ -149,7 +149,12 @@ nonisolated public struct AgentChatAttachment: Sendable, Equatable {
         self.text = text
     }
 
-    public var isImage: Bool { mimeType.hasPrefix("image/") }
+    /// The picture types model APIs take inline (Claude, OpenAI, Gemini all accept these four).
+    public static let inlineImageTypes: Set<String> = ["image/png", "image/jpeg", "image/gif", "image/webp"]
+
+    /// A picture the agent can be sent as a picture. Other image types (HEIC, TIFF, SVG, …) go as a file link or path,
+    /// so a model API that refuses them doesn't fail the whole message.
+    public var isImage: Bool { Self.inlineImageTypes.contains(mimeType.lowercased()) }
 
     /// For agents that take neither form: one line that names the file and where it is.
     public var textFallback: String {
