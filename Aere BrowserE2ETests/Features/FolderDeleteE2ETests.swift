@@ -3,7 +3,7 @@
 //  Aere BrowserE2ETests
 //
 //  Delete Folder takes everything inside with it (owner's call 2026-12-12): tabs close, folders inside go, Easels and
-//  notes go to the archive (never lost). The notice's Undo and ⇧⌘T put it all back where it was; "Remove Folder, Keep
+//  notes go to the archive (kept 30 days). The notice's Undo and ⇧⌘T put it all back where it was; "Remove Folder, Keep
 //  Tabs" keeps the old behaviour (contents move up). Pinned folders (nested) and Today folders (Tidy Tabs) alike.
 //
 
@@ -72,7 +72,7 @@ final class FolderDeleteE2ETests: AereE2ETestCase {
         }
         XCTAssertNotNil(workspace.items[keeper.id], "What was outside the folder stays")
         XCTAssertTrue(pinnedOutline(browser).isEmpty, "\(pinnedOutline(browser))")
-        // The note's text and the drawing are kept in the archive, never lost.
+        // The note's text and the drawing are kept in the archive (for 30 days).
         let archived = await workspace.archivedTabs(for: browser.currentSpace.profileID).map(\.id)
         XCTAssertTrue(archived.contains(ids.note) && archived.contains(ids.easel), "\(archived)")
         let text = await storedNoteText(ids.note)
@@ -140,6 +140,8 @@ final class FolderDeleteE2ETests: AereE2ETestCase {
         XCTAssertNil(workspace.items[tabs[1].id])
         XCTAssertNotNil(workspace.items[tabs[2].id], "Tabs outside the folder stay")
         XCTAssertNotEqual(browser.selectedItemID, tabs[0].id, "The selection moved off the deleted tab")
+        XCTAssertEqual(browser.selectedItemID, tabs[2].id, "…to the Today neighbour that stays")
+        XCTAssertEqual(space.selectedItemID, browser.selectedItemID, "…and the Space remembers it (as closing a tab does)")
         XCTAssertEqual(browser.folderDeletedNotice?.message, "Deleted “Travel” and 2 tabs")
 
         XCTAssertTrue(driver.pressElement(identifier: "aere.folderDeletedUndo", in: try mainWindow(of: browser)))
@@ -152,6 +154,55 @@ final class FolderDeleteE2ETests: AereE2ETestCase {
         XCTAssertNil(workspace.items[folder.id])
         XCTAssertNil(workspace.items[tabs[0].id])
         XCTAssertNotNil(browser.folderDeletedNotice)
+    }
+
+    /// (Review) A live folder in the tree: its feed rows go for good, but the user's own tabs in it and around it come
+    /// back with Undo (the live folder as a plain folder holding them), instead of being deleted with no Undo.
+    func testAFolderHoldingALiveFolderStillComesBackWithTheUsersTabs() async throws {
+        _ = relaunchSession(storageID: nil, arguments: light)
+        let browser = try browser
+        let workspace = browser.workspace
+        let space = browser.currentSpace
+        let window = try mainWindow(of: browser)
+
+        // A live folder holding one of the user's own tabs, deleted on its own.
+        let live = try XCTUnwrap(workspace.liveFolders.create(feedURL: fixtureURL("/feed.xml").absoluteString, name: "News",
+                                                              in: space))
+        let mine = try await openTabAndWait(fixtureURL("/page-a"))
+        workspace.pin(mine.id)
+        workspace.move(mine.id, to: .pinned, parentID: live.id, index: nil, in: space)
+        XCTAssertEqual(workspace.items[mine.id]?.parentID, live.id)
+        try chooseMenuItem("aere.menu.deleteFolder", for: .item(live.id), in: browser)
+        XCTAssertNil(workspace.items[live.id])
+        XCTAssertNil(workspace.items[mine.id])
+        XCTAssertNotNil(browser.folderDeletedNotice, "The user's tab can come back, so there is an Undo")
+        XCTAssertTrue(driver.pressElement(identifier: "aere.folderDeletedUndo", in: window))
+        let back = await waitUntil { workspace.items[mine.id] != nil }
+        XCTAssertTrue(back)
+        XCTAssertEqual(workspace.items[mine.id]?.parentID, live.id, "Back inside the folder it was in")
+        XCTAssertEqual(workspace.items[live.id]?.kind, .folder)
+        XCTAssertFalse(workspace.liveFolders.isLiveFolder(live.id), "It comes back as a plain folder (the feed is gone)")
+
+        // A live folder nested in a normal folder that also holds a tab of the user's.
+        let outer = workspace.newFolder(in: space, name: "Reading")
+        let nested = try XCTUnwrap(workspace.liveFolders.create(feedURL: fixtureURL("/feed.xml").absoluteString, name: "Feed",
+                                                                in: space))
+        workspace.move(nested.id, to: .pinned, parentID: outer.id, index: nil, in: space)
+        let beside = try await openTabAndWait(fixtureURL("/page-b"))
+        workspace.pin(beside.id)
+        workspace.move(beside.id, to: .pinned, parentID: outer.id, index: nil, in: space)
+        let inLive = try await openTabAndWait(fixtureURL("/page-c"))
+        workspace.pin(inLive.id)
+        workspace.move(inLive.id, to: .pinned, parentID: nested.id, index: nil, in: space)
+        XCTAssertEqual(workspace.items[nested.id]?.parentID, outer.id)
+        try chooseMenuItem("aere.menu.deleteFolder", for: .item(outer.id), in: browser)
+        for id in [outer.id, nested.id, beside.id, inLive.id] { XCTAssertNil(workspace.items[id]) }
+        XCTAssertTrue(driver.pressElement(identifier: "aere.folderDeletedUndo", in: window))
+        let nestedBack = await waitUntil { workspace.items[inLive.id] != nil }
+        XCTAssertTrue(nestedBack)
+        XCTAssertEqual(workspace.items[beside.id]?.parentID, outer.id)
+        XCTAssertEqual(workspace.items[nested.id]?.parentID, outer.id)
+        XCTAssertEqual(workspace.items[inLive.id]?.parentID, nested.id)
     }
 
     /// The notice goes by itself after a while; an empty folder says only its name.

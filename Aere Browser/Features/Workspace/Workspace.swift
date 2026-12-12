@@ -1377,15 +1377,15 @@ final class Workspace {
     }
 
     /// Deletes a folder and everything in it: its tabs close, folders inside go too, and an Easel or a note goes to
-    /// the archive (its drawing or text is never lost). Returns what `restoreFolder` needs to put it all back (Undo,
-    /// ⇧⌘T), or nil for a live folder (its rows come from its feed and can't come back).
+    /// the archive (kept there for 30 days, `ArchivePolicy.retention`). Returns what `restoreFolder` needs to put it all
+    /// back (Undo, ⇧⌘T). A live folder's feed rows go for good (they come from its feed); the user's own items in or
+    /// around it are kept for Undo, and a live folder comes back as a plain folder holding them.
     /// (Owner's call 2026-12-12: deleting a folder used to move its contents up a level, which left Tidy Tabs' folders'
     /// tabs behind. "Remove Folder, Keep Tabs" (`ungroupFolder`) still does that.)
     @discardableResult
     func deleteFolder(_ id: UUID) -> DeletedFolder? {
         guard let folder = items[id], folder.kind == .folder else { return nil }
         var tree = folderTree(folder)
-        let hasLiveFolder = tree.contains { $0.kind == .folder && liveFolders.isLiveFolder($0.id) }
         for item in tree where item.kind == .folder { liveFolders.willDelete(folder: item.id) }
         tree.removeAll { items[$0.id] == nil }  // a live folder's feed rows are gone already
         var rows: [DeletedFolder.Row] = []
@@ -1397,6 +1397,7 @@ final class Workspace {
             case .tab:
                 record.interactionState = item.tab?.captureInteractionState() ?? item.interactionState
                 if item.section == .today, let shown = item.tab?.state.url { record.url = shown.absoluteString }
+                if let title = item.tab?.state.title, !title.isEmpty { record.title = title }
                 item.tab?.close()
                 item.tab = nil
                 deleted.append(item.id)
@@ -1421,7 +1422,7 @@ final class Workspace {
         store?.deleteItems(deleted)
         // (#803) The gap it leaves in its container stays.
         notify()
-        return hasLiveFolder || rows.isEmpty ? nil : DeletedFolder(rows: rows)
+        return rows.isEmpty ? nil : DeletedFolder(rows: rows)
     }
 
     /// Puts a deleted folder back where it was with everything that was in it (Undo, ⇧⌘T): tabs reopen unloaded with
@@ -1430,8 +1431,36 @@ final class Workspace {
     /// Space or profile is gone).
     @discardableResult
     func restoreFolder(_ deleted: DeletedFolder) async -> SidebarItem? {
-        guard let first = deleted.rows.first, items[first.record.id] == nil, profile(first.record.profileID) != nil,
-              first.record.spaceID.map({ space($0) != nil }) ?? true else { return nil }
+        guard let first = deleted.rows.first, items[first.record.id] == nil else { return nil }
+        // (Review) Every store read first; then everything goes in at once below, with no suspension point between the
+        // checks and the inserts, so a quit or `pruneEmptyTodayFolders` can't run in the middle and orphan rows.
+        enum Taken { case easel(ArchivedTabRecord, EaselRecord), note(ArchivedTabRecord, NoteRecord) }
+        var taken: [UUID: Taken] = [:]
+        if let store {
+            for row in deleted.rows where row.archived {
+                guard let archived = await store.takeArchivedTab(row.record.id) else { continue }
+                if row.record.kind == .easel {
+                    if let stored = await store.storedEasel(row.record.id) { taken[row.record.id] = .easel(archived, stored) }
+                    else { store.archive(archived) }
+                } else {
+                    if let stored = await store.storedNote(row.record.id) { taken[row.record.id] = .note(archived, stored) }
+                    else { store.archive(archived) }
+                }
+            }
+        }
+        func giveBack(_ ids: some Sequence<UUID>) {
+            for id in ids {
+                switch taken[id] {
+                case .easel(let archived, _), .note(let archived, _): store?.archive(archived)
+                case nil: break
+                }
+            }
+        }
+        guard items[first.record.id] == nil, profile(first.record.profileID) != nil,
+              first.record.spaceID.map({ space($0) != nil }) ?? true else {
+            giveBack(taken.keys)
+            return nil
+        }
         var restored: [SidebarItem] = []
         var restoredIDs: Set<UUID> = []
         for row in deleted.rows {
@@ -1440,23 +1469,20 @@ final class Workspace {
                 // Its own parent folder went meanwhile: it comes back at the top level.
                 if let parentID = record.parentID, items[parentID]?.kind != .folder { record.parentID = nil }
             } else {
-                guard let parentID = record.parentID, restoredIDs.contains(parentID) else { continue }
+                guard let parentID = record.parentID, restoredIDs.contains(parentID) else {
+                    giveBack([record.id])
+                    continue
+                }
             }
             if row.archived {
-                guard let store, let archived = await store.takeArchivedTab(record.id) else { continue }
-                if record.kind == .easel {
-                    guard let stored = await store.storedEasel(record.id) else {
-                        store.archive(archived)
-                        continue
-                    }
+                switch taken[record.id] {
+                case .easel(_, let stored):
                     easels[record.id] = stored
                     if stored.damagedDocument != nil { easelDamage[record.id] = EaselDamage() }
-                } else {
-                    guard let stored = await store.storedNote(record.id) else {
-                        store.archive(archived)
-                        continue
-                    }
+                case .note(_, let stored):
                     noteStored[record.id] = stored
+                case nil:
+                    continue  // restored from the archive meanwhile, or expired
                 }
             }
             guard items[record.id] == nil else { continue }

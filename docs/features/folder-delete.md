@@ -8,9 +8,11 @@ contents up to the folder's parent, so a Tidy Tabs folder's tabs stayed behind a
 - **Delete Folder** (context menu `aere.menu.deleteFolder`, or `closeTab` on a Today folder's id) deletes the folder,
   every folder inside it (any depth) and their contents. Pinned folders and Today (Tidy Tabs) folders alike.
   - Tabs close (their back/forward lists are kept in memory for Undo).
-  - Easels and notes go to the **archive** with their drawing or text, as closing a Today one does: never lost, even
-    after Undo is gone (Library ▸ Archive).
-  - A live folder's feed rows go as before (they come from the feed). A tree holding a live folder gets no Undo.
+  - Easels and notes go to the **archive** with their drawing or text, as closing a Today one does (pinned ones too).
+    The archive keeps them for 30 days (`ArchivePolicy.retention`) after Undo is gone; restore them from Library ▸
+    Archive before then.
+  - A live folder's feed rows go for good (they come from the feed). The user's own tabs, notes and Easels in or
+    around a live folder are kept for Undo; the live folder comes back as a plain folder holding them.
 - **Undo:** the notice "Deleted “Trips” and 4 items" (`aere.folderDeletedNotice`, button `aere.folderDeletedUndo`,
   8 s, `BrowserWindowController.folderDeletedNoticeSeconds`) at the bottom of the page card puts it all back
   (`Workspace.restoreFolder`): the folder at its old place among what is there now, children in their old order,
@@ -23,13 +25,18 @@ contents up to the folder's parent, so a Tidy Tabs folder's tabs stayed behind a
 
 ## Code
 
-- `Workspace.deleteFolder(_:) -> DeletedFolder?` and `restoreFolder(_:)`; `itemsInside(folder:)` lets the window save
-  open Easel canvases and note editors inside first (`BrowserWindowController.deleteFolder(_:)`).
+- `Workspace.deleteFolder(_:) -> DeletedFolder?` and `restoreFolder(_:)`; `itemsInside(folder:)` lets every window on
+  the workspace save open Easel canvases and note editors inside first (`BrowserWindowController.deleteFolder(_:)`,
+  `flushEditors(of:)`). A selection inside the folder moves to the Today neighbour that stays and is saved, as
+  `closeTab` does.
+- `restoreFolder` reads everything it needs from the store first, then puts all rows back in one synchronous step, so
+  a quit or `pruneEmptyTodayFolders` can't run halfway through.
 - `DeletedFolder` (ClosedItems.swift): the rows (folder first, parents before children) with each tab's interaction
   state, and which rows went to the archive.
 
 ## Tests
 
 `FolderDeleteE2ETests` (nested pinned folders with a tab, note and Sketchbook: delete, Undo, delete, ⇧⌘T, relaunch,
-Remove Folder Keep Tabs; a Today folder via the menu and `closeTab`; notice wording and timeout). Updated:
+Remove Folder Keep Tabs; a Today folder via the menu and `closeTab`, with the selection moved and saved; a live folder
+holding a user tab, alone and nested in a normal folder; notice wording and timeout). Updated:
 `TidyTabsE2ETests.testTodayFolderLifecycleAndRelaunch`, `NotesE2ETests+QA` (folder delete archives the note).

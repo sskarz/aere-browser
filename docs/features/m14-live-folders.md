@@ -14,7 +14,7 @@ A Live Folder is a pinned folder bound to a feed. Its children are ordinary unlo
 | Mark All Read | Context menu `aere.menu.liveFolderMarkAllRead` (disabled when nothing is unread), Command Bar "Mark All Live Folder Items Read". |
 | Status | `LiveFolderStatus.summary`: "Refreshing…", "Refreshed 3 min ago", "Couldn't refresh: <reason>", "Not refreshed yet". On the folder row (tooltip + accessibility value) and as a disabled line in its context menu (`aere.menu.liveFolderStatus`). A failed refresh keeps the rows and the old validators. |
 | Incognito | No live folders: the commands are not offered and, run anyway, beep, show "Live Folders aren't available in private windows." (`aere.pageNotice`) and count in `BrowserWindowController.refusedLiveFolderRequests`; `LiveFolderModel.create` returns nil, no fetch ever happens. |
-| Delete | Delete Folder removes the feed rows with it (and, since 2026-12-12, anything else inside); rows the user moved out stay as pinned tabs. A live folder has no Undo and no "Remove Folder, Keep Tabs". Deleting a profile or Space deletes the folder's rows by the schema's cascades. |
+| Delete | Delete Folder removes the feed rows with it (and, since 2026-12-12, anything else inside); rows the user moved out stay as pinned tabs. Undo brings back the user's own items that were inside, in the live folder's place as a plain folder (the feed rows and the subscription are gone for good). A live folder has no "Remove Folder, Keep Tabs". Deleting a profile or Space deletes the folder's rows by the schema's cascades. |
 
 ### Which rows go on a refresh (the removal rule)
 

@@ -472,23 +472,48 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         refreshSelection()
     }
 
-    /// Delete Folder: the folder goes with everything in it (tabs close; Easels and notes go to the archive, never
-    /// lost). A notice says what went, with Undo; ⇧⌘T ("Reopen Closed Item") brings it back too.
+    /// Delete Folder: the folder goes with everything in it (tabs close; Easels and notes go to the archive, which keeps
+    /// them for 30 days). A notice says what went, with Undo; ⇧⌘T ("Reopen Closed Item") brings it back too.
     func deleteFolder(_ id: UUID) {
         guard let folder = workspace.items[id], folder.kind == .folder else { return }
-        // Open Easels and notes inside save what they have first (as closing one does).
-        for item in workspace.itemsInside(folder: id) {
-            if item.kind == .easel {
-                easelCanvases[item.id]?.flushViewState()
-                easelCanvases[item.id] = nil
-            }
-            if item.kind == .note { releaseNoteEditor(item.id) }
+        let inside = workspace.itemsInside(folder: id)
+        // (Review) Open Easels and notes inside save what they have first (as closing one does), in every window on this
+        // workspace: another window's editor may hold edits not yet written.
+        let windows = AereAppController.shared.browserControllers.filter { $0.workspace === workspace }
+        for window in windows.contains(where: { $0 === self }) ? windows : windows + [self] {
+            window.flushEditors(of: inside)
+        }
+        // (Review) The selection inside the folder moves to a neighbour that stays, and is saved, as closing a tab does.
+        let gone = Set(inside.map(\.id)).union([id])
+        if let selected = selectedItemID, gone.contains(selected) {
+            let today = workspace.todayItems(in: currentSpace)
+            let index = today.firstIndex { gone.contains($0.id) } ?? 0
+            let remaining = today.filter { !gone.contains($0.id) }
+            selectedItemID = remaining.isEmpty ? nil : remaining[min(index, remaining.count - 1)].id
+            workspace.setSelectedItem(selectedItemID, in: currentSpace)
         }
         let profileID = folder.profileID
         guard let deleted = workspace.deleteFolder(id) else { return }
         closedItems.push(.folder(deleted), profileID: profileID)
         updatePageMenu()
         showFolderDeletedNotice(deleted)
+        if let selectedItemID {
+            workspace.noteActivity(selectedItemID)
+            selectedTab?.wake()
+        }
+        reloadSidebar()
+        refreshSelection()
+    }
+
+    /// Saves and lets go of this window's Easel canvases and note editors for `items` (before they are deleted).
+    func flushEditors(of items: [SidebarItem]) {
+        for item in items {
+            if item.kind == .easel {
+                easelCanvases[item.id]?.flushViewState()
+                easelCanvases[item.id] = nil
+            }
+            if item.kind == .note { releaseNoteEditor(item.id) }
+        }
     }
 
     var folderDeletedNotice: FolderDeletedNoticeView? { rootView.subviews.compactMap { $0 as? FolderDeletedNoticeView }.first }
