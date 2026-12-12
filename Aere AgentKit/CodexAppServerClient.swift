@@ -51,6 +51,8 @@ public actor CodexAppServerClient: AgentChatClient {
     private var chosenModel: String?
     /// The model `model/list` marks `isDefault` for this account (Codex's own pick for this sign-in).
     private var accountDefaultModel: String?
+    /// `account/read` said ChatGPT sign-in (not an API key): then `model/list` is exactly what this account may use.
+    private var signedInWithChatGPT = false
     private var chosenEffort: String?
     private var configOptions: [AgentChatConfigOption] = []
     public nonisolated static let modelOptionID = "model"
@@ -139,6 +141,7 @@ public actor CodexAppServerClient: AgentChatClient {
         let version = agent.flatMap { $0.split(separator: " ").first?.split(separator: "/").last.map(String.init) }
         // No account = not signed in (the answer has `account` null / absent).
         if let account = try? await call("account/read", [:], timeout: Self.requestTimeout)?.object {
+            signedInWithChatGPT = ((account["account"] as? [String: Any])?["type"] as? String) == "chatgpt"
             if account["account"] == nil || account["account"] is NSNull {
                 await close()  // (#1718)
                 throw AgentChatError.notSignedIn("Codex isn't signed in. Run codex login in a terminal.")
@@ -160,7 +163,8 @@ public actor CodexAppServerClient: AgentChatClient {
         do {
             answer = try await call("thread/start", params, timeout: Self.requestTimeout)
         } catch let error as AgentRPCError {
-            throw AgentChatError.agentError(AgentChatText.line(error.message))
+            if AgentChatText.looksSignedOut(error.message) { throw AgentChatError.notSignedIn(AgentChatText.line(error.message)) }
+            throw error.chatError
         }
         guard let id = (answer?.object?["thread"] as? [String: Any])?["id"] as? String, !id.isEmpty else {
             throw AgentChatError.protocolError("codex didn't return a thread id.")
@@ -196,7 +200,7 @@ public actor CodexAppServerClient: AgentChatClient {
         do {
             answer = try await call("thread/list", params, timeout: Self.requestTimeout)
         } catch let error as AgentRPCError {
-            throw AgentChatError.agentError(AgentChatText.line(error.message))
+            throw error.chatError
         }
         let object = answer?.object ?? [:]
         let list = (object["data"] as? [[String: Any]]) ?? []
@@ -229,7 +233,8 @@ public actor CodexAppServerClient: AgentChatClient {
             answer = try await call("thread/resume", params, timeout: Self.requestTimeout)
         } catch let error as AgentRPCError {
             threadID = nil
-            throw AgentChatError.agentError(AgentChatText.line(error.message))
+            if AgentChatText.looksSignedOut(error.message) { throw AgentChatError.notSignedIn(AgentChatText.line(error.message)) }
+            throw error.chatError
         } catch {
             threadID = nil
             throw error
@@ -278,11 +283,19 @@ public actor CodexAppServerClient: AgentChatClient {
         await loadModels()
         if let model = options.model, !model.isEmpty, models.contains(where: { $0.id == model }) { chosenModel = model }
         // (2026-12-12) The picker and the model each turn asks for must be the same one. Codex's own config (or its
-        // built-in default) can name a model this account can't use: a ChatGPT plan without it gets "The '…' model is
-        // not supported when using Codex with a ChatGPT account" while the picker showed the list's first entry. When
-        // the thread's model isn't in this account's `model/list`, use the model Codex marks as this account's default.
+        // built-in default) can name a model that isn't in `model/list`. Signed in with ChatGPT on OpenAI's models,
+        // the list is exactly what the plan allows, so such a model fails ("The '…' model is not supported when using
+        // Codex with a ChatGPT account") and the model Codex marks as this account's default is used instead. With an
+        // API key or another provider (Ollama, Azure…) the list is only Codex's catalog: the configured model is kept
+        // and shown as it is.
         if !models.isEmpty, !models.contains(where: { $0.id == chosenModel }) {
-            chosenModel = (accountDefaultModel.flatMap { id in models.first { $0.id == id } } ?? models[0]).id
+            let provider = (thread["modelProvider"] as? String)?.lowercased()
+            if let configured = chosenModel, !configured.isEmpty, !(signedInWithChatGPT && (provider == nil || provider == "openai")) {
+                models.append(ModelEntry(id: configured, name: AgentChatText.line(configured), description: "From your Codex settings",
+                                         efforts: [], defaultEffort: nil))
+            } else {
+                chosenModel = (accountDefaultModel.flatMap { id in models.first { $0.id == id } } ?? models[0]).id
+            }
         }
         rebuildOptions()
         if !configOptions.isEmpty { continuation.yield(.configOptions(configOptions)) }
@@ -299,15 +312,16 @@ public actor CodexAppServerClient: AgentChatClient {
             guard let answer = try? await call("model/list", params, timeout: Self.requestTimeout)?.object,
                   let page = answer["data"] as? [[String: Any]] else { break }
             raw += page
-            guard let next = answer["nextCursor"] as? String, !next.isEmpty, raw.count < AgentChatConfigParsing.maxChoices else { break }
+            guard let next = answer["nextCursor"] as? String, !next.isEmpty, next != cursor else { break }
             cursor = next
         }
         accountDefaultModel = nil
         var seen = Set<String>()
         models = raw.compactMap { item in
-            guard let id = (item["model"] as? String) ?? (item["id"] as? String), !id.isEmpty, seen.insert(id).inserted else { return nil }
+            guard let id = (item["model"] as? String) ?? (item["id"] as? String), !id.isEmpty,
+                  (item["hidden"] as? Bool) != true || id == chosenModel, seen.insert(id).inserted else { return nil }
+            // A hidden default isn't offered, so it can't be the fallback either (the first listed model is).
             if (item["isDefault"] as? Bool) == true, accountDefaultModel == nil { accountDefaultModel = id }
-            guard (item["hidden"] as? Bool) != true || id == chosenModel else { return nil }
             let efforts: [(String, String)] = (item["supportedReasoningEfforts"] as? [[String: Any]] ?? []).compactMap {
                 guard let effort = $0["reasoningEffort"] as? String else { return nil }
                 return (effort, AgentChatText.line(($0["description"] as? String) ?? ""))
@@ -451,7 +465,7 @@ public actor CodexAppServerClient: AgentChatClient {
             answer = try await call("turn/start", params, timeout: nil)
         } catch let error as AgentRPCError {
             if AgentChatText.looksSignedOut(error.message) { throw AgentChatError.notSignedIn(AgentChatText.line(error.message)) }
-            throw AgentChatError.agentError(AgentChatText.line(error.message))
+            throw error.chatError
         }
         turn.id = ((answer?.object?["turn"] as? [String: Any])?["id"] as? String)
         if turn.cancelRequested, turn.finished == nil, let turnID = turn.id {

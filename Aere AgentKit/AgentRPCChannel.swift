@@ -38,6 +38,16 @@ nonisolated public enum AgentRPCMessage: Sendable {
 nonisolated public struct AgentRPCError: Error, Sendable, Equatable {
     public var code: Int
     public var message: String
+
+    /// What the chat shows for this error answer: the agent's own words (`.agentError`) when it said something, or
+    /// `.protocolError` for a bare JSON-RPC text ("Internal error", "Method not found"…) that tells the person nothing.
+    var chatError: AgentChatError {
+        let line = AgentChatText.line(message)
+        var bare = line.lowercased().trimmingCharacters(in: .whitespaces)
+        if bare.hasSuffix(".") { bare.removeLast() }
+        let generic: Set<String> = ["", "internal error", "method not found", "invalid params", "invalid request", "parse error"]
+        return generic.contains(bare) ? .protocolError(line.isEmpty ? "error \(code)" : line) : .agentError(line)
+    }
 }
 
 nonisolated public final class AgentRPCChannel: @unchecked Sendable {

@@ -56,6 +56,8 @@ LEGACY = "--legacy-models" in args
 CODEX_MODELS = "--models" in args
 # The model Codex's own config gives a new thread (`--thread-model gpt-6.1-sol` = a model this account can't use).
 THREAD_MODEL = arg_value("--thread-model") or "fake"
+THREAD_PROVIDER = arg_value("--provider") or "openai"
+API_KEY_ACCOUNT = "--api-key" in args
 STDERR_LINE = arg_value("--stderr-line")
 SESSIONS_FILE = arg_value("--sessions")
 HISTORY = "--no-history" not in args
@@ -663,6 +665,8 @@ def cx_prompt(msg):
     turn = {"id": turn_id, "status": status, "items": []}
     if error:
         turn["error"] = error
+        # Like codex: an `error` notification with the same words comes before the failed turn.
+        cx_notify("error", {"threadId": thread, "turnId": turn_id, "error": error, "willRetry": False})
     record_turn(thread, text, "".join(reply))
     cx_notify("turn/completed", {"threadId": thread, "turn": turn})
 
@@ -693,7 +697,7 @@ def codex_main():
         if method == "initialize":
             send({"id": msg["id"], "result": {"userAgent": "aere/0.0.1 (fake)", "codexHome": "/nonexistent", "platformFamily": "unix", "platformOs": "macos"}})
         elif method == "account/read":
-            send({"id": msg["id"], "result": {"account": None if AUTH_REQUIRED else {"type": "chatgpt", "email": "x@example.com", "planType": "plus"},
+            send({"id": msg["id"], "result": {"account": None if AUTH_REQUIRED else ({"type": "apiKey"} if API_KEY_ACCOUNT else {"type": "chatgpt", "email": "x@example.com", "planType": "plus"}),
                                               "requiresOpenaiAuth": True}})
         elif method == "thread/start":
             params = msg["params"]
@@ -704,7 +708,7 @@ def codex_main():
                 state["mcp"] = {"command": s["command"], "args": s.get("args", []), "env": s.get("env", {})}
             state["cwd"] = params.get("cwd")
             state["thread"] = new_session_id("thr") if SESSIONS_FILE else "thr-1"
-            send({"id": msg["id"], "result": {"thread": {"id": state["thread"]}, "model": THREAD_MODEL, "cwd": params.get("cwd", "/"),
+            send({"id": msg["id"], "result": {"thread": {"id": state["thread"]}, "model": THREAD_MODEL, "modelProvider": THREAD_PROVIDER, "cwd": params.get("cwd", "/"),
                                               "approvalPolicy": "on-request", "sandbox": {"type": "readOnly"}}})
         elif method == "thread/list":
             params = msg.get("params") or {}
@@ -729,7 +733,7 @@ def codex_main():
             state["thread"] = entry["id"]
             state["cwd"] = params.get("cwd") or entry.get("cwd")
             thread = cx_thread(entry, "--no-turns" not in args)
-            send({"id": msg["id"], "result": {"thread": thread, "model": "fake", "cwd": state["cwd"] or "/",
+            send({"id": msg["id"], "result": {"thread": thread, "model": THREAD_MODEL, "modelProvider": THREAD_PROVIDER, "cwd": state["cwd"] or "/",
                                               "approvalPolicy": "on-request", "sandbox": {"type": "readOnly"}}})
         elif method == "model/list" and CODEX_MODELS:
             # Two pages (like codex's paged list); hidden models only when asked for with includeHidden.
