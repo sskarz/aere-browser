@@ -725,6 +725,12 @@ final class Workspace {
         item.interactionState = interactionState
         items[item.id] = item
         placeToday(item, after: openerID, in: space, isNew: true)
+        return attachNewTab(to: item, url: url, in: space, load: load, interactionState: interactionState)
+    }
+
+    /// Gives a new tab item its tab handle.
+    private func attachNewTab(to item: SidebarItem, url: URL?, in space: Space, load: Bool = true,
+                              interactionState: Data? = nil) -> SidebarItem {
         guard let profile = profile(space.profileID) else { return item }
         let tab = engine.makeTab(id: item.id, profile: profile.tabProfile, spaceID: space.id, url: url, title: "",
                                  interactionState: interactionState,
@@ -733,6 +739,64 @@ final class Workspace {
         item.tab = tab
         notify()
         return item
+    }
+
+    /// Where a Today tab inside a folder sits (for ⇧⌘T, read before it closes); nil for a tab not in a folder.
+    func closedTabSpot(of item: SidebarItem) -> ClosedTabSpot? {
+        guard item.kind == .tab, item.section == .today, let spaceID = item.spaceID, let folderID = item.parentID,
+              items[folderID]?.kind == .folder else { return nil }
+        let list = siblings(of: item)
+        guard let index = list.firstIndex(where: { $0 === item }) else { return nil }
+        return ClosedTabSpot(itemID: item.id, spaceID: spaceID, folderID: folderID, index: index,
+                             previousID: index > 0 ? list[index - 1].id : nil,
+                             nextID: index + 1 < list.count ? list[index + 1].id : nil)
+    }
+
+    /// ⇧⌘T for a closed Today tab: back in the folder it sat in, at the same place (between the rows that were around
+    /// it), the folder coming back too if it went because it emptied (its last tab closed or archived, in any window).
+    /// Anything else opens it at the top of Today as before: no folder, the folder moved to Pinned or removed on purpose
+    /// since (Delete Folder, "Remove Folder, Keep Tabs"), or ⇧⌘T pressed in another Space than the one it closed in
+    /// (it opens loose in the Space in front).
+    @discardableResult
+    func reopenTab(url: URL, at spot: ClosedTabSpot?, in space: Space) -> SidebarItem {
+        guard let spot, spot.spaceID == space.id, let folder = folderForReopen(spot, in: space) else {
+            return openTab(url: url, in: space)
+        }
+        // Under its old id (unless that is taken again), so the spots of its neighbours closed after it still find it.
+        let item = SidebarItem(id: items[spot.itemID] == nil ? spot.itemID : UUID(), profileID: space.profileID,
+                               spaceID: space.id, section: .today, kind: .tab, parentID: folder.id, url: url)
+        items[item.id] = item
+        var list = siblings(of: item).filter { $0 !== item }
+        let index = spot.previousID.flatMap { id in list.firstIndex { $0.id == id }.map { $0 + 1 } }
+            ?? spot.nextID.flatMap { id in list.firstIndex { $0.id == id } }
+            ?? spot.index
+        list.insert(item, at: min(index, list.count))
+        renumber(list)
+        return attachNewTab(to: item, url: url, in: space)
+    }
+
+    /// The Today folder a closed tab goes back into: the folder if it is still a Today folder of `space`, else the
+    /// folder removed because it emptied (`prunedTodayFolders`), put back where it was. Nil when it can't come back.
+    private func folderForReopen(_ spot: ClosedTabSpot, in space: Space) -> SidebarItem? {
+        if let folder = items[spot.folderID] {
+            return folder.kind == .folder && folder.section == .today && folder.spaceID == space.id ? folder : nil
+        }
+        guard var record = prunedTodayFolders.last(where: { $0.id == spot.folderID }), record.kind == .folder,
+              record.section == .today, record.spaceID == space.id, record.profileID == space.profileID else { return nil }
+        forgetPrunedTodayFolder(record.id)
+        // A folder made since may have its name: it gets "Name 2" as a new one would.
+        record.title = Self.uniqueName(record.title, taken: Set(todayFolders(in: space).map(\.title)))
+        // Its own parent folder went meanwhile: it comes back at the top level.
+        if let parentID = record.parentID {
+            let parent = items[parentID]
+            if parent?.kind != .folder || parent?.section != .today || parent?.spaceID != space.id { record.parentID = nil }
+        }
+        let folder = SidebarItem(record: record)
+        folder.savedPlacement = nil
+        items[folder.id] = folder
+        let index = siblings(of: folder).filter { $0 !== folder && $0.sortOrder < folder.sortOrder }.count
+        place(folder, at: index)
+        return folder
     }
 
     // MARK: Site settings (M5)
@@ -1336,7 +1400,10 @@ final class Workspace {
         guard let spaceID, let space = space(spaceID) else { return }
         let empty = todayFolders(in: space).filter { folder in !items.values.contains { $0.parentID == folder.id } }
         guard !empty.isEmpty else { return }
-        for folder in empty { items[folder.id] = nil }
+        for folder in empty {
+            items[folder.id] = nil
+            notePrunedTodayFolder(folder.record)
+        }
         store?.deleteItems(empty.map(\.id))
         notify()
     }
@@ -1356,6 +1423,24 @@ final class Workspace {
         folder.isExpanded = expanded
         save([folder])
         notify()
+    }
+
+    /// Today folders removed only because they emptied (`pruneEmptyTodayFolders`: a close, an archive, a tidy, in any
+    /// window), newest last: ⇧⌘T on a tab closed from one brings it back (`folderForReopen`). In memory only. A folder
+    /// removed on purpose (Delete Folder, "Remove Folder, Keep Tabs") is taken out, so it stays removed.
+    private var prunedTodayFolders: [SidebarItemRecord] = []
+    private static let prunedTodayFoldersLimit = 50
+
+    private func notePrunedTodayFolder(_ record: SidebarItemRecord) {
+        prunedTodayFolders.removeAll { $0.id == record.id }
+        prunedTodayFolders.append(record)
+        if prunedTodayFolders.count > Self.prunedTodayFoldersLimit {
+            prunedTodayFolders.removeFirst(prunedTodayFolders.count - Self.prunedTodayFoldersLimit)
+        }
+    }
+
+    private func forgetPrunedTodayFolder(_ id: UUID) {
+        prunedTodayFolders.removeAll { $0.id == id }
     }
 
     /// Folders whose `restoreFolder` is running (it awaits the store before it puts anything back).
@@ -1387,6 +1472,7 @@ final class Workspace {
     /// tabs behind. "Remove Folder, Keep Tabs" (`ungroupFolder`) still does that.)
     @discardableResult
     func deleteFolder(_ id: UUID) -> DeletedFolder? {
+        forgetPrunedTodayFolder(id)
         guard let folder = items[id], folder.kind == .folder else { return nil }
         var tree = folderTree(folder)
         for item in tree where item.kind == .folder { liveFolders.willDelete(folder: item.id) }
@@ -1544,6 +1630,7 @@ final class Workspace {
     /// Removes only the folder; what was in it moves up to the folder's parent, in the folder's place ("Remove Folder,
     /// Keep Tabs").
     func ungroupFolder(_ id: UUID) {
+        forgetPrunedTodayFolder(id)
         guard let folder = items[id], folder.kind == .folder else { return }
         liveFolders.willDelete(folder: id)
         var list = siblings(of: folder)
