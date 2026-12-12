@@ -165,6 +165,35 @@ extension AgentDriverE2ETests {
         XCTAssertEqual(tab.state.title, "Act Submitted")
     }
 
+    /// (Review, pen nib) Typing writes with the nib, then it rests just past the end of the typed text: inside the
+    /// field, right of where the text starts.
+    func testTheNibRestsAtTheEndOfTypedText() async throws {
+        let drawClick = AgentMarkingHooks.drawCursor
+        let drawAction = AgentMarkingHooks.drawCursorAction
+        var drawn: [(CGPoint, AgentCursorAction)] = []
+        AgentMarkingHooks.drawCursor = { _, point in drawn.append((point, .click)) }
+        AgentMarkingHooks.drawCursorAction = { _, point, action in drawn.append((point, action)) }
+        defer {
+            AgentMarkingHooks.drawCursor = drawClick
+            AgentMarkingHooks.drawCursorAction = drawAction
+        }
+        let tab = try await openActTab("/agent/act-form", title: "Act Form")
+        let name = try actRef("textbox \"Name\"", in: try await overview(tab))
+        _ = try await agentDriver.type(id(tab), ref: name, text: "Ada Lovelace", submit: false)
+        let rect = try await pageString(
+            "(r => [r.left, r.top, r.right, r.bottom].join(','))(document.getElementById('name').getBoundingClientRect())",
+            in: tab).split(separator: ",").compactMap { Double($0) }
+        XCTAssertEqual(rect.count, 4)
+        let zoom = try XCTUnwrap(tab.webView).pageZoom
+        let field = CGRect(x: rect[0] * zoom, y: rect[1] * zoom, width: (rect[2] - rect[0]) * zoom,
+                           height: (rect[3] - rect[1]) * zoom)
+        XCTAssertTrue(drawn.contains { $0.1 == .type }, "the nib writes while the text goes in: \(drawn)")
+        let rest = try XCTUnwrap(drawn.last, "\(drawn)")
+        XCTAssertEqual(rest.1, .rest, "\(drawn)")
+        XCTAssertTrue(field.insetBy(dx: -AgentDriver.nibRestGap - 1, dy: 0).contains(rest.0), "\(rest.0) in \(field)")
+        XCTAssertGreaterThan(rest.0.x, field.minX + 20, "past the start of the text")
+    }
+
     func testFillSeveralFieldsOneDiff() async throws {
         let tab = try await openActTab("/agent/act-form", title: "Act Form")
         let text = try await overview(tab)
