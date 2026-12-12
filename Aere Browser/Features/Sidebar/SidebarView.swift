@@ -663,7 +663,7 @@ final class SidebarView: FlippedDrawnView {
         return row
     }
 
-    /// (2026-12-12) The agent chat's row (the chat opened as a tab): a click shows it, × puts it back beside the page.
+    /// (2026-12-12) The agent chat's row (the chat opened as a tab): a click shows it, × closes the chat (opening the pane again goes back to it).
     private func makeAgentChatRow(_ id: UUID) -> AgentChatRowView {
         let row = AgentChatRowView(itemID: id)
         row.onSelect = { [weak self] in self?.onSelectTab?(id) }

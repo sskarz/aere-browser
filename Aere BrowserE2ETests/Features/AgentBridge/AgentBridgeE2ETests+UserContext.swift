@@ -92,7 +92,8 @@ extension AgentBridgeE2ETests {
         XCTAssertFalse(first.isToolError, first.resultText)
         let text = first.resultText
         XCTAssertTrue(text.hasPrefix("browser:\n<untrusted nonce="), "the whole answer is page-made, fenced: \(text)")
-        XCTAssertTrue(text.contains("Tab in front: “Front Page” — \(fixtureURL("/ctx/front?q=kettle").absoluteString)"), text)
+        XCTAssertTrue(text.contains("Tab in front: “Front Page” — \(fixtureURL("/ctx/front").absoluteString)"), text)
+        XCTAssertFalse(text.contains("q=kettle"), "the front tab loses its query too (it can carry tokens)")
         XCTAssertFalse(text.contains("#top"), "no fragment")
         XCTAssertTrue(text.contains("Picked sentence about the copper kettle."), text)
         XCTAssertTrue(text.contains("Other Page — \(fixtureURL("/ctx/other").absoluteString)"), text)
@@ -154,7 +155,7 @@ extension AgentBridgeE2ETests {
         var id = client.send("tools/call", ["name": "page", "arguments": [String: Any]()])
         _ = await waitUntil(timeout: 10) { presenter.shownCard != nil }
         let card = try XCTUnwrap(presenter.shownCard, "the read card asks")
-        XCTAssertEqual(card.question, .open(origin: originA))
+        XCTAssertEqual(card.question, .userPage(origin: originA), "its own read-only question, not the site's open card")
         XCTAssertTrue(card.window === window.window, "the card is in the user's window, where they are looking")
         try await pressGrantCard("aere.agentGrant.deny")
         let denied = try required(await client.response(id, timeout: 15)?["result"] as? [String: Any])
@@ -178,6 +179,11 @@ extension AgentBridgeE2ETests {
         let again = try required(await client.call("page"))
         XCTAssertFalse(again.isToolError, again.resultText)
         XCTAssertEqual(presenter.shownCount, shown, "Allow covers the rest of the session")
+        // ...and only for reading the user's page: the agent's own tabs on that site still ask, and nothing acts.
+        let safety = try XCTUnwrap(AgentSafety.shared)
+        let liveSession = try XCTUnwrap(AgentSessionManager.shared.sessions[try XCTUnwrap(AgentMCPServer.liveServers.first?.session?.id)])
+        XCTAssertNil(safety.grants.heldLevel(origin: originA, session: liveSession), "no grant for the site itself")
+        XCTAssertEqual(safety.grants.heldLevel(origin: AgentOrigin.pageKey(originA), session: liveSession), .read)
 
         // An agent's tab in front is not the user's page.
         let sessionID = try XCTUnwrap(AgentMCPServer.liveServers.first?.session?.id)
@@ -192,8 +198,9 @@ extension AgentBridgeE2ETests {
         // Audit: the card's answers, the reads with the address and size, never the text.
         let rows = await userContextAuditRows(.page, atLeast: 5)
         let actions = rows.map(\.action)
-        XCTAssertTrue(rows.contains { $0.action == "card open \(originA)" && $0.decision == "asked:deny" }, actions.joined(separator: " | "))
-        XCTAssertTrue(rows.contains { $0.action == "card open \(originA)" && $0.decision == "asked:act" }, actions.joined(separator: " | "))
+        XCTAssertTrue(rows.contains { $0.action == "card page \(originA)" && $0.decision == "asked:deny" }, actions.joined(separator: " | "))
+        XCTAssertTrue(rows.contains { $0.action == "card page \(originA)" && $0.decision.hasPrefix("asked:") && $0.decision != "asked:deny" },
+                      actions.joined(separator: " | "))
         XCTAssertTrue(rows.contains { $0.action.hasPrefix("page \(originA)/ctx/page text=") && $0.decision == "allowed" },
                       actions.joined(separator: " | "))
         XCTAssertTrue(rows.contains { $0.decision.hasPrefix("denied:notGranted") }, actions.joined(separator: " | "))

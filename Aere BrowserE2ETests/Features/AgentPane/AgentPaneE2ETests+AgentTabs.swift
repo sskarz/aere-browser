@@ -42,6 +42,13 @@ extension AgentPaneE2ETests {
         let item = try XCTUnwrap(controller.workspace.items[tab.id], "a tab of the pane's window")
         XCTAssertTrue(controller.workspace.isItem(item, visibleIn: controller.currentSpace))
         XCTAssertNotNil(tab.state.agentControl, "marked as the agent's")
+        let agentProfile = try AgentProfile.ensure(in: controller.workspace).profile
+        XCTAssertEqual(tab.profile.id, agentProfile.id, "the Agent profile's cookies and storage, never the person's")
+        XCTAssertNotEqual(tab.profile.id, controller.currentSpace.profileID)
+        XCTAssertEqual(item.dataProfileID, agentProfile.id, "so it isn't saved (no relaunch with the person's cookies)")
+        // Its visits stay out of the person's history.
+        let personsHistory = await controller.workspace.historyEntries(profileID: controller.currentSpace.profileID)
+        XCTAssertFalse(personsHistory.contains { $0.url.path == "/pane/agent" }, "the agent's page isn't in the person's history")
         XCTAssertFalse(tab.webView?.isDescendant(of: pane) ?? false, "never drawn inside the pane")
         XCTAssertTrue(controller.selectedTab === mine, "opening it doesn't take the person's page away")
 

@@ -22,7 +22,7 @@ final class NoteRowView: GlyphItemRowView {
 /// (2026-12-12) The sidebar row of the window's agent chat opened as a tab: the agent glyph + the agent's name.
 final class AgentChatRowView: GlyphItemRowView {
     init(itemID: UUID) {
-        super.init(itemID: itemID, glyph: .agent, kind: "agentChat", closeLabel: "Move Chat to the Side") { _ in
+        super.init(itemID: itemID, glyph: .agent, kind: "agentChat", closeLabel: "Close Chat") { _ in
             "aere.agentChatRow"
         }
     }

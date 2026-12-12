@@ -5,13 +5,14 @@
 //  (2026-12-12) The gate of the user-context tools (`AgentSession+UserContext.swift`). The owner removed the Agent
 //  pane's context chips ("agents are good enough to figure out what context they need"): the agent looks things up
 //  itself, and these are the checks.
-//    page    : the text of the user's own front page is a read of that site, so it needs the same read grant as a
-//              page the agent opened (the card asks in the user's window: Deny · Always allow · Allow). Private
-//              windows and hard-blocked pages are refused whatever the grants.
+//    page    : the text of the user's own front page. Its own read-only grant per site (key `AgentOrigin.pageKey`,
+//              card "<Agent> wants to read your page on <site>": Deny · Always allow · Allow), separate from the
+//              agent's grant for its own tabs. Private windows and hard-blocked pages are refused whatever the grants.
 //    history : its own question, "<Agent> wants to search your history", with the same three answers. Allow = this
 //              session, Always allow = a stored grant under the reserved key `AgentOrigin.history` (Settings ▸ AI
 //              Agents ▸ Sites shows it as "Your history"; strict mode never sees the key).
-//    browser : no grant (titles and addresses of the user's own non-private window), but audited like the others.
+//    browser : no grant (titles and query-free addresses of the user's own non-private window, and the text the user
+//              selected unless the page is hard-blocked), but audited like the others.
 //  Strict mode is never attached to the user's tab: it isn't an agent tab.
 //
 
@@ -25,7 +26,9 @@ extension AgentSafety {
         guard let origin = AgentOrigin.string(of: url) else {
             throw Self.blocked("The tab in front isn't a web page.", next: "Call browser to see what the user has open.")
         }
-        return try await ensure(origin: origin, needed: .read, tab: tab, session: session, tool: .page)
+        // Its own read-only key (review): never covered by the agent's grant for its own tabs on that site, and never
+        // granting it the right to act there.
+        return try await ensure(origin: AgentOrigin.pageKey(origin), needed: .read, tab: tab, session: session, tool: .page)
     }
 
     func authorizeHistory(near tab: WebKitTab?, session: any AgentSessionContext) async throws -> AgentAuthorization {

@@ -223,7 +223,7 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
     /// Records a grant after the user's answer. `once` is not stored: the call that asked is the one it allows.
     func record(_ answer: AgentGrantAnswer, origin: String, session: any AgentSessionContext) -> AgentGrantScope? {
         guard case .allow(let answered, let scope) = answer else { return nil }
-        // The history key is only ever read (the card's Allow says "act" for sites).
+        // The history and page keys are only ever read (the card's Allow says "act" for sites).
         let level: AgentGrantLevel = AgentOrigin.isReserved(origin) ? .read : answered
         if scope != .once { grants.add(origin: origin, level: level, scope: scope, session: session) }
         strictRefreshIfNeeded(session)
@@ -311,6 +311,8 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         var questions: [AgentGrantQuestion] = []
         if origin == AgentOrigin.history {
             questions.append(.history)  // read only: "<Agent> wants to search your history"
+        } else if origin.hasPrefix(AgentOrigin.pagePrefix) {
+            questions.append(.userPage(origin: String(origin.dropFirst(AgentOrigin.pagePrefix.count))))  // read only
         } else {
             if grants.heldLevel(origin: origin, session: session) == nil { questions.append(.open(origin: origin)) }
             if needed == .act { questions.append(.act(origin: origin)) }
@@ -343,6 +345,7 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
         case .act(let origin): "card act \(origin)"
         case .download(let origin, _): "card download \(origin)"
         case .history: "card history"
+        case .userPage(let origin): "card page \(origin)"
         }
     }
 

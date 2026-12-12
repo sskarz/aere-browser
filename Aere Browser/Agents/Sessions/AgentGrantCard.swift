@@ -34,11 +34,15 @@ nonisolated enum AgentGrantQuestion: Equatable, Sendable {
     case download(origin: String, fileName: String)
     /// (2026-12-12) Search the user's browsing history (the `history` tool). Its grant key is `AgentOrigin.history`.
     case history
+    /// (2026-12-12, review) Read the user's own page on an origin (the `page` tool), read only. Its grant key is
+    /// `AgentOrigin.pageKey(origin)`.
+    case userPage(origin: String)
 
     var origin: String {
         switch self {
         case .open(let origin), .act(let origin), .download(let origin, _): origin
         case .history: AgentOrigin.history
+        case .userPage(let origin): AgentOrigin.pageKey(origin)
         }
     }
 }
@@ -81,7 +85,8 @@ final class AgentGrantCardView: ScribbleDrawnView {
         self.agentName = agentName
         super.init(frame: .zero)
         autoresizingMask = [.width, .height]
-        let host = AgentOrigin.display(question.origin)
+        var host = AgentOrigin.display(question.origin)
+        if case .userPage(let origin) = question { host = AgentOrigin.display(origin) }
         let title: String
         let message: String
         switch question {
@@ -97,6 +102,9 @@ final class AgentGrantCardView: ScribbleDrawnView {
         case .history:
             title = "\(agentName) wants to search your history"
             message = "It can see the titles and addresses of pages you visited and when you visited them."
+        case .userPage:
+            title = "\(agentName) wants to read your page on \(host)"
+            message = "It can read the text of the page you have open there. It can't click or type on it."
         }
         ScribbleLabels.identify(self, "aere.agentGrantCard", label: title)
         setAccessibilityValue(title)
@@ -107,7 +115,11 @@ final class AgentGrantCardView: ScribbleDrawnView {
         messageLabel.stringValue = message
         messageLabel.font = AereTheme.nsBodyFont(size: 12)
         messageLabel.textColor = AereTheme.Swatch.inkSecondary.nsColor
-        detailLabel.stringValue = question == .history ? "Your browsing history" : question.origin
+        switch question {
+        case .history: detailLabel.stringValue = "Your browsing history"
+        case .userPage(let origin): detailLabel.stringValue = origin
+        default: detailLabel.stringValue = question.origin
+        }
         detailLabel.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
         detailLabel.textColor = AereTheme.Swatch.inkSecondary.nsColor
         detailLabel.lineBreakMode = .byTruncatingMiddle

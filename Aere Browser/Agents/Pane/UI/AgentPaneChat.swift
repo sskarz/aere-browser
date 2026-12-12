@@ -317,6 +317,7 @@ final class AgentPaneChat {
             // Remembered only for an agent that can reopen it (else reopening the pane would just say it couldn't).
             if info.canLoadSessions {
                 let cwd = await client.sessionWorkingDirectory() ?? (reopened ? resume?.cwd : nil)
+                guard phase == .starting else { return }
                 AgentPaneLastChat.save(AgentPaneLastChat(kind: choice.kind, sessionID: id, cwd: cwd,
                                                          title: reopened ? resume?.title : nil))
             } else {

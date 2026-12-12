@@ -663,7 +663,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
     /// An Easel or a note is selected and no Peek is open: there is no page for page commands to act on. The one
     /// rule behind the disabled menu items (`PageMenuModel`), the quiet shortcuts and the commands not offered.
-    var hasNoPageSelected: Bool { privateLock.isLocked || ((selectedEaselID != nil || selectedNoteID != nil) && peek == nil) }
+    var hasNoPageSelected: Bool {
+        privateLock.isLocked || isShowingAgentChat || ((selectedEaselID != nil || selectedNoteID != nil) && peek == nil)
+    }
 
     /// Detaches the window from its tabs (they stay in the Workspace).
     func deselectAll() {
@@ -1105,6 +1107,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// The switch itself: the model, the selection, the sidebar and the page card (no animation).
     func performSwitch(to id: UUID) {
         guard let space = workspace.space(id) else { return }
+        // (2026-12-12) Another Space shows its own selection, not the agent chat (its row stays).
+        agentChatIsFront = false
         rootView.sidebar.clearPress()
         commandBar.dismiss()
         rootView.dismissOverlay()
@@ -1452,15 +1456,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             rootView.container.suppressNextTabBlend = true
             rootView.container.show(tab: nil)
             rootView.container.suppressNextTabBlend = false
+        } else if showsChat, let chat = agentPaneController.view {
+            // (2026-12-12) The agent chat as a tab fills the card like an Easel (over a split too).
+            rootView.container.show(easel: chat)
         } else if let group = currentSplitGroup, let selectedItemID {
             let tabs = group.itemIDs.compactMap { workspace.items[$0] }.compactMap { workspace.tab(for: $0) }
             tabs.forEach { $0.wake() }
             rootView.container.showSplit(.init(tabs: tabs, fractions: group.fractions,
                                                focusedIndex: group.itemIDs.firstIndex(of: selectedItemID) ?? 0,
                                                kind: group.layout, gridFractions: group.gridFractions))
-        } else if showsChat, let chat = agentPaneController.view {
-            // (2026-12-12) The agent chat as a tab fills the card like an Easel.
-            rootView.container.show(easel: chat)
         } else if let easel = selectedEaselID {
             rootView.container.show(easel: easelCanvas(for: easel))
         } else if let note = selectedNoteID {
@@ -2913,6 +2917,11 @@ extension BrowserWindowController: BrowserShortcutHandling {
         if spaceSlide.mode == .settling { spaceSlide.finishNow() }
         if privateLock.isLocked { return performWhileLocked(shortcut) }  // (Apps 2026-12-10)
         // (Easel canvas round) An Easel has no page: a key about the page does nothing, quietly (no beep, no notice).
+        // (2026-12-12) ⌘W over the agent chat tab closes the chat, never the page hidden under it.
+        if case .closeTab = shortcut, isShowingAgentChat, rootView.overlay == nil {
+            closeTab(id: agentChatRowID)
+            return true
+        }
         if hasNoPageSelected, shortcut.actsOnSelectedPage {
             ignoredPageRequests += 1
             return true

@@ -37,6 +37,8 @@ final class AgentPaneController {
     private var historyPage: AgentChatSessionPage?
     private var historyError: String?
     private var historyLoading = false
+    /// Bumped by every load and every reset, so a late answer for an earlier chat is dropped.
+    private var historyGeneration = 0
     private var externalRows: [AgentSessionID: AgentPaneExternalRow] = [:]
     private var externalHistory: [AgentSessionID: [String]] = [:]
     private var nextExternalIndex = 0
@@ -131,7 +133,8 @@ final class AgentPaneController {
         if pane.window.map({ $0.firstResponder.map { ($0 as? NSView)?.isDescendant(of: pane) ?? false } ?? false }) == true {
             browser.window?.makeFirstResponder(nil)
         }
-        browser.rootView.setAgentPane(nil, animated: true)
+        // No slide-out: the same view moves into the page card right away, and a landing motion would take it out again.
+        browser.rootView.setAgentPane(nil, animated: false)
         isInTab = true
         pane.isInTab = true
         AereSettings.shared.defaults.set("tab", forKey: Self.placementKey)
@@ -181,7 +184,14 @@ final class AgentPaneController {
         externalRows = [:]
         nextExternalIndex = 0
         offeredLastChat = false
+        resetHistory()
+    }
+
+    private func resetHistory() {
         historyPage = nil
+        historyError = nil
+        historyLoading = false
+        historyGeneration += 1
     }
 
     /// The window is closing: no animation, everything ends.
@@ -370,7 +380,9 @@ final class AgentPaneController {
         // shows the picker), when its agent is still here.
         if !offeredLastChat, chat == nil, settingUp == nil {
             offeredLastChat = true
-            if let last = AgentPaneLastChat.load(), let choice = list.first(where: { $0.kind == last.kind }), choice.isAvailable {
+            // Never a second process on a session another window's chat is using.
+            if let last = AgentPaneLastChat.load(), let choice = list.first(where: { $0.kind == last.kind }), choice.isAvailable,
+               !AgentPaneController.all.contains(where: { $0 !== self && $0.chat?.agentSessionID == last.sessionID }) {
                 startChat(choice, resume: last.resume)
                 return
             }
@@ -536,7 +548,7 @@ final class AgentPaneController {
         chat.homeWindow = browser
         self.chat = chat
         chipsOn = []
-        historyPage = nil
+        resetHistory()
         if pickedSelection != nil { chipsOn.insert(.selection) }
         chat.onChange = { [weak self, weak chat] change in
             guard let self, let chat, chat === self.chat else { return }
@@ -1041,7 +1053,6 @@ final class AgentPaneController {
         guard let pane = view else { return }
         guard AereSettings.shared.agentsEnabled else {
             pane.setExternalRows([])
-            pane.showsTabs = false
             return
         }
         let mine = chat?.openSessionID
@@ -1177,11 +1188,17 @@ final class AgentPaneController {
         if more, cursor == nil { return }
         historyLoading = true
         historyError = nil
+        historyGeneration += 1
+        let generation = historyGeneration
         Task { [weak self, weak chat] in
             guard let chat else { return }
-            do {
-                let page = try await chat.listSessions(cursor: cursor)
-                guard let self, chat === self.chat else { return }
+            var page: AgentChatSessionPage?
+            var failure: Error?
+            do { page = try await chat.listSessions(cursor: cursor) } catch { failure = error }
+            // A New Chat, a reopen or a close in the meantime started over (and reset `historyLoading`): drop this.
+            guard let self, chat === self.chat, generation == self.historyGeneration else { return }
+            self.historyLoading = false
+            if let page {
                 if more, let old = self.historyPage {
                     let known = Set(old.sessions.map(\.id))
                     self.historyPage = AgentChatSessionPage(sessions: old.sessions + page.sessions.filter { !known.contains($0.id) },
@@ -1189,11 +1206,9 @@ final class AgentPaneController {
                 } else {
                     self.historyPage = page
                 }
-            } catch {
-                guard let self, chat === self.chat else { return }
-                self.historyError = "Couldn't get the chats: \(AgentPaneChat.describe(error))"
+            } else if let failure {
+                self.historyError = "Couldn't get the chats: \(AgentPaneChat.describe(failure))"
             }
-            self.historyLoading = false
             if self.openMenuName == "history" { self.reopenMenu("history") }
         }
     }
@@ -1255,7 +1270,8 @@ enum AgentPaneFeature {
             browser.workspace.items[request.tabID].map { browser.workspace.isItem($0, visibleIn: browser.currentSpace) } ?? false
         }) else { return false }
         browser.selectTab(id: request.tabID)
-        if owner === browser { browser.agentPaneController.open(animated: true) }
+        // Opened only when it isn't (in tab placement, `open` would put the chat over the tab just selected).
+        if owner === browser, !browser.agentPaneController.isOpen { browser.agentPaneController.open(animated: true) }
         if !(AereLaunchOptions.current.isXCTestHost || AereLaunchOptions.current.isUITesting), let window = browser.window {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate()

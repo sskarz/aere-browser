@@ -358,6 +358,8 @@ final class AgentAttentionModel {
             return AgentNeedsYou(kind: .download, note: limited("Needs you: allow a download from \(host)?"))
         case .history:
             return AgentNeedsYou(kind: .grant, note: limited("Needs you: allow searching your history?"))
+        case .userPage:
+            return AgentNeedsYou(kind: .grant, note: limited("Needs you: let it read your page?"))
         }
     }
 

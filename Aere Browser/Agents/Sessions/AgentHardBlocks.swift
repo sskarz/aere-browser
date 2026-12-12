@@ -34,12 +34,19 @@ nonisolated enum AgentOrigin {
     /// like a site's "Always allow" (`agent_grants`) and shown as "Your history".
     static let history = "aere:history"
 
-    /// A reserved (non-web) grant key such as `history`.
-    static func isReserved(_ key: String) -> Bool { key == history }
+    /// (2026-12-12, review) The reserved key that lets the `page` tool read the user's OWN page on an origin. Kept apart
+    /// from the site's grant for the agent's own tabs: a grant earned while the agent browsed the site signed out never
+    /// lets it read the user's signed-in page, and letting it read the user's page never lets it act on the site.
+    static let pagePrefix = "aere:page:"
+    static func pageKey(_ origin: String) -> String { pagePrefix + origin }
+
+    /// A reserved (non-web) grant key such as `history` or a `page` key.
+    static func isReserved(_ key: String) -> Bool { key == history || key.hasPrefix(pagePrefix) }
 
     /// "127.0.0.1:8080" / "example.com": what a card says ("Your history" for the history key).
     static func display(_ origin: String) -> String {
         if origin == history { return "Your history" }
+        if origin.hasPrefix(pagePrefix) { return "Your page on " + display(String(origin.dropFirst(pagePrefix.count))) }
         guard let range = origin.range(of: "://") else { return origin }
         return String(origin[range.upperBound...])
     }

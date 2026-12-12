@@ -108,11 +108,14 @@ extension AgentSession {
         if let front, !front.isClosed, !front.isAgentControlled, !front.profile.isIncognito {
             let url = front.state.currentItemURL ?? front.state.url
             let title = AgentUserContext.line(front.state.displayTitle)
-            if let address = AgentUserContext.cleaned(url, dropQuery: false) {
+            // (Review) No query (it can carry tokens or reset codes), and nothing selected on a hard-blocked page.
+            if let address = AgentUserContext.cleaned(url, dropQuery: true) {
                 frontKind = "web"
                 frontOrigin = url.flatMap(AgentOrigin.string(of:))
                 lines.append("Tab in front: \(title.isEmpty ? "(untitled)" : "“\(title)”") — \(address)")
-                if let selected = await AgentUserContext.selection(in: front) {
+                if let url, AgentHardBlocks.reason(for: url) != nil {
+                    lines.append("It's a page agents never read (payment, sign-in or account security).")
+                } else if let selected = await AgentUserContext.selection(in: front) {
                     selectionBytes = selected.utf8.count
                     lines.append("Text the user selected on it (\(selected.count) characters):")
                     lines.append(selected)
