@@ -1,4 +1,5 @@
 @testable import Aere_Browser
+import AereAgentKit
 import AppKit
 import Darwin
 import Foundation
@@ -251,9 +252,9 @@ final class AppIdentityE2ETests: AereE2ETestCase {
         XCTAssertNotEqual(KeychainPasswordStore.servicePrefix, release.keychainServicePrefix)
 
         // Suffixes are one safe segment.
-        for good in ["", ".slot1", ".slot42", ".a-b"] { XCTAssertTrue(AereBuildIdentity.isSafeSuffix(good), good) }
+        for good in ["", ".slot1", ".slot42", ".a-b"] { XCTAssertTrue(AgentSocketPath.isSafeSuffix(good), good) }
         for bad in ["slot1", ".slot/1", "..", "./x", ".slot 1", ".é", "." + String(repeating: "x", count: 40)] {
-            XCTAssertFalse(AereBuildIdentity.isSafeSuffix(bad), bad)
+            XCTAssertFalse(AgentSocketPath.isSafeSuffix(bad), bad)
         }
         // A build without the Info.plist key: only the Release id counts as Release.
         XCTAssertEqual(AereBuildIdentity(bundle: Bundle(for: Self.self)).flavor, .dev)

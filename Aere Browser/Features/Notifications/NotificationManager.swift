@@ -17,7 +17,6 @@
 
 import AppKit
 import Foundation
-import WebKit
 
 /// What `Notification.permission` says.
 nonisolated enum NotificationPermission: String, Sendable {

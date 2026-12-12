@@ -16,7 +16,6 @@
 
 import AppKit
 import Foundation
-import SwiftUI
 
 @MainActor
 enum URLCopier {

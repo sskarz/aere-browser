@@ -68,6 +68,11 @@ nonisolated enum ScribblePen {
 
     // MARK: Lines
 
+    /// Adds a hand-drawn straight stroke from `a` to `b` to `path` (the glyphs' line).
+    static func stroke(_ path: CGMutablePath, _ a: CGPoint, _ b: CGPoint, seed: Int, wobble: CGFloat = 0.3) {
+        path.addPath(curve(through: linePoints(from: a, to: b, seed: seed, wobble: wobble, step: 3)).cgPath)
+    }
+
     /// Points along a hand-drawn line: endpoints nudged, a gentle bow, a low-frequency wobble.
     static func linePoints(from a: CGPoint, to b: CGPoint, seed: Int, wobble: CGFloat = AereTheme.wobble,
                            wavelength: CGFloat = 46, overshoot: CGFloat = 0, bow: CGFloat = 0, step: CGFloat = 8) -> [CGPoint] {

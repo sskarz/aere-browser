@@ -310,9 +310,9 @@ nonisolated enum NoteHTMLImporter {
             lastWasSpace = true
         }
 
-        func start(_ kind: NoteDocument.Kind, checked: Bool = false) {
+        func start(_ kind: NoteDocument.Kind) {
             flush()
-            current = NoteDocument.Block(kind: kind, checked: checked, runs: [])
+            current = NoteDocument.Block(kind: kind)
         }
 
         func append(_ text: String) {

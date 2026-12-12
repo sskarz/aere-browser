@@ -230,8 +230,8 @@ struct CommandBarSuggestion: Equatable {
         return rows
     }
 
-    /// URLs compared without fragment / trailing slash.
-    private static func key(_ url: URL) -> String {
+    /// URLs compared without fragment / trailing slash (also the tabs & history answers' dedupe key).
+    nonisolated static func key(_ url: URL) -> String {
         var string = url.absoluteString
         if let hash = string.firstIndex(of: "#") { string = String(string[..<hash]) }
         if string.hasSuffix("/") { string.removeLast() }

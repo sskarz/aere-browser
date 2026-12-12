@@ -19,7 +19,6 @@
 
 import AppKit
 import Foundation
-import WebKit
 
 extension AgentSafety {
     // MARK: Tool calls
@@ -65,11 +64,13 @@ extension AgentSafety {
             return .notNeeded
         }
 
-        // Watch mode: banking, health and government sites are only acted on while the tab is in front.
+        // Watch mode: banking, health and government sites are only acted on while the tab is in front
+        // (`AgentWatchMode.isInFront`, review round, #1686: the agent window behind the user's windows, the off-screen
+        // input host and a folded monitor don't count).
         if let host = pageOrigin.flatMap(AgentOrigin.host(of:)) {
             let watch = AgentHardBlocks.isWatchModeHost(host)
             if tab.state.agentControl?.watchMode != watch { tab.state.agentControl?.watchMode = watch }
-            if watch, needed == .act, !isInFront(tab) {
+            if watch, needed == .act, !AgentWatchMode.isInFront(tab) {
                 throw Self.blocked("Watch mode: this site (\(host)) is only acted on while its tab is in front.",
                                    next: "Ask the user to bring the tab to the front, then try again.")
             }
@@ -124,10 +125,6 @@ extension AgentSafety {
         authorizedOrigins[tab.id] = Set([pageOrigin!] + frameChecks.keys)
         return authorization
     }
-
-    /// A person can see the tab's live page (watch mode): `AgentWatchMode.isInFront` (review round, #1686: the agent
-    /// window behind the user's windows, the off-screen input host and a folded monitor don't count).
-    func isInFront(_ tab: WebKitTab) -> Bool { AgentWatchMode.isInFront(tab) }
 
     /// A key whose press types a character: one character with no ⌘ / ⌃ (⌥ still types one: ⌥a is "å"), "+" and
     /// "Shift++" included. Named keys (Space, Enter, …) aren't refused here; the driver refuses any key that can put

@@ -78,7 +78,7 @@ enum OnboardingArt {
     /// title finished typing.
     @discardableResult
     static func caption(_ p: OnboardingPainter, _ t: Double, title: String, body: [String], start: Double,
-                        titleTop: CGFloat = 486, caretAfter: Bool = true) -> Double {
+                        titleTop: CGFloat = 486) -> Double {
         let titleFont = p.font(title: 46)
         let width = p.size(title, font: titleFont).width
         let x = stage.width / 2 - width / 2
@@ -86,7 +86,7 @@ enum OnboardingArt {
         let typed = E.lin(t, start, typing)
         let caretX = p.type(title, font: titleFont, color: p.nsColor(.ink), at: CGPoint(x: x, y: titleTop), typed: typed)
         let end = start + typing
-        if t >= start, caretAfter || t < end {
+        if t >= start {
             p.caret(x: caretX, top: titleTop, font: titleFont, visible: t < end || p.blinkOn(t - end))
         }
         let bodyFont = p.font(body: 20)

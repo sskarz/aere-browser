@@ -15,7 +15,6 @@
 
 import AppKit
 import QuartzCore
-import SwiftUI
 
 final class BrowserRootView: NSView {
     let sidebar = SidebarView()

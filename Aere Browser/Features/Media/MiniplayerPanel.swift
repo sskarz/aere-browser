@@ -213,13 +213,8 @@ final class MiniplayerPanel: NSPanel {
         MiniplayerPointer.warp(to: target)
     }
 
-    static func clampedAspectRatio(_ aspect: CGFloat) -> CGFloat {
-        MiniplayerResizeMath.clampedAspectRatio(aspect)
-    }
-
-
     static func viewportSize(forWidth width: CGFloat, aspectRatio: CGFloat) -> NSSize {
-        let clampedAspect = clampedAspectRatio(aspectRatio)
+        let clampedAspect = MiniplayerResizeMath.clampedAspectRatio(aspectRatio)
         let clampedWidth = min(maxViewportWidth, max(minViewportWidth, width.rounded()))
         let height = max(1, (clampedWidth / clampedAspect).rounded())
         return NSSize(width: clampedWidth, height: height)
@@ -274,7 +269,7 @@ final class MiniplayerPanel: NSPanel {
     /// it had in its tab pane (a web view without a usable size — never shown — gets `fallbackSize`). Nothing is
     /// shown until `setCrop(_:)` says where the video is.
     func attach(webView: WKWebView, aspectRatio rawAspect: CGFloat, fallbackSize: NSSize? = nil) {
-        let clamped = Self.clampedAspectRatio(rawAspect)
+        let clamped = MiniplayerResizeMath.clampedAspectRatio(rawAspect)
         videoAspectRatio = clamped
         sizePanel(forAspectRatio: clamped)
 
@@ -318,7 +313,7 @@ final class MiniplayerPanel: NSPanel {
     /// and the lens stays empty; the container fills the viewport.
     func prepareVideoOnly(aspectRatio rawAspect: CGFloat) {
         _ = detachWebView()
-        let clamped = Self.clampedAspectRatio(rawAspect)
+        let clamped = MiniplayerResizeMath.clampedAspectRatio(rawAspect)
         videoAspectRatio = clamped
         sizePanel(forAspectRatio: clamped)
         layoutLens()
@@ -327,7 +322,7 @@ final class MiniplayerPanel: NSPanel {
     /// The panel takes the video's aspect ratio (a new video in the same page, a page that changed its player).
     /// Gestures in flight and a size the user chose keep their width.
     func adoptVideoAspectRatio(_ rawAspect: CGFloat) {
-        let clamped = Self.clampedAspectRatio(rawAspect)
+        let clamped = MiniplayerResizeMath.clampedAspectRatio(rawAspect)
         guard abs(clamped - videoAspectRatio) > 0.01, !isDragging, !isPinching, !isSnapAnimating, !isPinchMotionRunning, cornerResize == nil else { return }
         videoAspectRatio = clamped
         sizePanel(forAspectRatio: clamped)

@@ -24,8 +24,6 @@
 
 import AppKit
 import Foundation
-import SwiftUI
-import WebKit
 
 // MARK: - Suggestions under a login field
 

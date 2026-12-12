@@ -503,9 +503,9 @@ final class EaselCanvasView: FlippedView, NSTextFieldDelegate {
 
     /// Applies a change: remembers the old document for undo, redraws, saves. The saved view state follows the new
     /// content (the extent grows or shrinks with it), the scroll and zoom stay.
-    func commit(_ newDocument: EaselDocument, undoable: Bool = true) {
+    func commit(_ newDocument: EaselDocument) {
         guard !newDocument.sameContent(as: document) else { return }
-        if undoable { pushUndo() }
+        pushUndo()
         let old = document
         document = newDocument
         documentChanged(from: old)

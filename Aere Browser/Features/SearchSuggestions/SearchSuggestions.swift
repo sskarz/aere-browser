@@ -174,12 +174,7 @@ nonisolated enum SearchSuggestionFetcher {
 
     /// One session for every window: ephemeral, nothing stored, nothing sent but the request itself.
     static let session: URLSession = {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.httpCookieAcceptPolicy = .never
-        configuration.httpShouldSetCookies = false
-        configuration.httpCookieStorage = nil
-        configuration.urlCredentialStorage = nil
-        configuration.urlCache = nil
+        let configuration = URLSessionConfiguration.statelessEphemeral()
         configuration.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         configuration.timeoutIntervalForRequest = timeout
         configuration.timeoutIntervalForResource = timeout

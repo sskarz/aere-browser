@@ -582,6 +582,7 @@ nonisolated enum FilterListConverter {
         return text
     }
 
+    /// The first 12 bytes of the SHA-256, in hex: the compiled-list cache key (also used by `ContentRuleSource`).
     static func hash(_ text: String) -> String {
         SHA256.hash(data: Data(text.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
     }

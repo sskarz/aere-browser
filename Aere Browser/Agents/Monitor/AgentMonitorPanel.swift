@@ -16,7 +16,6 @@
 import AppKit
 import Foundation
 import SwiftUI
-import WebKit
 
 extension AereMotion.Timing {
     /// The monitor appearing (alpha) in the real app; instant under tests and Reduce Motion.

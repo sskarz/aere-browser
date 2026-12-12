@@ -116,7 +116,6 @@ final class MemoryPressureUnloader {
     var workspaces: () -> [Workspace] = { [] }
     /// Seconds between follow-up batches while the pressure lasts.
     var repeatInterval: (warning: TimeInterval, critical: TimeInterval) = (30, 10)
-    var isEnabled = true
 
     private(set) var level: MemoryPressureLevel = .normal
     /// Tabs unloaded so far (the last 200; tests and diagnostics).
@@ -164,7 +163,7 @@ final class MemoryPressureUnloader {
         level = newLevel
         timer?.invalidate()
         timer = nil
-        guard newLevel != .normal, isEnabled else { return }
+        guard newLevel != .normal else { return }
         Self.log.info("memory pressure \(newLevel.description, privacy: .public)")
         unloadBatch()
         let interval = newLevel == .critical ? repeatInterval.critical : repeatInterval.warning
@@ -187,7 +186,7 @@ final class MemoryPressureUnloader {
 
     /// Unloads one batch: the least recently used eligible tabs first.
     func unloadBatch() {
-        guard level != .normal, isEnabled else { return }
+        guard level != .normal else { return }
         var seen: [ObjectIdentifier] = []
         let candidates = workspaces().flatMap { workspace -> [(Workspace, SidebarItem)] in
             guard !seen.contains(ObjectIdentifier(workspace)) else { return [] }

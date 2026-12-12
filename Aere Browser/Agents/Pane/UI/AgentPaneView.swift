@@ -17,7 +17,6 @@
 import AereAgentKit
 import AppKit
 import Foundation
-import SwiftUI
 
 /// One other agent's session (MCP / command line): what it does now, Watch / Take over / Stop; a click on the line
 /// shows its last steps.

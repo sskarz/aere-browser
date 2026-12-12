@@ -61,6 +61,14 @@ nonisolated public enum AgentSocketPath {
         return String(repeating: "0", count: 16 - hex.count) + hex
     }
 
+    /// A Dev build's bundle suffix (`AereBundleSuffix`), which names its storage folder and so its socket: empty or
+    /// `.slot<N>`-like (letters, digits, dots, hyphens; ≤ 32 characters). The app and the helper both check it.
+    public static func isSafeSuffix(_ suffix: String) -> Bool {
+        guard !suffix.isEmpty else { return true }
+        guard suffix.count <= 32, suffix.hasPrefix("."), !suffix.contains("..") else { return false }
+        return suffix.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-") }
+    }
+
     /// The per-user temporary folder (`/var/folders/…/T/`), the same for every process of the user (unlike `$TMPDIR`,
     /// which a parent process may change).
     public static func userTemporaryDirectory() -> String {

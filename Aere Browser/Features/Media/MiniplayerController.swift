@@ -18,7 +18,6 @@
 //
 
 import AppKit
-import QuartzCore
 import WebKit
 
 nonisolated struct MiniplayerMediaState: Equatable, Sendable {

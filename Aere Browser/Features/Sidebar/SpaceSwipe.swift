@@ -33,7 +33,6 @@
 
 import AppKit
 import Foundation
-import SwiftUI
 
 /// Opt-in diagnostic logger for Space swipe & mouse-wheel switching (`AERE_LOG_SWIPE=1`). Zero overhead when off.
 enum SwipeLog {

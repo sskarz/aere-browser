@@ -144,25 +144,19 @@ final class SplitDropZoneView: ScribbleDrawnView {
 
     // MARK: NSDraggingDestination (the app)
 
-    private func itemID(_ sender: NSDraggingInfo) -> UUID? {
-        guard sender.draggingSource is SidebarView,
-              let raw = sender.draggingPasteboard.string(forType: .aereSidebarItem) else { return nil }
-        return UUID(uuidString: raw)
-    }
-
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { draggingUpdated(sender) }
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        guard let id = itemID(sender) else { return [] }
+        guard let id = SidebarView.draggedItemID(sender) else { return [] }
         return onUpdate?(id, sender.draggingLocation) == true ? .move : []
     }
 
     override func draggingExited(_ sender: NSDraggingInfo?) {
-        if let sender, let id = itemID(sender) { _ = onUpdate?(id, nil) } else { show(nil) }
+        if let sender, let id = SidebarView.draggedItemID(sender) { _ = onUpdate?(id, nil) } else { show(nil) }
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        guard let id = itemID(sender) else { return false }
+        guard let id = SidebarView.draggedItemID(sender) else { return false }
         return onDrop?(id, sender.draggingLocation) ?? false
     }
 

@@ -32,12 +32,6 @@ private enum PickerInk {
         AereTheme.Swatch.ink.cgColor(dark: dark).copy(alpha: alpha)!
     }
 
-    /// A hand-drawn straight stroke from `a` to `b`.
-    static func stroke(_ path: CGMutablePath, _ a: CGPoint, _ b: CGPoint, seed: Int, wobble: CGFloat = 0.3) {
-        path.addPath(ScribblePen.curve(through: ScribblePen.linePoints(from: a, to: b, seed: seed, wobble: wobble,
-                                                                        step: 3)).cgPath)
-    }
-
     /// A hand-drawn circle (a loop that barely overshoots).
     static func circle(_ rect: CGRect, seed: Int) -> CGPath {
         ScribblePen.loop(in: rect, seed: seed, extraTurn: 0.06, tilt: 0, drift: 0.01, wobble: 0.03).cgPath
@@ -63,9 +57,9 @@ enum SpaceColorGlyph {
         ctx.setFillColor(color)
         switch self {
         case .plus, .minus:
-            PickerInk.stroke(path, CGPoint(x: c.x - 6, y: c.y + 0.3), CGPoint(x: c.x + 6, y: c.y - 0.3), seed: seed)
+            ScribblePen.stroke(path, CGPoint(x: c.x - 6, y: c.y + 0.3), CGPoint(x: c.x + 6, y: c.y - 0.3), seed: seed)
             if self == .plus {
-                PickerInk.stroke(path, CGPoint(x: c.x - 0.3, y: c.y - 6), CGPoint(x: c.x + 0.3, y: c.y + 6), seed: seed &+ 1)
+                ScribblePen.stroke(path, CGPoint(x: c.x - 0.3, y: c.y - 6), CGPoint(x: c.x + 0.3, y: c.y + 6), seed: seed &+ 1)
             }
             ctx.addPath(path)
             ctx.strokePath()
@@ -95,8 +89,8 @@ enum SpaceColorGlyph {
             ctx.addPath(PickerInk.circle(CGRect(x: c.x - 3.4, y: c.y - 3.4, width: 6.8, height: 6.8), seed: seed))
             for k in 0..<8 {
                 let a = Double(k) * Double.pi / 4 + 0.1
-                PickerInk.stroke(path, CGPoint(x: c.x + 5.6 * CGFloat(cos(a)), y: c.y + 5.6 * CGFloat(sin(a))),
-                                 CGPoint(x: c.x + 7.8 * CGFloat(cos(a)), y: c.y + 7.8 * CGFloat(sin(a))), seed: seed &+ k, wobble: 0.15)
+                ScribblePen.stroke(path, CGPoint(x: c.x + 5.6 * CGFloat(cos(a)), y: c.y + 5.6 * CGFloat(sin(a))),
+                                   CGPoint(x: c.x + 7.8 * CGFloat(cos(a)), y: c.y + 7.8 * CGFloat(sin(a))), seed: seed &+ k, wobble: 0.15)
             }
             ctx.addPath(path)
             ctx.setLineWidth(1.4)
@@ -126,8 +120,8 @@ enum SpaceColorGlyph {
             ctx.strokePath()
         case .chevronLeft, .chevronRight:
             let s: CGFloat = self == .chevronLeft ? 1 : -1
-            PickerInk.stroke(path, CGPoint(x: c.x + 3 * s, y: c.y - 6), CGPoint(x: c.x - 3 * s, y: c.y), seed: seed)
-            PickerInk.stroke(path, CGPoint(x: c.x - 3 * s, y: c.y), CGPoint(x: c.x + 3 * s, y: c.y + 6), seed: seed &+ 1)
+            ScribblePen.stroke(path, CGPoint(x: c.x + 3 * s, y: c.y - 6), CGPoint(x: c.x - 3 * s, y: c.y), seed: seed)
+            ScribblePen.stroke(path, CGPoint(x: c.x - 3 * s, y: c.y), CGPoint(x: c.x + 3 * s, y: c.y + 6), seed: seed &+ 1)
             ctx.addPath(path)
             ctx.setLineWidth(1.8)
             ctx.strokePath()
@@ -500,7 +494,7 @@ final class SpaceColorPadView: SpaceColorControlView {
             let path = CGMutablePath()
             let main = point(for: stops[0])
             for (i, stop) in stops.enumerated().dropFirst() {
-                PickerInk.stroke(path, main, point(for: stop), seed: seed &+ 7 &+ i, wobble: 0.6)
+                ScribblePen.stroke(path, main, point(for: stop), seed: seed &+ 7 &+ i, wobble: 0.6)
             }
             ctx.addPath(path)
             PickerInk.strokeStyle(ctx, PickerInk.ink(dark, 0.55), width: 1.3)
@@ -680,7 +674,7 @@ final class SpaceColorGrainDial: SpaceColorSliderView {
             let inner = ringRadius - (k % 4 == 0 ? 5 : 3), outer = ringRadius + 1
             let p0 = CGPoint(x: center.x + inner * CGFloat(cos(a)), y: center.y + inner * CGFloat(sin(a)))
             let p1 = CGPoint(x: center.x + outer * CGFloat(cos(a)), y: center.y + outer * CGFloat(sin(a)))
-            PickerInk.stroke(k >= 1 && k <= active ? lit : unlit, p0, p1, seed: seed &+ k, wobble: 0.1)
+            ScribblePen.stroke(k >= 1 && k <= active ? lit : unlit, p0, p1, seed: seed &+ k, wobble: 0.1)
         }
         ctx.addPath(unlit)
         PickerInk.strokeStyle(ctx, AereTheme.Swatch.inkFaint.cgColor(dark: dark), width: 1.4)
@@ -714,9 +708,9 @@ final class SpaceColorGrainDial: SpaceColorSliderView {
         let a = -Double.pi / 2 + value * 2 * Double.pi
         let r0 = side / 2 - 8, r1 = side / 2 - 1
         let pointer = CGMutablePath()
-        PickerInk.stroke(pointer, CGPoint(x: face.midX + r0 * CGFloat(cos(a)), y: face.midY + r0 * CGFloat(sin(a))),
-                         CGPoint(x: face.midX + r1 * CGFloat(cos(a)), y: face.midY + r1 * CGFloat(sin(a))), seed: seed &+ 40,
-                         wobble: 0.1)
+        ScribblePen.stroke(pointer, CGPoint(x: face.midX + r0 * CGFloat(cos(a)), y: face.midY + r0 * CGFloat(sin(a))),
+                           CGPoint(x: face.midX + r1 * CGFloat(cos(a)), y: face.midY + r1 * CGFloat(sin(a))), seed: seed &+ 40,
+                           wobble: 0.1)
         ctx.addPath(pointer)
         PickerInk.strokeStyle(ctx, PickerInk.ink(dark), width: 3)
         ctx.strokePath()

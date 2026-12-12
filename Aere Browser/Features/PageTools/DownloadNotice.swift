@@ -44,8 +44,7 @@ enum DownloadSlipPainter {
     }
 
     /// Draws the slip in `rect` (flipped coordinates). `check` 0…1 draws the red tick over it (pen order).
-    static func draw(_ ctx: CGContext, in rect: CGRect, badge: String, seed: Int, dark: Bool, check: Double = 0,
-                     shadow: Bool = true) {
+    static func draw(_ ctx: CGContext, in rect: CGRect, badge: String, seed: Int, dark: Bool, check: Double = 0) {
         let fold = min(rect.width, rect.height) * 0.32
         func outline(_ r: CGRect, _ seed: Int) -> CGPath {
             let corners = [CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX - fold, y: r.minY),
@@ -62,10 +61,8 @@ enum DownloadSlipPainter {
             return path.cgPath
         }
         let ink = AereTheme.Swatch.ink.cgColor(dark: dark)
-        if shadow {
-            ScribbleTexture.fillChecker(ctx, area: outline(rect.offsetBy(dx: 2, dy: 2), seed), color: ink,
-                                        cell: AereTheme.checkerCell)
-        }
+        ScribbleTexture.fillChecker(ctx, area: outline(rect.offsetBy(dx: 2, dy: 2), seed), color: ink,
+                                    cell: AereTheme.checkerCell)
         let body = outline(rect, seed)
         ctx.addPath(body)
         ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark))
@@ -156,14 +153,11 @@ enum DownloadSlipPainter {
 /// Shared gates for the download notice's motion.
 @MainActor
 enum DownloadNoticeMotion {
-    /// Under the test hosts nothing moves unless a test opts in.
-    static var ticksUnderTests = false
-
+    /// Nothing moves under Reduce Motion or the test hosts.
     static var allowed: Bool {
         if AereTheme.reduceMotion { return false }
         let options = AereLaunchOptions.current
-        if options.isXCTestHost || options.isUITesting { return ticksUnderTests }
-        return true
+        return !(options.isXCTestHost || options.isUITesting)
     }
 
     static func isOnScreen(_ view: NSView) -> Bool {

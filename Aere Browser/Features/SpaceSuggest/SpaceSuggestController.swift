@@ -18,7 +18,6 @@
 //
 
 import AppKit
-import Observation
 
 @MainActor
 final class SpaceSuggestController: WorkspaceObserver {

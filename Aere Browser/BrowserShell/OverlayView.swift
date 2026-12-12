@@ -13,7 +13,6 @@
 //
 
 import AppKit
-import SwiftUI
 
 /// The card itself. Subclasses add controls and lay them out inside `contentRect`.
 class OverlayCardView: ScribbleDrawnView, NSTextFieldDelegate {

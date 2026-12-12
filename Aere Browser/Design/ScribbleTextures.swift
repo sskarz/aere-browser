@@ -98,15 +98,13 @@ enum ScribbleTexture {
 
 /// Warm paper with a faint dot grid (ink-dark paper in dark mode).
 struct ScribblePaperBackground: View {
-    var showsDots = true
     @Environment(\.colorScheme) private var scheme
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
         AereTheme.paper
             .overlay {
-                if showsDots,
-                   let image = ScribbleTexture.dots(AereTheme.Swatch.dots.cgColor(dark: scheme == .dark), scale: displayScale) {
+                if let image = ScribbleTexture.dots(AereTheme.Swatch.dots.cgColor(dark: scheme == .dark), scale: displayScale) {
                     Rectangle().fill(ImagePaint(image: Image(decorative: image, scale: displayScale), scale: 1))
                 }
             }
@@ -119,11 +117,10 @@ struct ScribblePaperBackground: View {
 extension ScribbleTexture {
     /// Paints warm paper plus the dot grid into `rect` (CoreGraphics; for NSView backgrounds). `phase` is the
     /// view's origin in the window's content view, so neighbouring views' dot grids line up seamlessly.
-    static func fillPaper(_ ctx: CGContext, rect: CGRect, dark: Bool, scale: CGFloat, showsDots: Bool = true,
-                          phase: CGPoint = .zero) {
+    static func fillPaper(_ ctx: CGContext, rect: CGRect, dark: Bool, scale: CGFloat, phase: CGPoint = .zero) {
         ctx.setFillColor(AereTheme.Swatch.paper.cgColor(dark: dark))
         ctx.fill(rect)
-        guard showsDots, let tile = dots(AereTheme.Swatch.dots.cgColor(dark: dark), scale: scale) else { return }
+        guard let tile = dots(AereTheme.Swatch.dots.cgColor(dark: dark), scale: scale) else { return }
         let spacing = AereTheme.dotSpacing
         let origin = CGPoint(x: -phase.x.truncatingRemainder(dividingBy: spacing),
                              y: -phase.y.truncatingRemainder(dividingBy: spacing))
