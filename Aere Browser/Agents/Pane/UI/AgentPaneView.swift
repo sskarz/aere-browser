@@ -520,7 +520,13 @@ final class AgentPaneView: ScribbleDrawnView {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         let seed = AereTheme.seed(for: "aere.agentPane")
-        if !isInTab { ScribbleCardPainter.drawCard(ctx, rect: cardRect, seed: seed, dark: dark, anchored: true) }
+        if isInTab {
+            // As a tab it fills the page card: opaque paper, so nothing of the card's empty page shows through.
+            ctx.setFillColor(AereTheme.Swatch.paper.cgColor(dark: dark))
+            ctx.fill(bounds)
+        } else {
+            ScribbleCardPainter.drawCard(ctx, rect: cardRect, seed: seed, dark: dark, anchored: true)
+        }
         // Title underline (the pane's one red line while nothing needs the person).
         let width = min(titleLabel.frame.width, titleLabel.attributedStringValue.size().width + 6)
         ScribbleCardPainter.drawUnderline(ctx, under: titleLabel.frame, textWidth: width, seed: seed, dark: dark)
