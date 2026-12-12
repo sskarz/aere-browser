@@ -1489,6 +1489,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             rootView.container.show(tab: selected)
         }
         if isFindBarVisible { findSession.retarget(selected as? WebKitTab) }
+        // (2026-12-12) The agent monitor hides while the person looks at that agent's page, and comes back after.
+        AgentMonitorController.shared.selectionDidChange()
         updateMediaControls()
         autoPictureInPicture.update(displayed: isAwayFromScreen ? [] : Set(displayedItemIDs), workspace: workspace,
                                     enabled: AereSettings.shared.autoPictureInPicture)

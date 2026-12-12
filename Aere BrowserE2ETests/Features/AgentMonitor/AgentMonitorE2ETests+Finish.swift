@@ -246,6 +246,11 @@ extension AgentMonitorE2ETests {
         await monitorViewWaitForPresses(panel)
         monitorViewClick(try monitorViewButton("aere.agentMonitor.expand", in: panel), in: panel)
         XCTAssertEqual(expanded.last, AgentMonitorExpandRequest(sessionID: session.id, tabID: tab.id, fromTakeOver: false))
+        // (2026-12-12) The expanded tab is in front of the person: the monitor hides until they look away.
+        XCTAssertTrue(monitor.isHiddenWhileViewed)
+        monitor.endExpansionForTests()
+        _ = await waitUntil { panel.isVisible }
+        XCTAssertTrue(panel.isVisible, "back once the person looks away")
         await monitorViewWaitForPresses(panel)
         monitorViewClick(try monitorViewButton("aere.agentMonitor.takeOver", in: panel), in: panel)
         XCTAssertEqual(expanded.last, AgentMonitorExpandRequest(sessionID: session.id, tabID: tab.id, fromTakeOver: true))

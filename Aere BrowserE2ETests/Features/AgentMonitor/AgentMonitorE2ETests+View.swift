@@ -204,16 +204,19 @@ extension AgentMonitorE2ETests {
         _ = await waitUntil { webView.superview === pane }
         XCTAssertTrue(webView.superview === pane, "the web view is back in its window for the user")
         XCTAssertEqual(monitor.status, .shownInWindow)
-        let face = try XCTUnwrap(driver.findView(identifier: "aere.agentMonitor.face", in: panel) as? NSTextField)
-        XCTAssertFalse(face.isHidden)
-        XCTAssertEqual(face.stringValue, "Shown in your window")
+        // (2026-12-12, owner) The person looks at the agent's page: no picture-in-picture over it.
+        XCTAssertTrue(monitor.isHiddenWhileViewed)
+        XCTAssertFalse(panel.isVisible, "the monitor hides while its page is in front of the person")
         AgentMonitorCenter.shared.update(session.id) { $0.isPaused = true }
-        await monitorViewSnapshot(panel, "taken-over")
+        XCTAssertFalse(panel.isVisible, "and stays hidden while the agent's state changes")
 
-        // The user leaves the window: the lens takes the page again, unchanged.
+        // The user leaves the window: the monitor comes back and the lens takes the page again, unchanged.
         monitor.endExpansionForTests()
         _ = await waitUntil { webView.superview === self.monitor.lensView }
         XCTAssertTrue(webView.superview === monitor.lensView)
+        XCTAssertFalse(monitor.isHiddenWhileViewed)
+        XCTAssertTrue(panel.isVisible, "the monitor is back")
+        let face = try XCTUnwrap(driver.findView(identifier: "aere.agentMonitor.face", in: panel) as? NSTextField)
         XCTAssertTrue(face.isHidden)
         let tokenAfter = try await loadToken(of: tab)
         XCTAssertEqual(tokenAfter, tokenBefore)
@@ -266,6 +269,8 @@ extension AgentMonitorE2ETests {
         let taskBefore = session.taskID
         let stop = try monitorViewButton("aere.agentMonitor.stop", in: panel)
         _ = await waitUntil { webView.superview === self.monitor.lensView }
+        // The monitor came back after the expansion: its press guard runs again.
+        await monitorViewWaitForPresses(panel)
         monitorViewClick(stop, in: panel)
         _ = await waitUntil { tab.state.agentControl?.isPaused == true }
         XCTAssertEqual(tab.state.agentControl?.isPaused, true, "Stop pauses every tab of the session")
@@ -441,9 +446,42 @@ extension AgentMonitorE2ETests {
         XCTAssertTrue(webView.superview === pane, "a user's window keeps its page")
         XCTAssertEqual(webView.frame.size, size)
         XCTAssertNil(monitor.lentWebView)
-        let face = try XCTUnwrap(driver.findView(identifier: "aere.agentMonitor.face", in: panel) as? NSTextField)
-        XCTAssertEqual(face.stringValue, "Shown in your window")
-        XCTAssertFalse(face.isHidden)
-        await monitorViewSnapshot(panel, "shown-in-window")
+        // (2026-12-12, owner) The person is on the agent's page: the monitor stays out of the way.
+        XCTAssertTrue(monitor.isHiddenWhileViewed)
+        XCTAssertFalse(panel.isVisible, "no picture-in-picture over the page the person is looking at")
+
+        // The person switches to another tab: the agent's page leaves their window, the monitor appears with it live.
+        _ = try await openTabAndWait(fixtureURL("/agent-monitor/page?other"))
+        _ = await waitUntil { webView.superview === self.monitor.lensView && panel.isVisible }
+        XCTAssertFalse(monitor.isHiddenWhileViewed)
+        XCTAssertTrue(panel.isVisible, "the monitor comes back once the person looks elsewhere")
+        XCTAssertTrue(webView.superview === monitor.lensView, "showing the agent's page live")
+        await monitorViewSnapshot(panel, "back-after-leaving-the-page")
+
+        // And back to the agent's tab: the page goes to the window, the monitor hides again.
+        try browser.selectTab(id: webTab.id)
+        _ = await waitUntil { !panel.isVisible }
+        XCTAssertTrue(monitor.isHiddenWhileViewed)
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertNil(monitor.lentWebView)
+    }
+
+    func testMonitorHeaderMarksStayClearOfFoldAndTheName() throws {
+        // (2026-12-12, owner: "the animation on the top right is a little broken") The working mark, the done tick and
+        // the failed cross used to be drawn on top of Fold.
+        let card = AgentMonitorCardView()
+        card.layout(aspect: 0.6, thumbnailCount: 0)
+        let fold = card.foldButton.frame
+        XCTAssertFalse(card.nameLabel.frame.intersects(AgentMonitorLayout.headerMarkFrame(size: AgentMonitorLayout.headerMarkMaxSize)))
+        for size: CGFloat in [20, 22, AgentMonitorLayout.headerMarkMaxSize] {
+            let mark = AgentMonitorLayout.headerMarkFrame(size: size)
+            XCTAssertFalse(mark.intersects(fold.insetBy(dx: 2, dy: 2)), "mark \(size) clear of Fold's face: \(mark) \(fold)")
+            XCTAssertGreaterThanOrEqual(mark.minY, 0)
+            XCTAssertLessThanOrEqual(mark.maxY, AgentMonitorLayout.headerHeight + 2, "inside the header")
+            XCTAssertEqual(mark.midY, fold.midY, accuracy: 1, "on the header line")
+        }
+        let pill = AgentMonitorPillView()
+        let markLeft = AgentMonitorLayout.pillSize.width - AgentMonitorLayout.pillMarkInset - AgentMonitorLayout.pillMarkSize
+        XCTAssertLessThan(pill.label.frame.maxX, markLeft, "the pill's caption stops before its mark")
     }
 }

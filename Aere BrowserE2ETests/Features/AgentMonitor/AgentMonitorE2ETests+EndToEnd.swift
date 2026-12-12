@@ -486,8 +486,9 @@ extension AgentMonitorE2ETests {
         let web = try XCTUnwrap(tab.webView)
         XCTAssertTrue(web.superview is TabPaneView, "the page is back in its pane: \(String(describing: web.superview))")
         XCTAssertFalse(web.window is AgentMonitorPanel)
-        XCTAssertEqual(e2eFace(panel), "Shown in your window")
-        await e2eSnapshot(panel, "taken-over")
+        // (2026-12-12, owner) The person is looking at the agent's page: the monitor hides until they look elsewhere.
+        XCTAssertTrue(monitor.isHiddenWhileViewed)
+        XCTAssertFalse(panel.isVisible)
         let window = try e2eAgentWindow()
         _ = await waitUntil(timeout: 3) { !self.driver.findViews(identifier: "aere.agentGiveBack", in: window).isEmpty }
         XCTAssertTrue(driver.pressElement(identifier: "aere.agentGiveBack", in: window), "the chip's Give back")
@@ -805,6 +806,8 @@ extension AgentMonitorE2ETests {
         XCTAssertEqual(expanded.last, AgentMonitorExpandRequest(sessionID: session.id, tabID: tab.id, fromTakeOver: true))
         XCTAssertEqual(AgentMonitorCenter.shared.entry(for: session.id)?.state, .done, "looking makes it done")
         XCTAssertFalse(AgentAttentionModel.shared.isWaitingForLook(session.id))
+        // The expanded tab is in front of the person, so the monitor hid; they look away and it shows the tick.
+        monitor.endExpansionForTests()
         _ = await waitUntil(timeout: 2) { self.e2eVisibleMarks(panel).contains("aere.agentAttention.tick") }
         XCTAssertTrue(e2eVisibleMarks(panel).contains("aere.agentAttention.tick"))
         XCTAssertNil(system.badge, "badge cleared")
