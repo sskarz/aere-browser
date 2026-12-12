@@ -80,8 +80,6 @@ final class CaptureState {
     /// Requests that finished (made, cancelled or refused) and picks started (tests).
     var finishedCount = 0
     var pickCount = 0
-    /// The Easel the last "Add to Easel" went to.
-    var lastEaselID: UUID?
     /// What was focused before the picker took the keyboard.
     weak var previousResponder: NSResponder?
     var renderTask: Task<Void, Never>?
@@ -539,7 +537,6 @@ extension BrowserWindowController {
             workspace.updateEasel(easelID, document: document)
         }
         workspace.noteActivity(easelID)
-        capture.lastEaselID = easelID
         let name = workspace.items[easelID]?.title ?? "Sketchbook"
         reportCapture("Added to “\(name)”", outcome: .addedToEasel(easelID))
         if capture.card == nil { capture.picture = nil }

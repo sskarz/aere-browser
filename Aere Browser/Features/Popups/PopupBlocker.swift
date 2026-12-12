@@ -37,14 +37,11 @@ nonisolated enum PopupDecision: Equatable, Sendable {
     case blockQuietly
     /// No gesture, no answer: refused, with the notice.
     case blockAndNotify
-
-    var opens: Bool { self == .userInitiated || self == .allowedBySite }
 }
 
 /// One page's blocked windows (the notice's content). Belongs to the page: a new main-frame commit ends it.
 @MainActor
 final class PopupBlockedNotice {
-    let id = UUID()
     /// The page that asked (its site is the one Allow answers for).
     let pageURL: URL?
     let host: String

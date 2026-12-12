@@ -23,7 +23,6 @@ struct AgentTarget {
     var frame: AgentFrameHandle
     var localRef: String
     var kind: Kind
-    var tag: String
     var type: String
     var desc: String
     /// The click point in the main frame's viewport (CSS px); nil when the probe didn't hit-test.
@@ -236,7 +235,7 @@ extension AgentDriver {
         let inputs = answer["inputs"] as? [String: Any]
         return AgentTarget(ref: ref, frame: resolved.frame, localRef: resolved.localRef,
                            kind: AgentTarget.Kind(rawValue: (answer["kind"] as? String) ?? "") ?? .other,
-                           tag: (answer["tag"] as? String) ?? "", type: (answer["type"] as? String) ?? "", desc: desc,
+                           type: (answer["type"] as? String) ?? "", desc: desc,
                            point: point, viaJS: answer["viaJS"] as? Bool ?? false, checked: answer["checked"] as? Bool,
                            inputs: (inputs?["mouseup"] as? Int ?? 0, inputs?["keyup"] as? Int ?? 0))
     }

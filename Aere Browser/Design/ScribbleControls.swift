@@ -227,8 +227,8 @@ final class SpaceBezelView: NSView {
         setAccessibilityRole(.group)
         setAccessibilityLabel("Space bezel")
         // The ring, its corner arcs (cornerRadius past the thickness) and the inner stroke.
-        let strips = EdgeStripsView(depth: Self.stripDepth(thickness: thickness)) { [weak self] ctx, _, dirty in
-            self?.drawRing(ctx, dirty: dirty)
+        let strips = EdgeStripsView(depth: Self.stripDepth(thickness: thickness)) { [weak self] ctx, _, _ in
+            self?.drawRing(ctx)
         }
         strips.frame = bounds
         addSubview(strips)
@@ -255,7 +255,7 @@ final class SpaceBezelView: NSView {
         repaint()
     }
 
-    private func drawRing(_ ctx: CGContext, dirty: NSRect) {
+    private func drawRing(_ ctx: CGContext) {
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         let outer = CGPath(rect: bounds, transform: nil)
         let innerRect = bounds.insetBy(dx: thickness, dy: thickness)

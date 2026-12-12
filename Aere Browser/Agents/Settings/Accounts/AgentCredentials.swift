@@ -170,8 +170,6 @@ final class AgentCredentials {
         }
     }
 
-    var refreshRequestCount: Int { refresher.refreshRequestCount }
-
     /// Deleting a profile removes its accounts.
     func profileWasDeleted(_ profileID: UUID) {
         // Marked at once (before the async removal): a sign-in or refresh still running can't save afterwards.

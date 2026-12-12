@@ -28,7 +28,6 @@ final class PrivacyReportCard: OverlayCardView {
     private let emptyLabel = ScribbleLabels.body("", size: 12)
     private var trackerRows: [(name: PrivacyReportLabel, detail: NSTextField)] = []
     private var siteRows: [(name: PrivacyReportLabel, detail: NSTextField)] = []
-    private(set) var summary: PrivacyReportSummary?
 
     init() {
         super.init(identifier: "aere.privacyReportCard", title: "Privacy Report")
@@ -66,7 +65,6 @@ final class PrivacyReportCard: OverlayCardView {
     }
 
     func show(_ summary: PrivacyReportSummary) {
-        self.summary = summary
         setAccessibilityValue(summary.total == 0 ? "empty" : "ready")
         let total = summary.total
         totalLabel.stringValue = total == 0 ? "Nothing blocked in the last 30 days"

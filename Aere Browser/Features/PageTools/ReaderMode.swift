@@ -144,12 +144,6 @@ nonisolated struct ReaderContent: Equatable, Sendable {
     var byline: String
     var blocks: [Block]
 
-    init(title: String, byline: String, blocks: [Block]) {
-        self.title = title
-        self.byline = byline
-        self.blocks = blocks
-    }
-
     init?(json: [String: Any]) {
         guard let title = json["title"] as? String, let raw = json["blocks"] as? [[String: Any]] else { return nil }
         self.title = title
@@ -177,7 +171,7 @@ nonisolated struct ReaderContent: Equatable, Sendable {
     }
 
     /// The text as one attributed string: New York for reading, SF Rounded for headings' small caps feel.
-    func attributedBody(dark: Bool) -> NSAttributedString {
+    func attributedBody() -> NSAttributedString {
         let result = NSMutableAttributedString()
         let ink = AereTheme.Swatch.ink.nsColor
         let secondary = AereTheme.Swatch.inkSecondary.nsColor
@@ -244,7 +238,7 @@ final class ReaderCard: OverlayCardView {
         textView.isVerticallyResizable = true
         textView.autoresizingMask = [.width]
         ScribbleLabels.identify(textView, "aere.readerText")
-        textView.textStorage?.setAttributedString(content.attributedBody(dark: false))
+        textView.textStorage?.setAttributedString(content.attributedBody())
         scrollView.documentView = textView
         scrollView.drawsBackground = false
         scrollView.hasVerticalScroller = true
@@ -280,7 +274,7 @@ final class ReaderCard: OverlayCardView {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        textView.textStorage?.setAttributedString(content.attributedBody(dark: AereTheme.Swatch.isDark(effectiveAppearance)))
+        textView.textStorage?.setAttributedString(content.attributedBody())
         let marked = markedRange
         markedRange = nil
         mark(marked)

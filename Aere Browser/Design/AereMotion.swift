@@ -243,7 +243,6 @@ enum AereMotion {
         private let steps: [Step]
         private var onFinish: (() -> Void)?
         private(set) var isFinished = false
-        private(set) var fraction: CGFloat = 0
         private let held: Bool
 
         fileprivate init(kind: Kind, duration: TimeInterval, steps: [Step], held: Bool, onFinish: (() -> Void)?) {
@@ -297,7 +296,6 @@ enum AereMotion {
         func advance(toFraction fraction: CGFloat) {
             guard !isFinished, held else { return }
             let f = min(1, max(0, fraction))
-            self.fraction = f
             for step in steps { step.layer.timeOffset = f * duration }
             if f >= 1 { finish() }
         }

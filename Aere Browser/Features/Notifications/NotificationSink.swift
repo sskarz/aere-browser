@@ -24,7 +24,6 @@ nonisolated struct DeliveredNotification: Equatable, Sendable {
     var body: String
     /// The page asked for no sound.
     var silent: Bool
-    var createdAt: Date
 
     /// The identifier in Notification Center: profile, tab and notification ids (the origin and tag ride in
     /// `userInfo`, so a click after a relaunch still knows where it came from).
@@ -45,11 +44,10 @@ nonisolated struct DeliveredNotification: Equatable, Sendable {
               // (M12e QA, #165) Exactly an origin as Aere writes it: no path, query, fragment, user or odd case.
               PasswordPolicy.origin(of: URL(string: origin)) == origin else { return nil }
         self.init(id: id, profileID: profile, tabID: tab, origin: origin, tag: userInfo["tag"], title: "", body: "",
-                  silent: true, createdAt: Date())
+                  silent: true)
     }
 
-    init(id: UUID, profileID: UUID, tabID: UUID, origin: String, tag: String?, title: String, body: String, silent: Bool,
-         createdAt: Date) {
+    init(id: UUID, profileID: UUID, tabID: UUID, origin: String, tag: String?, title: String, body: String, silent: Bool) {
         self.id = id
         self.profileID = profileID
         self.tabID = tabID
@@ -58,7 +56,6 @@ nonisolated struct DeliveredNotification: Equatable, Sendable {
         self.title = title
         self.body = body
         self.silent = silent
-        self.createdAt = createdAt
     }
 }
 

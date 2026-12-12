@@ -218,7 +218,7 @@ final class AereUpdateCenter {
         set(.ready)
     }
 
-    func showInstalling(retry: @escaping () -> Void) {
+    func showInstalling() {
         set(.installing)
     }
 

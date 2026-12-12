@@ -151,7 +151,6 @@ final class NotificationManager {
     private(set) var delivered: [UUID: DeliveredNotification] = [:]
 
     private struct Watcher {
-        var document: String
         var origin: String
         var reply: Reply
     }
@@ -243,8 +242,8 @@ final class NotificationManager {
             return
         }
         switch message {
-        case .sync(let document, let known):
-            sync(tab, document: document, known: known, origin: origin, reply: reply)
+        case .sync(_, let known):
+            sync(tab, known: known, origin: origin, reply: reply)
         case .request:
             request(tab, origin: origin, reply: reply)
         case .show(let request):
@@ -275,11 +274,11 @@ final class NotificationManager {
 
     // MARK: Sync (permission and events to the page)
 
-    private func sync(_ tab: WebKitTab, document: String, known: NotificationPermission, origin: String, reply: @escaping Reply) {
+    private func sync(_ tab: WebKitTab, known: NotificationPermission, origin: String, reply: @escaping Reply) {
         // Another document of this tab takes over, or a page back from the back-forward cache listens again (#164):
         // the older listen stops.
         watchers.removeValue(forKey: tab.id)?.reply(NSNull(), nil)
-        watchers[tab.id] = Watcher(document: document, origin: origin, reply: reply)
+        watchers[tab.id] = Watcher(origin: origin, reply: reply)
         let current = permission(for: tab.profile, origin: origin)
         let hasEvents = (queuedEvents[tab.id] ?? []).contains { $0.origin == origin }
         if current != known || hasEvents { answerWatcher(of: tab) }
@@ -382,7 +381,7 @@ final class NotificationManager {
         }
         let notification = DeliveredNotification(id: UUID(), profileID: tab.profile.id, tabID: tab.id, origin: origin,
                                                  tag: request.tag, title: request.title, body: request.body,
-                                                 silent: request.silent, createdAt: now)
+                                                 silent: request.silent)
         delivered[notification.id] = notification
         sink.deliver(notification)
         note("delivered \(origin)\(request.tag.map { " tag \($0)" } ?? "")")

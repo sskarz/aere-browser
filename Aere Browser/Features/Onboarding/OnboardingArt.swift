@@ -184,7 +184,6 @@ enum OnboardingArt {
     // MARK: Sketched browser
 
     struct Sketch {
-        var outer: CGRect
         var sidebar: CGRect
         var page: CGRect
     }
@@ -194,7 +193,7 @@ enum OnboardingArt {
         let sidebar = CGRect(x: inner.minX + 10, y: inner.minY + 30, width: sidebarWidth, height: inner.height - 40)
         let page = CGRect(x: sidebar.maxX + 12, y: inner.minY + 8, width: inner.maxX - sidebar.maxX - 20,
                           height: inner.height - 16)
-        return Sketch(outer: rect, sidebar: sidebar, page: page)
+        return Sketch(sidebar: sidebar, page: page)
     }
 
     /// A browser window in ink: a Space-coloured bezel ring (recolouring left to right while `wipe` < 1), paper

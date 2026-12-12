@@ -160,15 +160,6 @@ final class PasswordsE2ETests: AereE2ETestCase {
         XCTAssertTrue(clicked, "Clicked \(selector)", file: file, line: line)
     }
 
-    /// Types a user name and password into `#user` / `#pass` with real key events.
-    func typeLogin(_ username: String?, _ password: String, in tab: BrowserTabHandle, window: NSWindow,
-                           userSelector: String = "#user", passwordSelector: String = "#pass") async throws {
-        if let username {
-            try await type(username, into: userSelector, in: tab, window: window)
-        }
-        try await type(password, into: passwordSelector, in: tab, window: window)
-    }
-
     /// Clicks `selector` and types `text` with real keys, waiting until WebKit handled every key: key events and
     /// mouse events travel in separate queues to the web process, so a click into the next field can overtake
     /// keys still on their way to this one (lesson #126).

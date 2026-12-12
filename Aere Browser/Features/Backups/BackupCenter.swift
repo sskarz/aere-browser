@@ -83,9 +83,6 @@ final class BackupCenter {
     /// Backups the timer started (tests read it).
     private(set) var automaticRuns = 0
     private(set) var pendingNotices: [Notice] = []
-    private(set) var lastNotice: Notice?
-    /// The newest backup a restore was requested for (tests read it).
-    private(set) var lastRequestedRestore: String?
 
     /// Forgets everything a session left (tests call it between sessions; the app never does).
     func resetForTests() {
@@ -101,8 +98,6 @@ final class BackupCenter {
         lastFailure = nil
         automaticRuns = 0
         pendingNotices = []
-        lastNotice = nil
-        lastRequestedRestore = nil
     }
 
     /// "Last backup: …", "Backing up…", "No backups yet" (Settings ▸ General).
@@ -134,7 +129,7 @@ final class BackupCenter {
         automaticSettingChanged()
     }
 
-    func sessionWillClose(app: AereAppController) {
+    func sessionWillClose() {
         timer?.invalidate()
         timer = nil
         sessionToken = UUID()
@@ -304,7 +299,6 @@ final class BackupCenter {
                 return .failure(error as? BackupError ?? .restoreFailed(error.localizedDescription))
             }
         }.value
-        if case .success = result { lastRequestedRestore = listing.name }
         return result
     }
 
@@ -355,7 +349,6 @@ final class BackupCenter {
 
     private func queue(_ notice: Notice) {
         pendingNotices.append(notice)
-        lastNotice = notice
     }
 
     // MARK: Cards

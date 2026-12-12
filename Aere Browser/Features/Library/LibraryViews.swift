@@ -278,13 +278,6 @@ final class LibraryListView: NSScrollView {
             builtCellCount += 1
         }
     }
-
-    /// Scrolls so entry `index` is in view.
-    func scrollToVisible(index: Int) {
-        guard index >= 0, index < count else { return }
-        content.scrollToVisible(frame(forIndex: index))
-        buildVisibleCells()
-    }
 }
 
 // MARK: - Small pictures
@@ -561,7 +554,6 @@ final class LibraryRowView: PressableRowView {
 
 /// One capture in the grid: its thumbnail and its date. A press selects it (the detail pane shows it larger).
 final class LibraryCaptureCell: PressableRowView {
-    let record: CaptureRecord
     let picture: LibraryPictureView
     private let caption: NSTextField
     var isSelected = false { didSet { needsDisplay = true } }
@@ -570,7 +562,6 @@ final class LibraryCaptureCell: PressableRowView {
     static let size = NSSize(width: 124, height: 104)
 
     init(record: CaptureRecord) {
-        self.record = record
         let identifier = "aere.libraryRow.captures.\(record.id.uuidString)"
         picture = LibraryPictureView(seed: AereTheme.seed(for: identifier))
         caption = ScribbleLabels.body(record.title.isEmpty ? LibraryFormat.date(record.date) : record.title, size: 10.5,

@@ -83,7 +83,6 @@ nonisolated final class TLSFixtureServer: @unchecked Sendable {
 
     init(identity: PrivacyTestCertificates.Identity) { self.identity = identity }
 
-    var baseURL: URL { URL(string: "https://127.0.0.1:\(port)")! }
     var requests: [String] { state.withLock { $0.requests } }
     func requestCount(path: String) -> Int { requests.filter { $0 == path || $0.hasPrefix(path + "?") }.count }
 

@@ -146,13 +146,6 @@ nonisolated final class SpaceSuggestVectorCache: @unchecked Sendable {
         if let made { vectors[text] = made } else { misses.insert(text) }
         return made
     }
-
-    func removeAll() {
-        lock.lock()
-        vectors.removeAll()
-        misses.removeAll()
-        lock.unlock()
-    }
 }
 
 nonisolated enum SpaceSuggestEvaluator {

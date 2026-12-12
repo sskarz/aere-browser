@@ -68,8 +68,6 @@ final class AskSession {
         view.onQuote = { [weak self] index in self?.highlight(index) }
     }
 
-    var phase: AskCardView.Model.Phase { model.phase }
-
     private func publish() {
         guard view.model != model else { return }
         view.apply(model)

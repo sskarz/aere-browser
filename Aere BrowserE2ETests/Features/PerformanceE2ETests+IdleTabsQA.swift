@@ -67,17 +67,6 @@ extension PerformanceE2ETests {
 
     // MARK: Races while an answer is pending
 
-    /// Starts a budget check whose first candidate (`victim`, stopped) is pending, and returns once it was asked.
-    private func pendingCheck(victim: WebKitTab, stopped: inout [pid_t]) async throws {
-        let pid = try qaPID(victim)
-        kill(pid, SIGSTOP)
-        stopped.append(pid)
-        let before = BackgroundTabBudget.shared.budgetChecks
-        let asked = await waitUntil(timeout: 10) { BackgroundTabBudget.shared.budgetChecks > before }
-        XCTAssertTrue(asked, "The budget asked the victim")
-        try await Task.sleep(for: .milliseconds(300))
-    }
-
     /// The tab is selected while the budget's question is in flight; the answer must not sleep a shown tab, and nothing
     /// else is put to sleep for it (the count was recomputed).
     func testSelectingATabWhileTheCheckIsPendingNeverSleepsIt() async throws {

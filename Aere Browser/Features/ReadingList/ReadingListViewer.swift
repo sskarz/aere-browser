@@ -19,7 +19,6 @@ import AppKit
 import WebKit
 
 final class ReadingListViewerCard: OverlayCardView {
-    let record: ReadingListRecord
     let webView: WKWebView
     let noticeLabel: NSTextField
     private(set) var tryAgainButton: ScribbleNSButton!
@@ -39,7 +38,6 @@ final class ReadingListViewerCard: OverlayCardView {
     var allowedMainLoads: [URL] { policy.allowedMainLoads }
 
     init(record: ReadingListRecord, archive: Data, savedAt: Date) {
-        self.record = record
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false

@@ -86,7 +86,6 @@ extension SpaceSwipeE2ETests {
         var consumed: [Bool] = []
         var claims = 0
         var finishes: [SpaceSwipeModel.Finish] = []
-        var lastProgress: CGFloat?
         var maxDisplayProgress: CGFloat = 0
         var outcome: SpaceSwipeModel.Outcome? { finishes.last?.outcome }
         var claimed: Bool { claims > 0 }
@@ -105,7 +104,6 @@ extension SpaceSwipeE2ETests {
             if step.claimedDirection != nil { result.claims += 1 }
             if let finish = step.finish { result.finishes.append(finish) }
             if let p = step.progress {
-                result.lastProgress = p
                 result.maxDisplayProgress = max(result.maxDisplayProgress, abs(p))
             }
         }

@@ -20,7 +20,7 @@ extension MotionE2ETests {
         return layer?.presentation()?.opacity ?? layer?.opacity ?? -1
     }
 
-    func twoPages(_ browser: BrowserWindowController) async throws -> (BrowserTabHandle, BrowserTabHandle, BrowserTabHandle) {
+    func twoPages() async throws -> (BrowserTabHandle, BrowserTabHandle, BrowserTabHandle) {
         let a = try await openTabAndWait(fixtureURL("/page-a"))
         _ = try await js("document.documentElement.style.background='#2a9d3f'; document.body.style.background='#2a9d3f'; 0", in: a)
         let b = try await openTabAndWait(fixtureURL("/page-b"))
@@ -45,7 +45,7 @@ extension MotionE2ETests {
         window.setContentSize(NSSize(width: 1100, height: 760))
         let browser = try browser
         let container = browser.rootView.container
-        let (a, b, _) = try await twoPages(browser)
+        let (a, b, _) = try await twoPages()
         let webA = try webView(of: a), webB = try webView(of: b)
         browser.selectTab(id: a.id)
         AereMotion.finishAll()
@@ -90,7 +90,7 @@ extension MotionE2ETests {
         _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
         let browser = try browser
         let container = browser.rootView.container
-        let (a, b, _) = try await twoPages(browser)
+        let (a, b, _) = try await twoPages()
         browser.selectTab(id: a.id)
         AereMotion.finishAll()
         weak var weakWeb: WKWebView?
@@ -114,7 +114,7 @@ extension MotionE2ETests {
         let browser = try browser
         let workspace = try workspace
         let container = browser.rootView.container
-        let (a, b, c) = try await twoPages(browser)
+        let (a, b, c) = try await twoPages()
         browser.selectTab(id: a.id)
         AereMotion.finishAll()
         // Hibernation by hand.
@@ -151,7 +151,7 @@ extension MotionE2ETests {
         _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
         let browser = try browser
         let container = browser.rootView.container
-        let (a, b, _) = try await twoPages(browser)
+        let (a, b, _) = try await twoPages()
         browser.selectTab(id: a.id)
         AereMotion.finishAll()
         let webA = try webView(of: a)
@@ -176,7 +176,7 @@ extension MotionE2ETests {
         let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
         let browser = try browser
         let container = browser.rootView.container
-        let (a, b, c) = try await twoPages(browser)
+        let (a, b, c) = try await twoPages()
         let webA = try webView(of: a)
         browser.selectTab(id: a.id)
         AereMotion.finishAll()
@@ -212,7 +212,7 @@ extension MotionE2ETests {
         let browser = try browser
         let workspace = try workspace
         let container = browser.rootView.container
-        let (a, b, _) = try await twoPages(browser)
+        let (a, b, _) = try await twoPages()
         let webA = try webView(of: a)
         let home = browser.currentSpace
         let work = try workspace.createSpace(name: "Work", theme: .green)
@@ -256,7 +256,7 @@ extension MotionE2ETests {
         let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
         let browser = try browser
         let container = browser.rootView.container
-        let (a, b, c) = try await twoPages(browser)
+        let (a, b, c) = try await twoPages()
         let webs = [try webView(of: a), try webView(of: b), try webView(of: c)]
         func inWindow() -> Int { webs.filter { $0.window === window }.count }
         for tab in [a, b, c, a, c, b] {
@@ -633,7 +633,7 @@ extension MotionE2ETests {
             let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", appearance, "--reduce-motion"])
             let browser = try browser
             let root = browser.rootView
-            let (a, b, _) = try await twoPages(browser)
+            let (a, b, _) = try await twoPages()
             func duration(_ layer: CALayer?, _ key: String) -> TimeInterval? {
                 (layer?.animation(forKey: key) as? CABasicAnimation)?.duration
             }

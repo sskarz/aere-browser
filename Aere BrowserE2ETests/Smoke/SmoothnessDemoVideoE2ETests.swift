@@ -166,8 +166,6 @@ final class SmoothnessDemoVideoE2ETests: AereE2ETestCase {
         XCTAssertTrue(ok, message)
     }
 
-    private func easeOut(_ t: CGFloat) -> CGFloat { CGFloat(AereMotion.Curve.fastStart.value(at: Double(t))) }
-
     // MARK: a. Sidebar collapse and expand
 
     private func sectionSidebarCollapse() async throws {

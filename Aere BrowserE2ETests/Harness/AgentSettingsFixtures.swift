@@ -182,7 +182,6 @@ final class FakeGrantsSource: AgentGrantEditing, AgentAuditReading {
     private(set) var cleared = 0
     private(set) var clearedSince: [Date?] = []
     private(set) var exports = 0
-    let profile = UUID()
 
     init(grants: [AgentStoredGrant] = [], audit: [AgentAuditEntry] = []) {
         stored = grants

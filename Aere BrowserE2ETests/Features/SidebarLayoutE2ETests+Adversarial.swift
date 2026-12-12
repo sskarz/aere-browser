@@ -675,15 +675,6 @@ extension SidebarLayoutE2ETests {
         try XCTUnwrap(driver.findView(identifier: "aere.tabRow.\(id.uuidString)", in: window) as? TabRowView, "No row for \(id)")
     }
 
-    @discardableResult
-    func load(_ path: String, title: String, in tab: BrowserTabHandle, secondary: Bool = false) async -> Bool {
-        tab.load(fixtureURL(path, secondary: secondary))
-        return await waitUntil(timeout: 10) {
-            !tab.state.isLoading && tab.state.title == title
-                && tab.state.url?.path() == URL(string: "http://x\(path)")?.path()
-        }
-    }
-
     /// A real mouse-moved event at `point` (root-view coordinates) through the window.
     func movePointer(to point: NSPoint, in browser: BrowserWindowController) {
         let root = browser.rootView
@@ -702,12 +693,6 @@ extension SidebarLayoutE2ETests {
         window.layoutIfNeeded()
         let local = point ?? NSPoint(x: view.bounds.midX, y: view.bounds.midY)
         driver.clickInWindow(at: view.convert(local, to: nil), in: window)
-    }
-
-    func play(_ tab: BrowserTabHandle) async throws {
-        _ = try await evaluateJavaScript("document.querySelector('#play-audio').click(); 0", in: webView(of: tab))
-        let playing = await waitUntil(timeout: 8) { tab.state.media?.isPlaying == true }
-        XCTAssertTrue(playing, "The audio fixture plays")
     }
 
     func overlayCardFrame(_ browser: BrowserWindowController) throws -> NSRect {

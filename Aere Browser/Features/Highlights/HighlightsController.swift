@@ -24,10 +24,7 @@ final class HighlightsController: AerePageFeature {
     /// What one tab's page reported.
     final class TabState {
         weak var tab: WebKitTab?
-        /// The page the script last said hello from (http(s), same origin as the frame).
-        var url: URL?
         var pageKey: String?
-        var title = ""
         var found: Set<UUID> = []
         var missing: Set<UUID> = []
         /// The page has a non-empty selection outside a form field (the "Highlight" menu item).
@@ -86,7 +83,6 @@ final class HighlightsController: AerePageFeature {
         state.missing = []
         state.hasSelection = false
         state.contextID = nil
-        state.url = nil
         state.pageKey = nil
         state.lastSeenKey = tab.webView?.url.flatMap(HighlightPageKey.key(for:))
         // Warm the page's list so the script's hello is answered from memory.
@@ -311,7 +307,6 @@ final class HighlightsController: AerePageFeature {
         case "hello":
             guard let url = pageURL(body["url"], frame: frame, webView: webView), let key = HighlightPageKey.key(for: url)
             else { return reject() }
-            state.url = url
             state.pageKey = key
             state.lastSeenKey = tab.state.url.flatMap(HighlightPageKey.key(for:)) ?? key
             state.found = []
@@ -410,7 +405,6 @@ final class HighlightsController: AerePageFeature {
                 update(twin)
             }
             state.pageKey = key
-            state.url = url
             state.found.insert(twin.id)
             lastCreated = twin.id
             return ["id": twin.id.uuidString, "color": colour.rawValue]
@@ -427,7 +421,6 @@ final class HighlightsController: AerePageFeature {
                                      suffix: suffix, color: colour, note: "",
                                      createdAt: Date())
         state.pageKey = key
-        state.url = url
         guard add(record, profile: tab.profile) else { return ["error": "limit"] }
         state.found.insert(record.id)
         lastCreated = record.id

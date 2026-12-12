@@ -21,8 +21,6 @@ import AppKit
 
 @MainActor
 final class SpaceSuggestController: WorkspaceObserver {
-    /// How long a banner's buttons ignore presses (the guarded-card rule): a page can't aim a click at it.
-    static var answerDelay: TimeInterval { TabNoticeView.answerDelay }
     /// Seconds the "Moved to …" toast stays.
     static var movedToastSeconds: TimeInterval = 8
     /// Tests: replaces the embedder (otherwise `HistoryVectorIndex.embedderOverride`, `FakePageEmbedder` under tests, else

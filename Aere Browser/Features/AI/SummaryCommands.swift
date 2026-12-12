@@ -84,7 +84,6 @@ final class SummarySession {
     private let startURL: URL?
     private var urlWatch: ObservationLoop?
     private(set) var isEnded = false
-    private(set) var page: AIPageText?
     /// The page's target moved (navigation): the window closes the card.
     var onTargetLost: (() -> Void)?
 
@@ -141,9 +140,6 @@ final class SummarySession {
         urlWatch = nil
     }
 
-    var bullets: [String] { model.bullets }
-    var phase: SummaryCard.Model.Phase { model.phase }
-
     private func publish() {
         guard !isEnded, card.model != model else { return }
         card.apply(model)
@@ -177,7 +173,6 @@ final class SummarySession {
             return
         }
         guard !Task.isCancelled, !isEnded, !tab.isClosed else { return }
-        self.page = page
         if let refusal = service.refusal(for: .summarise, isIncognito: isIncognito, language: page.language) {
             state?.refusedSummariseRequests += 1
             fail(refusal)

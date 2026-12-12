@@ -278,8 +278,6 @@ final class DownloadFlightView: FlippedDrawnView {
         self.link = link
     }
 
-    var isRunning: Bool { link != nil }
-
     @objc private func tick(_ link: CADisplayLink) {
         let t = CACurrentMediaTime() - startTime
         if t >= Self.flyEnd { land() }

@@ -238,13 +238,6 @@ final class TabTitleCenter {
         TabTitleIO.queue.sync {}
     }
 
-    /// Tests: forget everything held in memory for this workspace (the next `sync` reloads from disk).
-    func teardown() {
-        flush()
-        cancelAutomatic()
-        autoLoops.removeAll()
-    }
-
     // MARK: The model
 
     /// Asks the model about `jobs` in batches of `TabTitleTidier.maxTabsPerCall` and calls `apply` for every VALID answer

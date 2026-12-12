@@ -82,12 +82,6 @@ nonisolated enum CRXVerifier {
         return Verified(extensionID: id, archive: archive)
     }
 
-    /// The extension id of a public key (DER SubjectPublicKeyInfo): its SHA-256's first 16 bytes, each nibble
-    /// written as a letter a–p.
-    static func extensionID(publicKey: Data) -> String {
-        letters(Data(SHA256.hash(data: publicKey).prefix(16)))
-    }
-
     static func letters(_ bytes: Data) -> String {
         let alphabet = Array("abcdefghijklmnop")
         return String(bytes.flatMap { [alphabet[Int($0 >> 4)], alphabet[Int($0 & 0x0F)]] })

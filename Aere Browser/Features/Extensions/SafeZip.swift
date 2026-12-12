@@ -51,7 +51,6 @@ nonisolated enum SafeZip {
     struct Entry {
         var name: String
         var method: UInt16
-        var flags: UInt16
         var crc: UInt32
         var compressedSize: UInt64
         var uncompressedSize: UInt64
@@ -143,7 +142,7 @@ nonisolated enum SafeZip {
             total += uncompressed
             guard total <= maxTotalSize else { throw Failure.tooLarge("over 128 MB unpacked") }
             guard seen.insert(name.lowercased()).inserted else { throw Failure.damaged("“\(name)” appears twice") }
-            entries.append(Entry(name: name, method: method, flags: flags, crc: crc, compressedSize: compressed,
+            entries.append(Entry(name: name, method: method, crc: crc, compressedSize: compressed,
                                  uncompressedSize: uncompressed, localHeaderOffset: localOffset))
         }
         return entries

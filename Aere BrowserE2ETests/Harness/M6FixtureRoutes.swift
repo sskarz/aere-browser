@@ -3,7 +3,7 @@ import Foundation
 /// M6 fixture routes (TEST_INFRA E14, E15, E20–E22): Air Traffic Control targets, content-blocking
 /// resources, the Boost target page, the extension target page and the Easel clip target.
 extension LocalHTTPFixtureServer {
-    nonisolated func m6Response(for request: RecordedRequest, query: [String: String], token: Int) -> HTTPResponse? {
+    nonisolated func m6Response(for request: RecordedRequest, token: Int) -> HTTPResponse? {
         switch request.path {
         // E20 — Air Traffic Control: plain pages whose titles say which rule should have caught them.
         case "/atc/work", "/atc/personal", "/docs/guide", "/ticket-4291":

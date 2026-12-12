@@ -231,8 +231,6 @@ final class ReadmeMediaE2ETests: AereE2ETestCase {
         try await steps(seconds ?? kind.duration * 2, panels: panels) { AereMotion.advanceAll(toFraction: $0) }
     }
 
-    private func ease(_ t: CGFloat) -> CGFloat { t < 0.5 ? 2 * t * t : 1 - pow(-2 * t + 2, 2) / 2 }
-
     private func mouse(_ type: NSEvent.EventType, at point: NSPoint, modifiers: NSEvent.ModifierFlags = []) {
         if let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: modifiers,
                                           timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,

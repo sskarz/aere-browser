@@ -87,13 +87,6 @@ extension SpaceSwitchE2ETests {
         scroll(window, at: sidebarPoint(browser), dx: 0, phase: 4)
     }
 
-    /// A whole swipe that switches: held, released, the settle landed.
-    private func swipe(_ window: NSWindow, _ browser: BrowserWindowController, step: Int32) {
-        swipeHeld(window, browser, step: step, steps: 14)
-        release(window, browser)
-        browser.spaceSlide.advance(toFraction: 1)
-    }
-
     private func isInPreview(_ tab: WebKitTab, _ browser: BrowserWindowController) -> Bool {
         tab.webView.map { $0.isDescendant(of: browser.rootView.container.previewPane) } ?? false
     }

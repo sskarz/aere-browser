@@ -46,8 +46,6 @@ final class NowPlayingController {
     private var recency: [UUID: (tab: WeakTab, order: Int)] = [:]
     private var counter = 0
     private var installed = false
-    /// (Tests) The last script result of a command ("play", "pause", "ok", "unsupported", ...).
-    private(set) var lastCommandResult: String?
 
     private final class WeakTab {
         weak var tab: WebKitTab?
@@ -75,14 +73,10 @@ final class NowPlayingController {
         publish()
     }
 
-    /// Republishes (e.g. the favicon arrived after playback started).
-    func refresh() { publish() }
-
     /// Forgets everything (test session teardown).
     func reset() {
         recency.removeAll()
         activeTab = nil
-        lastCommandResult = nil
         publish()
     }
 
@@ -156,10 +150,8 @@ final class NowPlayingController {
             }
             script = "return window.__aereMedia.sessionAction('\(command == .nextTrack ? "nexttrack" : "previoustrack")');"
         }
-        tab.callInAereWorld(script) { [weak self] result in
-            let text = result as? String
-            self?.lastCommandResult = text
-            completion?(text)
+        tab.callInAereWorld(script) { result in
+            completion?(result as? String)
         }
         return .success
     }

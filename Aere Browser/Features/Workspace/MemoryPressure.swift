@@ -40,7 +40,6 @@ protocol MemoryPressureSource: AnyObject {
     var currentLevel: MemoryPressureLevel { get }
     /// Starts delivering level changes on the main actor.
     func start(_ handler: @escaping @MainActor (MemoryPressureLevel) -> Void)
-    func stop()
 }
 
 /// macOS's memory-pressure notifications: a `DispatchSource` memory-pressure source on the main queue, and the
@@ -73,11 +72,6 @@ final class SystemMemoryPressureSource: MemoryPressureSource {
         source.activate()
         self.source = source
     }
-
-    func stop() {
-        source?.cancel()
-        source = nil
-    }
 }
 
 /// Tests' source: nothing happens until a test calls `simulate(_:)`.
@@ -86,7 +80,6 @@ final class SimulatedMemoryPressureSource: MemoryPressureSource {
     private var handler: (@MainActor (MemoryPressureLevel) -> Void)?
 
     func start(_ handler: @escaping @MainActor (MemoryPressureLevel) -> Void) { self.handler = handler }
-    func stop() { handler = nil }
 
     /// Reports `level` as if macOS had (the follow-up batches read it as the current level too).
     func simulate(_ level: MemoryPressureLevel) {
@@ -131,12 +124,6 @@ final class MemoryPressureUnloader {
 
     func start() {
         source.start { [weak self] level in self?.pressureChanged(level) }
-    }
-
-    func stop() {
-        source.stop()
-        timer?.invalidate()
-        timer = nil
     }
 
     /// Forgets the level, the timer and the record (a new test session).

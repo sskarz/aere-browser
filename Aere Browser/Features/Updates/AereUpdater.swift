@@ -169,7 +169,7 @@ extension AereUpdateDriver: SPUUserDriver {
 
     func showInstallingUpdate(withApplicationTerminated applicationTerminated: Bool,
                               retryTerminatingApplication: @escaping () -> Void) {
-        center.showInstalling(retry: retryTerminatingApplication)
+        center.showInstalling()
     }
 
     func showUpdateInstalledAndRelaunched(_ relaunched: Bool, acknowledgement: @escaping () -> Void) {

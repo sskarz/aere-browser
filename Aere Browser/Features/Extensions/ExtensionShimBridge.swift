@@ -156,14 +156,12 @@ final class ExtensionShimBridge {
     // MARK: - Offscreen State
     private final class OffscreenSession {
         let recordID: UUID
-        let contextKey: ObjectIdentifier
         let webView: WKWebView
         let delegate: OffscreenNavigationDelegate
         var timeoutTask: Task<Void, Never>?
 
-        init(recordID: UUID, contextKey: ObjectIdentifier, webView: WKWebView, delegate: OffscreenNavigationDelegate) {
+        init(recordID: UUID, webView: WKWebView, delegate: OffscreenNavigationDelegate) {
             self.recordID = recordID
-            self.contextKey = contextKey
             self.webView = webView
             self.delegate = delegate
         }
@@ -392,8 +390,7 @@ final class ExtensionShimBridge {
         sidePanelStates[extensionID]?.openPanelOnActionClick ?? false
     }
 
-    func openSidePanelFromAction(for extensionID: UUID, context: WKWebExtensionContext,
-                                 tab: WebKitTab?, in browser: BrowserWindowController) {
+    func openSidePanelFromAction(for extensionID: UUID, context: WKWebExtensionContext, in browser: BrowserWindowController) {
         guard let record = manager?.workspace?.extensions.record(extensionID), record.isEnabled else { return }
         _ = openSidePanel(
             record: record,
@@ -446,7 +443,7 @@ final class ExtensionShimBridge {
         }
     }
 
-    func handleConnect(port: WKWebExtension.MessagePort, controller: WKWebExtensionController,
+    func handleConnect(port: WKWebExtension.MessagePort,
                        context: WKWebExtensionContext, completionHandler: @escaping ((any Error)?) -> Void) {
         guard let manager,
               let recordID = UUID(uuidString: context.uniqueIdentifier),
@@ -676,7 +673,7 @@ final class ExtensionShimBridge {
                     }
                 }
             }
-            let session = OffscreenSession(recordID: record.id, contextKey: contextKey, webView: webView, delegate: delegate)
+            let session = OffscreenSession(recordID: record.id, webView: webView, delegate: delegate)
             offscreenSessions[contextKey] = session
             webView.navigationDelegate = delegate
 

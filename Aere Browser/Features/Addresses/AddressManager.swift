@@ -35,7 +35,6 @@ final class AddressSaveOffer: Identifiable, CustomStringConvertible, CustomDebug
     /// What is saved on Save / Update (for an update: the saved address with the new values written over it).
     let address: SavedAddress
     private var handler: ((AddressSaveOffer, Answer) -> Void)?
-    private(set) var answer: Answer?
 
     fileprivate init(kind: Kind, origin: String, address: SavedAddress, handler: @escaping (AddressSaveOffer, Answer) -> Void) {
         self.kind = kind
@@ -57,7 +56,6 @@ final class AddressSaveOffer: Identifiable, CustomStringConvertible, CustomDebug
     func respond(_ answer: Answer) {
         guard let handler else { return }
         self.handler = nil
-        self.answer = answer
         handler(self, answer)
     }
 

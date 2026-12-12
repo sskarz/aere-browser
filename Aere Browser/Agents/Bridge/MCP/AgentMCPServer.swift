@@ -50,7 +50,6 @@ final class AgentMCPServer {
     private(set) var inputHasEnded = false
     private(set) var clientName: String?
     private(set) var clientVersion: String?
-    private(set) var negotiatedVersion: String?
     private var consent: Task<AgentBridgeConsent.Answer, Never>?
     private(set) var session: (any AgentSessionHandle)?
     /// (Phase 5) The Agent pane's chat this connection belongs to (its key came in the hello): the session is the chat's own,
@@ -165,7 +164,6 @@ final class AgentMCPServer {
     private func initialize(_ id: Any, _ params: [String: Any]) {
         let asked = params["protocolVersion"] as? String
         let version = asked.flatMap { Self.protocolVersions.contains($0) ? $0 : nil } ?? Self.protocolVersions[0]
-        negotiatedVersion = version
         // The name the user was asked about stays the session's name: a later initialize can't rename the client.
         if consent == nil, let info = params["clientInfo"] as? [String: Any] {
             clientName = info["name"] as? String

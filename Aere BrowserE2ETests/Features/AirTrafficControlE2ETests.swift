@@ -431,8 +431,6 @@ final class AirTrafficControlE2ETests: AereE2ETestCase {
 
     private var scratch: URL!
 
-    private func text(_ files: [String: String]) -> [String: Data] { files.mapValues { Data($0.utf8) } }
-
     // MARK: 6. ATC in-app links
 
     private func m15b_InAppRoutingIgnoresNonWebLinksScriptPopupsLookalikesHomeRulesAndDeletedSpaces() async throws {

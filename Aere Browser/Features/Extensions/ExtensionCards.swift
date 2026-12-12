@@ -217,7 +217,6 @@ final class ExtensionRowView: FlippedView {
 
 /// One curated recommended extension row in `ExtensionsManagerCard`.
 final class RecommendedExtensionRowView: FlippedView {
-    let extensionItem: RecommendedExtension
     let installButton: ScribbleNSButton
     private let nameLabel: NSTextField
     private let subtitleLabel: NSTextField
@@ -226,7 +225,6 @@ final class RecommendedExtensionRowView: FlippedView {
     static let height: CGFloat = 38
 
     init(extensionItem: RecommendedExtension, isInstalled: Bool) {
-        self.extensionItem = extensionItem
         installButton = .make(
             isInstalled ? "Installed" : "Install",
             identifier: "aere.extensionRecommendedInstall.\(extensionItem.id)",

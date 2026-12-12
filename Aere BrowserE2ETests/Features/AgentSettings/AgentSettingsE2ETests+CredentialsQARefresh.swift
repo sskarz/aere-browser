@@ -1,5 +1,4 @@
 import AereAgentKit
-@testable import Aere_Browser
 import Foundation
 import os
 import XCTest
@@ -13,7 +12,6 @@ final class RotatingTokenServer: @unchecked Sendable {
         var delay: TimeInterval = 0
         var hits = 0
         var issued = 0
-        var presented: [String] = []
     }
     private let state = OSAllocatedUnfairLock(initialState: State())
     let server: LocalHTTPFixtureServer
@@ -25,7 +23,6 @@ final class RotatingTokenServer: @unchecked Sendable {
 
     var tokenURL: URL { server.primaryBaseURL.appendingPathComponent("rotating/token") }
     var hits: Int { state.withLock { $0.hits } }
-    var presented: [String] { state.withLock { $0.presented } }
     var valid: Set<String> { state.withLock { $0.valid } }
     var mode: Mode {
         get { state.withLock { $0.mode } }
@@ -45,7 +42,6 @@ final class RotatingTokenServer: @unchecked Sendable {
         }
         let outcome: (mode: Mode, delay: TimeInterval, access: String?, refresh: String?) = state.withLock { state in
             state.hits += 1
-            state.presented.append(body["refresh_token"] ?? "")
             switch state.mode {
             case .reject: return (.reject, state.delay, nil, nil)
             case .fail500: return (.fail500, state.delay, nil, nil)

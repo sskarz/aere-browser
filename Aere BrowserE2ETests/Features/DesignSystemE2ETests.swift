@@ -1,4 +1,3 @@
-@testable import Aere_Browser
 import AppKit
 import Foundation
 import XCTest

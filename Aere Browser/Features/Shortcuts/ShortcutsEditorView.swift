@@ -28,7 +28,6 @@ extension AereSettingsPaneView: AereSettingsPage {}
 
 /// One shortcut's key field. Click to record; the next key press (with ⌘ or ⌃) is offered to the editor.
 final class ShortcutRecorderView: ScribbleDrawnView {
-    let shortcut: BrowserShortcut
     /// A combo was pressed (the editor decides whether it is taken).
     var onRecord: ((KeyCombo) -> Void)?
     /// ⌫ / ⌦ while recording: remove the shortcut.
@@ -56,7 +55,6 @@ final class ShortcutRecorderView: ScribbleDrawnView {
     private var heldModifiers: KeyCombo.Modifiers = [] { didSet { needsDisplay = true } }
 
     init(shortcut: BrowserShortcut) {
-        self.shortcut = shortcut
         super.init(frame: .zero)
         ScribbleLabels.identify(self, "aere.shortcutsEditor.recorder.\(shortcut.id)", label: "\(shortcut.title) shortcut")
         setAccessibilityElement(true)

@@ -75,8 +75,6 @@ nonisolated enum FilterListConverter {
         var skipped: [String: Int] = [:]
 
         var skippedTotal: Int { skipped.values.reduce(0, +) }
-        /// WebKit rules this output becomes.
-        var ruleCount: Int { blocking.count + exceptions.count + cosmetic.count }
     }
 
     /// The address a rule's URL pattern is matched against: the URL as written, with "/" for an empty path (as

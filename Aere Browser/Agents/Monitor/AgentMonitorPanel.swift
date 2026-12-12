@@ -82,7 +82,6 @@ enum AgentMonitorLayout {
 
 @MainActor
 final class AgentMonitorPanel: NSPanel {
-    let isTesting: Bool
     let root = AgentMonitorRootView()
     let card = AgentMonitorCardView()
     let pill = AgentMonitorPillView()
@@ -101,7 +100,6 @@ final class AgentMonitorPanel: NSPanel {
     private var swallowingClick = false
 
     init(isTesting: Bool) {
-        self.isTesting = isTesting
         cardOverlay = AgentMonitorFactory.makeAttentionOverlay()
         pillOverlay = AgentMonitorFactory.makeAttentionOverlay()
         outset = max(0, type(of: cardOverlay).outset)

@@ -81,7 +81,6 @@ nonisolated struct SpaceRGB: Hashable, Sendable {
     var hexString: String { String(format: "#%06X", hex) }
 
     var cgColor: CGColor { CGColor(srgbRed: r, green: g, blue: b, alpha: 1) }
-    var nsColor: NSColor { NSColor(srgbRed: r, green: g, blue: b, alpha: 1) }
 }
 
 nonisolated struct SpaceColor: Codable, Hashable, Sendable {

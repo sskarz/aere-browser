@@ -101,12 +101,6 @@ nonisolated final class AnswerVectorCache: @unchecked Sendable {
         vectors = vectors.filter { texts.contains($0.key) }
         lock.unlock()
     }
-
-    var count: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return vectors.count
-    }
 }
 
 // MARK: - Result

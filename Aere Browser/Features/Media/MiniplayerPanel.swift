@@ -98,8 +98,6 @@ final class MiniplayerPanel: NSPanel {
     var minimizeButton: ScribbleIconButton { cardView.hudContainer.minimizeButton }
     var backToTabButton: ScribbleIconButton { cardView.hudContainer.backToTabButton }
     var playPauseButton: ScribbleIconButton { cardView.hudContainer.playPauseButton }
-    var skipBackButton: MiniplayerSkipButton { cardView.hudContainer.skipBackButton }
-    var skipForwardButton: MiniplayerSkipButton { cardView.hudContainer.skipForwardButton }
     var muteButton: ScribbleIconButton { cardView.hudContainer.muteButton }
     var scrubBar: MiniplayerScrubBarView { cardView.hudContainer.scrubBar }
 

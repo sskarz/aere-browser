@@ -33,8 +33,6 @@ nonisolated struct AgentControlState: Equatable, Sendable {
 }
 
 extension TabWebState {
-    var isAgentControlled: Bool { agentControl != nil }
-
     /// (Review round 2026-12-11, #1696) Whether the agent rules let hibernation, the background-tab budget, the glance
     /// rule, the 30-minute sweep and memory pressure unload this tab: any tab no session holds, and an agent tab once
     /// its hold (`agentAwakeUntil`: a call on it, the session's current tab, then `AgentSleepRules.untouchedSeconds`)

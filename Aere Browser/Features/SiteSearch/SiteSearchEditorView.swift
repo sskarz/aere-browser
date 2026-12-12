@@ -150,8 +150,6 @@ final class SiteSearchEditorView: ScribbleDrawnView, AereSettingsPage {
 
     override var isFlipped: Bool { true }
 
-    func row(forKeyword keyword: String) -> SiteSearchRowView? { rows.first { $0.engine.keyword == keyword } }
-
     /// Rebuilds the rows from the saved list.
     func refresh() {
         let engines = AereSettings.shared.siteSearch.engines

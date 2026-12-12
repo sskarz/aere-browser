@@ -315,8 +315,8 @@ extension BrowserWindowController {
             ReadingList.delete(entry.record)
             card.setNotice("Deleted “\(entry.record.title)” from the Reading List")
         }
-        actions.openEasel = { [weak self, weak card] entry in self?.openFromLibrary(id: entry.id, archived: entry.place == .archived, card: card) }
-        actions.openNote = { [weak self, weak card] entry in self?.openFromLibrary(id: entry.id, archived: entry.place == .archived, card: card) }
+        actions.openEasel = { [weak self, weak card] entry in self?.openFromLibrary(id: entry.id, card: card) }
+        actions.openNote = { [weak self, weak card] entry in self?.openFromLibrary(id: entry.id, card: card) }
         // (QA, #597) Where the item is NOW decides how it is deleted, not where the row saw it when the card opened: an
         // Easel archived elsewhere is still in the archive, one restored elsewhere is live again.
         actions.deleteEasel = { [weak self, weak card] entry in
@@ -388,7 +388,7 @@ extension BrowserWindowController {
 
     /// Opens an Easel or Note from the Library: a live one is selected (its Space shown first), an archived one is
     /// restored into the current Space through the same path as the archive drawer.
-    private func openFromLibrary(id: UUID, archived: Bool, card: LibraryCard?) {
+    private func openFromLibrary(id: UUID, card: LibraryCard?) {
         // (QA, #597) What the item is now decides: an item restored elsewhere is live, one archived elsewhere is restored.
         if workspace.items[id] != nil, reveal(itemID: id) {
             dismissOverlay()

@@ -166,7 +166,6 @@ final class AgentPaneChat {
     }
 
     var isRunning: Bool { phase == .running }
-    var isClosed: Bool { phase == .closed }
 
     // MARK: Start
 
@@ -277,13 +276,8 @@ final class AgentPaneChat {
         if let client { Task { for request in waiting { await client.respond(to: request.id, with: .cancelled) } } }
     }
 
-    /// The person's answer on the permission card (for the question on screen; the next one, if any, shows next).
-    func answerPermission(optionID: String) {
-        answerPermission(requestID: pendingPermission?.id, optionID: optionID)
-    }
-
-    /// Answers `requestID` only if it is still the question on screen (a card answering a question that was replaced
-    /// or already answered does nothing).
+    /// The person's answer on the permission card: answers `requestID` only if it is still the question on screen (a
+    /// card answering a question that was replaced or already answered does nothing; the next one, if any, shows next).
     func answerPermission(requestID: String?, optionID: String) {
         guard let request = permissionQueue.first, request.id == requestID, let client else { return }
         permissionQueue.removeFirst()

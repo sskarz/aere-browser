@@ -69,10 +69,6 @@ extension AgentSettingsE2ETests {
         try XCTUnwrap(driver.findView(identifier: "aere.settings.page.agents", in: window) as? AgentsSettingsPageView)
     }
 
-    func press(_ id: String, in window: NSWindow, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertTrue(driver.pressElement(identifier: id, in: window), "Press \(id)", file: file, line: line)
-    }
-
     func pause(_ seconds: TimeInterval) async {
         try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
     }

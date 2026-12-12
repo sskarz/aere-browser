@@ -346,7 +346,6 @@ final class EaselCanvasView: FlippedView, NSTextFieldDelegate {
     }
 
     func zoomIn() { zoomStep(1) }
-    func zoomOut() { zoomStep(-1) }
     func resetZoom() { zoomStep(0) }
 
     /// Where the zoom is heading (the current zoom when nothing is animating).

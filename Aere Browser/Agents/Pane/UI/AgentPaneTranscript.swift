@@ -152,13 +152,11 @@ final class AgentPaneFileChip: FlippedDrawnView {
     let removeButton = NSButton(title: "", target: nil, action: nil)
     private let name = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 11.5, weight: .semibold), selectable: false)
     private let detail = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 10), swatch: .inkSecondary, selectable: false)
-    private let removable: Bool
     var onRemove: ((UUID) -> Void)?
     static let height: CGFloat = 40
 
     init(attachment: AgentPaneAttachment, identifier: String, removable: Bool) {
         self.attachment = attachment
-        self.removable = removable
         super.init(frame: .zero)
         ScribbleLabels.identify(self, identifier, label: attachment.name)
         setAccessibilityElement(true)

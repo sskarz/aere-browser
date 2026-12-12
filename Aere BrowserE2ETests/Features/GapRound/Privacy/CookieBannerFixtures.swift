@@ -1,4 +1,3 @@
-@testable import Aere_Browser
 import Foundation
 
 /// (Privacy round 2026-12-10) Invented pages that imitate the DOM markers of the consent platforms the cookie-banner

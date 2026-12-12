@@ -386,18 +386,14 @@ final class AddressesCard: OverlayCardView {
 
 /// One saved address: the name, "street, city, country" under it, edit and delete.
 final class AddressRowView: NSView {
-    let address: SavedAddress
     let titleLabel: NSTextField
     let detailLabel: NSTextField
     let editButton: ScribbleIconButton
     let deleteButton: ScribbleIconButton
-    let isArmed: Bool
     var onEdit: (() -> Void)?
     var onDelete: (() -> Void)?
 
     init(index: Int, address: SavedAddress, isArmed: Bool) {
-        self.address = address
-        self.isArmed = isArmed
         titleLabel = ScribbleLabels.body(address.title, size: 13, swatch: .ink, weight: .medium)
         titleLabel.lineBreakMode = .byTruncatingTail
         var detail = address.summary

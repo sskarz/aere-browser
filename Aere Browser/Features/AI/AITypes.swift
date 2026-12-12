@@ -75,22 +75,6 @@ nonisolated enum AIFeature: String, CaseIterable, Sendable, Equatable, Hashable 
         case .spaceSuggest: "Suggest a better Space for new tabs (on power or battery ≥ 50 %)"
         }
     }
-
-    var detail: String? {
-        switch self {
-        case .historyPageText: "Helps History search by meaning. Stays on this Mac and is cleared with History."
-        case .tidyTabs: "Groups tabs into folders when you ask."
-        case .summarise: "Summarises the page you are on when you ask (⌥⌘S)."
-        case .askPage: "Answers questions about a page from the find bar."
-        case .linkPreview: "Previews a link when you hover over it holding ⇧."
-        case .historySearch: "Remembers the titles of pages you visit, on this Mac, so History and the Command Bar can find a page by what it is about. Cleared with History."
-        case .tidyTitles: "Shortens tab titles when you ask. A tab's own title comes back when its page changes, or with Undo."
-        case .tidyTitlesAutomatic: "Shortens the titles of new pages as they load."
-        case .tidyDownloads: "Renames finished downloads from their address and the page they came from. Undo keeps the original name."
-        case .askTabsHistory: "Finds your open tabs and pages in History by what they are about, on this Mac. Needs History search by meaning for History."
-        case .spaceSuggest: "When a new tab fits another Space better, offers to move it there. Never moves a tab by itself."
-        }
-    }
 }
 
 // MARK: - Availability and failures

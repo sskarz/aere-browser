@@ -99,11 +99,6 @@ extension BrowserShortcut {
         }
     }
 
-    init?(id: String) {
-        guard let found = Self.all.first(where: { $0.id == id }) else { return nil }
-        self = found
-    }
-
     /// The editor's label.
     var title: String {
         switch self {

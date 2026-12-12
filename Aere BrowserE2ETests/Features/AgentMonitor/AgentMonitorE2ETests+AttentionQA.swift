@@ -239,19 +239,19 @@ extension AgentMonitorE2ETests {
         batch.steps = [step(.type, ref: "t1", text: secrets[0]), fill]
         for item in [step(.type, ref: "t1", text: secrets[0]), fill, batch] {
             _ = try? await session.perform(item)
-            scanForSecrets(secrets, session: session)
+            scanForSecrets(secrets)
         }
         _ = try? await session.perform(step(.type, ref: "p1", text: secrets[2]))
-        scanForSecrets(secrets, session: session)
+        scanForSecrets(secrets)
         _ = try? await session.navigate("http://\(secrets[5]):pw@127.0.0.1:\(fixtureURL("/").port ?? 80)/\(secrets[4])?q=\(secrets[3])",
                                         tab: AgentTabID(tab.id), newTab: false)
-        scanForSecrets(secrets, session: session)
+        scanForSecrets(secrets)
         _ = try? await session.perform(step(.handoff))
-        scanForSecrets(secrets, session: session)
+        scanForSecrets(secrets)
         XCTAssertFalse(try recording.posted.isEmpty)
     }
 
-    func scanForSecrets(_ secrets: [String], session: AgentSession, file: StaticString = #filePath, line: UInt = #line) {
+    func scanForSecrets(_ secrets: [String], file: StaticString = #filePath, line: UInt = #line) {
         var strings: [String] = []
         for e in AgentMonitorCenter.shared.entries {
             strings += [e.caption, e.agentName]

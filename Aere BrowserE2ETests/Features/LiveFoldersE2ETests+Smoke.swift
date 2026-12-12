@@ -8,8 +8,6 @@ import XCTest
 /// server; creation goes through the real card with real key events, refreshes through the real context menu.
 @MainActor
 extension LiveFoldersE2ETests {
-    private var app: AereAppController { AereAppController.shared }
-
     private func unreadDots(in window: NSWindow) -> [NSView] {
         dotViews(prefix: "aere.liveFolderUnreadDot", in: window).filter { !$0.isHidden }
     }

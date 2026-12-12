@@ -132,7 +132,6 @@ final class NoteToolButton: ScribbleDrawnButton {
 }
 
 final class NoteEditorView: FlippedDrawnView, NSTextViewDelegate, NSTextFieldDelegate {
-    let noteID: UUID
     let textView = NoteTextView.make()
     private let scrollView = NSScrollView()
 
@@ -183,8 +182,7 @@ final class NoteEditorView: FlippedDrawnView, NSTextViewDelegate, NSTextFieldDel
     /// Saves made (tests: one per debounce, not one per key).
     private(set) var saveCount = 0
 
-    init(noteID: UUID, document: NoteDocument, isUnreadable: Bool = false) {
-        self.noteID = noteID
+    init(document: NoteDocument, isUnreadable: Bool = false) {
         lastSaved = document
         linkApplyButton = ScribbleNSButton.make("Apply", identifier: "aere.note.linkApplyButton", target: nil, action: nil)
         linkRemoveButton = ScribbleNSButton.make("Remove", identifier: "aere.note.linkRemoveButton", target: nil, action: nil)
@@ -262,11 +260,6 @@ final class NoteEditorView: FlippedDrawnView, NSTextViewDelegate, NSTextFieldDel
         load(document)
         updateToolbar()
     }
-
-    var document: NoteDocument { textView.currentDocument() }
-
-    /// The text as it stands in the view (tests and the title).
-    var plainText: String { textView.string }
 
     func textDidChange(_ notification: Notification) {
         guard !isLoading else { return }

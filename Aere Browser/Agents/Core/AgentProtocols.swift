@@ -89,17 +89,6 @@ extension AgentDriving {
         try await read(tab, mode: mode, ref: ref, allowedFrameOrigins: nil)
     }
 
-    /// Every frame's text (no frame filter). (`AgentDriver`'s own two-argument `find` / `batch`, called on the concrete
-    /// type, keep the tab's last filter instead.)
-    func find(_ tab: AgentTabID, query: String) async throws -> AgentSnapshot {
-        try await find(tab, query: query, allowedFrameOrigins: nil)
-    }
-
-    /// Every frame's text (no frame filter).
-    func batch(_ tab: AgentTabID, steps: [AgentStep]) async throws -> AgentActionReply {
-        try await batch(tab, steps: steps, allowedFrameOrigins: nil)
-    }
-
     /// Drivers without diffs have nothing to filter.
     func setFrameFilter(_ allowedFrameOrigins: Set<String>?, for tab: AgentTabID) async throws {}
 
@@ -135,7 +124,6 @@ protocol AgentSessionHandle: AnyObject {
     func tabs() async throws -> [AgentTabSummary]
     /// Any tool call (`AgentStep.tool`), gated, then handed to the driver.
     func perform(_ step: AgentStep) async throws -> AgentToolResult
-    func close()
 }
 
 /// Read-only view of grants (Settings ▸ Agents lists them; the bridge words its errors with them). Grants are only

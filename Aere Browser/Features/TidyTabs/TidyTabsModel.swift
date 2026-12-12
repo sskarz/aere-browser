@@ -59,9 +59,6 @@ nonisolated struct TidyGroup: Sendable, Equatable {
 nonisolated struct TidyPlan: Sendable, Equatable {
     var groups: [TidyGroup]
     var ungrouped: [String]
-
-    /// How many tabs are in a group.
-    var groupedCount: Int { groups.reduce(0) { $0 + $1.ids.count } }
 }
 
 nonisolated enum TidyPlanError: Error, Equatable, Sendable {
