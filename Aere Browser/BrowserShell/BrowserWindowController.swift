@@ -472,8 +472,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         refreshSelection()
     }
 
-    /// Delete Folder: the folder goes with everything in it (tabs close; Easels and notes go to the archive, which keeps
-    /// them for 30 days). A notice says what went, with Undo; ⇧⌘T ("Reopen Closed Item") brings it back too.
+    /// Delete Folder: the folder goes with everything in it (Today tabs close; pinned tabs, Easels and notes go to the
+    /// archive, which keeps them for 30 days). A notice says what went, with Undo; ⇧⌘T ("Reopen Closed Item") brings it back too.
     func deleteFolder(_ id: UUID) {
         guard let folder = workspace.items[id], folder.kind == .folder else { return }
         let inside = workspace.itemsInside(folder: id)
