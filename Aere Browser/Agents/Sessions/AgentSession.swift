@@ -149,6 +149,17 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
         let now = manager.clock()
         if now.timeIntervalSince(lastCallAt) > AgentSessionContextRules.taskIdleTimeout { endTask() }
         lastCallAt = now
+        setIdle(false)
+    }
+
+    /// Marks the session's tabs idle (between tasks) or busy again; the page's "is browsing" chip follows.
+    func setIdle(_ idle: Bool) {
+        for tabID in tabIDs {
+            guard let tab = AgentTabLookup.tab(AgentTabID(tabID)), var state = tab.state.agentControl,
+                  state.sessionID == id, state.isIdle != idle else { continue }
+            state.isIdle = idle
+            tab.state.agentControl = state
+        }
     }
 
     private func ensureNotPaused(_ tab: WebKitTab) throws {

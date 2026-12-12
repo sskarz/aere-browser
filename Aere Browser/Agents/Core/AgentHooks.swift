@@ -28,6 +28,8 @@ nonisolated struct AgentControlState: Equatable, Sendable {
     var isPaused: Bool = false
     /// Watch mode: the tab must be in front while the agent acts (banking, medical, government sites).
     var watchMode: Bool = false
+    /// The agent is between tasks (its chat turn ended, or no call for a while): the page shows no "is browsing" chip.
+    var isIdle: Bool = false
 }
 
 extension TabWebState {

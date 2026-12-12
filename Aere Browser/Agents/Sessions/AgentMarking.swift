@@ -43,7 +43,8 @@ enum AgentMarking {
     }
 
     static func caption(for state: AgentControlState) -> String {
-        state.isPaused ? "Paused — you have control" : "\(state.agentName) is browsing"
+        if state.isPaused { return "Paused — you have control" }
+        return state.isIdle ? "\(state.agentName)'s tab" : "\(state.agentName) is browsing"
     }
 
     static func color(_ hex: String) -> NSColor {
@@ -87,6 +88,8 @@ enum AgentMarking {
 
     private static func decorateCard(_ slot: AgentDecorationSlot, _ state: AgentControlState?) {
         guard let state else { return clear(slot) }
+        // Between tasks the page is the person's again: no ring, no "is browsing" chip (the tab row keeps its ring).
+        if state.isIdle, !state.isPaused { return clear(slot) }
         let ring = subview(AgentRingView.self, id: ringCardID, in: slot) { AgentRingView(radius: 14, lineWidth: 3, seed: 23) }
         ring.apply(state)
         let tabID = slot.tabID

@@ -202,7 +202,10 @@ final class AgentPaneController {
         guard observers.isEmpty else { return }
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: AgentMonitorCenter.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refreshSessions() }
+            MainActor.assumeIsolated {
+                self?.refreshSessions()
+                self?.refreshPhase()
+            }
         })
         observers.append(center.addObserver(forName: AgentSessionDirectory.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshSessions() }
@@ -305,6 +308,11 @@ final class AgentPaneController {
     private func refreshPhase() {
         guard let pane = view else { return }
         let running = chat?.isRunning ?? false
+        if wasRunning, !running, let id = chat?.openSessionID {
+            // The turn ended: the agent's tab stops saying it is browsing until the next call.
+            AgentSessionManager.shared.sessions[id]?.setIdle(true)
+        }
+        wasRunning = running
         pane.isTurnRunning = running
         let name = chat?.choice.displayName ?? "the agent"
         switch chat?.phase {
@@ -315,6 +323,9 @@ final class AgentPaneController {
         case .ready:
             pane.statusLabel.stringValue = "ready"
             pane.composer.placeholder = "Ask \(name)…"
+        case .running where isWaitingForYou:
+            pane.statusLabel.stringValue = "waiting for you"
+            pane.composer.placeholder = "Answer the card to let \(name) go on…"
         case .running:
             pane.statusLabel.stringValue = "working · \(Self.elapsed(chat?.turnStartedAt))"
             pane.composer.placeholder = "Steer \(name) after this turn…"
@@ -336,6 +347,14 @@ final class AgentPaneController {
             statusTimer?.invalidate()
             statusTimer = nil
         }
+    }
+
+    private var wasRunning = false
+
+    /// The chat's turn is held on the person: a site permission or download card (or a hand-off) waits for an answer.
+    var isWaitingForYou: Bool {
+        guard let chat, chat.isRunning, let id = chat.openSessionID else { return false }
+        return AgentMonitorCenter.shared.entry(for: id)?.state.needsUser ?? false
     }
 
     /// The header's elapsed-time timer runs (tests: only during a turn).
@@ -516,6 +535,10 @@ final class AgentPaneController {
         guard let pane = view else { return }
         guard let chat, chat.isRunning else {
             pane.transcript.setWorking(phrase: nil, seconds: nil)
+            return
+        }
+        if isWaitingForYou {
+            pane.transcript.setWorking(phrase: "waiting for you", seconds: nil, waiting: true)
             return
         }
         let seconds = chat.turnStartedAt.map { max(0, Int(Date().timeIntervalSince($0))) }

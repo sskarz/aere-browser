@@ -878,6 +878,11 @@ final class AgentPaneWorkingView: FlippedView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    /// While the agent waits on the person (a site permission card), the pen rests: no moving trail, no clock.
+    var isWaiting = false {
+        didSet { if isWaiting != oldValue { updateAnimations() } }
+    }
+
     func show(phrase: String, seconds: Int?) {
         if label.stringValue != phrase {
             label.stringValue = phrase
@@ -934,7 +939,7 @@ final class AgentPaneWorkingView: FlippedView {
     }
 
     private func updateAnimations() {
-        let run = window != nil && !isHidden && !AereTheme.reduceMotion
+        let run = window != nil && !isHidden && !isWaiting && !AereTheme.reduceMotion
         guard run != isAnimating else { return }
         trail.removeAllAnimations()
         pen.removeAllAnimations()
@@ -1025,7 +1030,13 @@ final class AgentPaneTranscriptView: NSScrollView {
 
     /// Updates the rows at `changed` (appending new ones) and moves the rest.
     func apply(_ entries: [AgentPaneEntry], changed: IndexSet) {
-        let follow = isAtBottom || rows.isEmpty
+        // (Demo feedback 2026-12-12) A message the person just sent always brings the view down to it, even when an
+        // opened tool step above had scrolled the bottom out of view.
+        let sentNow = changed.contains { index in
+            guard index >= rows.count, index < entries.count, case .user = entries[index].kind else { return false }
+            return true
+        }
+        let follow = isAtBottom || rows.isEmpty || sentNow
         let width = rowWidth
         for index in changed.sorted() where index < entries.count {
             let entry = entries[index]
@@ -1063,8 +1074,11 @@ final class AgentPaneTranscriptView: NSScrollView {
         }
         row.onHeightChange = { [weak self, weak row] in
             guard let self, let row, let index = self.rows.firstIndex(where: { $0 === row }) else { return }
+            let follow = self.isAtBottom && index == self.rows.count - 1
             self.heights[index] = row.height(forWidth: self.rowWidth)
             self.place()
+            // A streaming last row keeps the bottom in view; opening a step higher up leaves the scroll where it is.
+            if follow { self.scrollToBottom() }
         }
         (row as? AgentPaneActivityRow)?.memory = expansion
         if let agent = row as? AgentPaneAgentRow {
@@ -1112,10 +1126,11 @@ final class AgentPaneTranscriptView: NSScrollView {
     }
 
     /// Shows the working mark with `phrase` (nil hides it).
-    func setWorking(phrase: String?, seconds: Int?) {
+    func setWorking(phrase: String?, seconds: Int?, waiting: Bool = false) {
         let follow = isAtBottom
         let hide = phrase == nil
-        if let phrase { working.show(phrase: phrase, seconds: seconds) }
+        working.isWaiting = waiting
+        if let phrase { working.show(phrase: phrase, seconds: waiting ? nil : seconds) }
         guard working.isHidden != hide else { return }
         working.isHidden = hide
         place()
