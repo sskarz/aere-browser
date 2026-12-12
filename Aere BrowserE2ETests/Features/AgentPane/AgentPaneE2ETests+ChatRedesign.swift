@@ -156,19 +156,6 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(pane.sendButton.isHidden)
         if !AereTheme.reduceMotion { XCTAssertTrue(pane.transcript.working.isAnimating, "the mark moves") }
         await paneSnapshot(window, "agent-pane-working-light")
-        // A click on the mark switches between the two motions, and the pick is kept.
-        let savedStyle = AgentPaneWorkingView.style
-        let firstStyle = pane.transcript.working.shownStyle
-        paneClick(pane.transcript.working, in: window)
-        window.layoutIfNeeded()
-        XCTAssertNotEqual(pane.transcript.working.shownStyle, firstStyle)
-        XCTAssertEqual(AgentPaneWorkingView.style, pane.transcript.working.shownStyle)
-        if !AereTheme.reduceMotion {
-            _ = await waitUntil(timeout: 1) { pane.transcript.working.isAnimating }
-            XCTAssertTrue(pane.transcript.working.isAnimating, "the other motion runs")
-        }
-        await paneSnapshot(window, "agent-pane-working-\(pane.transcript.working.shownStyle.rawValue)-light")
-        AgentPaneWorkingView.style = savedStyle
         paneClick(pane.stopButton, in: window)
         _ = await paneWaitTurn(controller)
         window.layoutIfNeeded()

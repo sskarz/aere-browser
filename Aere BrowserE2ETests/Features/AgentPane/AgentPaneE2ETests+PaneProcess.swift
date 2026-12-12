@@ -140,7 +140,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(shown, "the grant card appears: \(paneTranscriptText(controller))")
         if let card = safety.presenter.shownCard, let cardWindow = card.window {
             try await Task.sleep(for: .milliseconds(150))
-            let allow = try XCTUnwrap(driver.findViews(identifier: "aere.agentGrant.read", in: cardWindow).first
+            let allow = try XCTUnwrap(driver.findViews(identifier: "aere.agentGrant.allow", in: cardWindow).first
                                       ?? driver.findViews(identifier: "aere.agentGrant.act", in: cardWindow).first,
                                       "the card has a Read button")
             cardWindow.layoutIfNeeded()

@@ -11,6 +11,12 @@
 //  pointer ignores the press), no Return / Esc default, never first responder. One card at a time, at most 8 queued,
 //  an unanswered card is a deny after `answerTimeout` seconds, closing the tab / session denies.
 //
+//  (Simpler card, Sanskar 2026-12-12) Three answers only: Deny · Always allow · Allow (`aere.agentGrant.deny`,
+//  `…always`, `…allow`). Allow lets the agent read and act on the site until its chat (session) ends; Always allow keeps
+//  that for the site. The old Once / This task / This session picker and the Read vs Read-and-act split are gone; the
+//  hard blocks (password, card and code fields) still apply whatever the answer. `answer(_:)` gives any answer directly
+//  (tests of the gate's finer levels).
+//
 
 import AppKit
 import Foundation
@@ -53,17 +59,13 @@ final class AgentGrantCardView: ScribbleDrawnView {
     var onAnswer: ((AgentGrantAnswer) -> Void)?
     /// Presses ignored because they came too soon (tests).
     private(set) var ignoredEarlyPresses = 0
-    private(set) var selectedScope: AgentGrantScope = .task { didSet { updateScopeButtons() } }
-
     private let shownAt = ProcessInfo.processInfo.systemUptime
     private let titleLabel = NSTextField(wrappingLabelWithString: "")
     private let messageLabel = NSTextField(wrappingLabelWithString: "")
     private let detailLabel = NSTextField(labelWithString: "")
-    private let scopeContainer = NSView()
-    private var scopeButtons: [(scope: AgentGrantScope, button: ScribbleNSButton)] = []
     private let denyButton = ScribbleNSButton(frame: .zero)
-    private let readButton = ScribbleNSButton(frame: .zero)
-    private let actButton = ScribbleNSButton(frame: .zero)
+    private let alwaysButton = ScribbleNSButton(frame: .zero)
+    private let allowButton = ScribbleNSButton(frame: .zero)
     private var cardRect: NSRect = .zero
 
     static let cardWidth: CGFloat = 400
@@ -79,7 +81,7 @@ final class AgentGrantCardView: ScribbleDrawnView {
         switch question {
         case .open:
             title = "\(agentName) wants to open \(host)"
-            message = "Read lets it look at the page. Read and act also lets it click, type and submit there."
+            message = "It can read the page and click, type and submit there. It never types into password, card or code fields."
         case .act:
             title = "\(agentName) wants to act on \(host)"
             message = "Acting lets it click, type and submit on this site. It never types into password, card or code fields."
@@ -102,32 +104,12 @@ final class AgentGrantCardView: ScribbleDrawnView {
         detailLabel.lineBreakMode = .byTruncatingMiddle
         [titleLabel, messageLabel, detailLabel].forEach(addSubview)
 
+        configure(denyButton, "Deny", "aere.agentGrant.deny", .secondary, #selector(denyPressed))
         if case .download = question {
-            configure(denyButton, "Deny", "aere.agentGrant.deny", .secondary, #selector(denyPressed))
-            configure(actButton, "Download", "aere.agentGrant.allow", .primary, #selector(allowPressed))
+            configure(allowButton, "Download", "aere.agentGrant.allow", .primary, #selector(downloadPressed))
         } else {
-            configure(denyButton, "Deny", "aere.agentGrant.deny", .secondary, #selector(denyPressed))
-            if case .open = question { configure(readButton, "Read", "aere.agentGrant.read", .secondary, #selector(readPressed)) }
-            configure(actButton, "Read and act", "aere.agentGrant.act", .primary, #selector(actPressed))
-            ScribbleLabels.identify(scopeContainer, "aere.agentGrant.scope", label: "How long")
-            scopeContainer.setAccessibilityElement(true)
-            scopeContainer.setAccessibilityRole(.radioGroup)
-            addSubview(scopeContainer)
-            for (scope, title) in [(AgentGrantScope.once, "Once"), (.task, "This task"), (.session, "This session"),
-                                   (.folder, "Always")] {
-                let button = ScribbleNSButton(frame: .zero)
-                button.title = title
-                button.style = .secondary
-                let id = "aere.agentGrant.scope.\(scope == .folder ? "always" : scope.rawValue)"
-                button.seed = AereTheme.seed(for: id)
-                ScribbleLabels.identify(button, id, label: title)
-                button.target = self
-                button.action = #selector(scopePressed(_:))
-                button.refusesFirstResponder = true
-                scopeContainer.addSubview(button)
-                scopeButtons.append((scope, button))
-            }
-            updateScopeButtons()
+            configure(alwaysButton, "Always allow", "aere.agentGrant.always", .secondary, #selector(alwaysPressed))
+            configure(allowButton, "Allow", "aere.agentGrant.allow", .primary, #selector(allowPressed))
         }
     }
 
@@ -150,14 +132,6 @@ final class AgentGrantCardView: ScribbleDrawnView {
         addSubview(button)
     }
 
-    private func updateScopeButtons() {
-        for (scope, button) in scopeButtons { button.isCircled = scope == selectedScope }
-        scopeContainer.setAccessibilityValue(selectedScope == .folder ? "always" : selectedScope.rawValue)
-    }
-
-    /// Selects a duration programmatically (VoiceOver and tests use the buttons; this is for the guard-less default).
-    var chosenScope: AgentGrantScope { selectedScope }
-
     private var acceptsAnswer: Bool {
         guard ProcessInfo.processInfo.systemUptime - shownAt >= Self.answerGuardDelay else {
             ignoredEarlyPresses += 1
@@ -166,14 +140,16 @@ final class AgentGrantCardView: ScribbleDrawnView {
         return true
     }
 
-    @objc private func scopePressed(_ sender: ScribbleNSButton) {
-        if let match = scopeButtons.first(where: { $0.button === sender }) { selectedScope = match.scope }
-    }
-
     @objc private func denyPressed() { if acceptsAnswer { onAnswer?(.deny) } }
-    @objc private func readPressed() { if acceptsAnswer { onAnswer?(.allow(level: .read, scope: selectedScope)) } }
-    @objc private func actPressed() { if acceptsAnswer { onAnswer?(.allow(level: .act, scope: selectedScope)) } }
-    @objc private func allowPressed() { if acceptsAnswer { onAnswer?(.allow(level: .read, scope: .once)) } }
+    /// Read and act until the agent's chat ends.
+    @objc private func allowPressed() { if acceptsAnswer { onAnswer?(.allow(level: .act, scope: .session)) } }
+    /// Read and act on this site from now on.
+    @objc private func alwaysPressed() { if acceptsAnswer { onAnswer?(.allow(level: .act, scope: .folder)) } }
+    @objc private func downloadPressed() { if acceptsAnswer { onAnswer?(.allow(level: .read, scope: .once)) } }
+
+    /// Gives `answer` as if a button said it (past the guard). Tests use it for the gate's finer levels (read only,
+    /// once, this task) that the card no longer offers.
+    func answer(_ answer: AgentGrantAnswer) { onAnswer?(answer) }
 
     /// The card's face (tests click its buttons and check its place).
     var cardFrame: NSRect { cardRect }
@@ -194,12 +170,8 @@ final class AgentGrantCardView: ScribbleDrawnView {
         messageLabel.preferredMaxLayoutWidth = inner
         let titleHeight = titleLabel.sizeThatFits(NSSize(width: inner, height: 200)).height
         let messageHeight = messageLabel.sizeThatFits(NSSize(width: inner, height: 200)).height
-        let buttonHeight = actButton.intrinsicContentSize.height
-        let hasScope = !scopeButtons.isEmpty
-        let scopeHeight: CGFloat = hasScope ? 30 : 0
-        var height: CGFloat = 24 + titleHeight + 8 + messageHeight + 6 + 18
-        if hasScope { height += 14 + scopeHeight }
-        height += 18 + buttonHeight + 22
+        let buttonHeight = allowButton.intrinsicContentSize.height
+        let height: CGFloat = 24 + titleHeight + 8 + messageHeight + 6 + 18 + 18 + buttonHeight + 22
         cardRect = NSRect(x: (bounds.width - width) / 2 - AereTheme.shadowOffset / 2, y: 52, width: width, height: height)
         var cursor = cardRect.minY + 24
         titleLabel.frame = NSRect(x: cardRect.minX + 24, y: cursor, width: inner, height: titleHeight)
@@ -207,30 +179,19 @@ final class AgentGrantCardView: ScribbleDrawnView {
         messageLabel.frame = NSRect(x: cardRect.minX + 24, y: cursor, width: inner, height: messageHeight)
         cursor += messageHeight + 6
         detailLabel.frame = NSRect(x: cardRect.minX + 24, y: cursor, width: inner, height: 18)
-        cursor += 18
-        if hasScope {
-            cursor += 14
-            scopeContainer.frame = NSRect(x: cardRect.minX + 24, y: cursor, width: inner, height: scopeHeight)
-            var x: CGFloat = 0
-            for (_, button) in scopeButtons {
-                let size = button.intrinsicContentSize
-                button.frame = NSRect(x: x, y: (scopeHeight - size.height) / 2, width: size.width, height: size.height)
-                x += size.width + 6
-            }
-            cursor += scopeHeight
-        }
-        cursor += 18
+        cursor += 18 + 18
+        // Deny on the left; Always allow and Allow (the primary) on the right.
         var right = cardRect.maxX - 24
-        let actSize = actButton.intrinsicContentSize
-        actButton.frame = NSRect(x: right - actSize.width, y: cursor, width: actSize.width, height: actSize.height)
-        right = actButton.frame.minX - 8
-        if readButton.superview != nil {
-            let size = readButton.intrinsicContentSize
-            readButton.frame = NSRect(x: right - size.width, y: cursor, width: size.width, height: size.height)
-            right = readButton.frame.minX - 8
+        let allowSize = allowButton.intrinsicContentSize
+        allowButton.frame = NSRect(x: right - max(allowSize.width, 84), y: cursor, width: max(allowSize.width, 84),
+                                   height: allowSize.height)
+        right = allowButton.frame.minX - 8
+        if alwaysButton.superview != nil {
+            let size = alwaysButton.intrinsicContentSize
+            alwaysButton.frame = NSRect(x: right - size.width, y: cursor, width: size.width, height: size.height)
         }
         let denySize = denyButton.intrinsicContentSize
-        denyButton.frame = NSRect(x: cardRect.minX + 24, y: cursor, width: denySize.width, height: denySize.height)
+        denyButton.frame = NSRect(x: cardRect.minX + 24, y: cursor, width: max(denySize.width, 72), height: denySize.height)
         needsDisplay = true
     }
 
