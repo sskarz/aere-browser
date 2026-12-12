@@ -360,7 +360,8 @@ final class AgentPaneView: ScribbleDrawnView {
         onMenuClosed?()
     }
 
-    private func placeMenu() {
+    /// Sizes and places the open menu for its rows now (also called when its rows change while open).
+    func placeMenu() {
         guard let menu = popUpMenu, let anchor = menuAnchor else { return }
         var a = convert(anchor.bounds, from: anchor)
         // Menus from the composer rise above the whole card, clear of its files and tokens.

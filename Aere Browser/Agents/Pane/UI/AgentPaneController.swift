@@ -824,7 +824,10 @@ final class AgentPaneController {
         }
         if openMenuName == name, let menu = pane.popUpMenu {
             menu.setItems(items)
-            pane.needsLayout = true
+            // Re-sized now: the menu was sized for its earlier rows ("Asking…"), and a row past its old bottom
+            // ("Show more") couldn't be clicked until the next layout.
+            pane.placeMenu()
+            menu.layoutSubtreeIfNeeded()
             return
         }
         let menu = AgentPaneMenuView(name: name, items: items)
