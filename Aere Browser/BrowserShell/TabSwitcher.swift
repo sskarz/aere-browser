@@ -64,7 +64,6 @@ final class RecentTabsList {
 
 /// What a row shows.
 struct TabSwitcherEntry {
-    var id: UUID
     var title: String
     var spaceName: String
     var kind: SidebarItemKind
@@ -92,7 +91,6 @@ final class TabSwitcherController {
     private(set) var quickSwaps = 0
     private(set) var cancelled = 0
 
-    var isCardVisible: Bool { card != nil }
     var highlightedID: UUID? { isActive && items.indices.contains(index) ? items[index] : nil }
 
     // MARK: Session
@@ -168,7 +166,7 @@ final class TabSwitcherController {
         return items.compactMap { id in
             guard let item = workspace.items[id] else { return nil }
             let space = item.spaceID.flatMap(workspace.space(_:))?.name ?? "Favorites"
-            return TabSwitcherEntry(id: id, title: item.displayTitle, spaceName: space, kind: item.kind,
+            return TabSwitcherEntry(title: item.displayTitle, spaceName: space, kind: item.kind,
                                     favicon: item.tab?.state.favicon, isCurrent: id == owner.selectedItemID)
         }
     }

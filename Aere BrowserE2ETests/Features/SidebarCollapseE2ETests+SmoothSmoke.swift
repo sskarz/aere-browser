@@ -21,7 +21,7 @@ extension SidebarCollapseE2ETests {
         let web = try webView(of: tab)
         let token = try await loadToken(of: tab)
         let requests = fixtureServer.requestCount(matchingPath: "/page-a")
-        let baseline = try await composedBitmap(window, name: "smooth-before")
+        let baseline = await composedBitmap(window, name: "smooth-before")
         XCTAssertGreaterThan(share(of: green, in: try XCTUnwrap(baseline), card: cardRect(browser), window: window), 0.8, "the probe page is green")
 
         for (index, collapsing) in [true, false].enumerated() {
@@ -32,7 +32,7 @@ extension SidebarCollapseE2ETests {
             for fraction in [0.0, 0.25, 0.6, 0.9] {
                 root.advanceTransition(toFraction: fraction)
                 assertFills(web, browser, "step \(fraction)")
-                let bitmap = try await composedBitmap(window, name: "smooth-\(collapsing ? "collapse" : "expand")-\(Int(fraction * 100))")
+                let bitmap = await composedBitmap(window, name: "smooth-\(collapsing ? "collapse" : "expand")-\(Int(fraction * 100))")
                 let greenShare = share(of: green, in: try XCTUnwrap(bitmap), card: cardRect(browser), window: window)
                 XCTAssertGreaterThan(greenShare, 0.8, "the page is on screen at \(fraction) (\(greenShare))")
                 // The picture reads top-down: the red bar is at the card's top, not its bottom.
@@ -49,7 +49,7 @@ extension SidebarCollapseE2ETests {
             let restored = await waitUntil(timeout: 3) { root.container.backdropCount == 0 }
             XCTAssertTrue(restored, "the page colour behind the view is back to normal (\(index))")
             assertFills(web, browser, collapsing ? "collapsed" : "expanded")
-            let after = try await composedBitmap(window, name: "smooth-after-\(index)")
+            let after = await composedBitmap(window, name: "smooth-after-\(index)")
             XCTAssertGreaterThan(share(of: green, in: try XCTUnwrap(after), card: cardRect(browser), window: window), 0.8)
         }
         let sameToken = try await loadToken(of: tab)

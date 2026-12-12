@@ -190,20 +190,6 @@ final class AddressAutofillE2ETests: AereE2ETestCase {
         return (ada, grace)
     }
 
-    /// Focuses `selector` with a real click (the web view first responder first, as a person's click would make it).
-    func focus(_ selector: String, in tab: BrowserTabHandle, window: NSWindow,
-                       file: StaticString = #filePath, line: UInt = #line) async throws {
-        let web = try webView(of: tab)
-        window.makeFirstResponder(web)
-        let clicked = try await clickElement(selector, in: web)
-        XCTAssertTrue(clicked, "Clicked \(selector)", file: file, line: line)
-        let id = String(selector.dropFirst())
-        let focused = await waitUntilAsync(timeout: 3) {
-            ((try? await self.js("document.activeElement && document.activeElement.id", in: tab)) as? String) == id
-        }
-        XCTAssertTrue(focused, "\(selector) has focus", file: file, line: line)
-    }
-
     /// Clicks `selector` and types `text` with real keys, waiting until WebKit handled them (#126).
     func type(_ text: String, into selector: String, in tab: BrowserTabHandle, window: NSWindow,
                       file: StaticString = #filePath, line: UInt = #line) async throws {
@@ -248,10 +234,6 @@ final class AddressAutofillE2ETests: AereE2ETestCase {
 
     func promptBanner(in window: NSWindow) -> TabNoticeView? {
         driver.findView(identifier: "aere.addressSavePrompt", in: window) as? TabNoticeView
-    }
-
-    func button(_ identifier: String, in window: NSWindow) throws -> ScribbleNSButton {
-        try XCTUnwrap(driver.findView(identifier: identifier, in: window) as? ScribbleNSButton, "No \(identifier)")
     }
 
     /// Presses a banner button after checking a real click at its centre would land on it (and after the banner's

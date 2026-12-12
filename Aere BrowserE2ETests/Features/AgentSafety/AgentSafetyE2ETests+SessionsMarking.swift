@@ -235,7 +235,7 @@ extension AgentSafetyE2ETests {
         let rig = makeRig()
         let session = try await openAgentSession()
         let tab = try await navigateAgent(session)
-        var read = AgentStep(tool: .read)
+        let read = AgentStep(tool: .read)
         var click = AgentStep(tool: .click)
         click.ref = "b7"
         var forbidden = AgentStep(tool: .click)

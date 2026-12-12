@@ -52,11 +52,6 @@ extension SpaceSwipeE2ETests {
 
     private func end(_ window: NSWindow, at point: NSPoint) { scroll(at: point, in: window, phase: .ended) }
 
-    private func sidebarPoint(_ browser: BrowserWindowController) -> NSPoint {
-        let sidebar = browser.rootView.sidebar
-        return sidebar.convert(NSPoint(x: sidebar.bounds.midX, y: sidebar.bounds.midY), to: nil)
-    }
-
     private func threeSpaces(colors: Bool = false, tabs: Bool = true) throws -> (BrowserWindowController, [Space]) {
         let browser = try browser
         let workspace = try workspace

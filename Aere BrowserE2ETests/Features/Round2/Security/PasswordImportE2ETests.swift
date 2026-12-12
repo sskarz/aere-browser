@@ -56,7 +56,7 @@ final class PasswordImportE2ETests: AereE2ETestCase {
                              "The import preview card")
     }
 
-    private func counts(_ card: PasswordImportCard) -> String { card.countsLabel.accessibilityValue() as? String ?? "" }
+    private func counts(_ card: PasswordImportCard) -> String { card.countsLabel.accessibilityValue() ?? "" }
 
     /// Presses Import and waits for the result.
     private func pressImport(_ card: PasswordImportCard, in window: NSWindow) async throws -> PasswordImportResult {

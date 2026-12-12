@@ -166,9 +166,6 @@ final class CookieBannerManager {
         let names = list.map(\.cmp).joined(separator: ", ")
         return "Cookie banner \(verb) (\(names))"
     }
-
-    /// Drops everything about a tab (it closed).
-    func forget(tabID: UUID) { results[tabID] = nil }
 }
 
 /// The "aereCookies" handler: stateless apart from a weak manager, because WKUserContentController holds its

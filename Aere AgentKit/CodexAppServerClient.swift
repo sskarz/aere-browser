@@ -28,7 +28,6 @@ public actor CodexAppServerClient: AgentChatClient {
     private let continuation: AsyncStream<AgentChatEvent>.Continuation
     private let channel = AgentRPCChannel(sendsVersionMember: false)
     private let launch: AgentChatLaunch
-    private let hasProjectFolder: Bool
 
     private var consumer: Task<Void, Never>?
     private var threadID: String?
@@ -84,7 +83,6 @@ public actor CodexAppServerClient: AgentChatClient {
 
     public init(launch: AgentChatLaunch, projectFolder: URL? = nil) {
         self.launch = launch
-        self.hasProjectFolder = projectFolder != nil
         var captured: AsyncStream<AgentChatEvent>.Continuation!
         events = AsyncStream(bufferingPolicy: .unbounded) { captured = $0 }
         continuation = captured

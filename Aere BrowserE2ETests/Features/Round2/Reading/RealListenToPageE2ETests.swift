@@ -33,7 +33,7 @@ final class RealListenToPageE2ETests: AereE2ETestCase {
         let listen = ListenToPage.shared
         let synth = try XCTUnwrap(listen.recordingSynthesizer)
         let browser = try browser
-        let tab = try browser.openTab(url: url)
+        let tab = browser.openTab(url: url)
         _ = await waitUntil(timeout: 25) { !tab.state.isLoading && tab.state.url != nil && !tab.state.title.isEmpty }
         if let failure = tab.state.navigationFailure {
             print("LISTEN-REAL \(label): skipped (\(failure.domain) \(failure.code))")

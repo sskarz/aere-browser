@@ -1,5 +1,4 @@
 @testable import Aere_Browser
-import AereAgentKit
 import AppKit
 import Darwin
 import Foundation

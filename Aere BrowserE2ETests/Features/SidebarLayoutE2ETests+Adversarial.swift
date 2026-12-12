@@ -43,7 +43,7 @@ extension SidebarLayoutE2ETests {
         let dataAway = await waitUntil { pinnedRow.isAwayFromHome }
         XCTAssertTrue(dataAway, "A pinned tab showing a data: page is away from its pinned URL")
         XCTAssertTrue(browser.isAwayFromPinnedURL(item))
-        var menu = try XCTUnwrap(browser.menu(for: .item(tab.id)))
+        let menu = try XCTUnwrap(browser.menu(for: .item(tab.id)))
         XCTAssertEqual(menu.item(withIdentifier: "aere.menu.backToPinnedURL")?.isEnabled, true, "Back is offered")
         XCTAssertEqual(menu.item(withIdentifier: "aere.menu.setPinnedURL")?.isEnabled, false, "A data: page can't be home")
         XCTAssertFalse(workspace.setPinnedURLToCurrent(tab.id), "Refused for a data: page")
@@ -675,39 +675,12 @@ extension SidebarLayoutE2ETests {
         try XCTUnwrap(driver.findView(identifier: "aere.tabRow.\(id.uuidString)", in: window) as? TabRowView, "No row for \(id)")
     }
 
-    @discardableResult
-    func load(_ path: String, title: String, in tab: BrowserTabHandle, secondary: Bool = false) async -> Bool {
-        tab.load(fixtureURL(path, secondary: secondary))
-        return await waitUntil(timeout: 10) {
-            !tab.state.isLoading && tab.state.title == title
-                && tab.state.url?.path() == URL(string: "http://x\(path)")?.path()
-        }
-    }
-
-    /// A real mouse-moved event at `point` (root-view coordinates) through the window.
-    func movePointer(to point: NSPoint, in browser: BrowserWindowController) {
-        let root = browser.rootView
-        guard let window = root.window else { return }
-        let location = root.convert(point, to: nil)
-        guard let event = NSEvent.mouseEvent(with: .mouseMoved, location: location, modifierFlags: [],
-                                             timestamp: ProcessInfo.processInfo.systemUptime,
-                                             windowNumber: window.windowNumber, context: nil, eventNumber: 0,
-                                             clickCount: 0, pressure: 0) else { return }
-        window.sendEvent(event)
-    }
-
     /// A real click on an AppKit view's centre (or `point` in it), through the window.
     func click(_ view: NSView, at point: NSPoint? = nil) {
         guard let window = view.window else { return }
         window.layoutIfNeeded()
         let local = point ?? NSPoint(x: view.bounds.midX, y: view.bounds.midY)
         driver.clickInWindow(at: view.convert(local, to: nil), in: window)
-    }
-
-    func play(_ tab: BrowserTabHandle) async throws {
-        _ = try await evaluateJavaScript("document.querySelector('#play-audio').click(); 0", in: webView(of: tab))
-        let playing = await waitUntil(timeout: 8) { tab.state.media?.isPlaying == true }
-        XCTAssertTrue(playing, "The audio fixture plays")
     }
 
     func overlayCardFrame(_ browser: BrowserWindowController) throws -> NSRect {

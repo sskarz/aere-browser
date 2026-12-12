@@ -11,7 +11,34 @@ import XCTest
 /// private pasteboards, page-only shortcuts, private windows, narrow windows and Light / Dark.
 @MainActor
 extension NotesE2ETests {
-    private var app: AereAppController { AereAppController.shared }
+    /// The schema before Notes (old CHECK, no notes tables, version 16), for the migration tests to go back to.
+    static let preNotesSchemaScript = """
+        PRAGMA foreign_keys = OFF;
+        DROP TABLE IF EXISTS notes_fts;
+        DROP TABLE IF EXISTS notes;
+        CREATE TABLE sidebar_items_old (
+            id TEXT PRIMARY KEY,
+            profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+            space_id TEXT REFERENCES spaces(id) ON DELETE CASCADE,
+            section TEXT NOT NULL CHECK (section IN ('favorite', 'pinned', 'today')),
+            kind TEXT NOT NULL CHECK (kind IN ('tab', 'folder', 'easel')),
+            parent_id TEXT REFERENCES sidebar_items_old(id) ON DELETE CASCADE,
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            url TEXT,
+            title TEXT NOT NULL DEFAULT '',
+            interaction_state BLOB,
+            is_expanded INTEGER NOT NULL DEFAULT 1,
+            last_active_at REAL NOT NULL,
+            created_at REAL NOT NULL
+        );
+        INSERT INTO sidebar_items_old SELECT id, profile_id, space_id, section, kind, parent_id, sort_order, url, title,
+            interaction_state, is_expanded, last_active_at, created_at FROM sidebar_items WHERE kind != 'note';
+        DROP TABLE sidebar_items;
+        ALTER TABLE sidebar_items_old RENAME TO sidebar_items;
+        CREATE INDEX sidebar_items_space ON sidebar_items(space_id, section, parent_id, sort_order);
+        CREATE INDEX sidebar_items_profile ON sidebar_items(profile_id, section);
+        PRAGMA user_version = 16;
+        """
 
     private var light: [String] { ["-AppleInterfaceStyle", "Light"] }
 
@@ -56,15 +83,6 @@ extension NotesE2ETests {
         return rows
     }
 
-    private func exec(_ file: URL, _ script: String) -> String? {
-        var db: OpaquePointer?
-        guard sqlite3_open(file.path, &db) == SQLITE_OK else { return "open failed" }
-        defer { sqlite3_close(db) }
-        var message: UnsafeMutablePointer<CChar>?
-        guard sqlite3_exec(db, script, nil, nil, &message) == SQLITE_OK else { return message.map { String(cString: $0) } ?? "error" }
-        return nil
-    }
-
     // MARK: Data safety
 
     /// [testTypingThenCloseKeyKeepsEveryKeystrokeEvenWithALongDebounce] 
@@ -92,7 +110,7 @@ extension NotesE2ETests {
             XCTAssertEqual(workspace.noteDocument(id).plainText, "Quick thought")
         }
 
-        try await scenario("AdversarialNotesQAE2ETests.testTypingThenImmediateRelaunchKeepsTheText") {
+        try scenario("AdversarialNotesQAE2ETests.testTypingThenImmediateRelaunchKeepsTheText") {
             NoteEditorView.saveDelay = 30
             defer { NoteEditorView.saveDelay = 0.2 }  // every old test started at the class default; the next part must too
             let storageID = UUID()
@@ -240,7 +258,7 @@ extension NotesE2ETests {
             XCTAssertTrue(saved)
         }
 
-        try await scenario("AdversarialNotesQAE2ETests.testASelectedNoteSurvivesRelaunchAndIsShownAgain") {
+        try scenario("AdversarialNotesQAE2ETests.testASelectedNoteSurvivesRelaunchAndIsShownAgain") {
             let storageID = UUID()
             let window = relaunchSession(storageID: storageID, arguments: light)
             let browser = try browser
@@ -410,33 +428,7 @@ extension NotesE2ETests {
         teardownSession(removeStorage: false)
         let file = root.appendingPathComponent("aere.sqlite")
         // The schema before Notes: old CHECK, no notes tables, version 16.
-        let script = """
-            PRAGMA foreign_keys = OFF;
-            DROP TABLE IF EXISTS notes_fts;
-            DROP TABLE IF EXISTS notes;
-            CREATE TABLE sidebar_items_old (
-                id TEXT PRIMARY KEY,
-                profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
-                space_id TEXT REFERENCES spaces(id) ON DELETE CASCADE,
-                section TEXT NOT NULL CHECK (section IN ('favorite', 'pinned', 'today')),
-                kind TEXT NOT NULL CHECK (kind IN ('tab', 'folder', 'easel')),
-                parent_id TEXT REFERENCES sidebar_items_old(id) ON DELETE CASCADE,
-                sort_order INTEGER NOT NULL DEFAULT 0,
-                url TEXT,
-                title TEXT NOT NULL DEFAULT '',
-                interaction_state BLOB,
-                is_expanded INTEGER NOT NULL DEFAULT 1,
-                last_active_at REAL NOT NULL,
-                created_at REAL NOT NULL
-            );
-            INSERT INTO sidebar_items_old SELECT id, profile_id, space_id, section, kind, parent_id, sort_order, url, title,
-                interaction_state, is_expanded, last_active_at, created_at FROM sidebar_items WHERE kind != 'note';
-            DROP TABLE sidebar_items;
-            ALTER TABLE sidebar_items_old RENAME TO sidebar_items;
-            CREATE INDEX sidebar_items_space ON sidebar_items(space_id, section, parent_id, sort_order);
-            CREATE INDEX sidebar_items_profile ON sidebar_items(profile_id, section);
-            PRAGMA user_version = 16;
-            """
+        let script = Self.preNotesSchemaScript
         XCTAssertNil(exec(file, script))
         return file
     }
@@ -596,7 +588,7 @@ extension NotesE2ETests {
         try await scenario("AdversarialNotesQAE2ETests.testTenThousandNotesSearchQuicklyAndTheBarStaysResponsive") {
             _ = relaunchSession(storageID: nil, arguments: light)
             let browser = try browser
-            let workspace = try workspace
+            _ = try workspace
             let store = try XCTUnwrap(app.store)
             let space = browser.currentSpace
             let words = ["apple", "banana", "cherry", "delta", "echo", "foxtrot", "golf", "hotel", "india", "juliet"]
@@ -731,7 +723,7 @@ extension NotesE2ETests {
             XCTAssertEqual(textView.currentDocument().blocks.first?.checked, true, "An even number of clicks lands where it started")
         }
 
-        try await scenario("AdversarialNotesQAE2ETests.testLinkSchemesTypedThroughCommandKAreRefusedExceptWebAndMail") {
+        try scenario("AdversarialNotesQAE2ETests.testLinkSchemesTypedThroughCommandKAreRefusedExceptWebAndMail") {
             let window = relaunchSession(storageID: nil, arguments: light)
             let browser = try browser
             let id = try XCTUnwrap(browser.newNote())
@@ -924,7 +916,7 @@ extension NotesE2ETests {
     /// [testEditorKeysDontTriggerBrowserShortcutsAndBrowserKeysStillWork] 
     /// [testPageOnlyShortcutsAndCommandsAreSilentOnANote] 
     func testEditorKeysAndPageOnlyShortcuts() async throws {
-        try await scenario("AdversarialNotesQAE2ETests.testEditorKeysDontTriggerBrowserShortcutsAndBrowserKeysStillWork") {
+        try scenario("AdversarialNotesQAE2ETests.testEditorKeysDontTriggerBrowserShortcutsAndBrowserKeysStillWork") {
             let window = relaunchSession(storageID: nil, arguments: light)
             let browser = try browser
             let workspace = try workspace
@@ -951,7 +943,7 @@ extension NotesE2ETests {
             browser.commandBar.dismiss()
         }
 
-        try await scenario("AdversarialNotesQAE2ETests.testPageOnlyShortcutsAndCommandsAreSilentOnANote") {
+        try scenario("AdversarialNotesQAE2ETests.testPageOnlyShortcutsAndCommandsAreSilentOnANote") {
             let window = relaunchSession(storageID: nil, arguments: light)
             let browser = try browser
             let workspace = try workspace
@@ -998,7 +990,7 @@ extension NotesE2ETests {
         // ⌃⌘N as a real key equivalent.
         driver.sendKeyEquivalent(characters: "n", modifierFlags: [.control, .command], keyCode: 45, in: incognitoWindow)
         // Menu action, Command Bar command, the Workspace itself.
-        incognito.perform(.newNote)
+        _ = incognito.perform(.newNote)
         incognito.run(.newNote)
         XCTAssertNil(incognito.workspace.newNote(in: incognito.currentSpace))
         incognito.showCommandBar(.newTab)
@@ -1024,7 +1016,7 @@ extension NotesE2ETests {
     /// [testReduceMotionAndAnimatedSelectionSwitchKeepTheText] 
     /// Lessons guarded: #557.
     func testNarrowWindowReduceMotionAndAnimatedSelection() async throws {
-        try await scenario("AdversarialNotesQAE2ETests.testNarrowWindowToolbarFitsAndLightDarkLayoutWalk (#557)") {
+        try scenario("AdversarialNotesQAE2ETests.testNarrowWindowToolbarFitsAndLightDarkLayoutWalk (#557)") {
             for style in ["Light", "Dark"] {
                 let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", style])
                 let browser = try browser
@@ -1057,7 +1049,7 @@ extension NotesE2ETests {
             }
         }
 
-        try await scenario("AdversarialNotesQAE2ETests.testReduceMotionAndAnimatedSelectionSwitchKeepTheText") {
+        try scenario("AdversarialNotesQAE2ETests.testReduceMotionAndAnimatedSelectionSwitchKeepTheText") {
             let window = relaunchSession(storageID: nil, arguments: light + ["--reduce-motion"])
             let browser = try browser
             let a = try XCTUnwrap(browser.newNote())

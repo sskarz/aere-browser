@@ -232,7 +232,7 @@ final class HandoffE2ETests: AereE2ETestCase {
         let published = await waitForCurrent(page(2))
         XCTAssertTrue(published, "The allowance is the only difference")
         // A data: page in the shown tab is not shared either.
-        let dataTab = try browser.openTab(url: URL(string: "data:text/html,<title>d</title>hello")!)
+        let dataTab = browser.openTab(url: URL(string: "data:text/html,<title>d</title>hello")!)
         _ = await waitForLoad(of: dataTab)
         let cleared = await waitForCurrent(nil)
         XCTAssertTrue(cleared, "A data: page clears")

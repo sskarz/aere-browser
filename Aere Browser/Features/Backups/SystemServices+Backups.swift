@@ -19,7 +19,7 @@ extension SystemServices {
     }
 
     static func backupsWillClose(_ app: AereAppController) {
-        BackupCenter.shared.sessionWillClose(app: app)
+        BackupCenter.shared.sessionWillClose()
     }
 
     /// Settings ▸ General "Back Up Now".

@@ -21,7 +21,7 @@ final class PageRobustnessE2ETests: AereE2ETestCase {
         try scenario("AdversarialDownloadsE2ETests.testSanitizerRules") {
             try self.resetScenarioState()
             try self.registerDownloadRoutes()
-            try self.dl_SanitizerRules()
+            self.dl_SanitizerRules()
         }
         try await scenario("AdversarialDownloadsE2ETests.testSimultaneousDownloadsWithTheSameNameGetDistinctFiles") {
             try self.resetScenarioState()
@@ -129,7 +129,7 @@ final class PageRobustnessE2ETests: AereE2ETestCase {
         }
         try scenario("RealSiteRegressionsE2ETests.testShortenedHostsKeepTheRegistrableDomain (#95)") {
             try self.resetScenarioState()
-            try self.reg_ShortenedHostsKeepTheRegistrableDomain()
+            self.reg_ShortenedHostsKeepTheRegistrableDomain()
         }
         try await scenario("RealSiteRegressionsE2ETests.testAddressPillDropsLeadingLabelsInsteadOfTheMiddle (#95, #97)") {
             try self.resetScenarioState()

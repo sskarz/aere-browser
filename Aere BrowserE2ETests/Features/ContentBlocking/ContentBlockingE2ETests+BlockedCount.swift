@@ -44,7 +44,7 @@ extension ContentBlockingE2ETests {
     private func bc_cardCount(in window: NSWindow) throws -> (value: String, text: String) {
         let label = try XCTUnwrap(driver.findView(identifier: "aere.contentBlockerBlockedCount", in: window) as? NSTextField,
                                   "The card shows the blocked count")
-        return (label.accessibilityValue() as? String ?? "", label.stringValue)
+        return (label.accessibilityValue() ?? "", label.stringValue)
     }
 
     /// The count equals the blocked requests (and the fixture saw none of them), shows in the card, resets on

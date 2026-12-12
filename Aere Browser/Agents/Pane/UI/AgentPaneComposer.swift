@@ -15,7 +15,6 @@
 //  them on the pane. Every control is an AppKit view tests press with real clicks.
 //
 
-import AereAgentKit
 import AppKit
 import Foundation
 import SwiftUI

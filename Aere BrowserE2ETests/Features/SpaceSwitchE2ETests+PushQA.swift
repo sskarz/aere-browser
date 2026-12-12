@@ -60,11 +60,6 @@ extension SpaceSwitchE2ETests {
         browser.rootView.convert(point, to: nil)
     }
 
-    private func sidebarPoint(_ browser: BrowserWindowController) -> NSPoint {
-        let sidebar = browser.rootView.sidebar
-        return sidebar.convert(NSPoint(x: sidebar.bounds.midX, y: sidebar.bounds.midY), to: nil)
-    }
-
 
     private func scroll(_ window: NSWindow, at point: NSPoint, dx: Int32, phase: Int64, momentum: Int64 = 0) {
         clockTime += 1.0 / 120
@@ -93,10 +88,6 @@ extension SpaceSwitchE2ETests {
 
     func cardWidth(_ browser: BrowserWindowController) -> CGFloat {
         browser.rootView.container.cardRect.width - 2
-    }
-
-    private func isInPreview(_ tab: WebKitTab, _ browser: BrowserWindowController) -> Bool {
-        tab.webView.map { $0.isDescendant(of: browser.rootView.container.previewPane) } ?? false
     }
 
     func isInCard(_ tab: WebKitTab, _ browser: BrowserWindowController) -> Bool {

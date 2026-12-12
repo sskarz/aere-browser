@@ -21,7 +21,6 @@ import Security
 nonisolated struct AgentBridgePeerRule: @unchecked Sendable {
     /// `SecRequirement` is an immutable CF object; it is only read after creation.
     let requirement: SecRequirement
-    let requirementText: String
     /// Required peer path (resolved) when Aere has no team id.
     let helperPath: String?
     let uid: uid_t
@@ -40,7 +39,7 @@ nonisolated struct AgentBridgePeerRule: @unchecked Sendable {
         guard SecRequirementCreateWithString(text as CFString, [], &requirement) == errSecSuccess, let requirement else {
             return nil
         }
-        return AgentBridgePeerRule(requirement: requirement, requirementText: text, helperPath: helperPath, uid: getuid())
+        return AgentBridgePeerRule(requirement: requirement, helperPath: helperPath, uid: getuid())
     }
 
     static var embeddedHelperURL: URL {

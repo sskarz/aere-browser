@@ -94,7 +94,6 @@ final class SpaceSlideController: NSObject {
     /// Previews built ahead of a gesture, and slides whose preview came from that stock (the rest were built at the claim).
     private(set) var previewsPrepared = 0
     private(set) var preparedUsed = 0
-    private(set) var preparedDiscarded = 0
     /// Where the last `buildPreview` spent its time (seconds): inputs + validation, making the views (0 when prepared),
     /// putting them in the window, waking / attaching the target's page.
     private(set) var lastBuild = BuildBreakdown()
@@ -501,7 +500,6 @@ final class SpaceSlideController: NSObject {
     }
 
     func notePrepared() { previewsPrepared += 1 }
-    func noteDiscarded() { preparedDiscarded += 1 }
 
     /// (#480) A Space with a hundred tabs would build a hundred rows (35 ms measured) for a preview that shows its
     /// top ~20: only the rows the viewport can hold (every row is `TabRowView.height`; the list is shorter than the sidebar, so this is generous) are built, which

@@ -19,7 +19,6 @@ final class LocalHTTPFixtureServer: @unchecked Sendable {
         let query: String
         let headers: [String: String]
         let body: Data
-        let timestamp: Date
     }
 
     nonisolated struct HTTPResponse: Sendable {
@@ -269,8 +268,7 @@ final class LocalHTTPFixtureServer: @unchecked Sendable {
                         path: headerInfo.path,
                         query: headerInfo.query,
                         headers: headerInfo.headers,
-                        body: bodyData,
-                        timestamp: Date()
+                        body: bodyData
                     )
                     self.state.withLock { $0.requests.append(request) }
 
@@ -530,7 +528,7 @@ final class LocalHTTPFixtureServer: @unchecked Sendable {
     /// Deterministic bytes for the slow download (2 MB).
     nonisolated static let slowDownloadBody = Data((0..<(2 * 1024 * 1024)).map { UInt8(truncatingIfNeeded: $0 &* 31) })
 
-    nonisolated static func mediaPage(title: String, element: String, pipDisabled: Bool = false) -> String {
+    nonisolated static func mediaPage(title: String, element: String) -> String {
         """
         <!doctype html>
         <html><head><meta charset="utf-8"><title>\(title)</title></head>
@@ -561,7 +559,7 @@ final class LocalHTTPFixtureServer: @unchecked Sendable {
 
         let queryItems = parseQuery(request.query)
         let token = Int(Date().timeIntervalSince1970 * 1000)
-        if let response = m6Response(for: request, query: queryItems, token: token) { return response }
+        if let response = m6Response(for: request, token: token) { return response }
 
         switch request.path {
         case "/favicon.ico":

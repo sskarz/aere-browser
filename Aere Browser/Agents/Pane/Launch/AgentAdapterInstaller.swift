@@ -155,12 +155,6 @@ nonisolated enum AgentAdapterInstaller {
         return URL(fileURLWithPath: path).standardizedFileURL.path.hasPrefix(rootPath + "/")
     }
 
-    /// Installs Claude Code's adapter (kept for callers from beta 19).
-    static func installClaude(loginPath: String?, timeout: TimeInterval = 600,
-                              progress: @escaping @Sendable (String) -> Void = { _ in }) async throws -> String {
-        try await install(.claude, loginPath: loginPath, timeout: timeout, progress: progress)
-    }
-
     /// Installs `kind`'s package into `root` (and Node.js first, when the Mac has no Node 22+), returns the program's path.
     /// `loginPath` is the user's login-shell PATH (nil: the usual folders). Throws a `LocalizedError` with a sentence for
     /// people. `progress` gets plain one-line updates ("Downloading Node.js… 40%", "Installing Codex…").

@@ -834,10 +834,6 @@ final class BrowserShellE2ETests: AereE2ETestCase {
     // (#362), Air Traffic Control leaves `rel="opener"` links alone (#363), and "Resend the form?" before a form is sent
     // again (#364).
 
-    func button(_ identifier: String, in window: NSWindow) throws -> ScribbleNSButton {
-        try XCTUnwrap(driver.findView(identifier: identifier, in: window) as? ScribbleNSButton, "No \(identifier)")
-    }
-
     func m15FollowUps_reloadOrBackOntoAFormResultAsksBeforeSendingTheFormAgain() async throws {
         _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
         let browser = try browser

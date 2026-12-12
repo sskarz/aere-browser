@@ -1,4 +1,3 @@
-@testable import Aere_Browser
 import AppKit
 import CoreGraphics
 import Foundation
@@ -133,26 +132,26 @@ final class SpaceSwipeE2ETests: AereE2ETestCase {
     /// Merged from: ZenSpaceSwipeE2ETests.testSlowDragsSwitchByDistanceAndShortOnesSpringBack; ZenSpaceSwipeE2ETests.testSpeedHelpsTheDistanceTheWayZenDoes; ZenSpaceSwipeE2ETests.testPausingBeforeTheLiftIsNotAFlick; ZenSpaceSwipeE2ETests.testPullingBackAtLiftOffCancels; ZenSpaceSwipeE2ETests.testACancelledGestureNeverSwitches; ZenSpaceSwipeE2ETests.testBothDirectionsAndTheEdges.
     /// Guards lessons: #623.
     func testModelCommitRules() async throws {
-        try await scenario("ZenSpaceSwipeE2ETests.testSlowDragsSwitchByDistanceAndShortOnesSpringBack", .slide) { try scenarioSlowDragsSwitchByDistanceAndShortOnesSpringBack() }
-        try await scenario("ZenSpaceSwipeE2ETests.testSpeedHelpsTheDistanceTheWayZenDoes", .slide) { try scenarioSpeedHelpsTheDistanceTheWayZenDoes() }
-        try await scenario("ZenSpaceSwipeE2ETests.testPausingBeforeTheLiftIsNotAFlick", .slide) { try scenarioPausingBeforeTheLiftIsNotAFlick() }
-        try await scenario("ZenSpaceSwipeE2ETests.testPullingBackAtLiftOffCancels", .slide) { try scenarioPullingBackAtLiftOffCancels() }
-        try await scenario("ZenSpaceSwipeE2ETests.testACancelledGestureNeverSwitches", .slide) { try scenarioACancelledGestureNeverSwitches() }
-        try await scenario("ZenSpaceSwipeE2ETests.testBothDirectionsAndTheEdges", .slide) { try scenarioBothDirectionsAndTheEdges() }
+        try await scenario("ZenSpaceSwipeE2ETests.testSlowDragsSwitchByDistanceAndShortOnesSpringBack", .slide) { scenarioSlowDragsSwitchByDistanceAndShortOnesSpringBack() }
+        try await scenario("ZenSpaceSwipeE2ETests.testSpeedHelpsTheDistanceTheWayZenDoes", .slide) { scenarioSpeedHelpsTheDistanceTheWayZenDoes() }
+        try await scenario("ZenSpaceSwipeE2ETests.testPausingBeforeTheLiftIsNotAFlick", .slide) { scenarioPausingBeforeTheLiftIsNotAFlick() }
+        try await scenario("ZenSpaceSwipeE2ETests.testPullingBackAtLiftOffCancels", .slide) { scenarioPullingBackAtLiftOffCancels() }
+        try await scenario("ZenSpaceSwipeE2ETests.testACancelledGestureNeverSwitches", .slide) { scenarioACancelledGestureNeverSwitches() }
+        try await scenario("ZenSpaceSwipeE2ETests.testBothDirectionsAndTheEdges", .slide) { scenarioBothDirectionsAndTheEdges() }
     }
 
     /// Model starts: vertical is the list's, a wandering start stays open and becomes a swipe, a 45 degree diagonal is a scroll, the start-noise population (old against new claim rate), the pace table; momentum after a flick is swallowed once and expires, the list's momentum is left alone, a lost end ends without switching.
     /// Merged from: ZenSpaceSwipeE2ETests.testVerticalIsTheListsAndHorizontalIsOurs; ZenSpaceSwipeE2ETests.testAWanderingStartStaysOpenAndBecomesASwipe; ZenSpaceSwipeE2ETests.testADiagonalIsAScrollAfterTheBudget; ZenSpaceSwipeE2ETests.testStartNoisePopulationOldAgainstNewClaimRate; ZenSpaceSwipeE2ETests.testPaceTableOldAgainstNew; ZenSpaceSwipeE2ETests.testMomentumAfterTheFlickIsSwallowedOnceAndExpires; ZenSpaceSwipeE2ETests.testTheListsMomentumIsLeftAlone; ZenSpaceSwipeE2ETests.testALostEndEndsWithoutSwitchingAndTheNextGestureIsFresh.
     /// Guards lessons: #620, #625.
     func testModelStartsClaimsAndMomentum() async throws {
-        try await scenario("ZenSpaceSwipeE2ETests.testVerticalIsTheListsAndHorizontalIsOurs", .slide) { try scenarioVerticalIsTheListsAndHorizontalIsOurs() }
-        try await scenario("ZenSpaceSwipeE2ETests.testAWanderingStartStaysOpenAndBecomesASwipe", .slide) { try scenarioAWanderingStartStaysOpenAndBecomesASwipe() }
-        try await scenario("ZenSpaceSwipeE2ETests.testADiagonalIsAScrollAfterTheBudget", .slide) { try scenarioADiagonalIsAScrollAfterTheBudget() }
-        try await scenario("ZenSpaceSwipeE2ETests.testStartNoisePopulationOldAgainstNewClaimRate", .slide) { try scenarioStartNoisePopulationOldAgainstNewClaimRate() }
-        try await scenario("ZenSpaceSwipeE2ETests.testPaceTableOldAgainstNew", .slide) { try scenarioPaceTableOldAgainstNew() }
-        try await scenario("ZenSpaceSwipeE2ETests.testMomentumAfterTheFlickIsSwallowedOnceAndExpires", .slide) { try scenarioMomentumAfterTheFlickIsSwallowedOnceAndExpires() }
-        try await scenario("ZenSpaceSwipeE2ETests.testTheListsMomentumIsLeftAlone", .slide) { try scenarioTheListsMomentumIsLeftAlone() }
-        try await scenario("ZenSpaceSwipeE2ETests.testALostEndEndsWithoutSwitchingAndTheNextGestureIsFresh", .slide) { try scenarioALostEndEndsWithoutSwitchingAndTheNextGestureIsFresh() }
+        try await scenario("ZenSpaceSwipeE2ETests.testVerticalIsTheListsAndHorizontalIsOurs", .slide) { scenarioVerticalIsTheListsAndHorizontalIsOurs() }
+        try await scenario("ZenSpaceSwipeE2ETests.testAWanderingStartStaysOpenAndBecomesASwipe", .slide) { scenarioAWanderingStartStaysOpenAndBecomesASwipe() }
+        try await scenario("ZenSpaceSwipeE2ETests.testADiagonalIsAScrollAfterTheBudget", .slide) { scenarioADiagonalIsAScrollAfterTheBudget() }
+        try await scenario("ZenSpaceSwipeE2ETests.testStartNoisePopulationOldAgainstNewClaimRate", .slide) { scenarioStartNoisePopulationOldAgainstNewClaimRate() }
+        try await scenario("ZenSpaceSwipeE2ETests.testPaceTableOldAgainstNew", .slide) { scenarioPaceTableOldAgainstNew() }
+        try await scenario("ZenSpaceSwipeE2ETests.testMomentumAfterTheFlickIsSwallowedOnceAndExpires", .slide) { scenarioMomentumAfterTheFlickIsSwallowedOnceAndExpires() }
+        try await scenario("ZenSpaceSwipeE2ETests.testTheListsMomentumIsLeftAlone", .slide) { scenarioTheListsMomentumIsLeftAlone() }
+        try await scenario("ZenSpaceSwipeE2ETests.testALostEndEndsWithoutSwitchingAndTheNextGestureIsFresh", .slide) { scenarioALostEndEndsWithoutSwitchingAndTheNextGestureIsFresh() }
     }
 
     /// The recorded sequences played as real scroll events through the window: a flick and its momentum tail switch once, distance or speed switch and slow ones spring back, where a swipe may start, a wandering start is claimed.

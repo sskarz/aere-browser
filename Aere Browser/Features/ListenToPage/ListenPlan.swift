@@ -26,9 +26,7 @@ nonisolated struct ListenPlan: Sendable, Equatable {
     }
 
     struct Paragraph: Sendable, Equatable {
-        var block: Int?
         var firstSentence: Int
-        var sentenceCount: Int
     }
 
     var title: String
@@ -82,7 +80,7 @@ nonisolated struct ListenPlan: Sendable, Equatable {
             let pieces = split(text, with: tokenizer)
             guard !pieces.isEmpty else { if capped { break } else { continue } }
             let paragraph = paragraphs.count
-            paragraphs.append(Paragraph(block: source.block, firstSentence: sentences.count, sentenceCount: pieces.count))
+            paragraphs.append(Paragraph(firstSentence: sentences.count))
             for piece in pieces {
                 sentences.append(Sentence(text: piece.text, paragraph: paragraph, block: source.block, range: piece.range))
             }

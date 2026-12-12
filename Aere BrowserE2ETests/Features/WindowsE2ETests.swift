@@ -41,8 +41,6 @@ final class WindowsE2ETests: AereE2ETestCase {
     // window closed while others stay open is gone, the last window closed comes back. Saved frames are clamped to
     // the screens that exist.
 
-    var app: AereAppController { AereAppController.shared }
-
     func storedWindows() async throws -> [WindowRecord] {
         try await XCTUnwrap(app.store).storedWindows()
     }
@@ -367,44 +365,15 @@ final class WindowsE2ETests: AereE2ETestCase {
     //
     // Fixture server only; real mouse events through `window.sendEvent`; drags tracked in-process (#77).
 
-    func registerRoutes() {
-        fixtureServer.registerRoute("/m15a/post-form") { _ in
-            .html("""
-            <!doctype html><html><head><meta charset="utf-8"><title>Order Form</title></head><body>
-            <form id="order" method="post" action="/m15a/posted"><input name="item" value="one-order"></form>
-            </body></html>
-            """)
-        }
-        fixtureServer.registerRoute("/m15a/posted") { request in
-            .html("""
-            <!doctype html><html><head><meta charset="utf-8"><title>Posted</title></head><body>
-            <h1 id="method">\(request.method)</h1><div id="body">\(String(decoding: request.body, as: UTF8.self))</div>
-            </body></html>
-            """)
-        }
-        fixtureServer.registerRoute("/m15a/long-title") { _ in
-            let title = String(repeating: "\u{202E}שלום abc ", count: 400)
-            return .html("<!doctype html><html><head><meta charset=\"utf-8\"><title>\(title)</title></head><body>long</body></html>")
-        }
-    }
-
     func translate_AdversarialM15a(_ point: NSPoint, from other: NSWindow, to window: NSWindow) -> NSPoint {
         window.convertPoint(fromScreen: other.convertPoint(toScreen: point))
-    }
-
-    /// Starts an alert in `tab` without waiting on it (#21) and waits for the tab's prompt.
-    func openAlert(in tab: BrowserTabHandle) async throws {
-        _ = try await evaluateJavaScript("setTimeout(function () { document.getElementById('btn-alert').click(); }, 0); 0",
-                                         in: webView(of: tab))
-        let shown = await waitUntil(timeout: 5) { tab.state.pendingPrompt != nil }
-        XCTAssertTrue(shown, "The alert is pending")
     }
 
     /// Same-profile moves of a page with a pending alert, a playing video (auto picture in picture on), a split
     /// pane, a 4,000-character right-to-left title and finally a window's last tab; folders; incognito both ways.
     func adversarialM15a_dragsBetweenWindowsWithDialogsVideoSplitsAndTheLastTab() async throws {
         let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
-        registerRoutes()
+        registerM15aRoutes()
         AutoPictureInPicture.recordsInsteadOfPresenting = true
         AereSettings.shared.setAutoPictureInPicture(true)
         let first = try browser

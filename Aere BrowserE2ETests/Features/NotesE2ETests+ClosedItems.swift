@@ -10,8 +10,6 @@ import XCTest
 /// (`BrowserWindowController.hasNoPageSelected`, `PageMenuModel`).
 @MainActor
 extension NotesE2ETests {
-    private var app: AereAppController { AereAppController.shared }
-
     private func key(_ characters: String, _ flags: NSEvent.ModifierFlags = .command, in window: NSWindow) {
         XCTAssertTrue(driver.sendKeyEquivalent(characters: characters, modifierFlags: flags, in: window),
                       "\(flags) \(characters) was handled")
@@ -36,7 +34,7 @@ extension NotesE2ETests {
     /// [testMixedSequenceComesBackInCloseOrder] 
     /// [testANoteDeletedFromTheArchiveIsSkipped] 
     func testClosedItemsStackPushesOrdersAndSkipsDeletedNotes() async throws {
-        try await scenario("NotesClosedItemsE2ETests.testCommandWOnANotePushesExactlyOneEntry") {
+        try scenario("NotesClosedItemsE2ETests.testCommandWOnANotePushesExactlyOneEntry") {
             let window = relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
             let browser = try browser
             let workspace = try XCTUnwrap(app.workspace)

@@ -119,10 +119,6 @@ final class AIService {
         if !lazily || AereSettings.shared.aiEnabled { activate() }
     }
 
-    convenience init(engine: AIEngine, power: AIPowerSource, isTesting: Bool) {
-        self.init(engineFactory: { engine }, powerFactory: { power }, isTesting: isTesting)
-    }
-
     /// Builds the engine, starts the power source and the availability watcher (once).
     private func activate() {
         guard builtEngine == nil else { return }

@@ -18,7 +18,6 @@
 //
 
 import Foundation
-import ImageIO
 
 /// What the sidecar says about one capture.
 nonisolated struct CaptureRecord: Codable, Sendable, Equatable, Identifiable {

@@ -12,10 +12,7 @@ import XCTest
 /// `eval` (the same parse + run WebKit does at document start), timed around the whole loop (`performance.now()` is
 /// coarse, so one run is never timed alone). The page-world notification shim and the extension-store script are
 /// measured by size only (they cannot be re-run: they close over a one-shot handler / host check).
-/// Long probes sit behind `TEST_RUNNER_AERE_PERF_LONG=1`.
 extension PerfAndDeadCodeE2ETests {
-    private var featuresLong: Bool { ProcessInfo.processInfo.environment["AERE_PERF_LONG"] == "1" }
-
     private func median(_ values: [Double]) -> Double {
         let sorted = values.sorted()
         return sorted.isEmpty ? 0 : sorted[sorted.count / 2]
@@ -934,7 +931,7 @@ extension PerfAndDeadCodeE2ETests {
         card.frame = NSRect(x: 0, y: 0, width: 380, height: limited)
         card.layoutSubtreeIfNeeded()
         for view in card.subviews where !view.isHidden && !(view is ScribbleNSButton && view.frame == .zero) {
-            XCTAssertLessThanOrEqual(view.frame.maxY, limited + 0.5, "\(view.accessibilityIdentifier() ?? "?") stays inside the limited card")
+            XCTAssertLessThanOrEqual(view.frame.maxY, limited + 0.5, "\(view.accessibilityIdentifier()) stays inside the limited card")
         }
         card.heightLimit = .greatestFiniteMagnitude
         XCTAssertEqual(card.height(forWidth: 380), full, "Lifting the limit restores the full height")

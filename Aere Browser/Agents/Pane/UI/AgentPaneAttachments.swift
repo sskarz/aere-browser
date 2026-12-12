@@ -64,7 +64,7 @@ struct AgentPaneAttachment: Identifiable, Equatable {
 
 @MainActor
 final class AgentPaneAttachmentStore {
-    static let maxFiles = 10
+    nonisolated static let maxFiles = 10
     static let maxFileBytes = 50 * 1024 * 1024
 
     enum Refusal: LocalizedError, Equatable {

@@ -57,7 +57,7 @@ final class RealSiteMediaDarkE2ETests: AereE2ETestCase {
     }
 
     private func darkMode(of tab: BrowserTabHandle) async -> String {
-        ((try? await (tab as? WebKitTab)?.evaluateInAereWorld("return window.__aereDark ? window.__aereDark.mode : 'none'")) as? String) ?? "?"
+        ((await (tab as? WebKitTab)?.evaluateInAereWorld("return window.__aereDark ? window.__aereDark.mode : 'none'")) as? String) ?? "?"
     }
 
     /// A plain documentation page without a dark scheme, and Wikipedia (which has one only for signed-in skins).

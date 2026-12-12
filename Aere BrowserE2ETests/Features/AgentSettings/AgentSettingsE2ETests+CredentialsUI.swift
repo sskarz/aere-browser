@@ -67,14 +67,14 @@ extension AgentSettingsE2ETests {
         AgentCredentials.shared.chatGPTConfig = fixture.chatGPTConfig
         let target = try XCTUnwrap(AgentCredentials.shared.target(), "the test session's window has a profile")
         let credentials = AgentCredentials.shared
-        var harness = openAccountsSection()
+        let harness = openAccountsSection()
         let window = harness.window
         defer { window.close() }
 
         let loaded = await waitUntil(timeout: 5) { self.statusText("anthropic", in: window) == "Not connected" }
         XCTAssertTrue(loaded)
 
-        try await scenario("the caption names the profile; Claude has a note and no sign-in button") {
+        try scenario("the caption names the profile; Claude has a note and no sign-in button") {
             let caption = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.accounts.caption", in: window) as? NSTextField)
             XCTAssertTrue(caption.stringValue.contains(target.name), caption.stringValue)
             XCTAssertEqual(caption.accessibilityHelp(), target.name)
@@ -181,7 +181,7 @@ extension AgentSettingsE2ETests {
             XCTAssertEqual(saved?.secret, "")
         }
 
-        try await scenario("Sign in with ChatGPT from the button, through the browser and the fixture") {
+        await scenario("Sign in with ChatGPT from the button, through the browser and the fixture") {
             credentials.openURL = { url in
                 let session = URLSession(configuration: .ephemeral)
                 Task.detached { _ = try? await session.data(from: url) }
@@ -219,7 +219,7 @@ extension AgentSettingsE2ETests {
             XCTAssertEqual(button.title, "Sign In")
         }
 
-        try await scenario("deleting the profile removes its accounts") {
+        await scenario("deleting the profile removes its accounts") {
             credentials.profileWasDeleted(target.id)
             let gone = await waitUntil(timeout: 5) {
                 harness.section.refresh()

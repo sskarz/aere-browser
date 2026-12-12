@@ -41,7 +41,7 @@ extension MediaE2ETests {
             ("WKUserContentController", ["_addUserStyleSheet:", "_removeUserStyleSheet:"]),
             ("WKWebView", ["_isPictureInPictureActive", "_togglePictureInPicture", "closeAllMediaPresentations:"]),
         ] {
-            let found = NSClassFromString(cls)
+            let found: AnyClass? = NSClassFromString(cls)
             let present = names.map { name in (name, found.map { class_getInstanceMethod($0, NSSelectorFromString(name)) != nil } ?? false) }
             print("VIDEO-ONLY-SPIKE runtime: \(cls) \(found == nil ? "MISSING" : "ok") " +
                   present.map { "\($0.0)=\($0.1 ? "y" : "n")" }.joined(separator: " "))

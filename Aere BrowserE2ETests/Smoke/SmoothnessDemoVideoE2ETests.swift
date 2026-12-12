@@ -25,7 +25,6 @@ final class SmoothnessDemoVideoE2ETests: AereE2ETestCase {
     private var tabs: [BrowserTabHandle] = []
     private var swipeClock: UInt64 = 0
 
-    private static let slowFactor = 4
     private static let speeds: [(slow: Int, label: String)] = [(1, "real speed"), (4, "4× slower")]
 
     override func tearDownWithError() throws {
@@ -166,8 +165,6 @@ final class SmoothnessDemoVideoE2ETests: AereE2ETestCase {
         let ok = await waitUntil(timeout: timeout, condition: condition)
         XCTAssertTrue(ok, message)
     }
-
-    private func easeOut(_ t: CGFloat) -> CGFloat { CGFloat(AereMotion.Curve.fastStart.value(at: Double(t))) }
 
     // MARK: a. Sidebar collapse and expand
 

@@ -255,8 +255,6 @@ final class PeekLittleArcE2ETests: AereE2ETestCase {
     // M5 / F3.3 Little Arc: links from other apps (and ⌥⌘N) open in a compact window with its own tab; "Open in
     // Space" moves the live web view into a Space's Today list, closing the window discards it.
 
-    var app: AereAppController { AereAppController.shared }
-
     func panel(of controller: LittleArcWindowController) throws -> NSWindow {
         let window = try XCTUnwrap(controller.window)
         XCTAssertEqual(window.identifier?.rawValue, "aere.littleArcPanel")
@@ -521,40 +519,11 @@ final class PeekLittleArcE2ETests: AereE2ETestCase {
     //
     // Fixture server only; real mouse events through `window.sendEvent`; drags tracked in-process (#77).
 
-    func registerRoutes() {
-        fixtureServer.registerRoute("/m15a/post-form") { _ in
-            .html("""
-            <!doctype html><html><head><meta charset="utf-8"><title>Order Form</title></head><body>
-            <form id="order" method="post" action="/m15a/posted"><input name="item" value="one-order"></form>
-            </body></html>
-            """)
-        }
-        fixtureServer.registerRoute("/m15a/posted") { request in
-            .html("""
-            <!doctype html><html><head><meta charset="utf-8"><title>Posted</title></head><body>
-            <h1 id="method">\(request.method)</h1><div id="body">\(String(decoding: request.body, as: UTF8.self))</div>
-            </body></html>
-            """)
-        }
-        fixtureServer.registerRoute("/m15a/long-title") { _ in
-            let title = String(repeating: "\u{202E}שלום abc ", count: 400)
-            return .html("<!doctype html><html><head><meta charset=\"utf-8\"><title>\(title)</title></head><body>long</body></html>")
-        }
-    }
-
-    func crash(_ tab: BrowserTabHandle) async throws {
-        let pid = try XCTUnwrap(try webView(of: tab).value(forKey: "_webProcessIdentifier") as? Int32)
-        XCTAssertGreaterThan(pid, 0)
-        XCTAssertEqual(Darwin.kill(pid, SIGKILL), 0)
-        let crashed = await waitUntil(timeout: 10) { tab.state.isCrashed }
-        XCTAssertTrue(crashed, "The tab's web process crashed")
-    }
-
     /// POST results, about:blank, data:, blob:, a crashed page and a page mid-download promoted into another
     /// profile's Space; the banner and its page; Little Arc opened from an incognito window.
     func adversarialM15a_littleArcPromotionsOfOddPagesIntoAnotherProfile() async throws {
         let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
-        registerRoutes()
+        registerM15aRoutes()
         let browser = try browser
         let workspace = try workspace
         let second = try workspace.createProfile(name: "Second")

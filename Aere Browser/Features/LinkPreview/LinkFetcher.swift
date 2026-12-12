@@ -55,12 +55,7 @@ nonisolated final class LinkFetcher: NSObject, URLSessionDataDelegate, @unchecke
         guard publicHost else { return .refused(.privateAddress) }
         if Task.isCancelled { return .failed("cancelled") }
 
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.httpCookieAcceptPolicy = .never
-        configuration.httpShouldSetCookies = false
-        configuration.httpCookieStorage = nil
-        configuration.urlCredentialStorage = nil
-        configuration.urlCache = nil
+        let configuration = URLSessionConfiguration.statelessEphemeral()
         configuration.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         configuration.timeoutIntervalForRequest = timeout
         configuration.timeoutIntervalForResource = timeout

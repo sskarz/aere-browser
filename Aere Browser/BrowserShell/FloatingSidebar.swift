@@ -37,8 +37,6 @@ final class FloatingSidebarController {
 
     private unowned let root: BrowserRootView
     private var hold = Hold.none
-    /// The pointer has been over the revealed sidebar since it appeared.
-    private var pointerHasEntered = false
     private var hideGeneration = 0
     /// A hide is scheduled (tests wait on it).
     private(set) var isHidePending = false
@@ -49,7 +47,6 @@ final class FloatingSidebarController {
 
     func reset() {
         hold = .none
-        pointerHasEntered = false
         cancelHide()
     }
 
@@ -65,14 +62,12 @@ final class FloatingSidebarController {
             if root.overlay == nil, !root.isSpaceSwipeActive(), root.bounds.contains(point),
                root.floatingEdgeZone.contains(point) || overLeaving {
                 hold = .none
-                pointerHasEntered = true
                 root.setSidebarRevealed(true)
             }
             return
         }
         let over = root.floatingSidebarFrame.insetBy(dx: -6, dy: -6).contains(point) || root.floatingEdgeZone.contains(point)
         if over {
-            pointerHasEntered = true
             cancelHide()
         } else if hold == .none {
             scheduleHide()
@@ -91,7 +86,6 @@ final class FloatingSidebarController {
         cancelHide()
         hold = .overlay
         if !root.isSidebarRevealed {
-            pointerHasEntered = false
             root.setSidebarRevealed(true)
         }
     }
@@ -132,7 +126,6 @@ final class FloatingSidebarController {
             if root.floatingSidebarFrame.contains(point) { return }
         }
         hold = .none
-        pointerHasEntered = false
         root.setSidebarRevealed(false)
     }
 }

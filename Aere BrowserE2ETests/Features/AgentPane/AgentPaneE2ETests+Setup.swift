@@ -303,13 +303,12 @@ extension AgentPaneE2ETests {
                                  unavailableReason: "Press to finish setting up", models: [], needsSetup: true),
             AgentPaneLauncher.installChoice(.copilot, "GitHub Copilot"),
         ]
-        var opened = 0
-        AgentSettingsHooks.openAgentsSettings = { opened += 1 }
-        addTeardownBlock { MainActor.assumeIsolated { AgentSettingsHooks.openAgentsSettings = nil } }
+        let settingsWasShown = AereAppController.shared.settingsController?.window?.isVisible ?? false
         let row = AgentsOnboardingRow.makeRow()
         row.toggle.isOn = true
         row.onboardingDidFinish(completed: true)
-        XCTAssertEqual(opened, 0, "Settings doesn't open at the end: the tour's own agents step connected them")
+        XCTAssertEqual(AereAppController.shared.settingsController?.window?.isVisible ?? false, settingsWasShown,
+                       "Settings doesn't open at the end: the tour's own agents step connected them")
         XCTAssertTrue(AereSettings.shared.agentsEnabled)
         await row.setUpTask?.value
         XCTAssertEqual(rig.launcher.setUps, [.claude], "Claude Code's missing part only; Copilot isn't installed unasked")

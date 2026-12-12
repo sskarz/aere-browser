@@ -374,7 +374,6 @@ nonisolated enum RealAgentPages {
     static let item = "/agents/item"
     static let targetItemName = "Quartz Lantern"
     static let targetItemID = 217
-    static let listCount = 360
     // 3. A link to the second origin.
     static let links = "/agents/links"
     static let partner = "/agents/partner"

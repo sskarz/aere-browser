@@ -131,14 +131,6 @@ final class PageTranslationManager {
         ["http", "https", "file"].contains(url?.scheme?.lowercased() ?? "")
     }
 
-    /// The pair for the card: page language, target and whether this Mac can translate it.
-    func availability(for tab: WebKitTab) async -> (source: String, target: String, status: TranslationAvailability)? {
-        guard let source = tab.state.pageLanguage else { return nil }
-        let target = target(for: tab)
-        guard source != target else { return (source, target, .unsupported) }
-        return (source, target, await translator.status(from: source, to: target))
-    }
-
     // MARK: Detection
 
     /// After every main-frame load: the page's language, once per document.

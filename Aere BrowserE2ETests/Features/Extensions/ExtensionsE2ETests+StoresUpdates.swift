@@ -57,14 +57,7 @@ extension ExtensionsE2ETests {
         <div id="tab-title">pending</div>
         <script src="popup.js"></script></body></html>
         """
-        let popupJS = """
-        const api = globalThis.browser || globalThis.chrome;
-        api.tabs.query({ active: true, currentWindow: true }).then((tabs) => {
-          document.getElementById('tab-title').textContent = tabs.length ? String(tabs[0].title) : 'none';
-        }).catch((error) => {
-          document.getElementById('tab-title').textContent = 'error: ' + error.message;
-        });
-        """
+        let popupJS = Self.testExtensionPopupJS
         return [
             "manifest.json": manifest,
             "content.js": content,

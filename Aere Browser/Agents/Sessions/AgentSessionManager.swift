@@ -87,7 +87,7 @@ final class AgentSessionManager: AgentSessionProviding {
 
     private func agentsEnabledDidChange(_ enabled: Bool) {
         if enabled {
-            if let workspace = AereAppController.shared.workspace { try? AgentProfile.ensure(in: workspace) }
+            if let workspace = AereAppController.shared.workspace { _ = try? AgentProfile.ensure(in: workspace) }
         } else {
             closeAllSessions()
             AgentAttentionModel.shared.agentsTurnedOff()

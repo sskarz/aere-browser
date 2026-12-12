@@ -8,8 +8,6 @@ import XCTest
 /// server; creation goes through the real card with real key events, refreshes through the real context menu.
 @MainActor
 extension LiveFoldersE2ETests {
-    private var app: AereAppController { AereAppController.shared }
-
     private func unreadDots(in window: NSWindow) -> [NSView] {
         dotViews(prefix: "aere.liveFolderUnreadDot", in: window).filter { !$0.isHidden }
     }
@@ -385,7 +383,7 @@ extension LiveFoldersE2ETests {
     /// [testCardIsLaidOutAndRejectsBadAddressesInLightAndDark] 
     /// [testStoredSchemaHasTheLiveFolderTablesWithCascades] 
     func testIncognitoRefusesTheCardLayoutAndTheSchema() async throws {
-        try await scenario("LiveFoldersSmokeE2ETests.testIncognitoWindowsRefuseLiveFolders") {
+        try scenario("LiveFoldersSmokeE2ETests.testIncognitoWindowsRefuseLiveFolders") {
             _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
             fixtureServer.clearRequests()  // the parts of one test share a server: count only this part's own requests
             let incognito = AereAppController.shared.openIncognitoWindow()

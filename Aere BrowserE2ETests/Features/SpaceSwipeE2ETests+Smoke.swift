@@ -64,11 +64,6 @@ extension SpaceSwipeE2ETests {
         if end { send(at: point, in: window, phase: .ended) }
     }
 
-    private func sidebarPoint(_ browser: BrowserWindowController) -> NSPoint {
-        let sidebar = browser.rootView.sidebar
-        return sidebar.convert(NSPoint(x: sidebar.bounds.midX, y: sidebar.bounds.midY), to: nil)
-    }
-
     private func hint(_ browser: BrowserWindowController) -> String? {
         browser.spaceSlide.preview?.accessibilityValue() as? String ?? ""
     }

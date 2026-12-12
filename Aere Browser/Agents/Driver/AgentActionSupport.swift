@@ -14,7 +14,6 @@
 
 import AppKit
 import Foundation
-import WebKit
 
 /// What the actions remember for one attached tab. Lives in `AgentDriverTabState.actions`, so it goes with the tab's
 /// attachment (detach) and is purged when the tab closes.

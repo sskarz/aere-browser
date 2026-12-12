@@ -43,11 +43,6 @@ nonisolated enum ScribbleGlyph: String {
     // (2026-12-12) The Agent pane's add menu: a photo (a framed hill and sun) and a screenshot (a frame's four corners).
     case photo, screenshot
 
-    /// A hand-drawn straight stroke.
-    private static func stroke(_ path: CGMutablePath, _ a: CGPoint, _ b: CGPoint, seed: Int, wobble: CGFloat = 0.3) {
-        path.addPath(ScribblePen.curve(through: ScribblePen.linePoints(from: a, to: b, seed: seed, wobble: wobble, step: 3)).cgPath)
-    }
-
     /// The glyph's path inside `rect` (y-down).
     func path(in rect: CGRect, seed: Int) -> CGPath {
         let path = CGMutablePath()
@@ -93,15 +88,15 @@ nonisolated enum ScribbleGlyph: String {
             let box = r.insetBy(dx: r.width * 0.2, dy: r.height * 0.26)
             path.addPath(ScribblePen.roughRoundedRect(box, radius: 2.5, seed: seed, wobble: 0.35, outline: true).cgPath)
             let x = box.minX + box.width * 0.36
-            Self.stroke(path, CGPoint(x: x, y: box.minY + 0.5), CGPoint(x: x, y: box.maxY - 0.5), seed: seed &+ 3)
+            ScribblePen.stroke(path, CGPoint(x: x, y: box.minY + 0.5), CGPoint(x: x, y: box.maxY - 0.5), seed: seed &+ 3)
         case .minimize:
             let s = min(r.width, r.height) * 0.42
             let y = r.midY + s * 0.32
-            Self.stroke(path, CGPoint(x: r.midX - s / 2, y: y), CGPoint(x: r.midX + s / 2, y: y), seed: seed, wobble: 0.3)
+            ScribblePen.stroke(path, CGPoint(x: r.midX - s / 2, y: y), CGPoint(x: r.midX + s / 2, y: y), seed: seed, wobble: 0.3)
         case .plus:
             let s = min(r.width, r.height) * 0.46
-            Self.stroke(path, CGPoint(x: r.midX - s / 2, y: r.midY), CGPoint(x: r.midX + s / 2, y: r.midY), seed: seed, wobble: 0.35)
-            Self.stroke(path, CGPoint(x: r.midX, y: r.midY - s / 2), CGPoint(x: r.midX, y: r.midY + s / 2), seed: seed &+ 1, wobble: 0.35)
+            ScribblePen.stroke(path, CGPoint(x: r.midX - s / 2, y: r.midY), CGPoint(x: r.midX + s / 2, y: r.midY), seed: seed, wobble: 0.35)
+            ScribblePen.stroke(path, CGPoint(x: r.midX, y: r.midY - s / 2), CGPoint(x: r.midX, y: r.midY + s / 2), seed: seed &+ 1, wobble: 0.35)
         case .lock, .openLock:
             let w = r.width * 0.5, h = r.height * 0.36
             let body = CGRect(x: r.midX - w / 2, y: r.maxY - h - r.height * 0.14, width: w, height: h)
@@ -122,7 +117,7 @@ nonisolated enum ScribbleGlyph: String {
             let lid = CGRect(x: box.minX - w * 0.08, y: box.minY - r.height * 0.14, width: w * 1.16, height: r.height * 0.14)
             path.addPath(ScribblePen.roughRoundedRect(lid, radius: 1.2, seed: seed &+ 1, wobble: 0.3, outline: true).cgPath)
             let slotY = box.minY + h * 0.32
-            Self.stroke(path, CGPoint(x: box.midX - w * 0.16, y: slotY), CGPoint(x: box.midX + w * 0.16, y: slotY), seed: seed &+ 2, wobble: 0.2)
+            ScribblePen.stroke(path, CGPoint(x: box.midX - w * 0.16, y: slotY), CGPoint(x: box.midX + w * 0.16, y: slotY), seed: seed &+ 2, wobble: 0.2)
         case .folder:
             let w = r.width * 0.66, h = r.height * 0.46
             let body = CGRect(x: r.midX - w / 2, y: r.midY - h / 2 + r.height * 0.06, width: w, height: h)
@@ -153,17 +148,17 @@ nonisolated enum ScribbleGlyph: String {
             let s = min(r.width, r.height)
             let top = CGPoint(x: r.midX + s * 0.30, y: r.midY - s * 0.34)
             let neck = CGPoint(x: r.midX - s * 0.04, y: r.midY + s * 0.04)
-            Self.stroke(path, top, neck, seed: seed)
+            ScribblePen.stroke(path, top, neck, seed: seed)
             let left = CGPoint(x: neck.x - s * 0.20, y: neck.y - s * 0.10)
             let right = CGPoint(x: neck.x + s * 0.10, y: neck.y + s * 0.20)
-            Self.stroke(path, left, right, seed: seed &+ 1)
+            ScribblePen.stroke(path, left, right, seed: seed &+ 1)
             let tips: [CGPoint] = [CGPoint(x: left.x - s * 0.20, y: left.y + s * 0.30), CGPoint(x: neck.x - s * 0.12, y: neck.y + s * 0.38),
                                    CGPoint(x: right.x - s * 0.02, y: right.y + s * 0.22), CGPoint(x: right.x + s * 0.06, y: right.y + s * 0.16)]
-            Self.stroke(path, left, tips[0], seed: seed &+ 2)
-            Self.stroke(path, CGPoint(x: (left.x + right.x) / 2, y: (left.y + right.y) / 2), tips[1], seed: seed &+ 3)
-            Self.stroke(path, right, tips[2], seed: seed &+ 4)
-            Self.stroke(path, tips[0], tips[1], seed: seed &+ 5)
-            Self.stroke(path, tips[1], tips[2], seed: seed &+ 6)
+            ScribblePen.stroke(path, left, tips[0], seed: seed &+ 2)
+            ScribblePen.stroke(path, CGPoint(x: (left.x + right.x) / 2, y: (left.y + right.y) / 2), tips[1], seed: seed &+ 3)
+            ScribblePen.stroke(path, right, tips[2], seed: seed &+ 4)
+            ScribblePen.stroke(path, tips[0], tips[1], seed: seed &+ 5)
+            ScribblePen.stroke(path, tips[1], tips[2], seed: seed &+ 6)
         case .feed:
             let w = r.width * 0.66, h = r.height * 0.46
             let body = CGRect(x: r.midX - w / 2, y: r.midY - h / 2 + r.height * 0.06, width: w, height: h)
@@ -196,28 +191,28 @@ nonisolated enum ScribbleGlyph: String {
             let w = r.width * 0.56, h = r.height * 0.18
             let left = r.midX - w / 2, right = r.midX + w / 2
             let top = r.midY - h, bottom = r.midY + h
-            Self.stroke(path, CGPoint(x: left, y: top), CGPoint(x: right, y: top), seed: seed)
+            ScribblePen.stroke(path, CGPoint(x: left, y: top), CGPoint(x: right, y: top), seed: seed)
             path.move(to: CGPoint(x: right - h, y: top - h * 0.8)); path.addLine(to: CGPoint(x: right, y: top))
             path.addLine(to: CGPoint(x: right - h, y: top + h * 0.8))
-            Self.stroke(path, CGPoint(x: right, y: bottom), CGPoint(x: left, y: bottom), seed: seed &+ 1)
+            ScribblePen.stroke(path, CGPoint(x: right, y: bottom), CGPoint(x: left, y: bottom), seed: seed &+ 1)
             path.move(to: CGPoint(x: left + h, y: bottom - h * 0.8)); path.addLine(to: CGPoint(x: left, y: bottom))
             path.addLine(to: CGPoint(x: left + h, y: bottom + h * 0.8))
         case .splitLayout:
             // A box split into four panes (the layouts: side by side, stacked, grid).
             let box = r.insetBy(dx: r.width * 0.2, dy: r.height * 0.24)
             path.addPath(ScribblePen.roughRoundedRect(box, radius: 2.5, seed: seed, wobble: 0.35, outline: true).cgPath)
-            Self.stroke(path, CGPoint(x: box.midX, y: box.minY + 1), CGPoint(x: box.midX, y: box.maxY - 1), seed: seed &+ 2)
-            Self.stroke(path, CGPoint(x: box.minX + 1, y: box.midY), CGPoint(x: box.maxX - 1, y: box.midY), seed: seed &+ 3)
+            ScribblePen.stroke(path, CGPoint(x: box.midX, y: box.minY + 1), CGPoint(x: box.midX, y: box.maxY - 1), seed: seed &+ 2)
+            ScribblePen.stroke(path, CGPoint(x: box.minX + 1, y: box.midY), CGPoint(x: box.maxX - 1, y: box.midY), seed: seed &+ 3)
         case .eyedropper:
             // A pipette: a slanted barrel from the lower left to a bulb at the upper right, and a drop at the tip.
             let s = min(r.width, r.height)
             let tip = CGPoint(x: r.midX - s * 0.28, y: r.midY + s * 0.28)
             let neck = CGPoint(x: r.midX + s * 0.12, y: r.midY - s * 0.12)
             let w = s * 0.07
-            Self.stroke(path, CGPoint(x: tip.x - w, y: tip.y - w), CGPoint(x: neck.x - w, y: neck.y - w), seed: seed)
-            Self.stroke(path, CGPoint(x: tip.x + w, y: tip.y + w), CGPoint(x: neck.x + w, y: neck.y + w), seed: seed &+ 1)
-            Self.stroke(path, CGPoint(x: neck.x - w * 2.4, y: neck.y - w * 0.4), CGPoint(x: neck.x + w * 0.4, y: neck.y + w * 2.4),
-                        seed: seed &+ 2)
+            ScribblePen.stroke(path, CGPoint(x: tip.x - w, y: tip.y - w), CGPoint(x: neck.x - w, y: neck.y - w), seed: seed)
+            ScribblePen.stroke(path, CGPoint(x: tip.x + w, y: tip.y + w), CGPoint(x: neck.x + w, y: neck.y + w), seed: seed &+ 1)
+            ScribblePen.stroke(path, CGPoint(x: neck.x - w * 2.4, y: neck.y - w * 0.4), CGPoint(x: neck.x + w * 0.4, y: neck.y + w * 2.4),
+                               seed: seed &+ 2)
             let bulb = CGRect(x: neck.x + w * 0.2, y: neck.y - s * 0.26, width: s * 0.24, height: s * 0.24)
             path.addPath(ScribblePen.loop(in: bulb, seed: seed &+ 3, extraTurn: 0.08, tilt: 0, drift: 0.02, wobble: 0.05).cgPath)
             path.addEllipse(in: CGRect(x: tip.x - s * 0.06, y: tip.y + s * 0.04, width: s * 0.08, height: s * 0.08))
@@ -225,15 +220,15 @@ nonisolated enum ScribbleGlyph: String {
             // A two-pane box whose middle line is crossed out → one pane.
             let box = r.insetBy(dx: r.width * 0.2, dy: r.height * 0.26)
             path.addPath(ScribblePen.roughRoundedRect(box, radius: 2.5, seed: seed, wobble: 0.35, outline: true).cgPath)
-            Self.stroke(path, CGPoint(x: box.midX, y: box.minY + 1), CGPoint(x: box.midX, y: box.maxY - 1), seed: seed &+ 2)
-            Self.stroke(path, CGPoint(x: box.midX - 3, y: box.midY - 3), CGPoint(x: box.midX + 3, y: box.midY + 3), seed: seed &+ 3)
+            ScribblePen.stroke(path, CGPoint(x: box.midX, y: box.minY + 1), CGPoint(x: box.midX, y: box.maxY - 1), seed: seed &+ 2)
+            ScribblePen.stroke(path, CGPoint(x: box.midX - 3, y: box.midY - 3), CGPoint(x: box.midX + 3, y: box.midY + 3), seed: seed &+ 3)
         case .expand:
             // Arrows to opposite corners.
             let s = min(r.width, r.height) * 0.26
             let a = CGPoint(x: r.midX + s, y: r.midY - s), b = CGPoint(x: r.midX - s, y: r.midY + s)
-            Self.stroke(path, CGPoint(x: r.midX + 1, y: r.midY - 1), a, seed: seed)
+            ScribblePen.stroke(path, CGPoint(x: r.midX + 1, y: r.midY - 1), a, seed: seed)
             path.move(to: CGPoint(x: a.x - s * 0.8, y: a.y)); path.addLine(to: a); path.addLine(to: CGPoint(x: a.x, y: a.y + s * 0.8))
-            Self.stroke(path, CGPoint(x: r.midX - 1, y: r.midY + 1), b, seed: seed &+ 1)
+            ScribblePen.stroke(path, CGPoint(x: r.midX - 1, y: r.midY + 1), b, seed: seed &+ 1)
             path.move(to: CGPoint(x: b.x + s * 0.8, y: b.y)); path.addLine(to: b); path.addLine(to: CGPoint(x: b.x, y: b.y - s * 0.8))
         case .copy:
             let w = r.width * 0.38, h = r.height * 0.46
@@ -252,26 +247,26 @@ nonisolated enum ScribbleGlyph: String {
         case .download:
             let h = r.height * 0.5
             let top = r.midY - h / 2 - r.height * 0.06
-            Self.stroke(path, CGPoint(x: r.midX, y: top), CGPoint(x: r.midX, y: top + h), seed: seed)
+            ScribblePen.stroke(path, CGPoint(x: r.midX, y: top), CGPoint(x: r.midX, y: top + h), seed: seed)
             let tip = CGPoint(x: r.midX, y: top + h)
             path.move(to: CGPoint(x: tip.x - h * 0.32, y: tip.y - h * 0.32)); path.addLine(to: tip)
             path.addLine(to: CGPoint(x: tip.x + h * 0.32, y: tip.y - h * 0.32))
             let trayY = tip.y + r.height * 0.1
-            Self.stroke(path, CGPoint(x: r.midX - r.width * 0.26, y: trayY), CGPoint(x: r.midX + r.width * 0.26, y: trayY),
-                        seed: seed &+ 1)
+            ScribblePen.stroke(path, CGPoint(x: r.midX - r.width * 0.26, y: trayY), CGPoint(x: r.midX + r.width * 0.26, y: trayY),
+                               seed: seed &+ 1)
         case .reader:
             // A page of text lines.
             let w = r.width * 0.5
             for i in 0..<4 {
                 let y = r.midY - r.height * 0.21 + CGFloat(i) * r.height * 0.14
                 let width = i == 3 ? w * 0.6 : w
-                Self.stroke(path, CGPoint(x: r.midX - w / 2, y: y), CGPoint(x: r.midX - w / 2 + width, y: y), seed: seed &+ i)
+                ScribblePen.stroke(path, CGPoint(x: r.midX - w / 2, y: y), CGPoint(x: r.midX - w / 2 + width, y: y), seed: seed &+ i)
             }
         case .sliders:
             let w = r.width * 0.52
             for (i, knob) in [0.3, 0.68].enumerated() {
                 let y = r.midY + (i == 0 ? -1 : 1) * r.height * 0.13
-                Self.stroke(path, CGPoint(x: r.midX - w / 2, y: y), CGPoint(x: r.midX + w / 2, y: y), seed: seed &+ i)
+                ScribblePen.stroke(path, CGPoint(x: r.midX - w / 2, y: y), CGPoint(x: r.midX + w / 2, y: y), seed: seed &+ i)
                 let x = r.midX - w / 2 + w * CGFloat(knob)
                 path.addEllipse(in: CGRect(x: x - 2.4, y: y - 2.4, width: 4.8, height: 4.8))
             }
@@ -283,8 +278,8 @@ nonisolated enum ScribbleGlyph: String {
             path.closeSubpath()
         case .pause:
             let s = min(r.width, r.height) * 0.4
-            Self.stroke(path, CGPoint(x: r.midX - s * 0.25, y: r.midY - s / 2), CGPoint(x: r.midX - s * 0.25, y: r.midY + s / 2), seed: seed)
-            Self.stroke(path, CGPoint(x: r.midX + s * 0.25, y: r.midY - s / 2), CGPoint(x: r.midX + s * 0.25, y: r.midY + s / 2), seed: seed &+ 1)
+            ScribblePen.stroke(path, CGPoint(x: r.midX - s * 0.25, y: r.midY - s / 2), CGPoint(x: r.midX - s * 0.25, y: r.midY + s / 2), seed: seed)
+            ScribblePen.stroke(path, CGPoint(x: r.midX + s * 0.25, y: r.midY - s / 2), CGPoint(x: r.midX + s * 0.25, y: r.midY + s / 2), seed: seed &+ 1)
         case .speaker, .speakerMuted:
             let s = min(r.width, r.height) * 0.42
             let x0 = r.midX - s * 0.55
@@ -300,8 +295,8 @@ nonisolated enum ScribbleGlyph: String {
                 path.addArc(center: CGPoint(x: x1 - s * 0.1, y: r.midY), radius: s * 0.32, startAngle: -.pi / 3,
                             endAngle: .pi / 3, clockwise: false)
             } else {
-                Self.stroke(path, CGPoint(x: x1, y: r.midY - s * 0.22), CGPoint(x: x1 + s * 0.42, y: r.midY + s * 0.22), seed: seed)
-                Self.stroke(path, CGPoint(x: x1, y: r.midY + s * 0.22), CGPoint(x: x1 + s * 0.42, y: r.midY - s * 0.22), seed: seed &+ 1)
+                ScribblePen.stroke(path, CGPoint(x: x1, y: r.midY - s * 0.22), CGPoint(x: x1 + s * 0.42, y: r.midY + s * 0.22), seed: seed)
+                ScribblePen.stroke(path, CGPoint(x: x1, y: r.midY + s * 0.22), CGPoint(x: x1 + s * 0.42, y: r.midY - s * 0.22), seed: seed &+ 1)
             }
         case .boost:
             // A lightning bolt.
@@ -326,8 +321,8 @@ nonisolated enum ScribbleGlyph: String {
             let w = r.width * 0.52, h = r.height * 0.36
             let board = CGRect(x: r.midX - w / 2, y: r.midY - h * 0.85, width: w, height: h)
             path.addPath(ScribblePen.roughRoundedRect(board, radius: 1.5, seed: seed, wobble: 0.3, outline: true).cgPath)
-            Self.stroke(path, CGPoint(x: board.midX - w * 0.2, y: board.maxY), CGPoint(x: board.midX - w * 0.36, y: r.midY + r.height * 0.3), seed: seed &+ 1)
-            Self.stroke(path, CGPoint(x: board.midX + w * 0.2, y: board.maxY), CGPoint(x: board.midX + w * 0.36, y: r.midY + r.height * 0.3), seed: seed &+ 2)
+            ScribblePen.stroke(path, CGPoint(x: board.midX - w * 0.2, y: board.maxY), CGPoint(x: board.midX - w * 0.36, y: r.midY + r.height * 0.3), seed: seed &+ 1)
+            ScribblePen.stroke(path, CGPoint(x: board.midX + w * 0.2, y: board.maxY), CGPoint(x: board.midX + w * 0.36, y: r.midY + r.height * 0.3), seed: seed &+ 2)
         case .note:
             // A page with a folded corner and three written lines.
             let w = r.width * 0.42, h = r.height * 0.56
@@ -336,21 +331,21 @@ nonisolated enum ScribbleGlyph: String {
             for line in 0..<3 {
                 let y = page.minY + h * (0.32 + 0.22 * CGFloat(line))
                 let end = line == 2 ? page.midX : page.maxX - w * 0.2
-                Self.stroke(path, CGPoint(x: page.minX + w * 0.2, y: y), CGPoint(x: end, y: y), seed: seed &+ line &+ 3)
+                ScribblePen.stroke(path, CGPoint(x: page.minX + w * 0.2, y: y), CGPoint(x: end, y: y), seed: seed &+ line &+ 3)
             }
         case .pen:
             // A pen nib leaning right with a squiggle.
             let s = min(r.width, r.height) * 0.5
-            Self.stroke(path, CGPoint(x: r.midX + s * 0.45, y: r.midY - s * 0.55), CGPoint(x: r.midX - s * 0.25, y: r.midY + s * 0.15), seed: seed)
-            Self.stroke(path, CGPoint(x: r.midX + s * 0.62, y: r.midY - s * 0.38), CGPoint(x: r.midX - s * 0.08, y: r.midY + s * 0.32), seed: seed &+ 1)
+            ScribblePen.stroke(path, CGPoint(x: r.midX + s * 0.45, y: r.midY - s * 0.55), CGPoint(x: r.midX - s * 0.25, y: r.midY + s * 0.15), seed: seed)
+            ScribblePen.stroke(path, CGPoint(x: r.midX + s * 0.62, y: r.midY - s * 0.38), CGPoint(x: r.midX - s * 0.08, y: r.midY + s * 0.32), seed: seed &+ 1)
             path.move(to: CGPoint(x: r.midX - s * 0.25, y: r.midY + s * 0.15))
             path.addLine(to: CGPoint(x: r.midX - s * 0.38, y: r.midY + s * 0.45))
             path.addLine(to: CGPoint(x: r.midX - s * 0.08, y: r.midY + s * 0.32))
         case .text:
             // A hand-drawn "T".
             let s = min(r.width, r.height) * 0.42
-            Self.stroke(path, CGPoint(x: r.midX - s / 2, y: r.midY - s / 2), CGPoint(x: r.midX + s / 2, y: r.midY - s / 2), seed: seed)
-            Self.stroke(path, CGPoint(x: r.midX, y: r.midY - s / 2), CGPoint(x: r.midX, y: r.midY + s / 2), seed: seed &+ 1)
+            ScribblePen.stroke(path, CGPoint(x: r.midX - s / 2, y: r.midY - s / 2), CGPoint(x: r.midX + s / 2, y: r.midY - s / 2), seed: seed)
+            ScribblePen.stroke(path, CGPoint(x: r.midX, y: r.midY - s / 2), CGPoint(x: r.midX, y: r.midY + s / 2), seed: seed &+ 1)
         case .undo:
             // A hook arrow curling back to the left.
             let radius = min(r.width, r.height) * 0.22
@@ -376,27 +371,27 @@ nonisolated enum ScribbleGlyph: String {
             let radius = s * 0.24
             let tip = CGPoint(x: r.midX, y: r.midY + s * 0.36)
             path.addArc(center: head, radius: radius, startAngle: .pi * 0.8, endAngle: .pi * 0.2, clockwise: false)
-            Self.stroke(path, CGPoint(x: head.x + radius * cos(.pi * 0.2), y: head.y + radius * sin(.pi * 0.2)), tip, seed: seed)
-            Self.stroke(path, tip, CGPoint(x: head.x + radius * cos(.pi * 0.8), y: head.y + radius * sin(.pi * 0.8)),
-                        seed: seed &+ 1)
+            ScribblePen.stroke(path, CGPoint(x: head.x + radius * cos(.pi * 0.2), y: head.y + radius * sin(.pi * 0.2)), tip, seed: seed)
+            ScribblePen.stroke(path, tip, CGPoint(x: head.x + radius * cos(.pi * 0.8), y: head.y + radius * sin(.pi * 0.8)),
+                               seed: seed &+ 1)
             path.addEllipse(in: CGRect(x: head.x - s * 0.08, y: head.y - s * 0.08, width: s * 0.16, height: s * 0.16))
         case .translate:
             // A hand-drawn "A" at the top left and a small "文" at the bottom right, joined by a curved arrow.
             let s = min(r.width, r.height)
             let a = CGRect(x: r.midX - s * 0.34, y: r.midY - s * 0.3, width: s * 0.3, height: s * 0.36)
-            Self.stroke(path, CGPoint(x: a.minX, y: a.maxY), CGPoint(x: a.midX, y: a.minY), seed: seed)
-            Self.stroke(path, CGPoint(x: a.midX, y: a.minY), CGPoint(x: a.maxX, y: a.maxY), seed: seed &+ 1)
-            Self.stroke(path, CGPoint(x: a.minX + a.width * 0.24, y: a.midY + a.height * 0.18),
-                        CGPoint(x: a.maxX - a.width * 0.24, y: a.midY + a.height * 0.18), seed: seed &+ 2)
+            ScribblePen.stroke(path, CGPoint(x: a.minX, y: a.maxY), CGPoint(x: a.midX, y: a.minY), seed: seed)
+            ScribblePen.stroke(path, CGPoint(x: a.midX, y: a.minY), CGPoint(x: a.maxX, y: a.maxY), seed: seed &+ 1)
+            ScribblePen.stroke(path, CGPoint(x: a.minX + a.width * 0.24, y: a.midY + a.height * 0.18),
+                               CGPoint(x: a.maxX - a.width * 0.24, y: a.midY + a.height * 0.18), seed: seed &+ 2)
             let b = CGRect(x: r.midX + s * 0.02, y: r.midY + s * 0.0, width: s * 0.3, height: s * 0.3)
             // 文: a dot, a bar, and two crossing strokes.
-            Self.stroke(path, CGPoint(x: b.midX, y: b.minY - s * 0.03), CGPoint(x: b.midX + s * 0.02, y: b.minY + s * 0.04),
-                        seed: seed &+ 3)
-            Self.stroke(path, CGPoint(x: b.minX, y: b.minY + s * 0.08), CGPoint(x: b.maxX, y: b.minY + s * 0.08), seed: seed &+ 4)
-            Self.stroke(path, CGPoint(x: b.minX + b.width * 0.18, y: b.minY + s * 0.1), CGPoint(x: b.maxX, y: b.maxY),
-                        seed: seed &+ 5)
-            Self.stroke(path, CGPoint(x: b.maxX - b.width * 0.18, y: b.minY + s * 0.1), CGPoint(x: b.minX, y: b.maxY),
-                        seed: seed &+ 6)
+            ScribblePen.stroke(path, CGPoint(x: b.midX, y: b.minY - s * 0.03), CGPoint(x: b.midX + s * 0.02, y: b.minY + s * 0.04),
+                               seed: seed &+ 3)
+            ScribblePen.stroke(path, CGPoint(x: b.minX, y: b.minY + s * 0.08), CGPoint(x: b.maxX, y: b.minY + s * 0.08), seed: seed &+ 4)
+            ScribblePen.stroke(path, CGPoint(x: b.minX + b.width * 0.18, y: b.minY + s * 0.1), CGPoint(x: b.maxX, y: b.maxY),
+                               seed: seed &+ 5)
+            ScribblePen.stroke(path, CGPoint(x: b.maxX - b.width * 0.18, y: b.minY + s * 0.1), CGPoint(x: b.minX, y: b.maxY),
+                               seed: seed &+ 6)
             // The arrow from the "A" round to the "文".
             path.move(to: CGPoint(x: a.maxX + s * 0.02, y: a.minY - s * 0.02))
             path.addQuadCurve(to: CGPoint(x: b.maxX - s * 0.02, y: b.minY - s * 0.12),
@@ -429,18 +424,18 @@ nonisolated enum ScribbleGlyph: String {
                     path.addEllipse(in: CGRect(x: x - 0.9, y: y - 0.9, width: 1.8, height: 1.8))
                 }
             }
-            Self.stroke(path, CGPoint(x: box.minX + box.width * 0.28, y: box.maxY - box.height * 0.2),
-                        CGPoint(x: box.maxX - box.width * 0.28, y: box.maxY - box.height * 0.2), seed: seed &+ 3)
+            ScribblePen.stroke(path, CGPoint(x: box.minX + box.width * 0.28, y: box.maxY - box.height * 0.2),
+                               CGPoint(x: box.maxX - box.width * 0.28, y: box.maxY - box.height * 0.2), seed: seed &+ 3)
         case .terminal:
             let box = r.insetBy(dx: r.width * 0.16, dy: r.height * 0.22)
             path.addPath(ScribblePen.roughRoundedRect(box, radius: 2.5, seed: seed, wobble: 0.3, outline: true).cgPath)
             let left = box.minX + box.width * 0.2, mid = box.minY + box.height * 0.5
-            Self.stroke(path, CGPoint(x: left, y: mid - box.height * 0.18), CGPoint(x: left + box.width * 0.16, y: mid),
-                        seed: seed &+ 1)
-            Self.stroke(path, CGPoint(x: left + box.width * 0.16, y: mid), CGPoint(x: left, y: mid + box.height * 0.18),
-                        seed: seed &+ 2)
-            Self.stroke(path, CGPoint(x: left + box.width * 0.3, y: mid + box.height * 0.2),
-                        CGPoint(x: left + box.width * 0.58, y: mid + box.height * 0.2), seed: seed &+ 3)
+            ScribblePen.stroke(path, CGPoint(x: left, y: mid - box.height * 0.18), CGPoint(x: left + box.width * 0.16, y: mid),
+                               seed: seed &+ 1)
+            ScribblePen.stroke(path, CGPoint(x: left + box.width * 0.16, y: mid), CGPoint(x: left, y: mid + box.height * 0.18),
+                               seed: seed &+ 2)
+            ScribblePen.stroke(path, CGPoint(x: left + box.width * 0.3, y: mid + box.height * 0.2),
+                               CGPoint(x: left + box.width * 0.58, y: mid + box.height * 0.2), seed: seed &+ 3)
         case .agent:
             // A speech bubble (rounded body, a short tail at the bottom left) holding a small four-point sparkle.
             let s = min(r.width, r.height)
@@ -448,8 +443,8 @@ nonisolated enum ScribbleGlyph: String {
             path.addPath(ScribblePen.roughRoundedRect(body, radius: s * 0.14, seed: seed, wobble: 0.3, outline: true).cgPath)
             let tailRoot = CGPoint(x: body.minX + body.width * 0.24, y: body.maxY)
             let tailTip = CGPoint(x: body.minX + body.width * 0.1, y: body.maxY + s * 0.17)
-            Self.stroke(path, tailRoot, tailTip, seed: seed &+ 1, wobble: 0.2)
-            Self.stroke(path, tailTip, CGPoint(x: body.minX + body.width * 0.44, y: body.maxY), seed: seed &+ 2, wobble: 0.2)
+            ScribblePen.stroke(path, tailRoot, tailTip, seed: seed &+ 1, wobble: 0.2)
+            ScribblePen.stroke(path, tailTip, CGPoint(x: body.minX + body.width * 0.44, y: body.maxY), seed: seed &+ 2, wobble: 0.2)
             let c = CGPoint(x: body.midX, y: body.midY)
             let radius = s * 0.13
             let tips = [CGPoint(x: c.x, y: c.y - radius), CGPoint(x: c.x + radius, y: c.y),
@@ -483,8 +478,8 @@ nonisolated enum ScribbleGlyph: String {
                                                                     (box.minX, box.maxY, 1, -1), (box.maxX, box.maxY, -1, -1)]
             for (i, corner) in corners.enumerated() {
                 let p = CGPoint(x: corner.0, y: corner.1)
-                Self.stroke(path, CGPoint(x: p.x + arm * corner.2, y: p.y), p, seed: seed &+ i, wobble: 0.15)
-                Self.stroke(path, p, CGPoint(x: p.x, y: p.y + arm * corner.3), seed: seed &+ i &+ 7, wobble: 0.15)
+                ScribblePen.stroke(path, CGPoint(x: p.x + arm * corner.2, y: p.y), p, seed: seed &+ i, wobble: 0.15)
+                ScribblePen.stroke(path, p, CGPoint(x: p.x, y: p.y + arm * corner.3), seed: seed &+ i &+ 7, wobble: 0.15)
             }
             let dot = s * 0.12
             path.addEllipse(in: CGRect(x: box.midX - dot / 2, y: box.midY - dot / 2, width: dot, height: dot))
@@ -499,8 +494,8 @@ nonisolated enum ScribbleGlyph: String {
                 points.append(CGPoint(x: center.x + cos(a) * radius * k, y: center.y + sin(a) * radius * k))
             }
             path.addPath(ScribblePen.curve(through: points).cgPath)
-            Self.stroke(path, CGPoint(x: center.x + radius * 0.72, y: center.y + radius * 0.72),
-                        CGPoint(x: r.midX + s * 0.34, y: r.midY + s * 0.34), seed: seed &+ 1)
+            ScribblePen.stroke(path, CGPoint(x: center.x + radius * 0.72, y: center.y + radius * 0.72),
+                               CGPoint(x: r.midX + s * 0.34, y: r.midY + s * 0.34), seed: seed &+ 1)
         case .tabs:
             // Two overlapping page cards with a tab on the front one.
             let s = min(r.width, r.height)
@@ -508,8 +503,8 @@ nonisolated enum ScribbleGlyph: String {
             path.addPath(ScribblePen.roughRoundedRect(back, radius: 2, seed: seed, wobble: 0.3, outline: true).cgPath)
             let front = CGRect(x: r.midX - s * 0.16, y: r.midY - s * 0.1, width: s * 0.5, height: s * 0.4)
             path.addPath(ScribblePen.roughRoundedRect(front, radius: 2, seed: seed &+ 1, wobble: 0.3, outline: true).cgPath)
-            Self.stroke(path, CGPoint(x: front.minX + 3, y: front.minY + front.height * 0.3),
-                        CGPoint(x: front.maxX - 3, y: front.minY + front.height * 0.3), seed: seed &+ 2)
+            ScribblePen.stroke(path, CGPoint(x: front.minX + 3, y: front.minY + front.height * 0.3),
+                               CGPoint(x: front.maxX - 3, y: front.minY + front.height * 0.3), seed: seed &+ 2)
         case .pip, .pipExit:
             let outer = r.insetBy(dx: r.width * 0.2, dy: r.height * 0.27)
             path.addPath(ScribblePen.roughRoundedRect(outer, radius: 2.2, seed: seed, wobble: 0.3, outline: true).cgPath)
@@ -518,8 +513,8 @@ nonisolated enum ScribbleGlyph: String {
                 path.addPath(ScribblePen.roughRoundedRect(inner, radius: 1.2, seed: seed &+ 1, wobble: 0.25, outline: true).cgPath)
             } else {
                 // Arrow from the corner back into the frame.
-                Self.stroke(path, CGPoint(x: inner.maxX - 1, y: inner.maxY - 1), CGPoint(x: outer.midX - 1, y: outer.midY - 1),
-                            seed: seed &+ 2)
+                ScribblePen.stroke(path, CGPoint(x: inner.maxX - 1, y: inner.maxY - 1), CGPoint(x: outer.midX - 1, y: outer.midY - 1),
+                                   seed: seed &+ 2)
                 let tip = CGPoint(x: outer.midX - 1, y: outer.midY - 1)
                 path.move(to: CGPoint(x: tip.x + 4, y: tip.y)); path.addLine(to: tip); path.addLine(to: CGPoint(x: tip.x, y: tip.y + 4))
             }

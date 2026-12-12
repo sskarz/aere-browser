@@ -194,8 +194,6 @@ final class FakeSafetyChecker: AgentSafetyChecking {
     struct AuditRow: Equatable {
         var tool: AgentTool
         var decision: String
-        var tab: UUID?
-        var session: AgentSessionID
     }
 
     private(set) var authorized: [AgentStep] = []
@@ -226,7 +224,7 @@ final class FakeSafetyChecker: AgentSafetyChecking {
 
     func audit(_ step: AgentStep, on tab: WebKitTab?, session: any AgentSessionContext, decision: String,
                authorization: AgentAuthorization?) {
-        audits.append(AuditRow(tool: step.tool, decision: decision, tab: tab?.id, session: session.id))
+        audits.append(AuditRow(tool: step.tool, decision: decision))
     }
 
     private(set) var pausedTabs: [UUID] = []

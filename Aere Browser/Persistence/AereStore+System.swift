@@ -10,7 +10,7 @@
 import Foundation
 
 extension AereStore {
-    static let spaceSuggestKeyPrefix = "space_suggest."
+    nonisolated static let spaceSuggestKeyPrefix = "space_suggest."
 
     static func spaceSuggestKey(_ profileID: UUID) -> String { spaceSuggestKeyPrefix + profileID.uuidString }
 

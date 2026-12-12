@@ -9,12 +9,11 @@ import XCTest
 /// and the audit "Clear all". Nothing touches the real Keychain, providers or agents' config folders.
 extension AgentSettingsE2ETests {
     /// The real Customize panel carries the Agents row under the preview, at the preview column's width and inside the
-    /// panel; finishing with the toggle on turns Agents on and opens Settings ▸ Agents (once); off or skipped changes nothing.
+    /// panel; finishing with the toggle on turns Agents on (Settings doesn't open since 2026-12-12); off or skipped changes
+    /// nothing.
     ///
     /// Guards: #1511.
     func testOnboardingRowInRealCustomizePanel() async throws {
-        var opened = 0
-        AgentSettingsHooks.openAgentsSettings = { opened += 1 }
         XCTAssertTrue(AgentSettingsFeature.isInstalled)
         XCTAssertEqual(OnboardingCustomizePanel.extraRowFactories.count, 1, "Registered once at launch")
 
@@ -43,7 +42,7 @@ extension AgentSettingsE2ETests {
         _ = try await completeExit(controller)
         XCTAssertTrue(AereSettings.shared.agentsEnabled)
         XCTAssertNotEqual(AereSettings.shared.selectedSettingsTab, "agents", "(2026-12-12) Settings doesn't open at the end")
-        XCTAssertEqual(opened, 0)
+        XCTAssertTrue(!(AereAppController.shared.settingsController?.window?.isVisible ?? false), "No Settings window")
 
         // Off: nothing changes.
         AereSettings.shared.setAgentsEnabled(false)
@@ -56,7 +55,7 @@ extension AgentSettingsE2ETests {
         _ = try await completeExit(controller)
         XCTAssertFalse(AereSettings.shared.agentsEnabled)
         XCTAssertNotEqual(AereSettings.shared.selectedSettingsTab, "agents")
-        XCTAssertEqual(opened, 0)
+        XCTAssertTrue(!(AereAppController.shared.settingsController?.window?.isVisible ?? false), "No Settings window")
 
         // Skipped with the toggle on: nothing changes either.
         controller = try launchOnboarding(scene: "customize")
@@ -65,7 +64,7 @@ extension AgentSettingsE2ETests {
         controller.skip()
         _ = try await completeExit(controller)
         XCTAssertFalse(AereSettings.shared.agentsEnabled)
-        XCTAssertEqual(opened, 0)
+        XCTAssertTrue(!(AereAppController.shared.settingsController?.window?.isVisible ?? false), "No Settings window")
     }
 
     /// A replay (existing user, browser window already open) turns Agents on the same way, without a second window.
@@ -73,8 +72,6 @@ extension AgentSettingsE2ETests {
     /// Guards: #1511.
     func testOnboardingRowOnReplay() async throws {
         relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
-        var opened = 0
-        AgentSettingsHooks.openAgentsSettings = { opened += 1 }
         let browser = try XCTUnwrap(AereAppController.shared.browserControllers.last)
         let windows = AereAppController.shared.browserControllers.count
         let controller = try XCTUnwrap(AereAppController.shared.presentOnboarding(replay: true, startAt: .customize), "Replay did not open")
@@ -86,7 +83,7 @@ extension AgentSettingsE2ETests {
         let closed = await waitUntilAsync(timeout: 5) { self.onboarding == nil }
         XCTAssertTrue(closed)
         XCTAssertTrue(AereSettings.shared.agentsEnabled)
-        XCTAssertEqual(opened, 0, "no Settings window either")
+        XCTAssertTrue(!(AereAppController.shared.settingsController?.window?.isVisible ?? false), "no Settings window either")
         XCTAssertEqual(AereAppController.shared.browserControllers.count, windows, "A replay opens no extra browser window")
         XCTAssertTrue(AereAppController.shared.browserControllers.contains { $0 === browser })
     }
@@ -100,7 +97,6 @@ extension AgentSettingsE2ETests {
             AgentConnectTargetStatus(target: $0, isInstalled: $0 == .claudeCode || $0 == .codex || $0 == .antigravity, isConnected: false)
         }
         AgentServices.shared.connectors = connector
-        AgentSettingsHooks.openAgentsSettings = {}
         let controller = try launchOnboarding(scene: "customize")
         settle(controller)
         let window = try onboardingWindow(controller)
@@ -136,6 +132,7 @@ extension AgentSettingsE2ETests {
         controller.finish(.finished)
         _ = try await completeExit(controller)
         XCTAssertTrue(AereSettings.shared.agentsEnabled)
+        XCTAssertTrue(!(AereAppController.shared.settingsController?.window?.isVisible ?? false), "Settings doesn't open after the agents step")
         AgentConnectFlow.autoConnect = true
     }
 

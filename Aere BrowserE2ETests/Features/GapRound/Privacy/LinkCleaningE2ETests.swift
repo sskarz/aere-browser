@@ -97,7 +97,7 @@ final class LinkCleaningE2ETests: AereE2ETestCase {
             try? await Task.sleep(for: .milliseconds(300))
             XCTAssertEqual(articleQueries().count, before, "No reload")
         }
-        try await scenario("A site that keeps redirecting back to the tracked address: let through, no endless reload") {
+        await scenario("A site that keeps redirecting back to the tracked address: let through, no endless reload") {
             tab.load(fixtureURL("/lc/self"))
             let settled = await waitUntil(timeout: 10) { tab.state.title == "Self" && !tab.state.isLoading }
             XCTAssertTrue(settled, "At \(String(describing: tab.state.url))")
@@ -154,7 +154,7 @@ final class LinkCleaningE2ETests: AereE2ETestCase {
             browser.copyURL()
             XCTAssertEqual(URLCopier.copied.last?.query(), "id=12&gclid=g")
         }
-        try await scenario("Incognito cleans too") {
+        await scenario("Incognito cleans too") {
             let incognito = AereAppController.shared.openIncognitoWindow()
             defer { incognito.window?.close() }
             let privateTab = incognito.openTab(url: fixtureURL("/lc/article?id=13&msclkid=m&utm_term=t"))

@@ -49,10 +49,6 @@ final class DevModeActionButton: ScribbleIconButton {
     override func mouseEntered(with event: NSEvent) { super.mouseEntered(with: event); hovering = true }
     override func mouseExited(with event: NSEvent) { super.mouseExited(with: event); hovering = false }
 
-    private func stroke(_ path: CGMutablePath, _ a: CGPoint, _ b: CGPoint, _ seed: Int) {
-        path.addPath(ScribblePen.curve(through: ScribblePen.linePoints(from: a, to: b, seed: seed, wobble: 0.3, step: 3)).cgPath)
-    }
-
     private func glyphPath(in r: CGRect) -> CGPath {
         let path = CGMutablePath()
         let s = min(r.width, r.height)
@@ -60,23 +56,23 @@ final class DevModeActionButton: ScribbleIconButton {
         case .inspector:
             // "</>": two angle brackets and a slash.
             let h = s * 0.2, w = s * 0.14
-            stroke(path, CGPoint(x: r.midX - s * 0.12, y: r.midY - h), CGPoint(x: r.midX - s * 0.12 - w, y: r.midY), seed)
-            stroke(path, CGPoint(x: r.midX - s * 0.12 - w, y: r.midY), CGPoint(x: r.midX - s * 0.12, y: r.midY + h), seed &+ 1)
-            stroke(path, CGPoint(x: r.midX + s * 0.12, y: r.midY - h), CGPoint(x: r.midX + s * 0.12 + w, y: r.midY), seed &+ 2)
-            stroke(path, CGPoint(x: r.midX + s * 0.12 + w, y: r.midY), CGPoint(x: r.midX + s * 0.12, y: r.midY + h), seed &+ 3)
-            stroke(path, CGPoint(x: r.midX + s * 0.05, y: r.midY - h * 1.1), CGPoint(x: r.midX - s * 0.05, y: r.midY + h * 1.1), seed &+ 4)
+            ScribblePen.stroke(path, CGPoint(x: r.midX - s * 0.12, y: r.midY - h), CGPoint(x: r.midX - s * 0.12 - w, y: r.midY), seed: seed)
+            ScribblePen.stroke(path, CGPoint(x: r.midX - s * 0.12 - w, y: r.midY), CGPoint(x: r.midX - s * 0.12, y: r.midY + h), seed: seed &+ 1)
+            ScribblePen.stroke(path, CGPoint(x: r.midX + s * 0.12, y: r.midY - h), CGPoint(x: r.midX + s * 0.12 + w, y: r.midY), seed: seed &+ 2)
+            ScribblePen.stroke(path, CGPoint(x: r.midX + s * 0.12 + w, y: r.midY), CGPoint(x: r.midX + s * 0.12, y: r.midY + h), seed: seed &+ 3)
+            ScribblePen.stroke(path, CGPoint(x: r.midX + s * 0.05, y: r.midY - h * 1.1), CGPoint(x: r.midX - s * 0.05, y: r.midY + h * 1.1), seed: seed &+ 4)
         case .hardReload:
             // The reload arrow with a bar under it ("not from the cache").
             path.addPath(ScribbleGlyph.reload.path(in: r.offsetBy(dx: 0, dy: -s * 0.06), seed: seed))
-            stroke(path, CGPoint(x: r.midX - s * 0.2, y: r.midY + s * 0.36), CGPoint(x: r.midX + s * 0.2, y: r.midY + s * 0.36), seed &+ 5)
+            ScribblePen.stroke(path, CGPoint(x: r.midX - s * 0.2, y: r.midY + s * 0.36), CGPoint(x: r.midX + s * 0.2, y: r.midY + s * 0.36), seed: seed &+ 5)
         case .capture:
             // A viewfinder: four corners.
             let box = r.insetBy(dx: s * 0.24, dy: s * 0.24)
             let c = s * 0.16
             for (i, corner) in [(box.minX, box.minY, 1.0, 1.0), (box.maxX, box.minY, -1.0, 1.0),
                                 (box.minX, box.maxY, 1.0, -1.0), (box.maxX, box.maxY, -1.0, -1.0)].enumerated() {
-                stroke(path, CGPoint(x: corner.0, y: corner.1), CGPoint(x: corner.0 + c * corner.2, y: corner.1), seed &+ i * 2)
-                stroke(path, CGPoint(x: corner.0, y: corner.1), CGPoint(x: corner.0, y: corner.1 + c * corner.3), seed &+ i * 2 &+ 1)
+                ScribblePen.stroke(path, CGPoint(x: corner.0, y: corner.1), CGPoint(x: corner.0 + c * corner.2, y: corner.1), seed: seed &+ i * 2)
+                ScribblePen.stroke(path, CGPoint(x: corner.0, y: corner.1), CGPoint(x: corner.0, y: corner.1 + c * corner.3), seed: seed &+ i * 2 &+ 1)
             }
         case .copyURL:
             path.addPath(ScribbleGlyph.copy.path(in: r, seed: seed))

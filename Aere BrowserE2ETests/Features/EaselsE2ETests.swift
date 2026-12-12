@@ -28,8 +28,6 @@ final class EaselsE2ETests: AereE2ETestCase {
 
     // MARK: Helpers (shared by the merged classes)
 
-    var app: AereAppController { AereAppController.shared }
-
     func shownCanvas(in window: NSWindow) throws -> EaselCanvasView {
         try XCTUnwrap(driver.findView(identifier: "aere.easelCanvas", in: window) as? EaselCanvasView, "No Sketchbook canvas shown")
     }

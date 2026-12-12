@@ -23,7 +23,7 @@ nonisolated struct OpenSpaceIntent: AppIntent {
 
     func perform() async throws -> some IntentResult {
         let id = space.id
-        try await MainActor.run { try IntentActions.openSpace(id) }
+        _ = try await MainActor.run { try IntentActions.openSpace(id) }
         return .result()
     }
 }

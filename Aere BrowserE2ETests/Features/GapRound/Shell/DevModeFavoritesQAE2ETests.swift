@@ -36,24 +36,6 @@ final class DevModeFavoritesQAE2ETests: AereE2ETestCase {
         }
     }
 
-    private func movePointer(to point: NSPoint, in browser: BrowserWindowController) {
-        let root = browser.rootView
-        guard let window = root.window,
-              let event = NSEvent.mouseEvent(with: .mouseMoved, location: root.convert(point, to: nil), modifierFlags: [],
-                                             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                                             context: nil, eventNumber: 0, clickCount: 0, pressure: 0) else { return }
-        window.sendEvent(event)
-    }
-
-    private func hover(_ tile: NSView, entering: Bool = true, in window: NSWindow) {
-        guard let event = NSEvent.enterExitEvent(with: entering ? .mouseEntered : .mouseExited,
-                                                 location: tile.convert(NSPoint(x: 10, y: 10), to: nil), modifierFlags: [],
-                                                 timestamp: ProcessInfo.processInfo.systemUptime,
-                                                 windowNumber: window.windowNumber, context: nil, eventNumber: 0,
-                                                 trackingNumber: 0, userData: nil) else { return }
-        if entering { tile.mouseEntered(with: event) } else { tile.mouseExited(with: event) }
-    }
-
     /// Everything of the developer face sits inside the pill / strip / sidebar (or the window, when floating).
     private func assertDevFaceFits(_ browser: BrowserWindowController, _ note: String, file: StaticString = #filePath, line: UInt = #line) throws {
         let sidebar = browser.rootView.sidebar
@@ -228,10 +210,10 @@ final class DevModeFavoritesQAE2ETests: AereE2ETestCase {
         window.layoutIfNeeded()
         let tile = try XCTUnwrap(driver.findView(identifier: "aere.favoriteTile.0", in: window))
         let requests = fixtureServer.requestCount(matchingPath: "/qa/mail")
-        hover(tile, in: window)
+        hoverTile(tile, in: window)
         XCTAssertTrue(browser.favoritePreviews.isShowing)
         XCTAssertTrue(root.bounds.contains(try XCTUnwrap(browser.favoritePreviews.card).frame))
-        hover(tile, entering: false, in: window)
+        hoverTile(tile, entering: false, in: window)
         XCTAssertFalse(browser.favoritePreviews.isShowing)
         movePointer(to: NSPoint(x: root.bounds.width - 40, y: root.bounds.midY), in: browser)
         let hidden = await waitUntil(timeout: 3) { !root.isSidebarRevealed }
@@ -257,11 +239,11 @@ final class DevModeFavoritesQAE2ETests: AereE2ETestCase {
             XCTAssertEqual(tiles.count, 2)
             let previews = browser.favoritePreviews
             for _ in 0..<20 {
-                for tile in tiles { hover(tile, in: window); hover(tile, entering: false, in: window) }
+                for tile in tiles { hoverTile(tile, in: window); hoverTile(tile, entering: false, in: window) }
             }
             XCTAssertFalse(previews.isShowing, "\(style): nothing left behind")
-            hover(tiles[0], in: window)
-            hover(tiles[1], in: window)
+            hoverTile(tiles[0], in: window)
+            hoverTile(tiles[1], in: window)
             XCTAssertTrue(previews.isShowing)
             XCTAssertEqual(previews.shownItemID, (tiles[1] as? FavoriteTileView)?.tab.id)
             let card = try XCTUnwrap(previews.card)

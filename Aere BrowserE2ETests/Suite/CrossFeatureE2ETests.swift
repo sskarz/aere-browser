@@ -58,8 +58,6 @@ final class CrossFeatureE2ETests: AereE2ETestCase {
     // M7 Tier 3: page-content features crossed with each other and with Spaces, hibernation and relaunch
     // (TEST_INFRA T3-06, 08, 09, 10, 14, 15, 23, 24).
 
-    var app: AereAppController { AereAppController.shared }
-
     func rows(in panel: NSPanel) -> [CommandBarSuggestion] {
         (0..<CommandBarSuggestion.maxRows).compactMap { index in
             (driver.findView(identifier: "aere.commandBarResult.\(index)", in: panel) as? CommandBarRowView)?.suggestion

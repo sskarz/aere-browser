@@ -86,7 +86,6 @@ extension SpaceSwipeE2ETests {
         var consumed: [Bool] = []
         var claims = 0
         var finishes: [SpaceSwipeModel.Finish] = []
-        var lastProgress: CGFloat?
         var maxDisplayProgress: CGFloat = 0
         var outcome: SpaceSwipeModel.Outcome? { finishes.last?.outcome }
         var claimed: Bool { claims > 0 }
@@ -105,7 +104,6 @@ extension SpaceSwipeE2ETests {
             if step.claimedDirection != nil { result.claims += 1 }
             if let finish = step.finish { result.finishes.append(finish) }
             if let p = step.progress {
-                result.lastProgress = p
                 result.maxDisplayProgress = max(result.maxDisplayProgress, abs(p))
             }
         }
@@ -425,11 +423,6 @@ extension SpaceSwipeE2ETests {
             guard let event = NSEvent(cgEvent: cg) else { XCTFail("no NSEvent"); return }
             window.sendEvent(event)
         }
-    }
-
-    private func sidebarPoint(_ browser: BrowserWindowController) -> NSPoint {
-        let sidebar = browser.rootView.sidebar
-        return sidebar.convert(NSPoint(x: sidebar.bounds.midX, y: sidebar.bounds.midY), to: nil)
     }
 
     private func pagePoint(_ browser: BrowserWindowController) -> NSPoint {
@@ -1129,7 +1122,7 @@ extension SpaceSwipeE2ETests {
         // 2. Cancel: smooth spring-back to 0 using settleDuration (0.10...0.25 s).
         t = 1.0
         _ = sendScrollEvent(at: point, in: window, dx: -10, dy: 0, phase: 1, t: t, base: base)
-        for i in 1...3 {
+        for _ in 1...3 {
             t += 0.05 // slow 40 pt total -> below 70.56 pt and slow -> cancels
             _ = sendScrollEvent(at: point, in: window, dx: -10, dy: 0, phase: 2, t: t, base: base)
         }

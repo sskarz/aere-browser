@@ -549,8 +549,6 @@ final class SplitDividerView: ScribbleDrawnView {
             needsDisplay = true
         }
     }
-    /// The index for side-by-side / stacked dividers (M5's API).
-    var index: Int { if case .between(let index) = role { index } else { 0 } }
     private var last: NSPoint?
 
     override init(frame frameRect: NSRect) {

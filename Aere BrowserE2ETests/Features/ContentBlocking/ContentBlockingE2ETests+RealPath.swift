@@ -39,7 +39,6 @@ extension ContentBlockingE2ETests {
         var page: [String: Any]
         /// Requests the third-party origin received during this load, by kind.
         var served: [String: Int]
-        var url: URL?
     }
 
     func registerRealPathFixture() {
@@ -147,7 +146,7 @@ extension ContentBlockingE2ETests {
         let page = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any] ?? [:]
         let now = rpServed(thirdParty)
         let delta = now.reduce(into: [String: Int]()) { $0[$1.key] = $1.value - (before[$1.key] ?? 0) }
-        return RPReport(page: page, served: delta, url: tab.state.url)
+        return RPReport(page: page, served: delta)
     }
 
     /// Loads `url` in a NEW tab (or navigates `tab`) and reports.
@@ -288,7 +287,7 @@ extension ContentBlockingE2ETests {
         assertRPUnblocked(report0, "before lists")
 
         // The lists finish compiling while the tab exists. Its NEXT load is protected (same tab, no new web view).
-        try workspace.contentBlocking.setFilterListsEnabled(true)
+        workspace.contentBlocking.setFilterListsEnabled(true)
         let active = await waitForActiveLists(services)
         XCTAssertTrue(active)
         (_, report) = try await rpLoad(primaryPage, in: browser, tab: tab, thirdParty: .secondary)

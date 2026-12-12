@@ -136,7 +136,7 @@ final class AgentAttentionModel {
 
     /// Something waits for the user. Returns a token for `clear`.
     @discardableResult
-    func needsYou(_ session: AgentSessionID, _ value: AgentNeedsYou, untilSuccess: Bool = false) -> UUID? {
+    func needsYou(_ session: AgentSessionID, _ value: AgentNeedsYou) -> UUID? {
         guard AereSettings.shared.agentsEnabled, let live = AgentSessionManager.shared.sessions[session], !live.isClosed else { return nil }
         if center.entry(for: session) == nil {
             cancelTimers(session)
@@ -153,7 +153,7 @@ final class AgentAttentionModel {
             }
         }
         cancelTimers(session)
-        return add(session, value, untilSuccess: untilSuccess)
+        return add(session, value, untilSuccess: false)
     }
 
     func clear(_ token: UUID, session: AgentSessionID) {

@@ -12,7 +12,6 @@ class AereE2ETestCase: XCTestCase {
 
     private var attachedWebViews: [WKWebView] = []
     private var activeSessionStorageRoot: URL?
-    private var activeDownloadsDirectory: URL?
 
     override func setUpWithError() throws {
         try super.setUpWithError()
@@ -163,7 +162,6 @@ class AereE2ETestCase: XCTestCase {
         )
         let options = AereAppController.shared.launchOptions
         activeSessionStorageRoot = options.isolatedStorageRoot
-        activeDownloadsDirectory = options.downloadsDirectory
         return window
     }
 
@@ -184,7 +182,6 @@ class AereE2ETestCase: XCTestCase {
                 try? FileManager.default.removeItem(at: root)
             }
             activeSessionStorageRoot = nil
-            activeDownloadsDirectory = nil
         }
     }
 

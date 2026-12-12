@@ -36,7 +36,7 @@ extension BrowserWindowController {
         if let editor = noteEditors[id] { return editor }
         // Ask first: reading the document caches it, and a cached document is no longer "unreadable".
         let unreadable = workspace.noteIsUnreadable(id)
-        let editor = NoteEditorView(noteID: id, document: workspace.noteDocument(id), isUnreadable: unreadable)
+        let editor = NoteEditorView(document: workspace.noteDocument(id), isUnreadable: unreadable)
         editor.onChange = { [weak self] document in self?.workspace.updateNote(id, document: document) }
         editor.onTitle = { [weak self] title in self?.workspace.noteTitleChanged(id, to: title) }
         editor.onOpenLink = { [weak self] url in self?.openNoteLink(url) }

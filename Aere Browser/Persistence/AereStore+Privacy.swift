@@ -47,10 +47,7 @@ extension AereStore {
     /// Every row's non-NULL privacy columns. Columns the database doesn't have yet (an older schema) are skipped.
     func storedPrivacySiteSettings() async -> [PrivacySiteRecord] {
         await read([]) { db in
-            var existing: Set<String> = []
-            try db.query("SELECT name FROM pragma_table_info('site_settings')") { row in
-                if let name = row.string(0) { existing.insert(name) }
-            }
+            let existing = try Self.siteSettingsColumns(db)
             let columns = PrivacySiteColumn.allCases.filter { existing.contains($0.rawValue) }
             guard !columns.isEmpty else { return [] }
             let list = columns.map(\.rawValue).joined(separator: ", ")
@@ -84,7 +81,7 @@ extension AereStore {
             if value == nil {
                 try db.run("UPDATE site_settings SET \(name) = NULL WHERE profile_id = ? AND origin = ?",
                            [.uuid(profileID), .text(origin)])
-                try Self.deletePrivacyRowIfEmpty(db, profileID: profileID, origin: origin)
+                try Self.deleteSiteRowIfEmpty(db, profileID: profileID, origin: origin)
             } else {
                 try db.run("""
                     INSERT INTO site_settings(profile_id, origin, \(name)) VALUES (?, ?, ?)
@@ -94,13 +91,18 @@ extension AereStore {
         }
     }
 
-    /// Deletes a row whose columns are all NULL (the Workspace's and the privacy ones).
-    private nonisolated static func deletePrivacyRowIfEmpty(_ db: SQLiteConnection, profileID: UUID, origin: String) throws {
-        var existing: Set<String> = []
+    /// The column names `site_settings` has (an older schema lacks the newer ones).
+    nonisolated static func siteSettingsColumns(_ db: SQLiteConnection) throws -> Set<String> {
+        var names: Set<String> = []
         try db.query("SELECT name FROM pragma_table_info('site_settings')") { row in
-            if let name = row.string(0) { existing.insert(name) }
+            if let name = row.string(0) { names.insert(name) }
         }
-        let valueColumns = existing.subtracting(["profile_id", "origin"]).sorted()
+        return names
+    }
+
+    /// Deletes a `site_settings` row whose columns are all NULL (the Workspace's, the privacy and the pop-up ones).
+    nonisolated static func deleteSiteRowIfEmpty(_ db: SQLiteConnection, profileID: UUID, origin: String) throws {
+        let valueColumns = try siteSettingsColumns(db).subtracting(["profile_id", "origin"]).sorted()
         guard !valueColumns.isEmpty else { return }
         let allNull = valueColumns.map { "\($0) IS NULL" }.joined(separator: " AND ")
         try db.run("DELETE FROM site_settings WHERE profile_id = ? AND origin = ? AND \(allNull)",

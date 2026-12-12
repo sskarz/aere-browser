@@ -11,7 +11,6 @@ import AppKit
 import Foundation
 
 final class BoostsCard: OverlayCardView {
-    let origin: String
     let cssBox = ScribbleCodeBox(identifier: "aere.boostsCSSInput", placeholder: "CSS — e.g. body { font-size: 18px; }")
     let jsBox = ScribbleCodeBox(identifier: "aere.boostsJSInput", placeholder: "JavaScript — runs in its own world after load")
     let enabledToggle: ScribbleToggle
@@ -29,7 +28,6 @@ final class BoostsCard: OverlayCardView {
     var onDelete: (() -> Void)?
 
     init(origin: String, boost: BoostRecord?) {
-        self.origin = origin
         originLabel = ScribbleLabels.body(origin, size: 12)
         enabledToggle = ScribbleToggle(identifier: "aere.boostsToggle", label: "Touch-up on", isOn: boost?.isEnabled ?? true)
         super.init(identifier: "aere.boostsEditor", title: "Touch-up")

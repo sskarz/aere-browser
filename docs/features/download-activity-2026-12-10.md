@@ -16,7 +16,7 @@ When the last running download stops and at least one download finished during t
 
 Wiring: `BrowserWindowController.downloadActivityBinding` is an `ObservationLoop` over `refreshDownloadActivity()`, which reads every item's `status` and `progress`, so it re-runs as they change; `refreshSelection()` also calls it (the listed profile follows the Space in front); `windowWillClose` cancels it. `seenDownloadIDs` is per window and memory only, like the Downloads list itself.
 
-Motion rules (as the rest of Scribble): a 30 fps `Timer` runs only while something moves **and** the button is in a window that is visible (`occlusionState`), not hidden; it stops by itself after a landing. Reduce Motion and the XCTest host draw the same states as stills (arrow resting, no chase, boil or burst; no landing burst at all); `DownloadsActivityButton.ticksUnderTests` lets a test opt in. `isClockRunning` and `tickCount` are for tests.
+Motion rules (as the rest of Scribble): a 30 fps `Timer` runs only while something moves **and** the button is in a window that is visible (`occlusionState`), not hidden; it stops by itself after a landing. Reduce Motion and the XCTest host draw the same states as stills (arrow resting, no chase, boil or burst; no landing burst at all); `isClockRunning` and `tickCount` are for tests.
 
 The Downloads card's row also gained a faint hand-drawn track under its red progress line, so a download whose size is unknown ("Downloading…") still shows a line.
 

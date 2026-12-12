@@ -68,8 +68,6 @@ final class DownloadsActivityButton: ScribbleIconButton {
     nonisolated static let gulpDuration: CFTimeInterval = 0.45
     /// The ring boils at 8 drawings a second, like Scribble's other boiling ink.
     static let boilRate: Double = 8
-    /// Under the XCTest host the button never ticks unless a test asks (`ticksUnderTests`).
-    static var ticksUnderTests = false
 
     var activity: DownloadActivity = .idle {
         didSet {
@@ -120,7 +118,7 @@ final class DownloadsActivityButton: ScribbleIconButton {
 
     private var motionAllowed: Bool {
         if AereTheme.reduceMotion { return false }
-        if AereLaunchOptions.current.isUITesting, !Self.ticksUnderTests { return false }
+        if AereLaunchOptions.current.isUITesting { return false }
         return true
     }
 

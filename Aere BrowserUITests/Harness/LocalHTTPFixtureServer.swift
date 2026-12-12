@@ -8,54 +8,11 @@ final class LocalHTTPFixtureServer: @unchecked Sendable {
         case secondary
     }
 
-    nonisolated struct RecordedRequest: Sendable {
-        let origin: Origin
-        let method: String
-        let path: String
-        let query: String
-        let headers: [String: String]
-        let body: Data
-        let timestamp: Date
-    }
-
-    nonisolated struct HTTPResponse: Sendable {
-        let statusCode: Int
-        let statusText: String
-        let contentType: String
-        let headers: [String: String]
-        let body: Data
-
-        nonisolated init(
-            statusCode: Int = 200,
-            statusText: String = "OK",
-            contentType: String = "text/html; charset=utf-8",
-            headers: [String: String] = [:],
-            body: Data
-        ) {
-            self.statusCode = statusCode
-            self.statusText = statusText
-            self.contentType = contentType
-            self.headers = headers
-            self.body = body
-        }
-
-        nonisolated static func html(_ html: String, statusCode: Int = 200, statusText: String = "OK", headers: [String: String] = [:]) -> HTTPResponse {
-            HTTPResponse(
-                statusCode: statusCode,
-                statusText: statusText,
-                contentType: "text/html; charset=utf-8",
-                headers: headers,
-                body: Data(html.utf8)
-            )
-        }
-    }
-
     private struct State: @unchecked Sendable {
         var primaryListener: NWListener?
         var secondaryListener: NWListener?
         var primaryPort: UInt16?
         var secondaryPort: UInt16?
-        var requests: [RecordedRequest] = []
     }
 
     enum ServerError: Error {
@@ -188,20 +145,6 @@ final class LocalHTTPFixtureServer: @unchecked Sendable {
                 let expectedTotalLength = headerEndOffset + contentLength
 
                 if accumulated.count >= expectedTotalLength {
-                    let bodyStart = accumulated.index(accumulated.startIndex, offsetBy: headerEndOffset)
-                    let bodyEnd = accumulated.index(accumulated.startIndex, offsetBy: expectedTotalLength)
-                    let bodyData = Data(accumulated[bodyStart..<bodyEnd])
-                    let request = RecordedRequest(
-                        origin: origin,
-                        method: headerInfo.method,
-                        path: headerInfo.path,
-                        query: headerInfo.query,
-                        headers: headerInfo.headers,
-                        body: bodyData,
-                        timestamp: Date()
-                    )
-                    self.state.withLock { $0.requests.append(request) }
-
                     let body = Data("<!doctype html><html><head><title>Aere Fixture Home</title></head><body><h1>OK</h1></body></html>".utf8)
                     let header = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
                     var wire = Data(header.utf8)

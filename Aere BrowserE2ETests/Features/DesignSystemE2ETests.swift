@@ -1,4 +1,3 @@
-@testable import Aere_Browser
 import AppKit
 import Foundation
 import XCTest
@@ -21,7 +20,7 @@ final class DesignSystemE2ETests: AereE2ETestCase {
     /// Merged from: DesignSystemSmoke.testAppIconIsBundledAtFullResolutionWithInkAndCursorRed, .testLogoMarkAndChromeIdentifiersRenderInTheMainWindow,
     /// .testLightAndDarkAppearanceSwitchPaperColors, .testChoosingASpaceRetintsTheBezel, .testMarkGeometryKeepsBrandRules. Guards lessons: #184 (the Dev host's icon set), #10 (pixels read with srgbColor).
     func testIconLogoPaperColoursBezelAndMarkGeometry() async throws {
-        try await designPart("DesignSystemSmoke.testAppIconIsBundledAtFullResolutionWithInkAndCursorRed (#184)") { try await appIconIsBundledAtFullResolutionWithInkAndCursorRed() }
+        try await designPart("DesignSystemSmoke.testAppIconIsBundledAtFullResolutionWithInkAndCursorRed (#184)") { try appIconIsBundledAtFullResolutionWithInkAndCursorRed() }
         try await designPart("DesignSystemSmoke.testLogoMarkAndChromeIdentifiersRenderInTheMainWindow") { try await logoMarkAndChromeIdentifiersRenderInTheMainWindow() }
         try await designPart("DesignSystemSmoke.testLightAndDarkAppearanceSwitchPaperColors") { try await lightAndDarkAppearanceSwitchPaperColors() }
         try await designPart("DesignSystemSmoke.testChoosingASpaceRetintsTheBezel") { try await choosingASpaceRetintsTheBezel() }

@@ -356,7 +356,8 @@ extension SidebarView: NSDraggingSource {
 
     // MARK: NSDraggingDestination
 
-    private func draggedItemID(_ sender: NSDraggingInfo) -> UUID? {
+    /// The sidebar item being dragged, nil unless the drag started in a sidebar (also read by `SplitDropZone`).
+    static func draggedItemID(_ sender: NSDraggingInfo) -> UUID? {
         guard sender.draggingSource is SidebarView,
               let raw = sender.draggingPasteboard.string(forType: .aereSidebarItem) else { return nil }
         return UUID(uuidString: raw)
@@ -377,7 +378,7 @@ extension SidebarView: NSDraggingSource {
         if !(sender.draggingSource is SidebarView), Self.sharedSpaceFile(in: sender.draggingPasteboard) != nil {
             return onDropSharedSpaceFile == nil ? [] : .copy
         }
-        guard let id = draggedItemID(sender) else { return [] }
+        guard let id = Self.draggedItemID(sender) else { return [] }
         // A drag that started in another window's sidebar: track it here while it is over this one. (M15a) As a
         // foreign drag, which may bring a tab of another Space into this window's.
         if dragState?.itemID != id {
@@ -395,7 +396,7 @@ extension SidebarView: NSDraggingSource {
         if !(sender.draggingSource is SidebarView), let file = Self.sharedSpaceFile(in: sender.draggingPasteboard) {
             return onDropSharedSpaceFile?(file) ?? false
         }
-        guard draggedItemID(sender) != nil else { return false }
+        guard Self.draggedItemID(sender) != nil else { return false }
         return finishDrop(atWindowPoint: sender.draggingLocation)
     }
 

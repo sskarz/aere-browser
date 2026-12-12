@@ -206,7 +206,7 @@ final class SpaceSharingE2ETests: AereE2ETestCase {
         browser.switchToSpace(space.id)
         let file = try await share(space, button: "aere.shareSpace.saveHTML", as: "html", in: browser, window: window)
 
-        let tab = try browser.openTab(url: file)
+        let tab = browser.openTab(url: file)
         let loaded = await waitForLoad(of: tab, timeout: 10)
         XCTAssertTrue(loaded, "the shared page loads from disk")
         let web = try webView(of: tab)
@@ -237,7 +237,7 @@ final class SpaceSharingE2ETests: AereE2ETestCase {
         // A page that is not a shared Space gets no offer; dismissing hides it.
         let plain = scratch.appendingPathComponent("plain.html")
         try Data("<html><body><p>hi</p></body></html>".utf8).write(to: plain)
-        let other = try browser.openTab(url: plain)
+        let other = browser.openTab(url: plain)
         _ = await waitForLoad(of: other, timeout: 10)
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertTrue(driver.findView(identifier: "aere.sharedSpaceOffer", in: window)?.isHidden ?? true, "no offer on an ordinary page")

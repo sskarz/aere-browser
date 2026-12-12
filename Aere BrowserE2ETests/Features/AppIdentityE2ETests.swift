@@ -1,4 +1,5 @@
 @testable import Aere_Browser
+import AereAgentKit
 import AppKit
 import Darwin
 import Foundation
@@ -18,7 +19,7 @@ final class AppIdentityE2ETests: AereE2ETestCase {
         }
         try scenario("UpdatesSmokeE2ETests.testStatusDecision") {
             try self.resetScenarioState()
-            try self.upd_StatusDecision()
+            self.upd_StatusDecision()
         }
         try scenario("UpdatesSmokeE2ETests.testInfoPlistFeedAndKey") {
             try self.resetScenarioState()
@@ -44,7 +45,7 @@ final class AppIdentityE2ETests: AereE2ETestCase {
         }
         try scenario("BuildIdentitySmokeE2ETests.testStorageNamesPerIdentity") {
             try self.resetScenarioState()
-            try self.bid_StorageNamesPerIdentity()
+            self.bid_StorageNamesPerIdentity()
         }
         try scenario("BuildIdentitySmokeE2ETests.testSettingsShowsTheDevBuild") {
             try self.resetScenarioState()
@@ -139,14 +140,7 @@ final class AppIdentityE2ETests: AereE2ETestCase {
         guard let mainMenu = NSApp.mainMenu, !mainMenu.items.isEmpty else {
             throw XCTSkip("The test host has no main menu")
         }
-        func walk(_ menu: NSMenu) -> NSMenuItem? {
-            for item in menu.items {
-                if item.title == "Check for Updates…" { return item }
-                if let sub = item.submenu, let found = walk(sub) { return found }
-            }
-            return nil
-        }
-        let item = try XCTUnwrap(walk(mainMenu), "App menu has Check for Updates…")
+        let item = try XCTUnwrap(menuItem(titled: "Check for Updates…", in: mainMenu), "App menu has Check for Updates…")
         item.menu?.update()
         XCTAssertFalse(item.isEnabled, "Disabled while the updater is inert")
         XCTAssertFalse(AppCommand.toolsMenuCommands.contains(.checkForUpdates), "It lives in the app menu, not Tools")
@@ -251,9 +245,9 @@ final class AppIdentityE2ETests: AereE2ETestCase {
         XCTAssertNotEqual(KeychainPasswordStore.servicePrefix, release.keychainServicePrefix)
 
         // Suffixes are one safe segment.
-        for good in ["", ".slot1", ".slot42", ".a-b"] { XCTAssertTrue(AereBuildIdentity.isSafeSuffix(good), good) }
+        for good in ["", ".slot1", ".slot42", ".a-b"] { XCTAssertTrue(AgentSocketPath.isSafeSuffix(good), good) }
         for bad in ["slot1", ".slot/1", "..", "./x", ".slot 1", ".é", "." + String(repeating: "x", count: 40)] {
-            XCTAssertFalse(AereBuildIdentity.isSafeSuffix(bad), bad)
+            XCTAssertFalse(AgentSocketPath.isSafeSuffix(bad), bad)
         }
         // A build without the Info.plist key: only the Release id counts as Release.
         XCTAssertEqual(AereBuildIdentity(bundle: Bundle(for: Self.self)).flavor, .dev)

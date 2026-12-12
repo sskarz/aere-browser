@@ -216,7 +216,7 @@ extension SidebarCollapseE2ETests {
     }
 
     func scenarioCollapsingWithAnOverlayCommandBarFindBarOrPeekOpen() async throws {
-        let window = launch()
+        _ = launch()
         let browser = try browser
         let root = browser.rootView
         let tab = try await greenPage()
@@ -319,8 +319,8 @@ extension SidebarCollapseE2ETests {
         let app = AereAppController.shared
         let second = try XCTUnwrap(app.openBrowserWindow())
         let root = second.rootView
-        weak var weakRoot: BrowserRootView? = root
-        weak var weakWindow: NSWindow? = second.window
+        weak let weakRoot: BrowserRootView? = root
+        weak let weakWindow: NSWindow? = second.window
         second.window?.setContentSize(NSSize(width: 1000, height: 700))
         _ = second.openTab(url: fixtureURL("/page-a"))
         _ = await waitUntil(timeout: 8) { second.selectedTab?.state.isLoading == false && second.selectedTab?.state.url != nil }
@@ -692,7 +692,7 @@ extension SidebarCollapseE2ETests {
         _ = window
         let browser = try browser
         let root = browser.rootView
-        let tab = try browser.openTab(url: fixtureURL("/hang"))
+        let tab = browser.openTab(url: fixtureURL("/hang"))
         await settle(0.15)
         let web = try webView(of: tab)
         browser.toggleSidebar()

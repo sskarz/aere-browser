@@ -174,8 +174,6 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         for watcher in (progressWatchers[kind] ?? [:]).values { watcher(line) }
     }
 
-    func isSettingUp(_ kind: AgentPaneAgentKind) -> Bool { setUpTasks[kind] != nil }
-
     /// (Agent setup) Opens Terminal to sign in to an agent Aere installed. False when there is nothing to open.
     func openSignIn(_ kind: AgentPaneAgentKind) -> Bool {
         guard let detection else { return false }

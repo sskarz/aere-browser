@@ -9,8 +9,6 @@ import XCTest
 /// state, and what the Command Bar and the archive do with notes.
 @MainActor
 extension NotesE2ETests {
-    private var app: AereAppController { AereAppController.shared }
-
     private func privateBoard() -> NSPasteboard {
         let board = NSPasteboard(name: NSPasteboard.Name("\(AereBuildIdentity.current.testNamePrefix).test-note.\(UUID().uuidString)"))
         board.clearContents()
@@ -96,7 +94,7 @@ extension NotesE2ETests {
             XCTAssertEqual(loaded.string, storage.string)
         }
 
-        try await scenario("AdversarialNotesE2ETests.testRTFWithAttachmentAndOddCharactersIsReducedToText") {
+        try scenario("AdversarialNotesE2ETests.testRTFWithAttachmentAndOddCharactersIsReducedToText") {
             _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
             let browser = try browser
             let id = try XCTUnwrap(browser.newNote())
@@ -126,7 +124,7 @@ extension NotesE2ETests {
             }
         }
 
-        try await scenario("AdversarialNotesE2ETests.testPastingAPictureOrFileDoesNothingAndAHugePasteIsCapped") {
+        try scenario("AdversarialNotesE2ETests.testPastingAPictureOrFileDoesNothingAndAHugePasteIsCapped") {
             _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
             let browser = try browser
             let id = try XCTUnwrap(browser.newNote())
@@ -272,33 +270,7 @@ extension NotesE2ETests {
         let file = root.appendingPathComponent("aere.sqlite")
         var db: OpaquePointer?
         XCTAssertEqual(sqlite3_open(file.path, &db), SQLITE_OK)
-        let script = """
-            PRAGMA foreign_keys = OFF;
-            DROP TABLE IF EXISTS notes_fts;
-            DROP TABLE IF EXISTS notes;
-            CREATE TABLE sidebar_items_old (
-                id TEXT PRIMARY KEY,
-                profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
-                space_id TEXT REFERENCES spaces(id) ON DELETE CASCADE,
-                section TEXT NOT NULL CHECK (section IN ('favorite', 'pinned', 'today')),
-                kind TEXT NOT NULL CHECK (kind IN ('tab', 'folder', 'easel')),
-                parent_id TEXT REFERENCES sidebar_items_old(id) ON DELETE CASCADE,
-                sort_order INTEGER NOT NULL DEFAULT 0,
-                url TEXT,
-                title TEXT NOT NULL DEFAULT '',
-                interaction_state BLOB,
-                is_expanded INTEGER NOT NULL DEFAULT 1,
-                last_active_at REAL NOT NULL,
-                created_at REAL NOT NULL
-            );
-            INSERT INTO sidebar_items_old SELECT id, profile_id, space_id, section, kind, parent_id, sort_order, url, title,
-                interaction_state, is_expanded, last_active_at, created_at FROM sidebar_items WHERE kind != 'note';
-            DROP TABLE sidebar_items;
-            ALTER TABLE sidebar_items_old RENAME TO sidebar_items;
-            CREATE INDEX sidebar_items_space ON sidebar_items(space_id, section, parent_id, sort_order);
-            CREATE INDEX sidebar_items_profile ON sidebar_items(profile_id, section);
-            PRAGMA user_version = 16;
-            """
+        let script = Self.preNotesSchemaScript
         var message: UnsafeMutablePointer<CChar>?
         let status = sqlite3_exec(db, script, nil, nil, &message)
         XCTAssertEqual(status, SQLITE_OK, message.map { String(cString: $0) } ?? "")
@@ -349,7 +321,7 @@ extension NotesE2ETests {
             XCTAssertTrue(PageMenuModel.shared.pageActionsEnabled, "...and back when a tab is selected")
         }
 
-        try await scenario("AdversarialNotesE2ETests.testPageCommandsAreQuietNoOpsOnANote") {
+        try scenario("AdversarialNotesE2ETests.testPageCommandsAreQuietNoOpsOnANote") {
             _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
             let browser = try browser
             let workspace = try workspace

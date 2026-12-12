@@ -1,4 +1,5 @@
 @testable import Aere_Browser
+import AppKit
 import Foundation
 
 /// The static test hooks the Space swipe / switch tests set. Every scenario of `SpaceSwipeE2ETests` / `SpaceSwitchE2ETests` starts
@@ -35,5 +36,16 @@ enum SwipeHooks {
             SpaceWarming.enabledUnderTests = true
         default: break
         }
+    }
+}
+
+extension AereE2ETestCase {
+    /// The middle of the sidebar in window coordinates, where the Space swipe / switch tests put the fingers.
+    /// `@nonobjc`: SidebarCollapseE2ETests has its own `sidebarPoint(_:)` (of a root view) with the same selector.
+    @nonobjc func sidebarPoint(_ browser: BrowserWindowController) -> NSPoint { windowCenter(of: browser.rootView.sidebar) }
+
+    /// Whether `tab`'s web view is in the Space preview pane (a live preview) rather than the card.
+    func isInPreview(_ tab: WebKitTab, _ browser: BrowserWindowController) -> Bool {
+        tab.webView.map { $0.isDescendant(of: browser.rootView.container.previewPane) } ?? false
     }
 }

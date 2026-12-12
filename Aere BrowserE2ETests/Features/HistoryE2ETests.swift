@@ -764,16 +764,7 @@ final class HistoryE2ETests: AereE2ETestCase {
 
         // The History menu: Show All History (⌘Y) and Clear History….
         if let mainMenu = NSApp.mainMenu, !mainMenu.items.isEmpty {
-            func item(_ title: String) -> NSMenuItem? {
-                func walk(_ menu: NSMenu) -> NSMenuItem? {
-                    for item in menu.items {
-                        if item.title == title { return item }
-                        if let sub = item.submenu, let found = walk(sub) { return found }
-                    }
-                    return nil
-                }
-                return walk(mainMenu)
-            }
+            func item(_ title: String) -> NSMenuItem? { self.menuItem(titled: title, in: mainMenu) }
             let show = try XCTUnwrap(item("Show All History"))
             XCTAssertEqual(show.keyEquivalent, "y")
             XCTAssertEqual(show.keyEquivalentModifierMask, .command)
@@ -838,7 +829,7 @@ final class HistoryE2ETests: AereE2ETestCase {
 
     func caseFastTypingAndCommandYSpamKeepOneConsistentCard() async throws {
         let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
-        let browser = try browser
+        _ = try browser
         let store = try store
         let profileID = try profileID
         let many = (0..<150).map { i in
@@ -1144,7 +1135,7 @@ final class HistoryE2ETests: AereE2ETestCase {
     func testForgetThisSiteSiteHeuristicAndIPv6Loopback() async throws {
         try await scenario("HistorySmokeE2ETests.testForgetThisSiteRemovesOnlyThatSitesHistoryAndData") { try await caseForgetThisSiteRemovesOnlyThatSitesHistoryAndData() }
         try await scenario("AdversarialHistoryE2ETests.testForgetThisSiteOnTheIPv6LoopbackKeepsTheOtherLoopbackSites (#117)") { try await caseForgetThisSiteOnTheIPv6LoopbackKeepsTheOtherLoopbackSites() }
-        try scenario("AdversarialHistoryE2ETests.testSiteOfHostOnTrickyInputs") { caseSiteOfHostOnTrickyInputs() }
+        scenario("AdversarialHistoryE2ETests.testSiteOfHostOnTrickyInputs") { caseSiteOfHostOnTrickyInputs() }
     }
 
     // MARK: Forget This Site

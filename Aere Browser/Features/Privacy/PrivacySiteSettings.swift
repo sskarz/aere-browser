@@ -210,8 +210,6 @@ final class PrivacySiteSettings {
         return token
     }
 
-    func removeObserver(_ token: UUID) { observers[token] = nil }
-
     private func notify(column: PrivacySiteColumn?, profileID: UUID?, site: String?) {
         for handler in observers.values { handler(column, profileID, site) }
     }

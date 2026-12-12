@@ -369,7 +369,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         // (Privacy) Typed text without a scheme whose host fell back to http earlier goes straight to http.
         let url = privacyNavigation.addressToLoad(requested, tab: self)
         if webView == nil {
-            wakeForNavigation(initialURL: url)
+            wakeForNavigation(to: url)
         } else {
             swapWebViewIfExtensionOriginChanged(for: url)
         }
@@ -388,12 +388,11 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     }
 
     /// Creates the web view for an explicit navigation, keeping the saved back/forward list underneath it.
-    private func wakeForNavigation(initialURL: URL? = nil) {
+    private func wakeForNavigation(to url: URL) {
         guard webView == nil, let engine else { return }
         pendingScrollRestore = nil
-        let target = initialURL ?? state.url
-        boundExtensionOrigin = Self.extensionOrigin(of: target)
-        installWebView(configuration: engine.makeConfiguration(for: self, initialURL: target))
+        boundExtensionOrigin = Self.extensionOrigin(of: url)
+        installWebView(configuration: engine.makeConfiguration(for: self, initialURL: url))
         if let saved = savedInteractionState, boundExtensionOrigin == nil {
             savedInteractionState = nil
             webView?.interactionState = saved
@@ -722,12 +721,12 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         webView?.closeAllMediaPresentations { }
     }
 
-    /// Adds "Open Link in Peek" right after WebKit's "Open Link in New Window" (only over a web link), plus any
-    /// context-menu items from active web extensions.
     /// (2026-12-09) The shell's own page items (Add Page to Easel, Boost This Site…), set by `AereAppController` so the
     /// engine knows no window type.
     static var pageMenuDecorator: ((WebKitTab, NSMenu) -> Void)?
 
+    /// Adds "Open Link in Peek" right after WebKit's "Open Link in New Window" (only over a web link), plus any
+    /// context-menu items from active web extensions.
     func decorateContextMenu(_ menu: NSMenu) {
         defer {
             Self.pageMenuDecorator?(self, menu)
@@ -745,7 +744,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
             let preview = ClosureMenuItem(title: "Preview Link", identifier: "aere.menu.previewLink") { [weak self] in
                 self?.requestLinkPreview(url)
             }
-            menu.insertItem(preview, at: (menu.index(of: item)) + 1)
+            menu.insertItem(preview, at: menu.index(of: item) + 1)
         }
     }
 
@@ -1201,8 +1200,10 @@ extension WebKitTab: WKNavigationDelegate {
                 // (M15b) Air Traffic Control may send a link to another site elsewhere.
                 if !isAgentControlled, host.tab(self, routesNewTabLinkTo: url) { return }
                 let newTab = engine.makeTab(url: url, profile: profile, spaceID: spaceID)
-                (newTab as? WebKitTab)?.openerID = id
-                if let child = newTab as? WebKitTab { inheritAgentControl(to: child) }
+                if let child = newTab as? WebKitTab {
+                    child.openerID = id
+                    inheritAgentControl(to: child)
+                }
                 host.tab(self, didOpen: newTab, inBackground: !flags.contains(.shift))
                 return
             }
@@ -1283,7 +1284,8 @@ extension WebKitTab: WKNavigationDelegate {
         decideNavigationResponsePolicy(navigationResponse, decisionHandler)
     }
 
-    /// A response the policy below turns into a download (an unshowable type or `Content-Disposition: attachment`).
+    /// A response `decideNavigationResponsePolicy` turns into a download (an unshowable type or a main-frame
+    /// `Content-Disposition: attachment`).
     private static func becomesDownload(_ response: WKNavigationResponse) -> Bool {
         if !response.canShowMIMEType { return true }
         guard response.isForMainFrame, let http = response.response as? HTTPURLResponse,
@@ -1316,14 +1318,7 @@ extension WebKitTab: WKNavigationDelegate {
             // (Privacy) An upgraded https load got its answer (no fallback timer any more).
             privacyNavigation.didReceiveResponse(navigationResponse.response.url)
         }
-        if navigationResponse.isForMainFrame,
-           let http = navigationResponse.response as? HTTPURLResponse,
-           let disposition = http.value(forHTTPHeaderField: "Content-Disposition")?.lowercased(),
-           disposition.hasPrefix("attachment") {
-            decisionHandler(.download)
-            return
-        }
-        decisionHandler(.allow)
+        decisionHandler(Self.becomesDownload(navigationResponse) ? .download : .allow)
     }
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
@@ -1602,7 +1597,8 @@ extension WebKitTab: WKUIDelegate {
     }
 
     /// Rate limit for popups (window.open, target=_blank): `maxPopupBurst` per `popupBurstInterval`.
-    private func allowPopup(now: Date = Date()) -> Bool {
+    private func allowPopup() -> Bool {
+        let now = Date()
         recentPopups.removeAll { now.timeIntervalSince($0) >= Self.popupBurstInterval }
         guard recentPopups.count < Self.maxPopupBurst else {
             blockedPopupCount += 1

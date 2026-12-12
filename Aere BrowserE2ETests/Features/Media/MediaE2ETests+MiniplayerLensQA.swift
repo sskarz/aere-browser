@@ -495,7 +495,7 @@ extension MediaE2ETests {
             XCTAssertTrue(playing)
             browser.selectTab(id: other.id)
             let entered = expectation(description: "manual enter")
-            auto.enterManual(itemID: tab.id, workspace: try browser.workspace) { _ in entered.fulfill() }
+            auto.enterManual(itemID: tab.id, workspace: browser.workspace) { _ in entered.fulfill() }
             await self.fulfillment(of: [entered], timeout: 8)
             XCTAssertTrue(auto.miniplayer.isPresented)
 
@@ -529,7 +529,7 @@ extension MediaE2ETests {
             XCTAssertTrue(playing)
             browser.selectTab(id: other.id)
             let entered = expectation(description: "manual enter")
-            auto.enterManual(itemID: tab.id, workspace: try browser.workspace) { _ in entered.fulfill() }
+            auto.enterManual(itemID: tab.id, workspace: browser.workspace) { _ in entered.fulfill() }
             await self.fulfillment(of: [entered], timeout: 8)
             auto.miniplayer.togglePlayPause()
             let paused = await self.waitUntilAsync(timeout: 4) { await self.qaVideoPaused("mp-video", in: wv) == true }
@@ -755,7 +755,7 @@ extension MediaE2ETests {
             try await Task.sleep(for: .milliseconds(300))
             browser.selectTab(id: other.id)
             let entered = expectation(description: "manual enter")
-            auto.enterManual(itemID: tab.id, workspace: try browser.workspace) { _ in entered.fulfill() }
+            auto.enterManual(itemID: tab.id, workspace: browser.workspace) { _ in entered.fulfill() }
             await self.fulfillment(of: [entered], timeout: 8)
             XCTAssertTrue(auto.miniplayer.isPresented)
             let cropped = await self.waitUntil(timeout: 3) { panel.cropRect != nil }
@@ -794,7 +794,7 @@ extension MediaE2ETests {
                 // …and a manual request is answered with "no video", the web view not stranded in the panel.
                 let answered = expectation(description: "manual enter answered")
                 nonisolated(unsafe) var result = ""
-                auto.enterManual(itemID: tab.id, workspace: try browser.workspace) { r in result = r; answered.fulfill() }
+                auto.enterManual(itemID: tab.id, workspace: browser.workspace) { r in result = r; answered.fulfill() }
                 await self.fulfillment(of: [answered], timeout: 8)
                 XCTAssertEqual(result, "no-video")
                 XCTAssertFalse(auto.miniplayer.isPresented)

@@ -52,12 +52,10 @@ enum MiniplayerPointer {
     /// (Tests) Replace to follow warps with a pretend pointer; reset in tearDown.
     static var warpHandler: (NSPoint) -> Void = defaultWarpHandler
     private(set) static var warpCount = 0
-    private(set) static var lastWarp: NSPoint?
 
     static func warp(to point: NSPoint) {
         guard point.x.isFinite, point.y.isFinite else { return }
         warpCount += 1
-        lastWarp = point
         warpHandler(point)
     }
 
@@ -65,7 +63,6 @@ enum MiniplayerPointer {
         locationProvider = defaultLocationProvider
         warpHandler = defaultWarpHandler
         warpCount = 0
-        lastWarp = nil
     }
 
     /// AppKit screen point (y up from the primary screen's bottom) → Quartz global point (y down from its top).

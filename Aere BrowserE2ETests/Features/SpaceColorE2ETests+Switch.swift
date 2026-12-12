@@ -11,8 +11,6 @@ import XCTest
 /// paper reaches the card's top and bottom edges. Lessons #420+.
 @MainActor
 extension SpaceColorE2ETests {
-    private var app: AereAppController { AereAppController.shared }
-
     private var purplePink: SpaceColor { SpaceColor(stops: [.init(hue: 0.78, saturation: 0.8), .init(hue: 0.92, saturation: 0.7)],
                                         intensity: 0.8, grain: 0.1, mode: .light) }
     private var teal: SpaceColor { SpaceColor(stops: [.init(hue: 0.5, saturation: 0.8)], intensity: 0.8, grain: 0.1, mode: .light) }

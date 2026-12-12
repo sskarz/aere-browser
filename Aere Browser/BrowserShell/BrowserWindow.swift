@@ -104,8 +104,8 @@ final class BrowserWindow: NSWindow {
     @objc func redo(_ sender: Any?) { undoManager?.redo() }
 
     override func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        if item.action == Selector(("undo:")) || item.action == Selector(("redo:")), let manager = undoManagerProvider?(firstResponder) {
-            let isUndo = item.action == Selector(("undo:"))
+        if item.action == #selector(undo(_:)) || item.action == #selector(redo(_:)), let manager = undoManagerProvider?(firstResponder) {
+            let isUndo = item.action == #selector(undo(_:))
             item.title = isUndo ? manager.undoMenuItemTitle : manager.redoMenuItemTitle
             return isUndo ? manager.canUndo : manager.canRedo
         }

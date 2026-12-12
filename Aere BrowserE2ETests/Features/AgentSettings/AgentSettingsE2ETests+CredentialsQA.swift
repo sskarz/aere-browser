@@ -1,5 +1,4 @@
 import AereAgentKit
-@testable import Aere_Browser
 import Darwin
 import Foundation
 import os
@@ -135,7 +134,7 @@ extension AgentSettingsE2ETests {
             await Task.detached { RawLoopback.status(RawLoopback.get(port: port, target: target, extraHeaders: headers, method: method)) }.value
         }
 
-        try await scenario("anything but a plain GET of the path with the right state is refused and the wait goes on") {
+        await scenario("anything but a plain GET of the path with the right state is refused and the wait goes on") {
             let post = await status("/cb?code=evil&state=st-good", method: "POST")
             XCTAssertEqual(post, "400")
             let head = await status("/cb?code=evil&state=st-good", method: "HEAD")
@@ -162,7 +161,7 @@ extension AgentSettingsE2ETests {
             XCTAssertEqual(garbage, "400")
         }
 
-        try await scenario("a repeated code or state is ambiguous and refused, whichever comes first") {
+        await scenario("a repeated code or state is ambiguous and refused, whichever comes first") {
             let a = await status("/cb?state=wrong&state=st-good&code=evil")
             XCTAssertEqual(a, "400")
             let b = await status("/cb?state=st-good&state=wrong&code=evil")
@@ -171,7 +170,7 @@ extension AgentSettingsE2ETests {
             XCTAssertEqual(c, "400")
         }
 
-        try await scenario("oversized and truncated requests are dropped without ending the wait") {
+        await scenario("oversized and truncated requests are dropped without ending the wait") {
             let big = "GET /cb?code=x&state=st-good HTTP/1.1\r\nX-Pad: " + String(repeating: "a", count: 40_000) + "\r\n\r\n"
             let reply = await Task.detached { RawLoopback.exchange(port: port, bytes: Data(big.utf8)) }.value
             XCTAssertTrue(reply == nil || reply == "" || RawLoopback.status(reply) != "200", "an oversized head is never accepted: \(String(describing: reply?.prefix(40)))")
@@ -183,7 +182,7 @@ extension AgentSettingsE2ETests {
             XCTAssertTrue(noTerminator == nil || noTerminator == "")
         }
 
-        try await scenario("an idle-socket flood (slowloris) cannot keep the real callback out") {
+        await scenario("an idle-socket flood (slowloris) cannot keep the real callback out") {
             let fds = await Task.detached { RawLoopback.openIdle(port: port, count: 150) }.value
             XCTAssertGreaterThan(fds.count, 50)
             let ok = await status("/cb?code=hello&state=st-good-wrong")
@@ -320,11 +319,11 @@ extension AgentSettingsE2ETests {
     // MARK: - PKCE
 
     func testPKCEMeetsRFC7636() async throws {
-        try await scenario("the RFC's own test vector") {
+        scenario("the RFC's own test vector") {
             XCTAssertEqual(AgentPKCE.challenge(forVerifier: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
                            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM")
         }
-        try await scenario("verifiers: 43–128 unreserved characters, never repeated; challenges have no padding") {
+        scenario("verifiers: 43–128 unreserved characters, never repeated; challenges have no padding") {
             var seen = Set<String>()
             let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
             for _ in 0..<2000 {

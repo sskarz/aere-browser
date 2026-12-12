@@ -151,9 +151,6 @@ final class AgentGrantCardView: ScribbleDrawnView {
     /// once, this task) that the card no longer offers.
     func answer(_ answer: AgentGrantAnswer) { onAnswer?(answer) }
 
-    /// The card's face (tests click its buttons and check its place).
-    var cardFrame: NSRect { cardRect }
-
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = superview.map { convert(point, from: $0) } ?? point
         guard cardRect.insetBy(dx: -4, dy: -4).contains(local) else { return nil }
@@ -281,7 +278,7 @@ final class AgentGrantPresenter {
 
     private func showNextIfNeeded() {
         guard current == nil, !queue.isEmpty else { return }
-        var next = queue.removeFirst()
+        let next = queue.removeFirst()
         if let tab = next.tab, tab.isClosed { next.resume(.deny); return showNextIfNeeded() }
         guard let host = controller(for: next.tab), host.window != nil else {
             next.resume(.deny)

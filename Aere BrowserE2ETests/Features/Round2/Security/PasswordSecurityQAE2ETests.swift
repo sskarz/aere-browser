@@ -152,7 +152,7 @@ final class PasswordSecurityQAE2ETests: AereE2ETestCase {
 
         // The preview says three new; while it is open the user saves a different password for alice elsewhere.
         let card = try await openPreview(url, in: window)
-        XCTAssertEqual(card.countsLabel.accessibilityValue() as? String, "new=3,same=0,conflict=0,skipped=0")
+        XCTAssertEqual(card.countsLabel.accessibilityValue(), "new=3,same=0,conflict=0,skipped=0")
         try await pwSave("alice", "Typed-By-Hand-9", origin: "https://shop.example")
         try pwPress("aere.passwordImportConfirm", in: window)
         let done = await waitUntil(timeout: 10) { card.result != nil }

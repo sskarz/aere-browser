@@ -126,7 +126,7 @@ final class LinkPreviewController {
         hoverTimer?.cancel()
         hoverTimer = nil
         guard let url = hoveredURL, shiftHeld, !otherModifiers, isEligible else { return }
-        show(url, tabID: hoveredTabID, immediate: false)
+        show(url, tabID: hoveredTabID)
     }
 
     /// The pointer left the link.
@@ -165,12 +165,12 @@ final class LinkPreviewController {
             relayoutCard()
             return
         }
-        show(url, tabID: tabID, immediate: true)
+        show(url, tabID: tabID)
     }
 
     // MARK: Card
 
-    private func show(_ url: URL, tabID: UUID?, immediate: Bool) {
+    private func show(_ url: URL, tabID: UUID?) {
         guard browser != nil else { return }
         if card?.url == url { return }
         presentCard(for: url, tabID: tabID)

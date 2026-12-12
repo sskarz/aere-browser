@@ -178,7 +178,7 @@ final class HTTPSAndLinksQAE2ETests: AereE2ETestCase {
 
     func testParametersThatMustSurviveAndThePerSiteRules() async throws {
         func clean(_ text: String) -> String? { LinkCleaner.clean(URL(string: text)!)?.absoluteString }
-        try scenario("Not touched") {
+        scenario("Not touched") {
             XCTAssertNil(clean("https://a.test/p#utm_source=x"), "A fragment is not the query")
             XCTAssertNil(clean("https://a.test/utm_source=x/page"), "A path segment is not a parameter")
             XCTAssertNil(clean("https://a.test/p?q=utm_source%3Dx"), "A value is not a name")
@@ -191,7 +191,7 @@ final class HTTPSAndLinksQAE2ETests: AereE2ETestCase {
             XCTAssertNil(clean("https://notamazon.com/dp/B000?tag=x"))
             XCTAssertNil(clean("https://www.youtube.com/watch?v=abc&t=42s"), "The start time stays")
         }
-        try scenario("Removed (case and encoding)") {
+        scenario("Removed (case and encoding)") {
             XCTAssertEqual(clean("https://a.test/p?id=1&UTM_SOURCE=x"), "https://a.test/p?id=1", "Case-insensitive")
             XCTAssertEqual(clean("https://a.test/p?utm%5Fsource=x&id=1"), "https://a.test/p?id=1", "Encoded name")
             XCTAssertEqual(clean("https://a.test/p?utm_source&id=1#utm_source=frag"), "https://a.test/p?id=1#utm_source=frag")
@@ -200,7 +200,7 @@ final class HTTPSAndLinksQAE2ETests: AereE2ETestCase {
             XCTAssertEqual(clean("https://a.test/p?q=a%20b+c&fbclid=1"), "https://a.test/p?q=a%20b+c", "Encoding of kept values")
             XCTAssertNil(clean(clean("https://a.test/p?utm_source=1&id=2")!), "Idempotent")
         }
-        try scenario("Per-site rules") {
+        scenario("Per-site rules") {
             XCTAssertEqual(clean("https://www.amazon.com/Some-Title/dp/B000XYZ/ref=sr_1_1?tag=aff-20&psc=1&th=1&qid=1&sr=8-1&pd_rd_w=abc&keywords=cats&linkCode=ll1"),
                            "https://www.amazon.com/Some-Title/dp/B000XYZ/ref=sr_1_1?psc=1&th=1")
             XCTAssertEqual(clean("https://smile.amazon.co.uk/gp/product/B000?ref_=x&_encoding=UTF8&psc=1"), "https://smile.amazon.co.uk/gp/product/B000?psc=1")
@@ -262,7 +262,7 @@ final class HTTPSAndLinksQAE2ETests: AereE2ETestCase {
         let httpPage = URL(string: "http://example.com/a")!, httpsPage = URL(string: "https://example.com/b")!
         let profile = tab.profile
 
-        try scenario("The site key is scheme-less: off for the http page is off for the https page") {
+        scenario("The site key is scheme-less: off for the http page is off for the https page") {
             settings.setFlag(false, .httpsUpgrade, profile: profile, url: httpPage)
             XCTAssertFalse(settings.effectiveFlag(.httpsUpgrade, profile: profile, url: httpsPage))
             XCTAssertTrue(settings.effectiveFlag(.linkCleaning, profile: profile, url: httpPage), "Another switch is unaffected")
@@ -288,7 +288,7 @@ final class HTTPSAndLinksQAE2ETests: AereE2ETestCase {
             PrivacyHousekeeping.profileRemoved(privateTab.profile.id)
             XCTAssertTrue(settings.effectiveFlag(.linkCleaning, profile: privateTab.profile, url: httpsPage), "Gone with the profile")
         }
-        try await scenario("Housekeeping drops the fallback memory: one site (and subdomains), one profile, everything") {
+        scenario("Housekeeping drops the fallback memory: one site (and subdomains), one profile, everything") {
             let other = UUID()
             HTTPSUpgradePolicy.rememberFallback("shop.example.com", profileID: profile.id)
             HTTPSUpgradePolicy.rememberFallback("example.com", profileID: profile.id)
@@ -402,7 +402,7 @@ final class HTTPSAndLinksQAE2ETests: AereE2ETestCase {
         AereSettings.shared.linkCleaningEnabled = false
         let tab = try await openTabAndWait(URL(string: "http://alice:secret@127.0.0.1:\(fixturePort)/qa/article?id=40&utm_source=a#frag")!)
         AereSettings.shared.linkCleaningEnabled = true
-        try await scenario("Cleaning on: ⇧⌘C copies the clean address without the password") {
+        try scenario("Cleaning on: ⇧⌘C copies the clean address without the password") {
             driver.sendKeyEquivalent(characters: "C", modifierFlags: [.command, .shift], keyCode: 8, in: window)
             let copied = try XCTUnwrap(URLCopier.copied.last)
             XCTAssertEqual(copied.query(), "id=40")
@@ -411,7 +411,7 @@ final class HTTPSAndLinksQAE2ETests: AereE2ETestCase {
             XCTAssertNil(copied.password)
             XCTAssertFalse(browser.copiedToast?.detail.contains("secret") ?? false)
         }
-        try await scenario("Site off: parameters kept, credentials still stripped") {
+        try scenario("Site off: parameters kept, credentials still stripped") {
             try XCTUnwrap(PrivacySiteSettings.current).setFlag(false, .linkCleaning, profile: tab.profile, url: tab.state.url)
             driver.sendKeyEquivalent(characters: "C", modifierFlags: [.command, .shift], keyCode: 8, in: window)
             let copied = try XCTUnwrap(URLCopier.copied.last)
@@ -490,17 +490,6 @@ final class HTTPSAndLinksQAE2ETests: AereE2ETestCase {
 
     private func upgrade(to port: Int) {
         HTTPSUpgradePolicy.setTestOverride(host: "127.0.0.1", port: fixturePort, to: (host: "127.0.0.1", port: port))
-    }
-
-    private func navigation(of tab: BrowserTabHandle) -> PrivacyNavigation {
-        (tab as! WebKitTab).privacyNavigation  // swiftlint:disable:this force_cast
-    }
-
-    private func typeAddress(_ text: String, newTab: Bool, in browser: BrowserWindowController) async throws -> BrowserTabHandle {
-        browser.showCommandBar(newTab ? .newTab : .currentTab)
-        try typeInCommandBar(text)
-        try commandBarCommand(#selector(NSResponder.insertNewline(_:)))
-        return try XCTUnwrap(browser.selectedTab)
     }
 
     private func registerRoutes() {

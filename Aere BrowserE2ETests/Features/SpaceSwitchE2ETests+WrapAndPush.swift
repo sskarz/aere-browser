@@ -55,47 +55,15 @@ extension SpaceSwitchE2ETests {
         return (browser, all, tabs)
     }
 
-    private func sidebarPoint(_ browser: BrowserWindowController) -> NSPoint {
-        let sidebar = browser.rootView.sidebar
-        return sidebar.convert(NSPoint(x: sidebar.bounds.midX, y: sidebar.bounds.midY), to: nil)
-    }
-
-    private func scroll(_ window: NSWindow, at point: NSPoint, dx: Int32, phase: Int64) {
-        guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: dx, wheel3: 0)
-        else { return XCTFail("event") }
-        let screen = window.convertPoint(toScreen: point)
-        let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
-        cg.location = CGPoint(x: screen.x, y: primaryHeight - screen.y)
-        cg.timestamp = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
-        cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-        cg.setIntegerValueField(.scrollWheelEventPointDeltaAxis2, value: Int64(dx))
-        cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
-        cg.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(window.windowNumber))
-        cg.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(window.windowNumber))
-        if let inverted = CGEventField(rawValue: 137) { cg.setIntegerValueField(inverted, value: 1) }
-        if let event = NSEvent(cgEvent: cg) { window.sendEvent(event) }
-    }
-
     /// A claimed swipe held open: `step` points per event (negative = fingers left = the next Space), `steps` events.
     private func swipeHeld(_ window: NSWindow, _ browser: BrowserWindowController, step: Int32, steps: Int) {
         let point = sidebarPoint(browser)
-        scroll(window, at: point, dx: step / 2, phase: 1)
-        for _ in 0..<steps { scroll(window, at: point, dx: step, phase: 2) }
+        sendSwipeScroll(window, at: point, dx: step / 2, phase: 1)
+        for _ in 0..<steps { sendSwipeScroll(window, at: point, dx: step, phase: 2) }
     }
 
     private func release(_ window: NSWindow, _ browser: BrowserWindowController) {
-        scroll(window, at: sidebarPoint(browser), dx: 0, phase: 4)
-    }
-
-    /// A whole swipe that switches: held, released, the settle landed.
-    private func swipe(_ window: NSWindow, _ browser: BrowserWindowController, step: Int32) {
-        swipeHeld(window, browser, step: step, steps: 14)
-        release(window, browser)
-        browser.spaceSlide.advance(toFraction: 1)
-    }
-
-    private func isInPreview(_ tab: WebKitTab, _ browser: BrowserWindowController) -> Bool {
-        tab.webView.map { $0.isDescendant(of: browser.rootView.container.previewPane) } ?? false
+        sendSwipeScroll(window, at: sidebarPoint(browser), dx: 0, phase: 4)
     }
 
     func waitPainted(_ tab: WebKitTab) async -> Bool {
@@ -228,14 +196,14 @@ extension SpaceSwitchE2ETests {
         XCTAssertGreaterThan(c.spacePreviewOffset, 0)
         let built = slide.previewsBuilt, begun = c.spacePreviewsBegun
         let point = sidebarPoint(browser)
-        for _ in 0..<12 { scroll(window, at: point, dx: 10, phase: 2) }
+        for _ in 0..<12 { sendSwipeScroll(window, at: point, dx: 10, phase: 2) }
         XCTAssertLessThan(c.spacePreviewOffset, 0, "now from the left")
         XCTAssertLessThan(slide.preview?.frame.minX ?? 1, 0)
         XCTAssertEqual(slide.targetSpaceID, all[1].id, "still the other Space")
         XCTAssertEqual(slide.previewsBuilt, built, "nothing rebuilt")
         XCTAssertEqual(c.spacePreviewsBegun, begun, "the page was not taken out and put in again")
         XCTAssertTrue(isInPreview(tabs[1], browser))
-        scroll(window, at: point, dx: 0, phase: 8)
+        sendSwipeScroll(window, at: point, dx: 0, phase: 8)
         slide.advance(toFraction: 1)
         XCTAssertEqual(browser.currentSpaceID, all[0].id)
         assertClean(browser, "reversed")
@@ -311,7 +279,7 @@ extension SpaceSwitchE2ETests {
             swipeHeld(window, browser, step: step, steps: 6)
             XCTAssertEqual(browser.spaceSlide.preparedUsed, used + 1, "the stock was used (\(step))")
             XCTAssertEqual(browser.spaceSlide.targetSpaceID, all[1].id)
-            scroll(window, at: sidebarPoint(browser), dx: 0, phase: 8)
+            sendSwipeScroll(window, at: sidebarPoint(browser), dx: 0, phase: 8)
             browser.spaceSlide.advance(toFraction: 1)
             browser.spaceSlide.prepareNeighbours()
             XCTAssertEqual(browser.spaceSlide.prepared.count, 1)
@@ -385,7 +353,7 @@ extension SpaceSwitchE2ETests {
         XCTAssertLessThan(c.spacePushProgress, 0.2, "damped ~1:3, never raw 1:1")
         let c0 = c.spacePushProgress
         // More travel, still matching the damped preview curve.
-        for _ in 0..<3 { scroll(window, at: sidebarPoint(browser), dx: -10, phase: 2) }
+        for _ in 0..<3 { sendSwipeScroll(window, at: sidebarPoint(browser), dx: -10, phase: 2) }
         XCTAssertEqual(-c.spaceOutgoingOffset, -sidebar.swipeOffset, accuracy: 1)
         let p1 = abs(slide.progress), card1 = c.spacePushProgress
         let token = try await evaluateJavaScript("document.getElementById('load-token').textContent", in: try XCTUnwrap(tabs[1].webView)) as? String
@@ -587,7 +555,7 @@ extension SpaceSwitchE2ETests {
         XCTAssertEqual(browser.spaceSlide.mode, .settling)
         swipeHeld(window, browser, step: 14, steps: 4)
         XCTAssertEqual(browser.currentSpaceID, all[2].id, "the first landed")
-        scroll(window, at: sidebarPoint(browser), dx: 0, phase: 8)
+        sendSwipeScroll(window, at: sidebarPoint(browser), dx: 0, phase: 8)
         browser.spaceSlide.advance(toFraction: 1)
         assertClean(browser, "second swipe cancelled")
         browser.switchToSpace(all[0].id)

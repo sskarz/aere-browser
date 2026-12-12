@@ -26,7 +26,6 @@ final class BlockedContentCounter {
         weak var tab: WebKitTab?
         var count = 0
         var hosts: [String: Int] = [:]
-        var pageURL: URL?
         /// Distinct blocked addresses (WebKit reports a preloaded resource twice: preload scanner, then the real load).
         var seen = Set<URL>()
         /// The last few blocked addresses (diagnostics, never persisted).

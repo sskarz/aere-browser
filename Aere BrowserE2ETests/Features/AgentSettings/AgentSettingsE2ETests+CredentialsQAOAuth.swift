@@ -97,7 +97,7 @@ extension AgentSettingsE2ETests {
     func testSignInAgainstMisbehavingTokenEndpoints() async throws {
         let (fixture, hostile) = hostileSetup()
 
-        try await scenario("answers that are not tokens end the sign-in with a message and store nothing") {
+        await scenario("answers that are not tokens end the sign-in with a message and store nothing") {
             for mode in [HostileTokenServer.Mode.malformedJSON, .missingToken, .emptyToken, .notAnObject, .tokenIsNumber] {
                 hostile.mode = mode
                 let result = await signInAgainst(hostile, fixture: fixture)
@@ -106,7 +106,7 @@ extension AgentSettingsE2ETests {
             }
         }
 
-        try await scenario("HTTP 500 and a huge error text give a short message (never the whole body)") {
+        await scenario("HTTP 500 and a huge error text give a short message (never the whole body)") {
             for mode in [HostileTokenServer.Mode.server500, .html500, .longErrorText] {
                 hostile.mode = mode
                 let result = await signInAgainst(hostile, fixture: fixture)
@@ -115,14 +115,14 @@ extension AgentSettingsE2ETests {
             }
         }
 
-        try await scenario("a 3 MB answer is refused instead of read into memory") {
+        await scenario("a 3 MB answer is refused instead of read into memory") {
             hostile.mode = .huge
             let result = await signInAgainst(hostile, fixture: fixture)
             guard case .failure(.badResponse(let text)) = result else { return XCTFail("\(result)") }
             XCTAssertTrue(text.contains("too much"), text)
         }
 
-        try await scenario("a redirect is never followed: the code, verifier and refresh token stay with the endpoint that was asked") {
+        await scenario("a redirect is never followed: the code, verifier and refresh token stay with the endpoint that was asked") {
             for mode in [HostileTokenServer.Mode.redirect307, .redirect302] {
                 hostile.mode = mode
                 let result = await signInAgainst(hostile, fixture: fixture)
@@ -131,7 +131,7 @@ extension AgentSettingsE2ETests {
             }
         }
 
-        try await scenario("a slow endpoint times out with a message, not a hang") {
+        await scenario("a slow endpoint times out with a message, not a hang") {
             hostile.mode = .slow
             let configuration = URLSessionConfiguration.ephemeral
             configuration.timeoutIntervalForRequest = 1
@@ -163,7 +163,7 @@ extension AgentSettingsE2ETests {
             } else { XCTFail("null expires_in") }
         }
 
-        try await scenario("OpenRouter: a missing, oversized or non-string key is refused") {
+        await scenario("OpenRouter: a missing, oversized or non-string key is refused") {
             for mode in [HostileTokenServer.Mode.orNoKey, .orHugeKey, .orKeyIsNumber, .malformedJSON, .server500] {
                 hostile.mode = mode
                 var config = fixture.openRouterConfig
@@ -181,7 +181,7 @@ extension AgentSettingsE2ETests {
             XCTAssertEqual(hostile.sinkHits, 0, "the key exchange never follows a redirect either")
         }
 
-        try await scenario("sign-ins differ every time (state, verifier, OpenRouter's secret path) and the sign-in can't be replayed") {
+        await scenario("sign-ins differ every time (state, verifier, OpenRouter's secret path) and the sign-in can't be replayed") {
             var states = Set<String>(), challenges = Set<String>(), callbacks = Set<String>()
             let before = fixture.authorizeQueries.count
             for _ in 0..<6 {
@@ -227,7 +227,7 @@ extension AgentSettingsE2ETests {
             XCTAssertEqual(retry?.secret, "tok", lastError)
         }
 
-        try await scenario("cancelling while the listener starts never opens a browser tab") {
+        await scenario("cancelling while the listener starts never opens a browser tab") {
             hostile.mode = .expiresString
             let opened = OSAllocatedUnfairLock(initialState: 0)
             var config = fixture.chatGPTConfig

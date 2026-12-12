@@ -18,7 +18,6 @@ nonisolated struct AgentConnectJSON {
     }
 
     struct ObjectInfo {
-        var open: Int
         var close: Int
         var members: [Member]
         var trailingComma = false
@@ -178,13 +177,12 @@ nonisolated struct AgentConnectJSON {
         }
 
         mutating func object(depth: Int) throws -> ObjectInfo {
-            let open = i
             i += 1
             var members: [Member] = []
             try skipTrivia()
             if i < bytes.count, bytes[i] == UInt8(ascii: "}") {
                 i += 1
-                return ObjectInfo(open: open, close: i - 1, members: [])
+                return ObjectInfo(close: i - 1, members: [])
             }
             while true {
                 try skipTrivia()
@@ -202,11 +200,11 @@ nonisolated struct AgentConnectJSON {
                     i += 1
                     if try trailingCommaCheck(commaAt: comma, closer: UInt8(ascii: "}")) {
                         i += 1
-                        return ObjectInfo(open: open, close: i - 1, members: members, trailingComma: true)
+                        return ObjectInfo(close: i - 1, members: members, trailingComma: true)
                     }
                 } else if bytes[i] == UInt8(ascii: "}") {
                     i += 1
-                    return ObjectInfo(open: open, close: i - 1, members: members)
+                    return ObjectInfo(close: i - 1, members: members)
                 } else {
                     throw Failure(reason: "an object has text where a comma was expected")
                 }

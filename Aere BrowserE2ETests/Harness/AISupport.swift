@@ -1,4 +1,3 @@
-@testable import Aere_Browser
 import AppKit
 import Foundation
 import XCTest
@@ -12,10 +11,10 @@ extension AereE2ETestCase {
     func commandBarRowsExpectingNone(for text: String, window: NSWindow) async throws -> [(kind: String, title: String, id: String)] {
         XCTAssertTrue(driver.sendKeyEquivalent(characters: "t", modifierFlags: .command, in: window))
         _ = await waitUntil { self.commandBarPanel() != nil }
-        let panel = try XCTUnwrap(commandBarPanel())
+        _ = try XCTUnwrap(commandBarPanel())
         try typeInCommandBar(text)
-        _ = await waitUntil(timeout: 0.5) { !self.readRows(panel).isEmpty }
+        _ = await waitUntil(timeout: 0.5) { !self.readRows().isEmpty }
         try? await Task.sleep(for: .milliseconds(150))
-        return readRows(panel)
+        return readRows()
     }
 }
