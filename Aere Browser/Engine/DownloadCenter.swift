@@ -11,6 +11,7 @@ import AppKit
 import Foundation
 import Darwin
 import Observation
+import UniformTypeIdentifiers
 import WebKit
 
 /// (Tidy Downloads) Size, modification date and inode of a file: "the same file as before" for a rename that lands later.
@@ -298,6 +299,27 @@ final class DownloadCenter: NSObject {
         return name
     }
 
+    /// The name a download is saved under: WebKit's suggestion, with two fixes. A `data:` or `blob:` file (a Google
+    /// Images thumbnail, a page-made export) has no name of its own and WebKit calls it "Unknown": it becomes "image"
+    /// (or "download"). A name without an extension gets the one its type has ("photo" served as image/jpeg is
+    /// "photo.jpeg"), so Finder and Quick Look open it.
+    nonisolated static func filename(suggested: String, response: URLResponse, requestURL: URL?) -> String {
+        var name = suggested.trimmingCharacters(in: .whitespacesAndNewlines)
+        let mime = response.mimeType?.lowercased()
+        let scheme = (requestURL ?? response.url)?.scheme?.lowercased() ?? ""
+        let base = (name as NSString).deletingPathExtension.lowercased()
+        if ["data", "blob"].contains(scheme), ["", "unknown", "download", "untitled"].contains(base) {
+            let ext = (name as NSString).pathExtension
+            name = mime?.hasPrefix("image/") == true ? "image" : "download"
+            if !ext.isEmpty { name += ".\(ext)" }
+        }
+        if (name as NSString).pathExtension.isEmpty, let mime, mime != "application/octet-stream",
+           let ext = UTType(mimeType: mime)?.preferredFilenameExtension {
+            name += ".\(ext)"
+        }
+        return name.isEmpty ? "download" : name
+    }
+
     /// `directory/filename`, or `filename (2).ext`, `(3)`… if that name is taken on disk or by a download in
     /// progress. The name is sanitized first (`sanitizedFilename`), and the result is checked to be a direct
     /// child of `directory`.
@@ -324,6 +346,8 @@ final class DownloadCenter: NSObject {
 extension DownloadCenter: WKDownloadDelegate {
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String,
                   completionHandler: @escaping @MainActor (URL?) -> Void) {
+        let suggestedFilename = Self.filename(suggested: suggestedFilename, response: response,
+                                              requestURL: download.originalRequest?.url)
         if asksWhereToSave(), let savePanelPresenter {
             askForDestination(download, suggestedFilename: suggestedFilename, presenter: savePanelPresenter,
                               completionHandler: completionHandler)

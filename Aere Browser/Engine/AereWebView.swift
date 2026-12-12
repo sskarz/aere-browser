@@ -72,7 +72,12 @@ final class AereWebView: WKWebView {
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
         super.willOpenMenu(menu, with: event)
         tab?.decorateContextMenu(menu)
+        Self.menuOpenedObserver?(menu)
     }
+
+    /// Tests only: sees each right-click menu as it opens (WebKit's items plus Aere's), to choose one of WebKit's own
+    /// items the way a person does (the E2E tests for Download Image). Nil in the app.
+    static var menuOpenedObserver: ((NSMenu) -> Void)?
 
     /// (M12c) Password suggestions are for a field that has keyboard focus: they go when the page loses it.
     override func resignFirstResponder() -> Bool {

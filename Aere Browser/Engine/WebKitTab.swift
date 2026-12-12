@@ -50,6 +50,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     private var isRestoringSession = false
     /// (#518) The last addresses this tab's navigations handed to a download (newest last, at most 8).
     private(set) var downloadedNavigationURLs: [URL] = []
+    /// Downloads started from WebKit's right-click menu (Download Image / Linked File / Video) in this tab.
+    private(set) var contextMenuDownloads = 0
     /// (Idle tabs) The downloads this page started (newest last, at most 8); see `hasDownloadInProgress`.
     private var pageDownloads: [DownloadItem] = []
     /// (#518) Addresses a restored session must not load: WebKit's `interactionState` also carries the pending
@@ -1331,6 +1333,21 @@ extension WebKitTab: WKNavigationDelegate {
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
         ForceDark.navigationEndedWithoutCommit(self)
         navigationDidBecome(download, url: navigationResponse.response.url)
+    }
+
+    /// WebKit's private callback for a download started from its own right-click menu ("Download Image",
+    /// "Download Linked File", "Download Video"). WebKit only hands such a download to the navigation delegate through
+    /// this method; without it the download has no delegate and nothing is ever saved (the owner's report, 2026-12-12:
+    /// "Download Image" did nothing on any site). A `data:` or `blob:` image (Google Images' thumbnails) is recorded
+    /// as coming from the page it was on: its own address is the whole file, or means nothing outside the page.
+    @objc(_webView:contextMenuDidCreateDownload:)
+    func webView(_ webView: WKWebView, contextMenuDidCreate download: WKDownload) {
+        guard !isClosed else { return download.cancel(nil) }
+        contextMenuDownloads += 1
+        let original = download.originalRequest?.url
+        let inline = ["data", "blob"].contains(original?.scheme?.lowercased() ?? "")
+        engine?.downloads.track(download, sourceURL: inline ? (state.url ?? webView.url) : original, profile: profile)
+        trackPageDownload()
     }
 
     private func navigationDidBecome(_ download: WKDownload, url: URL?) {
