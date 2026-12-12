@@ -28,6 +28,9 @@ extension AgentPaneE2ETests {
                 paneClick(try paneFind("aere.agentPane.activity.\(activity.id)", in: window), in: window)
             }
             paneClick(try paneFind("aere.agentPane.chip.selection", in: window), in: window)
+            // (Chat redesign) The chip is a toggle in the + menu, which stays open: Esc closes it, as a person would.
+            XCTAssertTrue(controller.agentPaneController.handleEscape(), "Esc closes the + menu")
+            XCTAssertNil(pane.popUpMenu)
             window.makeFirstResponder(pane.composer)
             driver.typeKeys("Next", in: window)
             let name = dark ? "dark" : "light"

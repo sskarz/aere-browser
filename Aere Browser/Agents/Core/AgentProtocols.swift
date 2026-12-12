@@ -183,7 +183,12 @@ protocol AgentAuditReading: AnyObject {
 
 /// A coding agent Aere can be added to (one-click setup in Settings ▸ Agents ▸ Connect).
 nonisolated enum AgentConnectTarget: String, Codable, Sendable, CaseIterable {
+    /// `geminiCLI` stays for decoding and for files written before Antigravity replaced it; it is no longer listed.
     case claudeCode, codex, geminiCLI, antigravity, cursor
+
+    /// (Antigravity, beta 21) The agents Settings lists. Gemini CLI is deprecated (Google moved it to Antigravity), so it
+    /// isn't offered any more; Antigravity takes its place.
+    static var allCases: [AgentConnectTarget] { [.claudeCode, .codex, .antigravity, .cursor] }
 
     var displayName: String {
         switch self {
@@ -231,11 +236,11 @@ protocol AgentConnecting: AnyObject {
 }
 
 extension AgentConnectTarget {
-    /// The agent has a skills folder Aere writes its skill to (Claude Code, Codex, Gemini CLI).
+    /// The agent has a skills folder Aere writes its skill to (Claude Code, Codex, Antigravity).
     var takesSkill: Bool {
         switch self {
-        case .claudeCode, .codex, .geminiCLI: true
-        case .antigravity, .cursor: false
+        case .claudeCode, .codex, .geminiCLI, .antigravity: true
+        case .cursor: false
         }
     }
 }

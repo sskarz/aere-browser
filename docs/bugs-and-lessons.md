@@ -5005,3 +5005,13 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
   Lesson: "set up" means every step to a working chat; a message that asks the person to install something is a step
   Aere hasn't done yet. Keep private installs private: Aere's own folder, its own npm cache, PATH changed only for the
   processes Aere starts, no scripts run at install, versions and the runtime's hash pinned in source.
+
+### Agents: Antigravity "not on this Mac" while installed (2026-12-12, #1765)
+
+- **#1765 The Agent pane offered "Gemini CLI" (deprecated) and said Antigravity wasn't on this Mac for someone who had
+  `agy` installed.** Aere only ever looked for `gemini`, never `agy`, and only on the login shell's PATH; Google's
+  installer puts `agy` in `~/.local/bin`, a folder many setups add to PATH only in ~/.zshrc, which `zsh -l -c` doesn't
+  read. Fix: Antigravity replaces Gemini CLI everywhere (`agy acp`, its own Google sign-in), the detector also searches
+  the folders installers use, and a missing `agy` installs from Google's checksum-pinned build into Aere's folder.
+  Lesson: detect a program the way its installer installs it, not only the way a terminal finds it; and when a vendor
+  renames or retires a tool, follow it in the registry, detection and Settings together, or one screen keeps the old name.

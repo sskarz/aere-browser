@@ -21,9 +21,12 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(ended, "\(log.events)")
 
         try await ask(client, "think")
+        // Each turn's events reach the log through the stream a moment after the prompt returns: wait for its end.
+        _ = await waitUntil { log.turnEnds.count == 2 }
         XCTAssertEqual(log.thoughts, "Thinking hard.")
 
         try await ask(client, "tool")
+        _ = await waitUntil { log.turnEnds.count == 3 }
         let started = try XCTUnwrap(log.toolCalls.first)
         XCTAssertEqual(started.id, "c1")
         XCTAssertEqual(started.title, "ls -la")
@@ -34,6 +37,7 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(finished.output, "total 0")
 
         try await ask(client, "plan")
+        _ = await waitUntil { log.turnEnds.count == 4 }
         let plan = try XCTUnwrap(log.plans.last)
         XCTAssertEqual(plan.map(\.content), ["Look", "Click", "Report"])
         XCTAssertEqual(plan.map(\.status), [.completed, .inProgress, .pending])
@@ -141,9 +145,10 @@ extension AgentPaneE2ETests {
         }
 
         let without = try await config(folder: nil)
-        XCTAssertEqual(without["approvalPolicy"] as? String, "on-request")
-        XCTAssertEqual(without["sandbox"] as? String, "read-only", "no project folder = read-only")
-        XCTAssertEqual(without["ephemeral"] as? Bool, true)
+        // Aere doesn't set how Codex behaves: its own config decides approvals, sandbox and history.
+        for key in ["approvalPolicy", "sandbox", "ephemeral", "baseInstructions", "developerInstructions"] {
+            XCTAssertNil(without[key], "\(key) is left to the person's Codex config")
+        }
         XCTAssertEqual(without["model"] as? String, "gpt-6-luna")
         let server = try XCTUnwrap(((without["config"] as? [String: Any])?["mcp_servers"] as? [String: Any])?["aere"] as? [String: Any])
         XCTAssertEqual(server["command"] as? String, mcp.command)
@@ -153,7 +158,7 @@ extension AgentPaneE2ETests {
         let folder = scratch.folder.appendingPathComponent("proj", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let with = try await config(folder: folder)
-        XCTAssertEqual(with["sandbox"] as? String, "workspace-write")
+        XCTAssertNil(with["sandbox"])
         XCTAssertEqual(with["cwd"] as? String, folder.path)
     }
 

@@ -3,7 +3,7 @@
 //  Aere Browser
 //
 //  (M18 Phase 5, acp-client) The client `AgentPaneLaunching.makeClient` hands out. `makeClient` is synchronous, but what a
-//  launch needs is not: a Gemini key lives in the Keychain behind a confirmation, and the agent's working folder is a
+//  launch needs is not: a stored key lives in the Keychain behind a confirmation, and the agent's working folder is a
 //  fresh temporary one. So the launch is worked out when the chat starts (`start()`), the real client (`ACPClient` /
 //  `CodexAppServerClient`) is made then, and its events are passed on. `close()` ends the real client, then runs the
 //  cleanup (the temporary folder is removed). Nothing runs before `start()`: no process, no Keychain read.
@@ -107,6 +107,11 @@ nonisolated final class AgentPaneDeferredClient: AgentChatClient, @unchecked Sen
 
     func cancel() async {
         await current?.cancel()
+    }
+
+    func setConfigOption(_ id: String, value: String) async throws -> [AgentChatConfigOption] {
+        guard let client = current else { throw AgentChatError.protocolError("start() first.") }
+        return try await client.setConfigOption(id, value: value)
     }
 
     func close() async {

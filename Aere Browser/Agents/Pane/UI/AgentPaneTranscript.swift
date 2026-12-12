@@ -2,10 +2,11 @@
 //  AgentPaneTranscript.swift
 //  Aere Browser
 //
-//  (M18 Phase 5, pane-ui) The chat's transcript (`aere.agentPane.transcript`): the person's messages, the agent's text
-//  as it streams, its thinking and tool calls condensed into one line per run ("Used 4 tools · thought 6 s",
-//  `aere.agentPane.activity.<n>`, expandable to every tool's title, input and output), Aere's notices, and the plan as a
-//  checklist (`aere.agentPane.plan`).
+//  (M18 Phase 5, pane-ui; redesigned "Notebook") The chat's transcript (`aere.agentPane.transcript`): the person's
+//  messages as right-hand bubbles with their files, the agent's answers drawn as Markdown (headings, lists, code with
+//  highlighting and Copy, tables, links), its tool calls as a hand-drawn trail of steps (`aere.agentPane.activity.<n>`,
+//  each step expandable to its input, output and diffs), Aere's notices, the working mark while a turn runs
+//  (`aere.agentPane.working`), and the plan as a checklist (`aere.agentPane.plan`).
 //
 //  Rows are AppKit views stacked in a flipped document view. A flush from the chat updates only the rows that changed
 //  and moves the ones below them (no full rebuild per chunk); the view follows the bottom while it is scrolled there.
@@ -48,11 +49,16 @@ class AgentPaneRowView: FlippedView {
     }
 }
 
-/// The person's message: a small card in paper, the context line under it.
+
+/// The person's message: a paper bubble on the right (checker shadow, the corner nearest the edge tucked in), the
+/// files that went with it above, and the context line under it.
 final class AgentPaneUserRow: AgentPaneRowView {
-    private let text = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 13))
+    private let text = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 13.5))
     private let context = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 10.5), swatch: .inkSecondary, selectable: false)
-    private var cardRect: NSRect = .zero
+    private var files: [AgentPaneFileChip] = []
+    private var bubbleRect: NSRect = .zero
+    static let maxBubbleFraction: CGFloat = 0.86
+    static let pad: CGFloat = 12
 
     override init(entry: AgentPaneEntry) {
         super.init(entry: entry)
@@ -69,44 +75,220 @@ final class AgentPaneUserRow: AgentPaneRowView {
         text.stringValue = message
         context.stringValue = names.map { "with \($0)" } ?? ""
         context.isHidden = names == nil
+        if files.map(\.attachment) != entry.attachments {
+            files.forEach { $0.removeFromSuperview() }
+            files = entry.attachments.enumerated().map { index, file in
+                let chip = AgentPaneFileChip(attachment: file, identifier: "aere.agentPane.sentFile.\(entry.id).\(index)", removable: false)
+                addSubview(chip)
+                return chip
+            }
+        }
         ScribbleLabels.identify(self, "aere.agentPane.message.\(entry.id)", label: message)
+        setAccessibilityValue(message)
+    }
+
+    private func textWidth(_ width: CGFloat) -> CGFloat {
+        let maxText = width * Self.maxBubbleFraction - 2 * Self.pad - AereTheme.compactShadowOffset
+        // The cell's own one-line width (its insets and line padding included), so a short message stays on one line.
+        let unbounded = NSRect(x: 0, y: 0, width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        let natural = ceil(text.cell?.cellSize(forBounds: unbounded).width ?? text.attributedStringValue.size().width) + 1
+        return max(20, min(maxText, natural))
+    }
+
+    private func filesHeight(_ width: CGFloat) -> CGFloat {
+        guard !files.isEmpty else { return 0 }
+        return AgentPaneFileChip.flow(files, width: width * Self.maxBubbleFraction, alignRight: true, origin: .zero, apply: false) + 6
     }
 
     override func height(forWidth width: CGFloat) -> CGFloat {
-        let inner = width - 28 - AereTheme.shadowOffset
-        var h = 10 + Self.textHeight(text, width: inner) + 10 + AereTheme.shadowOffset
-        if !context.isHidden { h += 4 + Self.textHeight(context, width: inner) }
+        let tw = textWidth(width)
+        var h = filesHeight(width)
+        if !text.stringValue.isEmpty { h += 9 + Self.textHeight(text, width: tw) + 9 + AereTheme.compactShadowOffset }
+        if !context.isHidden { h += 4 + 14 }
         return h
     }
 
     override func layout() {
         super.layout()
-        let off = AereTheme.shadowOffset
-        let inner = bounds.width - 28 - off
-        let th = Self.textHeight(text, width: inner)
-        cardRect = NSRect(x: 0, y: 0, width: bounds.width - off, height: 10 + th + 10)
-        text.frame = NSRect(x: 14, y: 10, width: inner, height: th)
+        let width = bounds.width
+        let off = AereTheme.compactShadowOffset
+        var y: CGFloat = 0
+        if !files.isEmpty {
+            let left = width - width * Self.maxBubbleFraction
+            let h = AgentPaneFileChip.flow(files, width: width * Self.maxBubbleFraction, alignRight: true,
+                                           origin: NSPoint(x: left, y: 0), apply: true)
+            y = h + 6
+        }
+        let tw = textWidth(width)
+        let th = Self.textHeight(text, width: tw)
+        if !text.stringValue.isEmpty {
+            let bw = tw + 2 * Self.pad
+            bubbleRect = NSRect(x: width - off - bw, y: y, width: bw, height: th + 18)
+            text.frame = NSRect(x: bubbleRect.minX + Self.pad, y: y + 9, width: tw, height: th)
+            y = bubbleRect.maxY + off
+        } else {
+            bubbleRect = .zero
+        }
         if !context.isHidden {
-            context.frame = NSRect(x: 4, y: cardRect.maxY + off + 2, width: inner, height: Self.textHeight(context, width: inner))
+            let cw = min(width, ceil(context.attributedStringValue.size().width) + 4)
+            context.frame = NSRect(x: width - cw - off, y: y + 4, width: cw, height: 14)
         }
         needsDisplay = true
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        guard let ctx = NSGraphicsContext.current?.cgContext, bubbleRect.width > 0 else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        ScribbleCardPainter.drawCard(ctx, rect: cardRect, seed: AereTheme.seed(for: "pane.user.\(entry.id)"), dark: dark,
-                                     face: .paper, anchored: true)
+        ScribbleCardPainter.drawCard(ctx, rect: bubbleRect, seed: AereTheme.seed(for: "pane.user.\(entry.id)"), dark: dark,
+                                     radius: 13, offset: AereTheme.compactShadowOffset, face: .card, lineWidth: AereTheme.line * 0.9,
+                                     wobble: 0.5, anchored: true)
     }
 }
 
-/// The agent's answer text, plain on the card.
+/// A file in the composer (removable, `×`) or on a sent message: a thumbnail for an image, else a page glyph, the
+/// name and its size.
+final class AgentPaneFileChip: FlippedDrawnView {
+    let attachment: AgentPaneAttachment
+    let removeButton = NSButton(title: "", target: nil, action: nil)
+    private let name = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 11.5, weight: .semibold), selectable: false)
+    private let detail = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 10), swatch: .inkSecondary, selectable: false)
+    private let removable: Bool
+    var onRemove: ((UUID) -> Void)?
+    static let height: CGFloat = 40
+
+    init(attachment: AgentPaneAttachment, identifier: String, removable: Bool) {
+        self.attachment = attachment
+        self.removable = removable
+        super.init(frame: .zero)
+        ScribbleLabels.identify(self, identifier, label: attachment.name)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityValue(attachment.name)
+        name.stringValue = attachment.name
+        name.lineBreakMode = .byTruncatingMiddle
+        name.maximumNumberOfLines = 1
+        detail.stringValue = "\(attachment.kindText) · \(attachment.sizeText)"
+        detail.maximumNumberOfLines = 1
+        toolTip = attachment.name
+        if !attachment.isImage || attachment.thumbnail == nil { [name, detail].forEach(addSubview) }
+        if removable {
+            removeButton.isBordered = false
+            removeButton.attributedTitle = NSAttributedString(string: "×", attributes: [
+                .font: AereTheme.nsBodyFont(size: 12, weight: .heavy), .foregroundColor: AereTheme.Swatch.onInk.nsColor,
+            ])
+            removeButton.target = self
+            removeButton.action = #selector(removePressed)
+            removeButton.refusesFirstResponder = true
+            removeButton.wantsLayer = true
+            removeButton.layer?.cornerRadius = 8
+            removeButton.layer?.backgroundColor = AereTheme.Swatch.ink.nsColor.cgColor
+            ScribbleLabels.identify(removeButton, identifier + ".remove", label: "Remove \(attachment.name)")
+            addSubview(removeButton)
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    var preferredWidth: CGFloat {
+        if attachment.isImage, attachment.thumbnail != nil { return 54 }
+        let text = max(name.attributedStringValue.size().width, detail.attributedStringValue.size().width)
+        return min(180, ceil(text) + 40)
+    }
+
+    @objc private func removePressed() { onRemove?(attachment.id) }
+
+    override func layout() {
+        super.layout()
+        name.frame = NSRect(x: 28, y: 5, width: bounds.width - 34, height: 15)
+        detail.frame = NSRect(x: 28, y: 21, width: bounds.width - 34, height: 13)
+        removeButton.frame = NSRect(x: bounds.width - 12, y: -5, width: 16, height: 16)
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        removeButton.layer?.backgroundColor = AereTheme.Swatch.ink.nsColor.cgColor
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let box = bounds.insetBy(dx: 1, dy: 1)
+        let path = CGPath(roundedRect: box, cornerWidth: 8, cornerHeight: 8, transform: nil)
+        if attachment.isImage, let thumbnail = attachment.thumbnail {
+            ctx.saveGState()
+            ctx.addPath(path)
+            ctx.clip()
+            // Aspect-fill the thumbnail.
+            let size = thumbnail.size
+            let scale = max(box.width / max(1, size.width), box.height / max(1, size.height))
+            let drawn = NSRect(x: box.midX - size.width * scale / 2, y: box.midY - size.height * scale / 2,
+                               width: size.width * scale, height: size.height * scale)
+            thumbnail.draw(in: drawn, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            ctx.restoreGState()
+        } else {
+            ctx.addPath(path)
+            ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark))
+            ctx.fillPath()
+            // A page with a folded corner.
+            let page = CGMutablePath()
+            page.move(to: CGPoint(x: 10, y: 9))
+            page.addLine(to: CGPoint(x: 17, y: 9))
+            page.addLine(to: CGPoint(x: 21, y: 13))
+            page.addLine(to: CGPoint(x: 21, y: 31))
+            page.addLine(to: CGPoint(x: 10, y: 31))
+            page.closeSubpath()
+            page.move(to: CGPoint(x: 17, y: 9))
+            page.addLine(to: CGPoint(x: 17, y: 13))
+            page.addLine(to: CGPoint(x: 21, y: 13))
+            ctx.addPath(page)
+            ctx.setStrokeColor(AereTheme.Swatch.inkSecondary.cgColor(dark: dark))
+            ctx.setLineWidth(1.3)
+            ctx.setLineJoin(.round)
+            ctx.strokePath()
+        }
+        ctx.addPath(path)
+        ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
+        ctx.setLineWidth(1.4)
+        ctx.strokePath()
+    }
+
+    /// Lays `chips` out in rows `width` wide (right-aligned for sent messages). Returns the height used.
+    @discardableResult
+    static func flow(_ chips: [AgentPaneFileChip], width: CGFloat, alignRight: Bool, origin: NSPoint, apply: Bool) -> CGFloat {
+        var rows: [[AgentPaneFileChip]] = [[]]
+        var x: CGFloat = 0
+        for chip in chips {
+            let w = min(width, chip.preferredWidth)
+            if x > 0, x + w > width { rows.append([]); x = 0 }
+            rows[rows.count - 1].append(chip)
+            x += w + 6
+        }
+        var y = origin.y
+        for row in rows where !row.isEmpty {
+            let total = row.reduce(CGFloat(0)) { $0 + min(width, $1.preferredWidth) + 6 } - 6
+            var cx = alignRight ? origin.x + width - total - AereTheme.compactShadowOffset : origin.x
+            for chip in row {
+                let w = min(width, chip.preferredWidth)
+                if apply { chip.frame = NSRect(x: cx, y: y, width: w, height: height) }
+                cx += w + 6
+            }
+            y += height + 6
+        }
+        return y - origin.y - 6
+    }
+}
+
+/// The agent's answer, drawn as Markdown (`AgentPaneMarkdownView`).
 final class AgentPaneAgentRow: AgentPaneRowView {
-    let text = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 13))
+    let markdown = AgentPaneMarkdownView(frame: .zero)
+    var onOpenLink: ((URL) -> Void)? {
+        get { markdown.onOpenLink }
+        set { markdown.onOpenLink = newValue }
+    }
 
     override init(entry: AgentPaneEntry) {
         super.init(entry: entry)
-        addSubview(text)
+        addSubview(markdown)
         apply()
     }
 
@@ -116,20 +298,23 @@ final class AgentPaneAgentRow: AgentPaneRowView {
 
     private func apply() {
         guard case .agent(let value) = entry.kind else { return }
-        if text.stringValue != value { text.stringValue = value }
+        markdown.show(value)
         ScribbleLabels.identify(self, "aere.agentPane.reply.\(entry.id)", label: "Answer")
         setAccessibilityValue(value)
     }
 
-    override func height(forWidth width: CGFloat) -> CGFloat { Self.textHeight(text, width: width - 4) + 2 }
+    /// The answer's raw text (tests, accessibility).
+    var text: String { markdown.plainText }
+
+    override func height(forWidth width: CGFloat) -> CGFloat { markdown.height(forWidth: width - 4) + 2 }
 
     override func layout() {
         super.layout()
-        text.frame = NSRect(x: 2, y: 0, width: bounds.width - 4, height: bounds.height)
+        markdown.frame = NSRect(x: 2, y: 0, width: bounds.width - 4, height: bounds.height - 2)
     }
 }
 
-/// A line from Aere ("Stopped.").
+/// A line from Aere ("Stopped."): small, with a hand-drawn tick or a red bar.
 final class AgentPaneNoticeRow: AgentPaneRowView {
     private let text = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 11.5), swatch: .inkSecondary)
 
@@ -143,42 +328,332 @@ final class AgentPaneNoticeRow: AgentPaneRowView {
 
     override func update(_ entry: AgentPaneEntry) { super.update(entry); apply() }
 
+    private var isProblem = false
+
     private func apply() {
         guard case .notice(let value, let problem) = entry.kind else { return }
+        isProblem = problem
         text.stringValue = value
         text.textColor = (problem ? AereTheme.Swatch.accent : AereTheme.Swatch.inkSecondary).nsColor
         ScribbleLabels.identify(self, "aere.agentPane.notice.\(entry.id)", label: value)
         setAccessibilityValue(value)
+        needsDisplay = true
     }
 
-    override func height(forWidth width: CGFloat) -> CGFloat { Self.textHeight(text, width: width - 4) }
+    override func height(forWidth width: CGFloat) -> CGFloat { max(16, Self.textHeight(text, width: width - 18)) }
 
     override func layout() {
         super.layout()
-        text.frame = NSRect(x: 2, y: 0, width: bounds.width - 4, height: bounds.height)
+        text.frame = NSRect(x: 14, y: 0, width: bounds.width - 18, height: bounds.height)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let color = (isProblem ? AereTheme.Swatch.accent : AereTheme.Swatch.inkFaint).cgColor(dark: dark)
+        ctx.setStrokeColor(color)
+        ctx.setLineWidth(2)
+        ctx.setLineCap(.round)
+        ctx.move(to: CGPoint(x: 4, y: 3))
+        ctx.addLine(to: CGPoint(x: 4, y: min(bounds.height - 3, 13)))
+        ctx.strokePath()
     }
 }
 
-/// Thinking and tools, one line ("› Used 4 tools · thought 6 s"); a click opens one line per tool and the thought.
-final class AgentPaneActivityRow: AgentPaneRowView {
-    let toggle = ScribbleNSButton(frame: .zero)
-    private let details = AgentPaneRowView.label("", font: NSFont.monospacedSystemFont(ofSize: 10.5, weight: .regular),
-                                                 swatch: .inkSecondary)
+// MARK: - Tool trail
+
+/// How a tool call reads in the trail: a verb ("Read", "Run", "Edit") from its kind.
+enum AgentPaneToolKind {
+    static func verb(for call: AgentChatToolCall) -> String {
+        let title = call.title.lowercased()
+        if title.hasPrefix("aere.") || title.contains("mcp__aere") { return "Aere" }
+        switch call.kind {
+        case "read": return "Read"
+        case "edit": return "Edit"
+        case "delete": return "Delete"
+        case "move": return "Move"
+        case "search": return "Search"
+        case "execute": return "Run"
+        case "fetch": return "Fetch"
+        case "think": return "Think"
+        case "mcp": return "Tool"
+        case "click": return "Click"
+        case "wait": return "Wait"
+        default: return call.kind.isEmpty || call.kind == "other" ? "Tool" : call.kind.prefix(1).uppercased() + call.kind.dropFirst()
+        }
+    }
+}
+
+/// A spinning red arc (Core Animation: no timer on the main thread). Still under Reduce Motion.
+final class AgentPaneSpinnerView: NSView {
+    private let arc = CAShapeLayer()
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.addSublayer(arc)
+        arc.fillColor = nil
+        arc.lineWidth = 1.8
+        arc.lineCap = .round
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func layout() {
+        super.layout()
+        arc.frame = bounds
+        let r = min(bounds.width, bounds.height) / 2 - 1.5
+        let path = CGMutablePath()
+        path.addArc(center: CGPoint(x: bounds.midX, y: bounds.midY), radius: max(1, r), startAngle: 0, endAngle: .pi * 1.4, clockwise: false)
+        arc.path = path
+        arc.strokeColor = AereTheme.Swatch.accent.cgColor(dark: AereTheme.Swatch.isDark(effectiveAppearance))
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        arc.removeAllAnimations()
+        guard window != nil, !AereTheme.reduceMotion else { return }
+        let spin = CABasicAnimation(keyPath: "transform.rotation.z")
+        spin.fromValue = 0
+        spin.toValue = -2 * Double.pi
+        spin.duration = 0.9
+        spin.repeatCount = .infinity
+        arc.add(spin, forKey: "spin")
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsLayout = true
+    }
+}
+
+/// Which trails and steps the person opened or folded, by entry id, so a row that is made again (the chat was
+/// trimmed or shown afresh) keeps them. One per transcript, emptied when it shows a different chat.
+final class AgentPaneExpansionMemory {
+    var activities: [Int: Bool] = [:]
+    var openSteps: Set<String> = []
+    func clear() { activities = [:]; openSteps = [] }
+}
+
+/// One step of the trail: a dot on the dashed line (red ring while it runs, a tick when done, a red cross when it
+/// failed), the verb, the call's title; a click shows its input, output and file changes.
+final class AgentPaneToolStepView: FlippedDrawnView {
+    private(set) var call: AgentChatToolCall
+    let header = NSButton(title: "", target: nil, action: nil)
+    private let spinner = AgentPaneSpinnerView(frame: .zero)
+    private let body = AgentPaneTextBlockView()
     private(set) var isExpanded = false
-    /// Output and input are cut to this many characters per tool in the expanded view.
+    var onHeightChange: (() -> Void)?
+    /// The person opened (true) or folded (false) this step.
+    var onToggle: ((Bool) -> Void)?
+    static let headerHeight: CGFloat = 22
+    /// The open step's text (tests).
+    var bodyText: String { body.isHidden ? "" : body.string }
+
+    init(call: AgentChatToolCall, identifier: String) {
+        self.call = call
+        super.init(frame: .zero)
+        header.isBordered = false
+        header.alignment = .left
+        header.target = self
+        header.action = #selector(toggled)
+        header.refusesFirstResponder = true
+        header.lineBreakMode = .byTruncatingTail
+        ScribbleLabels.identify(header, identifier, label: call.title)
+        body.isHidden = true
+        [header, spinner, body].forEach(addSubview)
+        apply()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func update(_ call: AgentChatToolCall) {
+        guard call != self.call else { return }
+        self.call = call
+        apply()
+    }
+
+    private var hasDetails: Bool {
+        !(call.detail ?? "").isEmpty || !(call.output ?? "").isEmpty || !call.diffs.isEmpty
+    }
+
+    private func apply() {
+        let title = NSMutableAttributedString(string: AgentPaneToolKind.verb(for: call) + "  ", attributes: [
+            .font: AereTheme.nsBodyFont(size: 12.5, weight: .bold), .foregroundColor: AereTheme.Swatch.ink.nsColor,
+        ])
+        let shown = call.title.isEmpty ? call.kind : AgentAttentionCaption.singleLine(call.title, limit: 160)
+        title.append(NSAttributedString(string: shown, attributes: [
+            .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .regular),
+            .foregroundColor: (call.status == .failed ? AereTheme.Swatch.accent : AereTheme.Swatch.inkSecondary).nsColor,
+        ]))
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingTail
+        title.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: title.length))
+        header.attributedTitle = title
+        header.setAccessibilityValue(call.status.rawValue)
+        spinner.isHidden = !(call.status == .inProgress || call.status == .pending)
+        if isExpanded { body.show(details()) }
+        needsDisplay = true
+        needsLayout = true
+    }
+
+    /// Input, output and file changes as mono text (a diff's lines in red / green).
+    private func details() -> NSAttributedString {
+        let out = NSMutableAttributedString()
+        let mono = NSFont.monospacedSystemFont(ofSize: 10.5, weight: .regular)
+        func add(_ label: String, _ text: String, color: AereTheme.Swatch = .inkSecondary) {
+            if out.length > 0 { out.append(NSAttributedString(string: "\n")) }
+            out.append(NSAttributedString(string: label + "\n", attributes: [
+                .font: AereTheme.nsBodyFont(size: 10, weight: .bold), .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor,
+            ]))
+            out.append(NSAttributedString(string: text, attributes: [.font: mono, .foregroundColor: color.nsColor]))
+        }
+        if let detail = call.detail, !detail.isEmpty { add("Input", String(detail.prefix(AgentPaneActivityRow.maxPartLength * 2))) }
+        if let output = call.output, !output.isEmpty {
+            let lines = output.split(separator: "\n", omittingEmptySubsequences: false)
+            let shown = lines.prefix(24).joined(separator: "\n") + (lines.count > 24 ? "\n… \(lines.count - 24) more lines" : "")
+            add("Output", String(shown.prefix(4000)))
+        }
+        for diff in call.diffs.prefix(4) {
+            if out.length > 0 { out.append(NSAttributedString(string: "\n")) }
+            out.append(NSAttributedString(string: (diff.path as NSString).lastPathComponent + "\n", attributes: [
+                .font: AereTheme.nsBodyFont(size: 10, weight: .bold), .foregroundColor: AereTheme.Swatch.ink.nsColor,
+            ]))
+            out.append(AgentPaneDiffText.render(diff, font: mono))
+        }
+        return out
+    }
+
+    @objc private func toggled() {
+        guard hasDetails else { return }
+        setExpanded(!isExpanded)
+        onToggle?(isExpanded)
+        onHeightChange?()
+    }
+
+    /// Opens or folds the step without telling anyone (a remade row restoring the person's choice).
+    func setExpanded(_ open: Bool) {
+        guard open != isExpanded, !open || hasDetails else { return }
+        isExpanded = open
+        body.isHidden = !isExpanded
+        if isExpanded { body.show(details()) }
+        header.setAccessibilityValue(isExpanded ? "expanded" : call.status.rawValue)
+        needsLayout = true
+    }
+
+    func height(forWidth width: CGFloat) -> CGFloat {
+        var h = Self.headerHeight
+        if isExpanded { h += 4 + body.height(forWidth: width - 22) + 10 }
+        return h
+    }
+
+    override func layout() {
+        super.layout()
+        let spin: CGFloat = spinner.isHidden ? 0 : 18
+        header.frame = NSRect(x: 0, y: 2, width: bounds.width - spin, height: 18)
+        spinner.frame = NSRect(x: bounds.width - 14, y: 5, width: 12, height: 12)
+        if isExpanded {
+            body.frame = NSRect(x: 10, y: Self.headerHeight + 6, width: bounds.width - 22, height: body.height(forWidth: bounds.width - 22))
+        }
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext, isExpanded else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let box = NSRect(x: 2, y: Self.headerHeight + 1, width: bounds.width - 4, height: bounds.height - Self.headerHeight - 3)
+        let path = CGPath(roundedRect: box, cornerWidth: 8, cornerHeight: 8, transform: nil)
+        ctx.addPath(path)
+        ctx.setFillColor(AereTheme.Swatch.paper.cgColor(dark: dark))
+        ctx.fillPath()
+        ctx.addPath(path)
+        ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
+        ctx.setLineWidth(1)
+        ctx.strokePath()
+    }
+}
+
+/// A file change as text: removed lines red, added lines green-ish ink (codex sends a unified diff as `newText`).
+@MainActor
+enum AgentPaneDiffText {
+    static func render(_ diff: AgentChatDiff, font: NSFont, maxLines: Int = 30) -> NSAttributedString {
+        let added = NSColor(srgbRed: 0.18, green: 0.55, blue: 0.27, alpha: 1)
+        let addedDark = NSColor(srgbRed: 0.55, green: 0.91, blue: 0.6, alpha: 1)
+        let addColor = NSColor(name: nil) { AereTheme.Swatch.isDark($0) ? addedDark : added }
+        var lines: [(String, NSColor)] = []
+        let newLines = diff.newText.components(separatedBy: "\n")
+        let looksUnified = diff.oldText == nil && newLines.contains { $0.hasPrefix("@@") || $0.hasPrefix("+++") || $0.hasPrefix("---") }
+        if looksUnified {
+            for line in newLines where !line.hasPrefix("+++") && !line.hasPrefix("---") {
+                if line.hasPrefix("+") { lines.append((line, addColor)) }
+                else if line.hasPrefix("-") { lines.append((line, AereTheme.Swatch.accent.nsColor)) }
+                else if line.hasPrefix("@@") { lines.append((line, AereTheme.Swatch.inkSecondary.nsColor)) }
+                else { lines.append((" " + line.dropFirst(), AereTheme.Swatch.inkSecondary.nsColor)) }
+            }
+        } else {
+            let old = (diff.oldText ?? "").components(separatedBy: "\n")
+            // Shared lines at the start and end are context; the middle is what changed.
+            var start = 0
+            while start < old.count, start < newLines.count, old[start] == newLines[start] { start += 1 }
+            var endOld = old.count, endNew = newLines.count
+            while endOld > start, endNew > start, old[endOld - 1] == newLines[endNew - 1] { endOld -= 1; endNew -= 1 }
+            if diff.oldText != nil {
+                for line in old[start..<endOld] { lines.append(("- " + line, AereTheme.Swatch.accent.nsColor)) }
+            }
+            for line in newLines[start..<endNew] { lines.append(("+ " + line, addColor)) }
+        }
+        let out = NSMutableAttributedString()
+        for (i, line) in lines.prefix(maxLines).enumerated() {
+            out.append(NSAttributedString(string: (i > 0 ? "\n" : "") + String(line.0.prefix(400)),
+                                          attributes: [.font: font, .foregroundColor: line.1]))
+        }
+        if lines.count > maxLines {
+            out.append(NSAttributedString(string: "\n… \(lines.count - maxLines) more lines",
+                                          attributes: [.font: font, .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor]))
+        }
+        return out
+    }
+}
+
+/// Thinking and tools between two pieces of answer: a header ("Working · 3 steps" while it runs, "Used 3 tools ·
+/// thought 6 s" after) and, open while the agent works and folded once it's done, a dashed trail of steps.
+final class AgentPaneActivityRow: AgentPaneRowView {
+    let toggle = NSButton(title: "", target: nil, action: nil)
+    /// The open trail (`aere.agentPane.activityDetails.<id>`, its value = every step as text).
+    let details = FlippedView()
+    private let thought = AgentPaneTextBlockView()
+    private let moreLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 11), swatch: .inkSecondary, selectable: false)
+    private var steps: [AgentPaneToolStepView] = []
+    /// nil until the person clicks: then their choice wins over "open while running". Kept in `memory` too, so a
+    /// remade row stays as the person left it.
+    private var localExpanded: Bool?
+    private var userExpanded: Bool? {
+        get { memory?.activities[entry.id] ?? localExpanded }
+        set { localExpanded = newValue; memory?.activities[entry.id] = newValue }
+    }
+    /// The transcript's memory of opened trails and steps (set right after the row is made).
+    weak var memory: AgentPaneExpansionMemory? {
+        didSet { apply(); onHeightChange?() }
+    }
+    /// Output and input are cut to this many characters per tool in the text of `details`.
     static let maxPartLength = 600
+    /// Steps drawn (older ones are counted on one line).
+    static let maxSteps = 60
+    static let headerHeight: CGFloat = 22
 
     override init(entry: AgentPaneEntry) {
         super.init(entry: entry)
-        toggle.style = .secondary
         toggle.isBordered = false
+        toggle.alignment = .left
         toggle.target = self
         toggle.action = #selector(toggled)
         toggle.refusesFirstResponder = true
-        toggle.seed = AereTheme.seed(for: "pane.activity.\(entry.id)")
         ScribbleLabels.identify(toggle, "aere.agentPane.activity.\(entry.id)", label: "Activity")
-        details.isHidden = true
         ScribbleLabels.identify(details, "aere.agentPane.activityDetails.\(entry.id)", label: "Tool calls")
+        details.setAccessibilityElement(true)
+        details.setAccessibilityRole(.group)
+        details.addSubview(thought)
+        details.addSubview(moreLabel)
         [toggle, details].forEach(addSubview)
         apply()
     }
@@ -192,13 +667,68 @@ final class AgentPaneActivityRow: AgentPaneRowView {
         return nil
     }
 
+    var isExpanded: Bool { userExpanded ?? (activity?.isRunning ?? false) }
+
     private func apply() {
         guard let activity else { return }
-        let title = (isExpanded ? "⌄ " : "› ") + activity.summary
-        if toggle.title != title { toggle.title = title }
+        let running = activity.isRunning
+        let count = activity.tools.count + activity.droppedTools
+        let title = running && count > 0 ? "Working · \(count) step\(count == 1 ? "" : "s")" : activity.summary
+        let chevron = isExpanded ? "⌄  " : "›  "
+        toggle.attributedTitle = NSAttributedString(string: chevron + title, attributes: [
+            .font: AereTheme.nsBodyFont(size: 12, weight: .bold), .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor,
+        ])
         toggle.setAccessibilityValue(isExpanded ? "expanded" : "collapsed")
+        toggle.setAccessibilityLabel(title)
         details.isHidden = !isExpanded
-        if isExpanded { details.stringValue = Self.describe(activity) }
+        details.setAccessibilityValue(Self.describe(activity))
+        guard isExpanded else { return }
+        // Thought (first lines, italic).
+        if activity.thought.isEmpty {
+            thought.isHidden = true
+        } else {
+            thought.isHidden = false
+            let seconds = activity.thoughtSeconds.map { "Thought for \($0) s" } ?? "Thinking"
+            let text = NSMutableAttributedString(string: seconds + "\n", attributes: [
+                .font: AereTheme.nsBodyFont(size: 11, weight: .bold), .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor,
+            ])
+            let body = AgentAttentionCaption.singleLine(activity.thought, limit: Self.maxPartLength)
+            text.append(NSAttributedString(string: body, attributes: [
+                .font: NSFont(descriptor: AereTheme.nsBodyFont(size: 11.5).fontDescriptor.withSymbolicTraits(.italic), size: 11.5)
+                    ?? AereTheme.nsBodyFont(size: 11.5),
+                .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor,
+            ]))
+            thought.show(text)
+        }
+        // Steps (the newest `maxSteps`).
+        let shown = Array(activity.tools.suffix(Self.maxSteps))
+        let hidden = activity.droppedTools + (activity.tools.count - shown.count)
+        moreLabel.isHidden = hidden == 0
+        moreLabel.stringValue = "… \(hidden) earlier step\(hidden == 1 ? "" : "s")"
+        var next: [AgentPaneToolStepView] = []
+        for (i, call) in shown.enumerated() {
+            if let existing = steps.first(where: { $0.call.id == call.id }) {
+                existing.update(call)
+                next.append(existing)
+            } else {
+                let identifier = "aere.agentPane.tool.\(entry.id).\(i)"
+                let step = AgentPaneToolStepView(call: call, identifier: identifier)
+                step.onHeightChange = { [weak self] in self?.onHeightChange?() }
+                step.onToggle = { [weak self] open in
+                    if open { self?.memory?.openSteps.insert(identifier) } else { self?.memory?.openSteps.remove(identifier) }
+                    // Opening a step is choosing to keep its trail open: it doesn't fold under the person when the
+                    // turn ends or the row is made again.
+                    if open, self?.userExpanded == nil { self?.userExpanded = true }
+                }
+                if memory?.openSteps.contains(identifier) == true { step.setExpanded(true) }
+                details.addSubview(step)
+                next.append(step)
+            }
+        }
+        for old in steps where !next.contains(where: { $0 === old }) { old.removeFromSuperview() }
+        steps = next
+        details.needsDisplay = true
+        needsLayout = true
     }
 
     static func describe(_ activity: AgentPaneActivity) -> String {
@@ -230,35 +760,330 @@ final class AgentPaneActivityRow: AgentPaneRowView {
     }
 
     @objc private func toggled() {
-        isExpanded.toggle()
+        userExpanded = !isExpanded
         apply()
         onHeightChange?()
     }
 
+    private var trailX: CGFloat { 5 }
+    private var trailInset: CGFloat { 18 }
+
+    private func detailsHeight(_ width: CGFloat) -> CGFloat {
+        let inner = width - trailInset
+        var h: CGFloat = 2
+        if !thought.isHidden { h += thought.height(forWidth: inner) + 8 }
+        if !moreLabel.isHidden { h += 16 }
+        for step in steps { h += step.height(forWidth: inner) + 4 }
+        return h
+    }
+
     override func height(forWidth width: CGFloat) -> CGFloat {
-        var h: CGFloat = 24
-        if isExpanded { h += 4 + Self.textHeight(details, width: width - 16) + 4 }
+        var h = Self.headerHeight
+        if isExpanded { h += detailsHeight(width) }
         return h
     }
 
     override func layout() {
         super.layout()
-        let size = toggle.intrinsicContentSize
-        toggle.frame = NSRect(x: 0, y: 0, width: min(bounds.width, size.width + 4), height: 24)
-        if isExpanded {
-            details.frame = NSRect(x: 12, y: 28, width: bounds.width - 16, height: Self.textHeight(details, width: bounds.width - 16))
+        let width = bounds.width
+        toggle.frame = NSRect(x: 0, y: 2, width: width, height: 18)
+        guard isExpanded else { return }
+        let inner = width - trailInset
+        details.frame = NSRect(x: 0, y: Self.headerHeight, width: width, height: detailsHeight(width))
+        var y: CGFloat = 2
+        if !thought.isHidden {
+            let h = thought.height(forWidth: inner)
+            thought.frame = NSRect(x: trailInset, y: y, width: inner, height: h)
+            y += h + 8
+        }
+        if !moreLabel.isHidden {
+            moreLabel.frame = NSRect(x: trailInset, y: y, width: inner, height: 14)
+            y += 16
+        }
+        for step in steps {
+            let h = step.height(forWidth: inner)
+            step.frame = NSRect(x: trailInset, y: y, width: inner, height: h)
+            y += h + 4
+        }
+        details.needsDisplay = true
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext, isExpanded, !steps.isEmpty || !thought.isHidden else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let top = Self.headerHeight + 2
+        let bottom = details.frame.maxY - 6
+        // The dashed trail.
+        ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
+        ctx.setLineWidth(1.5)
+        ctx.setLineDash(phase: 0, lengths: [3, 3])
+        ctx.move(to: CGPoint(x: trailX, y: top))
+        ctx.addLine(to: CGPoint(x: trailX, y: bottom))
+        ctx.strokePath()
+        ctx.setLineDash(phase: 0, lengths: [])
+        // One dot per step: a red ring while it runs, ink with a tick when done, red with a cross when it failed.
+        for step in steps {
+            let center = CGPoint(x: trailX, y: details.frame.minY + step.frame.minY + 11)
+            let dot = CGRect(x: center.x - 4.5, y: center.y - 4.5, width: 9, height: 9)
+            ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark))
+            ctx.fillEllipse(in: dot)
+            switch step.call.status {
+            case .pending, .inProgress:
+                ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
+                ctx.setLineWidth(1.6)
+                ctx.strokeEllipse(in: dot)
+            case .completed:
+                ctx.setFillColor(AereTheme.Swatch.ink.cgColor(dark: dark))
+                ctx.fillEllipse(in: dot.insetBy(dx: 0.5, dy: 0.5))
+            case .failed:
+                ctx.setFillColor(AereTheme.Swatch.accent.cgColor(dark: dark))
+                ctx.fillEllipse(in: dot.insetBy(dx: 0.5, dy: 0.5))
+            }
         }
     }
 }
+
+// MARK: - Working
+
+/// The Aere working mark under the last row while a turn runs, with a handwritten phrase of what the agent is doing
+/// and the seconds so far. Two motions while Sanskar picks one (a click on the mark switches, and the pick is kept):
+/// - traffic lights: the logo's three loops blink smaller in turn and the red cursor glides along the line;
+/// - ink trail: a red pen writes one wavy ink line and lifts, again and again.
+/// Core Animation only (no main-thread timer); still under Reduce Motion; nothing runs while it's hidden.
+final class AgentPaneWorkingView: FlippedView {
+    enum Style: String, CaseIterable { case trafficLights, inkTrail }
+    static let styleKey = "aere.agentPane.workingStyle"
+    static var style: Style {
+        get { AereSettings.shared.defaults.string(forKey: styleKey).flatMap(Style.init(rawValue:)) ?? .trafficLights }
+        set { AereSettings.shared.defaults.set(newValue.rawValue, forKey: styleKey) }
+    }
+    /// The style this view shows now (tests).
+    private(set) var shownStyle: Style = AgentPaneWorkingView.style
+
+    private let loops: [CAShapeLayer] = (0..<3).map { _ in CAShapeLayer() }
+    private let baseline = CAShapeLayer()
+    private let cursor = CALayer()
+    private let trail = CAShapeLayer()
+    private let pen = CALayer()
+    let label = AgentPaneRowView.label("", font: AgentPaneWorkingView.handFont, selectable: false)
+    let elapsed = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 11), swatch: .inkSecondary, selectable: false)
+    static let height: CGFloat = 28
+    private static let markWidth: CGFloat = 64
+    /// Animations running (tests: none while hidden or under Reduce Motion).
+    var isAnimating: Bool { cursor.animation(forKey: "glide") != nil || trail.animation(forKey: "write") != nil }
+
+    static var handFont: NSFont {
+        NSFont(name: "Noteworthy-Bold", size: 15) ?? AereTheme.nsBodyFont(size: 13, weight: .semibold)
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.addSublayer(baseline)
+        loops.forEach { layer?.addSublayer($0) }
+        layer?.addSublayer(cursor)
+        layer?.addSublayer(trail)
+        layer?.addSublayer(pen)
+        cursor.cornerRadius = 1
+        pen.cornerRadius = 2.5
+        toolTip = "Click to switch the working animation"
+        [label, elapsed].forEach(addSubview)
+        ScribbleLabels.identify(self, "aere.agentPane.working", label: "Working")
+        setAccessibilityElement(true)
+        setAccessibilityRole(.progressIndicator)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func show(phrase: String, seconds: Int?) {
+        restyle()
+        if label.stringValue != phrase {
+            label.stringValue = phrase
+            setAccessibilityValue(phrase)
+            needsLayout = true
+        }
+        let time = seconds.map { $0 < 60 ? "\($0) s" : String(format: "%d:%02d", $0 / 60, $0 % 60) } ?? ""
+        if elapsed.stringValue != time { elapsed.stringValue = time; needsLayout = true }
+    }
+
+    override var isHidden: Bool {
+        didSet { if isHidden != oldValue { updateAnimations() } }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        updateAnimations()
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    /// A click on the mark switches to the other motion (kept for every chat).
+    override func mouseDown(with event: NSEvent) {
+        let all = Style.allCases
+        Self.style = all[(all.firstIndex(of: Self.style)! + 1) % all.count]
+        restyle()
+    }
+
+    /// Shows the kept style (another pane may have switched it).
+    func restyle() {
+        guard shownStyle != Self.style else { return }
+        shownStyle = Self.style
+        loops.forEach { $0.removeAllAnimations() }
+        cursor.removeAllAnimations()
+        trail.removeAllAnimations()
+        pen.removeAllAnimations()
+        needsLayout = true
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let ink = AereTheme.Swatch.ink.cgColor(dark: dark)
+        let lineY: CGFloat = 22
+        // Mark geometry (y-down, like the logo): three loops standing on the line, shrinking.
+        let specs: [(x: CGFloat, r: CGFloat)] = [(9, 6), (22, 5), (33, 4)]
+        for (i, loop) in loops.enumerated() {
+            let spec = specs[i]
+            let frame = CGRect(x: spec.x - spec.r, y: lineY - 2 * spec.r, width: 2 * spec.r, height: 2 * spec.r)
+            loop.frame = frame
+            loop.path = CGPath(ellipseIn: CGRect(origin: .zero, size: frame.size).insetBy(dx: 0.9, dy: 0.9), transform: nil)
+            loop.fillColor = nil
+            loop.strokeColor = ink
+            loop.lineWidth = 1.8
+            loop.anchorPoint = CGPoint(x: 0.5, y: 1)  // grows from its foot (layer is flipped with the view)
+            loop.position = CGPoint(x: spec.x, y: lineY)
+        }
+        let line = CGMutablePath()
+        line.move(to: CGPoint(x: 1, y: lineY))
+        line.addLine(to: CGPoint(x: Self.markWidth - 2, y: lineY))
+        baseline.path = line
+        baseline.strokeColor = AereTheme.Swatch.inkFaint.cgColor(dark: dark)
+        baseline.lineWidth = 1.6
+        baseline.lineCap = .round
+        cursor.backgroundColor = AereTheme.Swatch.accent.cgColor(dark: dark)
+        cursor.bounds = CGRect(x: 0, y: 0, width: 2.6, height: 15)
+        cursor.anchorPoint = CGPoint(x: 0.5, y: 1)
+        cursor.position = CGPoint(x: 40, y: lineY)
+        // Ink trail: one cursive line across the mark's width, written by a red pen.
+        let trailPath = CGMutablePath()
+        let points = (0...48).map { i -> CGPoint in
+            let t = CGFloat(i) / 48
+            let x = 3 + t * (Self.markWidth - 8)
+            let y = lineY - 7 + sin(t * .pi * 5) * 4.5 * (0.6 + 0.4 * sin(t * .pi)) - t * 2
+            return CGPoint(x: x, y: y)
+        }
+        trailPath.addLines(between: points)
+        trail.frame = bounds
+        trail.path = trailPath
+        trail.fillColor = nil
+        trail.strokeColor = ink
+        trail.lineWidth = 2
+        trail.lineCap = .round
+        trail.lineJoin = .round
+        trail.strokeEnd = 1
+        pen.backgroundColor = AereTheme.Swatch.accent.cgColor(dark: dark)
+        pen.bounds = CGRect(x: 0, y: 0, width: 5, height: 5)
+        pen.position = points.last ?? .zero
+        let inkStyle = shownStyle == .inkTrail
+        loops.forEach { $0.isHidden = inkStyle }
+        cursor.isHidden = inkStyle
+        baseline.isHidden = inkStyle
+        trail.isHidden = !inkStyle
+        pen.isHidden = !inkStyle
+        let labelWidth = ceil(label.attributedStringValue.size().width) + 6
+        label.frame = NSRect(x: Self.markWidth + 8, y: 3, width: labelWidth, height: 22)
+        elapsed.frame = NSRect(x: label.frame.maxX + 4, y: 8, width: 60, height: 14)
+        updateAnimations()
+    }
+
+    private func updateAnimations() {
+        let run = window != nil && !isHidden && !AereTheme.reduceMotion
+        guard run != isAnimating else { return }
+        loops.forEach { $0.removeAllAnimations() }
+        cursor.removeAllAnimations()
+        trail.removeAllAnimations()
+        pen.removeAllAnimations()
+        guard run else { return }
+        if shownStyle == .inkTrail {
+            // Writes (0–60 %), rests (60–75 %), lifts as the ink is wiped from the start (75–100 %).
+            let duration = 2.2
+            let write = CAKeyframeAnimation(keyPath: "strokeEnd")
+            write.values = [0, 1, 1, 1]
+            write.keyTimes = [0, 0.6, 0.75, 1]
+            let wipe = CAKeyframeAnimation(keyPath: "strokeStart")
+            wipe.values = [0, 0, 0, 1]
+            wipe.keyTimes = [0, 0.6, 0.75, 1]
+            let group = CAAnimationGroup()
+            group.animations = [write, wipe]
+            group.duration = duration
+            group.repeatCount = .infinity
+            group.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            trail.add(group, forKey: "write")
+            if let path = trail.path {
+                let follow = CAKeyframeAnimation(keyPath: "position")
+                follow.path = path
+                follow.calculationMode = .paced
+                follow.duration = duration * 0.6
+                let move = CAAnimationGroup()
+                move.animations = [follow]
+                move.duration = duration
+                move.repeatCount = .infinity
+                move.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                pen.add(move, forKey: "pen")
+                let lift = CAKeyframeAnimation(keyPath: "opacity")
+                lift.values = [1, 1, 0, 0, 1]
+                lift.keyTimes = [0, 0.6, 0.7, 0.98, 1]
+                lift.duration = duration
+                lift.repeatCount = .infinity
+                pen.add(lift, forKey: "lift")
+            }
+            return
+        }
+        let now = CACurrentMediaTime()
+        for (i, loop) in loops.enumerated() {
+            let blink = CAKeyframeAnimation(keyPath: "transform.scale")
+            blink.values = [1, 0.55, 1, 1]
+            blink.keyTimes = [0, 0.22, 0.45, 1]
+            blink.duration = 1.1
+            blink.beginTime = now + Double(i) * 0.18
+            blink.repeatCount = .infinity
+            blink.timingFunctions = [CAMediaTimingFunction(name: .easeInEaseOut), CAMediaTimingFunction(name: .easeInEaseOut),
+                                     CAMediaTimingFunction(name: .linear)]
+            loop.add(blink, forKey: "blink")
+        }
+        let glide = CABasicAnimation(keyPath: "position.x")
+        glide.fromValue = 38
+        glide.toValue = Self.markWidth - 4
+        glide.duration = 1.1
+        glide.autoreverses = true
+        glide.repeatCount = .infinity
+        glide.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        cursor.add(glide, forKey: "glide")
+    }
+}
+
 
 /// The scrolling transcript.
 final class AgentPaneTranscriptView: NSScrollView {
     private let document = FlippedView()
     private(set) var rows: [AgentPaneRowView] = []
     private var heights: [CGFloat] = []
+    /// Trails and steps the person opened or folded (kept when rows are made again for the same chat).
+    let expansion = AgentPaneExpansionMemory()
+    private var shownChat: ObjectIdentifier?
     private var laidOutWidth: CGFloat = 0
     /// Row relayouts (tests: a streamed chunk relays out one row, not all).
     private(set) var measuredRows = 0
+    /// The Aere working mark below the last row while a turn runs.
+    let working = AgentPaneWorkingView(frame: .zero)
+    /// Opens a link from an answer (the controller opens it in a new tab).
+    var onOpenLink: ((URL) -> Void)?
     static let rowGap: CGFloat = 10
     static let inset: CGFloat = 14
 
@@ -270,6 +1095,8 @@ final class AgentPaneTranscriptView: NSScrollView {
         borderType = .noBorder
         horizontalScrollElasticity = .none
         documentView = document
+        working.isHidden = true
+        document.addSubview(working)
         ScribbleLabels.identify(self, "aere.agentPane.transcript", label: "Conversation")
     }
 
@@ -280,8 +1107,10 @@ final class AgentPaneTranscriptView: NSScrollView {
         return visible.maxY >= document.frame.height - 24
     }
 
-    /// Replaces every row (a different chat).
-    func reload(_ entries: [AgentPaneEntry]) {
+    /// Replaces every row (a different chat, or the same one trimmed / shown again: then opened trails stay open).
+    func reload(_ entries: [AgentPaneEntry], chat: ObjectIdentifier? = nil) {
+        if chat != shownChat { expansion.clear() }
+        shownChat = chat
         rows.forEach { $0.removeFromSuperview() }
         rows = []
         heights = []
@@ -331,7 +1160,11 @@ final class AgentPaneTranscriptView: NSScrollView {
             self.heights[index] = row.height(forWidth: self.rowWidth)
             self.place()
         }
-        document.addSubview(row)
+        (row as? AgentPaneActivityRow)?.memory = expansion
+        if let agent = row as? AgentPaneAgentRow {
+            agent.onOpenLink = { [weak self] url in self?.onOpenLink?(url) }
+        }
+        document.addSubview(row, positioned: .below, relativeTo: working)
         return row
     }
 
@@ -344,6 +1177,11 @@ final class AgentPaneTranscriptView: NSScrollView {
             let frame = NSRect(x: Self.inset, y: y, width: width, height: heights[index])
             if row.frame != frame { row.frame = frame }
             y += heights[index] + Self.rowGap
+        }
+        if !working.isHidden {
+            let frame = NSRect(x: Self.inset, y: y, width: width, height: AgentPaneWorkingView.height)
+            if working.frame != frame { working.frame = frame }
+            y += AgentPaneWorkingView.height + Self.rowGap
         }
         let height = max(contentSize.height, y + Self.inset - Self.rowGap)
         let size = NSSize(width: contentSize.width, height: height)
@@ -367,11 +1205,23 @@ final class AgentPaneTranscriptView: NSScrollView {
         if follow { scrollToBottom() }
     }
 
+    /// Shows the working mark with `phrase` (nil hides it).
+    func setWorking(phrase: String?, seconds: Int?) {
+        let follow = isAtBottom
+        let hide = phrase == nil
+        if let phrase { working.show(phrase: phrase, seconds: seconds) }
+        guard working.isHidden != hide else { return }
+        working.isHidden = hide
+        place()
+        if follow { scrollToBottom() }
+    }
+
     /// The activity row of entry `id` (tests).
     func activityRow(_ id: Int) -> AgentPaneActivityRow? {
         rows.first { $0.entry.id == id } as? AgentPaneActivityRow
     }
 }
+
 
 /// The plan as a checklist ("Plan · 2 of 4"), shown while the agent has one.
 final class AgentPanePlanView: FlippedDrawnView {

@@ -73,9 +73,9 @@ extension AgentPaneE2ETests {
         _ = await paneWaitTurn(controller, timeout: 10)
         let activity = try XCTUnwrap(chat.entries.last { if case .activity = $0.kind { true } else { false } })
         paneClick(try paneFind("aere.agentPane.activity.\(activity.id)", in: window), in: window)
-        let details = try XCTUnwrap(driver.findView(identifier: "aere.agentPane.activityDetails.\(activity.id)", in: window)
-                                    as? NSTextField)
-        XCTAssertTrue(details.stringValue.contains("Read file"), details.stringValue)
+        let details = try XCTUnwrap(driver.findView(identifier: "aere.agentPane.activityDetails.\(activity.id)", in: window))
+        let detailsText = (details.accessibilityValue() as? String) ?? ""
+        XCTAssertTrue(detailsText.contains("Read file"), detailsText)
         XCTAssertTrue(paneTranscriptText(controller).contains("A: tool done"))
 
         // A plan.

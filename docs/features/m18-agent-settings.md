@@ -25,7 +25,7 @@ Lessons #1500–#1511 and #1516–#1520 (this stream). E2E: `AgentSettingsE2ETes
 | File | What |
 |---|---|
 | `AgentsSettingsPage.swift` | The page (`aere.settings.page.agents`): title, master switch `aere.settings.agents.enabled` + note, then the sections in order. Taller than the window: it is the document of the tabs view's scroll view (`aere.settings.pageScroll.agents`); its height follows its content (`measuredHeight`, set after each layout, the tabs view re-reads it). Sections stay on the page, dimmed and disabled, while Agents are off |
-| `AgentDetector.swift` | `nonisolated` detection: login shell PATH (`$SHELL -l -c 'printf "%s\n" "$PATH"'`, 5 s), resolve `claude codex gemini copilot claude-agent-acp codex-acp`, `--version` (3 s, killed). Children write to a temp file, not a pipe. Injectable `Environment` (shell, HOME, extra env, timeouts, fallback folders), `launchCount` |
+| `AgentDetector.swift` | `nonisolated` detection: login shell PATH (`$SHELL -l -c 'printf "%s\n" "$PATH"'`, 5 s), resolve `claude codex agy copilot claude-agent-acp codex-acp` (also in the installer folders, `alsoSearched`, beta 21), `--version` (3 s, killed). Children write to a temp file, not a pipe. Injectable `Environment` (shell, HOME, extra env, timeouts, fallback folders), `launchCount` |
 | `AgentsInstalledSection.swift` | Installed agents rows + "Check again" |
 | `AgentsConnectSection.swift` | Connect rows, preview card, Confirm / Cancel, Install skill |
 | `AgentsProfileSection.swift` | Agent profile vs signed-in sessions (consent card), and the console capture section |
@@ -39,8 +39,8 @@ Lessons #1500–#1511 and #1516–#1520 (this stream). E2E: `AgentSettingsE2ETes
 
 - Page: `aere.settings.page.agents`, `aere.settings.agents.enabled` (key `aere.agents.enabled`), `.note`.
 - Installed: `.installed`, `.detectRefresh`, `.detectStatus` (value idle / checking / done / shellFailed), `.detectNote`,
-  `.detected.<claude|codex|gemini|copilot|claude-agent-acp|codex-acp>` (value `found:<path>` / `missing` / `checking` / `unknown`).
-  Gemini rows always say "API key only" (owner decision 3); nothing launches Gemini or Antigravity.
+  `.detected.<claude|codex|agy|copilot|claude-agent-acp|codex-acp>` (value `found:<path>` / `missing` / `checking` / `unknown`).
+  (Beta 21) `agy` is Antigravity, which replaced Gemini CLI; it signs in with Google itself, so there is no "API key only" note.
 - Connect: `.connect`, `.connectUnavailable`, `.connectStatus.<target>` (connected / notConnected / notFound / unknown),
   `.connect.<target>`, `.installSkill.<target>`, `.connectCard`, `.connectPath`, `.connectChange`, `.connectError`,
   `.connectConfirm`, `.connectCancel`, `.connectMessage`. `<target>` = `AgentConnectTarget.rawValue`.

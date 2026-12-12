@@ -3,7 +3,7 @@
 //  Aere Browser
 //
 //  (M18 Phase 3, connect-setup) The one-click setup behind Settings ▸ Agents ▸ Connect (`AgentConnecting`). It adds
-//  `aere mcp` to Claude Code (through its own `claude mcp add`), Codex (`~/.codex/config.toml`), Gemini CLI
+//  `aere mcp` to Claude Code (through its own `claude mcp add`), Codex (`~/.codex/config.toml`), Gemini CLI (no longer listed)
 //  (`~/.gemini/settings.json`), Antigravity (`~/.gemini/config/mcp_config.json`) and Cursor (`~/.cursor/mcp.json`),
 //  after a preview, keeping everything else in those files byte for byte.
 //
@@ -231,16 +231,30 @@ final class AgentConnector: AgentConnecting {
         switch target {
         case .claudeCode: ".claude/skills/aere"
         case .codex: ".agents/skills/aere"
-        case .geminiCLI: ".gemini/skills/aere"
-        case .antigravity, .cursor: nil
+        // Antigravity's CLI and app both read skills from ~/.gemini/skills (the folder Gemini CLI used).
+        case .geminiCLI, .antigravity: ".gemini/skills/aere"
+        case .cursor: nil
         }
     }
 
     func hasSkill(for target: AgentConnectTarget) async -> Bool {
         guard let relative = Self.skillFolder(for: target) else { return false }
         let folder = home.appendingPathComponent(relative, isDirectory: true)
-        return AgentConnectFiles.exists(folder.appendingPathComponent("SKILL.md"))
-            && AgentConnectFiles.exists(folder.appendingPathComponent("aere"))
+        guard AgentConnectFiles.exists(folder.appendingPathComponent("SKILL.md")),
+              AgentConnectFiles.exists(folder.appendingPathComponent("aere")) else { return false }
+        // A shared folder (~/.gemini/skills/aere, Gemini CLI then Antigravity) counts only when its key is this agent's,
+        // so Antigravity never runs under a Gemini CLI key left there.
+        guard let owner = Self.wrapperEntry(folder) else { return true }
+        return owner.target == target.rawValue
+    }
+
+    /// The registered key in the `aere` wrapper of a skill folder, or nil (no wrapper, or a key Aere doesn't know).
+    private static func wrapperEntry(_ folder: URL) -> AgentClientTokens.Entry? {
+        guard let data = try? AgentConnectFiles.read(folder.appendingPathComponent("aere")),
+              let text = String(data: data, encoding: .utf8),
+              let start = text.range(of: "AERE_CLIENT_TOKEN='") else { return nil }
+        let token = text[start.upperBound...].prefix { $0 != "'" }
+        return AgentClientTokens.shared.entry(forToken: String(token))
     }
 
     func installSkill(for target: AgentConnectTarget) async throws -> String {
@@ -253,12 +267,16 @@ final class AgentConnector: AgentConnecting {
         // agent's session; the helper itself (no key) would ask every time.
         let folder = home.appendingPathComponent(relative, isDirectory: true)
         let wrapper = folder.appendingPathComponent("aere").path
+        // Another agent's key in a shared folder (Gemini CLI's, before Antigravity took ~/.gemini/skills) is dropped
+        // once the new wrapper replaces it, not left registered and unused.
+        let previous = Self.wrapperEntry(folder).flatMap { $0.target == target.rawValue ? nil : $0 }
         let token = AgentClientTokens.newToken()
         let text = AgentConnectSkill.text(commandPath: wrapper)
         let path = try await Self.writeSkill(text, wrapper: AgentConnectSkill.wrapper(helperPath: helperPath, token: token),
                                              folder: folder, home: home)
         AgentClientTokens.shared.register(token: token, name: "\(target.displayName) (aere command line)",
                                           target: target.rawValue, via: "cli")
+        if let previous { AgentClientTokens.shared.revoke(clientID: previous.clientID) }
         return path
     }
 
@@ -298,8 +316,15 @@ final class AgentConnector: AgentConnecting {
                 installed = AgentConnectFiles.exists(home.appendingPathComponent(".gemini"))
                 connected = fileConnected(target, home: home, helper: helper, known: known[target] ?? [])
             case .antigravity:
+                // The app (~/.gemini/antigravity), the CLI (~/.gemini/antigravity-cli, `agy` in ~/.local/bin), their
+                // shared config, or the copy Aere installed for the Agent pane.
                 installed = AgentConnectFiles.exists(home.appendingPathComponent(".gemini/config"))
                     || AgentConnectFiles.exists(home.appendingPathComponent(".gemini/antigravity"))
+                    || AgentConnectFiles.exists(home.appendingPathComponent(".gemini/antigravity-cli"))
+                    || AgentAntigravityRuntime.knownDirectories(home: home.path).contains { folder in
+                        FileManager.default.isExecutableFile(atPath: folder + "/" + AgentAntigravityRuntime.programName)
+                    }
+                    || AgentAntigravityRuntime.installedProgram() != nil
                 connected = fileConnected(target, home: home, helper: helper, known: known[target] ?? [])
             case .cursor:
                 installed = AgentConnectFiles.exists(home.appendingPathComponent(".cursor"))
@@ -350,7 +375,8 @@ final class AgentConnector: AgentConnecting {
         if target == .codex {
             return try planTOML(file: file, data: data, fingerprint: fingerprint, helper: helper, token: token, known: known)
         }
-        return try planJSON(file: file, data: data, fingerprint: fingerprint, helper: helper, token: token, known: known)
+        return try planJSON(file: file, data: data, fingerprint: fingerprint, helper: helper, token: token, known: known,
+                            blankIsNew: target == .antigravity)
     }
 
     private nonisolated static func refused(_ file: URL, _ reason: String) -> AgentError {
@@ -363,10 +389,15 @@ final class AgentConnector: AgentConnecting {
     }
 
     private nonisolated static func planJSON(file: URL, data: Data?, fingerprint: String, helper: String, token: String,
-                                             known: Set<String>) throws -> Plan {
+                                             known: Set<String>, blankIsNew: Bool = false) throws -> Plan {
         let entry = "\"aere\": { \"command\": \(AgentConnectJSON.quoted(helper)), \"args\": [\"mcp\"], "
             + "\"env\": { \"\(AgentClientTokens.environmentName)\": \(AgentConnectJSON.quoted(keyPlaceholder)) } }"
-        guard let data else {
+        // (Antigravity, beta 21) Antigravity itself leaves ~/.gemini/config/mcp_config.json at 0 bytes: for that file only,
+        // empty or whitespace means "no servers yet" and gets the content of a new file. Every other agent's blank file
+        // is still refused untouched (it may be a config cut short).
+        let isBlank = blankIsNew && (data.map { String(decoding: $0, as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? false)
+        guard let data, !isBlank else {
             return Plan(file: file, fingerprint: fingerprint, connected: false,
                         newData: AgentConnectJSON.newFile(helper: helper, token: token),
                         changeText: "\(file.path) (new file)\n+ \"mcpServers\": { \(entry) }")
