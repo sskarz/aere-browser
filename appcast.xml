@@ -5,6 +5,18 @@
         <link>https://raw.githubusercontent.com/sskarz/aere-browser/main/appcast.xml</link>
         <language>en</language>
         <item>
+            <title>Aere Browser 1.0.0 (v1.0.0-beta.22)</title>
+            <pubDate>Sat, 12 Dec 2026 07:05:38 +0000</pubDate>
+            <sparkle:version>712</sparkle:version>
+            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.22</link>
+            <description sparkle:format="markdown"><![CDATA[- New "Set up your agents" onboarding step; agents connect automatically.
+- Simpler permission card, Ask button on selected text, Aere names for features.
+]]></description>
+            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.22/Aere-Browser-1.0.0-712.dmg" length="22303035" type="application/octet-stream" sparkle:edSignature="/AIbSFGJDO+kjTMeNfFlYWYO00vqs3H9yFL4P/Xj4TEXPoW38JfJZN8MQMUJv5KRG2rcRVD1ZKANcQtI6IjgDg=="/>
+        </item>
+        <item>
             <title>Aere Browser 1.0.0 (v1.0.0-beta.21)</title>
             <pubDate>Sat, 12 Dec 2026 04:47:03 +0000</pubDate>
             <sparkle:version>698</sparkle:version>
@@ -113,17 +125,6 @@
             <description sparkle:format="markdown"><![CDATA[- Pinch to resize the miniplayer (second fix).
 ]]></description>
             <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.13/Aere-Browser-1.0.0-607.dmg" length="15666337" type="application/octet-stream" sparkle:edSignature="ag2tWhWqV2K0CNiY+hdMU+rYCVRgTNIPrzD72w4LbyNTqh7gEZq8xR7XLGDbvrQLLqnPxJB5qcLLCv/tHNRdCg=="/>
-        </item>
-        <item>
-            <title>Aere Browser 1.0.0 (v1.0.0-beta.12)</title>
-            <pubDate>Fri, 11 Dec 2026 08:59:57 +0000</pubDate>
-            <sparkle:version>605</sparkle:version>
-            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.12</link>
-            <description sparkle:format="markdown"><![CDATA[- Pinch to resize the miniplayer works while another app is in front.
-]]></description>
-            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.12/Aere-Browser-1.0.0-605.dmg" length="15661582" type="application/octet-stream" sparkle:edSignature="qjSPaAmG5Gnr+FWFR4JD6vnqZ5ysXXkBZNGJFe2lTz7peDjSN0wKCu5osrdY9gT/nuNzTW+EzEdqVoEGkYd8Bw=="/>
         </item>
     </channel>
 </rss>
