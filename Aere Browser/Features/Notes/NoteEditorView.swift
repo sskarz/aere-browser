@@ -155,10 +155,6 @@ final class NoteEditorView: FlippedDrawnView, NSTextViewDelegate, NSTextFieldDel
     let undoButton = NoteToolButton(identifier: "aere.note.undoButton",
                                     label: "Undo (kept only while this window is open)", face: .glyph(.undo, mirrored: false))
     let redoButton = NoteToolButton(identifier: "aere.note.redoButton", label: "Redo", face: .glyph(.undo, mirrored: true))
-    private var buttons: [NoteToolButton] {
-        [boldButton, italicButton, underlineButton, strikeButton, h1Button, h2Button, bulletButton, numberButton,
-         checkButton, linkButton, undoButton, redoButton]
-    }
 
     private let linkRow = NSView()
     let linkBox = ScribbleFieldBox(identifier: "aere.note.linkField", placeholder: "Web or mail address — Return to apply")

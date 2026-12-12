@@ -1020,10 +1020,6 @@ final class ExtensionShimBridge {
         activeNotifications[extensionID] ?? [:]
     }
 
-    func simulateNotificationClick(extensionID: UUID, notificationID: String) {
-        _ = notificationClicked(extensionID: extensionID, notificationID: notificationID)
-    }
-
     /// A click on a notification this bridge posted: `notifications.onClicked` in the extension. False when the
     /// notification isn't one of the extension's live notifications (cleared, extension removed, earlier launch).
     @discardableResult

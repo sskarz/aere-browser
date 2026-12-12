@@ -71,7 +71,7 @@ final class MiniplayerPanel: NSPanel {
     private(set) var cropRect: CGRect?
     var hasCustomFrame = false
 
-    internal(set) var dockedCorner: MiniplayerCorner? = .bottomRight
+    var dockedCorner: MiniplayerCorner? = .bottomRight
     private(set) var isDragging = false
     private(set) var isPinching = false
     /// (2026-12-11, #1601) A corner drag in progress: the dragged corner, the opposite card corner that stays put (screen

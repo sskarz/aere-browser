@@ -320,7 +320,7 @@ nonisolated enum ExtensionManifestNormalizer {
         return candidate
     }
 
-    private static func nonEmptyTrimmed(_ text: String?) -> String? {
+    static func nonEmptyTrimmed(_ text: String?) -> String? {
         guard let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
         return trimmed
     }

@@ -166,8 +166,6 @@ final class AskCardView: NSView {
         superview?.needsLayout = true
     }
 
-    var isShowingNotice: Bool { noticeView != nil }
-
     @objc private func stopClicked() { onStop?() }
     @objc private func closeClicked() { onClose?() }
     @objc private func quoteClicked(_ sender: NSButton) { onQuote?(sender.tag) }

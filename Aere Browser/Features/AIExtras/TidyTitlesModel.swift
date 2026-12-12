@@ -15,7 +15,6 @@
 
 import Foundation
 import FoundationModels
-import Observation
 
 /// One tab the model may be asked about.
 struct TitleJob {

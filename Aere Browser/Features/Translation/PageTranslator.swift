@@ -230,9 +230,9 @@ private struct TranslationDownloadView: View {
             .translationTask(configuration) { session in
                 do {
                     try await session.prepareTranslation()
-                    await onDone(true)
+                    onDone(true)
                 } catch {
-                    await onDone(false)
+                    onDone(false)
                 }
             }
     }

@@ -190,27 +190,15 @@ extension AITask {
     static let summary = AITask(id: "summary",
         instructions: common + "Summarise the page text you are given in a few short bullet points, in the page's language.",
         permissiveGuardrails: true, maxResponseTokens: 400)
-    static let ask = AITask(id: "ask",
-        instructions: common + "Answer the user's question using only the page text you are given. If the page does not say, say so.",
-        permissiveGuardrails: true, maxResponseTokens: 400)
     static let linkPreview = AITask(id: "linkPreview",
         instructions: common + "Describe in one sentence what the linked page is about, then give up to three key points.",
         permissiveGuardrails: true, maxResponseTokens: 250)
     static let tabTopics = AITask(id: "tabTopics",
         instructions: common + "For each numbered tab title, give one broad topic of one or two words.",
         useCase: .contentTagging, maxResponseTokens: 600)
-    static let folderName = AITask(id: "folderName",
-        instructions: common + "Give a short folder name (one to three words) for the tabs listed.",
-        maxResponseTokens: 30, sampling: .varied)
     static let tidyTitle = AITask(id: "tidyTitle",
         instructions: common + "Shorten the tab title to at most five words, dropping the site name and counters.",
         maxResponseTokens: 40)
-    static let downloadName = AITask(id: "downloadName",
-        instructions: common + "Suggest a clear, short file name (without extension) for the download described.",
-        maxResponseTokens: 40)
-    static let commandAnswer = AITask(id: "commandAnswer",
-        instructions: common + "Answer the question using only the browser data you are given.",
-        permissiveGuardrails: true, maxResponseTokens: 300)
     static let historyText = AITask(id: "historyText",
         instructions: common + "Write a one-sentence description of the page text you are given.",
         permissiveGuardrails: true, maxResponseTokens: 80)

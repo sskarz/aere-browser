@@ -145,7 +145,6 @@ final class HighlightsController: AerePageFeature {
     }
 
     private var incognitoProfiles: Set<UUID> = []
-    private func isIncognitoProfile(_ id: UUID) -> Bool { incognitoProfiles.contains(id) }
 
     // MARK: Observers (cards follow)
 

@@ -622,29 +622,4 @@ final class VideoOnlyStyleSheet {
         isRemoved = true
         controller?.perform(Self.removeSelector, with: sheet)
     }
-
-    /// The chosen video's structural path, computed in the "aere" world (read-only). Answers
-    /// `{ status: 'ok', selector }`, `{ status: 'no-video' }` or `{ status: 'shadow' }` (a video inside a shadow
-    /// root can't be reached by a document style sheet).
-    static let selectorScript = """
-    return (() => {
-      const media = Array.from(document.querySelectorAll('video'));
-      const s = window.__aereMiniplayer;
-      const remembered = s && s.ref ? s.ref.deref() : null;
-      const v = (remembered && remembered.isConnected ? remembered : null)
-        || media.find((m) => !m.paused && !m.muted) || media.find((m) => !m.paused) || media[0] || null;
-      if (!v) { return { status: 'no-video' }; }
-      if (v.getRootNode() !== document) { return { status: 'shadow' }; }
-      const steps = [];
-      let el = v;
-      while (el && el !== document.documentElement) {
-        const parent = el.parentElement;
-        if (!parent) { return { status: 'detached' }; }
-        const index = Array.prototype.indexOf.call(parent.children, el) + 1;
-        steps.unshift((el === v ? 'video' : '*') + ':nth-child(' + index + ')');
-        el = parent;
-      }
-      return { status: 'ok', selector: ':root > ' + steps.join(' > ') };
-    })();
-    """
 }

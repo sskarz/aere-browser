@@ -304,7 +304,7 @@ extension BrowserWindowController {
         let session = AskSession(tab: tab, isIncognito: isIncognito, state: pageAI)
         session.view.onClose = { [weak self] in
             self?.endAskSession()
-            self.map { $0.window?.makeFirstResponder($0.findSession.bar.inputBox.field) }
+            _ = self.map { $0.window?.makeFirstResponder($0.findSession.bar.inputBox.field) }
         }
         session.onTargetChanged = { [weak self] in self?.rootView.hideAskCard() }
         pageAI.ask = session

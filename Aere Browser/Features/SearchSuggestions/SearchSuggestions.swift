@@ -86,8 +86,6 @@ nonisolated enum SearchSuggestionPolicy {
     static let maximumLength = 200
     static let digitRunLimit = 6
 
-    static func shouldSend(_ text: String) -> Bool { verdict(for: text) == .send }
-
     static func verdict(for text: String) -> Verdict {
         let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if query.count < minimumLength { return .tooShort }

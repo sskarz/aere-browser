@@ -8,9 +8,9 @@
 //  never page text, tabs or history. Chosen in Settings ▸ AI ▸ "Ask AI with" (`aere.ai.askProvider`, default none = no
 //  row; custom = `aere.ai.askCustomTemplate`, validated exactly like a site-search template).
 //
-//  Prefill evidence (docs/features/m16-previews-ask-history.md): a provider is `prefills` only where a public page or
-//  the vendor's own help documents a query parameter that fills the prompt box. Otherwise the provider's page opens
-//  and a small card shows the question with a Copy button.
+//  Prefill evidence (docs/features/m16-previews-ask-history.md): a provider has a `prefillTemplate` only where a
+//  public page or the vendor's own help documents a query parameter that fills the prompt box. Otherwise the
+//  provider's page opens and a small card shows the question with a Copy button.
 //
 
 import Foundation
