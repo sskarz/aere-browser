@@ -37,6 +37,11 @@ final class EdgeStripsView: NSView {
     let cornerExtent: CGFloat?
     /// How long a size must stay unchanged before a sliced strip is redrawn at it.
     static let settleDelay: TimeInterval = 0.12
+    /// (Tests) Draws the strips' pictures at this many pixels per point instead of the window's backing scale. The
+    /// outline tests read the pictures at 2 px per point; on a 1x display (a non-Retina external screen) the real
+    /// pictures are 1 px per point, and reading them at 2x interpolates every pixel (a 1 pt checker blurs to an even
+    /// grey), so those tests ask for 2x pictures to compare like with like. Nil in the app.
+    nonisolated(unsafe) static var pictureScaleOverride: CGFloat?
     private var settleWork: DispatchWorkItem?
     /// The pictures on the strips were drawn at a size that can be sliced.
     private var drawnSliceable = false
@@ -219,7 +224,7 @@ private final class EdgeStripView: NSView {
     override func updateLayer() {
         guard isDirty || layer?.contents == nil, let owner = superview as? EdgeStripsView,
               bounds.width > 0, bounds.height > 0 else { return }
-        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        let scale = EdgeStripsView.pictureScaleOverride ?? window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
         let w = Int((bounds.width * scale).rounded(.up)), h = Int((bounds.height * scale).rounded(.up))
         guard w > 0, h > 0,
               let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,

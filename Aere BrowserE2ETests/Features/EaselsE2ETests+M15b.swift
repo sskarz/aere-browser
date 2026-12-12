@@ -231,7 +231,13 @@ extension EaselsE2ETests {
         let thin = inkThickness(bitmap, board: canvas.board, x: points[2].x, y: y)
         let thick = inkThickness(bitmap, board: canvas.board, x: points[18].x, y: y)
         XCTAssertGreaterThan(thin, 0, "The light end is drawn")
-        XCTAssertGreaterThanOrEqual(thick, thin + 3, "Light end \(thin) px, hard end \(thick) px")
+        // Compared in points, not bitmap pixels: the capture is at the screen's backing scale, 2 px a point on a
+        // Retina laptop but 1 on a non-Retina display (the 5120 x 1440 ultrawide here). The ink widths are points
+        // (`EaselBoardView.inkWidth(pressure:)`), so 3 px at 2x = 1.5 pt is the same requirement on every screen.
+        let pixelsPerPoint = CGFloat(bitmap.pixelsWide) / canvas.board.bounds.width
+        let thinPoints = CGFloat(thin) / pixelsPerPoint, thickPoints = CGFloat(thick) / pixelsPerPoint
+        XCTAssertGreaterThanOrEqual(thickPoints - thinPoints, 1.5,
+                                    "Light end \(thin) px, hard end \(thick) px at \(pixelsPerPoint) px per point")
         XCTAssertEqual(EaselBoardView.inkWidth(pressure: 0.5), EaselBoardView.inkWidth, accuracy: 0.01)
         saveSnapshot(window: window, "m15b-easel-pressure-ink")
 

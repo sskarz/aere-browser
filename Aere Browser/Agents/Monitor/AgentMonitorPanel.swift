@@ -636,13 +636,16 @@ final class AgentMonitorRingView: NSView {
     }
 }
 
-/// The agent's pointer drawn over the lens at the point the driver showed it, gone after `AgentMarking.cursorLifetime`.
+/// The agent's pen nib (the page's cursor, smaller) drawn over the lens at the point the driver showed it, gone after
+/// `AgentMarking.cursorLifetime`.
 @MainActor
 final class AgentMonitorCursorView: NSView {
     var colorHex = "#2F6FDE" { didSet { needsDisplay = true } }
     private var fadeTimer: Timer?
     /// Tests: where the tip was drawn last, in the viewport's coordinates.
     private(set) var tip: CGPoint = .zero
+    /// The nib's writing tip inside this 20 × 24 view (the nib rises up and to the right of it).
+    private static let tipInLocal = CGPoint(x: 2, y: 22.5)
 
     init() {
         super.init(frame: NSRect(x: 0, y: 0, width: 20, height: 24))
@@ -658,7 +661,7 @@ final class AgentMonitorCursorView: NSView {
 
     func show(at point: CGPoint) {
         tip = point
-        frame = NSRect(x: point.x - 2, y: point.y - 2, width: 20, height: 24)
+        frame = NSRect(x: point.x - Self.tipInLocal.x, y: point.y - Self.tipInLocal.y, width: 20, height: 24)
         alphaValue = 1
         setAccessibilityValue("\(Int(point.x.rounded())),\(Int(point.y.rounded()))") // `point` is finite and bounded (the controller clamps it)
         fadeTimer?.invalidate()
@@ -675,24 +678,25 @@ final class AgentMonitorCursorView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let arrow = CGMutablePath()
-        arrow.move(to: CGPoint(x: 2, y: 2))
-        arrow.addLine(to: CGPoint(x: 2.4, y: 19))
-        arrow.addLine(to: CGPoint(x: 7, y: 14.6))
-        arrow.addLine(to: CGPoint(x: 11.2, y: 22))
-        arrow.addLine(to: CGPoint(x: 14, y: 20.4))
-        arrow.addLine(to: CGPoint(x: 10.1, y: 13.1))
-        arrow.addLine(to: CGPoint(x: 16.4, y: 12.8))
-        arrow.closeSubpath()
-        ctx.addPath(arrow)
-        ctx.setFillColor(AgentMarking.color(colorHex).cgColor)
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        ctx.translateBy(x: Self.tipInLocal.x, y: Self.tipInLocal.y)
+        let scale: CGFloat = 0.72
+        ctx.addPath(AgentNib.outline(scale: scale))
+        ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark))
         ctx.fillPath()
-        ctx.addPath(arrow)
-        ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: AereTheme.Swatch.isDark(effectiveAppearance)))
+        ctx.addPath(AgentNib.outline(scale: scale))
+        ctx.addPath(AgentNib.slit(scale: scale))
+        ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
         ctx.setLineWidth(1.4)
         ctx.setLineJoin(.round)
         ctx.setLineCap(.round)
         ctx.strokePath()
+        ctx.addPath(AgentNib.hole(scale: scale))
+        ctx.setFillColor(AereTheme.Swatch.ink.cgColor(dark: dark))
+        ctx.fillPath()
+        ctx.addPath(AgentNib.tip(scale: scale))
+        ctx.setFillColor(AereTheme.Swatch.accent.cgColor(dark: dark))
+        ctx.fillPath()
     }
 }
 

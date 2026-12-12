@@ -561,6 +561,33 @@ final class LibraryCard: OverlayCardView {
 
     // MARK: Layout
 
+    /// Widths for the section tabs that together fill `available` and never pass it: a tab whose title and count need
+    /// more than an equal share gets what it needs, and the others share what is left equally. (A longer title such as
+    /// "Sketchbooks" used to widen its own tab and push the last one, Spaces, out of the card.) If even the needed
+    /// widths don't fit, every tab gives up the same fraction of its need.
+    static func tabWidths(fitted: [CGFloat], available: CGFloat) -> [CGFloat] {
+        guard !fitted.isEmpty, available > 0 else { return fitted.map { _ in 0 } }
+        let needed = fitted.reduce(0, +)
+        if needed >= available { return fitted.map { floor($0 * available / needed) } }
+        var widths = fitted
+        var flexible = Set(fitted.indices)
+        var left = available
+        while !flexible.isEmpty {
+            let share = left / CGFloat(flexible.count)
+            let wide = flexible.filter { fitted[$0] > share }
+            if wide.isEmpty {
+                for index in flexible { widths[index] = share }
+                break
+            }
+            for index in wide {
+                widths[index] = fitted[index]
+                left -= fitted[index]
+                flexible.remove(index)
+            }
+        }
+        return widths
+    }
+
     override func preferredSize(maxWidth: CGFloat) -> NSSize {
         NSSize(width: min(Self.width, maxWidth), height: Self.height)
     }
@@ -572,8 +599,8 @@ final class LibraryCard: OverlayCardView {
         let gap: CGFloat = 4
         let tabList = sections.compactMap { tabs[$0] }
         let fitted = tabList.map(\.preferredWidth)
-        let equal = (r.width - gap * CGFloat(max(0, tabList.count - 1))) / CGFloat(max(1, tabList.count))
-        let widths = zip(tabList, fitted).map { _, fit in max(equal, fit) }
+        let available = r.width - gap * CGFloat(max(0, tabList.count - 1))
+        let widths = Self.tabWidths(fitted: fitted, available: available)
         var x = r.minX
         for (tab, width) in zip(tabList, widths) {
             tab.frame = NSRect(x: x, y: r.minY, width: width, height: 38)

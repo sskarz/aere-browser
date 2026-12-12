@@ -38,10 +38,22 @@ nonisolated enum ScribbleGlyph: String {
     case minimize
     // (M18) The Agents settings tab (a terminal window with a ">_" prompt).
     case terminal
-    // (2026-12-11) The Agent pane's sidebar button: a speech bubble with a small sparkle inside.
+    // (2026-12-12) The Agent pane's sidebar button: a pen nib (Aere's agent mark, the same nib as the agent's cursor).
+    // Its tip is inked red by the button (`agentTip(in:)`); the glyph itself is the ink part.
     case agent
     // (2026-12-12) The Agent pane's add menu: a photo (a framed hill and sun) and a screenshot (a frame's four corners).
     case photo, screenshot
+
+    /// (2026-12-12) The agent nib's inked tip inside `rect` (matching `.agent`'s geometry), filled with the accent.
+    static func agentTip(in rect: CGRect) -> CGPath {
+        let u = min(rect.width, rect.height) / 30
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: rect.midX, y: rect.midY + 9.4 * u))
+        path.addLine(to: CGPoint(x: rect.midX - 2.1 * u, y: rect.midY + 5.6 * u))
+        path.addLine(to: CGPoint(x: rect.midX + 2.1 * u, y: rect.midY + 5.6 * u))
+        path.closeSubpath()
+        return path
+    }
 
     /// The glyph's path inside `rect` (y-down).
     func path(in rect: CGRect, seed: Int) -> CGPath {
@@ -437,25 +449,18 @@ nonisolated enum ScribbleGlyph: String {
             ScribblePen.stroke(path, CGPoint(x: left + box.width * 0.3, y: mid + box.height * 0.2),
                                CGPoint(x: left + box.width * 0.58, y: mid + box.height * 0.2), seed: seed &+ 3)
         case .agent:
-            // A speech bubble (rounded body, a short tail at the bottom left) holding a small four-point sparkle.
-            let s = min(r.width, r.height)
-            let body = CGRect(x: r.midX - s * 0.34, y: r.midY - s * 0.3, width: s * 0.68, height: s * 0.48)
-            path.addPath(ScribblePen.roughRoundedRect(body, radius: s * 0.14, seed: seed, wobble: 0.3, outline: true).cgPath)
-            let tailRoot = CGPoint(x: body.minX + body.width * 0.24, y: body.maxY)
-            let tailTip = CGPoint(x: body.minX + body.width * 0.1, y: body.maxY + s * 0.17)
-            ScribblePen.stroke(path, tailRoot, tailTip, seed: seed &+ 1, wobble: 0.2)
-            ScribblePen.stroke(path, tailTip, CGPoint(x: body.minX + body.width * 0.44, y: body.maxY), seed: seed &+ 2, wobble: 0.2)
-            let c = CGPoint(x: body.midX, y: body.midY)
-            let radius = s * 0.13
-            let tips = [CGPoint(x: c.x, y: c.y - radius), CGPoint(x: c.x + radius, y: c.y),
-                        CGPoint(x: c.x, y: c.y + radius), CGPoint(x: c.x - radius, y: c.y)]
-            path.move(to: tips[0])
-            for i in 0..<4 {
-                let next = tips[(i + 1) % 4]
-                let wob = 1 + CGFloat(ScribbleNoise.wobble(Double(i), seed: seed)) * 0.08
-                path.addQuadCurve(to: next, control: CGPoint(x: c.x + (tips[i].x + next.x - 2 * c.x) * 0.18 * wob,
-                                                             y: c.y + (tips[i].y + next.y - 2 * c.y) * 0.18 * wob))
-            }
+            // A fountain-pen nib pointing down: two shoulders meeting at the tip, a slit up to the breather hole.
+            let u = min(r.width, r.height) / 30
+            func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: r.midX + x * u, y: r.midY + y * u) }
+            let tip = p(0, 9.2), top = p(0, -8.6)
+            ScribblePen.stroke(path, tip, p(-4.6, 0.8), seed: seed, wobble: 0.15)
+            path.addQuadCurve(to: p(-4.3, -2.4), control: p(-5.3, -0.6))
+            ScribblePen.stroke(path, p(-4.3, -2.4), top, seed: seed &+ 1, wobble: 0.15)
+            ScribblePen.stroke(path, top, p(4.3, -2.4), seed: seed &+ 2, wobble: 0.15)
+            path.addQuadCurve(to: p(4.6, 0.8), control: p(5.3, -0.6))
+            ScribblePen.stroke(path, p(4.6, 0.8), tip, seed: seed &+ 3, wobble: 0.15)
+            ScribblePen.stroke(path, p(0, 8.6), p(0, 1.6), seed: seed &+ 4, wobble: 0.1)
+            path.addEllipse(in: CGRect(x: r.midX - 1.4 * u, y: r.midY - 1.6 * u, width: 2.8 * u, height: 2.8 * u))
         case .photo:
             let s = min(r.width, r.height)
             let frame = CGRect(x: r.midX - s * 0.34, y: r.midY - s * 0.26, width: s * 0.68, height: s * 0.52)

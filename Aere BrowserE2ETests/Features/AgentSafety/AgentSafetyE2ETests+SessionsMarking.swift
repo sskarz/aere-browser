@@ -39,8 +39,15 @@ extension AgentSafetyE2ETests {
         XCTAssertEqual(slotViews("aere.agentCursor", in: window).count, 1)
         XCTAssertTrue(AgentMarkingHooks.showCursor(at: CGPoint(x: 80, y: 90), tabID: tab.id))
         XCTAssertEqual(slotViews("aere.agentCursor", in: window).count, 1, "one cursor, moved")
+        // (Pen nib cursor) Typing makes the same nib write on the field; it carries the agent's name.
+        XCTAssertTrue(AgentMarkingHooks.showCursor(at: CGPoint(x: 60, y: 70), tabID: tab.id, action: .type))
+        let nib = try XCTUnwrap(slotViews("aere.agentCursor", in: window).first as? AgentNibCursorView)
+        XCTAssertEqual(slotViews("aere.agentCursor", in: window).count, 1, "still one cursor")
+        XCTAssertEqual(nib.lastAction, .type)
+        XCTAssertEqual(nib.tipPoint, CGPoint(x: 60, y: 70))
+        XCTAssertEqual(nib.agentName, "Claude Code")
         let faded = await waitUntil(timeout: 3) { self.slotViews("aere.agentCursor", in: window).isEmpty }
-        XCTAssertTrue(faded, "the cursor goes after about 0.6 s")
+        XCTAssertTrue(faded, "the cursor goes a moment after the last action")
 
         session.close()
         let gone = await waitUntil(timeout: 4) {
@@ -58,6 +65,21 @@ extension AgentSafetyE2ETests {
         XCTAssertTrue(AgentServices.shared.sessions?.openSessionIDs.isEmpty ?? false)
         session.close()  // idempotent
         await expectAgentError(.noSession) { _ = try await session.tabs() }
+    }
+
+    /// (Review, pen nib) Near the right edge the name chip flips to the left of the tip and stays inside the view.
+    func testTheNibChipFlipsLeftAtTheRightEdge() {
+        let nib = AgentNibCursorView()
+        nib.frame = CGRect(x: 0, y: 0, width: 400, height: 300)
+        nib.agentName = "Claude Code"
+        nib.show(at: CGPoint(x: 390, y: 5), action: .click)
+        let chip = nib.chipFrame
+        XCTAssertFalse(chip.isEmpty, "the chip shows the agent's name")
+        XCTAssertTrue(nib.bounds.contains(chip), "\(chip) inside \(nib.bounds)")
+        XCTAssertLessThanOrEqual(chip.maxX, 390, "left of the tip: \(chip)")
+        // Away from the edge it stays to the right of the tip.
+        nib.show(at: CGPoint(x: 40, y: 100), action: .click)
+        XCTAssertGreaterThan(nib.chipFrame.minX, 40)
     }
 
     /// A real press on the page pauses the agent; the driver's own work doesn't.

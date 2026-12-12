@@ -266,6 +266,9 @@ public actor CodexAppServerClient: AgentChatClient {
         return configOptions
     }
 
+    /// `prompt` yields `.turnEnded` right before it returns.
+    public nonisolated var sendsTurnEnded: Bool { true }
+
     public func prompt(_ content: [AgentChatContent]) async throws -> AgentChatStopReason {
         guard let threadID else { throw AgentChatError.protocolError("No session yet.") }
         guard activeTurn == nil else { throw AgentChatError.protocolError("The agent is still answering.") }

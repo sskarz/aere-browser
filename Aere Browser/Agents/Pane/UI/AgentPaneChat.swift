@@ -246,6 +246,10 @@ final class AgentPaneChat {
         onChange?(.plan)
         let content: [AgentChatContent] = [.text(text)] + files.map { $0.content() } + context
         let turnEndsBefore = turnEndsSeen
+        // A client that promises the marker is waited for from its first turn on. (Learning it only from a marker seen
+        // earlier left the first turn to the quiet-hop guess: a busy main actor made one hop look quiet while hundreds
+        // of chunks were still buffered, so the turn ended mid-answer and the rest landed after "ready".)
+        if client.sendsTurnEnded { clientSendsTurnEnded = true }
         Task { [weak self] in
             do {
                 let reason = try await client.prompt(content)
@@ -424,8 +428,8 @@ final class AgentPaneChat {
     /// (#1747) That used to stop after 64 hops, and each hop handles about one buffered event: a fast agent with a few
     /// thousand chunks still queued had its turn end mid-answer (the rest was drawn after "ready", under the next
     /// message). The real clients put `.turnEnded` into the stream right before `prompt` returns, so once a client has
-    /// been seen to do that the turn waits for it; otherwise (and after a failure, which sends none) it waits for a
-    /// quiet hop. Either way at most `drainLimit` seconds.
+    /// been seen to do that (or says it does, `AgentChatClient.sendsTurnEnded`) the turn waits for it; otherwise (and
+    /// after a failure, which sends none) it waits for a quiet hop. Either way at most `drainLimit` seconds.
     static var drainLimit: TimeInterval = 5
     private var turnEndsSeen = 0
     private var clientSendsTurnEnded = false
@@ -577,7 +581,12 @@ final class AgentPaneChat {
         guard let last = entries.indices.last, case .agent = entries[last].kind else {
             let first = text.utf16.count <= Self.maxReplyCharacters ? text : String(text.prefix(Self.maxReplyCharacters))
             appendEntry(.agent(text: first))
-            if first.utf16.count < text.utf16.count { capReply(at: entries.count - 1) }
+            if first.utf16.count < text.utf16.count {
+                // What the first piece brought past the cap is dropped too. (Chunks that arrive between two flushes
+                // reach here joined, so without this the count depended on how many came before the first flush.)
+                droppedReplyCharacters += text.utf16.count - first.utf16.count
+                capReply(at: entries.count - 1)
+            }
             return
         }
         let id = entries[last].id

@@ -270,12 +270,17 @@ extension CaptureE2ETests {
         let overlay = try XCTUnwrap(browser.capture.overlay)
         let finished = browser.capture.finishedCount
 
-        // A click with no movement, a 1×1 and a 3×3 drag: still picking, nothing selected, no capture.
-        driver.clickInWindow(at: windowPoint(100, 100, in: webView), in: window)
+        // On bare page (no part to snap to), a click with no movement, a 1×1 and a 3×3 drag: still picking, nothing
+        // selected, no capture.
+        driver.clickInWindow(at: windowPoint(270, 220, in: webView), in: window)
+        _ = await waitUntil(timeout: 5) { !overlay.isResolvingClick }
         XCTAssertTrue(browser.capture.overlay === overlay)
-        dragOverPage(from: NSPoint(x: 100, y: 100), to: NSPoint(x: 101, y: 101), in: webView, window: window, steps: 1)
+        dragOverPage(from: NSPoint(x: 270, y: 220), to: NSPoint(x: 271, y: 221), in: webView, window: window, steps: 1)
+        _ = await waitUntil(timeout: 5) { !overlay.isResolvingClick }
         XCTAssertTrue(browser.capture.overlay === overlay)
-        dragOverPage(from: NSPoint(x: 100, y: 100), to: NSPoint(x: 103, y: 103), in: webView, window: window, steps: 3)
+        dragOverPage(from: NSPoint(x: 270, y: 220), to: NSPoint(x: 273, y: 223), in: webView, window: window, steps: 3)
+        _ = await waitUntil(timeout: 5) { !overlay.isResolvingClick }
+        try await Task.sleep(nanoseconds: 200_000_000)
         XCTAssertTrue(browser.capture.overlay === overlay, "3 × 3 is too small")
         XCTAssertEqual(browser.capture.finishedCount, finished)
         XCTAssertEqual(driver.findView(identifier: "aere.captureSelection", in: window)?.accessibilityValue() as? String ?? "", "")
@@ -285,7 +290,9 @@ extension CaptureE2ETests {
         var outcome = await waitForCaptureOutcome(after: finished, in: browser)
         guard case .captured(let tinyW, let tinyH, _)? = outcome else { return XCTFail("4 × 4: \(String(describing: outcome))") }
         XCTAssertEqual(tinyW, tinyH)
-        XCTAssertGreaterThanOrEqual(tinyW, 8)
+        // A region is captured at the screen's backing scale (`PageCapture.captureScale`): 4 pt is 8 px on a Retina
+        // screen but 4 px on a 1x display such as the 5120 x 1440 ultrawide, so the floor is 4 pt in pixels.
+        XCTAssertGreaterThanOrEqual(CGFloat(tinyW), 4 * window.backingScaleFactor)
 
         // Forward and reverse drags give the same picture size.
         driver.pressKey("\u{1b}", keyCode: 53, in: window)
