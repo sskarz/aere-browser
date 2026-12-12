@@ -54,6 +54,8 @@ IMAGES = "--images" in args
 CONFIG = "--config" in args
 LEGACY = "--legacy-models" in args
 CODEX_MODELS = "--models" in args
+# The model Codex's own config gives a new thread (`--thread-model gpt-6.1-sol` = a model this account can't use).
+THREAD_MODEL = arg_value("--thread-model") or "fake"
 STDERR_LINE = arg_value("--stderr-line")
 SESSIONS_FILE = arg_value("--sessions")
 HISTORY = "--no-history" not in args
@@ -702,7 +704,7 @@ def codex_main():
                 state["mcp"] = {"command": s["command"], "args": s.get("args", []), "env": s.get("env", {})}
             state["cwd"] = params.get("cwd")
             state["thread"] = new_session_id("thr") if SESSIONS_FILE else "thr-1"
-            send({"id": msg["id"], "result": {"thread": {"id": state["thread"]}, "model": "fake", "cwd": params.get("cwd", "/"),
+            send({"id": msg["id"], "result": {"thread": {"id": state["thread"]}, "model": THREAD_MODEL, "cwd": params.get("cwd", "/"),
                                               "approvalPolicy": "on-request", "sandbox": {"type": "readOnly"}}})
         elif method == "thread/list":
             params = msg.get("params") or {}
@@ -730,15 +732,23 @@ def codex_main():
             send({"id": msg["id"], "result": {"thread": thread, "model": "fake", "cwd": state["cwd"] or "/",
                                               "approvalPolicy": "on-request", "sandbox": {"type": "readOnly"}}})
         elif method == "model/list" and CODEX_MODELS:
-            send({"id": msg["id"], "result": {"data": [
+            # Two pages (like codex's paged list); hidden models only when asked for with includeHidden.
+            params = msg.get("params") or {}
+            catalog = [
                 {"id": "gpt-fast", "model": "gpt-fast", "displayName": "GPT Fast", "description": "Quick answers", "hidden": False,
                  "supportedReasoningEfforts": [{"reasoningEffort": "low", "description": "Fast"}, {"reasoningEffort": "medium", "description": "Balanced"}],
-                 "defaultReasoningEffort": "low", "isDefault": True},
+                 "defaultReasoningEffort": "low", "isDefault": False},
                 {"id": "gpt-deep", "model": "gpt-deep", "displayName": "GPT Deep", "description": "Careful work", "hidden": False,
                  "supportedReasoningEfforts": [{"reasoningEffort": "medium", "description": "Balanced"}, {"reasoningEffort": "high", "description": "Thorough"}],
-                 "defaultReasoningEffort": "high", "isDefault": False},
+                 "defaultReasoningEffort": "high", "isDefault": True},
                 {"id": "gpt-secret", "model": "gpt-secret", "displayName": "Hidden", "hidden": True,
-                 "supportedReasoningEfforts": [], "isDefault": False}], "nextCursor": None}})
+                 "supportedReasoningEfforts": [], "isDefault": False}]
+            if not params.get("includeHidden"):
+                catalog = [m for m in catalog if not m["hidden"]]
+            if params.get("cursor") == "page-2":
+                send({"id": msg["id"], "result": {"data": catalog[1:], "nextCursor": None}})
+            else:
+                send({"id": msg["id"], "result": {"data": catalog[:1], "nextCursor": "page-2"}})
         elif method == "turn/start":
             state["turn"] += 1
             t = threading.Thread(target=cx_prompt, args=(msg,), daemon=True)

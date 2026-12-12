@@ -393,7 +393,10 @@ nonisolated public enum AgentChatEvent: Sendable, Equatable {
 nonisolated public enum AgentChatError: Error, Sendable, Equatable {
     case launchFailed(String)
     case notSignedIn(String)
+    /// Aere couldn't make sense of the agent's answer (or the agent didn't answer in time).
     case protocolError(String)
+    /// The agent itself reported this error (one line, already cleaned), e.g. a model its account can't use.
+    case agentError(String)
     case closed
 }
 

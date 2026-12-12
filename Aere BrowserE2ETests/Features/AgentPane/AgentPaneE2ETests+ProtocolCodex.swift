@@ -97,7 +97,7 @@ extension AgentPaneE2ETests {
             _ = try await client.prompt([.text("failed")])
             XCTFail("a failed turn throws")
         } catch let error as AgentChatError {
-            XCTAssertEqual(error, .protocolError("the model said no"))
+            XCTAssertEqual(error, .agentError("the model said no"), "the agent's own error, shown as it said it")
         }
         await client.close()
 

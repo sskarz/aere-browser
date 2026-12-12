@@ -161,13 +161,13 @@ public actor ACPClient: AgentChatClient {
         do {
             return try await call(method, params, timeout: Self.requestTimeout)
         } catch let error as AgentRPCError {
-            guard Self.isAuthRequired(error) else { throw AgentChatError.protocolError(AgentChatText.line(error.message)) }
+            guard Self.isAuthRequired(error) else { throw AgentChatError.agentError(AgentChatText.line(error.message)) }
             // The agent wants a sign-in method run first: only an API-key method with a key already in the environment.
             guard try await authenticateWithKey() else { throw AgentChatError.notSignedIn(AgentChatText.line(error.message)) }
             do {
                 return try await call(method, params, timeout: Self.requestTimeout)
             } catch let again as AgentRPCError {
-                throw AgentChatError.protocolError(AgentChatText.line(again.message))
+                throw AgentChatError.agentError(AgentChatText.line(again.message))
             }
         }
     }
@@ -185,7 +185,7 @@ public actor ACPClient: AgentChatClient {
             answer = try await call("session/list", params, timeout: Self.requestTimeout)
         } catch let error as AgentRPCError {
             if Self.isAuthRequired(error) { throw AgentChatError.notSignedIn(AgentChatText.line(error.message)) }
-            throw AgentChatError.protocolError(AgentChatText.line(error.message))
+            throw AgentChatError.agentError(AgentChatText.line(error.message))
         }
         let object = answer?.object ?? [:]
         let list = (object["sessions"] as? [[String: Any]]) ?? []
@@ -276,7 +276,7 @@ public actor ACPClient: AgentChatClient {
                 }
             }
         } catch let error as AgentRPCError {
-            throw AgentChatError.protocolError(AgentChatText.line(error.message))
+            throw AgentChatError.agentError(AgentChatText.line(error.message))
         }
         continuation.yield(.configOptions(configOptions))
         return configOptions
@@ -310,7 +310,7 @@ public actor ACPClient: AgentChatClient {
             answer = try await call("session/prompt", ["sessionId": sessionID, "prompt": blocks], timeout: nil)
         } catch let error as AgentRPCError {
             if Self.isAuthRequired(error) { throw AgentChatError.notSignedIn(AgentChatText.line(error.message)) }
-            throw AgentChatError.protocolError(AgentChatText.line(error.message))
+            throw AgentChatError.agentError(AgentChatText.line(error.message))
         }
         let reason = (answer?.object?["stopReason"] as? String).flatMap(AgentChatStopReason.init(rawValue:)) ?? .endTurn
         continuation.yield(.turnEnded(reason))
