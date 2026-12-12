@@ -59,7 +59,7 @@ enum HighlightsScript {
   const state = {
     url: null, key: null, items: new Map(), lastReport: '', observer: null, timer: null, deadline: 0,
     scrollTo: null, hasSelection: false, generation: 0, lastAnchorMs: 0, builds: 0, buildMs: 0, truncated: false,
-    clickToken: 0, lastVerify: 0,
+    clickToken: 0, lastVerify: 0, agent: false,
   };
   let tools = null;
 
@@ -386,6 +386,7 @@ enum HighlightsScript {
     const reply = await post({ kind: 'hello', url });
     if (generation !== state.generation || strip(location.href) !== state.url || !reply) { return; }
     if (reply.scrollTo) { state.scrollTo = { id: reply.scrollTo, until: Date.now() + 20000 }; }
+    state.agent = !!reply.agent;
     setList(reply.key || null, reply.highlights || []);
   }
 
@@ -448,6 +449,11 @@ enum HighlightsScript {
       .dot { width: 15px; height: 15px; border-radius: 50%; border: 1.4px solid #151515; padding: 0; margin: 0;
         background: linear-gradient(var(--tint), var(--tint)), #fffdf8; cursor: pointer; }
       .dot:hover { transform: scale(1.15); }
+      .sep { width: 1px; height: 16px; background: currentColor; opacity: 0.35; margin: 0 2px; }
+      .agent { display: flex; align-items: center; gap: 3px; border: 0; background: none; color: inherit; padding: 1px 3px;
+        font: 600 12px -apple-system, system-ui, sans-serif; cursor: pointer; border-radius: 6px; }
+      .agent:hover { background: rgba(127,127,127,0.18); }
+      .agent svg { width: 15px; height: 15px; }
       @media (prefers-color-scheme: dark) { .bar { background: #1d1d1b; color: #f2f0e8; border-color: #f2f0e8; box-shadow: 3px 3px 0 0 rgba(242,240,232,0.4); } .dot { border-color: #f2f0e8; } }`;
 
   function ensureTools() {
@@ -476,6 +482,24 @@ enum HighlightsScript {
       dot.style.setProperty('--tint', COLOURS[c]);
       bar.appendChild(dot);
     }
+    // (2026-12-12) Send the selection to the Agent pane (only while agents are on).
+    const sep = document.createElement('span');
+    sep.className = 'sep';
+    const agent = document.createElement('button');
+    agent.className = 'agent';
+    agent.setAttribute('data-agent', '1');
+    agent.setAttribute('aria-label', 'Ask your agent about this');
+    agent.title = 'Ask your agent about this';
+    const bubble = document.createElement('span');
+    bubble.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true" width="15" height="15">'
+      + '<path d="M3 3.2 C 6 2.6, 10 2.6, 13.2 3.3 C 13.8 6, 13.7 8.2, 13 10.2 C 10.5 10.8, 8 10.8, 6.2 10.6 L 3.6 13 L 4.2 10.4 C 3 10.2, 2.6 9.8, 2.6 9.2 C 2.4 7.2, 2.5 5.2, 3 3.2 Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>'
+      + '<path d="M8 4.6 L 8.6 6.2 L 10.2 6.8 L 8.6 7.4 L 8 9 L 7.4 7.4 L 5.8 6.8 L 7.4 6.2 Z" fill="#c92a2a"/></svg>';
+    agent.appendChild(bubble.firstChild);
+    const word = document.createElement('span');
+    word.textContent = 'Ask';
+    agent.appendChild(word);
+    bar.appendChild(sep);
+    bar.appendChild(agent);
     root.appendChild(bar);
     root.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); }, true);
     root.addEventListener('click', (e) => {
@@ -483,7 +507,14 @@ enum HighlightsScript {
       e.stopPropagation();
       if (!e.isTrusted) { return; }
       const target = e.target && e.target.closest ? e.target.closest('button[data-color]') : null;
-      if (target) { create(target.getAttribute('data-color')); }
+      if (target) { create(target.getAttribute('data-color')); return; }
+      const ask = e.target && e.target.closest ? e.target.closest('button[data-agent]') : null;
+      if (ask) {
+        const sel = getSelection();
+        const text = sel && !sel.isCollapsed && !editableFocus() ? String(sel).slice(0, 8000) : '';
+        if (text.trim()) { post({ kind: 'agent', text, url: location.href, title: String(document.title || '').slice(0, 300) }); }
+        hideTools();
+      }
     }, true);
     (document.documentElement || document.body).appendChild(host);
     tools = { host, root };
@@ -501,7 +532,10 @@ enum HighlightsScript {
     const last = rects.length ? rects[rects.length - 1] : sel.getRangeAt(0).getBoundingClientRect();
     if (!last || (last.width === 0 && last.height === 0)) { hideTools(); return; }
     const t = ensureTools();
-    const width = 120, height = 28;
+    for (const el of t.root.querySelectorAll('.sep, .agent')) {
+      el.style.setProperty('display', state.agent ? '' : 'none');
+    }
+    const width = state.agent ? 170 : 120, height = 28;
     let left = Math.min(Math.max(4, last.right - width / 2), innerWidth - width - 4);
     let top = last.bottom + 8;
     if (top + height > innerHeight - 4) { top = Math.max(4, last.top - height - 8); }
@@ -534,7 +568,10 @@ enum HighlightsScript {
       const sel = getSelection();
       const has = !!(sel && sel.rangeCount && !sel.isCollapsed && String(sel).trim()) && !editableFocus();
       if (!has) { hideTools(); }
-      if (has !== state.hasSelection) { state.hasSelection = has; post({ kind: 'selection', has }); }
+      if (has !== state.hasSelection) {
+        state.hasSelection = has;
+        post({ kind: 'selection', has }).then((reply) => { if (reply && typeof reply.agent === 'boolean') { state.agent = reply.agent; } });
+      }
     }, 120);
   });
   document.addEventListener('mouseup', (e) => {
