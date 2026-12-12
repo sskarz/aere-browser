@@ -631,6 +631,7 @@ final class AgentPaneController {
         if let permission = chat?.permissionOption {
             card.permissionButton.isHidden = false
             card.permissionButton.title = Self.shortName(permission.currentName)
+            card.permissionButton.compactTitle = Self.shortName(permission.currentName).components(separatedBy: " ").first
             card.permissionButton.setAccessibilityValue(permission.currentValue)
             card.permissionButton.isBusy = chat?.changingOption == permission.id
         } else {
@@ -642,6 +643,7 @@ final class AgentPaneController {
         } else {
             card.optionsButton.isHidden = false
             card.optionsButton.title = others.prefix(2).map { Self.optionSummary($0) }.joined(separator: " · ")
+            card.optionsButton.compactTitle = others.prefix(2).map { Self.shortName($0.currentName).lowercased() }.joined(separator: " · ")
             card.optionsButton.setAccessibilityValue(others.map { "\($0.id)=\($0.currentValue)" }.joined(separator: ","))
             card.optionsButton.isBusy = others.contains { chat?.changingOption == $0.id }
         }

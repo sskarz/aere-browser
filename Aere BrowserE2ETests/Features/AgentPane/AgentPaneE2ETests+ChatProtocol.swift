@@ -98,7 +98,7 @@ extension AgentPaneE2ETests {
     static func tinyPNG(side: Int = 8) -> Data {
         let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8, samplesPerPixel: 4,
                                    hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
-        for x in 0..<side { for y in 0..<side { rep.setColor(.systemRed, atX: x, y: y) } }
+        for x in 0..<side { for y in 0..<side { rep.setColor(NSColor(srgbRed: 0.79, green: 0.16, blue: 0.16, alpha: 1), atX: x, y: y) } }
         return rep.representation(using: .png, properties: [:])!
     }
 

@@ -346,7 +346,9 @@ final class AgentPaneView: ScribbleDrawnView {
 
     private func placeMenu() {
         guard let menu = popUpMenu, let anchor = menuAnchor else { return }
-        let a = convert(anchor.bounds, from: anchor)
+        var a = convert(anchor.bounds, from: anchor)
+        // Menus from the composer rise above the whole card, clear of its files and tokens.
+        if anchor.isDescendant(of: composerCard) { a.origin.y = composerCard.frame.minY + 4; a.size.height = 0 }
         let width = min(menu.preferredWidth, bounds.width - 20)
         let height = min(menu.height(forWidth: width), max(80, a.minY - Self.headerHeight - 6))
         let x = min(max(8, a.minX - 4), bounds.width - width - 10)

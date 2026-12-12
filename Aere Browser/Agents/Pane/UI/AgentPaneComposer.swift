@@ -220,7 +220,11 @@ final class AgentPanePillButton: ScribbleDrawnButton {
     override var title: String { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
 
     private var labelFont: NSFont { AereTheme.nsBodyFont(size: 11.5, weight: .semibold) }
-    private var shown: String { isBusy ? "\(title)…" : title }
+    /// A shorter label for a tight bar ("high" for "Think: high"); used when `usesCompact`.
+    var compactTitle: String? { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
+    var usesCompact = false { didSet { if usesCompact != oldValue { invalidateIntrinsicContentSize(); needsDisplay = true } } }
+    private var label: String { usesCompact ? (compactTitle ?? title) : title }
+    private var shown: String { isBusy ? "\(label)…" : label }
 
     override var intrinsicContentSize: NSSize {
         let w = ceil((shown as NSString).size(withAttributes: [.font: labelFont]).width)
@@ -504,7 +508,12 @@ final class AgentPaneComposerView: FlippedDrawnView {
         stopButton.isHidden = !isTurnRunning
         action.frame = NSRect(x: right - side, y: barY + 1, width: side, height: side)
         let room = action.frame.minX - 8
-        for pill in [modelButton, permissionButton, optionsButton] where !pill.isHidden {
+        // A tight bar uses the short labels, the options pill first, then the permission pill.
+        let pills = [modelButton, permissionButton, optionsButton].filter { !$0.isHidden }
+        pills.forEach { $0.usesCompact = false }
+        func total() -> CGFloat { pills.reduce(0) { $0 + $1.intrinsicContentSize.width + 6 } }
+        for pill in [optionsButton, permissionButton] where !pill.isHidden && x + total() > room { pill.usesCompact = true }
+        for pill in pills {
             let w = min(pill.intrinsicContentSize.width, max(40, room - x))
             pill.frame = NSRect(x: x, y: barY + 3, width: w, height: AgentPanePillButton.height)
             x += w + 6
