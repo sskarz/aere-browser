@@ -120,7 +120,6 @@ extension SpaceSlideController {
         let stock = prepared.removeValue(forKey: side.key)
         if stock?.key == key { return stock }
         stock?.discard()
-        noteDiscarded()
         return nil
     }
 
@@ -154,7 +153,6 @@ extension SpaceSlideController {
     private func dropPrepared(_ side: Int) {
         guard let stock = prepared.removeValue(forKey: side) else { return }
         stock.discard()
-        noteDiscarded()
     }
 
     /// Builds the stock after `SpaceWarming.previewPrepareDelay` of quiet (a later call replaces an earlier one).

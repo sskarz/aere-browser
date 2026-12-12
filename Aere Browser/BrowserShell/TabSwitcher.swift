@@ -92,7 +92,6 @@ final class TabSwitcherController {
     private(set) var quickSwaps = 0
     private(set) var cancelled = 0
 
-    var isCardVisible: Bool { card != nil }
     var highlightedID: UUID? { isActive && items.indices.contains(index) ? items[index] : nil }
 
     // MARK: Session

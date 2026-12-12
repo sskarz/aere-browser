@@ -6,7 +6,7 @@
 //    • the selected tab of the Space on each side of the current one is kept loaded ("warm", at most two per window;
 //      woken `neighbourDelay` after a switch / restore so the current page's own load goes first);
 //    • when a swipe is claimed or a click / command slide begins, the target's selected tab is woken if it still
-//      isn't, and its live web view is put in the page card (`WebViewHostContainerView.beginSpacePreview`) so WebKit
+//      isn't, and its live web view is put in the page card (`WebViewHostContainerView.beginSpacePush`) so WebKit
 //      treats it as visible and paints it while the slide runs;
 //    • a warm neighbour is never hibernated by the idle sweep (`Workspace.warmItemIDs`) but is NOT counted as shown
 //      for memory pressure: `MemoryPressureUnloader` may still drop it, and no warming happens while macOS reports

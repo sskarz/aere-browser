@@ -315,7 +315,6 @@ final class BrowserRootView: NSView {
     private var findBarRun: AereMotion.Run?
     private var outgoingFindBar: FindBarView?
     private(set) var findBarBlendsStarted = 0
-    private(set) var findBarBlendsFinished = 0
     var isFindBarFadingOut: Bool { outgoingFindBar != nil }
 
     private func blendFindBar(_ bar: FindBarView, kind: AereMotion.Kind, fromOpacity: Float = 0) {
@@ -334,7 +333,6 @@ final class BrowserRootView: NSView {
         findBarRun = AereMotion.start(kind, plan: plan, steps: steps) { [weak self, weak bar] in
             guard let self else { return }
             self.findBarRun = nil
-            self.findBarBlendsFinished += 1
             if !appearing, let bar, self.outgoingFindBar === bar {
                 bar.removeFromSuperview()
                 bar.setAccessibilityHidden(false)

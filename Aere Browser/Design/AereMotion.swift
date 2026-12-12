@@ -44,7 +44,7 @@ enum AereMotion {
         /// A click / Command Bar Space switch (the whole slide).
         static let spaceSlide: TimeInterval = 0.18
         /// After a swipe is released: `settleBase + settleRange × distance left` (0.12 ... 0.25 s), shortened by the
-        /// release speed down to `settleFloor`.
+        /// release speed down to `spaceSettleFloor`.
         static let spaceSettleBase: TimeInterval = 0.12
         static let spaceSettleRange: TimeInterval = 0.13
         static let spaceSettleFloor: TimeInterval = 0.10
