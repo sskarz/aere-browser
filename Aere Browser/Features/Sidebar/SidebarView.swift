@@ -102,7 +102,9 @@ final class SidebarView: FlippedDrawnView {
     var menuProvider: ((SidebarMenuTarget) -> NSMenu?)?
 
     /// Height reserved at the top for the window header row.
-    var headerInset: CGFloat = 46 { didSet { needsLayout = true } }
+    /// (Shell memory) Only a change lays the sidebar out: the root view sets it on every one of its layout passes (a tab
+    /// switch, a load starting or ending), and each set laid out the whole sidebar, every row included, for nothing.
+    var headerInset: CGFloat = 46 { didSet { if headerInset != oldValue { needsLayout = true } } }
 
     let addressPill = AddressPillView()
     /// (2026-12-10) Developer mode: the port and the quick actions under the pill (hidden on other pages).
