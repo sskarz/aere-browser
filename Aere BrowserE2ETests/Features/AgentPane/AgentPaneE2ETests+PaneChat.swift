@@ -62,11 +62,11 @@ extension AgentPaneE2ETests {
         let toggle = try paneFind("aere.agentPane.activity.\(activityEntry.id)", in: window)
         paneClick(toggle, in: window)
         XCTAssertEqual(row.toggle.accessibilityValue() as? String, "expanded")
-        let details = try XCTUnwrap(driver.findView(identifier: "aere.agentPane.activityDetails.\(activityEntry.id)", in: window)
-                                    as? NSTextField)
-        XCTAssertTrue(details.stringValue.contains("read the page"))
-        XCTAssertTrue(details.stringValue.contains("heading “Fixture”"), "a tool's output shows when expanded")
-        XCTAssertTrue(details.stringValue.contains("Looking at the page."))
+        let details = try XCTUnwrap(driver.findView(identifier: "aere.agentPane.activityDetails.\(activityEntry.id)", in: window))
+        let detailsText = (details.accessibilityValue() as? String) ?? ""
+        XCTAssertTrue(detailsText.contains("read the page"))
+        XCTAssertTrue(detailsText.contains("heading “Fixture”"), "a tool's output shows when expanded")
+        XCTAssertTrue(detailsText.contains("Looking at the page."))
         XCTAssertTrue(paneTranscriptText(controller).contains("A: Done with tools."))
         let plan = try paneFind("aere.agentPane.plan", in: window)
         XCTAssertFalse(plan.isHidden)
@@ -166,7 +166,8 @@ extension AgentPaneE2ETests {
         let client = try await paneOpenChat(rig, in: controller, window: window)
         let pane = try paneView(controller)
         XCTAssertEqual(try paneFind("aere.agentPane.chip.page", in: window).accessibilityValue() as? String, "on")
-        XCTAssertTrue(pane.chipButtons[.history]?.isHidden ?? false, "no history chip unless allowed for this agent")
+        XCTAssertFalse(controller.agentPaneController.visibleChips.contains(.history), "no history chip unless allowed for this agent")
+        XCTAssertNil(try paneOpenMenu("add", in: window).row("aere.agentPane.chip.history"))
         for kind in ["pageText", "selection", "tabs"] {
             let chip = try paneFind("aere.agentPane.chip.\(kind)", in: window)
             XCTAssertEqual(chip.accessibilityValue() as? String, "off")
@@ -209,8 +210,9 @@ extension AgentPaneE2ETests {
 
         // History appears once Settings allows it for this agent.
         AgentPaneContext.setHistoryAllowed(true, for: .claude)
-        _ = await waitUntil(timeout: 2) { pane.chipButtons[.history]?.isHidden == false }
-        XCTAssertFalse(pane.chipButtons[.history]?.isHidden ?? true)
+        _ = await waitUntil(timeout: 2) { controller.agentPaneController.visibleChips.contains(.history) }
+        pane.closeMenu()
+        XCTAssertNotNil(try paneOpenMenu("add", in: window).row("aere.agentPane.chip.history"), "the history toggle shows")
     }
 
     func testPaneClosingEndsTheAgentProcessKeyAndSession() async throws {

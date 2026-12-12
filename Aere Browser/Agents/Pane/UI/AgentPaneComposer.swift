@@ -1,0 +1,551 @@
+//
+//  AgentPaneComposer.swift
+//  Aere Browser
+//
+//  (Agent pane redesign, "Notebook") The composer card at the bottom of the chat (`aere.agentPane.composerCard`):
+//
+//      [ file chips + context tokens ]            files attached / what goes with the message ("This tab ×")
+//      [ Ask Claude Code…               ]          the message (`aere.agentPane.composer`)
+//      (+)  [Opus 4.5 ⌄] [Auto ⌄] [Think: high ⌄] (↑)   add menu, model, permission mode, other options, Send / Stop
+//
+//  + (`aere.agentPane.add`) opens the add menu: Photos and files… (⌘U), Screenshot of this page, and the page context
+//  toggles (`aere.agentPane.chip.<kind>`). The model pill (`aere.agentPane.model`) and the options pill
+//  (`aere.agentPane.options`) show only what the agent itself offers (ACP session config options, Codex's model list);
+//  an agent that offers none shows neither. Files also come in by paste (⌘V of files or a picture) and by dropping
+//  them on the pane. Every control is an AppKit view tests press with real clicks.
+//
+
+import AereAgentKit
+import AppKit
+import Foundation
+import SwiftUI
+
+/// The message field: several lines; Return sends, ⇧Return (or ⌥Return) makes a new line; ⌘V of files or a picture
+/// attaches them instead of pasting text.
+final class AgentPaneComposerTextView: NSTextView {
+    var onSubmit: (() -> Void)?
+    /// Files or a picture pasted (the pasteboard is handed over; true when it was used).
+    var onPasteFiles: ((NSPasteboard) -> Bool)?
+    /// ⌘U: Photos and files…
+    var onAttachShortcut: (() -> Void)?
+    var placeholder = "" { didSet { needsDisplay = true } }
+
+    override func keyDown(with event: NSEvent) {
+        let isReturn = event.keyCode == 36 || event.keyCode == 76
+        let modifiers = event.modifierFlags.intersection([.shift, .option, .command, .control])
+        if isReturn, modifiers.isEmpty, !hasMarkedText() {
+            onSubmit?()
+            return
+        }
+        if isReturn, modifiers == .shift || modifiers == .option {
+            insertNewlineIgnoringFieldEditor(nil)
+            return
+        }
+        if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "u", let onAttachShortcut {
+            onAttachShortcut()
+            return
+        }
+        super.keyDown(with: event)
+    }
+
+    static func hasFiles(_ board: NSPasteboard) -> Bool {
+        board.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+    }
+
+    // Files dropped on the field attach (the text view would otherwise type their paths).
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        Self.hasFiles(sender.draggingPasteboard) && onPasteFiles != nil ? .copy : super.draggingEntered(sender)
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        Self.hasFiles(sender.draggingPasteboard) && onPasteFiles != nil ? .copy : super.draggingUpdated(sender)
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        if Self.hasFiles(sender.draggingPasteboard), let onPasteFiles { return onPasteFiles(sender.draggingPasteboard) }
+        return super.performDragOperation(sender)
+    }
+
+    override func paste(_ sender: Any?) {
+        let board = NSPasteboard.general
+        // Text wins when there is text (copying from a web page puts both text and a picture on the pasteboard).
+        let hasText = board.string(forType: .string)?.isEmpty == false
+        let hasFiles = Self.hasFiles(board)
+        if hasFiles || !hasText, onPasteFiles?(board) == true { return }
+        pasteAsPlainText(sender)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard string.isEmpty, !placeholder.isEmpty else { return }
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: font ?? AereTheme.nsBodyFont(size: 13),
+            .foregroundColor: AereTheme.Swatch.inkFaint.nsColor,
+        ]
+        let inset = textContainerInset
+        let pad = textContainer?.lineFragmentPadding ?? 0
+        (placeholder as NSString).draw(at: NSPoint(x: inset.width + pad, y: inset.height), withAttributes: attributes)
+    }
+
+    override func didChangeText() {
+        super.didChangeText()
+        needsDisplay = true
+    }
+}
+
+/// A round button with a drawn glyph: + (add), ↑ (send, ink), ■ (stop, red ring).
+final class AgentPaneRoundButton: ScribbleDrawnButton {
+    enum Glyph { case plus, send, stop }
+    var glyph: Glyph { didSet { needsDisplay = true } }
+    private var isHovering = false { didSet { if isHovering != oldValue { needsDisplay = true } } }
+    private var trackingArea: NSTrackingArea?
+    static let side: CGFloat = 28
+
+    init(glyph: Glyph, identifier: String, label: String) {
+        self.glyph = glyph
+        super.init(frame: NSRect(x: 0, y: 0, width: Self.side, height: Self.side))
+        isBordered = false
+        title = ""
+        setButtonType(.momentaryChange)
+        focusRingType = .none
+        refusesFirstResponder = true
+        ScribbleLabels.identify(self, identifier, label: label)
+        toolTip = label
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override var intrinsicContentSize: NSSize { NSSize(width: Self.side, height: Self.side) }
+    override var isEnabled: Bool { didSet { if isEnabled != oldValue { needsDisplay = true } } }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea { removeTrackingArea(trackingArea) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { isHovering = true }
+    override func mouseExited(with event: NSEvent) { isHovering = false }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let ink = AereTheme.Swatch.ink.cgColor(dark: dark)
+        let lift: CGFloat = isHighlighted ? 1 : (isHovering && isEnabled ? -0.5 : 0)
+        let circle = bounds.insetBy(dx: 2, dy: 2).offsetBy(dx: lift, dy: lift)
+        let seed = AereTheme.seed(for: identifier?.rawValue ?? "round")
+        ctx.saveGState()
+        if !isEnabled { ctx.setAlpha(0.35) }
+        switch glyph {
+        case .plus:
+            let ring = ScribblePen.loop(in: circle.insetBy(dx: 1, dy: 1), seed: seed, extraTurn: 0.05, tilt: 0, drift: 0.02).cgPath
+            if isHovering { ctx.addEllipse(in: circle); ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark)); ctx.fillPath() }
+            ctx.addPath(ring)
+            ctx.setStrokeColor(ink)
+            ctx.setLineWidth(1.5)
+            ctx.strokePath()
+            let c = CGPoint(x: circle.midX, y: circle.midY)
+            ctx.move(to: CGPoint(x: c.x - 5, y: c.y)); ctx.addLine(to: CGPoint(x: c.x + 5, y: c.y))
+            ctx.move(to: CGPoint(x: c.x, y: c.y - 5)); ctx.addLine(to: CGPoint(x: c.x, y: c.y + 5))
+            ctx.setLineWidth(1.8)
+            ctx.setLineCap(.round)
+            ctx.strokePath()
+        case .send:
+            ctx.addEllipse(in: circle)
+            ctx.setFillColor(ink)
+            ctx.fillPath()
+            let c = CGPoint(x: circle.midX, y: circle.midY)
+            let arrow = CGMutablePath()
+            arrow.move(to: CGPoint(x: c.x, y: c.y + 6))
+            arrow.addLine(to: CGPoint(x: c.x, y: c.y - 5.5))
+            arrow.move(to: CGPoint(x: c.x - 5, y: c.y - 0.5))
+            arrow.addLine(to: CGPoint(x: c.x, y: c.y - 5.5))
+            arrow.addLine(to: CGPoint(x: c.x + 5, y: c.y - 0.5))
+            ctx.addPath(arrow)
+            ctx.setStrokeColor(AereTheme.Swatch.onInk.cgColor(dark: dark))
+            ctx.setLineWidth(2)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+            ctx.strokePath()
+            if isHighlighted {
+                ctx.addPath(ScribblePen.loop(in: circle.insetBy(dx: -3, dy: -3), seed: seed).cgPath)
+                ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
+                ctx.setLineWidth(AereTheme.marker)
+                ctx.strokePath()
+            }
+        case .stop:
+            ctx.addEllipse(in: circle)
+            ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark))
+            ctx.fillPath()
+            ctx.addPath(ScribblePen.loop(in: circle, seed: seed, extraTurn: 0.08, tilt: 0, drift: 0.03).cgPath)
+            ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
+            ctx.setLineWidth(2)
+            ctx.strokePath()
+            let square = CGRect(x: circle.midX - 4.5, y: circle.midY - 4.5, width: 9, height: 9)
+            ctx.addPath(CGPath(roundedRect: square, cornerWidth: 2, cornerHeight: 2, transform: nil))
+            ctx.setFillColor(ink)
+            ctx.fillPath()
+        }
+        ctx.restoreGState()
+    }
+}
+
+/// A small pill that opens a menu: "Opus 4.5 ⌄", "Think: high ⌄".
+final class AgentPanePillButton: ScribbleDrawnButton {
+    private var isHovering = false { didSet { if isHovering != oldValue { needsDisplay = true } } }
+    private var trackingArea: NSTrackingArea?
+    /// Drawn with a red loop while its menu is open.
+    var isOpen = false { didSet { if isOpen != oldValue { needsDisplay = true } } }
+    /// "…" while a change is on its way to the agent.
+    var isBusy = false { didSet { if isBusy != oldValue { needsDisplay = true; invalidateIntrinsicContentSize() } } }
+    static let height: CGFloat = 24
+
+    init(identifier: String, label: String) {
+        super.init(frame: .zero)
+        isBordered = false
+        setButtonType(.momentaryChange)
+        focusRingType = .none
+        refusesFirstResponder = true
+        ScribbleLabels.identify(self, identifier, label: label)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override var title: String { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
+
+    private var labelFont: NSFont { AereTheme.nsBodyFont(size: 11.5, weight: .semibold) }
+    /// A shorter label for a tight bar ("high" for "Think: high"); used when `usesCompact`.
+    var compactTitle: String? { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
+    var usesCompact = false { didSet { if usesCompact != oldValue { invalidateIntrinsicContentSize(); needsDisplay = true } } }
+    private var label: String { usesCompact ? (compactTitle ?? title) : title }
+    private var shown: String { isBusy ? "\(label)…" : label }
+
+    override var intrinsicContentSize: NSSize {
+        let w = ceil((shown as NSString).size(withAttributes: [.font: labelFont]).width)
+        return NSSize(width: w + 30, height: Self.height)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea { removeTrackingArea(trackingArea) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { isHovering = true }
+    override func mouseExited(with event: NSEvent) { isHovering = false }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let box = bounds.insetBy(dx: 1, dy: 1.5)
+        let seed = AereTheme.seed(for: identifier?.rawValue ?? "pill")
+        let shape = ScribblePen.roughRoundedRect(box, radius: box.height / 2, seed: seed, wobble: 0.4, outline: true).cgPath
+        if isHovering || isOpen || isHighlighted {
+            ctx.addPath(CGPath(roundedRect: box, cornerWidth: box.height / 2, cornerHeight: box.height / 2, transform: nil))
+            ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark))
+            ctx.fillPath()
+        }
+        ctx.addPath(shape)
+        ctx.setStrokeColor((isOpen ? AereTheme.Swatch.accent : AereTheme.Swatch.inkFaint).cgColor(dark: dark))
+        ctx.setLineWidth(isOpen ? 1.6 : 1.2)
+        ctx.strokePath()
+        let color = (isEnabled ? AereTheme.Swatch.ink : AereTheme.Swatch.inkFaint).resolved(dark: dark)
+        // Cut with "…" before the chevron when the bar gives the pill less than its natural width.
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingTail
+        let attributes: [NSAttributedString.Key: Any] = [.font: labelFont, .foregroundColor: color, .paragraphStyle: style]
+        let size = (shown as NSString).size(withAttributes: attributes)
+        let textRect = NSRect(x: 10, y: (bounds.height - size.height) / 2, width: max(0, bounds.width - 30), height: size.height)
+        (shown as NSString).draw(with: textRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attributes)
+        // Chevron.
+        let x = bounds.width - 15, y = bounds.height / 2 - 1.5
+        ctx.move(to: CGPoint(x: x, y: y))
+        ctx.addLine(to: CGPoint(x: x + 3.5, y: y + 3.5))
+        ctx.addLine(to: CGPoint(x: x + 7, y: y))
+        ctx.setStrokeColor(AereTheme.Swatch.inkSecondary.cgColor(dark: dark))
+        ctx.setLineWidth(1.4)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        ctx.strokePath()
+    }
+}
+
+/// A context token in the composer ("This tab ×"): what goes with the next message. × turns it off.
+final class AgentPaneTokenView: FlippedDrawnView {
+    let kind: AgentPaneChipKind
+    let removeButton = NSButton(title: "", target: nil, action: nil)
+    private let text = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 11, weight: .semibold), selectable: false)
+    var onRemove: ((AgentPaneChipKind) -> Void)?
+    static let height: CGFloat = 22
+
+    init(kind: AgentPaneChipKind) {
+        self.kind = kind
+        super.init(frame: .zero)
+        text.stringValue = kind.title
+        text.maximumNumberOfLines = 1
+        addSubview(text)
+        ScribbleLabels.identify(self, "aere.agentPane.token.\(kind.rawValue)", label: kind.title)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        removeButton.isBordered = false
+        removeButton.attributedTitle = NSAttributedString(string: "×", attributes: [
+            .font: AereTheme.nsBodyFont(size: 12, weight: .bold), .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor,
+        ])
+        removeButton.target = self
+        removeButton.action = #selector(removePressed)
+        removeButton.refusesFirstResponder = true
+        ScribbleLabels.identify(removeButton, "aere.agentPane.token.\(kind.rawValue).remove", label: "Don't send \(kind.title)")
+        addSubview(removeButton)
+        toolTip = Self.help(kind)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    static func help(_ kind: AgentPaneChipKind) -> String {
+        switch kind {
+        case .page: return "Sends this tab's title and address"
+        case .pageText: return "Sends the page's text with the next message"
+        case .selection: return "Sends what's selected on the page with the next message"
+        case .tabs: return "Sends the titles and addresses of this window's tabs with the next message"
+        case .history: return "Sends your recent history with each message"
+        }
+    }
+
+    var preferredWidth: CGFloat { ceil(text.attributedStringValue.size().width) + 44 }
+
+    @objc private func removePressed() { onRemove?(kind) }
+
+    override func layout() {
+        super.layout()
+        text.frame = NSRect(x: 22, y: 3, width: max(0, bounds.width - 40), height: 16)
+        removeButton.frame = NSRect(x: bounds.width - 18, y: 3, width: 14, height: 16)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let box = bounds.insetBy(dx: 0.75, dy: 0.75)
+        ctx.addPath(CGPath(roundedRect: box, cornerWidth: 6, cornerHeight: 6, transform: nil))
+        ctx.setFillColor(AereTheme.Swatch.paper.cgColor(dark: dark))
+        ctx.fillPath()
+        ctx.addPath(CGPath(roundedRect: box, cornerWidth: 6, cornerHeight: 6, transform: nil))
+        ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
+        ctx.setLineWidth(1.1)
+        ctx.strokePath()
+        // A tiny glyph: a tab outline for the page kinds, lines for text kinds.
+        let g = CGRect(x: 7, y: 6, width: 10, height: 10)
+        ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
+        ctx.setLineWidth(1.3)
+        ctx.setLineCap(.round)
+        switch kind {
+        case .page, .tabs:
+            ctx.addRect(g)
+            ctx.move(to: CGPoint(x: g.minX, y: g.minY + 3))
+            ctx.addLine(to: CGPoint(x: g.maxX, y: g.minY + 3))
+        case .pageText, .selection, .history:
+            for i in 0..<3 {
+                let y = g.minY + 1.5 + CGFloat(i) * 3.5
+                ctx.move(to: CGPoint(x: g.minX, y: y))
+                ctx.addLine(to: CGPoint(x: g.maxX - (i == 2 ? 3 : 0), y: y))
+            }
+        }
+        ctx.strokePath()
+    }
+}
+
+/// The composer card.
+final class AgentPaneComposerView: FlippedDrawnView {
+    let scroll = NSScrollView()
+    let textView: AgentPaneComposerTextView
+    let addButton = AgentPaneRoundButton(glyph: .plus, identifier: "aere.agentPane.add", label: "Add files, a screenshot or page context")
+    let modelButton = AgentPanePillButton(identifier: "aere.agentPane.model", label: "Model")
+    let permissionButton = AgentPanePillButton(identifier: "aere.agentPane.permissions", label: "Permissions")
+    let optionsButton = AgentPanePillButton(identifier: "aere.agentPane.options", label: "Options")
+    let sendButton = AgentPaneRoundButton(glyph: .send, identifier: "aere.agentPane.send", label: "Send")
+    let stopButton = AgentPaneRoundButton(glyph: .stop, identifier: "aere.agentPane.stop", label: "Stop (esc)")
+    let hint = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 10), swatch: .inkFaint, selectable: false)
+    private(set) var fileChips: [AgentPaneFileChip] = []
+    private(set) var tokens: [AgentPaneTokenView] = []
+    var onRemoveFile: ((UUID) -> Void)? { didSet { fileChips.forEach { $0.onRemove = onRemoveFile } } }
+    var onRemoveToken: ((AgentPaneChipKind) -> Void)?
+    var isTurnRunning = false { didSet { if isTurnRunning != oldValue { needsLayout = true } } }
+    /// A file is being dragged over the pane: the card shows "Drop to attach".
+    var isDropTarget = false { didSet { if isDropTarget != oldValue { needsDisplay = true } } }
+
+    private static let pad: CGFloat = 10
+    private static let barHeight: CGFloat = 34
+
+    override init(frame frameRect: NSRect) {
+        let storage = NSTextStorage()
+        let layout = NSLayoutManager()
+        storage.addLayoutManager(layout)
+        let container = NSTextContainer(size: NSSize(width: 200, height: CGFloat.greatestFiniteMagnitude))
+        container.widthTracksTextView = true
+        layout.addTextContainer(container)
+        textView = AgentPaneComposerTextView(frame: .zero, textContainer: container)
+        super.init(frame: frameRect)
+        ScribbleLabels.identify(self, "aere.agentPane.composerCard", label: "Message composer")
+
+        textView.isRichText = false
+        textView.importsGraphics = false
+        textView.allowsUndo = true
+        textView.font = AereTheme.nsBodyFont(size: 13)
+        textView.textColor = AereTheme.Swatch.ink.nsColor
+        textView.insertionPointColor = AereTheme.Swatch.accent.nsColor
+        textView.drawsBackground = false
+        textView.isAutomaticQuoteSubstitutionEnabled = false
+        textView.isAutomaticDashSubstitutionEnabled = false
+        textView.isAutomaticTextReplacementEnabled = false
+        textView.textContainerInset = NSSize(width: 2, height: 4)
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.autoresizingMask = [.width]
+        textView.minSize = NSSize(width: 0, height: 0)
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        ScribbleLabels.identify(textView, "aere.agentPane.composer", label: "Message")
+        scroll.documentView = textView
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.borderType = .noBorder
+        hint.alignment = .right
+        hint.maximumNumberOfLines = 1
+        ScribbleLabels.identify(hint, "aere.agentPane.chipHint", label: "What goes with the message")
+        [scroll, addButton, modelButton, permissionButton, optionsButton, hint, sendButton, stopButton].forEach(addSubview)
+        modelButton.isHidden = true
+        permissionButton.isHidden = true
+        optionsButton.isHidden = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    // MARK: Content
+
+    func setFiles(_ files: [AgentPaneAttachment]) {
+        let ids = files.map(\.id)
+        guard ids != fileChips.map(\.attachment.id) else { return }
+        fileChips.forEach { $0.removeFromSuperview() }
+        fileChips = files.enumerated().map { index, file in
+            let chip = AgentPaneFileChip(attachment: file, identifier: "aere.agentPane.file.\(index)", removable: true)
+            chip.onRemove = onRemoveFile
+            addSubview(chip)
+            return chip
+        }
+        needsLayout = true
+    }
+
+    func setTokens(_ kinds: [AgentPaneChipKind]) {
+        guard kinds != tokens.map(\.kind) else { return }
+        tokens.forEach { $0.removeFromSuperview() }
+        tokens = kinds.map { kind in
+            let token = AgentPaneTokenView(kind: kind)
+            token.onRemove = { [weak self] kind in self?.onRemoveToken?(kind) }
+            addSubview(token)
+            return token
+        }
+        needsLayout = true
+    }
+
+    // MARK: Layout
+
+    private func textHeight(_ width: CGFloat) -> CGFloat {
+        guard let lm = textView.layoutManager, let container = textView.textContainer else { return 22 }
+        if abs(container.size.width - width) > 0.5 { container.size = NSSize(width: width, height: .greatestFiniteMagnitude) }
+        lm.ensureLayout(for: container)
+        return min(160, max(22, lm.usedRect(for: container).height + 8))
+    }
+
+    private func attachmentsHeight(_ width: CGFloat, apply: Bool) -> CGFloat {
+        var y: CGFloat = 0
+        if !fileChips.isEmpty {
+            y += AgentPaneFileChip.flow(fileChips, width: width, alignRight: false, origin: NSPoint(x: Self.pad, y: Self.pad + 4),
+                                        apply: apply) + 6
+        }
+        if !tokens.isEmpty {
+            var x: CGFloat = 0
+            var rowY = y
+            for token in tokens {
+                let w = min(width, token.preferredWidth)
+                if x > 0, x + w > width { x = 0; rowY += AgentPaneTokenView.height + 5 }
+                if apply { token.frame = NSRect(x: Self.pad + x, y: Self.pad + rowY, width: w, height: AgentPaneTokenView.height) }
+                x += w + 5
+            }
+            y = rowY + AgentPaneTokenView.height + 6
+        }
+        return y
+    }
+
+    func height(forWidth width: CGFloat) -> CGFloat {
+        let inner = max(40, width - 2 * Self.pad - AereTheme.compactShadowOffset)
+        return Self.pad + attachmentsHeight(inner, apply: false) + textHeight(inner) + Self.barHeight + 4
+            + AereTheme.compactShadowOffset
+    }
+
+    override func layout() {
+        super.layout()
+        let off = AereTheme.compactShadowOffset
+        let inner = max(40, bounds.width - 2 * Self.pad - off)
+        var y = Self.pad + attachmentsHeight(inner, apply: true)
+        let th = textHeight(inner)
+        scroll.frame = NSRect(x: Self.pad - 2, y: y, width: inner + 4, height: th)
+        textView.frame.size.width = scroll.contentSize.width
+        y += th
+        let barY = bounds.height - off - Self.barHeight + 2
+        let side = AgentPaneRoundButton.side
+        addButton.frame = NSRect(x: Self.pad - 4, y: barY + 1, width: side, height: side)
+        var x = addButton.frame.maxX + 6
+        let right = bounds.width - off - Self.pad + 4
+        let action = isTurnRunning ? stopButton : sendButton
+        sendButton.isHidden = isTurnRunning
+        stopButton.isHidden = !isTurnRunning
+        action.frame = NSRect(x: right - side, y: barY + 1, width: side, height: side)
+        let room = action.frame.minX - 8
+        // A tight bar uses the short labels, the options pill first, then the permission pill.
+        let pills = [modelButton, permissionButton, optionsButton].filter { !$0.isHidden }
+        pills.forEach { $0.usesCompact = false }
+        func total() -> CGFloat { pills.reduce(0) { $0 + $1.intrinsicContentSize.width + 6 } }
+        for pill in [optionsButton, permissionButton] where !pill.isHidden && x + total() > room { pill.usesCompact = true }
+        for pill in pills {
+            let w = min(pill.intrinsicContentSize.width, max(40, room - x))
+            pill.frame = NSRect(x: x, y: barY + 3, width: w, height: AgentPanePillButton.height)
+            x += w + 6
+        }
+        let hintWidth = max(0, room - x)
+        hint.isHidden = hintWidth < 50 || hint.stringValue.isEmpty
+        hint.frame = NSRect(x: x, y: barY + 9, width: hintWidth, height: 14)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let off = AereTheme.compactShadowOffset
+        let rect = NSRect(x: 0, y: 0, width: bounds.width - off, height: bounds.height - off)
+        let seed = AereTheme.seed(for: "aere.agentPane.composerCard")
+        ScribbleCardPainter.drawCard(ctx, rect: rect, seed: seed, dark: dark, radius: 12, offset: off, lineWidth: AereTheme.line * 0.9)
+        if isDropTarget {
+            let inner = rect.insetBy(dx: 5, dy: 5)
+            ctx.addPath(CGPath(roundedRect: inner, cornerWidth: 9, cornerHeight: 9, transform: nil))
+            ctx.setFillColor(AereTheme.Swatch.accent.cgColor(dark: dark).copy(alpha: 0.08) ?? AereTheme.Swatch.accent.cgColor(dark: dark))
+            ctx.fillPath()
+            ctx.addPath(CGPath(roundedRect: inner, cornerWidth: 9, cornerHeight: 9, transform: nil))
+            ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
+            ctx.setLineWidth(1.6)
+            ctx.setLineDash(phase: 0, lengths: [5, 4])
+            ctx.strokePath()
+            ctx.setLineDash(phase: 0, lengths: [])
+            let text = "Drop to attach" as NSString
+            let attributes: [NSAttributedString.Key: Any] = [.font: AgentPaneWorkingView.handFont,
+                                                             .foregroundColor: AereTheme.Swatch.accent.resolved(dark: dark)]
+            let size = text.size(withAttributes: attributes)
+            text.draw(at: NSPoint(x: inner.midX - size.width / 2, y: inner.minY + 8), withAttributes: attributes)
+        }
+    }
+}

@@ -118,9 +118,9 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(activity.tools.last?.status, .completed, "updates of kept calls still merge")
         chat.flush()
         paneClick(try paneFind("aere.agentPane.activity.\(activityEntry.id)", in: window), in: window)
-        let details = try XCTUnwrap(driver.findView(identifier: "aere.agentPane.activityDetails.\(activityEntry.id)", in: window)
-                                    as? NSTextField)
-        XCTAssertTrue(details.stringValue.hasPrefix("… 800 earlier tool calls not shown"), String(details.stringValue.prefix(80)))
+        let details = try XCTUnwrap(driver.findView(identifier: "aere.agentPane.activityDetails.\(activityEntry.id)", in: window))
+        let detailsText = (details.accessibilityValue() as? String) ?? ""
+        XCTAssertTrue(detailsText.hasPrefix("… 800 earlier tool calls not shown"), String(detailsText.prefix(80)))
         XCTAssertTrue(qaReplies(chat).last == "tools done")
 
         // 400 × (thought + tool, answer) = 800 rows: the oldest go in batches, one note says so, the view matches.
@@ -153,7 +153,10 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(bidi.contains("**bold**"))
         XCTAssertTrue(bidi.contains("\u{1F469}\u{200D}\u{1F4BB}"), "emoji sequences keep their joiner")
         let agentRow = try XCTUnwrap(pane.transcript.rows.last as? AgentPaneAgentRow)
-        XCTAssertEqual(agentRow.text.stringValue, bidi, "the label draws the cleaned text")
+        XCTAssertEqual(agentRow.text, bidi, "the row holds the cleaned text")
+        let drawn = agentRow.markdown.renderedText
+        XCTAssertTrue(drawn.contains("<script>alert(1)</script>"), "HTML-looking text is drawn as typed: \(drawn)")
+        XCTAssertFalse(drawn.contains("\u{202E}"))
         let thoughtActivity = chat.entries.last { if case .activity = $0.kind { true } else { false } }
         if case .activity(let thinking)? = thoughtActivity?.kind {
             XCTAssertLessThanOrEqual(thinking.thought.utf16.count, AgentPaneChat.maxThoughtCharacters)

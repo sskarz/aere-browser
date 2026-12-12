@@ -3,9 +3,10 @@
 //  Aere Browser
 //
 //  (M18 Phase 5, pane-ui) One browser window's Agent pane: opening / closing it (⇧⌘A, View ▸ Agent Pane, the Command
-//  Bar, the monitor's Expand / Take over), the chat it holds, the context chips, the permission card, Esc, the Watch
-//  tab (the agent tab's live web view, borrowed from the agent window's pane and given back), and other agents'
-//  sessions as condensed rows.
+//  Bar, the monitor's Expand / Take over), the chat it holds, the composer (files from + / ⌘U / paste / drop, a page
+//  screenshot, the page context tokens, the model and options menus), the permission card, Esc, the Watch tab (the
+//  agent tab's live web view, borrowed from the agent window's pane and given back), and other agents' sessions as
+//  condensed rows.
 //
 //  Rules: a private window has no pane (refused with a page notice); nothing starts until the pane is open AND the
 //  person picks an agent; with Agents off the pane only says so; closing the chat, the pane or the window, or turning
@@ -136,13 +137,35 @@ final class AgentPaneController {
         pane.sendButton.action = #selector(sendPressed)
         pane.stopButton.target = self
         pane.stopButton.action = #selector(stopPressed)
-        for (_, chip) in pane.chipButtons {
-            chip.target = self
-            chip.action = #selector(chipPressed(_:))
+        let card = pane.composerCard
+        card.addButton.target = self
+        card.addButton.action = #selector(addPressed)
+        card.modelButton.target = self
+        card.modelButton.action = #selector(modelPressed)
+        card.optionsButton.target = self
+        card.optionsButton.action = #selector(optionsPressed)
+        card.permissionButton.target = self
+        card.permissionButton.action = #selector(permissionsPressed)
+        card.onRemoveFile = { [weak self] id in
+            self?.chat?.attachments.remove(id)
+            self?.refreshChips()
+        }
+        card.onRemoveToken = { [weak self] kind in
+            self?.chipsOn.remove(kind)
+            self?.refreshChips()
         }
         pane.composer.onSubmit = { [weak self] in self?.sendFromComposer() }
+        pane.composer.onAttachShortcut = { [weak self] in self?.chooseFiles() }
+        pane.composer.onPasteFiles = { [weak self] board in self?.attach(from: board) ?? false }
+        pane.onDropFiles = { [weak self] board in self?.attach(from: board) ?? false }
+        pane.onMenuClosed = { [weak self] in self?.openMenuName = nil }
         pane.composer.delegate = composerDelegate
-        composerDelegate.onChange = { [weak pane] in pane?.composerDidChange() }
+        composerDelegate.onChange = { [weak self, weak pane] in
+            pane?.composerDidChange()
+            self?.refreshCommandMenu()
+        }
+        pane.empty.onSuggestion = { [weak self] prompt in self?.sendSuggestion(prompt) }
+        pane.transcript.onOpenLink = { [weak self] url in self?.openLink(url) }
         return pane
     }
 
@@ -228,8 +251,9 @@ final class AgentPaneController {
         if let chat {
             pane.mode = .chat
             pane.titleLabel.stringValue = chat.choice.displayName
-            pane.transcript.reload(chat.entries)
+            pane.transcript.reload(chat.entries, chat: ObjectIdentifier(chat))
             pane.plan.show(chat.plan)
+            refreshEmpty()
         } else {
             pane.mode = .chooser
             pane.titleLabel.stringValue = "Agent"
@@ -285,7 +309,7 @@ final class AgentPaneController {
             pane.composer.placeholder = "Ask \(name)…"
         case .running:
             pane.statusLabel.stringValue = "working · \(Self.elapsed(chat?.turnStartedAt))"
-            pane.composer.placeholder = "Ask \(name)…"
+            pane.composer.placeholder = "Steer \(name) after this turn…"
         case .failed(let why):
             pane.statusLabel.stringValue = AgentAttentionCaption.singleLine(why, limit: 60)
             pane.composer.placeholder = "Start a new chat to try again"
@@ -294,6 +318,8 @@ final class AgentPaneController {
         }
         pane.statusLabel.setAccessibilityValue(statusValue)
         pane.sendButton.isEnabled = chat?.phase == .ready
+        refreshWorking()
+        refreshEmpty()
         if running, statusTimer == nil {
             statusTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.refreshPhase() }
@@ -429,6 +455,9 @@ final class AgentPaneController {
         view?.setPermissionCard(nil)
         view?.isTurnRunning = false
         view?.plan.show([])
+        view?.closeMenu()
+        view?.transcript.setWorking(phrase: nil, seconds: nil)
+        view?.composerCard.setFiles([])
         refreshSessions()
     }
 
@@ -437,8 +466,15 @@ final class AgentPaneController {
         switch change {
         case .entries(let indexes):
             pane.transcript.apply(chat.entries, changed: indexes)
+            refreshEmpty()
+            refreshWorking()
         case .reloaded:
-            pane.transcript.reload(chat.entries)
+            pane.transcript.reload(chat.entries, chat: ObjectIdentifier(chat))
+            refreshEmpty()
+            refreshWorking()
+        case .options:
+            refreshChips()
+            if let name = openMenuName, name != "add" { reopenMenu(name) }
         case .phase:
             refreshPhase()
             refreshSessions()
@@ -461,8 +497,39 @@ final class AgentPaneController {
             } else {
                 pane.setPermissionCard(nil)
             }
+            refreshWorking()
         }
     }
+
+    /// The working mark under the last row: what the agent does now and the seconds so far.
+    private func refreshWorking() {
+        guard let pane = view else { return }
+        guard let chat, chat.isRunning else {
+            pane.transcript.setWorking(phrase: nil, seconds: nil)
+            return
+        }
+        let seconds = chat.turnStartedAt.map { max(0, Int(Date().timeIntervalSince($0))) }
+        pane.transcript.setWorking(phrase: chat.workingLabel, seconds: seconds)
+    }
+
+    /// The empty chat's suggestions show until the first message.
+    private func refreshEmpty() {
+        guard let pane = view else { return }
+        guard let chat else { pane.showsEmpty = false; return }
+        pane.showsEmpty = chat.entries.isEmpty
+        if pane.showsEmpty { pane.empty.show(agentName: chat.choice.displayName, canSend: chat.phase == .ready) }
+    }
+
+    /// A link in an answer opens in a new tab beside the chat (web and mail links only; the renderer drops the rest).
+    func openLink(_ url: URL) {
+        guard let scheme = url.scheme?.lowercased(), ["http", "https", "mailto"].contains(scheme) else { return }
+        openedLinks += 1
+        if scheme == "mailto" { NSWorkspace.shared.open(url); return }
+        browser?.openTab(url: url, inBackground: false)
+    }
+
+    /// Links opened from answers (tests).
+    private(set) var openedLinks = 0
 
     // MARK: Sending
 
@@ -472,8 +539,11 @@ final class AgentPaneController {
     /// Return in the composer / Send.
     func sendFromComposer() {
         guard let pane = view, let chat, let browser, !isSending else { return }
-        let text = pane.composer.string.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, chat.phase == .ready else { return }
+        var text = pane.composer.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasFiles = !chat.attachments.pending.isEmpty
+        guard !text.isEmpty || hasFiles, chat.phase == .ready else { return }
+        if text.isEmpty { text = chat.attachments.pending.count == 1 ? "Take a look at this file." : "Take a look at these files." }
+        pane.closeMenu()
         isSending = true
         let chips = visibleChips.filter { chipsOn.contains($0) }
         let embedded = chat.agentInfo?.acceptsEmbeddedContext ?? false
@@ -490,6 +560,7 @@ final class AgentPaneController {
                     AgentPaneContext.audit(gathered, session: session, agentName: chat.choice.displayName)
                 }
                 self.view?.composer.string = ""
+                self.view?.composer.needsDisplay = true
                 self.view?.composerDidChange()
                 self.chipsOn = self.chipsOn.filter { !$0.isOneShot }
                 self.refreshChips()
@@ -506,6 +577,11 @@ final class AgentPaneController {
     /// Esc in this window: cancels a running turn when the pane has the focus or its permission card is up. True when
     /// it was used.
     func handleEscape() -> Bool {
+        // An open menu closes first.
+        if isOpen, let pane = view, pane.popUpMenu != nil {
+            pane.closeMenu()
+            return true
+        }
         guard isOpen, let pane = view, let chat, chat.isRunning else { return false }
         let responder = browser?.window?.firstResponder as? NSView
         let focused = responder.map { $0.isDescendant(of: pane) } ?? false
@@ -524,26 +600,347 @@ final class AgentPaneController {
         return kinds
     }
 
-    @objc private func chipPressed(_ sender: ScribbleNSButton) {
-        guard let pane = view, let kind = pane.chipButtons.first(where: { $0.value === sender })?.key else { return }
+    /// Turns one kind of page context on or off (the add menu's toggles).
+    func toggleChip(_ kind: AgentPaneChipKind) {
+        guard visibleChips.contains(kind) else { return }
         if chipsOn.contains(kind) { chipsOn.remove(kind) } else { chipsOn.insert(kind) }
         refreshChips()
     }
 
+    /// The composer: files waiting, context tokens, the hint, the model and options pills.
     private func refreshChips() {
         guard let pane = view else { return }
+        let card = pane.composerCard
         let visible = visibleChips
         let on = chipsOn.intersection(visible)
-        var hint: String
-        if on.isEmpty {
-            hint = "Sends only what you type"
-        } else if on == [.page] {
-            hint = "Sends this tab's title + address"
+        card.setTokens(visible.filter { on.contains($0) })
+        card.setFiles(chat?.attachments.pending ?? [])
+        var hint = ""
+        if on.isEmpty, chat?.attachments.pending.isEmpty ?? true { hint = "only what you type" }
+        if browser?.isIncognito == true { hint = "nothing from private windows" }
+        card.hint.stringValue = hint
+        // Model and options: only what the agent itself offers.
+        if let model = chat?.modelOption, !model.choices.isEmpty {
+            card.modelButton.isHidden = false
+            card.modelButton.title = Self.shortName(model.currentName)
+            card.modelButton.setAccessibilityValue(model.currentValue)
+            card.modelButton.isBusy = chat?.changingOption == model.id
         } else {
-            hint = "Sends " + AgentPaneChipKind.allCases.filter { on.contains($0) }.map { $0.title.lowercased() }.joined(separator: ", ")
+            card.modelButton.isHidden = true
         }
-        if browser?.isIncognito == true { hint = "Nothing from private windows" }
-        pane.setChips(visible: visible, on: on, hint: hint)
+        if let permission = chat?.permissionOption {
+            card.permissionButton.isHidden = false
+            card.permissionButton.title = Self.shortName(permission.currentName)
+            card.permissionButton.compactTitle = Self.shortName(permission.currentName).components(separatedBy: " ").first
+            card.permissionButton.setAccessibilityValue(permission.currentValue)
+            card.permissionButton.isBusy = chat?.changingOption == permission.id
+        } else {
+            card.permissionButton.isHidden = true
+        }
+        let others = chat?.otherOptions.filter { $0.isBoolean || !$0.choices.isEmpty } ?? []
+        if others.isEmpty {
+            card.optionsButton.isHidden = true
+        } else {
+            card.optionsButton.isHidden = false
+            card.optionsButton.title = others.prefix(2).map { Self.optionSummary($0) }.joined(separator: " · ")
+            card.optionsButton.compactTitle = others.prefix(2).map { Self.shortName($0.currentName).lowercased() }.joined(separator: " · ")
+            card.optionsButton.setAccessibilityValue(others.map { "\($0.id)=\($0.currentValue)" }.joined(separator: ","))
+            card.optionsButton.isBusy = others.contains { chat?.changingOption == $0.id }
+        }
+        card.needsLayout = true
+        pane.composerDidChange()
+    }
+
+    /// "Claude Opus 4.5 (recommended)" → "Claude Opus 4.5".
+    static func shortName(_ name: String) -> String {
+        var out = name
+        if let paren = out.range(of: " (") { out = String(out[..<paren.lowerBound]) }
+        return AgentAttentionCaption.singleLine(out, limit: 28)
+    }
+
+    /// "Thinking: high", "Ask first", "Fast: on".
+    static func optionSummary(_ option: AgentChatConfigOption) -> String {
+        if option.isBoolean { return "\(shortName(option.name)): \(option.currentValue == "true" ? "on" : "off")" }
+        switch option.category {
+        case "thought_level": return "Think: \(shortName(option.currentName).lowercased())"
+        case "mode": return shortName(option.currentName)
+        default: return "\(shortName(option.name)): \(shortName(option.currentName))"
+        }
+    }
+
+    // MARK: Menus (add, model, options)
+
+    /// The menu open now (`add`, `model`, `options`), nil when none (tests).
+    private(set) var openMenuName: String?
+    /// Choice rows of the open menu → (option, value).
+    private var menuChoices: [String: (option: String, value: String)] = [:]
+
+    @objc private func addPressed() { toggleMenu("add") }
+    @objc private func modelPressed() { toggleMenu("model") }
+    @objc private func optionsPressed() { toggleMenu("options") }
+    @objc private func permissionsPressed() { toggleMenu("permissions") }
+
+    private func toggleMenu(_ name: String) {
+        if openMenuName == name { view?.closeMenu(); return }
+        reopenMenu(name)
+    }
+
+    private func reopenMenu(_ name: String) {
+        guard let pane = view, chat != nil else { return }
+        let items: [AgentPaneMenuItem]
+        let anchor: NSView
+        switch name {
+        case "add": items = addMenuItems(); anchor = pane.composerCard.addButton
+        case "model": items = modelMenuItems(); anchor = pane.composerCard.modelButton
+        case "permissions": items = permissionMenuItems(); anchor = pane.composerCard.permissionButton
+        case "commands": items = commandMenuItems(); anchor = pane.composerCard
+        default: items = optionsMenuItems(); anchor = pane.composerCard.optionsButton
+        }
+        if openMenuName == name, let menu = pane.popUpMenu {
+            menu.setItems(items)
+            pane.needsLayout = true
+            return
+        }
+        let menu = AgentPaneMenuView(name: name, items: items)
+        menu.onPick = { [weak self] item in self?.menuPicked(item) }
+        pane.openMenu(menu, from: anchor)
+        openMenuName = name
+    }
+
+    private func addMenuItems() -> [AgentPaneMenuItem] {
+        let canAdd = (chat?.attachments.pending.count ?? 0) < AgentPaneAttachmentStore.maxFiles
+        let images = chat?.agentInfo?.acceptsImages ?? true
+        var items: [AgentPaneMenuItem] = [
+            AgentPaneMenuItem(kind: .action, id: "aere.agentPane.add.files", title: "Photos and files…",
+                              detail: images ? nil : "\(chat?.choice.displayName ?? "This agent") gets the file's path, not the picture",
+                              shortcut: "⌘U", isEnabled: canAdd),
+            AgentPaneMenuItem(kind: .action, id: "aere.agentPane.add.screenshot", title: "Screenshot of this page",
+                              isEnabled: canAdd && browser?.isIncognito != true && browser?.selectedTab is WebKitTab),
+            .heading("Page context"),
+        ]
+        if browser?.isIncognito == true {
+            items.append(.note("Nothing is sent from private windows."))
+        }
+        for kind in visibleChips {
+            items.append(AgentPaneMenuItem(kind: .toggle, id: kind.identifier, title: kind.title, detail: AgentPaneTokenView.help(kind),
+                                           isOn: chipsOn.contains(kind)))
+        }
+        return items
+    }
+
+    private func modelMenuItems() -> [AgentPaneMenuItem] {
+        menuChoices = [:]
+        guard let option = chat?.modelOption else { return [] }
+        var items: [AgentPaneMenuItem] = [.heading(option.name.isEmpty ? "Model" : option.name)]
+        var group: String?
+        for (index, choice) in option.choices.enumerated() {
+            if let g = choice.group, g != group { items.append(.heading(g)); group = g }
+            let id = "aere.agentPane.option.\(option.id).\(index)"
+            menuChoices[id] = (option.id, choice.value)
+            items.append(AgentPaneMenuItem(kind: .choice, id: id, title: choice.name, detail: choice.description,
+                                           isOn: choice.value == option.currentValue, isEnabled: chat?.changingOption == nil))
+        }
+        items.append(.note("Your pick is kept for \(chat?.choice.displayName ?? "this agent")'s next chats."))
+        return items
+    }
+
+    // MARK: Slash commands (the agent's own, as in its terminal)
+
+    /// The agent's commands that start with what's typed after "/" (nil when the message isn't a bare "/word").
+    private var commandQuery: String? {
+        guard let text = view?.composer.string, text.hasPrefix("/"), !text.contains(" "), !text.contains("\n") else { return nil }
+        return String(text.dropFirst()).lowercased()
+    }
+
+    private var matchingCommands: [AgentChatCommand] {
+        guard let query = commandQuery else { return [] }
+        return (chat?.commands ?? []).filter { query.isEmpty || $0.name.lowercased().hasPrefix(query) }.prefix(30).map { $0 }
+    }
+
+    /// Typing "/" lists the agent's own commands above the composer; a click fills the command in.
+    private func refreshCommandMenu() {
+        guard let pane = view else { return }
+        let matches = matchingCommands
+        if matches.isEmpty {
+            if openMenuName == "commands" { pane.closeMenu() }
+            return
+        }
+        if openMenuName == nil || openMenuName == "commands" { reopenMenu("commands") }
+    }
+
+    private func commandMenuItems() -> [AgentPaneMenuItem] {
+        var items: [AgentPaneMenuItem] = [.heading("\(chat?.choice.displayName ?? "Agent") commands")]
+        for command in matchingCommands {
+            items.append(AgentPaneMenuItem(kind: .action, id: "aere.agentPane.command.\(command.name)", title: "/" + command.name,
+                                           detail: command.description.isEmpty ? command.hint : command.description))
+        }
+        return items
+    }
+
+    private func permissionMenuItems() -> [AgentPaneMenuItem] {
+        menuChoices = [:]
+        guard let option = chat?.permissionOption else { return [] }
+        var items: [AgentPaneMenuItem] = [.heading(option.name.isEmpty ? "Permissions" : option.name)]
+        for (index, choice) in option.choices.enumerated() {
+            let id = "aere.agentPane.option.\(option.id).\(index)"
+            menuChoices[id] = (option.id, choice.value)
+            items.append(AgentPaneMenuItem(kind: .choice, id: id, title: choice.name, detail: choice.description,
+                                           isOn: choice.value == option.currentValue, isEnabled: chat?.changingOption == nil))
+        }
+        let start = AgentPanePermissionDefault.current
+        items.append(.note("For this chat. New chats start in \(start.title) (Settings ▸ AI Agents)."))
+        return items
+    }
+
+    private func optionsMenuItems() -> [AgentPaneMenuItem] {
+        menuChoices = [:]
+        var items: [AgentPaneMenuItem] = []
+        for option in chat?.otherOptions ?? [] {
+            if option.isBoolean {
+                let id = "aere.agentPane.option.\(option.id)"
+                menuChoices[id] = (option.id, option.currentValue == "true" ? "false" : "true")
+                items.append(AgentPaneMenuItem(kind: .toggle, id: id, title: option.name, detail: option.description,
+                                               isOn: option.currentValue == "true", isEnabled: chat?.changingOption == nil))
+                continue
+            }
+            guard !option.choices.isEmpty else { continue }
+            items.append(.heading(Self.optionHeading(option)))
+            for (index, choice) in option.choices.enumerated() {
+                let id = "aere.agentPane.option.\(option.id).\(index)"
+                menuChoices[id] = (option.id, choice.value)
+                items.append(AgentPaneMenuItem(kind: .choice, id: id, title: choice.name, detail: choice.description,
+                                               isOn: choice.value == option.currentValue, isEnabled: chat?.changingOption == nil))
+            }
+        }
+        return items
+    }
+
+    static func optionHeading(_ option: AgentChatConfigOption) -> String {
+        switch option.category {
+        case "thought_level": return "Thinking"
+        case "mode": return option.name.isEmpty ? "Mode" : option.name
+        default: return option.name.isEmpty ? option.id : option.name
+        }
+    }
+
+    private func menuPicked(_ item: AgentPaneMenuItem) {
+        guard let pane = view else { return }
+        switch item.id {
+        case "aere.agentPane.add.files":
+            pane.closeMenu()
+            chooseFiles()
+        case "aere.agentPane.add.screenshot":
+            pane.closeMenu()
+            attachScreenshot()
+        default:
+            if item.id.hasPrefix("aere.agentPane.command.") {
+                let name = String(item.id.dropFirst("aere.agentPane.command.".count))
+                pane.closeMenu()
+                pane.composer.string = "/\(name) "
+                pane.composer.needsDisplay = true
+                pane.composerDidChange()
+                browserWindowFocus(pane.composer)
+                return
+            }
+            if let kind = AgentPaneChipKind.allCases.first(where: { $0.identifier == item.id }) {
+                toggleChip(kind)
+                reopenMenu("add")  // toggles keep the menu open
+            } else if let pick = menuChoices[item.id] {
+                chat?.setOption(pick.option, value: pick.value)
+                if item.kind == .toggle { reopenMenu(openMenuName ?? "options") } else { pane.closeMenu() }
+            }
+        }
+    }
+
+    // MARK: Attachments
+
+    /// Tests: what the file panel returns (the panel itself isn't shown).
+    static var testFilePanelResult: [URL]?
+
+    /// + ▸ Photos and files… / ⌘U.
+    func chooseFiles() {
+        guard let chat, let window = browser?.window else { return }
+        if let urls = Self.testFilePanelResult {
+            attach(urls: urls)
+            return
+        }
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.resolvesAliases = true
+        panel.message = "Choose photos or files for \(chat.choice.displayName)"
+        panel.prompt = "Attach"
+        panel.beginSheetModal(for: window) { [weak self, weak panel] response in
+            MainActor.assumeIsolated {
+                guard response == .OK, let urls = panel?.urls else { return }
+                self?.attach(urls: urls)
+            }
+        }
+    }
+
+    /// Attaches files (copies them into the chat's own folder). Problems show as one notice.
+    func attach(urls: [URL]) {
+        guard let chat else { return }
+        var problems: [String] = []
+        for url in urls {
+            do { try chat.attachments.add(fileURL: url) } catch {
+                problems.append((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+                if case AgentPaneAttachmentStore.Refusal.tooMany = error { break }
+            }
+        }
+        if let first = problems.first { browser?.rootView.pageNotice.show(first, kind: .problem) }
+        refreshChips()
+        view.map { browserWindowFocus($0.composer) }
+    }
+
+    /// A paste or a drop: file URLs, else a picture. True when something was attached.
+    @discardableResult
+    func attach(from board: NSPasteboard) -> Bool {
+        guard let chat, chat.phase != .closed else { return false }
+        let found = AgentPaneAttachmentStore.readFiles(from: board)
+        if !found.urls.isEmpty {
+            attach(urls: found.urls)
+            return true
+        }
+        guard !found.images.isEmpty else { return false }
+        for (data, ext) in found.images {
+            do {
+                try chat.attachments.add(data: data, name: "Pasted image.\(ext)", mimeType: "image/\(ext)")
+            } catch {
+                browser?.rootView.pageNotice.show((error as? LocalizedError)?.errorDescription ?? error.localizedDescription, kind: .problem)
+            }
+        }
+        refreshChips()
+        return true
+    }
+
+    /// + ▸ Screenshot of this page: the visible page as a PNG.
+    func attachScreenshot() {
+        guard let browser, !browser.isIncognito, let tab = browser.selectedTab as? WebKitTab else { return }
+        let host = tab.state.url?.host() ?? "page"
+        tab.snapshot(width: 1440) { [weak self] data in
+            guard let self, let chat = self.chat else { return }
+            guard let data else {
+                self.browser?.rootView.pageNotice.show("Couldn't take a screenshot of this page.", kind: .problem)
+                return
+            }
+            do {
+                try chat.attachments.add(data: data, name: "Screenshot of \(AgentPaneAttachmentStore.cleanName(host)).png", mimeType: "image/png")
+            } catch {
+                self.browser?.rootView.pageNotice.show((error as? LocalizedError)?.errorDescription ?? error.localizedDescription, kind: .problem)
+            }
+            self.refreshChips()
+        }
+    }
+
+    /// The empty chat's suggestion: sent as typed, with this tab.
+    private func sendSuggestion(_ prompt: String) {
+        guard let pane = view, chat?.phase == .ready else { return }
+        if prompt.lowercased().contains("selection") { chipsOn.insert(.selection) }
+        chipsOn.insert(.page)
+        pane.composer.string = prompt
+        sendFromComposer()
     }
 
     // MARK: Other agents' sessions + the Watch tab
@@ -753,6 +1150,8 @@ enum AgentPaneFeature {
     /// Called once from `AgentSessionsFeature.install()`: one settings observer, no work while Agents is off.
     static func install() {
         guard observer == nil else { return }
+        // Files a crashed or force-quit run left behind for its chats.
+        AgentPaneAttachmentStore.removeLeftovers()
         observer = NotificationCenter.default.addObserver(forName: AereSettings.agentsEnabledDidChange, object: nil,
                                                           queue: .main) { note in
             let on = (note.userInfo?["enabled"] as? Bool) ?? AereSettings.shared.agentsEnabled

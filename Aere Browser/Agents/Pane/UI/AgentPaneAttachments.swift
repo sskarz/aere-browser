@@ -1,0 +1,216 @@
+//
+//  AgentPaneAttachments.swift
+//  Aere Browser
+//
+//  (Chat redesign, 2026-12-12) Files the person adds to a message: picked with + ▸ Photos and files, dropped on the
+//  pane, pasted into the composer, or a screenshot of the current page. Each is copied into the chat's own folder
+//  (`<Caches>/<storage folder>/Agent Attachments/<chat>/`, 0700) so the agent reads Aere's copy, never the original,
+//  and the folder goes when the chat closes (and leftovers from a crash at the next launch).
+//
+//  Limits: 10 files a message, 50 MB a file, regular files only (no folders, devices or packages). Images up to 5 MB
+//  travel inline to agents that see images; small UTF-8 text files (256 KB) as embedded text; anything else as a link
+//  to the copy (see `AgentChatContent.attachment`).
+//
+
+import AereAgentKit
+import AppKit
+import Foundation
+import UniformTypeIdentifiers
+
+/// One attached file (the copy).
+struct AgentPaneAttachment: Identifiable, Equatable {
+    let id: UUID
+    var name: String
+    var mimeType: String
+    var byteCount: Int
+    var fileURL: URL
+    var thumbnail: NSImage?
+
+    var isImage: Bool { mimeType.hasPrefix("image/") }
+
+    static func == (a: AgentPaneAttachment, b: AgentPaneAttachment) -> Bool {
+        a.id == b.id && a.name == b.name && a.fileURL == b.fileURL && a.byteCount == b.byteCount
+    }
+
+    /// The prompt block (reads the copy: the image's bytes, or a small text file's text).
+    func content() -> AgentChatContent {
+        var imageData: Data?
+        var text: String?
+        if isImage, byteCount <= AgentChatAttachment.maxInlineImageBytes {
+            imageData = try? Data(contentsOf: fileURL)
+        } else if !isImage, byteCount <= AgentChatAttachment.maxInlineTextBytes, Self.looksLikeText(mimeType: mimeType),
+                  let data = try? Data(contentsOf: fileURL), !data.contains(0), let string = String(data: data, encoding: .utf8) {
+            text = string
+        }
+        return .attachment(AgentChatAttachment(fileURL: fileURL, name: name, mimeType: mimeType, byteCount: byteCount,
+                                               imageData: imageData, text: text))
+    }
+
+    static func looksLikeText(mimeType: String) -> Bool {
+        if mimeType.hasPrefix("text/") { return true }
+        return ["application/json", "application/xml", "application/javascript", "application/x-sh", "application/x-yaml",
+                "application/toml", "application/sql", "application/x-swift"].contains(mimeType)
+    }
+
+    /// A short size for people ("240 KB").
+    var sizeText: String { ByteCountFormatter.string(fromByteCount: Int64(byteCount), countStyle: .file) }
+
+    /// The kind for people ("PNG", "PDF", "Swift").
+    var kindText: String {
+        let ext = (name as NSString).pathExtension
+        return ext.isEmpty ? (isImage ? "Image" : "File") : ext.uppercased()
+    }
+}
+
+@MainActor
+final class AgentPaneAttachmentStore {
+    static let maxFiles = 10
+    static let maxFileBytes = 50 * 1024 * 1024
+
+    enum Refusal: LocalizedError, Equatable {
+        case tooMany, tooBig(String), notAFile(String), unreadable(String)
+        var errorDescription: String? {
+            switch self {
+            case .tooMany: return "One message can carry up to \(AgentPaneAttachmentStore.maxFiles) files."
+            case .tooBig(let name): return "\(name) is over 50 MB, too big to attach."
+            case .notAFile(let name): return "\(name) is a folder or a special file; attach the files inside it instead."
+            case .unreadable(let name): return "Aere couldn't read \(name)."
+            }
+        }
+    }
+
+    /// Waiting to be sent with the next message.
+    private(set) var pending: [AgentPaneAttachment] = []
+    private var folderURL: URL?
+    private let chatID = UUID()
+
+    static var rootFolder: URL {
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory
+        return caches.appendingPathComponent(AereBuildIdentity.current.storageFolderName, isDirectory: true)
+            .appendingPathComponent("Agent Attachments", isDirectory: true)
+    }
+
+    /// Removes every chat folder (at launch: none can be in use yet).
+    static func removeLeftovers() {
+        try? FileManager.default.removeItem(at: rootFolder)
+    }
+
+    private func folder() throws -> URL {
+        if let folderURL { return folderURL }
+        let url = Self.rootFolder.appendingPathComponent(chatID.uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        folderURL = url
+        return url
+    }
+
+    /// A name not yet used in the folder ("shot.png", "shot 2.png").
+    private func freeURL(for name: String) throws -> URL {
+        let folder = try folder()
+        let clean = Self.cleanName(name)
+        let base = (clean as NSString).deletingPathExtension
+        let ext = (clean as NSString).pathExtension
+        var candidate = folder.appendingPathComponent(clean)
+        var n = 2
+        while FileManager.default.fileExists(atPath: candidate.path) {
+            candidate = folder.appendingPathComponent(ext.isEmpty ? "\(base) \(n)" : "\(base) \(n).\(ext)")
+            n += 1
+        }
+        return candidate
+    }
+
+    /// A file name safe to write: no slashes, no leading dot, no control characters, at most 120 characters.
+    static func cleanName(_ name: String) -> String {
+        var out = String(name.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) && $0 != "/" && $0 != ":" }
+            .map(Character.init))
+        while out.hasPrefix(".") { out.removeFirst() }
+        out = out.trimmingCharacters(in: .whitespaces)
+        if out.isEmpty { out = "Attachment" }
+        if out.count > 120 {
+            let ext = (out as NSString).pathExtension
+            out = String(out.prefix(100)) + (ext.isEmpty ? "" : ".\(ext)")
+        }
+        return out
+    }
+
+    static func mimeType(forName name: String) -> String {
+        let ext = (name as NSString).pathExtension
+        if let type = UTType(filenameExtension: ext) {
+            if let mime = type.preferredMIMEType { return mime }
+            if type.conforms(to: .sourceCode) || type.conforms(to: .plainText) { return "text/plain" }
+        }
+        return "application/octet-stream"
+    }
+
+    /// Copies a file the person picked or dropped.
+    @discardableResult
+    func add(fileURL source: URL) throws -> AgentPaneAttachment {
+        guard pending.count < Self.maxFiles else { throw Refusal.tooMany }
+        let name = source.lastPathComponent
+        let values = try? source.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .isPackageKey])
+        guard values?.isRegularFile == true, values?.isPackage != true else { throw Refusal.notAFile(name) }
+        if let size = values?.fileSize, size > Self.maxFileBytes { throw Refusal.tooBig(name) }
+        guard let data = try? Data(contentsOf: source, options: [.mappedIfSafe]) else { throw Refusal.unreadable(name) }
+        guard data.count <= Self.maxFileBytes else { throw Refusal.tooBig(name) }
+        return try add(data: data, name: name, mimeType: Self.mimeType(forName: name))
+    }
+
+    /// Writes bytes Aere has (a pasted image, a page screenshot).
+    @discardableResult
+    func add(data: Data, name: String, mimeType: String) throws -> AgentPaneAttachment {
+        guard pending.count < Self.maxFiles else { throw Refusal.tooMany }
+        guard data.count <= Self.maxFileBytes else { throw Refusal.tooBig(name) }
+        let url = try freeURL(for: name)
+        try data.write(to: url, options: [.withoutOverwriting])
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        var attachment = AgentPaneAttachment(id: UUID(), name: url.lastPathComponent, mimeType: mimeType, byteCount: data.count,
+                                             fileURL: url, thumbnail: nil)
+        if attachment.isImage, let image = NSImage(data: data) { attachment.thumbnail = Self.thumbnail(image) }
+        pending.append(attachment)
+        return attachment
+    }
+
+    /// A small copy for the composer and the transcript (so a 40 MB photo isn't kept in memory).
+    static func thumbnail(_ image: NSImage, side: CGFloat = 120) -> NSImage {
+        let size = image.size
+        guard size.width > 0, size.height > 0 else { return image }
+        let scale = min(1, side / max(size.width, size.height))
+        let target = NSSize(width: max(1, size.width * scale), height: max(1, size.height * scale))
+        return NSImage(size: target, flipped: false) { rect in
+            image.draw(in: rect, from: .zero, operation: .copy, fraction: 1)
+            return true
+        }
+    }
+
+    func remove(_ id: UUID) {
+        guard let index = pending.firstIndex(where: { $0.id == id }) else { return }
+        let gone = pending.remove(at: index)
+        try? FileManager.default.removeItem(at: gone.fileURL)
+    }
+
+    /// The files go with a message: they stay on disk (the agent may read them later in the chat) but leave `pending`.
+    func takePending() -> [AgentPaneAttachment] {
+        defer { pending = [] }
+        return pending
+    }
+
+    /// The chat ended: its folder goes.
+    func removeAll() {
+        pending = []
+        if let folderURL { try? FileManager.default.removeItem(at: folderURL) }
+        folderURL = nil
+    }
+
+    /// What the pasteboard (a paste or a drop) offers as files: file URLs, else image data. Plain text is not a file.
+    static func readFiles(from pasteboard: NSPasteboard) -> (urls: [URL], images: [(Data, String)]) {
+        let urls = (pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+        if !urls.isEmpty { return (urls, []) }
+        if let png = pasteboard.data(forType: .png) { return ([], [(png, "png")]) }
+        if let tiff = pasteboard.data(forType: .tiff), let rep = NSBitmapImageRep(data: tiff),
+           let png = rep.representation(using: .png, properties: [:]) {
+            return ([], [(png, "png")])
+        }
+        return ([], [])
+    }
+
+    static let pasteboardTypes: [NSPasteboard.PasteboardType] = [.fileURL, .png, .tiff]
+}

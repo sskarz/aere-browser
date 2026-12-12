@@ -117,6 +117,118 @@ nonisolated public enum AgentChatContent: Sendable, Equatable {
     /// A context chip: an embedded resource (ACP `resource` with `uri` + `text`), or plain text with a header for
     /// agents that don't accept embedded context.
     case resource(uri: String, title: String, mimeType: String, text: String)
+    /// (Chat redesign) A file the person attached (picked, dropped, pasted, or a screenshot of the page). The pane has
+    /// already copied it into the chat's own attachments folder (`fileURL`). Each client sends the best form its agent
+    /// takes: an image block when the agent sees images, the text as an embedded resource for a small text file, else
+    /// a link to the file (ACP `resource_link`, codex `mention` / `localImage`) the agent can open itself.
+    case attachment(AgentChatAttachment)
+}
+
+/// A file attached to a prompt (see `AgentChatContent.attachment`).
+nonisolated public struct AgentChatAttachment: Sendable, Equatable {
+    /// The copy in the chat's attachments folder (always a regular file Aere wrote).
+    public var fileURL: URL
+    /// The name people saw ("Screenshot 2026-12-12.png").
+    public var name: String
+    public var mimeType: String
+    public var byteCount: Int
+    /// The bytes of an image (≤ `maxInlineImageBytes`), so a client can send it inline without reading the disk.
+    public var imageData: Data?
+    /// The text of a small text file (≤ `maxInlineTextBytes`, valid UTF-8).
+    public var text: String?
+
+    public nonisolated static let maxInlineImageBytes = 5 * 1024 * 1024
+    public nonisolated static let maxInlineTextBytes = 256 * 1024
+
+    public init(fileURL: URL, name: String, mimeType: String, byteCount: Int, imageData: Data? = nil, text: String? = nil) {
+        self.fileURL = fileURL
+        self.name = name
+        self.mimeType = mimeType
+        self.byteCount = byteCount
+        self.imageData = imageData
+        self.text = text
+    }
+
+    public var isImage: Bool { mimeType.hasPrefix("image/") }
+
+    /// For agents that take neither form: one line that names the file and where it is.
+    public var textFallback: String {
+        "[Attached file: \(name) (\(mimeType), \(byteCount) bytes) at \(fileURL.path)]"
+    }
+}
+
+/// (Chat redesign) One setting the agent offers for its session: the model, the mode (ask / plan / auto), the thinking
+/// level, or anything else it lists. From ACP's session config options (or the older `models` / `modes` fields) and
+/// codex's `model/list`. The pane shows the `model` one as the composer's model pill and the rest in its menu.
+nonisolated public struct AgentChatConfigOption: Sendable, Equatable, Identifiable {
+    public struct Choice: Sendable, Equatable, Identifiable {
+        public var value: String
+        public var name: String
+        public var description: String?
+        /// A heading the agent grouped this choice under (ACP option groups), or nil.
+        public var group: String?
+        public var id: String { value }
+        public init(value: String, name: String, description: String? = nil, group: String? = nil) {
+            self.value = value
+            self.name = name
+            self.description = description
+            self.group = group
+        }
+    }
+
+    public var id: String
+    public var name: String
+    /// ACP category: `model`, `mode`, `thought_level`, `model_config`, or nil / anything else.
+    public var category: String?
+    public var description: String?
+    /// The current value (for a boolean option "true" / "false").
+    public var currentValue: String
+    /// Empty for a boolean option.
+    public var choices: [Choice]
+    public var isBoolean: Bool
+
+    public init(id: String, name: String, category: String? = nil, description: String? = nil, currentValue: String,
+                choices: [Choice], isBoolean: Bool = false) {
+        self.id = id
+        self.name = name
+        self.category = category
+        self.description = description
+        self.currentValue = currentValue
+        self.choices = choices
+        self.isBoolean = isBoolean
+    }
+
+    public var currentName: String {
+        if isBoolean { return currentValue == "true" ? "On" : "Off" }
+        return choices.first { $0.value == currentValue }?.name ?? currentValue
+    }
+
+    public var isModel: Bool { category == "model" || (category == nil && (id == "model" || id == "models")) }
+}
+
+/// (Chat redesign) A slash command the agent offers (ACP `available_commands_update`).
+nonisolated public struct AgentChatCommand: Sendable, Equatable {
+    public var name: String
+    public var description: String
+    /// What to type after the name, or nil.
+    public var hint: String?
+    public init(name: String, description: String, hint: String? = nil) {
+        self.name = name
+        self.description = description
+        self.hint = hint
+    }
+}
+
+/// (Chat redesign) A file change a tool call made (ACP `diff` content, codex `fileChange`).
+nonisolated public struct AgentChatDiff: Sendable, Equatable {
+    public var path: String
+    public var oldText: String?
+    public var newText: String
+    public init(path: String, oldText: String?, newText: String) {
+        self.path = path
+        self.oldText = oldText
+        self.newText = newText
+    }
 }
 
 nonisolated public enum AgentChatToolStatus: String, Sendable, Equatable {
@@ -135,14 +247,21 @@ nonisolated public struct AgentChatToolCall: Sendable, Equatable {
     public var detail: String?
     /// The call's output as text (capped at 16 KB), shown only when expanded.
     public var output: String?
+    /// (Chat redesign) File changes, at most 8, each text capped at 16 KB.
+    public var diffs: [AgentChatDiff]
+    /// (Chat redesign) Files the call touches (ACP `locations`), at most 20.
+    public var paths: [String]
 
-    public init(id: String, title: String, kind: String, status: AgentChatToolStatus, detail: String? = nil, output: String? = nil) {
+    public init(id: String, title: String, kind: String, status: AgentChatToolStatus, detail: String? = nil, output: String? = nil,
+                diffs: [AgentChatDiff] = [], paths: [String] = []) {
         self.id = id
         self.title = title
         self.kind = kind
         self.status = status
         self.detail = detail
         self.output = output
+        self.diffs = diffs
+        self.paths = paths
     }
 }
 
@@ -207,6 +326,10 @@ nonisolated public enum AgentChatEvent: Sendable, Equatable {
     case toolCallUpdate(AgentChatToolCall)
     case plan([AgentChatPlanEntry])
     case permissionRequest(AgentChatPermissionRequest)
+    /// (Chat redesign) The session's settings (the whole list, each time it changes).
+    case configOptions([AgentChatConfigOption])
+    /// (Chat redesign) The agent's slash commands (the whole list).
+    case commands([AgentChatCommand])
     /// The current prompt's turn ended.
     case turnEnded(AgentChatStopReason)
     /// Something went wrong that the person should see (one line, already cleaned); the chat may continue.
@@ -239,4 +362,85 @@ public protocol AgentChatClient: AnyObject, Sendable {
     func cancel() async
     /// Ends the process (see the file header). Idempotent.
     func close() async
+    /// (Chat redesign) Changes one of the session's settings (`AgentChatConfigOption.id`, a choice's value, or "true" /
+    /// "false"). Returns the whole list as it is now (also sent as a `.configOptions` event). Throws when the agent
+    /// refuses; the old value then stays.
+    func setConfigOption(_ id: String, value: String) async throws -> [AgentChatConfigOption]
+}
+
+extension AgentChatClient {
+    /// Clients without settings (test doubles) refuse every change.
+    public func setConfigOption(_ id: String, value: String) async throws -> [AgentChatConfigOption] {
+        throw AgentChatError.protocolError("This agent has no settings to change.")
+    }
+}
+
+/// (Chat redesign) Reading ACP's session config options (and the older `models` / `modes` session fields) into
+/// `AgentChatConfigOption`s. Strict and bounded: at most 24 options of at most 200 choices, names cut to one line.
+nonisolated public enum AgentChatConfigParsing {
+    public static let maxOptions = 24
+    public static let maxChoices = 200
+
+    /// `configOptions` of a `session/new` answer, a `session/set_config_option` answer or a `config_option_update`.
+    public static func options(_ raw: Any?) -> [AgentChatConfigOption] {
+        guard let list = raw as? [[String: Any]] else { return [] }
+        return list.prefix(maxOptions).compactMap(option)
+    }
+
+    static func option(_ object: [String: Any]) -> AgentChatConfigOption? {
+        guard let id = object["id"] as? String, !id.isEmpty else { return nil }
+        let name = AgentChatText.line((object["name"] as? String) ?? id)
+        let type = (object["type"] as? String) ?? "select"
+        let category = object["category"] as? String
+        let description = (object["description"] as? String).map(AgentChatText.line)
+        if type == "boolean" {
+            let on = (object["currentValue"] as? Bool) ?? ((object["currentValue"] as? String) == "true")
+            return AgentChatConfigOption(id: id, name: name, category: category, description: description,
+                                         currentValue: on ? "true" : "false", choices: [], isBoolean: true)
+        }
+        var choices: [AgentChatConfigOption.Choice] = []
+        for entry in object["options"] as? [[String: Any]] ?? [] {
+            if let nested = entry["options"] as? [[String: Any]] {
+                // A group: {group, name, options:[…]}.
+                let group = (entry["name"] as? String).map(AgentChatText.line) ?? (entry["group"] as? String)
+                for item in nested { if let choice = choice(item, group: group) { choices.append(choice) } }
+            } else if let choice = choice(entry, group: nil) {
+                choices.append(choice)
+            }
+            if choices.count >= maxChoices { break }
+        }
+        let current = (object["currentValue"] as? String) ?? choices.first?.value ?? ""
+        guard !choices.isEmpty else { return nil }
+        return AgentChatConfigOption(id: id, name: name, category: category, description: description,
+                                     currentValue: current, choices: Array(choices.prefix(maxChoices)))
+    }
+
+    private static func choice(_ object: [String: Any], group: String?) -> AgentChatConfigOption.Choice? {
+        guard let value = (object["value"] as? String) ?? (object["id"] as? String) ?? (object["modelId"] as? String),
+              !value.isEmpty else { return nil }
+        return .init(value: value, name: AgentChatText.line((object["name"] as? String) ?? value),
+                     description: (object["description"] as? String).map { AgentChatText.line($0) }, group: group)
+    }
+
+    /// The older `models: {availableModels:[{modelId,name,description}], currentModelId}` session field.
+    public static func legacyModels(_ raw: Any?) -> AgentChatConfigOption? {
+        guard let object = raw as? [String: Any], let list = object["availableModels"] as? [[String: Any]] else { return nil }
+        let choices = list.prefix(maxChoices).compactMap { choice($0, group: nil) }
+        guard !choices.isEmpty else { return nil }
+        return AgentChatConfigOption(id: legacyModelID, name: "Model", category: "model",
+                                     currentValue: (object["currentModelId"] as? String) ?? choices[0].value, choices: choices)
+    }
+
+    /// The older `modes: {availableModes:[{id,name,description}], currentModeId}` session field.
+    public static func legacyModes(_ raw: Any?) -> AgentChatConfigOption? {
+        guard let object = raw as? [String: Any], let list = object["availableModes"] as? [[String: Any]] else { return nil }
+        let choices = list.prefix(maxChoices).compactMap { choice($0, group: nil) }
+        guard !choices.isEmpty else { return nil }
+        return AgentChatConfigOption(id: legacyModeID, name: "Mode", category: "mode",
+                                     currentValue: (object["currentModeId"] as? String) ?? choices[0].value, choices: choices)
+    }
+
+    /// Ids Aere gives the older fields (never sent to the agent as config ids).
+    public static let legacyModelID = "aere.legacy.model"
+    public static let legacyModeID = "aere.legacy.mode"
 }

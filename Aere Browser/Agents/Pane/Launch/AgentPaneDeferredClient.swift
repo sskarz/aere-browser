@@ -109,6 +109,11 @@ nonisolated final class AgentPaneDeferredClient: AgentChatClient, @unchecked Sen
         await current?.cancel()
     }
 
+    func setConfigOption(_ id: String, value: String) async throws -> [AgentChatConfigOption] {
+        guard let client = current else { throw AgentChatError.protocolError("start() first.") }
+        return try await client.setConfigOption(id, value: value)
+    }
+
     func close() async {
         lock.withLock { closedBeforeStart = true }
         if let client = current { await client.close() }

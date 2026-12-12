@@ -9,7 +9,7 @@ Code: `Aere AgentKit/` (`AgentChatProcess`, `AgentRPCChannel`, `ACPClient`, `Cod
 ### Protocols
 
 - **ACP** (protocol 1, JSON-RPC 2.0 over stdio): `initialize` (client capabilities, no terminal), `session/new` (cwd + the MCP server), `session/prompt` (text blocks, `resource` blocks when the agent says `embeddedContext`, else a text block with a header), `session/update` (message / thought chunks, tool calls merged by id, plan), `session/request_permission` (answered `selected` / `cancelled`), `session/cancel`, `fs/read_text_file` / `fs/write_text_file`. `auth_required` (-32000) maps to `notSignedIn`; an agent that exits at once with a "not logged in" line on stderr does too.
-- **codex app-server** (JSONL, no `jsonrpc` member): `initialize` + `initialized`, `account/read` (no account = `notSignedIn`), `thread/start` (`approvalPolicy on-request`, `sandbox` read-only, or workspace-write only with a picked folder, `ephemeral`, `model`, and a per-thread `config.mcp_servers.aere`), `turn/start`, `turn/interrupt`, `item/*` notifications, command / file / elicitation approvals as permission requests (accept, accept for session, decline), unknown requests answered with a denial.
+- **codex app-server** (JSONL, no `jsonrpc` member): `initialize` + `initialized`, `account/read` (no account = `notSignedIn`), `thread/start` (`cwd`, a chosen `model`, and a per-thread `config.mcp_servers.aere`; since 2026-12-11 no approval policy, sandbox or ephemeral flag: Codex follows the person's own config), `turn/start`, `turn/interrupt`, `item/*` notifications, command / file / elicitation approvals as permission requests (accept, accept for session, decline), unknown requests answered with a denial.
 
 ### Process rules
 
@@ -275,3 +275,70 @@ didn't check properly." Google moved Gemini CLI users to the Antigravity CLI, `a
   and now takes Aere's skill in `~/.gemini/skills/aere` (read by both the app and the CLI).
 - Full environment for every agent (see Launch commands), `AgentPaneE2ETests+LoginEnvironment.swift`.
 - Tests: `AgentPaneE2ETests+Antigravity.swift`; Settings and Connect tests moved from Gemini CLI to Antigravity.
+
+## Chat redesign, "Notebook" (2026-12-12)
+
+The chat was rebuilt from the mockups (design A, "Notebook"). What changed and where:
+
+- **Answers are Markdown** (`AgentPaneMarkdown.swift`): headings, paragraphs, bullet / numbered / task lists with
+  nesting, quotes, rules, fenced code (language label, keyword / string / comment colours, Copy button
+  `aere.agentPane.copyCode.<n>`, scrolls sideways, at most 360 pt tall), GFM tables (column alignment), inline bold,
+  italic, code, strikethrough and links. Only http(s) and mailto links work; they open in a new tab beside the chat.
+  `<` outside code spans is escaped, so HTML-looking text shows as typed. While an answer streams, only the blocks that
+  changed are rebuilt (`viewsMade`).
+- **Tool trail** (`AgentPaneTranscript.swift`): a run of thinking and tool calls is a dashed trail of steps (red ring
+  while running, tick when done, cross when failed), open while the agent works, folded once it's done
+  (`aere.agentPane.activity.<n>`). Each step (`aere.agentPane.tool.<entry>.<i>`) opens to its input, output and file
+  changes as coloured diffs (ACP `diff` content; Codex `fileChange` unified diffs). `activityDetails.<n>` now carries
+  its text as its accessibility value (it's a view of steps, not a label).
+- **Working mark** (`aere.agentPane.working`): under the last row while a turn runs, the logo's three loops blink in
+  turn and the red cursor glides along the line, with a handwritten phrase ("reading the page", "running a command",
+  "waiting for you") and the seconds. Core Animation only; nothing runs when hidden or under Reduce Motion.
+- **Empty chat** (`aere.agentPane.empty`): the mark, "What should <agent> do?" and three suggestions
+  (`aere.agentPane.suggestion.<n>`) that send with this tab.
+- **Composer card** (`AgentPaneComposer.swift`): files and context tokens above the message; under it + (`add`), the
+  model pill (`model`), the options pill (`options`) and round Send / Stop. The old chip row is gone: page context
+  lives in the + menu (`aere.agentPane.chip.<kind>`, same ids and on/off values) and shows as tokens with ×
+  (`aere.agentPane.token.<kind>`).
+- **Files** (`AgentPaneAttachments.swift`): + ▸ Photos and files… (⌘U), + ▸ Screenshot of this page, ⌘V of files or a
+  picture, or drop on the pane. Up to 10 files, 50 MB each; Aere copies them into
+  `Caches/<build>/Agent Attachments/<chat>/` (0700 / 0600), removed when the chat ends and at launch. Pictures go as
+  ACP `image` blocks when the agent says it takes them (≤ 5 MB), else as `resource_link`; text files ≤ 256 KB go inline
+  as `resource` when the agent takes embedded context; Codex gets pictures as `localImage` paths.
+- **Model and options** (`AgentPaneMenu.swift`, in-pane menus, not NSMenu): only what the agent offers. ACP session
+  config options (`configOptions`, `session/set_config_option`, `config_option_update`), the older `models` / `modes`
+  fields (`session/set_model`, `session/set_mode`), and Codex's `model/list` with reasoning effort per model. An agent
+  that offers nothing shows no pills. Picks are remembered per agent (`aere.agentPane.option.<kind>.<id>`) and applied
+  to its next chat when still offered. A refused change leaves a notice and the old value.
+- **Tests**: `AgentPaneE2ETests+ChatProtocol.swift` (ACP and Codex against the fake agent process: settings, legacy
+  models, pictures and their fallback, diffs, commands, model list and effort) and `AgentPaneE2ETests+ChatRedesign.swift`
+  (Markdown, streaming, empty state, working mark, tool trail, files / screenshot / paste / drop / limits, tokens, and the
+  model and options menus for every agent kind).
+
+### Aere doesn't steer the harness (owner rule, 2026-12-11)
+
+Aere provides the UI, the skill and the MCP server; it never changes how an agent works. Audit of the pane's launch
+and protocol code:
+- Removed: Codex `thread/start` used to force `approvalPolicy: on-request`, `sandbox: read-only` (or workspace-write
+  with a folder) and `ephemeral: true`. Now Codex follows the person's own `~/.codex` config.
+- Kept, because it's only what launching needs: each agent's own launch command (`claude-agent-acp`, `codex
+  app-server`, `agy acp`, `copilot --acp --stdio`), the person's full Terminal environment (see "Antigravity replaces
+  Gemini CLI") with Aere's keys kept out of arguments, the working folder, and Aere's MCP server in the
+  session. No system prompt, instructions, tool policy, mode or permission is injected; ACP `session/new` sends only
+  `cwd` and `mcpServers`.
+- Settings (model, mode, thinking) are only what the agent lists, changed only when the person picks one; the last
+  pick per agent is applied again only if the agent still offers it. Permission questions always go to the person.
+
+### Permission mode and slash commands (2026-12-11)
+
+- **Permission pill** (`aere.agentPane.permissions`): the agent's own `mode` setting (ACP config option in the
+  `mode` category, or the older `modes`), or for Codex its approval presets (Read only / Auto / Full access, sent as
+  turn `approvalPolicy` + `sandboxPolicy` only after the person picks one; before that Codex follows its own config,
+  shown as what `thread/start` reported). A pick is for that chat only.
+- **Default for new chats**: Settings ▸ AI Agents ▸ Agent chat pane ▸ "New chats start in"
+  (`aere.settings.agents.panePermission`, key `aere.agents.defaultPermissionMode`): Auto (default), Accept edits, Ask
+  first, Plan only, or the agent's own default. `AgentPanePermissionDefault.match` finds the fitting mode among the ones
+  the agent lists (Auto without an Auto mode falls back to an accept-edits mode, never to bypass); nothing fits = the
+  agent's own default stays.
+- **Slash commands**: typing `/` lists the agent's own commands (`available_commands_update`) above the composer
+  (`aere.agentPane.command.<name>`); a click fills in `/name `, and the message goes as typed, as in the terminal.
