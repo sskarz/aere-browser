@@ -182,6 +182,21 @@ final class FakePaneLauncher: AgentPaneLaunching {
 
     func choices() async -> [AgentPaneAgentChoice] { choiceList }
 
+    /// Setup presses seen, and what a setup does (default: makes the agent available).
+    private(set) var setUps: [AgentPaneAgentKind] = []
+    var setUpError: Error?
+    var setUpDelay: TimeInterval = 0.05
+
+    func setUp(_ kind: AgentPaneAgentKind) async throws {
+        setUps.append(kind)
+        try await Task.sleep(nanoseconds: UInt64(setUpDelay * 1_000_000_000))
+        if let setUpError { throw setUpError }
+        choiceList = choiceList.map { choice in
+            guard choice.kind == kind else { return choice }
+            return AgentPaneAgentChoice(kind: kind, displayName: choice.displayName, isAvailable: true, unavailableReason: nil, models: [])
+        }
+    }
+
     func makeClient(for kind: AgentPaneAgentKind, model: String?, projectFolder: URL?) throws -> any AgentChatClient {
         let client = FakePaneChatClient(kind: kind)
         client.chunkDelay = chunkDelay

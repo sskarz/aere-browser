@@ -7,7 +7,9 @@
 //  Detection is `AgentDetector` (login-shell PATH, `--version`), run when `choices()` is first called and cached; nothing
 //  runs before that (idle rule). Programs and arguments:
 //
-//    claude   `claude-agent-acp`                          ACP; the user's own Claude Code login (no key is passed)
+//    claude   `claude-agent-acp`                          ACP; the user's own Claude Code login (no key is passed). On the
+//                                                         login PATH, else the copy Aere installs on Set up
+//                                                         (`AgentAdapterInstaller`).
 //    codex    `codex-acp` if present, else `codex app-server`   ACP / codex app-server; the user's own Codex login
 //    gemini   `gemini --acp`                              ACP; ONLY with `GEMINI_API_KEY` from Settings ▸ Agents ▸ Accounts
 //    copilot  `copilot --acp --stdio`                     ACP; the sign-in of its own command line tool
@@ -75,24 +77,48 @@ final class AgentPaneLauncher: AgentPaneLaunching {
             let name = Self.displayNames[kind] ?? kind.rawValue
             switch kind {
             case .claude:
-                let ready = found.program("claude-agent-acp")?.isFound == true
-                return AgentPaneAgentChoice(kind: kind, displayName: name, isAvailable: ready,
-                                            unavailableReason: ready ? nil : "claude-agent-acp isn't installed", models: [])
+                return Self.claudeChoice(found, name: name)
             case .codex:
                 let ready = found.program("codex-acp")?.isFound == true || found.program("codex")?.isFound == true
                 return AgentPaneAgentChoice(kind: kind, displayName: name, isAvailable: ready,
-                                            unavailableReason: ready ? nil : "codex isn't installed", models: [])
+                                            unavailableReason: ready ? nil : "Codex isn't on this Mac", models: [])
             case .gemini:
                 let installed = found.program("gemini")?.isFound == true
-                let reason = !installed ? "gemini isn't installed" : (geminiKey ? nil : "Add a Gemini API key in Settings ▸ Agents")
+                let reason = !installed ? "Gemini CLI isn't on this Mac" : (geminiKey ? nil : "Add a Gemini API key in Settings ▸ AI Agents")
                 return AgentPaneAgentChoice(kind: kind, displayName: name, isAvailable: installed && geminiKey,
                                             unavailableReason: reason, models: [])
             case .copilot:
                 let ready = found.program("copilot")?.isFound == true
                 return AgentPaneAgentChoice(kind: kind, displayName: name, isAvailable: ready,
-                                            unavailableReason: ready ? nil : "copilot isn't installed", models: [])
+                                            unavailableReason: ready ? nil : "GitHub Copilot CLI isn't on this Mac", models: [])
             }
         }
+    }
+
+    /// Claude Code: ready with its chat adapter (on PATH or Aere's own copy); with Claude Code but no adapter, one press
+    /// sets it up; without Claude Code, nothing to set up.
+    nonisolated static func claudeChoice(_ found: AgentDetection, name: String = "Claude Code") -> AgentPaneAgentChoice {
+        if AgentAdapterInstaller.claudeAdapterPath(found) != nil {
+            return AgentPaneAgentChoice(kind: .claude, displayName: name, isAvailable: true, unavailableReason: nil, models: [])
+        }
+        if found.program("claude")?.isFound == true {
+            return AgentPaneAgentChoice(kind: .claude, displayName: name, isAvailable: false,
+                                        unavailableReason: "Press to finish setting up (one time, about a minute)", models: [],
+                                        needsSetup: true)
+        }
+        return AgentPaneAgentChoice(kind: .claude, displayName: name, isAvailable: false,
+                                    unavailableReason: "Claude Code isn't on this Mac", models: [])
+    }
+
+    func setUp(_ kind: AgentPaneAgentKind) async throws {
+        if let override = AgentPaneServices.testSetUpOverride {
+            try await override(kind)
+        } else {
+            guard kind == .claude else { return }
+            let loginPath = await cachedDetection().loginPath
+            _ = try await AgentAdapterInstaller.installClaude(loginPath: loginPath)
+        }
+        detection = nil   // Read again: the next `choices()` sees the adapter.
     }
 
     private func cachedDetection() async -> AgentDetection {
@@ -128,7 +154,7 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         func path(_ name: String) -> URL? { detection.program(name)?.path.map { URL(fileURLWithPath: $0) } }
         switch kind {
         case .claude:
-            return path("claude-agent-acp").map { Plan(kind: kind, protocolKind: .acp, executable: $0, arguments: [], keyVariable: nil, loginPath: detection.loginPath) }
+            return AgentAdapterInstaller.claudeAdapterPath(detection).map { URL(fileURLWithPath: $0) }.map { Plan(kind: kind, protocolKind: .acp, executable: $0, arguments: [], keyVariable: nil, loginPath: detection.loginPath) }
         case .codex:
             if let adapter = path("codex-acp") {
                 return Plan(kind: kind, protocolKind: .acp, executable: adapter, arguments: [], keyVariable: nil, loginPath: detection.loginPath)

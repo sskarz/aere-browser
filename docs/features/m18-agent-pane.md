@@ -26,6 +26,18 @@ Code: `Aere AgentKit/` (`AgentChatProcess`, `AgentRPCChannel`, `ACPClient`, `Cod
 
 The environment is built from nothing (HOME, PATH, TERM, LANG, USER, LOGNAME, TMPDIR, SHELL). The working folder is the picked project folder, else an empty `aere-agent-chat-<uuid>` temp folder (0700) removed when the chat closes. Detection (`AgentDetector`) runs the first time `choices()` is asked and is cached; nothing runs before.
 
+### Claude Code's chat adapter (one-press setup, beta 19)
+
+Settings ▸ AI Agents "Connected" means the agent can use Aere (its MCP config points at Aere's helper). The pane also
+needs `claude-agent-acp` for Claude Code, which most people don't have. With `claude` on the PATH and no adapter, the
+Claude Code choice has `needsSetup`: its button stays pressable, the line under it says "Press to finish setting up", and
+one press runs `AgentPaneLaunching.setUp(.claude)` and then starts the chat. `AgentAdapterInstaller` installs a pinned
+`@agentclientprotocol/claude-agent-acp` with `npm install --prefix <Application Support>/<storage folder>/Agent Adapters
+--ignore-scripts` on the login-shell PATH (never global, never sudo); it needs Node.js 22+, and says so in one sentence
+when it's missing or old. The launcher uses an adapter on the PATH first, else Aere's copy. Settings' Claude Code row reads
+the same choices: "✓ Connected · chat needs setup" with a Set up button, and Connect on Claude Code does the setup in the
+same press. Tests: `AgentPaneE2ETests+Setup.swift`, `AgentSettingsE2ETests+ChatSetup.swift`.
+
 ### Capabilities
 
 File access (`fs/*`) is offered only when a project folder is picked, and is confined to it (real path, symlinks resolved, root-prefix check, 2 MB, regular files). Without a folder the capability is absent and an agent that asks anyway is refused. Terminal is always off (open item: a terminal capability needs its own consent design).

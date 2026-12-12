@@ -260,13 +260,14 @@ final class AgentPaneView: ScribbleDrawnView {
             let button = ScribbleNSButton(frame: .zero)
             button.title = choice.displayName
             button.style = choice.isAvailable ? .primary : .secondary
-            button.isEnabled = choice.isAvailable
+            // (Agent setup) An agent that one press sets up stays pressable.
+            button.isEnabled = choice.isAvailable || choice.needsSetup
             button.seed = AereTheme.seed(for: "aere.agentPane.agent.\(choice.kind.rawValue)")
             button.refusesFirstResponder = true
             button.target = target
             button.action = action
             ScribbleLabels.identify(button, "aere.agentPane.agent.\(choice.kind.rawValue)", label: choice.displayName)
-            button.setAccessibilityValue(choice.isAvailable ? "available" : "unavailable")
+            button.setAccessibilityValue(choice.isAvailable ? "available" : (choice.needsSetup ? "needsSetup" : "unavailable"))
             chooser.addSubview(button)
             var reason: NSTextField?
             if !choice.isAvailable {
@@ -277,6 +278,18 @@ final class AgentPaneView: ScribbleDrawnView {
                 reason = field
             }
             return (choice, button, reason)
+        }
+        needsLayout = true
+    }
+
+    /// (Agent setup) Replaces the line under `kind`'s button ("Setting up…", or why the setup failed) and enables or
+    /// disables the button.
+    func setChoiceNote(_ kind: AgentPaneAgentKind, _ text: String, buttonEnabled: Bool) {
+        guard let entry = chooserButtons.first(where: { $0.choice.kind == kind }) else { return }
+        entry.button.isEnabled = buttonEnabled
+        if let reason = entry.reason {
+            reason.stringValue = text
+            reason.setAccessibilityLabel(text)
         }
         needsLayout = true
     }
