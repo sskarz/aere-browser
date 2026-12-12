@@ -668,8 +668,12 @@ final class AereAppController {
         // (M17) A window opened for links doesn't load the Space's previously selected tab: the first link replaces
         // that selection at once, and loading it too would delay the link's first paint (it stays unloaded until chosen).
         let controller = BrowserWindowController(workspace: workspace, options: launchOptions, wakesSelection: urls.isEmpty)
-        present(controller)
-        for url in urls { controller.openTab(url: url) }
+        // The links' tabs open (and their pages start loading) before the window is ordered in: ordering a window in
+        // displays it at once, so the first link's load no longer waits for a whole window display, and the window is
+        // drawn once, with the link's row, instead of once before the link and again after it.
+        present(controller) {
+            for url in urls { controller.openTab(url: url) }
+        }
         showStoreIssueOnce(in: controller)
         return controller
     }
@@ -725,9 +729,15 @@ final class AereAppController {
         controller.showStoreIssue(storeIssue)
     }
 
-    private func present(_ controller: BrowserWindowController, becomesMain: Bool = true) {
+    /// `beforeOrderingIn` runs once the controller is registered (and, with `becomesMain`, is the current browser),
+    /// just before its window is ordered in.
+    private func present(_ controller: BrowserWindowController, becomesMain: Bool = true,
+                         beforeOrderingIn prepare: () -> Void = {}) {
         browserControllers.append(controller)
-        guard let window = controller.window else { return }
+        guard let window = controller.window else {
+            prepare()
+            return
+        }
         if let current = currentBrowser?.window, current !== window {
             window.setFrameTopLeftPoint(window.cascadeTopLeft(from: NSPoint(x: current.frame.minX, y: current.frame.maxY)))
         } else {
@@ -738,6 +748,7 @@ final class AereAppController {
             activeMainWindow = window
             lastActiveBrowser = controller
         }
+        prepare()
         orderIn(window)
     }
 
