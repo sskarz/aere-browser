@@ -1,0 +1,406 @@
+@testable import Aere_Browser
+import AereAgentKit
+import AppKit
+import Foundation
+import XCTest
+
+/// (Chat redesign, "Notebook") The redesigned chat in a real browser window with real clicks: answers drawn as
+/// Markdown, the tool trail, the working mark, the empty state, the composer's + menu (files, a page screenshot, page
+/// context), pasted pictures, and the model and options menus for EVERY agent kind.
+extension AgentPaneE2ETests {
+    // MARK: Helpers
+
+    /// Every agent kind, available, with `options` (and pictures where asked).
+    private func paneEveryAgent(_ rig: PaneRig, options: [AgentChatConfigOption] = FakePaneChatClient.sampleOptions,
+                                images: Set<AgentPaneAgentKind> = []) {
+        rig.launcher.choiceList = AgentPaneAgentKind.allCases.map { kind in
+            AgentPaneAgentChoice(kind: kind, displayName: "Agent \(kind.rawValue)", isAvailable: true, unavailableReason: nil, models: [])
+        }
+        for kind in AgentPaneAgentKind.allCases { rig.launcher.optionsByKind[kind] = options }
+        rig.launcher.imagesByKind = images
+        for kind in AgentPaneAgentKind.allCases {
+            for option in options { AereSettings.shared.defaults.removeObject(forKey: AgentPaneChat.rememberedKey(kind, option.id)) }
+        }
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                for kind in AgentPaneAgentKind.allCases {
+                    for option in options { AereSettings.shared.defaults.removeObject(forKey: AgentPaneChat.rememberedKey(kind, option.id)) }
+                }
+                AgentPaneController.testFilePanelResult = nil
+            }
+        }
+    }
+
+    /// Opens the pane and starts a chat with `kind` by real clicks.
+    private func paneStart(_ kind: AgentPaneAgentKind, rig: PaneRig, controller: BrowserWindowController,
+                           window: NSWindow) async throws -> FakePaneChatClient {
+        if !controller.isAgentPaneOpen { XCTAssertTrue(panePressShortcut(in: window)) }
+        let pane = try paneView(controller)
+        if controller.agentPaneController.chat != nil {
+            paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
+        }
+        _ = await waitUntil(timeout: 3) { pane.chooserButtons.contains { $0.choice.kind == kind } }
+        paneClick(try paneFind("aere.agentPane.agent.\(kind.rawValue)", in: window), in: window)
+        let ready = await waitUntil(timeout: 5) { controller.agentPaneController.chat?.phase == .ready }
+        XCTAssertTrue(ready, "\(kind.rawValue) started")
+        return try XCTUnwrap(rig.launcher.clients.last)
+    }
+
+    private func paneLastAgentRow(_ pane: AgentPaneView) -> AgentPaneAgentRow? {
+        pane.transcript.rows.last { $0 is AgentPaneAgentRow } as? AgentPaneAgentRow
+    }
+
+    // MARK: Markdown
+
+    func testPaneAnswersAreDrawnAsMarkdown() async throws {
+        let rig = paneRig()
+        let (controller, window) = try paneWindow()
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let pane = try paneView(controller)
+        try await paneSend("[markdown]", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        window.layoutIfNeeded()
+        let row = try XCTUnwrap(paneLastAgentRow(pane))
+        XCTAssertEqual(row.text, FakePaneChatClient.sampleMarkdown, "the row keeps the answer as sent")
+        let views = row.markdown.blockViews
+        XCTAssertTrue(views.contains { $0 is AgentPaneCodeBlockView }, "a code block")
+        XCTAssertTrue(views.contains { $0 is AgentPaneTableBlockView }, "a table")
+        XCTAssertTrue(views.contains { $0 is AgentPaneRuleView }, "a rule")
+        let drawn = row.markdown.renderedText
+        for shown in ["Release notes", "bold", "italic", "inline code", "link", "first item", "nested item", "A quoted line.",
+                      "let answer = 42"] {
+            XCTAssertTrue(drawn.contains(shown), "\(shown) is drawn: \(drawn)")
+        }
+        for raw in ["**bold**", "# Release", "*italic*", "`inline code`", "](https://", "```"] {
+            XCTAssertFalse(drawn.contains(raw), "\(raw) is not drawn literally")
+        }
+        XCTAssertGreaterThan(row.frame.height, 200, "the blocks take their room")
+
+        // Copy puts the code on the pasteboard.
+        let code = try XCTUnwrap(views.first { $0 is AgentPaneCodeBlockView } as? AgentPaneCodeBlockView)
+        let saved = NSPasteboard.general.string(forType: .string)
+        paneClick(code.copyButton, in: window)
+        XCTAssertEqual(NSPasteboard.general.string(forType: .string), "let answer = 42 // the answer\nprint(\"hi\")")
+        if let saved { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(saved, forType: .string) }
+
+        // A link opens in a new tab.
+        let text = try XCTUnwrap(views.first { $0 is AgentPaneTextBlockView } as? AgentPaneTextBlockView)
+        let tabsBefore = controller.tabs.count
+        _ = text.delegate?.textView?(text, clickedOnLink: URL(string: "https://example.com/docs")!, at: 0)
+        XCTAssertEqual(controller.agentPaneController.openedLinks, 1)
+        _ = await waitUntil(timeout: 2) { controller.tabs.count == tabsBefore + 1 }
+        XCTAssertEqual(controller.tabs.count, tabsBefore + 1, "the link opened a tab")
+        // Only web and mail links open.
+        controller.agentPaneController.openLink(URL(string: "file:///etc/passwd")!)
+        controller.agentPaneController.openLink(URL(string: "javascript:alert(1)")!)
+        XCTAssertEqual(controller.agentPaneController.openedLinks, 1)
+        await paneSnapshot(window, "agent-pane-markdown-light")
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.layoutIfNeeded()
+        await paneSnapshot(window, "agent-pane-markdown-dark")
+        window.appearance = nil
+    }
+
+    func testPaneStreamingMarkdownKeepsEarlierBlocks() async throws {
+        let rig = paneRig()
+        rig.launcher.chunkDelay = 0.02
+        let (controller, window) = try paneWindow()
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let pane = try paneView(controller)
+        try await paneSend("[markdown]", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        let row = try XCTUnwrap(paneLastAgentRow(pane))
+        // Each kind of block was made a few times at most while 40 chunks streamed in (not once per chunk).
+        XCTAssertLessThan(row.markdown.viewsMade, 20, "streaming updates blocks in place: \(row.markdown.viewsMade) views made")
+    }
+
+    // MARK: Empty state, working mark, tool trail
+
+    func testPaneEmptyChatSuggestsAndWorkingMarkFollowsTheTurn() async throws {
+        let rig = paneRig()
+        let (controller, window) = try paneWindow()
+        let client = try await paneOpenChat(rig, in: controller, window: window)
+        let pane = try paneView(controller)
+        window.layoutIfNeeded()
+        XCTAssertFalse(pane.empty.isHidden, "a new chat shows its empty state")
+        XCTAssertTrue(pane.transcript.isHidden)
+        XCTAssertEqual(pane.empty.title.stringValue, "What should Claude Code do?")
+        await paneSnapshot(window, "agent-pane-empty-light")
+
+        client.chunkDelay = 0.05
+        paneClick(try paneFind("aere.agentPane.suggestion.0", in: window), in: window)
+        _ = await waitUntil(timeout: 3) { client.prompts.count == 1 }
+        guard case .text(let first)? = client.prompts.first?.first else { return XCTFail("no prompt") }
+        XCTAssertEqual(first, "Summarize this page")
+        XCTAssertEqual(client.prompts.first?.count, 2, "with this tab")
+        window.layoutIfNeeded()
+        XCTAssertTrue(pane.empty.isHidden)
+        XCTAssertFalse(pane.transcript.isHidden)
+        _ = await paneWaitTurn(controller)
+
+        // [slow] streams until stopped: the working mark shows what it does, then goes.
+        try await paneSend("[slow]", controller: controller, window: window)
+        let working = await waitUntil(timeout: 3) { self.paneWorkingPhrase(pane) == "writing" }
+        XCTAssertTrue(working, "the working mark says what the agent does: \(String(describing: paneWorkingPhrase(pane)))")
+        XCTAssertFalse(pane.stopButton.isHidden)
+        XCTAssertTrue(pane.sendButton.isHidden)
+        if !AereTheme.reduceMotion { XCTAssertTrue(pane.transcript.working.isAnimating, "the mark moves") }
+        await paneSnapshot(window, "agent-pane-working-light")
+        paneClick(pane.stopButton, in: window)
+        _ = await paneWaitTurn(controller)
+        window.layoutIfNeeded()
+        XCTAssertNil(paneWorkingPhrase(pane), "gone after the turn")
+        XCTAssertFalse(pane.transcript.working.isAnimating, "and nothing animates")
+        XCTAssertTrue(pane.stopButton.isHidden)
+    }
+
+    func testPaneToolTrailStepsOpenToTheirDiffs() async throws {
+        let rig = paneRig()
+        let (controller, window) = try paneWindow()
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let pane = try paneView(controller)
+        let chat = try XCTUnwrap(controller.agentPaneController.chat)
+        try await paneSend("[diff]", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        window.layoutIfNeeded()
+        let entry = try XCTUnwrap(chat.entries.first { if case .activity = $0.kind { true } else { false } })
+        guard case .activity(let activity) = entry.kind else { return XCTFail() }
+        XCTAssertEqual(activity.tools.first?.diffs.count, 1, "the diff merged into its call")
+        XCTAssertEqual(activity.tools.first?.paths, ["/tmp/project/main.swift"])
+        let row = try XCTUnwrap(pane.transcript.activityRow(entry.id))
+        if row.toggle.accessibilityValue() as? String == "collapsed" {
+            paneClick(try paneFind("aere.agentPane.activity.\(entry.id)", in: window), in: window)
+        }
+        XCTAssertEqual(row.toggle.accessibilityValue() as? String, "expanded")
+        window.layoutIfNeeded()
+        let header = try paneFind("aere.agentPane.tool.\(entry.id).0", in: window)
+        paneClick(header, in: window)
+        let step = try XCTUnwrap(header.superview as? AgentPaneToolStepView)
+        XCTAssertTrue(step.isExpanded)
+        XCTAssertTrue(step.bodyText.contains("- let a = 1"), step.bodyText)
+        XCTAssertTrue(step.bodyText.contains("+ let a = 2"), step.bodyText)
+        let failed = try paneFind("aere.agentPane.tool.\(entry.id).1", in: window)
+        paneClick(failed, in: window)
+        let failedStep = try XCTUnwrap(failed.superview as? AgentPaneToolStepView)
+        XCTAssertTrue(failedStep.bodyText.contains("error: boom"), failedStep.bodyText)
+        await paneSnapshot(window, "agent-pane-tool-trail-light")
+    }
+
+    // MARK: Composer: files, screenshot, paste, context
+
+    func testPaneComposerAttachesFilesScreenshotAndPastedPictures() async throws {
+        let rig = paneRig()
+        paneEveryAgent(rig, images: [.claude])
+        let (controller, window) = try paneWindow()
+        _ = try await openTabAndWait(fixtureURL("/pane/page"))
+        let client = try await paneStart(.claude, rig: rig, controller: controller, window: window)
+        let pane = try paneView(controller)
+        let scratch = try makeScratch()
+        let png = scratch.folder.appendingPathComponent("photo.png")
+        try Self.tinyPNG(side: 32).write(to: png)
+        let pdf = scratch.folder.appendingPathComponent("report.pdf")
+        try Data("%PDF-1.4 fake".utf8).write(to: pdf)
+
+        // + ▸ Photos and files…
+        let menu = try paneOpenMenu("add", in: window)
+        XCTAssertNotNil(menu.row("aere.agentPane.add.files"))
+        XCTAssertNotNil(menu.row("aere.agentPane.add.screenshot"))
+        XCTAssertEqual(menu.row("aere.agentPane.chip.page")?.accessibilityValue() as? String, "on")
+        await paneSnapshot(window, "agent-pane-add-menu-light")
+        AgentPaneController.testFilePanelResult = [png, pdf]
+        paneClick(try XCTUnwrap(menu.row("aere.agentPane.add.files")), in: window)
+        window.layoutIfNeeded()
+        XCTAssertNil(pane.menu, "an action closes the menu")
+        XCTAssertEqual(pane.composerCard.fileChips.map(\.attachment.name), ["photo.png", "report.pdf"])
+        XCTAssertNotNil(pane.composerCard.fileChips.first?.attachment.thumbnail, "a picture shows as a thumbnail")
+        let copied = try XCTUnwrap(pane.composerCard.fileChips.first?.attachment.fileURL)
+        XCTAssertNotEqual(copied, png, "Aere sends its own copy")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: copied.path))
+        let mode = try FileManager.default.attributesOfItem(atPath: copied.path)[.posixPermissions] as? Int
+        XCTAssertEqual(mode, 0o600, "only the person can read the copy")
+
+        // × on a chip removes it.
+        paneClick(try paneFind("aere.agentPane.file.1.remove", in: window), in: window)
+        window.layoutIfNeeded()
+        XCTAssertEqual(pane.composerCard.fileChips.map(\.attachment.name), ["photo.png"])
+
+        // + ▸ Screenshot of this page.
+        try paneOpenMenu("add", in: window)
+        paneClick(try paneFind("aere.agentPane.add.screenshot", in: window), in: window)
+        let shot = await waitUntil(timeout: 5) { pane.composerCard.fileChips.count == 2 }
+        XCTAssertTrue(shot, "the page screenshot attached")
+        XCTAssertTrue(pane.composerCard.fileChips.last?.attachment.name.hasPrefix("Screenshot of") ?? false)
+        XCTAssertEqual(pane.composerCard.fileChips.last?.attachment.mimeType, "image/png")
+
+        // ⌘V of a picture attaches it; ⌘V of text still pastes text.
+        let board = NSPasteboard.general
+        let savedText = board.string(forType: .string)
+        board.clearContents()
+        board.setData(Self.tinyPNG(side: 16), forType: .png)
+        window.makeFirstResponder(pane.composer)
+        pane.composer.paste(nil)
+        XCTAssertEqual(pane.composerCard.fileChips.count, 3, "the pasted picture attached")
+        XCTAssertEqual(pane.composerCard.fileChips.last?.attachment.name, "Pasted image.png")
+        board.clearContents()
+        board.setString("plain words", forType: .string)
+        pane.composer.paste(nil)
+        XCTAssertEqual(pane.composer.string, "plain words")
+        XCTAssertEqual(pane.composerCard.fileChips.count, 3)
+        board.clearContents()
+        if let savedText { board.setString(savedText, forType: .string) }
+        pane.composer.string = ""
+        window.layoutIfNeeded()
+        await paneSnapshot(window, "agent-pane-composer-files-light")
+
+        // Sent: pictures as pictures, the copies stay until the chat ends.
+        try await paneSend("look at these", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        let sent = try XCTUnwrap(client.prompts.last)
+        let files = sent.compactMap { if case .attachment(let file) = $0 { file } else { nil } }
+        XCTAssertEqual(files.count, 3)
+        XCTAssertTrue(files.allSatisfy { $0.imageData != nil }, "pictures go with their bytes to an agent that takes them")
+        XCTAssertTrue(pane.composerCard.fileChips.isEmpty, "the composer is empty again")
+        let userRow = try XCTUnwrap(pane.transcript.rows.last { $0 is AgentPaneUserRow })
+        XCTAssertNotNil(driver.findView(identifier: "aere.agentPane.sentFile.\(userRow.entry.id).0", in: window), "the message shows its files")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: copied.path))
+        paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
+        _ = await waitUntil(timeout: 2) { !FileManager.default.fileExists(atPath: copied.path) }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copied.path), "the chat's copies go with it")
+    }
+
+    func testPaneDroppedFilesAttachAndLimitsHold() async throws {
+        let rig = paneRig()
+        let (controller, window) = try paneWindow()
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let pane = try paneView(controller)
+        let scratch = try makeScratch()
+        var urls: [URL] = []
+        for i in 0..<(AgentPaneAttachmentStore.maxFiles + 2) {
+            let url = scratch.folder.appendingPathComponent("note \(i).txt")
+            try Data("note \(i)".utf8).write(to: url)
+            urls.append(url)
+        }
+        // A drop hands the pane a pasteboard of file URLs (the same path as a real drag).
+        let board = NSPasteboard(name: NSPasteboard.Name("aere.test.drop.\(UUID().uuidString)"))
+        board.clearContents()
+        board.writeObjects(Array(urls.prefix(2)) as [NSURL])
+        XCTAssertTrue(pane.onDropFiles?(board) ?? false)
+        XCTAssertEqual(pane.composerCard.fileChips.count, 2)
+        // Folders and too many files are refused with a notice, never silently.
+        controller.agentPaneController.attach(urls: [scratch.folder])
+        XCTAssertEqual(pane.composerCard.fileChips.count, 2, "a folder isn't a file")
+        controller.agentPaneController.attach(urls: Array(urls.dropFirst(2)))
+        XCTAssertEqual(pane.composerCard.fileChips.count, AgentPaneAttachmentStore.maxFiles)
+        board.releaseGlobally()
+    }
+
+    func testPaneContextTokensFollowTheAddMenu() async throws {
+        let rig = paneRig()
+        let (controller, window) = try paneWindow()
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let pane = try paneView(controller)
+        XCTAssertEqual(pane.composerCard.tokens.map(\.kind), [.page], "this tab goes by default")
+        try paneOpenMenu("add", in: window)
+        paneClick(try paneFind("aere.agentPane.chip.pageText", in: window), in: window)
+        XCTAssertNotNil(pane.menu, "toggles keep the menu open")
+        XCTAssertEqual(pane.composerCard.tokens.map(\.kind), [.page, .pageText])
+        // Esc closes the menu (and doesn't stop anything).
+        XCTAssertTrue(controller.agentPaneController.handleEscape())
+        XCTAssertNil(pane.menu)
+        // × on a token turns it off.
+        paneClick(try paneFind("aere.agentPane.token.page.remove", in: window), in: window)
+        XCTAssertEqual(pane.composerCard.tokens.map(\.kind), [.pageText])
+        // A click outside closes an open menu.
+        try paneOpenMenu("add", in: window)
+        paneClick(pane.titleLabel, in: window)
+        XCTAssertNil(pane.menu)
+    }
+
+    // MARK: Model and options, every agent
+
+    func testPaneModelAndOptionsMenusWorkForEveryAgent() async throws {
+        let rig = paneRig()
+        paneEveryAgent(rig)
+        let (controller, window) = try paneWindow()
+        for kind in AgentPaneAgentKind.allCases {
+            let client = try await paneStart(kind, rig: rig, controller: controller, window: window)
+            let pane = try paneView(controller)
+            let card = pane.composerCard
+            _ = await waitUntil(timeout: 2) { !card.modelButton.isHidden }
+            XCTAssertFalse(card.modelButton.isHidden, "\(kind.rawValue): the model pill shows")
+            XCTAssertEqual(card.modelButton.title, "Sonnet 4.5", "\(kind.rawValue): the name without its note")
+            XCTAssertEqual(card.optionsButton.title, "Ask first · Think: medium")
+
+            let models = try paneOpenMenu("model", in: window)
+            XCTAssertEqual(models.rows.filter { $0.item.kind == .choice }.map(\.item.title),
+                           ["Opus 4.5", "Sonnet 4.5 (recommended)", "Haiku 4.5"])
+            XCTAssertEqual(models.rows.filter { $0.item.kind == .heading }.map(\.item.title), ["Model", "Claude", "Other"])
+            XCTAssertEqual(models.row("aere.agentPane.option.model.1")?.accessibilityValue() as? String, "on")
+            if kind == .claude { await paneSnapshot(window, "agent-pane-model-menu-light") }
+            paneClick(try paneFind("aere.agentPane.option.model.0", in: window), in: window)
+            _ = await waitUntil(timeout: 2) { card.modelButton.title == "Opus 4.5" }
+            XCTAssertEqual(client.optionChanges.last?.id, "model")
+            XCTAssertEqual(client.optionChanges.last?.value, "opus")
+            XCTAssertEqual(card.modelButton.title, "Opus 4.5", "\(kind.rawValue): the pill follows")
+            XCTAssertNil(pane.menu, "a choice closes the menu")
+
+            try paneOpenMenu("options", in: window)
+            paneClick(try paneFind("aere.agentPane.option.thought.2", in: window), in: window)
+            _ = await waitUntil(timeout: 2) { card.optionsButton.title == "Ask first · Think: high" }
+            XCTAssertEqual(card.optionsButton.title, "Ask first · Think: high")
+            XCTAssertEqual(AereSettings.shared.defaults.string(forKey: AgentPaneChat.rememberedKey(kind, "model")), "opus",
+                           "remembered for this agent")
+
+            // The next chat with the same agent starts with the person's picks.
+            let next = try await paneStart(kind, rig: rig, controller: controller, window: window)
+            _ = await waitUntil(timeout: 3) { next.optionChanges.count == 2 }
+            XCTAssertEqual(Set(next.optionChanges.map { "\($0.id)=\($0.value)" }), ["model=opus", "thought=high"])
+            _ = await waitUntil(timeout: 2) { card.modelButton.title == "Opus 4.5" }
+            XCTAssertEqual(card.modelButton.title, "Opus 4.5")
+        }
+    }
+
+    func testPaneAgentsWithoutSettingsShowNoPillsAndFailuresSayWhy() async throws {
+        let rig = paneRig()
+        paneEveryAgent(rig, options: [])
+        let (controller, window) = try paneWindow()
+        for kind in AgentPaneAgentKind.allCases {
+            _ = try await paneStart(kind, rig: rig, controller: controller, window: window)
+            let card = try paneView(controller).composerCard
+            XCTAssertTrue(card.modelButton.isHidden, "\(kind.rawValue): no picker when the agent offers no models")
+            XCTAssertTrue(card.optionsButton.isHidden)
+            XCTAssertFalse(card.addButton.isHidden, "+ is always there")
+        }
+        // A change the agent refuses leaves a notice and the old value.
+        rig.launcher.optionsByKind[.claude] = FakePaneChatClient.sampleOptions
+        let client = try await paneStart(.claude, rig: rig, controller: controller, window: window)
+        client.optionError = .protocolError("nope")
+        let card = try paneView(controller).composerCard
+        _ = await waitUntil(timeout: 2) { !card.modelButton.isHidden }
+        try paneOpenMenu("model", in: window)
+        paneClick(try paneFind("aere.agentPane.option.model.2", in: window), in: window)
+        _ = await waitUntil(timeout: 2) { self.paneTranscriptText(controller).contains("Couldn't change Model") }
+        XCTAssertTrue(paneTranscriptText(controller).contains("Couldn't change Model"), paneTranscriptText(controller))
+        XCTAssertEqual(card.modelButton.title, "Sonnet 4.5")
+        XCTAssertNil(AereSettings.shared.defaults.string(forKey: AgentPaneChat.rememberedKey(.claude, "model")), "a failed pick isn't kept")
+    }
+
+    func testPanePicturesDegradeToFileLinksForAgentsThatCantSeeThem() async throws {
+        let rig = paneRig()
+        paneEveryAgent(rig, options: [], images: [])
+        let (controller, window) = try paneWindow()
+        let scratch = try makeScratch()
+        let png = scratch.folder.appendingPathComponent("photo.png")
+        try Self.tinyPNG().write(to: png)
+        _ = try await paneStart(.copilot, rig: rig, controller: controller, window: window)
+        let menu = try paneOpenMenu("add", in: window)
+        XCTAssertNotNil(menu.row("aere.agentPane.add.files")?.item.detail, "the menu says this agent gets a path")
+        AgentPaneController.testFilePanelResult = [png]
+        paneClick(try XCTUnwrap(menu.row("aere.agentPane.add.files")), in: window)
+        try await paneSend("what is this", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        // The chat still sends the file; the client turns it into a link for an agent that can't take pictures
+        // (ACPClient against the real process: testACPImagesFallBackToLinksWhenTheAgentCantSeeThem).
+        XCTAssertTrue(paneTranscriptText(controller).contains("[attachment photo.png image/png"), paneTranscriptText(controller))
+    }
+}

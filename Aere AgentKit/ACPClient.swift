@@ -47,6 +47,8 @@ public actor ACPClient: AgentChatClient {
     /// Permission requests waiting for the person: our id → (the agent's request id, valid option ids).
     private var permissions: [String: (id: AgentJSON, options: Set<String>)] = [:]
     private var toolCalls: [String: AgentChatToolCall] = [:]
+    /// (Chat redesign) The session's settings as last reported (ACP config options, or the older models / modes).
+    private var configOptions: [AgentChatConfigOption] = []
     private var toolOrder: [String] = []
     private nonisolated static let maxTrackedToolCalls = 500
     /// (#1716) Permission requests the person hasn't answered; more are answered "cancelled" at once (a storm of them
@@ -141,11 +143,60 @@ public actor ACPClient: AgentChatClient {
             throw AgentChatError.protocolError("The agent didn't return a session id.")
         }
         sessionID = id
-        if let model = options.model, !model.isEmpty {
-            // Unstable in the spec; agents that lack it answer "method not found" and keep their default.
-            _ = try? await call("session/set_model", ["sessionId": id, "modelId": model], timeout: Self.requestTimeout)
+        // (Chat redesign) The session's settings: config options, else the older `models` / `modes` fields.
+        let object = answer?.object ?? [:]
+        var found = AgentChatConfigParsing.options(object["configOptions"])
+        if !found.contains(where: \.isModel), let models = AgentChatConfigParsing.legacyModels(object["models"]) { found.insert(models, at: 0) }
+        if !found.contains(where: { $0.category == "mode" }), let modes = AgentChatConfigParsing.legacyModes(object["modes"]) { found.append(modes) }
+        configOptions = found
+        if let model = options.model, !model.isEmpty, let option = found.first(where: \.isModel),
+           option.currentValue != model, option.choices.contains(where: { $0.value == model }) {
+            _ = try? await setConfigOption(option.id, value: model)
         }
+        if !configOptions.isEmpty { continuation.yield(.configOptions(configOptions)) }
         return id
+    }
+
+    public func setConfigOption(_ configID: String, value: String) async throws -> [AgentChatConfigOption] {
+        guard let sessionID else { throw AgentChatError.protocolError("No session yet.") }
+        guard let index = configOptions.firstIndex(where: { $0.id == configID }) else {
+            throw AgentChatError.protocolError("The agent has no setting called \(configID).")
+        }
+        let option = configOptions[index]
+        guard option.isBoolean ? (value == "true" || value == "false") : option.choices.contains(where: { $0.value == value }) else {
+            throw AgentChatError.protocolError("\(value) isn't one of the choices for \(option.name).")
+        }
+        do {
+            switch configID {
+            case AgentChatConfigParsing.legacyModelID:
+                _ = try await call("session/set_model", ["sessionId": sessionID, "modelId": value], timeout: Self.requestTimeout)
+                configOptions[index].currentValue = value
+            case AgentChatConfigParsing.legacyModeID:
+                _ = try await call("session/set_mode", ["sessionId": sessionID, "modeId": value], timeout: Self.requestTimeout)
+                configOptions[index].currentValue = value
+            default:
+                var params: [String: Any] = ["sessionId": sessionID, "configId": configID]
+                if option.isBoolean {
+                    params["type"] = "boolean"
+                    params["value"] = value == "true"
+                } else {
+                    params["value"] = value
+                }
+                let answer = try await call("session/set_config_option", params, timeout: Self.requestTimeout)
+                let updated = AgentChatConfigParsing.options(answer?.object?["configOptions"])
+                if updated.isEmpty {
+                    configOptions[index].currentValue = value
+                } else {
+                    // The agent's whole list; settings Aere made from the older fields stay unless the list has their kind.
+                    let legacy = configOptions.filter { $0.id.hasPrefix("aere.legacy.") && !updated.map(\.category).contains($0.category) }
+                    configOptions = updated + legacy
+                }
+            }
+        } catch let error as AgentRPCError {
+            throw AgentChatError.protocolError(AgentChatText.line(error.message))
+        }
+        continuation.yield(.configOptions(configOptions))
+        return configOptions
     }
 
     public func prompt(_ content: [AgentChatContent]) async throws -> AgentChatStopReason {
@@ -153,7 +204,7 @@ public actor ACPClient: AgentChatClient {
         guard !turnRunning else { throw AgentChatError.protocolError("The agent is still answering.") }
         turnRunning = true
         defer { turnRunning = false }
-        let blocks = content.map { Self.block($0, embedded: info.acceptsEmbeddedContext) }
+        let blocks = content.map { Self.block($0, embedded: info.acceptsEmbeddedContext, images: info.acceptsImages) }
         let answer: AgentJSON?
         do {
             answer = try await call("session/prompt", ["sessionId": sessionID, "prompt": blocks], timeout: nil)
@@ -227,7 +278,7 @@ public actor ACPClient: AgentChatClient {
         }
     }
 
-    private nonisolated static func block(_ content: AgentChatContent, embedded: Bool) -> [String: Any] {
+    nonisolated static func block(_ content: AgentChatContent, embedded: Bool, images: Bool = false) -> [String: Any] {
         switch content {
         case .text(let text):
             return ["type": "text", "text": text]
@@ -236,6 +287,18 @@ public actor ACPClient: AgentChatClient {
                 return ["type": "resource", "resource": ["uri": uri, "mimeType": mimeType, "text": text]]
             }
             return ["type": "text", "text": "[\(title)] (\(uri))\n\(text)"]
+        case .attachment(let file):
+            // An image the agent can see goes inline; a small text file as an embedded resource; anything else as a
+            // link to the copy in the chat's folder (every ACP agent takes `resource_link`).
+            if file.isImage, images, let data = file.imageData {
+                return ["type": "image", "mimeType": file.mimeType, "data": data.base64EncodedString(),
+                        "uri": file.fileURL.absoluteString]
+            }
+            if embedded, let text = file.text {
+                return ["type": "resource", "resource": ["uri": file.fileURL.absoluteString, "mimeType": file.mimeType, "text": text]]
+            }
+            return ["type": "resource_link", "uri": file.fileURL.absoluteString, "name": file.name, "mimeType": file.mimeType,
+                    "size": file.byteCount]
         }
     }
 
@@ -340,6 +403,24 @@ public actor ACPClient: AgentChatClient {
         case "tool_call_update":
             guard let id = update["toolCallId"] as? String else { return }
             continuation.yield(.toolCallUpdate(merged(id, from: update)))
+        case "config_option_update":
+            let updated = AgentChatConfigParsing.options(update["configOptions"])
+            guard !updated.isEmpty else { return }
+            configOptions = updated
+            continuation.yield(.configOptions(configOptions))
+        case "current_mode_update":
+            guard let mode = (update["currentModeId"] as? String) ?? (update["modeId"] as? String),
+                  let index = configOptions.firstIndex(where: { $0.id == AgentChatConfigParsing.legacyModeID }) else { return }
+            configOptions[index].currentValue = mode
+            continuation.yield(.configOptions(configOptions))
+        case "available_commands_update":
+            let commands: [AgentChatCommand] = (update["availableCommands"] as? [[String: Any]] ?? []).prefix(100).compactMap {
+                guard let name = $0["name"] as? String, !name.isEmpty else { return nil }
+                let hint = ($0["input"] as? [String: Any])?["hint"] as? String
+                return AgentChatCommand(name: AgentChatText.line(name), description: AgentChatText.line(($0["description"] as? String) ?? ""),
+                                        hint: hint.map(AgentChatText.line))
+            }
+            continuation.yield(.commands(commands))
         case "plan":
             let entries: [AgentChatPlanEntry] = (update["entries"] as? [[String: Any]] ?? []).prefix(50).compactMap {
                 guard let text = $0["content"] as? String else { return nil }
@@ -376,12 +457,25 @@ public actor ACPClient: AgentChatClient {
         }
         if let input = update["rawInput"], let text = AgentChatText.compactJSON(input, limit: 4096) { call.detail = text }
         if let output = Self.outputText(update) { call.output = String(output.prefix(16 * 1024)) }
+        let diffs = Self.diffs(update)
+        if !diffs.isEmpty { call.diffs = diffs }
+        if let locations = update["locations"] as? [[String: Any]] {
+            call.paths = locations.prefix(20).compactMap { $0["path"] as? String }.map { String($0.prefix(1024)) }
+        }
         if toolCalls[id] == nil {
             toolOrder.append(id)
             if toolOrder.count > Self.maxTrackedToolCalls { toolCalls[toolOrder.removeFirst()] = nil }
         }
         toolCalls[id] = call
         return call
+    }
+
+    private nonisolated static func diffs(_ update: [String: Any]) -> [AgentChatDiff] {
+        (update["content"] as? [[String: Any]] ?? []).filter { ($0["type"] as? String) == "diff" }.prefix(8).compactMap {
+            guard let path = $0["path"] as? String, let new = $0["newText"] as? String else { return nil }
+            return AgentChatDiff(path: String(path.prefix(1024)), oldText: ($0["oldText"] as? String).map { String($0.prefix(16 * 1024)) },
+                                 newText: String(new.prefix(16 * 1024)))
+        }
     }
 
     private nonisolated static func outputText(_ update: [String: Any]) -> String? {

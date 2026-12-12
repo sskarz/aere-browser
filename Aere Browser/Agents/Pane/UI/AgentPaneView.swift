@@ -6,9 +6,11 @@
 //  Top to bottom: the header (agent name and state, New Chat `aere.agentPane.newChat`, close `aere.agentPane.close`),
 //  the tab strip while there is an agent tab to watch (Chat `aere.agentPane.chatTab` | the tab's title
 //  `aere.agentPane.watchTab`), other agents' sessions (MCP / command line) as condensed rows, then either the agent
-//  chooser (`aere.agentPane.agent.<kind>`, unavailable rows say why), or the transcript, the plan, the permission card,
-//  the context chips and the composer (`aere.agentPane.composer`, Send `aere.agentPane.send` / Stop
-//  `aere.agentPane.stop`). In Watch mode the body is the agent tab's live page (`aere.agentPane.watch`).
+//  chooser (`aere.agentPane.agent.<kind>`, unavailable rows say why), or the chat: the transcript (or, before the first
+//  message, the empty state `aere.agentPane.empty` with suggestions), the plan, the permission card and the composer
+//  card (`AgentPaneComposerView`: files, context tokens, message, + menu, model and options pills, Send / Stop). The
+//  pane's pop-up menus (`AgentPaneMenuView`) open above their buttons. Files dropped anywhere on the chat attach to the
+//  next message. In Watch mode the body is the agent tab's live page (`aere.agentPane.watch`).
 //  Every control is an AppKit view (tests press them with real events). `AgentPaneController` drives it.
 //
 
@@ -16,43 +18,6 @@ import AereAgentKit
 import AppKit
 import Foundation
 import SwiftUI
-
-/// The composer: several lines; Return sends, ⇧Return (or ⌥Return) makes a new line.
-final class AgentPaneComposerTextView: NSTextView {
-    var onSubmit: (() -> Void)?
-    var placeholder = "" { didSet { needsDisplay = true } }
-
-    override func keyDown(with event: NSEvent) {
-        let isReturn = event.keyCode == 36 || event.keyCode == 76
-        let modifiers = event.modifierFlags.intersection([.shift, .option, .command, .control])
-        if isReturn, modifiers.isEmpty, !hasMarkedText() {
-            onSubmit?()
-            return
-        }
-        if isReturn, modifiers == .shift || modifiers == .option {
-            insertNewlineIgnoringFieldEditor(nil)
-            return
-        }
-        super.keyDown(with: event)
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        super.draw(dirtyRect)
-        guard string.isEmpty, !placeholder.isEmpty else { return }
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: font ?? AereTheme.nsBodyFont(size: 13),
-            .foregroundColor: AereTheme.Swatch.inkFaint.nsColor,
-        ]
-        let inset = textContainerInset
-        let pad = textContainer?.lineFragmentPadding ?? 0
-        (placeholder as NSString).draw(at: NSPoint(x: inset.width + pad, y: inset.height), withAttributes: attributes)
-    }
-
-    override func didChangeText() {
-        super.didChangeText()
-        needsDisplay = true
-    }
-}
 
 /// One other agent's session (MCP / command line): what it does now, Watch / Take over / Stop; a click on the line
 /// shows its last steps.
@@ -127,6 +92,68 @@ final class AgentPaneExternalRow: FlippedView {
     }
 }
 
+/// The empty chat: the Aere mark, "What should Codex do?" and a few things to try with the open page.
+final class AgentPaneEmptyView: FlippedView {
+    let mark = AereBrowserMarkView()
+    let title = AgentPaneRowView.label("", font: AereTheme.nsTitleFont(size: 17, weight: .bold), selectable: false)
+    let subtitle = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12), swatch: .inkSecondary, selectable: false)
+    private(set) var suggestions: [ScribbleNSButton] = []
+    var onSuggestion: ((String) -> Void)?
+    static let prompts = ["Summarize this page", "What are the key points here?", "Explain the selection simply"]
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        ScribbleLabels.identify(self, "aere.agentPane.empty", label: "New chat")
+        title.alignment = .center
+        subtitle.alignment = .center
+        [mark, title, subtitle].forEach(addSubview)
+        suggestions = Self.prompts.enumerated().map { index, prompt in
+            let button = ScribbleNSButton(frame: .zero)
+            button.title = prompt
+            button.style = .secondary
+            button.seed = AereTheme.seed(for: "aere.agentPane.suggestion.\(index)")
+            button.refusesFirstResponder = true
+            button.target = self
+            button.action = #selector(suggestionPressed(_:))
+            ScribbleLabels.identify(button, "aere.agentPane.suggestion.\(index)", label: prompt)
+            addSubview(button)
+            return button
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func show(agentName: String, canSend: Bool) {
+        title.stringValue = "What should \(agentName) do?"
+        subtitle.stringValue = "It can see this tab when you ask. Add files with +, or drop them here."
+        suggestions.forEach { $0.isEnabled = canSend }
+        needsLayout = true
+    }
+
+    @objc private func suggestionPressed(_ sender: ScribbleNSButton) { onSuggestion?(sender.title) }
+
+    override func layout() {
+        super.layout()
+        let width = bounds.width
+        let inner = max(40, width - 32)
+        let titleHeight = AgentPaneRowView.textHeight(title, width: inner)
+        let subtitleHeight = AgentPaneRowView.textHeight(subtitle, width: inner)
+        let buttons = suggestions.map { min(inner, $0.intrinsicContentSize.width) }
+        let total = 56 + 14 + titleHeight + 6 + subtitleHeight + 16 + CGFloat(buttons.count) * 38
+        var y = max(10, (bounds.height - total) / 2)
+        mark.frame = NSRect(x: (width - 80) / 2, y: y, width: 80, height: 56)
+        y += 56 + 14
+        title.frame = NSRect(x: 16, y: y, width: inner, height: titleHeight)
+        y += titleHeight + 6
+        subtitle.frame = NSRect(x: 16, y: y, width: inner, height: subtitleHeight)
+        y += subtitleHeight + 16
+        for (button, w) in zip(suggestions, buttons) {
+            button.frame = NSRect(x: (width - w) / 2, y: y, width: w, height: 33)
+            y += 38
+        }
+    }
+}
+
 final class AgentPaneView: ScribbleDrawnView {
     // Header
     let titleLabel = AgentPaneRowView.label("Agent", font: AereTheme.nsTitleFont(size: 15, weight: .bold), selectable: false)
@@ -141,42 +168,53 @@ final class AgentPaneView: ScribbleDrawnView {
     /// (2026-12-11) Under the off note: switches Agents on right here (the same switch as Settings ▸ Agents).
     let turnOnButton = ScribbleNSButton(frame: .zero)
     let chooser = FlippedView()
+    let chooserTitle = AgentPaneRowView.label("Pick an agent", font: AereTheme.nsTitleFont(size: 16, weight: .bold), selectable: false)
+    let chooserNote = AgentPaneRowView.label("It works in its own tabs and asks before anything risky.",
+                                             font: AereTheme.nsBodyFont(size: 11.5), swatch: .inkSecondary, selectable: false)
     private(set) var chooserButtons: [(choice: AgentPaneAgentChoice, button: ScribbleNSButton, reason: NSTextField?)] = []
     let transcript = AgentPaneTranscriptView(frame: .zero)
+    let empty = AgentPaneEmptyView(frame: .zero)
     let plan = AgentPanePlanView(frame: .zero)
     private(set) var permissionCard: AgentPanePermissionCard?
     private(set) var externalRows: [AgentPaneExternalRow] = []
-    private(set) var chipButtons: [AgentPaneChipKind: ScribbleNSButton] = [:]
-    let chipHint = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 10.5), swatch: .inkSecondary, selectable: false)
-    let composerScroll = NSScrollView()
-    let composer: AgentPaneComposerTextView
-    let sendButton = ScribbleNSButton(frame: .zero)
-    let stopButton = ScribbleNSButton(frame: .zero)
-    let escHint = AgentPaneRowView.label("esc stops", font: AereTheme.nsBodyFont(size: 10), swatch: .inkFaint, selectable: false)
+    let composerCard = AgentPaneComposerView(frame: .zero)
+    /// The message field (`aere.agentPane.composer`).
+    var composer: AgentPaneComposerTextView { composerCard.textView }
+    var sendButton: AgentPaneRoundButton { composerCard.sendButton }
+    var stopButton: AgentPaneRoundButton { composerCard.stopButton }
+    var chipHint: NSTextField { composerCard.hint }
     /// The Watch tab's page (the agent tab's live web view, borrowed).
     let watchPane = TabPaneView()
+    /// The open pop-up menu (add, model, options), with the shield that closes it on a click outside.
+    private(set) var menu: AgentPaneMenuView?
+    private weak var menuAnchor: NSView?
+    private let menuShield = AgentPaneMenuShield()
+    var onMenuClosed: (() -> Void)?
+    /// Files dropped on the pane (the pasteboard is handed over).
+    var onDropFiles: ((NSPasteboard) -> Bool)?
 
     enum Mode { case chooser, chat, unavailable }
-    var mode: Mode = .chooser { didSet { if mode != oldValue { needsLayout = true } } }
+    var mode: Mode = .chooser { didSet { if mode != oldValue { closeMenu(); needsLayout = true } } }
     /// The off note shows "Turn on Agents" (Agents are switched off, rather than unavailable for another reason).
     var offersTurnOn = false { didSet { if offersTurnOn != oldValue { needsLayout = true } } }
-    var isWatching = false { didSet { if isWatching != oldValue { needsLayout = true } } }
+    var isWatching = false { didSet { if isWatching != oldValue { closeMenu(); needsLayout = true } } }
     var showsTabs = false { didSet { if showsTabs != oldValue { needsLayout = true } } }
-    /// A turn runs: Stop instead of Send, "esc stops".
-    var isTurnRunning = false { didSet { if isTurnRunning != oldValue { needsLayout = true } } }
+    /// A turn runs: Stop instead of Send.
+    var isTurnRunning = false {
+        didSet {
+            guard isTurnRunning != oldValue else { return }
+            composerCard.isTurnRunning = isTurnRunning
+            needsLayout = true
+        }
+    }
+    /// The chat has nothing in it yet: the empty state shows instead of the transcript.
+    var showsEmpty = false { didSet { if showsEmpty != oldValue { needsLayout = true } } }
     private var cardRect: NSRect = .zero
 
     static let headerHeight: CGFloat = 46
     static let tabsHeight: CGFloat = 32
 
     override init(frame frameRect: NSRect) {
-        let storage = NSTextStorage()
-        let layout = NSLayoutManager()
-        storage.addLayoutManager(layout)
-        let container = NSTextContainer(size: NSSize(width: 200, height: CGFloat.greatestFiniteMagnitude))
-        container.widthTracksTextView = true
-        layout.addTextContainer(container)
-        composer = AgentPaneComposerTextView(frame: .zero, textContainer: container)
         super.init(frame: frameRect)
         ScribbleLabels.identify(self, "aere.agentPane", label: "Agent pane")
         setAccessibilityElement(true)
@@ -199,52 +237,13 @@ final class AgentPaneView: ScribbleDrawnView {
         turnOnButton.refusesFirstResponder = true
         ScribbleLabels.identify(turnOnButton, "aere.agentPane.turnOn", label: "Turn on Agents")
         ScribbleLabels.identify(chooser, "aere.agentPane.chooser", label: "Choose an agent")
-
-        composer.isRichText = false
-        composer.importsGraphics = false
-        composer.allowsUndo = true
-        composer.font = AereTheme.nsBodyFont(size: 13)
-        composer.textColor = AereTheme.Swatch.ink.nsColor
-        composer.drawsBackground = false
-        composer.isAutomaticQuoteSubstitutionEnabled = false
-        composer.isAutomaticDashSubstitutionEnabled = false
-        composer.isAutomaticTextReplacementEnabled = false
-        composer.textContainerInset = NSSize(width: 6, height: 6)
-        composer.isVerticallyResizable = true
-        composer.isHorizontallyResizable = false
-        composer.autoresizingMask = [.width]
-        composer.minSize = NSSize(width: 0, height: 0)
-        composer.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        ScribbleLabels.identify(composer, "aere.agentPane.composer", label: "Message")
-        composerScroll.documentView = composer
-        composerScroll.drawsBackground = false
-        composerScroll.hasVerticalScroller = true
-        composerScroll.autohidesScrollers = true
-        composerScroll.borderType = .noBorder
-
-        for (button, id, title, style) in [(sendButton, "aere.agentPane.send", "Send", ScribbleNSButton.Style.primary),
-                                           (stopButton, "aere.agentPane.stop", "Stop", .secondary)] {
-            button.title = title
-            button.style = style
-            button.seed = AereTheme.seed(for: id)
-            button.refusesFirstResponder = true
-            ScribbleLabels.identify(button, id, label: title)
-        }
-        for kind in AgentPaneChipKind.allCases {
-            let chip = ScribbleNSButton(frame: .zero)
-            chip.title = kind.title
-            chip.style = .secondary
-            chip.seed = AereTheme.seed(for: kind.identifier)
-            chip.refusesFirstResponder = true
-            ScribbleLabels.identify(chip, kind.identifier, label: kind.title)
-            chipButtons[kind] = chip
-        }
-        ScribbleLabels.identify(chipHint, "aere.agentPane.chipHint", label: "What goes with the message")
+        [chooserTitle, chooserNote].forEach(chooser.addSubview)
         ScribbleLabels.identify(watchPane, "aere.agentPane.watch", label: "Agent tab")
+        menuShield.onClick = { [weak self] in self?.closeMenu() }
 
-        [titleLabel, statusLabel, newChatButton, closeButton, chatTab, watchTab, unavailableLabel, turnOnButton, chooser, transcript, plan,
-         chipHint, composerScroll, sendButton, stopButton, escHint, watchPane].forEach(addSubview)
-        chipButtons.values.forEach(addSubview)
+        [titleLabel, statusLabel, newChatButton, closeButton, chatTab, watchTab, unavailableLabel, turnOnButton, chooser, transcript, empty,
+         plan, composerCard, watchPane].forEach(addSubview)
+        registerForDraggedTypes(AgentPaneAttachmentStore.pasteboardTypes)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -297,27 +296,87 @@ final class AgentPaneView: ScribbleDrawnView {
     func setPermissionCard(_ card: AgentPanePermissionCard?) {
         permissionCard?.removeFromSuperview()
         permissionCard = card
-        if let card { addSubview(card) }
+        if let card { addSubview(card, positioned: .below, relativeTo: watchPane) }
         needsLayout = true
     }
 
     func setExternalRows(_ rows: [AgentPaneExternalRow]) {
         let keep = Set(rows.map { ObjectIdentifier($0) })
         externalRows.filter { !keep.contains(ObjectIdentifier($0)) }.forEach { $0.removeFromSuperview() }
-        for row in rows where row.superview !== self { addSubview(row) }
+        for row in rows where row.superview !== self { addSubview(row, positioned: .below, relativeTo: watchPane) }
         externalRows = rows
         needsLayout = true
     }
 
-    /// Chips shown (history only when allowed for the agent), on/off.
-    func setChips(visible: [AgentPaneChipKind], on: Set<AgentPaneChipKind>, hint: String) {
-        for (kind, chip) in chipButtons {
-            chip.isHidden = !visible.contains(kind) || mode != .chat
-            chip.isCircled = on.contains(kind)
-            chip.setAccessibilityValue(on.contains(kind) ? "on" : "off")
+    // MARK: Menus
+
+    /// Opens `menu` above `anchor` (a button in the pane), closing any other.
+    func openMenu(_ newMenu: AgentPaneMenuView, from anchor: NSView) {
+        closeMenu()
+        menu = newMenu
+        menuAnchor = anchor
+        menuShield.frame = bounds
+        addSubview(menuShield)
+        addSubview(newMenu)
+        (anchor as? AgentPanePillButton)?.isOpen = true
+        placeMenu()
+        if !AereTheme.reduceMotion {
+            // Rises from its button.
+            newMenu.alphaValue = 0
+            let final = newMenu.frame
+            newMenu.frame = final.offsetBy(dx: 0, dy: 6)
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.14
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                newMenu.animator().alphaValue = 1
+                newMenu.animator().frame = final
+            }
         }
-        chipHint.stringValue = hint
-        needsLayout = true
+    }
+
+    func closeMenu() {
+        guard let open = menu else { return }
+        (menuAnchor as? AgentPanePillButton)?.isOpen = false
+        open.removeFromSuperview()
+        menuShield.removeFromSuperview()
+        menu = nil
+        menuAnchor = nil
+        onMenuClosed?()
+    }
+
+    private func placeMenu() {
+        guard let menu, let anchor = menuAnchor else { return }
+        let a = convert(anchor.bounds, from: anchor)
+        let width = min(menu.preferredWidth, bounds.width - 20)
+        let height = min(menu.height(forWidth: width), max(80, a.minY - Self.headerHeight - 6))
+        let x = min(max(8, a.minX - 4), bounds.width - width - 10)
+        menu.frame = NSRect(x: x, y: a.minY - 6 - height, width: width, height: height)
+        menuShield.frame = bounds
+    }
+
+    // MARK: Drop
+
+    private func acceptsDrop(_ info: NSDraggingInfo) -> Bool {
+        guard mode == .chat, !isWatching else { return false }
+        let board = info.draggingPasteboard
+        return board.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+            || board.canReadItem(withDataConformingToTypes: [NSPasteboard.PasteboardType.png.rawValue, NSPasteboard.PasteboardType.tiff.rawValue])
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let ok = acceptsDrop(sender)
+        composerCard.isDropTarget = ok
+        return ok ? .copy : []
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { acceptsDrop(sender) ? .copy : [] }
+    override func draggingExited(_ sender: NSDraggingInfo?) { composerCard.isDropTarget = false }
+    override func draggingEnded(_ sender: NSDraggingInfo) { composerCard.isDropTarget = false }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        composerCard.isDropTarget = false
+        guard acceptsDrop(sender) else { return false }
+        return onDropFiles?(sender.draggingPasteboard) ?? false
     }
 
     // MARK: Layout
@@ -365,56 +424,16 @@ final class AgentPaneView: ScribbleDrawnView {
             row.frame = NSRect(x: pad, y: y, width: inner, height: h)
             y += h + 6
         }
-        // Composer block (bottom up)
+        // Composer card (bottom up)
         let showsComposer = mode == .chat && !chatHidden
         var bottom = bodyBottom
-        composerScroll.isHidden = !showsComposer
-        sendButton.isHidden = !showsComposer || isTurnRunning
-        stopButton.isHidden = !showsComposer || !isTurnRunning
-        escHint.isHidden = !showsComposer || !isTurnRunning
-        chipHint.isHidden = !showsComposer
+        composerCard.isHidden = !showsComposer
         if showsComposer {
-            let buttonHeight: CGFloat = 28
-            let action = isTurnRunning ? stopButton : sendButton
-            let actionSize = action.intrinsicContentSize
-            action.frame = NSRect(x: cardRect.maxX - pad - actionSize.width, y: bottom - buttonHeight, width: actionSize.width,
-                                  height: buttonHeight)
-            escHint.frame = NSRect(x: action.frame.minX - 70, y: bottom - 20, width: 64, height: 14)
-            chipHint.frame = NSRect(x: pad, y: bottom - 20, width: max(20, action.frame.minX - pad - 8 - (escHint.isHidden ? 0 : 66)),
-                                    height: 14)
-            bottom -= buttonHeight + 6
-            let composerHeight = min(140, max(58, composer.layoutManager.map { lm -> CGFloat in
-                lm.ensureLayout(for: composer.textContainer!)
-                return lm.usedRect(for: composer.textContainer!).height + 14
-            } ?? 58))
-            composerScroll.frame = NSRect(x: pad, y: bottom - composerHeight, width: inner, height: composerHeight)
-            composer.frame.size.width = composerScroll.contentSize.width
-            bottom -= composerHeight + 6
-            // Chips (wrap)
-            let visible = AgentPaneChipKind.allCases.compactMap { kind -> ScribbleNSButton? in
-                guard let chip = chipButtons[kind], !chip.isHidden else { return nil }
-                return chip
-            }
-            var rowsOfChips: [[ScribbleNSButton]] = [[]]
-            var x: CGFloat = 0
-            for chip in visible {
-                let w = chip.intrinsicContentSize.width
-                if x > 0, x + w > inner { rowsOfChips.append([]); x = 0 }
-                rowsOfChips[rowsOfChips.count - 1].append(chip)
-                x += w + 6
-            }
-            for row in rowsOfChips.reversed() where !row.isEmpty {
-                var cx = pad
-                for chip in row {
-                    let w = chip.intrinsicContentSize.width
-                    chip.frame = NSRect(x: cx, y: bottom - 26, width: w, height: 26)
-                    cx += w + 6
-                }
-                bottom -= 26 + 4
-            }
-            bottom -= 4
-        } else {
-            chipButtons.values.forEach { $0.isHidden = true }
+            let side: CGFloat = 10
+            let width = cardRect.width - 2 * side
+            let h = composerCard.height(forWidth: width)
+            composerCard.frame = NSRect(x: side, y: bottom - h, width: width, height: h)
+            bottom -= h + 8
         }
         // Permission card above the composer
         if let card = permissionCard {
@@ -433,13 +452,15 @@ final class AgentPaneView: ScribbleDrawnView {
             plan.frame = NSRect(x: pad, y: bottom - h, width: inner, height: h)
             bottom -= h + 8
         }
-        // Middle: transcript, chooser or the off note.
-        transcript.isHidden = chatHidden || mode != .chat
+        // Middle: transcript (or the empty chat), chooser or the off note.
+        transcript.isHidden = chatHidden || mode != .chat || showsEmpty
+        empty.isHidden = chatHidden || mode != .chat || !showsEmpty
         chooser.isHidden = chatHidden || mode != .chooser
         unavailableLabel.isHidden = chatHidden || mode != .unavailable
         turnOnButton.isHidden = unavailableLabel.isHidden || !offersTurnOn
         let middle = NSRect(x: pad - 6, y: y, width: inner + 12, height: max(0, bottom - y))
         if !transcript.isHidden { transcript.frame = NSRect(x: 0, y: y, width: cardRect.width, height: max(0, bottom - y)) }
+        if !empty.isHidden { empty.frame = NSRect(x: pad, y: y, width: inner, height: max(0, bottom - y)) }
         if !unavailableLabel.isHidden {
             unavailableLabel.frame = NSRect(x: pad, y: y + 12, width: inner, height: AgentPaneRowView.textHeight(unavailableLabel, width: inner))
             if !turnOnButton.isHidden {
@@ -449,22 +470,31 @@ final class AgentPaneView: ScribbleDrawnView {
         }
         if !chooser.isHidden {
             chooser.frame = middle
-            var cy: CGFloat = 12
+            var cy: CGFloat = 14
+            let textWidth = middle.width - 12
+            let th = AgentPaneRowView.textHeight(chooserTitle, width: textWidth)
+            chooserTitle.frame = NSRect(x: 6, y: cy, width: textWidth, height: th)
+            cy += th + 2
+            let nh = AgentPaneRowView.textHeight(chooserNote, width: textWidth)
+            chooserNote.frame = NSRect(x: 6, y: cy, width: textWidth, height: nh)
+            cy += nh + 14
             for (_, button, reason) in chooserButtons {
-                let size = button.intrinsicContentSize
-                button.frame = NSRect(x: 6, y: cy, width: min(middle.width - 12, max(160, size.width)), height: 30)
-                cy += 34
+                button.frame = NSRect(x: 6, y: cy, width: middle.width - 12, height: 34)
+                cy += 38
                 if let reason {
                     let h = AgentPaneRowView.textHeight(reason, width: middle.width - 24)
                     reason.frame = NSRect(x: 14, y: cy - 2, width: middle.width - 24, height: h)
-                    cy += h + 6
+                    cy += h + 8
                 }
             }
+        }
+        if menu != nil {
+            if composerCard.isHidden { closeMenu() } else { placeMenu() }
         }
         needsDisplay = true
     }
 
-    /// Composer text changed (its height may need to grow).
+    /// Composer text or attachments changed (its height may change).
     func composerDidChange() { needsLayout = true }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -475,13 +505,5 @@ final class AgentPaneView: ScribbleDrawnView {
         // Title underline (the pane's one red line while nothing needs the person).
         let width = min(titleLabel.frame.width, titleLabel.attributedStringValue.size().width + 6)
         ScribbleCardPainter.drawUnderline(ctx, under: titleLabel.frame, textWidth: width, seed: seed, dark: dark)
-        // The composer's box.
-        if !composerScroll.isHidden {
-            let box = composerScroll.frame.insetBy(dx: -2, dy: -2)
-            ctx.addPath(ScribblePen.roughRoundedRect(box, radius: 8, seed: seed &+ 7, wobble: 0.5, outline: true, anchored: true).cgPath)
-            ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
-            ctx.setLineWidth(AereTheme.line * 0.85)
-            ctx.strokePath()
-        }
     }
 }

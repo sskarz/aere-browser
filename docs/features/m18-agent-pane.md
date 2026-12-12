@@ -250,3 +250,42 @@ Owner: "if it's not fully set up, just set it up for the user. If they are missi
 - **Onboarding**: finishing with "Use your coding agents in Aere" on also finishes, in the background, the setup of agents already on the Mac (`setUpAgentsAlreadyHere`); it never installs an agent the person doesn't have. A setup already running is joined, never started twice (the launcher keeps one task per agent).
 
 Tests: `AgentPaneE2ETests+Setup.swift` (fake Node tarball: download, hash check, unpack, npm on Aere's Node with its cache in Aere's folder; wrong hash refused and nothing left; user's own Node 22+ used; install offer, progress and "what's left" in the pane; sign-in opened for a signed-out agent; onboarding sets up only agents already here), `AgentSettingsE2ETests+ChatSetup.swift` (set up without a press, failure leaves Set up for a retry).
+
+## Chat redesign, "Notebook" (2026-12-12)
+
+The chat was rebuilt from the mockups (design A, "Notebook"). What changed and where:
+
+- **Answers are Markdown** (`AgentPaneMarkdown.swift`): headings, paragraphs, bullet / numbered / task lists with
+  nesting, quotes, rules, fenced code (language label, keyword / string / comment colours, Copy button
+  `aere.agentPane.copyCode.<n>`, scrolls sideways, at most 360 pt tall), GFM tables (column alignment), inline bold,
+  italic, code, strikethrough and links. Only http(s) and mailto links work; they open in a new tab beside the chat.
+  `<` outside code spans is escaped, so HTML-looking text shows as typed. While an answer streams, only the blocks that
+  changed are rebuilt (`viewsMade`).
+- **Tool trail** (`AgentPaneTranscript.swift`): a run of thinking and tool calls is a dashed trail of steps (red ring
+  while running, tick when done, cross when failed), open while the agent works, folded once it's done
+  (`aere.agentPane.activity.<n>`). Each step (`aere.agentPane.tool.<entry>.<i>`) opens to its input, output and file
+  changes as coloured diffs (ACP `diff` content; Codex `fileChange` unified diffs). `activityDetails.<n>` now carries
+  its text as its accessibility value (it's a view of steps, not a label).
+- **Working mark** (`aere.agentPane.working`): under the last row while a turn runs, the logo's three loops blink in
+  turn and the red cursor glides along the line, with a handwritten phrase ("reading the page", "running a command",
+  "waiting for you") and the seconds. Core Animation only; nothing runs when hidden or under Reduce Motion.
+- **Empty chat** (`aere.agentPane.empty`): the mark, "What should <agent> do?" and three suggestions
+  (`aere.agentPane.suggestion.<n>`) that send with this tab.
+- **Composer card** (`AgentPaneComposer.swift`): files and context tokens above the message; under it + (`add`), the
+  model pill (`model`), the options pill (`options`) and round Send / Stop. The old chip row is gone: page context
+  lives in the + menu (`aere.agentPane.chip.<kind>`, same ids and on/off values) and shows as tokens with ×
+  (`aere.agentPane.token.<kind>`).
+- **Files** (`AgentPaneAttachments.swift`): + ▸ Photos and files… (⌘U), + ▸ Screenshot of this page, ⌘V of files or a
+  picture, or drop on the pane. Up to 10 files, 50 MB each; Aere copies them into
+  `Caches/<build>/Agent Attachments/<chat>/` (0700 / 0600), removed when the chat ends and at launch. Pictures go as
+  ACP `image` blocks when the agent says it takes them (≤ 5 MB), else as `resource_link`; text files ≤ 256 KB go inline
+  as `resource` when the agent takes embedded context; Codex gets pictures as `localImage` paths.
+- **Model and options** (`AgentPaneMenu.swift`, in-pane menus, not NSMenu): only what the agent offers. ACP session
+  config options (`configOptions`, `session/set_config_option`, `config_option_update`), the older `models` / `modes`
+  fields (`session/set_model`, `session/set_mode`), and Codex's `model/list` with reasoning effort per model. An agent
+  that offers nothing shows no pills. Picks are remembered per agent (`aere.agentPane.option.<kind>.<id>`) and applied
+  to its next chat when still offered. A refused change leaves a notice and the old value.
+- **Tests**: `AgentPaneE2ETests+ChatProtocol.swift` (ACP and Codex against the fake agent process: settings, legacy
+  models, pictures and their fallback, diffs, commands, model list and effort) and `AgentPaneE2ETests+ChatRedesign.swift`
+  (Markdown, streaming, empty state, working mark, tool trail, files / screenshot / paste / drop / limits, tokens, and the
+  model and options menus for every agent kind).

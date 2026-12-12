@@ -1,0 +1,213 @@
+@testable import Aere_Browser
+import AereAgentKit
+import AppKit
+import Foundation
+import XCTest
+
+/// (Chat redesign) Settings, pictures and files, diffs and commands against the fake agent as a REAL child process, for
+/// both protocols the pane speaks: ACP (Claude Code's adapter, Antigravity, Copilot) and Codex's app-server.
+extension AgentPaneE2ETests {
+    // MARK: ACP settings
+
+    private func waitOptions(_ log: AgentChatLog) async -> [AgentChatConfigOption] {
+        _ = await waitUntil { log.events.contains { if case .configOptions = $0 { true } else { false } } }
+        return log.events.compactMap { if case .configOptions(let list) = $0 { list } else { nil } }.last ?? []
+    }
+
+    func testACPConfigOptionsListChangeAndRefuse() async throws {
+        let scratch = try makeScratch()
+        let (client, log, _) = try await startFake(["--config"], scratch: scratch)
+        let options = await waitOptions(log)
+        XCTAssertEqual(options.map(\.id), ["model", "mode", "thought", "fast"])
+        let model = try XCTUnwrap(options.first { $0.isModel })
+        XCTAssertEqual(model.currentValue, "sonnet")
+        XCTAssertEqual(model.currentName, "Sonnet 4.5")
+        XCTAssertEqual(model.choices.map(\.value), ["opus", "sonnet", "haiku"], "groups are flattened in order")
+        XCTAssertEqual(model.choices.first?.group, "Claude")
+        XCTAssertEqual(model.choices.last?.group, "Other")
+        XCTAssertEqual(model.choices.first?.description, "Most capable")
+        let fast = try XCTUnwrap(options.first { $0.id == "fast" })
+        XCTAssertTrue(fast.isBoolean)
+        XCTAssertEqual(fast.currentValue, "false")
+
+        var updated = try await client.setConfigOption("model", value: "opus")
+        XCTAssertEqual(updated.first { $0.id == "model" }?.currentValue, "opus")
+        // The agent may change other settings in its answer: switching to Plan turns thinking up.
+        updated = try await client.setConfigOption("mode", value: "plan")
+        XCTAssertEqual(updated.first { $0.id == "thought" }?.currentValue, "high", "the agent's whole list is taken")
+        updated = try await client.setConfigOption("fast", value: "true")
+        XCTAssertEqual(updated.first { $0.id == "fast" }?.currentValue, "true")
+        try await ask(client, "settings")
+        _ = await waitUntil { log.text.contains("settings:") }
+        XCTAssertTrue(log.text.contains("settings: model=opus mode=plan thought=high fast=true"), log.text)
+
+        // Values the agent didn't offer never go out.
+        do {
+            _ = try await client.setConfigOption("model", value: "gpt-9")
+            XCTFail("an unknown model is refused")
+        } catch {}
+        do {
+            _ = try await client.setConfigOption("nope", value: "x")
+            XCTFail("an unknown setting is refused")
+        } catch {}
+        await client.close()
+    }
+
+    func testACPLegacyModelsAndModesBecomeSettings() async throws {
+        let scratch = try makeScratch()
+        let (client, log, _) = try await startFake(["--legacy-models"], scratch: scratch)
+        let options = await waitOptions(log)
+        let model = try XCTUnwrap(options.first { $0.id == AgentChatConfigParsing.legacyModelID })
+        XCTAssertTrue(model.isModel)
+        XCTAssertEqual(model.choices.map(\.value), ["fake-small", "fake-large"])
+        let mode = try XCTUnwrap(options.first { $0.id == AgentChatConfigParsing.legacyModeID })
+        XCTAssertEqual(mode.currentValue, "ask")
+        _ = try await client.setConfigOption(AgentChatConfigParsing.legacyModelID, value: "fake-large")
+        _ = try await client.setConfigOption(AgentChatConfigParsing.legacyModeID, value: "code")
+        try await ask(client, "settings")
+        _ = await waitUntil { log.text.contains("settings:") }
+        XCTAssertTrue(log.text.contains("settings: model=fake-large mode=code"), log.text)
+        await client.close()
+    }
+
+    func testACPAgentWithoutSettingsShowsNone() async throws {
+        let scratch = try makeScratch()
+        let (client, log, _) = try await startFake(scratch: scratch)
+        try await ask(client, "stream")
+        let options = log.events.compactMap { if case .configOptions(let list) = $0 { list } else { nil } }.last ?? []
+        XCTAssertTrue(options.isEmpty, "an agent that offers nothing gets no model picker")
+        await client.close()
+    }
+
+    // MARK: ACP pictures and files
+
+    private func attachmentFiles(_ scratch: AgentPaneScratch) throws -> (image: AgentChatAttachment, pdf: AgentChatAttachment,
+                                                                          text: AgentChatAttachment) {
+        let png = Self.tinyPNG()
+        let imageURL = scratch.folder.appendingPathComponent("shot.png")
+        try png.write(to: imageURL)
+        let pdfURL = scratch.folder.appendingPathComponent("report.pdf")
+        try Data("%PDF-1.4 fake".utf8).write(to: pdfURL)
+        let textURL = scratch.folder.appendingPathComponent("notes.md")
+        try Data("# Notes\nhello".utf8).write(to: textURL)
+        return (AgentChatAttachment(fileURL: imageURL, name: "shot.png", mimeType: "image/png", byteCount: png.count, imageData: png),
+                AgentChatAttachment(fileURL: pdfURL, name: "report.pdf", mimeType: "application/pdf", byteCount: 13),
+                AgentChatAttachment(fileURL: textURL, name: "notes.md", mimeType: "text/markdown", byteCount: 13, text: "# Notes\nhello"))
+    }
+
+    static func tinyPNG(side: Int = 8) -> Data {
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8, samplesPerPixel: 4,
+                                   hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        for x in 0..<side { for y in 0..<side { rep.setColor(.systemRed, atX: x, y: y) } }
+        return rep.representation(using: .png, properties: [:])!
+    }
+
+    func testACPImagesGoAsPicturesWhenTheAgentTakesThem() async throws {
+        let scratch = try makeScratch()
+        let files = try attachmentFiles(scratch)
+        let (client, log, info) = try await startFake(["--images"], scratch: scratch)
+        XCTAssertTrue(info.acceptsImages)
+        _ = try await client.prompt([.text("echo"), .attachment(files.image), .attachment(files.pdf), .attachment(files.text)])
+        _ = await waitUntil { log.text.contains("[resource") }
+        XCTAssertTrue(log.text.contains("[image mime=image/png bytes=\(files.image.imageData!.count)]"), log.text)
+        XCTAssertTrue(log.text.contains("[link uri=\(files.pdf.fileURL.absoluteString) name=report.pdf mime=application/pdf]"), log.text)
+        XCTAssertTrue(log.text.contains("mime=text/markdown] # Notes\nhello"), "a text file goes inline: \(log.text)")
+        await client.close()
+    }
+
+    func testACPImagesFallBackToLinksWhenTheAgentCantSeeThem() async throws {
+        let scratch = try makeScratch()
+        let files = try attachmentFiles(scratch)
+        let (client, log, info) = try await startFake(["--no-embedded"], scratch: scratch)
+        XCTAssertFalse(info.acceptsImages)
+        _ = try await client.prompt([.text("echo"), .attachment(files.image), .attachment(files.text)])
+        _ = await waitUntil { log.text.components(separatedBy: "[link").count == 3 }
+        XCTAssertFalse(log.text.contains("[image"), "no picture block to an agent that can't take one")
+        XCTAssertTrue(log.text.contains("[link uri=\(files.image.fileURL.absoluteString) name=shot.png mime=image/png]"), log.text)
+        XCTAssertTrue(log.text.contains("name=notes.md"), "without embedded context a text file is a link too: \(log.text)")
+        await client.close()
+    }
+
+    // MARK: ACP diffs and commands
+
+    func testACPDiffsLocationsAndCommands() async throws {
+        let scratch = try makeScratch()
+        let (client, log, _) = try await startFake(scratch: scratch)
+        try await ask(client, "diff")
+        _ = await waitUntil { log.text.contains("edited") }
+        XCTAssertEqual(log.toolCalls.first?.paths, ["/tmp/project/main.swift"])
+        let diff = try XCTUnwrap(log.toolUpdates.last?.diffs.first)
+        XCTAssertEqual(diff.path, "/tmp/project/main.swift")
+        XCTAssertEqual(diff.oldText, "let a = 1\nprint(a)\n")
+        XCTAssertTrue(diff.newText.contains("print(\"done\")"))
+        let rendered = AgentPaneDiffText.render(diff, font: .monospacedSystemFont(ofSize: 11, weight: .regular)).string
+        XCTAssertTrue(rendered.contains("- let a = 1"), rendered)
+        XCTAssertTrue(rendered.contains("+ let a = 2"), rendered)
+        XCTAssertTrue(rendered.contains("+ print(\"done\")"), rendered)
+
+        try await ask(client, "commands")
+        _ = await waitUntil { log.events.contains { if case .commands = $0 { true } else { false } } }
+        let commands = log.events.compactMap { if case .commands(let list) = $0 { list } else { nil } }.last ?? []
+        XCTAssertEqual(commands.map(\.name), ["review", "web"])
+        XCTAssertEqual(commands.last?.hint, "what to search")
+        await client.close()
+    }
+
+    // MARK: Codex
+
+    func testCodexModelListEffortAndTurnParameters() async throws {
+        let scratch = try makeScratch()
+        let (client, log, info) = try await startFake(codex: true, ["--models"], scratch: scratch)
+        XCTAssertTrue(info.acceptsImages, "Codex takes pictures as local files")
+        let options = await waitOptions(log)
+        let model = try XCTUnwrap(options.first { $0.isModel })
+        XCTAssertEqual(model.choices.map(\.value), ["gpt-fast", "gpt-deep"], "hidden models stay hidden")
+        XCTAssertEqual(model.currentValue, "gpt-fast", "the default model")
+        let effort = try XCTUnwrap(options.first { $0.id == CodexAppServerClient.effortOptionID })
+        XCTAssertEqual(effort.category, "thought_level")
+        XCTAssertEqual(effort.choices.map(\.value), ["low", "medium"])
+        XCTAssertEqual(effort.currentValue, "low")
+
+        let updated = try await client.setConfigOption(CodexAppServerClient.modelOptionID, value: "gpt-deep")
+        let newEffort = try XCTUnwrap(updated.first { $0.id == CodexAppServerClient.effortOptionID })
+        XCTAssertEqual(newEffort.choices.map(\.value), ["medium", "high"], "efforts follow the model")
+        XCTAssertEqual(newEffort.currentValue, "high", "the new model's default effort")
+        try await ask(client, "settings")
+        _ = await waitUntil { log.text.contains("settings:") }
+        XCTAssertTrue(log.text.contains(#"settings: {"effort": "high", "model": "gpt-deep"}"#), log.text)
+        _ = try await client.setConfigOption(CodexAppServerClient.effortOptionID, value: "medium")
+        try await ask(client, "settings again")
+        _ = await waitUntil { log.text.contains(#""effort": "medium""#) }
+        XCTAssertTrue(log.text.contains(#"settings: {"effort": "medium", "model": "gpt-deep"}"#), log.text)
+        await client.close()
+    }
+
+    func testCodexWithoutModelListOffersNoPicker() async throws {
+        let scratch = try makeScratch()
+        let (client, log, _) = try await startFake(codex: true, scratch: scratch)
+        try await ask(client, "stream")
+        let options = log.events.compactMap { if case .configOptions(let list) = $0 { list } else { nil } }.last ?? []
+        XCTAssertTrue(options.isEmpty)
+        await client.close()
+    }
+
+    func testCodexImagesGoAsLocalFilesAndDiffsArrive() async throws {
+        let scratch = try makeScratch()
+        let files = try attachmentFiles(scratch)
+        let (client, log, _) = try await startFake(codex: true, scratch: scratch)
+        _ = try await client.prompt([.text("echo"), .attachment(files.image), .attachment(files.pdf)])
+        _ = await waitUntil { log.text.contains("localImage") }
+        XCTAssertTrue(log.text.contains("[localImage shot.png exists=True]"), log.text)
+        XCTAssertTrue(log.text.contains("report.pdf"), "other files are named by path: \(log.text)")
+
+        try await ask(client, "diff")
+        _ = await waitUntil { log.text.contains("edited") }
+        let call = try XCTUnwrap((log.toolCalls + log.toolUpdates).last { $0.id == "f1" })
+        XCTAssertEqual(call.paths, ["/tmp/project/main.swift"])
+        let diff = try XCTUnwrap(call.diffs.first)
+        XCTAssertNil(diff.oldText, "Codex sends a unified diff")
+        let rendered = AgentPaneDiffText.render(diff, font: .monospacedSystemFont(ofSize: 11, weight: .regular)).string
+        XCTAssertTrue(rendered.contains("+let a = 2") || rendered.contains("+ let a = 2"), rendered)
+        await client.close()
+    }
+}

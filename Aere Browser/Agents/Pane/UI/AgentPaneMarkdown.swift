@@ -1,0 +1,958 @@
+//
+//  AgentPaneMarkdown.swift
+//  Aere Browser
+//
+//  (Chat redesign, 2026-12-12) The agent's answer drawn as Markdown: headings, paragraphs, bullet / numbered / task
+//  lists, quotes, fenced code (with light syntax colouring and a Copy button), tables and rules, with bold, italic,
+//  inline code, strikethrough and links inside. Every agent's text goes through the same renderer (Claude Code, Codex,
+//  Antigravity, Copilot): the agents all answer in Markdown.
+//
+//  Streaming: the whole answer is parsed again on each flush (one frame at most), which is linear and cheap for the
+//  60,000-character cap. Blocks map to views by position; a view whose block didn't change isn't touched, so a chunk
+//  usually re-measures only the last block. An unclosed code fence is drawn as code while it streams.
+//
+//  Safety: the text is the agent's (untrusted). It is drawn as text only: no HTML, no images, no remote loads. Links
+//  open only for http(s) and mailto, in a new tab of this window, after the person clicks them.
+//
+
+import AppKit
+import Foundation
+
+// MARK: - Blocks
+
+nonisolated struct AgentPaneMarkdownListItem: Equatable {
+    /// "1." for an ordered item, nil for a bullet.
+    var number: String?
+    /// Nesting depth (0 = top).
+    var depth: Int
+    /// nil = no checkbox; true / false = a task item.
+    var checked: Bool?
+    var text: String
+}
+
+nonisolated enum AgentPaneMarkdownBlock: Equatable {
+    case heading(level: Int, text: String)
+    case paragraph(String)
+    case list([AgentPaneMarkdownListItem])
+    case quote(String)
+    case code(language: String, text: String)
+    case table(header: [String], rows: [[String]], alignments: [NSTextAlignment])
+    case rule
+
+    var isText: Bool {
+        switch self {
+        case .heading, .paragraph, .list, .quote: return true
+        case .code, .table, .rule: return false
+        }
+    }
+}
+
+nonisolated enum AgentPaneMarkdownParser {
+    /// Blocks of `text` (CommonMark's common subset plus GitHub tables and task lists).
+    static func parse(_ text: String) -> [AgentPaneMarkdownBlock] {
+        let lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        var blocks: [AgentPaneMarkdownBlock] = []
+        var paragraph: [String] = []
+        var list: [AgentPaneMarkdownListItem] = []
+        var quote: [String] = []
+        var index = 0
+
+        func flushParagraph() {
+            guard !paragraph.isEmpty else { return }
+            blocks.append(.paragraph(joinSoftBreaks(paragraph)))
+            paragraph = []
+        }
+        func flushList() {
+            guard !list.isEmpty else { return }
+            blocks.append(.list(list))
+            list = []
+        }
+        func flushQuote() {
+            guard !quote.isEmpty else { return }
+            blocks.append(.quote(joinSoftBreaks(quote)))
+            quote = []
+        }
+        func flushAll() { flushParagraph(); flushList(); flushQuote() }
+
+        while index < lines.count {
+            let line = lines[index]
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+
+            // Fenced code (``` or ~~~); an unclosed fence runs to the end (still streaming).
+            if let fence = fenceMarker(trimmed) {
+                flushAll()
+                let language = String(trimmed.dropFirst(fence.count)).trimmingCharacters(in: .whitespaces)
+                    .split(separator: " ").first.map(String.init) ?? ""
+                var body: [String] = []
+                index += 1
+                while index < lines.count {
+                    let candidate = lines[index].trimmingCharacters(in: .whitespaces)
+                    if candidate.hasPrefix(fence), candidate.allSatisfy({ $0 == fence.first }) { break }
+                    body.append(lines[index])
+                    index += 1
+                }
+                blocks.append(.code(language: String(language.prefix(24)), text: body.joined(separator: "\n")))
+                index += 1
+                continue
+            }
+            if trimmed.isEmpty {
+                flushParagraph()
+                flushQuote()
+                // A blank line inside a list keeps the list open only if the next line is an item.
+                if !list.isEmpty, index + 1 < lines.count, listItem(lines[index + 1]) != nil {
+                    index += 1
+                    continue
+                }
+                flushList()
+                index += 1
+                continue
+            }
+            if let heading = heading(trimmed) {
+                flushAll()
+                blocks.append(heading)
+                index += 1
+                continue
+            }
+            if isRule(trimmed) {
+                flushAll()
+                blocks.append(.rule)
+                index += 1
+                continue
+            }
+            if trimmed.hasPrefix(">") {
+                flushParagraph()
+                flushList()
+                var rest = trimmed.dropFirst()
+                if rest.first == " " { rest = rest.dropFirst() }
+                quote.append(String(rest))
+                index += 1
+                continue
+            }
+            // A table: a row with pipes followed by a separator row.
+            if trimmed.contains("|"), index + 1 < lines.count, isTableSeparator(lines[index + 1]) {
+                flushAll()
+                let header = cells(trimmed)
+                let alignments = cells(lines[index + 1]).map { cell -> NSTextAlignment in
+                    let c = cell.trimmingCharacters(in: .whitespaces)
+                    if c.hasPrefix(":") && c.hasSuffix(":") { return .center }
+                    if c.hasSuffix(":") { return .right }
+                    return .left
+                }
+                var rows: [[String]] = []
+                index += 2
+                while index < lines.count {
+                    let row = lines[index].trimmingCharacters(in: .whitespaces)
+                    guard row.contains("|"), !row.isEmpty else { break }
+                    rows.append(cells(row))
+                    index += 1
+                    if rows.count >= 200 { break }
+                }
+                let width = max(1, min(12, header.count))
+                func fit(_ row: [String]) -> [String] {
+                    Array((row + Array(repeating: "", count: max(0, width - row.count))).prefix(width))
+                }
+                let aligned = Array((alignments + Array(repeating: NSTextAlignment.left, count: max(0, width - alignments.count))).prefix(width))
+                blocks.append(.table(header: fit(header), rows: rows.map(fit), alignments: aligned))
+                continue
+            }
+            if let item = listItem(line) {
+                flushParagraph()
+                flushQuote()
+                list.append(item)
+                index += 1
+                continue
+            }
+            // A line indented under a list item continues it.
+            if !list.isEmpty, line.hasPrefix("  ") || line.hasPrefix("\t") {
+                list[list.count - 1].text += " " + trimmed
+                index += 1
+                continue
+            }
+            if !quote.isEmpty {
+                quote.append(trimmed)  // lazy continuation
+                index += 1
+                continue
+            }
+            flushList()
+            paragraph.append(line)
+            index += 1
+        }
+        flushAll()
+        return blocks
+    }
+
+    /// Soft line breaks become spaces; a hard break (two trailing spaces or a backslash) stays a new line.
+    private static func joinSoftBreaks(_ lines: [String]) -> String {
+        var out = ""
+        for (i, raw) in lines.enumerated() {
+            var line = raw
+            var hard = false
+            if line.hasSuffix("  ") { hard = true }
+            if line.hasSuffix("\\") { hard = true; line.removeLast() }
+            out += line.trimmingCharacters(in: .whitespaces)
+            if i < lines.count - 1 { out += hard ? "\n" : " " }
+        }
+        return out
+    }
+
+    private static func fenceMarker(_ trimmed: String) -> String? {
+        for marker in ["```", "~~~"] where trimmed.hasPrefix(marker) {
+            let run = trimmed.prefix { $0 == marker.first }
+            return String(run)
+        }
+        return nil
+    }
+
+    private static func heading(_ trimmed: String) -> AgentPaneMarkdownBlock? {
+        let hashes = trimmed.prefix { $0 == "#" }
+        guard (1...6).contains(hashes.count) else { return nil }
+        let rest = trimmed.dropFirst(hashes.count)
+        guard rest.isEmpty || rest.first == " " else { return nil }
+        var text = rest.trimmingCharacters(in: .whitespaces)
+        while text.hasSuffix("#") { text.removeLast() }
+        return .heading(level: hashes.count, text: text.trimmingCharacters(in: .whitespaces))
+    }
+
+    private static func isRule(_ trimmed: String) -> Bool {
+        let compact = trimmed.replacingOccurrences(of: " ", with: "")
+        guard compact.count >= 3, let first = compact.first, "-*_".contains(first) else { return false }
+        return compact.allSatisfy { $0 == first }
+    }
+
+    static func listItem(_ line: String) -> AgentPaneMarkdownListItem? {
+        let indent = line.prefix { $0 == " " || $0 == "\t" }
+        let width = indent.reduce(0) { $0 + ($1 == "\t" ? 4 : 1) }
+        let body = line.dropFirst(indent.count)
+        var number: String?
+        var rest: Substring
+        if let first = body.first, "-*+".contains(first), body.dropFirst().first == " " {
+            rest = body.dropFirst(2)
+        } else {
+            let digits = body.prefix { $0.isNumber }
+            guard !digits.isEmpty, digits.count <= 9 else { return nil }
+            let after = body.dropFirst(digits.count)
+            guard let mark = after.first, mark == "." || mark == ")", after.dropFirst().first == " " else { return nil }
+            number = "\(digits)."
+            rest = after.dropFirst(2)
+        }
+        var checked: Bool?
+        if rest.hasPrefix("[ ] ") { checked = false; rest = rest.dropFirst(4) }
+        else if rest.hasPrefix("[x] ") || rest.hasPrefix("[X] ") { checked = true; rest = rest.dropFirst(4) }
+        return AgentPaneMarkdownListItem(number: number, depth: min(4, width / 2), checked: checked,
+                                         text: rest.trimmingCharacters(in: .whitespaces))
+    }
+
+    private static func isTableSeparator(_ line: String) -> Bool {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard trimmed.contains("-"), trimmed.contains("|") || trimmed.hasPrefix(":") || trimmed.hasPrefix("-") else { return false }
+        return trimmed.allSatisfy { "|:- ".contains($0) }
+    }
+
+    private static func cells(_ row: String) -> [String] {
+        var trimmed = row.trimmingCharacters(in: .whitespaces)
+        if trimmed.hasPrefix("|") { trimmed.removeFirst() }
+        if trimmed.hasSuffix("|") && !trimmed.hasSuffix("\\|") { trimmed.removeLast() }
+        // Split on pipes that aren't escaped.
+        var out: [String] = []
+        var current = ""
+        var previous: Character?
+        for character in trimmed {
+            if character == "|" && previous != "\\" {
+                out.append(current.trimmingCharacters(in: .whitespaces))
+                current = ""
+            } else {
+                current.append(character)
+            }
+            previous = character
+        }
+        out.append(current.trimmingCharacters(in: .whitespaces))
+        return out.map { $0.replacingOccurrences(of: "\\|", with: "|") }
+    }
+}
+
+// MARK: - Inline text → attributed string
+
+@MainActor
+enum AgentPaneMarkdownStyle {
+    static let bodySize: CGFloat = 13.5
+    static var bodyFont: NSFont { AereTheme.nsBodyFont(size: bodySize) }
+    static var codeFont: NSFont { NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular) }
+
+    static func paragraphStyle(spacing: CGFloat = 8, head: CGFloat = 0, first: CGFloat? = nil,
+                               tab: CGFloat? = nil) -> NSParagraphStyle {
+        let style = NSMutableParagraphStyle()
+        style.lineSpacing = 2.5
+        style.paragraphSpacing = spacing
+        style.headIndent = head
+        style.firstLineHeadIndent = first ?? head
+        if let tab { style.tabStops = [NSTextTab(textAlignment: .left, location: tab)] }
+        style.lineBreakMode = .byWordWrapping
+        return style
+    }
+
+    /// Bold, italic, `code`, ~~strike~~ and [links](https://…) of one block's text.
+    static func inline(_ text: String, font: NSFont, color: AereTheme.Swatch = .ink) -> NSMutableAttributedString {
+        let out = NSMutableAttributedString()
+        let options = AttributedString.MarkdownParsingOptions(allowsExtendedAttributes: false,
+                                                              interpretedSyntax: .inlineOnlyPreservingWhitespace,
+                                                              failurePolicy: .returnPartiallyParsedIfPossible)
+        guard let parsed = try? AttributedString(markdown: escapingHTML(text), options: options) else {
+            return NSMutableAttributedString(string: text, attributes: [.font: font, .foregroundColor: color.nsColor])
+        }
+        for run in parsed.runs {
+            let piece = String(parsed[run.range].characters)
+            var attributes: [NSAttributedString.Key: Any] = [.foregroundColor: color.nsColor]
+            var runFont = font
+            let intent = run.inlinePresentationIntent ?? []
+            var traits: NSFontDescriptor.SymbolicTraits = []
+            if intent.contains(.stronglyEmphasized) { traits.insert(.bold) }
+            if intent.contains(.emphasized) { traits.insert(.italic) }
+            if intent.contains(.code) {
+                runFont = NSFont.monospacedSystemFont(ofSize: font.pointSize - 1.5, weight: traits.contains(.bold) ? .semibold : .regular)
+                attributes[.backgroundColor] = AereTheme.Swatch.inkFaint.nsColor.withAlphaComponent(0.35)
+            } else if !traits.isEmpty {
+                let descriptor = runFont.fontDescriptor.withSymbolicTraits(runFont.fontDescriptor.symbolicTraits.union(traits))
+                runFont = NSFont(descriptor: descriptor, size: runFont.pointSize) ?? runFont
+            }
+            if intent.contains(.strikethrough) {
+                attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+                attributes[.foregroundColor] = AereTheme.Swatch.inkSecondary.nsColor
+            }
+            if let url = run.link, let scheme = url.scheme?.lowercased(), ["http", "https", "mailto"].contains(scheme) {
+                attributes[.link] = url
+                attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
+                attributes[.underlineColor] = AereTheme.Swatch.accent.nsColor
+                attributes[.toolTip] = url.absoluteString
+            }
+            attributes[.font] = runFont
+            out.append(NSAttributedString(string: piece, attributes: attributes))
+        }
+        return out
+    }
+
+    /// `<` outside code spans becomes `\<`, so HTML-looking text (`<script>`, `<b>`) shows as typed, never as markup.
+    static func escapingHTML(_ text: String) -> String {
+        guard text.contains("<") else { return text }
+        var out = ""
+        out.reserveCapacity(text.count + 8)
+        var openTicks = 0  // length of the backtick run that opened the current code span (0 = not in one)
+        var index = text.startIndex
+        while index < text.endIndex {
+            let c = text[index]
+            if c == "`" {
+                var run = 0
+                var end = index
+                while end < text.endIndex, text[end] == "`" { run += 1; end = text.index(after: end) }
+                if openTicks == 0 { openTicks = run } else if openTicks == run { openTicks = 0 }
+                out += String(repeating: "`", count: run)
+                index = end
+                continue
+            }
+            if c == "\\", openTicks == 0 {
+                // Keep an existing escape (and what it escapes) as is.
+                out.append(c)
+                index = text.index(after: index)
+                if index < text.endIndex { out.append(text[index]); index = text.index(after: index) }
+                continue
+            }
+            if c == "<", openTicks == 0 { out += "\\<" } else { out.append(c) }
+            index = text.index(after: index)
+        }
+        return out
+    }
+
+    /// Consecutive text blocks as one attributed string (one text view: selection runs across them).
+    static func text(_ blocks: [AgentPaneMarkdownBlock]) -> NSAttributedString {
+        let out = NSMutableAttributedString()
+        func newline() {
+            if out.length > 0 { out.append(NSAttributedString(string: "\n")) }
+        }
+        for block in blocks {
+            switch block {
+            case .heading(let level, let text):
+                newline()
+                let font: NSFont
+                switch level {
+                case 1: font = AereTheme.nsTitleFont(size: 18, weight: .bold)
+                case 2: font = AereTheme.nsBodyFont(size: 15, weight: .bold)
+                default: font = AereTheme.nsBodyFont(size: bodySize, weight: .bold)
+                }
+                let line = inline(text, font: font)
+                line.addAttribute(.paragraphStyle, value: paragraphStyle(spacing: 6), range: NSRange(location: 0, length: line.length))
+                out.append(line)
+            case .paragraph(let text):
+                newline()
+                let line = inline(text, font: bodyFont)
+                line.addAttribute(.paragraphStyle, value: paragraphStyle(), range: NSRange(location: 0, length: line.length))
+                out.append(line)
+            case .quote(let text):
+                newline()
+                let line = NSMutableAttributedString(string: "“ ", attributes: [
+                    .font: AereTheme.nsTitleFont(size: 17, weight: .bold), .foregroundColor: AereTheme.Swatch.accent.nsColor,
+                ])
+                line.append(inline(text, font: NSFont(descriptor: bodyFont.fontDescriptor.withSymbolicTraits(.italic), size: bodySize) ?? bodyFont,
+                                   color: .inkSecondary))
+                line.addAttribute(.paragraphStyle, value: paragraphStyle(head: 14, first: 0, tab: 14),
+                                  range: NSRange(location: 0, length: line.length))
+                out.append(line)
+            case .list(let items):
+                for (i, item) in items.enumerated() {
+                    newline()
+                    let indent = CGFloat(item.depth) * 16
+                    let marker: String
+                    if let checked = item.checked { marker = checked ? "☑" : "☐" }
+                    else if let number = item.number { marker = number }
+                    else { marker = item.depth == 0 ? "•" : "◦" }
+                    let markerWidth: CGFloat = item.number != nil ? 22 : 16
+                    let line = NSMutableAttributedString(string: marker + "\t", attributes: [
+                        .font: item.number != nil ? AereTheme.nsBodyFont(size: bodySize, weight: .semibold) : bodyFont,
+                        .foregroundColor: AereTheme.Swatch.ink.nsColor,
+                    ])
+                    let body = inline(item.text, font: bodyFont, color: item.checked == true ? .inkSecondary : .ink)
+                    if item.checked == true {
+                        body.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue,
+                                          range: NSRange(location: 0, length: body.length))
+                    }
+                    line.append(body)
+                    let last = i == items.count - 1
+                    line.addAttribute(.paragraphStyle,
+                                      value: paragraphStyle(spacing: last ? 8 : 3, head: indent + markerWidth, first: indent,
+                                                            tab: indent + markerWidth),
+                                      range: NSRange(location: 0, length: line.length))
+                    out.append(line)
+                }
+            case .code, .table, .rule:
+                break
+            }
+        }
+        return out
+    }
+}
+
+// MARK: - Syntax colouring (deliberately small: keywords, strings, comments, numbers)
+
+@MainActor
+enum AgentPaneSyntax {
+    static let keywords: Set<String> = [
+        "func", "let", "var", "if", "else", "for", "while", "return", "class", "struct", "enum", "import", "def", "const",
+        "function", "async", "await", "try", "catch", "throw", "throws", "new", "public", "private", "static", "self",
+        "true", "false", "nil", "null", "None", "True", "False", "in", "of", "from", "export", "default", "case", "switch",
+        "break", "continue", "guard", "do", "then", "fn", "pub", "use", "mut", "impl", "type", "interface", "extends",
+        "implements", "package", "go", "defer", "elif", "fi", "lambda", "with", "as", "yield", "where", "extension",
+        "protocol", "override", "final", "init", "deinit", "and", "or", "not", "is", "match", "val", "object", "this",
+        "super", "void", "int", "string", "bool", "select", "insert", "update", "delete", "create", "table", "echo",
+    ]
+
+    static func highlight(_ code: String, language: String) -> NSAttributedString {
+        let font = AgentPaneMarkdownStyle.codeFont
+        let out = NSMutableAttributedString(string: code, attributes: [.font: font, .foregroundColor: AereTheme.Swatch.ink.nsColor])
+        // Very long blocks keep plain ink (colouring is a nicety, never a stall).
+        guard code.utf16.count <= 40_000 else { return out }
+        let hashComments = ["py", "python", "sh", "bash", "zsh", "shell", "rb", "ruby", "yaml", "yml", "toml", "r", "perl", "make",
+                            "dockerfile", "conf", "ini"].contains(language.lowercased())
+        let ns = code as NSString
+        let length = ns.length
+        var i = 0
+        func isIdent(_ c: unichar) -> Bool {
+            (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95
+        }
+        while i < length {
+            let c = ns.character(at: i)
+            // Comments to the end of the line.
+            if (c == 47 && i + 1 < length && ns.character(at: i + 1) == 47) || (hashComments && c == 35) ||
+                (c == 45 && i + 1 < length && ns.character(at: i + 1) == 45 && ["sql", "lua", "haskell"].contains(language.lowercased())) {
+                var end = i
+                while end < length && ns.character(at: end) != 10 { end += 1 }
+                out.addAttribute(.foregroundColor, value: AereTheme.Swatch.inkSecondary.nsColor, range: NSRange(location: i, length: end - i))
+                i = end
+                continue
+            }
+            // Strings.
+            if c == 34 || c == 39 || c == 96 {
+                var end = i + 1
+                while end < length {
+                    let d = ns.character(at: end)
+                    if d == 92 { end += 2; continue }
+                    if d == c || d == 10 { break }
+                    end += 1
+                }
+                end = min(length, end + 1)
+                out.addAttribute(.foregroundColor, value: AereTheme.Swatch.warningText.nsColor, range: NSRange(location: i, length: end - i))
+                i = end
+                continue
+            }
+            if isIdent(c) {
+                var end = i
+                while end < length && isIdent(ns.character(at: end)) { end += 1 }
+                let word = ns.substring(with: NSRange(location: i, length: end - i))
+                if keywords.contains(word) {
+                    out.addAttribute(.foregroundColor, value: AereTheme.Swatch.accent.nsColor, range: NSRange(location: i, length: end - i))
+                } else if let first = word.unicodeScalars.first, CharacterSet.decimalDigits.contains(first) {
+                    out.addAttribute(.font, value: NSFont.monospacedSystemFont(ofSize: font.pointSize, weight: .semibold),
+                                     range: NSRange(location: i, length: end - i))
+                }
+                i = end
+                continue
+            }
+            i += 1
+        }
+        return out
+    }
+}
+
+// MARK: - Views
+
+/// Selectable, non-editable rich text; links open in a new tab (`onOpenLink`).
+final class AgentPaneTextBlockView: NSTextView, NSTextViewDelegate {
+    var onOpenLink: ((URL) -> Void)?
+
+    init() {
+        let storage = NSTextStorage()
+        let layout = NSLayoutManager()
+        storage.addLayoutManager(layout)
+        let container = NSTextContainer(size: NSSize(width: 300, height: CGFloat.greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        container.widthTracksTextView = false
+        layout.addTextContainer(container)
+        super.init(frame: .zero, textContainer: container)
+        isEditable = false
+        isSelectable = true
+        drawsBackground = false
+        isRichText = true
+        textContainerInset = .zero
+        linkTextAttributes = [.cursor: NSCursor.pointingHand, .underlineStyle: NSUnderlineStyle.single.rawValue,
+                              .underlineColor: AereTheme.Swatch.accent.nsColor]
+        delegate = self
+        isVerticallyResizable = false
+        isHorizontallyResizable = false
+        setAccessibilityRole(.staticText)
+    }
+
+    override init(frame frameRect: NSRect, textContainer container: NSTextContainer?) {
+        super.init(frame: frameRect, textContainer: container)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    func show(_ text: NSAttributedString) {
+        guard textStorage?.isEqual(to: text) != true else { return }
+        textStorage?.setAttributedString(text)
+        setAccessibilityValue(text.string)
+    }
+
+    func height(forWidth width: CGFloat) -> CGFloat {
+        guard let container = textContainer, let layout = layoutManager else { return 0 }
+        if abs(container.size.width - width) > 0.5 { container.size = NSSize(width: width, height: .greatestFiniteMagnitude) }
+        layout.ensureLayout(for: container)
+        return ceil(layout.usedRect(for: container).height)
+    }
+
+    func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
+        let url = (link as? URL) ?? (link as? String).flatMap(URL.init(string:))
+        guard let url, let scheme = url.scheme?.lowercased(), ["http", "https", "mailto"].contains(scheme) else { return true }
+        if let onOpenLink { onOpenLink(url) } else { NSWorkspace.shared.open(url) }
+        return true
+    }
+}
+
+/// A fenced code block: a hairline card, the language and a Copy button on top, the code below (no wrapping; it
+/// scrolls sideways), coloured lightly.
+final class AgentPaneCodeBlockView: FlippedDrawnView {
+    let languageLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 10.5, weight: .semibold), swatch: .inkSecondary,
+                                               selectable: false)
+    let copyButton = NSButton(title: "Copy", target: nil, action: nil)
+    private let scroll = NSScrollView()
+    private let codeView = AgentPaneTextBlockView()
+    private(set) var code = ""
+    private var language = ""
+    private var codeSize: NSSize = .zero
+    static let headerHeight: CGFloat = 24
+    static let maxHeight: CGFloat = 360
+
+    init(index: Int) {
+        super.init(frame: .zero)
+        copyButton.isBordered = false
+        copyButton.font = AereTheme.nsBodyFont(size: 10.5, weight: .bold)
+        copyButton.contentTintColor = AereTheme.Swatch.ink.nsColor
+        copyButton.target = self
+        copyButton.action = #selector(copyPressed)
+        copyButton.refusesFirstResponder = true
+        ScribbleLabels.identify(copyButton, "aere.agentPane.copyCode.\(index)", label: "Copy code")
+        codeView.textContainer?.widthTracksTextView = false
+        codeView.textContainer?.size = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+        codeView.isHorizontallyResizable = true
+        scroll.documentView = codeView
+        scroll.drawsBackground = false
+        scroll.hasHorizontalScroller = true
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.borderType = .noBorder
+        scroll.verticalScrollElasticity = .none
+        [languageLabel, copyButton, scroll].forEach(addSubview)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel("Code")
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func show(code: String, language: String) {
+        guard code != self.code || language != self.language else { return }
+        self.code = code
+        self.language = language
+        languageLabel.stringValue = language.isEmpty ? "code" : language
+        let text = AgentPaneSyntax.highlight(code, language: language)
+        codeView.show(text)
+        if let container = codeView.textContainer, let layout = codeView.layoutManager {
+            layout.ensureLayout(for: container)
+            let used = layout.usedRect(for: container)
+            codeSize = NSSize(width: ceil(used.width) + 4, height: ceil(used.height))
+        }
+        setAccessibilityValue(code)
+        needsLayout = true
+    }
+
+    func height(forWidth width: CGFloat) -> CGFloat {
+        min(Self.maxHeight, Self.headerHeight + codeSize.height + 18)
+    }
+
+    override func layout() {
+        super.layout()
+        languageLabel.frame = NSRect(x: 10, y: 5, width: bounds.width - 70, height: 14)
+        copyButton.frame = NSRect(x: bounds.width - 54, y: 2, width: 46, height: 20)
+        let body = NSRect(x: 10, y: Self.headerHeight + 8, width: bounds.width - 20, height: bounds.height - Self.headerHeight - 14)
+        scroll.frame = body
+        codeView.frame = NSRect(x: 0, y: 0, width: max(body.width, codeSize.width), height: max(body.height, codeSize.height))
+        needsDisplay = true
+    }
+
+    @objc private func copyPressed() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(code, forType: .string)
+        copyButton.title = "Copied"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [weak self] in self?.copyButton.title = "Copy" }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let seed = AereTheme.seed(for: "pane.code.\(code.prefix(16))")
+        ScribbleCardPainter.drawCard(ctx, rect: bounds.insetBy(dx: 1, dy: 1).offsetBy(dx: -1, dy: -1), seed: seed, dark: dark,
+                                     radius: 9, offset: 2.5, face: .paper, lineWidth: AereTheme.hairline, wobble: 0.35, anchored: true)
+        ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
+        ctx.setLineWidth(1)
+        ctx.move(to: CGPoint(x: 6, y: Self.headerHeight))
+        ctx.addLine(to: CGPoint(x: bounds.width - 8, y: Self.headerHeight))
+        ctx.strokePath()
+    }
+}
+
+/// A Markdown table: header in bold on a faint band, hairline rules, cells wrap; wide tables scroll sideways.
+final class AgentPaneTableBlockView: FlippedDrawnView {
+    private let scroll = NSScrollView()
+    private let grid = FlippedView()
+    private var cells: [[NSTextField]] = []
+    private var header: [String] = []
+    private var rows: [[String]] = []
+    private var alignments: [NSTextAlignment] = []
+    private var columnWidths: [CGFloat] = []
+    private var rowHeights: [CGFloat] = []
+    private var measuredWidth: CGFloat = -1
+    static let cellPadding: CGFloat = 8
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        scroll.documentView = grid
+        scroll.drawsBackground = false
+        scroll.hasHorizontalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.borderType = .noBorder
+        scroll.verticalScrollElasticity = .none
+        addSubview(scroll)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.table)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func show(header: [String], rows: [[String]], alignments: [NSTextAlignment]) {
+        guard header != self.header || rows != self.rows || alignments != self.alignments else { return }
+        self.header = header
+        self.rows = rows
+        self.alignments = alignments
+        cells.flatMap { $0 }.forEach { $0.removeFromSuperview() }
+        cells = ([header] + rows).enumerated().map { r, row in
+            row.enumerated().map { c, text in
+                let font = AereTheme.nsBodyFont(size: 12.5, weight: r == 0 ? .bold : .regular)
+                let field = NSTextField(labelWithAttributedString: AgentPaneMarkdownStyle.inline(text, font: font))
+                field.lineBreakMode = .byWordWrapping
+                field.maximumNumberOfLines = 0
+                field.cell?.wraps = true
+                field.alignment = c < alignments.count ? alignments[c] : .left
+                field.isSelectable = true
+                grid.addSubview(field)
+                return field
+            }
+        }
+        setAccessibilityValue(([header] + rows).map { $0.joined(separator: " | ") }.joined(separator: "\n"))
+        measuredWidth = -1
+        needsLayout = true
+    }
+
+    private func measure(_ width: CGFloat) {
+        guard abs(width - measuredWidth) > 0.5 else { return }
+        measuredWidth = width
+        let columns = header.count
+        guard columns > 0 else { columnWidths = []; rowHeights = []; return }
+        let pad = Self.cellPadding * 2
+        var natural = Array(repeating: CGFloat(40), count: columns)
+        for row in cells {
+            for (c, field) in row.enumerated() where c < columns {
+                natural[c] = max(natural[c], min(260, ceil(field.attributedStringValue.size().width) + pad))
+            }
+        }
+        let total = natural.reduce(0, +)
+        if total < width {
+            // Spread the spare room so the table fills the answer's width.
+            let extra = (width - total) / CGFloat(columns)
+            columnWidths = natural.map { $0 + extra }
+        } else {
+            // Squeeze long columns down to a fair share, but never below 70 pt (then it scrolls).
+            let fair = max(70, width / CGFloat(columns))
+            columnWidths = natural.map { min($0, max(fair, 70)) }
+        }
+        rowHeights = cells.map { row in
+            row.enumerated().reduce(CGFloat(18)) { best, pair in
+                let (c, field) = pair
+                let w = (c < columnWidths.count ? columnWidths[c] : 80) - pad
+                let h = field.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: w, height: 10_000)).height ?? 16
+                return max(best, ceil(h))
+            } + 10
+        }
+    }
+
+    func height(forWidth width: CGFloat) -> CGFloat {
+        measure(width)
+        let scrollerRoom: CGFloat = columnWidths.reduce(0, +) > width + 1 ? 12 : 0
+        return rowHeights.reduce(0, +) + 2 + scrollerRoom
+    }
+
+    override func layout() {
+        super.layout()
+        measure(bounds.width)
+        scroll.frame = bounds
+        var y: CGFloat = 1
+        for (r, row) in cells.enumerated() {
+            var x: CGFloat = 0
+            let h = r < rowHeights.count ? rowHeights[r] : 20
+            for (c, field) in row.enumerated() where c < columnWidths.count {
+                field.frame = NSRect(x: x + Self.cellPadding, y: y + 5, width: columnWidths[c] - 2 * Self.cellPadding, height: h - 10)
+                x += columnWidths[c]
+            }
+            y += h
+        }
+        grid.frame = NSRect(x: 0, y: 0, width: max(bounds.width, columnWidths.reduce(0, +)), height: y + 1)
+        needsDisplay = true
+        grid.needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext, !rowHeights.isEmpty else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let width = min(bounds.width, columnWidths.reduce(0, +))
+        // Header band.
+        ctx.setFillColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark).copy(alpha: 0.28)!)
+        ctx.fill(CGRect(x: 0, y: 1, width: width, height: rowHeights[0]))
+        // Rules: ink above and below, faint between rows.
+        var y: CGFloat = 1
+        for (r, h) in rowHeights.enumerated() {
+            if r > 0 {
+                ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
+                ctx.setLineWidth(1)
+                ctx.move(to: CGPoint(x: 0, y: y))
+                ctx.addLine(to: CGPoint(x: width, y: y))
+                ctx.strokePath()
+            }
+            y += h
+        }
+        ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
+        ctx.setLineWidth(1.4)
+        ctx.move(to: CGPoint(x: 0, y: 1))
+        ctx.addLine(to: CGPoint(x: width, y: 1))
+        ctx.move(to: CGPoint(x: 0, y: y))
+        ctx.addLine(to: CGPoint(x: width, y: y))
+        ctx.strokePath()
+    }
+}
+
+/// A `---` rule: a short dashed line.
+final class AgentPaneRuleView: FlippedDrawnView {
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
+        ctx.setLineWidth(1.5)
+        ctx.setLineDash(phase: 0, lengths: [6, 4])
+        ctx.move(to: CGPoint(x: 0, y: bounds.midY))
+        ctx.addLine(to: CGPoint(x: bounds.width, y: bounds.midY))
+        ctx.strokePath()
+    }
+}
+
+/// An answer's blocks, top to bottom. `show(_:)` reparses and updates only the views whose blocks changed.
+final class AgentPaneMarkdownView: FlippedView {
+    private enum Segment: Equatable {
+        case text([AgentPaneMarkdownBlock])
+        case code(language: String, text: String)
+        case table(header: [String], rows: [[String]], alignments: [NSTextAlignment])
+        case rule
+    }
+
+    private var segments: [Segment] = []
+    private var views: [NSView] = []
+    private var heights: [CGFloat] = []
+    private var measuredWidth: CGFloat = -1
+    private(set) var source = ""
+    var onOpenLink: ((URL) -> Void)?
+    /// Space between blocks.
+    static let gap: CGFloat = 8
+    /// Views made so far (tests: a streamed chunk doesn't rebuild earlier blocks).
+    private(set) var viewsMade = 0
+
+    func show(_ markdown: String) {
+        guard markdown != source else { return }
+        source = markdown
+        let blocks = AgentPaneMarkdownParser.parse(markdown)
+        var next: [Segment] = []
+        var run: [AgentPaneMarkdownBlock] = []
+        for block in blocks {
+            if block.isText { run.append(block); continue }
+            if !run.isEmpty { next.append(.text(run)); run = [] }
+            switch block {
+            case .code(let language, let text): next.append(.code(language: language, text: text))
+            case .table(let header, let rows, let alignments): next.append(.table(header: header, rows: rows, alignments: alignments))
+            case .rule: next.append(.rule)
+            default: break
+            }
+        }
+        if !run.isEmpty { next.append(.text(run)) }
+        apply(next)
+    }
+
+    private static func sameKind(_ a: Segment, _ b: Segment) -> Bool {
+        switch (a, b) {
+        case (.text, .text), (.code, .code), (.table, .table), (.rule, .rule): return true
+        default: return false
+        }
+    }
+
+    private func apply(_ next: [Segment]) {
+        for (i, segment) in next.enumerated() {
+            if i < segments.count, segments[i] == segment { continue }
+            if i < views.count, Self.sameKind(segments[i], segment) {
+                update(views[i], with: segment)
+            } else {
+                let view = make(segment, index: i)
+                if i < views.count {
+                    views[i].removeFromSuperview()
+                    views[i] = view
+                } else {
+                    views.append(view)
+                    heights.append(0)
+                }
+                addSubview(view)
+                update(view, with: segment)
+            }
+            heights[i] = -1
+        }
+        while views.count > next.count {
+            views.removeLast().removeFromSuperview()
+            heights.removeLast()
+        }
+        segments = next
+        needsLayout = true
+    }
+
+    private func make(_ segment: Segment, index: Int) -> NSView {
+        viewsMade += 1
+        switch segment {
+        case .text:
+            let view = AgentPaneTextBlockView()
+            view.onOpenLink = { [weak self] url in self?.onOpenLink?(url) }
+            return view
+        case .code: return AgentPaneCodeBlockView(index: index)
+        case .table: return AgentPaneTableBlockView(frame: .zero)
+        case .rule: return AgentPaneRuleView(frame: .zero)
+        }
+    }
+
+    private func update(_ view: NSView, with segment: Segment) {
+        switch segment {
+        case .text(let blocks): (view as? AgentPaneTextBlockView)?.show(AgentPaneMarkdownStyle.text(blocks))
+        case .code(let language, let text): (view as? AgentPaneCodeBlockView)?.show(code: text, language: language)
+        case .table(let header, let rows, let alignments):
+            (view as? AgentPaneTableBlockView)?.show(header: header, rows: rows, alignments: alignments)
+        case .rule: break
+        }
+    }
+
+    private func height(of index: Int, width: CGFloat) -> CGFloat {
+        if heights[index] >= 0 { return heights[index] }
+        let view = views[index]
+        let h: CGFloat
+        switch view {
+        case let text as AgentPaneTextBlockView: h = text.height(forWidth: width)
+        case let code as AgentPaneCodeBlockView: h = code.height(forWidth: width)
+        case let table as AgentPaneTableBlockView: h = table.height(forWidth: width)
+        default: h = 12
+        }
+        heights[index] = h
+        return h
+    }
+
+    func height(forWidth width: CGFloat) -> CGFloat {
+        if abs(width - measuredWidth) > 0.5 {
+            measuredWidth = width
+            heights = heights.map { _ in -1 }
+        }
+        var total: CGFloat = 0
+        for index in views.indices {
+            total += height(of: index, width: width)
+            if index < views.count - 1 { total += Self.gap }
+        }
+        return ceil(total)
+    }
+
+    override func layout() {
+        super.layout()
+        let width = bounds.width
+        _ = height(forWidth: width)
+        var y: CGFloat = 0
+        for (index, view) in views.enumerated() {
+            let h = height(of: index, width: width)
+            let frame = NSRect(x: 0, y: y, width: width, height: h)
+            if view.frame != frame { view.frame = frame }
+            y += h + Self.gap
+        }
+    }
+
+    /// All the text, for accessibility and tests.
+    var plainText: String { source }
+
+    /// The block views, top to bottom (tests).
+    var blockViews: [NSView] { views }
+
+    /// What is drawn, as text (tests): each text block's characters and each code block's code, a blank line apart.
+    var renderedText: String {
+        views.compactMap { view -> String? in
+            switch view {
+            case let text as AgentPaneTextBlockView: return text.string
+            case let code as AgentPaneCodeBlockView: return code.code
+            default: return nil
+            }
+        }.joined(separator: "\n\n")
+    }
+}

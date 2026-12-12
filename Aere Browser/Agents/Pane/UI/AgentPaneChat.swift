@@ -31,6 +31,8 @@ struct AgentPaneEntry: Equatable {
     }
     let id: Int
     var kind: Kind
+    /// (Chat redesign) Files that went with a `.user` message.
+    var attachments: [AgentPaneAttachment] = []
 }
 
 /// A run of thoughts and tool calls ("Used 4 tools · thought 6 s"), expandable to every tool's title, input and output.
@@ -87,6 +89,8 @@ final class AgentPaneChat {
         case phase
         case plan
         case permission
+        /// (Chat redesign) The agent's settings (model, mode, thinking) or slash commands changed.
+        case options
     }
 
     /// How long the pane waits to gather chunks before redrawing (one 60 Hz frame).
@@ -120,6 +124,15 @@ final class AgentPaneChat {
     private var eventsTask: Task<Void, Never>?
     private(set) var agentInfo: AgentChatAgentInfo?
     private(set) var entries: [AgentPaneEntry] = []
+    /// (Chat redesign) The agent's settings for this session (model, mode, thinking…), as it last reported them.
+    private(set) var configOptions: [AgentChatConfigOption] = []
+    /// (Chat redesign) The agent's slash commands.
+    private(set) var commands: [AgentChatCommand] = []
+    /// (Chat redesign) Files waiting to go with the next message, and the copies of sent ones (removed on close).
+    let attachments = AgentPaneAttachmentStore()
+    /// A setting change in flight (its menu row shows it; a second change waits for the answer).
+    private(set) var changingOption: String?
+    private var appliedRememberedOptions = false
     private(set) var plan: [AgentChatPlanEntry] = []
     /// The permission question on screen (the first one waiting).
     var pendingPermission: AgentChatPermissionRequest? { permissionQueue.first }
@@ -225,12 +238,14 @@ final class AgentPaneChat {
     @discardableResult
     func send(_ text: String, context: [AgentChatContent], contextNames: String?) -> Bool {
         guard phase == .ready, let client else { return false }
+        let files = attachments.takePending()
         appendEntry(.user(text: text, context: contextNames))
+        entries[entries.count - 1].attachments = files
         setPhase(.running)
         turnStartedAt = Date()
         plan = []
         onChange?(.plan)
-        let content: [AgentChatContent] = [.text(text)] + context
+        let content: [AgentChatContent] = [.text(text)] + files.map { $0.content() } + context
         let turnEndsBefore = turnEndsSeen
         Task { [weak self] in
             do {
@@ -299,6 +314,96 @@ final class AgentPaneChat {
         turnStartedAt = nil
         cancelAllPermissions(client)
         if phase == .running { setPhase(.ready) }
+    }
+
+    // MARK: Settings (model, mode, thinking)
+
+    static func rememberedKey(_ kind: AgentPaneAgentKind, _ optionID: String) -> String {
+        "aere.agentPane.option.\(kind.rawValue).\(optionID)"
+    }
+
+    /// The option the composer's model pill shows (category `model`).
+    var modelOption: AgentChatConfigOption? { configOptions.first(where: \.isModel) }
+    /// Every other option (mode, thinking, …), for the options menu.
+    var otherOptions: [AgentChatConfigOption] { configOptions.filter { !$0.isModel } }
+
+    /// Changes one of the agent's settings; the pick is remembered for this agent's next chats.
+    func setOption(_ id: String, value: String) {
+        guard let client, phase == .ready || phase == .running, changingOption == nil,
+              let option = configOptions.first(where: { $0.id == id }), option.currentValue != value else { return }
+        changingOption = id
+        onChange?(.options)
+        let kind = choice.kind
+        Task { [weak self] in
+            do {
+                let updated = try await client.setConfigOption(id, value: value)
+                if !updated.isEmpty { self?.configOptions = updated }
+                AereSettings.shared.defaults.set(value, forKey: Self.rememberedKey(kind, id))
+            } catch {
+                self?.appendEntry(.notice(text: "Couldn't change \(option.name): \(Self.describe(error))", isProblem: true))
+            }
+            self?.changingOption = nil
+            self?.onChange?(.options)
+        }
+    }
+
+    /// The first time the agent lists its settings, the person's earlier picks for this agent are applied (when the
+    /// agent still offers them).
+    private func applyRememberedOptions() {
+        guard !appliedRememberedOptions, let client else { return }
+        appliedRememberedOptions = true
+        let kind = choice.kind
+        let wanted: [(String, String)] = configOptions.compactMap { option in
+            guard let value = AereSettings.shared.defaults.string(forKey: Self.rememberedKey(kind, option.id)),
+                  value != option.currentValue,
+                  option.isBoolean ? (value == "true" || value == "false") : option.choices.contains(where: { $0.value == value })
+            else { return nil }
+            return (option.id, value)
+        }
+        guard !wanted.isEmpty else { return }
+        Task {
+            for (id, value) in wanted {
+                if let updated = try? await client.setConfigOption(id, value: value), !updated.isEmpty {
+                    self.configOptions = updated
+                    self.onChange?(.options)
+                }
+            }
+        }
+    }
+
+    // MARK: What the agent is doing (the working line)
+
+    /// One phrase for the working animation: "thinking", "reading the page", "running a command", "waiting for you".
+    var workingLabel: String {
+        guard phase == .running else { return "" }
+        if pendingPermission != nil { return "waiting for you" }
+        guard let last = entries.last else { return "thinking" }
+        switch last.kind {
+        case .agent: return "writing"
+        case .activity(let activity):
+            if let running = activity.tools.last(where: { $0.status == .inProgress || $0.status == .pending }) {
+                return Self.workingPhrase(for: running)
+            }
+            return "thinking"
+        default: return "thinking"
+        }
+    }
+
+    static func workingPhrase(for call: AgentChatToolCall) -> String {
+        let title = call.title.lowercased()
+        if title.hasPrefix("aere.") || title.contains("mcp__aere") { return "using the browser" }
+        switch call.kind {
+        case "read": return title.contains("page") ? "reading the page" : "reading files"
+        case "edit": return "editing files"
+        case "delete": return "deleting files"
+        case "move": return "moving files"
+        case "search": return "searching"
+        case "execute": return "running a command"
+        case "fetch": return "looking on the web"
+        case "think": return "thinking"
+        case "mcp": return "using a tool"
+        default: return "working"
+        }
     }
 
     // MARK: Events
@@ -370,6 +475,9 @@ final class AgentPaneChat {
                     if !call.title.isEmpty { merged.title = call.title }
                     if call.detail != nil { merged.detail = call.detail }
                     if call.output != nil { merged.output = call.output }
+                    if !call.diffs.isEmpty { merged.diffs = call.diffs }
+                    if !call.paths.isEmpty { merged.paths = call.paths }
+                    if merged.kind.isEmpty || merged.kind == "other", !call.kind.isEmpty { merged.kind = call.kind }
                     activity.tools[index] = merged
                 } else if activity.droppedTools == 0 {
                     Self.appendTool(call, to: &activity)
@@ -394,6 +502,13 @@ final class AgentPaneChat {
             }
             permissionQueue.append(request)
             if permissionQueue.count == 1 { onChange?(.permission) }
+        case .configOptions(let list):
+            configOptions = list
+            onChange?(.options)
+            applyRememberedOptions()
+        case .commands(let list):
+            commands = list
+            onChange?(.options)
         case .turnEnded:
             // `prompt`'s answer ends the turn; this marks where its events end in the stream (#1747).
             clientSendsTurnEnded = true
@@ -534,7 +649,7 @@ final class AgentPaneChat {
 
     /// (#1740) The agent's answer as it may be drawn: bidi embedding / override / isolate controls (which can make a
     /// line read backwards or hide what follows), other format characters except the joiners emoji need, and control
-    /// characters other than line breaks and tabs are dropped. Markdown and HTML stay plain text (the row is a label).
+    /// characters other than line breaks and tabs are dropped. Markdown is drawn by `AgentPaneMarkdownView` (no HTML, no images, web and mail links only).
     static func displayText(_ text: String) -> String {
         guard text.unicodeScalars.contains(where: { !isAllowedInReply($0) }) else { return text }
         var out = String.UnicodeScalarView()
@@ -616,6 +731,7 @@ final class AgentPaneChat {
 
     /// Stops the process, revokes the key, closes the session (the transcript and phase stay).
     private func shutDownAgent() {
+        attachments.removeAll()
         eventsTask?.cancel()
         eventsTask = nil
         if let client {

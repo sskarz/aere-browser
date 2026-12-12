@@ -2,7 +2,14 @@
 # (M18 Phase 5) A fake coding agent for the Agent pane tests. Python 3 standard library only.
 #
 #   AgentPaneFakeACPAgent.py --acp   [--pidfile F] [--childpidfile F] [--no-embedded] [--auth-required] [--silent-exit CODE] [--stderr-line TEXT]
-#   AgentPaneFakeACPAgent.py --codex [--pidfile F] [--childpidfile F] [--auth-required]
+#                                    [--images] [--config] [--legacy-models]
+#   AgentPaneFakeACPAgent.py --codex [--pidfile F] [--childpidfile F] [--auth-required] [--models]
+#
+# (Chat redesign) --images advertises image prompts; --config advertises session config options (model with groups,
+# mode, thought_level, a boolean) and answers session/set_config_option; --legacy-models advertises the older
+# `models` / `modes` fields and answers session/set_model / session/set_mode; --models makes the codex side answer
+# model/list. Keywords: `settings` reports the current settings, `diff` sends a tool call with a diff, `markdown`
+# answers in Markdown, `commands` sends available_commands_update.
 #
 # --acp speaks the Agent Client Protocol (JSON-RPC 2.0 lines); --codex speaks enough of `codex app-server` for
 # CodexAppServerClient. Behaviour comes from keywords in the prompt text (first matching keyword wins):
@@ -35,6 +42,10 @@ CHILDPIDFILE = arg_value("--childpidfile")
 EMBEDDED = "--no-embedded" not in args
 AUTH_REQUIRED = "--auth-required" in args
 SILENT_EXIT = arg_value("--silent-exit")
+IMAGES = "--images" in args
+CONFIG = "--config" in args
+LEGACY = "--legacy-models" in args
+CODEX_MODELS = "--models" in args
 STDERR_LINE = arg_value("--stderr-line")
 
 if PIDFILE:
@@ -68,7 +79,51 @@ responses = {}                # id -> response
 responses_cv = threading.Condition()
 cancelled = threading.Event()
 next_id = [1000]
-state = {"session": "sess-1", "mcp": None, "caps": None, "config": None, "turn": 0, "thread_params": None}
+state = {"session": "sess-1", "mcp": None, "caps": None, "config": None, "turn": 0, "thread_params": None,
+         "values": {"model": "sonnet", "mode": "default", "thought": "medium", "fast": False},
+         "legacy": {"model": "fake-small", "mode": "ask"}, "turn_params": None}
+
+MARKDOWN = """# Plan
+
+Here is **bold**, *italic* and `code`, plus a [link](https://example.com/docs).
+
+- first item
+- second item
+  - nested item
+
+1. one
+2. two
+
+```swift
+let x = 42 // the answer
+print("hi")
+```
+
+| Name | Size |
+|:-----|-----:|
+| a.txt | 12 |
+| b.txt | 340 |
+
+> A quote.
+"""
+
+
+def config_options():
+    v = state["values"]
+    return [
+        {"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": v["model"],
+         "options": [{"group": "claude", "name": "Claude", "options": [
+             {"value": "opus", "name": "Opus 4.5", "description": "Most capable"},
+             {"value": "sonnet", "name": "Sonnet 4.5", "description": "Fast and smart"}]},
+             {"group": "other", "name": "Other", "options": [
+                 {"value": "haiku", "name": "Haiku 4.5", "description": "Fastest"}]}]},
+        {"id": "mode", "name": "Mode", "category": "mode", "type": "select", "currentValue": v["mode"],
+         "options": [{"value": "default", "name": "Ask first"}, {"value": "plan", "name": "Plan"},
+                     {"value": "acceptEdits", "name": "Auto edit"}]},
+        {"id": "thought", "name": "Thinking", "category": "thought_level", "type": "select", "currentValue": v["thought"],
+         "options": [{"value": "low", "name": "Low"}, {"value": "medium", "name": "Medium"}, {"value": "high", "name": "High"}]},
+        {"id": "fast", "name": "Fast replies", "type": "boolean", "currentValue": v["fast"]},
+    ]
 
 
 def reader():
@@ -213,6 +268,37 @@ def acp_prompt(msg):
             elif block.get("type") == "resource":
                 res = block.get("resource", {})
                 acp_message("[resource uri=%s mime=%s] %s" % (res.get("uri"), res.get("mimeType"), res.get("text")))
+            elif block.get("type") == "image":
+                import base64
+                try:
+                    size = len(base64.b64decode(block.get("data", "")))
+                except Exception:
+                    size = -1
+                acp_message("[image mime=%s bytes=%d] " % (block.get("mimeType"), size))
+            elif block.get("type") == "resource_link":
+                acp_message("[link uri=%s name=%s mime=%s] " % (block.get("uri"), block.get("name"), block.get("mimeType")))
+    elif "settings" in text:
+        if LEGACY:
+            acp_message("settings: model=%s mode=%s" % (state["legacy"]["model"], state["legacy"]["mode"]))
+        else:
+            v = state["values"]
+            acp_message("settings: model=%s mode=%s thought=%s fast=%s" % (v["model"], v["mode"], v["thought"], str(v["fast"]).lower()))
+    elif "markdown" in text:
+        for i in range(0, len(MARKDOWN), 40):
+            acp_message(MARKDOWN[i:i + 40])
+            time.sleep(0.005)
+    elif "diff" in text:
+        acp_update({"sessionUpdate": "tool_call", "toolCallId": "d1", "title": "Edit main.swift", "kind": "edit", "status": "in_progress",
+                    "locations": [{"path": "/tmp/project/main.swift", "line": 2}]})
+        acp_update({"sessionUpdate": "tool_call_update", "toolCallId": "d1", "status": "completed",
+                    "content": [{"type": "diff", "path": "/tmp/project/main.swift", "oldText": "let a = 1\nprint(a)\n",
+                                 "newText": "let a = 2\nprint(a)\nprint(\"done\")\n"}]})
+        acp_message("edited")
+    elif "commands" in text:
+        acp_update({"sessionUpdate": "available_commands_update", "availableCommands": [
+            {"name": "review", "description": "Review the changes"},
+            {"name": "web", "description": "Search the web", "input": {"hint": "what to search"}}]})
+        acp_message("commands sent")
     elif "bigline" in text:
         send_raw("x" * (9 * 1024 * 1024) + "\n")
         acp_message("after oversize")
@@ -273,7 +359,7 @@ def acp_main():
         if method == "initialize":
             state["caps"] = msg["params"].get("clientCapabilities")
             result = {"protocolVersion": 1,
-                      "agentCapabilities": {"promptCapabilities": {"image": False, "audio": False, "embeddedContext": EMBEDDED}},
+                      "agentCapabilities": {"promptCapabilities": {"image": IMAGES, "audio": False, "embeddedContext": EMBEDDED}},
                       "agentInfo": {"name": "fake-acp", "title": "Fake ACP Agent", "version": "0.1"},
                       "authMethods": [{"id": "agent", "name": "Log in"}] if AUTH_REQUIRED else []}
             send({"id": msg["id"], "result": result})
@@ -287,7 +373,46 @@ def acp_main():
                 state["mcp"] = {"command": s["command"], "args": s.get("args", []),
                                 "env": {e["name"]: e["value"] for e in s.get("env", [])}}
             state["cwd"] = msg["params"].get("cwd")
-            send({"id": msg["id"], "result": {"sessionId": state["session"]}})
+            result = {"sessionId": state["session"]}
+            if CONFIG:
+                result["configOptions"] = config_options()
+            if LEGACY:
+                result["models"] = {"currentModelId": state["legacy"]["model"], "availableModels": [
+                    {"modelId": "fake-small", "name": "Fake Small", "description": "Quick"},
+                    {"modelId": "fake-large", "name": "Fake Large", "description": "Careful"}]}
+                result["modes"] = {"currentModeId": state["legacy"]["mode"], "availableModes": [
+                    {"id": "ask", "name": "Ask"}, {"id": "code", "name": "Code"}]}
+            send({"id": msg["id"], "result": result})
+        elif method == "session/set_config_option" and CONFIG:
+            p = msg["params"]
+            cid, value = p.get("configId"), p.get("value")
+            allowed = {o["id"]: o for o in config_options()}
+            if cid not in allowed:
+                send({"id": msg["id"], "error": {"code": -32602, "message": "unknown config option"}})
+                continue
+            if allowed[cid]["type"] == "boolean":
+                if not isinstance(value, bool):
+                    send({"id": msg["id"], "error": {"code": -32602, "message": "boolean expected"}})
+                    continue
+            else:
+                values = []
+                for o in allowed[cid]["options"]:
+                    values += [x["value"] for x in o["options"]] if "options" in o else [o["value"]]
+                if value not in values:
+                    send({"id": msg["id"], "error": {"code": -32602, "message": "not a choice"}})
+                    continue
+            state["values"][cid] = value
+            # Switching to plan mode also turns thinking up (the full list comes back, as the spec allows).
+            if cid == "mode" and value == "plan":
+                state["values"]["thought"] = "high"
+            send({"id": msg["id"], "result": {"configOptions": config_options()}})
+        elif method == "session/set_model" and LEGACY:
+            state["legacy"]["model"] = msg["params"].get("modelId")
+            send({"id": msg["id"], "result": {}})
+        elif method == "session/set_mode" and LEGACY:
+            state["legacy"]["mode"] = msg["params"].get("modeId")
+            send({"id": msg["id"], "result": {}})
+            acp_update({"sessionUpdate": "current_mode_update", "currentModeId": state["legacy"]["mode"]})
         elif method == "session/set_model":
             send({"id": msg["id"], "error": {"code": -32601, "message": "Method not found"}})
         elif method == "session/prompt":
@@ -309,6 +434,7 @@ def cx_prompt(msg):
     thread = state["thread"]
     turn_id = "turn-%d" % state["turn"]
     text = " ".join(i.get("text", "") for i in msg["params"]["input"] if i.get("type") == "text")
+    state["turn_params"] = {k: v for k, v in msg["params"].items() if k in ("model", "effort")}
     cancelled.clear()
     send({"id": msg["id"], "result": {"turn": {"id": turn_id, "status": "inProgress", "items": []}}})
     cx_notify("turn/started", {"threadId": thread, "turn": {"id": turn_id, "status": "inProgress", "items": []}})
@@ -329,6 +455,25 @@ def cx_prompt(msg):
             item = dict(item, status="completed", result={"content": [{"type": "text", "text": result}]})
             cx_notify("item/completed", {"threadId": thread, "turnId": turn_id, "item": item, "completedAtMs": 2})
             delta("mcp result: " + result)
+    elif "settings" in text:
+        delta("settings: " + json.dumps(state["turn_params"], sort_keys=True))
+    elif "echo" in text:
+        for item in msg["params"]["input"]:
+            if item.get("type") == "text":
+                delta("[text] " + item.get("text", "") + "\n")
+            elif item.get("type") == "localImage":
+                path = item.get("path", "")
+                delta("[localImage %s exists=%s]\n" % (os.path.basename(path), os.path.exists(path)))
+            else:
+                delta("[%s]\n" % item.get("type"))
+    elif "diff" in text:
+        item = {"type": "fileChange", "id": "f1", "status": "inProgress",
+                "changes": [{"path": "/tmp/project/main.swift", "kind": {"type": "update"}, "diff": "@@ -1,2 +1,3 @@\n-let a = 1\n+let a = 2\n print(a)\n+print(\"done\")\n"}]}
+        cx_notify("item/started", {"threadId": thread, "turnId": turn_id, "item": item, "startedAtMs": 1})
+        cx_notify("item/completed", {"threadId": thread, "turnId": turn_id, "item": dict(item, status="completed"), "completedAtMs": 2})
+        delta("edited")
+    elif "markdown" in text:
+        delta(MARKDOWN)
     elif "stream" in text:
         for chunk in ["Hello", ", ", "world"]:
             delta(chunk)
@@ -389,6 +534,16 @@ def codex_main():
                 state["mcp"] = {"command": s["command"], "args": s.get("args", []), "env": s.get("env", {})}
             state["thread"] = "thr-1"
             send({"id": msg["id"], "result": {"thread": {"id": "thr-1"}, "model": "fake", "cwd": params.get("cwd", "/")}})
+        elif method == "model/list" and CODEX_MODELS:
+            send({"id": msg["id"], "result": {"data": [
+                {"id": "gpt-fast", "model": "gpt-fast", "displayName": "GPT Fast", "description": "Quick answers", "hidden": False,
+                 "supportedReasoningEfforts": [{"reasoningEffort": "low", "description": "Fast"}, {"reasoningEffort": "medium", "description": "Balanced"}],
+                 "defaultReasoningEffort": "low", "isDefault": True},
+                {"id": "gpt-deep", "model": "gpt-deep", "displayName": "GPT Deep", "description": "Careful work", "hidden": False,
+                 "supportedReasoningEfforts": [{"reasoningEffort": "medium", "description": "Balanced"}, {"reasoningEffort": "high", "description": "Thorough"}],
+                 "defaultReasoningEffort": "high", "isDefault": False},
+                {"id": "gpt-secret", "model": "gpt-secret", "displayName": "Hidden", "hidden": True,
+                 "supportedReasoningEfforts": [], "isDefault": False}], "nextCursor": None}})
         elif method == "turn/start":
             state["turn"] += 1
             t = threading.Thread(target=cx_prompt, args=(msg,), daemon=True)

@@ -30,6 +30,12 @@ final class FakePaneChatClient: AgentChatClient {
     private var permissionWaiter: CheckedContinuation<AgentChatPermissionAnswer, Never>?
     var chunkDelay: TimeInterval = 0.01
     var acceptsEmbeddedContext = true
+    /// (Chat redesign) Whether it takes pictures, the settings it offers after `newSession`, and the changes asked for.
+    var acceptsImages = false
+    var offeredOptions: [AgentChatConfigOption] = []
+    private(set) var optionChanges: [(id: String, value: String)] = []
+    /// A change fails with this (the pane shows a notice and keeps the old value).
+    var optionError: AgentChatError?
 
     init(kind: AgentPaneAgentKind) {
         self.kind = kind
@@ -47,15 +53,70 @@ final class FakePaneChatClient: AgentChatClient {
         guard !closed else { throw AgentChatError.closed }
         if let startError { throw startError }
         started = true
-        return AgentChatAgentInfo(name: "fake-\(kind.rawValue)", version: "1.0", acceptsImages: false,
+        return AgentChatAgentInfo(name: "fake-\(kind.rawValue)", version: "1.0", acceptsImages: acceptsImages,
                                   acceptsEmbeddedContext: acceptsEmbeddedContext)
     }
 
     func newSession(_ options: AgentChatSessionOptions) async throws -> String {
         guard !closed else { throw AgentChatError.closed }
         sessionOptions = options
+        if !offeredOptions.isEmpty { emit(.configOptions(offeredOptions)) }
         return "fake-session-1"
     }
+
+    func setConfigOption(_ id: String, value: String) async throws -> [AgentChatConfigOption] {
+        try? await Task.sleep(nanoseconds: 30_000_000)
+        if let optionError { throw optionError }
+        guard let index = offeredOptions.firstIndex(where: { $0.id == id }) else { throw AgentChatError.protocolError("no \(id)") }
+        optionChanges.append((id, value))
+        offeredOptions[index].currentValue = value
+        return offeredOptions
+    }
+
+    /// Settings like Claude Code's adapter offers (model with groups, mode, thinking).
+    static let sampleOptions: [AgentChatConfigOption] = [
+        AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "sonnet", choices: [
+            .init(value: "opus", name: "Opus 4.5", description: "Most capable", group: "Claude"),
+            .init(value: "sonnet", name: "Sonnet 4.5 (recommended)", description: "Fast and smart", group: "Claude"),
+            .init(value: "haiku", name: "Haiku 4.5", description: "Fastest", group: "Other"),
+        ]),
+        AgentChatConfigOption(id: "mode", name: "Mode", category: "mode", currentValue: "default", choices: [
+            .init(value: "default", name: "Ask first"), .init(value: "plan", name: "Plan"), .init(value: "acceptEdits", name: "Auto edit"),
+        ]),
+        AgentChatConfigOption(id: "thought", name: "Thinking", category: "thought_level", currentValue: "medium", choices: [
+            .init(value: "low", name: "Low"), .init(value: "medium", name: "Medium"), .init(value: "high", name: "High"),
+        ]),
+    ]
+
+    static let sampleMarkdown = """
+        # Release notes
+
+        Here is **bold**, *italic*, `inline code` and a [link](https://example.com/docs).
+
+        - first item
+        - second item
+          - nested item
+        - [x] done task
+
+        1. one
+        2. two
+
+        ```swift
+        let answer = 42 // the answer
+        print("hi")
+        ```
+
+        | File | Size |
+        |:-----|-----:|
+        | a.txt | 12 |
+        | b.txt | 340 |
+
+        > A quoted line.
+
+        ---
+
+        Done.
+        """
 
     private func pause() async {
         try? await Task.sleep(nanoseconds: UInt64(max(0.001, chunkDelay) * 1_000_000_000))
@@ -68,6 +129,29 @@ final class FakePaneChatClient: AgentChatClient {
         prompts.append(content)
         cancelled = false
         guard case .text(let message)? = content.first else { return .endTurn }
+        if message.contains("[markdown]") {
+            let text = Self.sampleMarkdown
+            var index = text.startIndex
+            while index < text.endIndex {
+                let end = text.index(index, offsetBy: 17, limitedBy: text.endIndex) ?? text.endIndex
+                emit(.messageChunk(String(text[index..<end])))
+                index = end
+                await pause()
+            }
+            return .endTurn
+        }
+        if message.contains("[diff]") {
+            emit(.toolCall(AgentChatToolCall(id: "e1", title: "Edit main.swift", kind: "edit", status: .inProgress,
+                                             paths: ["/tmp/project/main.swift"])))
+            await pause()
+            emit(.toolCallUpdate(AgentChatToolCall(id: "e1", title: "", kind: "edit", status: .completed, diffs: [
+                AgentChatDiff(path: "/tmp/project/main.swift", oldText: "let a = 1\nprint(a)\n", newText: "let a = 2\nprint(a)\n"),
+            ])))
+            emit(.toolCall(AgentChatToolCall(id: "e2", title: "swift build", kind: "execute", status: .failed, output: "error: boom")))
+            await pause()
+            emit(.messageChunk("Edited."))
+            return .endTurn
+        }
         if message.contains("[slow]") {
             while !cancelled && !closed {
                 emit(.messageChunk("tick "))
@@ -124,6 +208,7 @@ final class FakePaneChatClient: AgentChatClient {
             switch block {
             case .text(let text): reply += "\n---\n" + text
             case .resource(let uri, _, _, let text): reply += "\n---\n[\(uri)]\n" + text
+            case .attachment(let file): reply += "\n---\n[attachment \(file.name) \(file.mimeType) \(file.byteCount)]"
             }
         }
         var index = reply.startIndex
@@ -166,6 +251,7 @@ final class FakePaneChatClient: AgentChatClient {
             switch block {
             case .text(let text): return text
             case .resource(let uri, let title, _, let text): return "\(uri) \(title) \(text)"
+            case .attachment(let file): return "attachment \(file.name) \(file.mimeType)"
             }
         }.joined(separator: "\n")
     }
@@ -226,11 +312,16 @@ final class FakePaneLauncher: AgentPaneLaunching {
 
     /// Clients of these kinds fail to start as not signed in.
     var signedOut: Set<AgentPaneAgentKind> = []
+    /// (Chat redesign) What each kind's client offers: settings and whether it takes pictures.
+    var optionsByKind: [AgentPaneAgentKind: [AgentChatConfigOption]] = [:]
+    var imagesByKind: Set<AgentPaneAgentKind> = []
 
     func makeClient(for kind: AgentPaneAgentKind, model: String?, projectFolder: URL?) throws -> any AgentChatClient {
         let client = FakePaneChatClient(kind: kind)
         client.chunkDelay = chunkDelay
         if signedOut.contains(kind) { client.startError = .notSignedIn("Not logged in. Run /login.") }
+        client.offeredOptions = optionsByKind[kind] ?? []
+        client.acceptsImages = imagesByKind.contains(kind)
         clients.append(client)
         return client
     }
@@ -350,7 +441,29 @@ extension AgentPaneE2ETests {
     }
 
     func paneFind(_ id: String, in window: NSWindow) throws -> NSView {
-        try XCTUnwrap(driver.findView(identifier: id, in: window), "no \(id)")
+        // (Chat redesign) The page context toggles live in the + menu: opened by a real click when asked for.
+        if id.hasPrefix("aere.agentPane.chip."), driver.findView(identifier: id, in: window) == nil,
+           let add = driver.findView(identifier: "aere.agentPane.add", in: window), !add.isHiddenOrHasHiddenAncestor {
+            paneClick(add, in: window)
+            window.layoutIfNeeded()
+        }
+        return try XCTUnwrap(driver.findView(identifier: id, in: window), "no \(id)")
+    }
+
+    /// Opens a composer menu (`add`, `model`, `options`) by a real click on its button; returns the menu.
+    @discardableResult
+    func paneOpenMenu(_ name: String, in window: NSWindow) throws -> AgentPaneMenuView {
+        if let open = driver.findView(identifier: "aere.agentPane.menu", in: window) as? AgentPaneMenuView, open.name == name { return open }
+        paneClick(try paneFind("aere.agentPane.\(name)", in: window), in: window)
+        window.layoutIfNeeded()
+        let menu = try XCTUnwrap(driver.findView(identifier: "aere.agentPane.menu", in: window) as? AgentPaneMenuView, "the \(name) menu opened")
+        XCTAssertEqual(menu.name, name)
+        return menu
+    }
+
+    /// The working mark's text (nil while hidden).
+    func paneWorkingPhrase(_ pane: AgentPaneView) -> String? {
+        pane.transcript.working.isHidden ? nil : pane.transcript.working.label.stringValue
     }
 
     /// Opens the pane by ⇧⌘A and picks Claude Code by a click; waits for the chat to be ready.

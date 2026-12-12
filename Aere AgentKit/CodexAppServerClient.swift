@@ -39,6 +39,15 @@ public actor CodexAppServerClient: AgentChatClient {
     private enum PermissionKind { case command, fileChange, elicitation }
     private var permissions: [String: (id: AgentJSON, kind: PermissionKind, options: Set<String>)] = [:]
     private var tools: [String: AgentChatToolCall] = [:]
+    /// (Chat redesign) `model/list`: each model's id, name, efforts and default effort.
+    private struct ModelEntry { var id: String; var name: String; var description: String?; var efforts: [(String, String)]; var defaultEffort: String? }
+    private var models: [ModelEntry] = []
+    /// The model / effort the next `turn/start` asks for (nil = the thread's own).
+    private var chosenModel: String?
+    private var chosenEffort: String?
+    private var configOptions: [AgentChatConfigOption] = []
+    public nonisolated static let modelOptionID = "model"
+    public nonisolated static let effortOptionID = "reasoning_effort"
     private var toolOrder: [String] = []
     private nonisolated static let maxTrackedTools = 500
     public nonisolated static let maxPendingPermissions = 16
@@ -108,7 +117,8 @@ public actor CodexAppServerClient: AgentChatClient {
                 throw AgentChatError.notSignedIn("Codex isn't signed in. Run codex login in a terminal.")
             }
         }
-        return AgentChatAgentInfo(name: "Codex", version: version, acceptsImages: false, acceptsEmbeddedContext: false)
+        // Images go as `localImage` items (the copy in the chat's folder).
+        return AgentChatAgentInfo(name: "Codex", version: version, acceptsImages: true, acceptsEmbeddedContext: false)
     }
 
     public func newSession(_ options: AgentChatSessionOptions) async throws -> String {
@@ -128,7 +138,68 @@ public actor CodexAppServerClient: AgentChatClient {
             throw AgentChatError.protocolError("codex didn't return a thread id.")
         }
         threadID = id
+        // (Chat redesign) The model picker: codex's own list, the thread's model and effort as the current values.
+        let thread = answer?.object ?? [:]
+        chosenModel = (thread["model"] as? String) ?? options.model
+        chosenEffort = thread["reasoningEffort"] as? String
+        await loadModels()
+        if let model = options.model, !model.isEmpty, models.contains(where: { $0.id == model }) { chosenModel = model }
+        rebuildOptions()
+        if !configOptions.isEmpty { continuation.yield(.configOptions(configOptions)) }
         return id
+    }
+
+    private func loadModels() async {
+        guard let answer = try? await call("model/list", [:], timeout: Self.requestTimeout)?.object,
+              let list = answer["data"] as? [[String: Any]] else { return }
+        models = list.prefix(AgentChatConfigParsing.maxChoices).compactMap { item in
+            guard (item["hidden"] as? Bool) != true,
+                  let id = (item["model"] as? String) ?? (item["id"] as? String), !id.isEmpty else { return nil }
+            let efforts: [(String, String)] = (item["supportedReasoningEfforts"] as? [[String: Any]] ?? []).compactMap {
+                guard let effort = $0["reasoningEffort"] as? String else { return nil }
+                return (effort, AgentChatText.line(($0["description"] as? String) ?? ""))
+            }
+            if (item["isDefault"] as? Bool) == true, chosenModel == nil { chosenModel = id }
+            return ModelEntry(id: id, name: AgentChatText.line((item["displayName"] as? String) ?? id),
+                              description: (item["description"] as? String).map { AgentChatText.line($0) }, efforts: efforts,
+                              defaultEffort: item["defaultReasoningEffort"] as? String)
+        }
+    }
+
+    private func rebuildOptions() {
+        guard !models.isEmpty else { configOptions = []; return }
+        let current = models.first { $0.id == chosenModel } ?? models[0]
+        var list = [AgentChatConfigOption(id: Self.modelOptionID, name: "Model", category: "model", currentValue: current.id,
+                                          choices: models.map { .init(value: $0.id, name: $0.name, description: $0.description) })]
+        if !current.efforts.isEmpty {
+            if chosenEffort == nil || !current.efforts.contains(where: { $0.0 == chosenEffort }) {
+                chosenEffort = current.defaultEffort ?? current.efforts[0].0
+            }
+            list.append(AgentChatConfigOption(id: Self.effortOptionID, name: "Reasoning", category: "thought_level",
+                                              currentValue: chosenEffort ?? current.efforts[0].0,
+                                              choices: current.efforts.map { .init(value: $0.0, name: $0.0.capitalized, description: $0.1) }))
+        }
+        configOptions = list
+    }
+
+    public func setConfigOption(_ id: String, value: String) async throws -> [AgentChatConfigOption] {
+        guard threadID != nil else { throw AgentChatError.protocolError("No session yet.") }
+        switch id {
+        case Self.modelOptionID:
+            guard models.contains(where: { $0.id == value }) else { throw AgentChatError.protocolError("\(value) isn't a Codex model here.") }
+            chosenModel = value
+        case Self.effortOptionID:
+            guard let model = models.first(where: { $0.id == chosenModel }) ?? models.first,
+                  model.efforts.contains(where: { $0.0 == value }) else {
+                throw AgentChatError.protocolError("\(value) isn't a reasoning level of this model.")
+            }
+            chosenEffort = value
+        default:
+            throw AgentChatError.protocolError("Codex has no setting called \(id).")
+        }
+        rebuildOptions()
+        continuation.yield(.configOptions(configOptions))
+        return configOptions
     }
 
     public func prompt(_ content: [AgentChatContent]) async throws -> AgentChatStopReason {
@@ -137,18 +208,29 @@ public actor CodexAppServerClient: AgentChatClient {
         let turn = Turn()
         activeTurn = turn
         defer { activeTurn = nil }
-        let text = content.map { item -> String in
+        var images: [[String: Any]] = []
+        let text = content.compactMap { item -> String? in
             switch item {
             case .text(let text): return text
             case .resource(let uri, let title, _, let body): return "[\(title)] (\(uri))\n\(body)"
+            case .attachment(let file):
+                if file.isImage {
+                    images.append(["type": "localImage", "path": file.fileURL.path])
+                    return nil
+                }
+                if let body = file.text { return "[\(file.name)] (\(file.fileURL.path))\n\(body)" }
+                return file.textFallback
             }
         }.joined(separator: "\n\n")
+        var params: [String: Any] = [
+            "threadId": threadID,
+            "input": [["type": "text", "text": text, "text_elements": [] as [Any]]] + images,
+        ]
+        if let chosenModel, !models.isEmpty { params["model"] = chosenModel }
+        if let chosenEffort, !models.isEmpty { params["effort"] = chosenEffort }
         let answer: AgentJSON?
         do {
-            answer = try await call("turn/start", [
-                "threadId": threadID,
-                "input": [["type": "text", "text": text, "text_elements": [] as [Any]]],
-            ], timeout: nil)
+            answer = try await call("turn/start", params, timeout: nil)
         } catch let error as AgentRPCError {
             if AgentChatText.looksSignedOut(error.message) { throw AgentChatError.notSignedIn(AgentChatText.line(error.message)) }
             throw AgentChatError.protocolError(AgentChatText.line(error.message))
@@ -323,6 +405,11 @@ public actor CodexAppServerClient: AgentChatClient {
             call.title = paths.isEmpty ? "Change files" : "Change " + paths.prefix(3).map { ($0 as NSString).lastPathComponent }.joined(separator: ", ")
             call.kind = "edit"
             call.detail = paths.isEmpty ? nil : String(paths.joined(separator: "\n").prefix(4096))
+            call.paths = Array(paths.prefix(20))
+            call.diffs = (item["changes"] as? [[String: Any]] ?? []).prefix(8).compactMap { change in
+                guard let path = change["path"] as? String, let diff = change["diff"] as? String else { return nil }
+                return AgentChatDiff(path: path, oldText: nil, newText: String(diff.prefix(16 * 1024)))
+            }
             call.status = Self.status(item["status"] as? String)
         case "mcpToolCall":
             let server = (item["server"] as? String) ?? "mcp"
