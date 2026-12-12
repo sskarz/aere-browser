@@ -660,8 +660,11 @@ extension PerfAndDeadCodeE2ETests {
             if row.tab.id != handles[0].id && !state.isHibernated && !state.isAudioMuted {
                 XCTAssertTrue(shellQABytes(row) == shellQABytes(fresh), "pixels of \(row.accessibilityLabel() ?? "?") = a fresh row's")
             }
-            XCTAssertEqual(row.subviews.map { $0.isHidden }, fresh.subviews.map { $0.isHidden }, "visible parts of \(row.accessibilityLabel() ?? "?")")
-            XCTAssertEqual(row.subviews.map { $0.frame }, fresh.subviews.map { $0.frame }, "layout of \(row.accessibilityLabel() ?? "?")")
+            // A row makes its loading mark the first time its tab loads (a fresh row of a quiet tab has none): a hidden
+            // mark is no visible part, so it is left out of both sides.
+            func parts(_ view: NSView) -> [NSView] { view.subviews.filter { !($0 is AereBrowserMarkView && $0.isHidden) } }
+            XCTAssertEqual(parts(row).map { $0.isHidden }, parts(fresh).map { $0.isHidden }, "visible parts of \(row.accessibilityLabel() ?? "?")")
+            XCTAssertEqual(parts(row).map { $0.frame }, parts(fresh).map { $0.frame }, "layout of \(row.accessibilityLabel() ?? "?")")
             for id in ["aere.tabMuteButton.\(row.tab.id.uuidString)"] {
                 let live = shellQAFind(id, in: row), new = shellQAFind(id, in: fresh)
                 XCTAssertEqual(live?.isHidden, new?.isHidden, id)

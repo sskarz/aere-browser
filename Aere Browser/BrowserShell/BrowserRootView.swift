@@ -857,6 +857,10 @@ final class BrowserRootView: NSView {
         }
         // (2026-12-11) The download tag follows the Downloads button (or the page card's corner while the sidebar is away).
         let sidebarAway = floatsSidebar && transition == nil && !isSidebarRevealed && floatingSlide == nil
+        // The tag reads the Downloads button from the sidebar's own layout. This pass no longer always lays the
+        // sidebar out and no later window layout comes to re-place the tag, so lay the sidebar out first when it is due
+        // (it would be laid out in this same pass anyway; no-op otherwise).
+        sidebar.layoutSubtreeIfNeeded()
         layoutDownloadTag(sidebarFrame: sidebarFrame, card: card, sidebarAway: sidebarAway)
         onLayoutPass?()
         // (Claim cost) The sidebar's size / place or the window's size changed: the neighbours' previews are rebuilt.
