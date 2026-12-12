@@ -104,7 +104,12 @@ final class EngineSecurityAuditE2ETests: AereE2ETestCase {
         XCTAssertEqual(marked[kLSQuarantineTypeKey as String] as? String, kLSQuarantineTypeWebDownload as String)
         let dataURL = (marked[kLSQuarantineDataURLKey as String] as? URL)?.absoluteString
             ?? marked[kLSQuarantineDataURLKey as String] as? String
-        XCTAssertEqual(dataURL, "https://files.example/run.command", "Credentials are dropped")
+        // macOS 27 keeps the source address in the quarantine events database and may not return it here (it reads
+        // back nil on 27.2); when it is returned it must be the address without the user name and password.
+        if let dataURL {
+            XCTAssertEqual(dataURL, "https://files.example/run.command", "Credentials are dropped")
+        }
+        XCTAssertFalse(marked.values.contains { "\($0)".contains("secret") }, "No credentials in the quarantine mark")
 
         let secret = folder.appendingPathComponent("private.command")
         try Data("echo hi\n".utf8).write(to: secret)
