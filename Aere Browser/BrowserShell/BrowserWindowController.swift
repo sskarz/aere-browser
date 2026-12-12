@@ -32,6 +32,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// The chat fills the page card (its row is the selection) over `agentChatFrontOver`, the item selected under it.
     private var agentChatIsFront = false
     private var agentChatFrontOver: UUID?
+    /// The chat row's title as last drawn (the sidebar reloads only when it changes).
+    private var agentChatShownTitle: String?
     /// True while the page card shows the agent chat (selecting anything else, by any path, ends it).
     var isShowingAgentChat: Bool { agentChatTabOpen && agentChatIsFront && agentChatFrontOver == selectedItemID }
     let commandBar = CommandBarController()
@@ -472,7 +474,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             workspace.setSelectedItem(selectedItemID, in: currentSpace)
         }
         workspace.closeItem(id)
-        if let url = closedURL {
+        // (2026-12-12) Not an agent's tab: ⇧⌘T would reopen its page with the person's cookies.
+        if let url = closedURL, item.dataProfileID == nil {
             closedItems.push(.tab(url: url, spot: spot), profileID: item.profileID)
         }
         if item.kind != .tab {
@@ -3105,7 +3108,16 @@ extension BrowserWindowController {
 
     /// The chat row's title changed (another agent).
     func agentChatTabTitleChanged() {
-        if agentChatTabOpen { reloadSidebar() }
+        let title = agentPaneController.tabTitle
+        guard agentChatTabOpen, title != agentChatShownTitle else { return }
+        agentChatShownTitle = title
+        reloadSidebar()
+    }
+
+    /// (2026-12-12) An agent session ended: its pages in this window's sidebar (on the Agent profile's data) close, so
+    /// none is left unmarked for the person to sign in on with the agent's data store.
+    func closeEndedAgentTabs(_ ids: [UUID]) {
+        for id in ids where workspace.items[id]?.dataProfileID != nil { closeTab(id: id) }
     }
 
     /// Whether the toggle can act here, and why not (the View menu item and the Command Bar row show the reason).

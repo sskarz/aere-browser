@@ -11,8 +11,9 @@
 //    history : its own question, "<Agent> wants to search your history", with the same three answers. Allow = this
 //              session, Always allow = a stored grant under the reserved key `AgentOrigin.history` (Settings ▸ AI
 //              Agents ▸ Sites shows it as "Your history"; strict mode never sees the key).
-//    browser : no grant (titles and query-free addresses of the user's own non-private window, and the text the user
-//              selected unless the page is hard-blocked), but audited like the others.
+//    browser : no grant for the titles and query-free addresses of the user's own non-private window; the text the
+//              user selected only once they let the agent read their page on that site (`page` grant), never on a
+//              hard-blocked page. Audited like the others.
 //  Strict mode is never attached to the user's tab: it isn't an agent tab.
 //
 
@@ -39,6 +40,11 @@ extension AgentSafety {
             throw AgentError(code: .notGranted, message: "The user declined to let you search their history.",
                              nextStep: "Carry on without it, or ask the user what you need.")
         }
+    }
+
+    func maySeeUserSelection(origin: String, session: any AgentSessionContext) -> Bool {
+        guard isEnabled else { return false }
+        return grants.heldLevel(origin: AgentOrigin.pageKey(origin), session: session) != nil
     }
 
     func auditUserContext(_ tool: AgentTool, origin: String?, action: String, decision: String,

@@ -166,6 +166,8 @@ final class FakePaneChatClient: AgentChatClient {
     }
 
     private func emit(_ event: AgentChatEvent) { continuation.yield(event) }
+    /// Tests: an event outside any scripted turn (a stray live echo).
+    func emitForTests(_ event: AgentChatEvent) { emit(event) }
 
     func prompt(_ content: [AgentChatContent]) async throws -> AgentChatStopReason {
         guard !closed else { throw AgentChatError.closed }

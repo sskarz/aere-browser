@@ -44,7 +44,7 @@ extension AgentSession {
             let checker = try requireChecker()
             // The monitor shows the caption only: the user's tab is not the agent's (no lens, no ring on it).
             call.begin(step, tab: nil)
-            let browser = try Self.userWindow()
+            let browser = try userWindow()
             switch step.tool {
             case .browser:
                 return try await browserNow(in: browser, checker: checker)
@@ -83,7 +83,11 @@ extension AgentSession {
     }
 
     /// The user's own window: the front one that is neither private nor the agent window.
-    private static func userWindow() throws -> BrowserWindowController {
+    private func userWindow() throws -> BrowserWindowController {
+        // (Review) A pane chat looks at the window it belongs to; others at the user's front window.
+        if let home = homeWindow, !home.isIncognito, AereAppController.shared.browserControllers.contains(where: { $0 === home }) {
+            return home
+        }
         guard let browser = AgentSessionManager.shared.userBrowser(), !browser.isIncognito else {
             throw AgentError.make(.noSuchTab, "The user has no browser window open that agents may look at (private windows never are).",
                                   "Ask the user to open a normal window, or carry on without it.")
@@ -115,6 +119,8 @@ extension AgentSession {
                 lines.append("Tab in front: \(title.isEmpty ? "(untitled)" : "“\(title)”") — \(address)")
                 if let url, AgentHardBlocks.reason(for: url) != nil {
                     lines.append("It's a page agents never read (payment, sign-in or account security).")
+                } else if let origin = frontOrigin, !checker.maySeeUserSelection(origin: origin, session: self) {
+                    lines.append("Call page to ask the user to let you read this page (and see what they selected on it).")
                 } else if let selected = await AgentUserContext.selection(in: front) {
                     selectionBytes = selected.utf8.count
                     lines.append("Text the user selected on it (\(selected.count) characters):")

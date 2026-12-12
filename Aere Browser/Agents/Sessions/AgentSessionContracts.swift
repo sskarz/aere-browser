@@ -84,6 +84,9 @@ protocol AgentSafetyChecking: AnyObject {
     /// (2026-12-12) The `history` tool: a read grant on the reserved key `AgentOrigin.history`, asking "<Agent> wants to
     /// search your history" when missing (the card near `tab`, the user's front tab). Throws `.notGranted` when declined.
     func authorizeHistory(near tab: WebKitTab?, session: any AgentSessionContext) async throws -> AgentAuthorization
+    /// (2026-12-12, review) Whether the `browser` tool may include the text the user selected on a page of `origin`:
+    /// only once the user let this agent read their page there (the `page` grant). Never asks.
+    func maySeeUserSelection(origin: String, session: any AgentSessionContext) -> Bool
     /// (2026-12-12) One audit row of a user-context call (`browser` / `page` / `history`), worded by the session: kinds
     /// and byte counts, never the text.
     func auditUserContext(_ tool: AgentTool, origin: String?, action: String, decision: String,

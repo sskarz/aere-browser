@@ -643,7 +643,9 @@ final class AgentPaneChat {
             finishActivity()
             appendReply(Self.displayText(raw))
         case .userMessageChunk(let raw):
-            // (Session history) The person's own earlier message, replayed: chunks in a row make one row.
+            // (Session history) The person's own earlier message, replayed: chunks in a row make one row. Only while
+            // a reopened session replays (a live echo of what was just sent would show it twice).
+            guard isReplayingHistory else { return }
             finishActivity()
             appendReplayedUserText(Self.displayText(raw))
         case .historyLoaded:

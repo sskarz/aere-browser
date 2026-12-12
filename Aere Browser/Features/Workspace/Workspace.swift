@@ -1066,6 +1066,8 @@ final class Workspace {
     func pin(_ id: UUID) {
         guard let item = items[id], item.kind == .tab || item.kind == .easel || item.kind == .note, item.section == .today,
               let spaceID = item.spaceID else { return }
+        // (2026-12-12) An agent's tab the person keeps becomes theirs (rows on the Agent profile's data aren't saved).
+        if item.dataProfileID != nil { keepShownPage(item); rebind(item, to: item.profileID) }
         item.section = .pinned
         item.parentID = nil
         item.spaceID = spaceID
@@ -1665,6 +1667,8 @@ final class Workspace {
             guard let parent = items[parentID], parent.kind == .folder, parent.section == section else { return }
         }
         if item.profileID != space.profileID { rebind(item, to: space.profileID) }
+        // (2026-12-12) An agent's tab pinned or made a favorite becomes the person's (it couldn't be saved otherwise).
+        if item.dataProfileID != nil, section != .today { keepShownPage(item); rebind(item, to: space.profileID) }
         // (M9) A Today tab that becomes pinned or a favorite keeps the page it is showing now (as `pin()` does).
         if item.section == .today, section != .today, item.kind == .tab { keepShownPage(item) }
         item.section = section

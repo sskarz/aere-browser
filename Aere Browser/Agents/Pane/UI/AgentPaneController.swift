@@ -91,6 +91,14 @@ final class AgentPaneController {
         if isOpen { close(animated: true) } else { open(animated: true) }
     }
 
+    /// Whether another window's chat has the agent session `id`, or is starting on it.
+    static func sessionInUse(_ id: String, besides me: AgentPaneController) -> Bool {
+        all.contains { other in
+            guard other !== me, let chat = other.chat else { return false }
+            return chat.agentSessionID == id || (chat.agentSessionID == nil && chat.resume?.id == id)
+        }
+    }
+
     /// Where the chat opened last (`side` / `tab`), kept for the next time.
     static let placementKey = "aere.agentPane.placement"
 
@@ -382,7 +390,7 @@ final class AgentPaneController {
             offeredLastChat = true
             // Never a second process on a session another window's chat is using.
             if let last = AgentPaneLastChat.load(), let choice = list.first(where: { $0.kind == last.kind }), choice.isAvailable,
-               !AgentPaneController.all.contains(where: { $0 !== self && $0.chat?.agentSessionID == last.sessionID }) {
+               !Self.sessionInUse(last.sessionID, besides: self) {
                 startChat(choice, resume: last.resume)
                 return
             }
@@ -1218,7 +1226,13 @@ final class AgentPaneController {
 
     /// Picks an earlier chat: the agent starts again on it, its messages shown as they were.
     private func reopen(_ session: AgentChatSessionSummary) {
-        guard let chat else { return }
+        guard let chat, let pane = view else { return }
+        // Never a second process on a session another window's chat is using (or is starting on).
+        if Self.sessionInUse(session.id, besides: self) {
+            pane.statusLabel.stringValue = "open in another window"
+            browser?.rootView.pageNotice.show("That chat is open in another window.", kind: .problem)
+            return
+        }
         startChat(chat.choice, resume: AgentPaneResume(id: session.id, cwd: session.cwd, title: session.title))
     }
 }

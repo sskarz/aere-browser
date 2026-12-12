@@ -269,4 +269,50 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(chooser)
         XCTAssertNil(controller.agentPaneController.chat)
     }
+
+    // MARK: Review round
+
+    /// When the chat ends, its pages (on the Agent profile's data) close: none stays as an unmarked tab the person might
+    /// sign in on, and ⇧⌘T doesn't bring one back with the person's cookies.
+    func testAnEndedChatsAgentTabsCloseAndDontComeBackWithShiftCmdT() async throws {
+        let rig = paneRig()
+        let (controller, window) = try paneWindow()
+        let mine = try await openTabAndWait(fixtureURL("/pane/page"))
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let tab = try await agentTab(try chatSession(controller))
+        XCTAssertNotNil(controller.workspace.items[tab.id])
+        let closedBefore = controller.recentlyClosedURLs.count
+        paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
+        let gone = await waitUntil(timeout: 3) { controller.workspace.items[tab.id] == nil }
+        XCTAssertTrue(gone, "the ended chat's page closed")
+        XCTAssertNotNil(controller.workspace.items[mine.id], "the person's own tab stays")
+        XCTAssertEqual(controller.recentlyClosedURLs.count, closedBefore, "nothing for ⇧⌘T to reopen")
+    }
+
+    /// A pinned agent tab becomes the person's ordinary tab (it is saved, and no longer on the Agent profile's data).
+    func testPinningAnAgentTabMakesItThePersons() async throws {
+        let rig = paneRig()
+        let (controller, window) = try paneWindow()
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let tab = try await agentTab(try chatSession(controller))
+        controller.workspace.pin(tab.id)
+        let item = try XCTUnwrap(controller.workspace.items[tab.id])
+        XCTAssertEqual(item.section, .pinned)
+        XCTAssertNil(item.dataProfileID, "now an ordinary tab of the person's profile")
+    }
+
+    /// A live echo of the person's message (not a replay) doesn't add a second user row.
+    func testALiveUserEchoIsIgnored() async throws {
+        let rig = paneRig()
+        let (controller, window) = try paneWindow()
+        let client = try await paneOpenChat(rig, in: controller, window: window)
+        try await paneSend("hello once", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        client.emitForTests(.userMessageChunk("hello once"))
+        try await Task.sleep(for: .milliseconds(200))
+        let chat = try XCTUnwrap(controller.agentPaneController.chat)
+        chat.flush()
+        let users = chat.entries.filter { if case .user = $0.kind { true } else { false } }
+        XCTAssertEqual(users.count, 1, "\(paneTranscriptText(controller))")
+    }
 }
