@@ -21,9 +21,12 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(ended, "\(log.events)")
 
         try await ask(client, "think")
+        // Each turn's events reach the log through the stream a moment after the prompt returns: wait for its end.
+        _ = await waitUntil { log.turnEnds.count == 2 }
         XCTAssertEqual(log.thoughts, "Thinking hard.")
 
         try await ask(client, "tool")
+        _ = await waitUntil { log.turnEnds.count == 3 }
         let started = try XCTUnwrap(log.toolCalls.first)
         XCTAssertEqual(started.id, "c1")
         XCTAssertEqual(started.title, "ls -la")
@@ -34,6 +37,7 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(finished.output, "total 0")
 
         try await ask(client, "plan")
+        _ = await waitUntil { log.turnEnds.count == 4 }
         let plan = try XCTUnwrap(log.plans.last)
         XCTAssertEqual(plan.map(\.content), ["Look", "Click", "Report"])
         XCTAssertEqual(plan.map(\.status), [.completed, .inProgress, .pending])
