@@ -1358,6 +1358,9 @@ final class Workspace {
         notify()
     }
 
+    /// Folders whose `restoreFolder` is running (it awaits the store before it puts anything back).
+    private var restoringFolders: Set<UUID> = []
+
     /// The items inside a folder, any depth, parents before children (the folder itself not included).
     func itemsInside(folder id: UUID) -> [SidebarItem] {
         guard let folder = items[id], folder.kind == .folder else { return [] }
@@ -1393,6 +1396,8 @@ final class Workspace {
         for item in tree {
             var record = item.record
             var archived = false
+            var keptEasel: EaselRecord?
+            var keptNote: NoteRecord?
             switch item.kind {
             case .tab:
                 record.interactionState = item.tab?.captureInteractionState() ?? item.interactionState
@@ -1409,6 +1414,9 @@ final class Workspace {
                                                     lastActiveAt: item.lastActiveAt, kind: item.kind.rawValue))
                     archived = true
                 } else {
+                    // No store to archive into: the content goes with the snapshot, for Undo.
+                    keptEasel = easels[item.id]
+                    keptNote = noteStored[item.id]
                     deleted.append(item.id)
                 }
                 forgetContent(item.id)
@@ -1416,7 +1424,7 @@ final class Workspace {
             case .folder:
                 deleted.append(item.id)
             }
-            rows.append(DeletedFolder.Row(record: record, archived: archived))
+            rows.append(DeletedFolder.Row(record: record, archived: archived, easel: keptEasel, note: keptNote))
             items[item.id] = nil
         }
         store?.deleteItems(deleted)
@@ -1431,7 +1439,10 @@ final class Workspace {
     /// Space or profile is gone).
     @discardableResult
     func restoreFolder(_ deleted: DeletedFolder) async -> SidebarItem? {
-        guard let first = deleted.rows.first, items[first.record.id] == nil else { return nil }
+        // (Review) One restore of a folder at a time: Undo and ⇧⌘T at once must not split its rows between them.
+        guard let first = deleted.rows.first, items[first.record.id] == nil,
+              restoringFolders.insert(first.record.id).inserted else { return nil }
+        defer { restoringFolders.remove(first.record.id) }
         // (Review) Every store read first; then everything goes in at once below, with no suspension point between the
         // checks and the inserts, so a quit or `pruneEmptyTodayFolders` can't run in the middle and orphan rows.
         enum Taken { case easel(ArchivedTabRecord, EaselRecord), note(ArchivedTabRecord, NoteRecord) }
@@ -1484,6 +1495,10 @@ final class Workspace {
                 case nil:
                     continue  // restored from the archive meanwhile, or expired
                 }
+            } else if let easel = row.easel {
+                easels[record.id] = easel
+            } else if let note = row.note {
+                noteStored[record.id] = note
             }
             guard items[record.id] == nil else { continue }
             let item = SidebarItem(record: record)

@@ -79,6 +79,10 @@ struct DeletedFolder: Equatable {
         var record: SidebarItemRecord
         /// An Easel or a note whose row went to the archive (it comes back out of there).
         var archived: Bool
+        /// (Review) With no store (incognito windows) nothing is archived: the Easel's drawing or the note's text is
+        /// kept here instead, so Undo brings it back whole.
+        var easel: EaselRecord? = nil
+        var note: NoteRecord? = nil
     }
     let rows: [Row]
 

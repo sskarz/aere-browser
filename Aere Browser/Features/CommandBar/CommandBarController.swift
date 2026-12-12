@@ -226,7 +226,7 @@ struct CommandBarSuggestion: Equatable {
         let tail = Array(results[tailStart...])
         let room = maxRows - head.count
         guard !web.isEmpty, room > 0 else { return Array((head + tail).prefix(maxRows)) }
-        let tailShare = min(tail.count, room / 3)
+        let tailShare = min(tail.count, max(1, room / 3))  // (Review) History keeps a row even when little room is left
         // (Review) Never leave the card short: suggestions fill whatever History can't.
         let webCount = min(web.count, max(room - tail.count,
                                           tail.isEmpty ? room : min(maxWebSuggestionRows, room - tailShare)))

@@ -29,6 +29,7 @@ nonisolated enum HistorySuggestions {
     // MARK: Keys
 
     /// The page a URL stands for, for dedupe: no scheme, no "www.", no fragment, no trailing "/", no empty "?".
+    /// (Review) Only the site is compared case-insensitively: a path or query can be case-sensitive (`?v=AbC`).
     static func pageKey(_ url: URL) -> String {
         guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false), components.host != nil else {
             return CommandBarSuggestion.key(url)
@@ -38,7 +39,7 @@ nonisolated enum HistorySuggestions {
         var path = components.percentEncodedPath
         while path.hasSuffix("/") { path.removeLast() }
         let query = components.percentEncodedQuery.map { "?" + $0 } ?? ""
-        return (site(of: url) + path + query).lowercased()
+        return site(of: url) + path + query
     }
 
     /// The site a URL belongs to: its host without a leading "www.", plus a port when one is given.
@@ -134,6 +135,7 @@ nonisolated enum HistorySuggestions {
     /// never offer a look-alike such as `messenger.com.evil.net` or `messenger.com-login.xyz`.
     static func topSite(for text: String, in hits: [HistoryHit]) -> TopSite? {
         var typed = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let typedHTTPS = typed.hasPrefix("https://")
         for prefix in ["https://", "http://"] where typed.hasPrefix(prefix) { typed.removeFirst(prefix.count) }
         if typed.hasPrefix("www.") { typed.removeFirst(4) }
         if typed.hasSuffix("/") { typed.removeLast() }
@@ -148,6 +150,14 @@ nonisolated enum HistorySuggestions {
             let exact = name == typed
             // Text with a dot completes only the last label ("messenger.c" → "messenger.com"), never adds more labels.
             if typedHasDot, !exact, name.dropFirst(typed.count).contains(".") { continue }
+            // (Review) A single word must start the site's registrable domain ("mess" → messenger.com), so "messenger"
+            // never offers messenger.com-login.xyz or "paypal" paypal.com.secure-login.net (whose registrable domains are
+            // com-login.xyz and secure-login.net). Subdomains (mail.google.com) are left to the History rows.
+            if !typedHasDot {
+                let labels = name.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+                let registrable = labels.suffix(URLDisplay.registrableLabelCount(labels)).joined(separator: ".")
+                guard registrable == name, registrable.hasPrefix(typed) else { continue }
+            }
             let better: Bool
             if let best {
                 better = exact != best.exact ? exact : hit.frecency > best.hit.frecency
@@ -156,8 +166,10 @@ nonisolated enum HistorySuggestions {
             }
             if better { best = (hit, exact) }
         }
-        guard let best, let scheme = best.hit.url.scheme?.lowercased(), let host = best.hit.url.host()?.lowercased(),
-              let url = URL(string: "\(scheme)://\(host)/") else { return nil }
+        guard let best, var scheme = best.hit.url.scheme?.lowercased(), let host = best.hit.url.host()?.lowercased()
+        else { return nil }
+        if typedHTTPS { scheme = "https" }  // (Review) an explicitly typed https:// is kept
+        guard let url = URL(string: "\(scheme)://\(host)/") else { return nil }
         return TopSite(url: url)
     }
 }

@@ -86,6 +86,19 @@ final class CommandBarHistoryE2ETests: AereE2ETestCase {
         XCTAssertNil(HistorySuggestions.topSite(for: "messenger.com", in: onlyLookAlikes))
         XCTAssertNil(HistorySuggestions.topSite(for: "messenger.c", in: onlyLookAlikes))
         XCTAssertEqual(rows("messenger.com", history: onlyLookAlikes).first?.action, .open(URL(string: "https://messenger.com")!))
+        // (Review) A single word too: it must start the site's registrable domain, so the look-alikes are never offered.
+        for typed in ["messenger", "mess", "me"] {
+            XCTAssertEqual(HistorySuggestions.topSite(for: typed, in: lookAlikes)?.url,
+                           URL(string: "https://www.messenger.com/"), typed)
+            XCTAssertNil(HistorySuggestions.topSite(for: typed, in: onlyLookAlikes), typed)
+        }
+        let paypal = [hit("https://paypal.com.secure-login.net/", "PayPal", visits: 9, frecency: 50)]
+        XCTAssertNil(HistorySuggestions.topSite(for: "paypal", in: paypal))
+        XCTAssertEqual(rows("paypal", history: paypal).first?.kind, .search, "Search stays first")
+        // An explicitly typed https:// is kept even when the site was visited over http.
+        let http = [hit("http://example.com/a", "Example", frecency: 5)]
+        XCTAssertEqual(HistorySuggestions.topSite(for: "https://exa", in: http)?.url, URL(string: "https://example.com/"))
+        XCTAssertEqual(HistorySuggestions.topSite(for: "exa", in: http)?.url, URL(string: "http://example.com/"))
         // A site named exactly what was typed beats a more visited longer one.
         let exact = [hit("https://github.community/", "Forum", visits: 9, frecency: 50),
                      hit("https://github.com/", "GitHub", frecency: 2)]
@@ -109,6 +122,16 @@ final class CommandBarHistoryE2ETests: AereE2ETestCase {
             "https://www.example.com/docs/", "https://example.com/guide/2", "https://other.com/docs",
             "https://example.com/blank", "https://example.com/blank2",
         ], "Same page or same (site, title): the most visited stays; untitled pages are never merged by title")
+    }
+
+    /// (Review) Paths and queries keep their case: two videos whose ids differ only by case are two rows.
+    func testPathsAndQueriesKeepTheirCase() {
+        let cleaned = HistorySuggestions.clean([
+            hit("https://www.youtube.com/watch?v=AbC", "Video one", frecency: 2),
+            hit("https://youtube.com/watch?v=abc", "Video two", frecency: 1),
+            hit("https://YouTube.com/watch?v=AbC", "Video one again", frecency: 0.5),
+        ])
+        XCTAssertEqual(cleaned.map(\.title), ["Video one", "Video two"])
     }
 
     func testPassThroughPagesAreNeverOffered() {
@@ -151,6 +174,13 @@ final class CommandBarHistoryE2ETests: AereE2ETestCase {
         let two = rows("webkit", history: Array(history.prefix(2)), web: web + ["webkit seven", "webkit eight"], entries: [tab])
         XCTAssertEqual(two.count, CommandBarSuggestion.maxRows, describe(two))
         XCTAssertEqual(two.filter { $0.kind == .history }.count, 2, describe(two))
+        // (Review) A card nearly full of tabs still keeps one History row under the suggestions.
+        let tabs = (1...6).map { CommandBarSuggestion.Entry(id: UUID(), kind: .tab, title: "WebKit tab \($0)",
+                                                             url: URL(string: "https://tab\($0).test/")) }
+        let pinned = CommandBarSuggestion.Entry(id: UUID(), kind: .pinned, title: "WebKit pinned", url: URL(string: "https://p.test/"))
+        let crowded = rows("webkit", history: history, web: web, entries: tabs + [pinned])
+        XCTAssertEqual(crowded.count, CommandBarSuggestion.maxRows, describe(crowded))
+        XCTAssertEqual(crowded.last?.kind, .history, describe(crowded))
         // No suggestions: History fills the card as before.
         let noWeb = rows("webkit", history: history)
         XCTAssertEqual(noWeb.filter { $0.kind == .history }.count, CommandBarSuggestion.maxRows - 1)

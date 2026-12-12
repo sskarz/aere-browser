@@ -205,6 +205,32 @@ final class FolderDeleteE2ETests: AereE2ETestCase {
         XCTAssertEqual(workspace.items[inLive.id]?.parentID, nested.id)
     }
 
+    /// (Review) A private window has no store to archive into: Undo still brings a Sketchbook back with its drawing.
+    func testUndoInAPrivateWindowKeepsTheSketchbooksDrawing() async throws {
+        _ = relaunchSession(storageID: nil, arguments: light)
+        let incognito = app.openIncognitoWindow()
+        let workspace = incognito.workspace
+        XCTAssertTrue(workspace.isIncognito)
+        let space = incognito.currentSpace
+        let folder = workspace.newFolder(in: space, name: "Sketches")
+        let easel = workspace.newEasel(in: space)
+        workspace.pin(easel.id)
+        workspace.move(easel.id, to: .pinned, parentID: folder.id, index: nil, in: space)
+        var document = EaselDocument()
+        document.texts.append(.init(x: 10, y: 20, text: "keep me"))
+        workspace.updateEasel(easel.id, document: document)
+        XCTAssertEqual(workspace.easels[easel.id]?.document.texts.first?.text, "keep me")
+
+        incognito.deleteFolder(folder.id)
+        XCTAssertNil(workspace.items[easel.id])
+        let deleted = try XCTUnwrap(incognito.folderDeletedNotice, "Undo is offered")
+        _ = deleted
+        incognito.reopenClosedTab()
+        await incognito.waitForReopens()
+        XCTAssertEqual(workspace.items[easel.id]?.parentID, folder.id)
+        XCTAssertEqual(workspace.easels[easel.id]?.document.texts.first?.text, "keep me", "The drawing comes back too")
+    }
+
     /// The notice goes by itself after a while; an empty folder says only its name.
     func testNoticeWordingAndTimeout() async throws {
         _ = relaunchSession(storageID: nil, arguments: light)
