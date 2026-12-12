@@ -119,6 +119,10 @@ extension AgentPaneE2ETests {
     func testPaneEmptyChatSuggestsAndWorkingMarkFollowsTheTurn() async throws {
         let rig = paneRig()
         let (controller, window) = try paneWindow()
+        // A web page in this tab, so "with this tab" has a page to send (a blank tab is skipped as "not a web page").
+        let page = try await openTabAndWait(fixtureURL("/pane/page"))
+        controller.selectTab(id: page.id)
+        _ = await waitUntil(timeout: 3) { controller.selectedTabID == page.id }
         let client = try await paneOpenChat(rig, in: controller, window: window)
         let pane = try paneView(controller)
         window.layoutIfNeeded()
@@ -310,9 +314,10 @@ extension AgentPaneE2ETests {
         // × on a token turns it off.
         paneClick(try paneFind("aere.agentPane.token.page.remove", in: window), in: window)
         XCTAssertEqual(pane.composerCard.tokens.map(\.kind), [.pageText])
-        // A click outside closes an open menu.
+        // A click outside closes an open menu (in the chat area: the header sits under the window's titlebar strip, where
+        // AppKit keeps plain-view clicks for moving the window).
         try paneOpenMenu("add", in: window)
-        paneClick(pane.titleLabel, in: window)
+        paneClick(pane.empty, in: window)
         XCTAssertNil(pane.popUpMenu)
     }
 
