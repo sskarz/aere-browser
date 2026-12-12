@@ -13,7 +13,7 @@ Aere Browser is licensed under the GNU General Public License, version 3 ([`LICE
 
 `swift-argument-parser` (Apache 2.0) is resolved by SafariConverterLib's command-line tool only and is not part of the app.
 
-**Not bundled.** Filter lists (EasyList, EasyPrivacy, uBlock filters, AdGuard Base, Peter Lowe's list) are downloaded at runtime only when you turn them on, under their own licences (GPL v3, CC BY-SA 3.0 and others); none is distributed with Aere. Extensions you install keep their own licences.
+**Not bundled.** Filter lists (EasyList, EasyPrivacy, uBlock filters, AdGuard Base, Peter Lowe's list) are downloaded at runtime only when you turn them on, under their own licences (GPL v3, CC BY-SA 3.0 and others); none is distributed with Aere. Extensions you install keep their own licences. When you ask Aere to set up a coding agent for its Agent pane, it downloads, into its own folder, [Node.js](https://nodejs.org/) 26.15.0 (MIT and the licences of its bundled parts, checked against a pinned SHA-256) if your Mac has no Node.js 22 or newer, and the agent's npm package at a pinned version (`@agentclientprotocol/claude-agent-acp`, `@google/gemini-cli`, `@github/copilot`, `@openai/codex`, each under its own licence and terms); none is distributed with Aere.
 
 **Trademarks.** Arc, Zen, Safari, Chrome, Firefox and other names are trademarks of their owners and are used only to describe compatibility and importers. The "Aere" name and the "Window" logo are not licensed under the GPL; see [`TRADEMARKS.md`](TRADEMARKS.md).
 

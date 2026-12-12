@@ -263,7 +263,7 @@ final class AgentPaneController {
         guard let pane = view else { return }
         pane.setChoices(list, target: self, action: #selector(agentPicked(_:)))
         if let settingUp, let name = list.first(where: { $0.kind == settingUp })?.displayName {
-            pane.setChoiceNote(settingUp, "Setting up \(name)… this can take a minute.", buttonEnabled: false)
+            pane.setChoiceNote(settingUp, settingUpNote ?? "Setting up \(name)… this can take a minute.", buttonEnabled: false)
         }
         if list.isEmpty, chat == nil, pane.mode == .chooser {
             pane.statusLabel.stringValue = "no agents found"
@@ -343,20 +343,31 @@ final class AgentPaneController {
     /// The agent being set up right now (tests).
     private(set) var settingUp: AgentPaneAgentKind?
 
-    /// (Agent setup) One press: sets the agent up (Claude Code's chat adapter), then starts the chat. A failure stays
-    /// under the button in one sentence, and the button can be pressed again.
+    /// (Agent setup) One press: sets the agent up (installs it, or Claude Code's chat adapter, and Node.js when the Mac
+    /// has none new enough), then starts the chat. Progress shows under the button in plain words; a failure stays there
+    /// in one sentence, and the button can be pressed again.
     func setUpAndStart(_ choice: AgentPaneAgentChoice) {
         guard settingUp == nil, AereSettings.shared.agentsEnabled, let launcher = AgentPaneServices.launcher else { return }
         settingUp = choice.kind
-        view?.setChoiceNote(choice.kind, "Setting up \(choice.displayName)… this can take a minute.", buttonEnabled: false)
-        view?.statusLabel.stringValue = "setting up…"
+        let first = choice.setupInstallsAgent ? "Installing \(choice.displayName)… this can take a few minutes."
+            : "Setting up \(choice.displayName)… this can take a minute."
+        settingUpNote = first
+        view?.setChoiceNote(choice.kind, first, buttonEnabled: false)
+        view?.statusLabel.stringValue = choice.setupInstallsAgent ? "installing…" : "setting up…"
         Task { [weak self] in
             var failure: String?
-            do { try await launcher.setUp(choice.kind) } catch {
+            do {
+                try await launcher.setUp(choice.kind) { [weak self] line in
+                    guard let self, self.settingUp == choice.kind else { return }
+                    self.settingUpNote = line
+                    self.view?.setChoiceNote(choice.kind, line, buttonEnabled: false)
+                }
+            } catch {
                 failure = (error as? LocalizedError)?.errorDescription ?? (error as NSError).localizedDescription
             }
             guard let self else { return }
             self.settingUp = nil
+            self.settingUpNote = nil
             guard AereSettings.shared.agentsEnabled, self.chat == nil else { return }
             if let failure {
                 self.view?.setChoiceNote(choice.kind, failure, buttonEnabled: true)
@@ -366,8 +377,13 @@ final class AgentPaneController {
             let list = await launcher.choices()
             guard self.chat == nil else { return }
             self.applyChoices(list)
-            if let ready = list.first(where: { $0.kind == choice.kind && $0.isAvailable }) {
-                self.startChat(ready)
+            let now = list.first { $0.kind == choice.kind }
+            if let now, now.isAvailable {
+                self.startChat(now)
+            } else if let now, !now.needsSetup, let reason = now.unavailableReason {
+                // Installed, but something only the person can give is still missing (Gemini's API key).
+                self.view?.setChoiceNote(choice.kind, "\(choice.displayName) is installed. \(reason).", buttonEnabled: false)
+                self.refreshPhase()
             } else {
                 self.view?.setChoiceNote(choice.kind, "Setup finished, but \(choice.displayName) still couldn't be found. Try again.",
                                          buttonEnabled: true)
@@ -375,6 +391,9 @@ final class AgentPaneController {
             }
         }
     }
+
+    /// The progress line under the button of the agent being set up.
+    private(set) var settingUpNote: String?
 
     /// Starts a chat with `choice` (closing any chat first).
     func startChat(_ choice: AgentPaneAgentChoice, model: String? = nil) {

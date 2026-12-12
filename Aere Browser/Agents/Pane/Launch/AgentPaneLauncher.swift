@@ -14,6 +14,11 @@
 //    gemini   `gemini --acp`                              ACP; ONLY with `GEMINI_API_KEY` from Settings ▸ Agents ▸ Accounts
 //    copilot  `copilot --acp --stdio`                     ACP; the sign-in of its own command line tool
 //
+//  (Agent setup, beta 20) Each program is looked up on the login PATH first, then in Aere's own folder
+//  (`AgentAdapterInstaller`). An agent that is on neither is offered as "Press to install it": one press installs it there
+//  (with Aere's own Node.js when the Mac has none new enough), then the chat starts. A program Aere installed runs with
+//  Aere's Node first on its PATH. When such an agent says it isn't signed in, the pane opens Terminal with its sign-in.
+//
 //  The child's environment is built from nothing (HOME, PATH, USER, LOGNAME, LANG, TMPDIR, SHELL, TERM): the user's
 //  other variables, and any API key they hold, never reach an agent. A key Aere delivers goes in the environment of the
 //  direct child only (`AgentCredentialLaunch.plan`), never in the arguments. The working directory is the chat's project
@@ -79,24 +84,31 @@ final class AgentPaneLauncher: AgentPaneLaunching {
             case .claude:
                 return Self.claudeChoice(found, name: name)
             case .codex:
-                let ready = found.program("codex-acp")?.isFound == true || found.program("codex")?.isFound == true
-                return AgentPaneAgentChoice(kind: kind, displayName: name, isAvailable: ready,
-                                            unavailableReason: ready ? nil : "Codex isn't on this Mac", models: [])
+                let ready = found.program("codex-acp")?.isFound == true || AgentAdapterInstaller.programPath("codex", found) != nil
+                return ready ? Self.ready(kind, name) : Self.installChoice(kind, name)
             case .gemini:
-                let installed = found.program("gemini")?.isFound == true
-                let reason = !installed ? "Gemini CLI isn't on this Mac" : (geminiKey ? nil : "Add a Gemini API key in Settings ▸ AI Agents")
-                return AgentPaneAgentChoice(kind: kind, displayName: name, isAvailable: installed && geminiKey,
-                                            unavailableReason: reason, models: [])
+                guard AgentAdapterInstaller.programPath("gemini", found) != nil else { return Self.installChoice(kind, name) }
+                return AgentPaneAgentChoice(kind: kind, displayName: name, isAvailable: geminiKey,
+                                            unavailableReason: geminiKey ? nil : "Add a Gemini API key in Settings ▸ AI Agents", models: [])
             case .copilot:
-                let ready = found.program("copilot")?.isFound == true
-                return AgentPaneAgentChoice(kind: kind, displayName: name, isAvailable: ready,
-                                            unavailableReason: ready ? nil : "GitHub Copilot CLI isn't on this Mac", models: [])
+                return AgentAdapterInstaller.programPath("copilot", found) != nil ? Self.ready(kind, name) : Self.installChoice(kind, name)
             }
         }
     }
 
+    nonisolated private static func ready(_ kind: AgentPaneAgentKind, _ name: String) -> AgentPaneAgentChoice {
+        AgentPaneAgentChoice(kind: kind, displayName: name, isAvailable: true, unavailableReason: nil, models: [])
+    }
+
+    /// (Agent setup, beta 20) An agent that isn't on this Mac: one press installs it into Aere's own folder.
+    nonisolated static func installChoice(_ kind: AgentPaneAgentKind, _ name: String) -> AgentPaneAgentChoice {
+        AgentPaneAgentChoice(kind: kind, displayName: name, isAvailable: false,
+                             unavailableReason: "Not on this Mac yet. Press to install it (one time, a few minutes)", models: [],
+                             needsSetup: true, setupInstallsAgent: true)
+    }
+
     /// Claude Code: ready with its chat adapter (on PATH or Aere's own copy); with Claude Code but no adapter, one press
-    /// sets it up; without Claude Code, nothing to set up.
+    /// finishes the setup; without Claude Code, one press installs the adapter, which brings Claude Code with it.
     nonisolated static func claudeChoice(_ found: AgentDetection, name: String = "Claude Code") -> AgentPaneAgentChoice {
         if AgentAdapterInstaller.claudeAdapterPath(found) != nil {
             return AgentPaneAgentChoice(kind: .claude, displayName: name, isAvailable: true, unavailableReason: nil, models: [])
@@ -106,19 +118,71 @@ final class AgentPaneLauncher: AgentPaneLaunching {
                                         unavailableReason: "Press to finish setting up (one time, about a minute)", models: [],
                                         needsSetup: true)
         }
-        return AgentPaneAgentChoice(kind: .claude, displayName: name, isAvailable: false,
-                                    unavailableReason: "Claude Code isn't on this Mac", models: [])
+        return installChoice(.claude, name)
     }
 
+    /// Setups running now, one per agent: a second press (or Settings, or onboarding) joins the running one.
+    private var setUpTasks: [AgentPaneAgentKind: Task<Void, Error>] = [:]
+    /// Watchers of each running setup's progress line.
+    private var progressWatchers: [AgentPaneAgentKind: [UUID: @MainActor (String) -> Void]] = [:]
+    /// The last progress line of each running setup (for a watcher that joins late).
+    private(set) var setUpProgress: [AgentPaneAgentKind: String] = [:]
+
     func setUp(_ kind: AgentPaneAgentKind) async throws {
-        if let override = AgentPaneServices.testSetUpOverride {
-            try await override(kind)
-        } else {
-            guard kind == .claude else { return }
-            let loginPath = await cachedDetection().loginPath
-            _ = try await AgentAdapterInstaller.installClaude(loginPath: loginPath)
+        try await setUp(kind, progress: { _ in })
+    }
+
+    func setUp(_ kind: AgentPaneAgentKind, progress: @escaping @MainActor (String) -> Void) async throws {
+        let watcher = UUID()
+        progressWatchers[kind, default: [:]][watcher] = progress
+        if let line = setUpProgress[kind] { progress(line) }
+        defer { progressWatchers[kind]?[watcher] = nil }
+        if let running = setUpTasks[kind] {
+            try await running.value
+            return
         }
-        detection = nil   // Read again: the next `choices()` sees the adapter.
+        let reportLine: @MainActor (String) -> Void = { [weak self] line in self?.report(kind, line) }
+        let task = Task { @MainActor [weak self] in
+            defer {
+                self?.setUpTasks[kind] = nil
+                self?.setUpProgress[kind] = nil
+            }
+            let report: @Sendable (String) -> Void = { line in
+                Task { @MainActor in reportLine(line) }
+            }
+            if let override = AgentPaneServices.testSetUpOverride {
+                try await override(kind)
+            } else {
+                let loginPath = await self?.cachedDetection().loginPath
+                _ = try await AgentAdapterInstaller.install(kind, loginPath: loginPath, progress: report)
+            }
+            self?.detection = nil   // Read again: the next `choices()` sees the new program.
+        }
+        setUpTasks[kind] = task
+        try await task.value
+    }
+
+    private func report(_ kind: AgentPaneAgentKind, _ line: String) {
+        guard setUpTasks[kind] != nil else { return }
+        setUpProgress[kind] = line
+        for watcher in (progressWatchers[kind] ?? [:]).values { watcher(line) }
+    }
+
+    func isSettingUp(_ kind: AgentPaneAgentKind) -> Bool { setUpTasks[kind] != nil }
+
+    /// (Agent setup) Opens Terminal to sign in to an agent Aere installed. False when there is nothing to open.
+    func openSignIn(_ kind: AgentPaneAgentKind) -> Bool {
+        guard let detection else { return false }
+        // The person's own copy signs in the way they already know; only Aere's copies need this.
+        let ownProgram: String? = switch kind {
+        case .claude: detection.program("claude")?.path
+        case .codex: detection.program("codex")?.path
+        case .copilot: detection.program("copilot")?.path
+        case .gemini: nil
+        }
+        guard ownProgram == nil else { return false }
+        return AgentAdapterInstaller.openSignIn(kind, displayName: Self.displayNames[kind] ?? kind.rawValue,
+                                                loginPath: detection.loginPath)
     }
 
     private func cachedDetection() async -> AgentDetection {
@@ -152,6 +216,8 @@ final class AgentPaneLauncher: AgentPaneLaunching {
     func plan(for kind: AgentPaneAgentKind) -> Plan? {
         guard let detection else { return nil }
         func path(_ name: String) -> URL? { detection.program(name)?.path.map { URL(fileURLWithPath: $0) } }
+        /// On the login PATH, else the copy Aere installed.
+        func aere(_ name: String) -> URL? { AgentAdapterInstaller.programPath(name, detection).map { URL(fileURLWithPath: $0) } }
         switch kind {
         case .claude:
             return AgentAdapterInstaller.claudeAdapterPath(detection).map { URL(fileURLWithPath: $0) }.map { Plan(kind: kind, protocolKind: .acp, executable: $0, arguments: [], keyVariable: nil, loginPath: detection.loginPath) }
@@ -159,11 +225,11 @@ final class AgentPaneLauncher: AgentPaneLaunching {
             if let adapter = path("codex-acp") {
                 return Plan(kind: kind, protocolKind: .acp, executable: adapter, arguments: [], keyVariable: nil, loginPath: detection.loginPath)
             }
-            return path("codex").map { Plan(kind: kind, protocolKind: .codexAppServer, executable: $0, arguments: ["app-server"], keyVariable: nil, loginPath: detection.loginPath) }
+            return aere("codex").map { Plan(kind: kind, protocolKind: .codexAppServer, executable: $0, arguments: ["app-server"], keyVariable: nil, loginPath: detection.loginPath) }
         case .gemini:
-            return path("gemini").map { Plan(kind: kind, protocolKind: .acp, executable: $0, arguments: ["--acp"], keyVariable: "GEMINI_API_KEY", loginPath: detection.loginPath) }
+            return aere("gemini").map { Plan(kind: kind, protocolKind: .acp, executable: $0, arguments: ["--acp"], keyVariable: "GEMINI_API_KEY", loginPath: detection.loginPath) }
         case .copilot:
-            return path("copilot").map { Plan(kind: kind, protocolKind: .acp, executable: $0, arguments: ["--acp", "--stdio"], keyVariable: nil, loginPath: detection.loginPath) }
+            return aere("copilot").map { Plan(kind: kind, protocolKind: .acp, executable: $0, arguments: ["--acp", "--stdio"], keyVariable: nil, loginPath: detection.loginPath) }
         }
     }
 
@@ -218,7 +284,11 @@ final class AgentPaneLauncher: AgentPaneLaunching {
     /// `AgentCredentialLaunch` (the key goes in the environment of the direct child, the other credential-looking
     /// variables are removed, the arguments never hold it).
     nonisolated static func launch(plan: Plan, credential: String?, workingDirectory: URL) throws -> AgentChatLaunch {
-        let base = baseEnvironment(loginPath: plan.loginPath)
+        var base = baseEnvironment(loginPath: plan.loginPath)
+        // (Agent setup) A program Aere installed runs with Aere's Node first on PATH (its `#!/usr/bin/env node`).
+        if AgentAdapterInstaller.isAereProgram(plan.executable.path) {
+            base["PATH"] = AgentAdapterInstaller.pathForAereProgram(loginPath: plan.loginPath)
+        }
         let delivery: AgentCredentialDelivery = plan.keyVariable.map { .environment($0) } ?? .ownLogin
         let launchPlan: AgentLaunchPlan
         do {

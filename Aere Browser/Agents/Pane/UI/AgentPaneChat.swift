@@ -195,7 +195,13 @@ final class AgentPaneChat {
             setPhase(.ready)
         } catch {
             guard phase == .starting else { return }
-            fail(Self.describe(error))
+            // (Agent setup) An agent Aere installed isn't signed in yet: open its sign-in in Terminal and say so.
+            if case .notSignedIn = error as? AgentChatError, let launcher = AgentPaneServices.launcher,
+               launcher.openSignIn(choice.kind) {
+                fail("Sign in to \(choice.displayName) in the Terminal window Aere just opened, then start a new chat.")
+            } else {
+                fail(Self.describe(error))
+            }
             shutDownAgent()
         }
     }

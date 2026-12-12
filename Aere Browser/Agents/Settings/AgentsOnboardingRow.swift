@@ -10,7 +10,13 @@
 //  (and on replays too, where it turns agents on the same way).
 //
 //  Finishing the tour with the toggle on turns Agents on and opens Settings ▸ Agents; skipping, or finishing with the
-//  toggle off, changes nothing. Nothing else happens in onboarding: no detection, no connect, no sign-in.
+//  toggle off, changes nothing. No connect and no sign-in happen in onboarding.
+//
+//  (Agent setup, beta 20) Owner's rule: an agent that isn't fully set up gets set up. So finishing with the toggle on also
+//  starts, in the background, the setup of agents this Mac already has that aren't ready to chat (Claude Code without its
+//  chat adapter, and Aere's own Node.js when the Mac has none new enough): `AgentPaneLaunching.setUpAgentsAlreadyHere()`.
+//  It never installs an agent the person doesn't have; those install with one press in the Agent pane. Settings ▸ AI
+//  Agents, which opens next, shows the progress (it joins the same setup).
 //
 
 import AppKit
@@ -37,13 +43,20 @@ final class AgentsOnboardingRow: NSObject, OnboardingExtraRow {
         AereSettings.shared.setAgentsEnabled(true)
         AereSettings.shared.setSelectedSettingsTab("agents")
         if let hook = AgentSettingsHooks.openAgentsSettings { hook() } else { AereAppController.shared.showSettings() }
+        if let launcher = AgentPaneServices.launcher {
+            setUpTask = Task { await launcher.setUpAgentsAlreadyHere() }
+        }
     }
+
+    /// The background setup started by finishing onboarding (tests wait on it).
+    private(set) var setUpTask: Task<Void, Never>?
 }
 
 final class AgentsOnboardingRowView: NSView {
     let toggle: ScribbleToggle
     let label = ScribbleLabels.body("Use your coding agents in Aere", size: 13, swatch: .ink, weight: .medium)
     let note = ScribbleLabels.body("Opens Settings ▸ AI Agents when you finish, where you connect the agents you use. "
+                                   + "Aere sets up anything they still need, in its own folder. "
                                    + "It doesn't sign you in to anything, and agents only get the sites you allow.",
                                    size: 12, swatch: .inkSecondary)
 
@@ -52,7 +65,7 @@ final class AgentsOnboardingRowView: NSView {
         super.init(frame: frameRect)
         ScribbleLabels.identify(note, "aere.onboarding.agentsNote")
         note.lineBreakMode = .byWordWrapping
-        note.maximumNumberOfLines = 3
+        note.maximumNumberOfLines = 4
         [toggle, label, note].forEach(addSubview)
     }
 

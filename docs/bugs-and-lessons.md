@@ -4994,3 +4994,14 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
   setup" + Set up, and Connect on Claude Code finishes the setup. Lesson: a status word in Settings must mean what the
   feature that uses it needs; when two parts of the app judge readiness, make one read the other's answer instead of
   checking something nearby. Tests: `AgentPaneE2ETests+Setup.swift`, `AgentSettingsE2ETests+ChatSetup.swift`.
+
+### Agents: "install Node.js yourself" (2026-12-12, #1764)
+
+- **#1764 Beta 19's one-press Claude setup stopped at "needs Node.js 22 or newer, install it from nodejs.org", and Gemini
+  CLI / GitHub Copilot just said "isn't on this Mac".** The setup only automated the last step and handed the person the
+  hard one. Fix: Aere downloads its own pinned, SHA-256-checked Node.js into its folder when the Mac has none new enough,
+  installs missing agents with one press the same way, opens the agent's own sign-in in Terminal when it says it isn't
+  signed in, sets connected agents up by itself in Settings, and finishes setups when onboarding ends with agents on.
+  Lesson: "set up" means every step to a working chat; a message that asks the person to install something is a step
+  Aere hasn't done yet. Keep private installs private: Aere's own folder, its own npm cache, PATH changed only for the
+  processes Aere starts, no scripts run at install, versions and the runtime's hash pinned in source.
