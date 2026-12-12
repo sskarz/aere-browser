@@ -11,7 +11,9 @@ contents up to the folder's parent, so a Tidy Tabs folder's tabs stayed behind a
   - Pinned tabs go to the **archive** (owner, 2026-12-12), at the page they showed and with their back/forward list,
     like Easels and notes below: after Undo and ⇧⌘T are gone they can still be restored from Library ▸ Archive
     (to the top of Today) for 30 days. Undo / ⇧⌘T take them back out of the archive, so no copy is left there; one
-    already restored from the archive stays where it is and is not put back twice.
+    already restored from the archive stays where it is and is not put back twice, and one archived again since
+    stays in the archive. A pinned tab whose archive row is gone (archive cleared or expired) still comes back with
+    Undo / ⇧⌘T from the snapshot; an Easel or note needs its archive row.
   - Easels and notes go to the **archive** with their drawing or text, as closing a Today one does (pinned ones too).
     The archive keeps them for 30 days (`ArchivePolicy.retention`) after Undo is gone; restore them from Library ▸
     Archive before then.

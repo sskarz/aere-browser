@@ -85,6 +85,9 @@ struct DeletedFolder: Equatable {
         var note: NoteRecord? = nil
     }
     let rows: [Row]
+    /// When it was deleted: an archive row written after that (the tab was restored and archived again) is not the
+    /// folder's any more.
+    var deletedAt = Date()
 
     var id: UUID { rows[0].record.id }
     var title: String { rows[0].record.title }

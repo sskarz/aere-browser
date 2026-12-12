@@ -156,6 +156,26 @@ final class FolderDeleteE2ETests: AereE2ETestCase {
         XCTAssertFalse([ids.a, ids.b, ids.note, ids.easel].contains { left.contains($0) }, "\(left)")
     }
 
+    /// (Review) Clearing the archive before ⇧⌘T: the pinned tabs still come back with the folder (the snapshot is all a
+    /// tab needs); the note and Sketchbook went with the cleared archive.
+    func testPinnedTabsComeBackEvenAfterTheArchiveIsCleared() async throws {
+        _ = relaunchSession(storageID: nil, arguments: light)
+        let browser = try browser
+        let workspace = browser.workspace
+        let profileID = browser.currentSpace.profileID
+        let ids = try await makeNestedFolders(in: browser)
+        try chooseMenuItem("aere.menu.deleteFolder", for: .item(ids.outer), in: browser)
+        workspace.clearArchive(for: profileID)
+        let cleared = await waitUntilAsync { await workspace.archivedTabs(for: profileID).isEmpty }
+        XCTAssertTrue(cleared)
+        browser.reopenClosedTab()
+        await browser.waitForReopens()
+        XCTAssertEqual(workspace.items[ids.a]?.parentID, ids.outer)
+        XCTAssertEqual(workspace.items[ids.b]?.parentID, ids.inner)
+        XCTAssertNil(workspace.items[ids.note], "Cleared with the archive")
+        XCTAssertNil(workspace.items[ids.easel], "Cleared with the archive")
+    }
+
     /// A Today folder made by Tidy Tabs (or by hand): deleting it, from the menu or by closing its row, closes its tabs.
     func testDeletingATodayFolderClosesItsTabsAndUndoReopensThem() async throws {
         _ = relaunchSession(storageID: nil, arguments: light)

@@ -1457,10 +1457,15 @@ final class Workspace {
         // checks and the inserts, so a quit or `pruneEmptyTodayFolders` can't run in the middle and orphan rows.
         enum Taken { case tab(ArchivedTabRecord), easel(ArchivedTabRecord, EaselRecord), note(ArchivedTabRecord, NoteRecord) }
         var taken: [UUID: Taken] = [:]
+        // (Review) Archived again since (restored from the archive, then archived anew): that row stays in the archive.
+        var archivedSince: Set<UUID> = []
         if let store {
-            for row in deleted.rows where row.archived {
+            for row in deleted.rows where row.archived && items[row.record.id] == nil {
                 guard let archived = await store.takeArchivedTab(row.record.id) else { continue }
-                if row.record.kind == .tab {
+                if archived.archivedAt > deleted.deletedAt.addingTimeInterval(1) {
+                    store.archive(archived)
+                    archivedSince.insert(row.record.id)
+                } else if row.record.kind == .tab {
                     taken[row.record.id] = .tab(archived)
                 } else if row.record.kind == .easel {
                     if let stored = await store.storedEasel(row.record.id) { taken[row.record.id] = .easel(archived, stored) }
@@ -1497,6 +1502,8 @@ final class Workspace {
                     continue
                 }
             }
+            // Already back some other way (restored from the archive): left where it is. Nothing of it was taken.
+            guard items[record.id] == nil else { continue }
             if row.archived {
                 switch taken[record.id] {
                 case .tab:
@@ -1507,16 +1514,14 @@ final class Workspace {
                 case .note(_, let stored):
                     noteStored[record.id] = stored
                 case nil:
-                    continue  // restored from the archive meanwhile, or expired
+                    // An Easel or a note needs what the archive kept (gone: cleared or expired). A tab needs only the
+                    // snapshot, so it still comes back, unless it was archived again since.
+                    guard record.kind == .tab, !archivedSince.contains(record.id) else { continue }
                 }
             } else if let easel = row.easel {
                 easels[record.id] = easel
             } else if let note = row.note {
                 noteStored[record.id] = note
-            }
-            guard items[record.id] == nil else {
-                giveBack([record.id])  // already back some other way: what was taken stays in the archive
-                continue
             }
             let item = SidebarItem(record: record)
             item.savedPlacement = nil
