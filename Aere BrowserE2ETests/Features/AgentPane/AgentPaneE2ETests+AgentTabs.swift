@@ -1,0 +1,258 @@
+@testable import Aere_Browser
+import AereAgentKit
+import AppKit
+import Foundation
+import WebKit
+import XCTest
+
+/// (2026-12-12, agent pane overhaul) The pane no longer shows pages: the chat's agent pages are normal tabs in the
+/// person's sidebar (marked as the agent's), the chat itself can open as a full-width tab, the history button lists the
+/// agent's OWN earlier chats, and opening the pane again goes back to the last chat. Replaces the Watch tests.
+extension AgentPaneE2ETests {
+    /// The chat's session opens an agent tab on the fixture page (as the agent would through its MCP server).
+    private func agentTab(_ session: AgentSession) async throws -> WebKitTab {
+        _ = try await session.navigate(fixtureURL("/pane/agent").absoluteString, tab: nil, newTab: true)
+        let tab = try XCTUnwrap(session.liveTabs.last)
+        let loaded = await waitUntil(timeout: 10) { tab.state.title == "Agent Work" && tab.state.isLoading == false }
+        XCTAssertTrue(loaded, "the agent tab loaded")
+        return tab
+    }
+
+    private func chatSession(_ controller: BrowserWindowController) throws -> AgentSession {
+        let id = try XCTUnwrap(controller.agentPaneController.chat?.openSessionID)
+        return try XCTUnwrap(AgentSessionManager.shared.sessions[id])
+    }
+
+    // MARK: Agent pages are sidebar tabs
+
+    func testAgentPagesAreTabsInThePersonsSidebarNotInThePane() async throws {
+        let rig = paneRig()
+        let (controller, window) = try paneWindow()
+        let mine = try await openTabAndWait(fixtureURL("/pane/page"))
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let pane = try paneView(controller)
+        let tab = try await agentTab(try chatSession(controller))
+
+        // No tab strip, no Watch, no page inside the pane.
+        for gone in ["aere.agentPane.watchTab", "aere.agentPane.chatTab"] {
+            XCTAssertNil(driver.findView(identifier: gone, in: window), gone)
+        }
+        // The agent's page is a tab of this window, in the Space the person is looking at, kept with the Agent profile's
+        // data (never the person's cookies), and marked as the agent's.
+        let item = try XCTUnwrap(controller.workspace.items[tab.id], "a tab of the pane's window")
+        XCTAssertTrue(controller.workspace.isItem(item, visibleIn: controller.currentSpace))
+        XCTAssertNotNil(tab.state.agentControl, "marked as the agent's")
+        XCTAssertFalse(tab.webView?.isDescendant(of: pane) ?? false, "never drawn inside the pane")
+        XCTAssertTrue(controller.selectedTab === mine, "opening it doesn't take the person's page away")
+
+        // Selecting it shows the live page (no reload) in the page card, in front for watch-mode sites.
+        let token = try await loadToken(of: tab)
+        let requests = fixtureServer.requestCount(matchingPath: "/pane/agent")
+        controller.selectTab(id: tab.id)
+        let webView = try XCTUnwrap(tab.webView)
+        _ = await waitUntil(timeout: 3) { webView.window === window }
+        XCTAssertTrue(webView.window === window)
+        AgentWatchMode.isOnScreen = { _ in true }
+        XCTAssertTrue(AgentWatchMode.isInFront(tab))
+        let tokenAfter = try await loadToken(of: tab)
+        XCTAssertEqual(tokenAfter, token, "the same page, not a copy")
+        XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/pane/agent"), requests, "no reload")
+        // The pill never writes a caption over the sidebar's address bar.
+        XCTAssertEqual((driver.findView(identifier: "aere.agentPillCaption", in: window) as? NSTextField)?.stringValue ?? "", "")
+        await paneSnapshot(window, "agent-pane-agent-tab")
+
+        // Back on the person's page: the chat goes on, the agent's tab stays in the sidebar.
+        controller.selectTab(id: mine.id)
+        XCTAssertTrue(controller.selectedTab === mine)
+        XCTAssertNotNil(controller.workspace.items[tab.id])
+    }
+
+    func testOtherAgentsSessionsStillShowAsRowsWithTakeOverAndStop() async throws {
+        let rig = paneRig()
+        _ = rig
+        let (controller, window) = try paneWindow()
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        // Another agent's (MCP) session with a tab, as the monitor shows it.
+        let provider = try XCTUnwrap(AgentServices.shared.sessions)
+        let handle = try await provider.openSession(for: .test("Claude Code"))
+        let session = try XCTUnwrap(handle as? AgentSession)
+        let tab = try await agentTab(session)
+        AgentMonitorCenter.shared.upsert(AgentMonitorEntry(sessionID: session.id, agentName: "Claude Code",
+                                                           colorHex: session.colorHex, tabID: tab.id,
+                                                           caption: "Reading the page", state: .working, isPaused: false,
+                                                           startedAt: Date()))
+        let row = try await waitForView("aere.agentPane.external.0", in: window)
+        XCTAssertTrue((row as? ScribbleNSButton)?.title.contains("Claude Code · Reading the page") ?? false)
+        paneClick(row, in: window)
+        XCTAssertEqual(row.accessibilityValue() as? String, "expanded")
+        await paneSnapshot(window, "agent-pane-external")
+        paneClick(try paneFind("aere.agentPane.external.takeOver.0", in: window), in: window)
+        _ = await waitUntil(timeout: 2) { tab.state.agentControl?.isPaused == true }
+        XCTAssertEqual(tab.state.agentControl?.isPaused, true, "Take over paused the agent")
+        XCTAssertNil(driver.findView(identifier: "aere.agentPane.watchTab", in: window), "and never pulls the page into the pane")
+        paneClick(try paneFind("aere.agentPane.external.stop.0", in: window), in: window)
+        XCTAssertTrue(controller.isAgentPaneOpen)
+    }
+
+    private func waitForView(_ id: String, in window: NSWindow, timeout: TimeInterval = 3) async throws -> NSView {
+        _ = await waitUntil(timeout: timeout) { self.driver.findView(identifier: id, in: window) != nil }
+        return try paneFind(id, in: window)
+    }
+
+    // MARK: The chat as a tab
+
+    func testChatOpensAsAFullWidthTabAndMovesBackToTheSide() async throws {
+        let rig = paneRig()
+        let (controller, window) = try paneWindow()
+        let mine = try await openTabAndWait(fixtureURL("/pane/page"))
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let pane = try paneView(controller)
+        let sideWidth = pane.frame.width
+        let placement = try paneFind("aere.agentPane.placement", in: window)
+        XCTAssertEqual(placement.accessibilityValue() as? String, "side")
+
+        // Open as a tab: a row in the sidebar, the chat fills the page card, the side column is gone.
+        paneClick(placement, in: window)
+        _ = await waitUntil(timeout: 3) { controller.isShowingAgentChat }
+        XCTAssertTrue(controller.isShowingAgentChat)
+        XCTAssertTrue(controller.agentPaneController.isInTab)
+        XCTAssertEqual(try paneFind("aere.agentPane.placement", in: window).accessibilityValue() as? String, "tab")
+        let chatRow = try await waitForView("aere.agentChatRow", in: window)
+        XCTAssertNotNil(chatRow)
+        let tabPane = try paneView(controller)
+        window.layoutIfNeeded()
+        XCTAssertGreaterThan(tabPane.frame.width, sideWidth + 100, "full width, like a page")
+        XCTAssertEqual(AereSettings.shared.defaults.string(forKey: AgentPaneController.placementKey), "tab")
+        await paneSnapshot(window, "agent-pane-chat-tab")
+
+        // Another tab in front, then the chat row again: the same chat, nothing restarted.
+        let clientsBefore = rig.launcher.clients.count
+        controller.selectTab(id: mine.id)
+        XCTAssertFalse(controller.isShowingAgentChat)
+        XCTAssertTrue(controller.selectedTab === mine)
+        XCTAssertNotNil(driver.findView(identifier: "aere.agentChatRow", in: window), "the chat stays in the sidebar")
+        paneClick(try paneFind("aere.agentChatRow", in: window), in: window)
+        _ = await waitUntil(timeout: 3) { controller.isShowingAgentChat }
+        XCTAssertTrue(controller.isShowingAgentChat)
+        XCTAssertEqual(rig.launcher.clients.count, clientsBefore)
+        XCTAssertEqual(controller.agentPaneController.chat?.phase, .ready)
+
+        // A chat that the agent opens a page for: the agent's tab and the chat tab are both in the sidebar.
+        let tab = try await agentTab(try chatSession(controller))
+        XCTAssertNotNil(controller.workspace.items[tab.id])
+        controller.selectTab(id: tab.id)
+        XCTAssertFalse(controller.isShowingAgentChat)
+        controller.selectTab(id: controller.agentChatRowID)
+        XCTAssertTrue(controller.isShowingAgentChat)
+
+        // Closed and opened again (⇧⌘A): back as a tab, where the person left it.
+        controller.agentPaneController.close(animated: false)
+        XCTAssertNil(driver.findView(identifier: "aere.agentChatRow", in: window), "closing removes the chat tab")
+        XCTAssertFalse(controller.isShowingAgentChat)
+        XCTAssertTrue(panePressShortcut(in: window))
+        _ = await waitUntil(timeout: 3) { controller.isShowingAgentChat }
+        XCTAssertTrue(controller.agentPaneController.isInTab, "the placement is remembered")
+
+        // Move to the side: the row goes, the side column comes back.
+        paneClick(try paneFind("aere.agentPane.placement", in: window), in: window)
+        _ = await waitUntil(timeout: 3) { !controller.agentPaneController.isInTab }
+        XCTAssertFalse(controller.agentPaneController.isInTab)
+        XCTAssertTrue(controller.isAgentPaneOpen)
+        XCTAssertNil(driver.findView(identifier: "aere.agentChatRow", in: window))
+        XCTAssertNil(AereSettings.shared.defaults.string(forKey: AgentPaneController.placementKey))
+        XCTAssertEqual(try paneFind("aere.agentPane.placement", in: window).accessibilityValue() as? String, "side")
+    }
+
+    // MARK: History and the last chat
+
+    private func sampleHistory() -> [AgentChatSessionSummary] {
+        let now = Date()
+        return [
+            AgentChatSessionSummary(id: "s-1", title: "Plan the trip", cwd: "/tmp", updatedAt: now.addingTimeInterval(-60)),
+            AgentChatSessionSummary(id: "s-2", title: "Fix the login bug", cwd: "/Users/someone/code/site",
+                                    updatedAt: now.addingTimeInterval(-3600)),
+            AgentChatSessionSummary(id: "s-3", title: "", cwd: nil, updatedAt: nil),
+        ]
+    }
+
+    func testHistoryMenuListsTheAgentsOwnChatsAndReopensOne() async throws {
+        let rig = paneRig()
+        rig.launcher.historyByKind[.claude] = sampleHistory()
+        rig.launcher.replay["s-2"] = [(user: "the login is broken", agent: "Found it in auth.js")]
+        let (controller, window) = try paneWindow()
+        let client = try await paneOpenChat(rig, in: controller, window: window)
+        let pane = try paneView(controller)
+        window.layoutIfNeeded()
+        XCTAssertFalse(pane.historyButton.isHidden, "the agent lists its chats, so the history button shows")
+
+        try paneOpenMenu("history", in: window)
+        _ = try await waitForView("aere.agentPane.history.1", in: window)
+        XCTAssertEqual(client.listCalls, 1, "asked the agent, once")
+        XCTAssertNotNil(driver.findView(identifier: "aere.agentPane.history.more", in: window), "two a page")
+        paneClick(try paneFind("aere.agentPane.history.more", in: window), in: window)
+        _ = try await waitForView("aere.agentPane.history.2", in: window)
+        XCTAssertNil(driver.findView(identifier: "aere.agentPane.history.more", in: window), "all listed")
+        await paneSnapshot(window, "agent-pane-history-menu")
+
+        // Reopen one: a new process that loads that session, its messages shown as they were.
+        paneClick(try paneFind("aere.agentPane.history.1", in: window), in: window)
+        let reopened = await waitUntil(timeout: 5) {
+            controller.agentPaneController.chat?.agentSessionID == "s-2" && controller.agentPaneController.chat?.phase == .ready
+        }
+        XCTAssertTrue(reopened)
+        let next = try XCTUnwrap(rig.launcher.clients.last)
+        XCTAssertFalse(next === client)
+        XCTAssertEqual(next.loaded, ["s-2"])
+        XCTAssertFalse(client.isAlive, "the earlier chat's process ended")
+        let text = paneTranscriptText(controller)
+        XCTAssertTrue(text.contains("the login is broken"), text)
+        XCTAssertTrue(text.contains("Found it in auth.js"), text)
+        XCTAssertEqual(AgentPaneLastChat.load()?.sessionID, "s-2")
+    }
+
+    func testAnAgentWithoutHistoryHasNoHistoryButtonAndIsNotReopened() async throws {
+        let rig = paneRig()
+        let (controller, window) = try paneWindow()
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let pane = try paneView(controller)
+        window.layoutIfNeeded()
+        XCTAssertTrue(pane.historyButton.isHidden)
+        XCTAssertNil(AgentPaneLastChat.load(), "nothing to reopen")
+        controller.agentPaneController.close(animated: false)
+        XCTAssertTrue(panePressShortcut(in: window))
+        let reopenedPane = try paneView(controller)
+        let chooser = await waitUntil(timeout: 3) { reopenedPane.chooserButtons.contains { $0.choice.kind == .claude } }
+        XCTAssertTrue(chooser, "the picker, as before")
+    }
+
+    func testOpeningThePaneAgainGoesBackToTheLastChat() async throws {
+        let rig = paneRig()
+        rig.launcher.historyByKind[.claude] = sampleHistory()
+        let (controller, window) = try paneWindow()
+        let first = try await paneOpenChat(rig, in: controller, window: window)
+        try await paneSend("remember me", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        let id = try XCTUnwrap(controller.agentPaneController.chat?.agentSessionID)
+        XCTAssertEqual(AgentPaneLastChat.load()?.sessionID, id)
+        XCTAssertEqual(AgentPaneLastChat.load()?.kind, .claude)
+
+        // Closed (the agent ends), then opened: straight back into that session, no picker.
+        controller.agentPaneController.close(animated: false)
+        XCTAssertFalse(first.isAlive)
+        XCTAssertTrue(panePressShortcut(in: window))
+        let back = await waitUntil(timeout: 5) {
+            controller.agentPaneController.chat?.agentSessionID == id && controller.agentPaneController.chat?.phase == .ready
+        }
+        XCTAssertTrue(back, "reopened the last chat")
+        let second = try XCTUnwrap(rig.launcher.clients.last)
+        XCTAssertFalse(second === first)
+        XCTAssertEqual(second.loaded, [id])
+
+        // New Chat shows the picker (and doesn't jump back).
+        paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
+        let pane = try paneView(controller)
+        let chooser = await waitUntil(timeout: 3) { pane.chooserButtons.contains { $0.choice.kind == .claude } }
+        XCTAssertTrue(chooser)
+        XCTAssertNil(controller.agentPaneController.chat)
+    }
+}

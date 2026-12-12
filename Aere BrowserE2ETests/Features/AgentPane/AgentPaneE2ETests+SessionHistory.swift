@@ -245,7 +245,7 @@ extension AgentPaneE2ETests {
             _ = try await chat.listSessions(cursor: nil)
             XCTFail("an agent that doesn't list its sessions is never asked")
         } catch {}
-        XCTAssertEqual(AgentPaneLastChat.load()?.sessionID, "sess-1")
+        XCTAssertNil(AgentPaneLastChat.load(), "an agent that can't reopen chats isn't reopened next time")
     }
 
     func testListSessionsBeforeTheChatIsReadyThrows() async throws {

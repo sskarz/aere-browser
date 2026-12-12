@@ -304,9 +304,9 @@ extension AgentPaneE2ETests {
                        "still open after the snapshot")
     }
 
-    // MARK: Composer: files, screenshot, paste, context
+    // MARK: Composer: files, paste, selection
 
-    func testPaneComposerAttachesFilesScreenshotAndPastedPictures() async throws {
+    func testPaneComposerAttachesFilesAndPastedPictures() async throws {
         let rig = paneRig()
         paneEveryAgent(rig, images: [.claude])
         let (controller, window) = try paneWindow()
@@ -322,8 +322,8 @@ extension AgentPaneE2ETests {
         // + ▸ Photos and files…
         let menu = try paneOpenMenu("add", in: window)
         XCTAssertNotNil(menu.row("aere.agentPane.add.files"))
-        XCTAssertNotNil(menu.row("aere.agentPane.add.screenshot"))
-        XCTAssertEqual(menu.row("aere.agentPane.chip.page")?.accessibilityValue() as? String, "on")
+        XCTAssertNil(menu.row("aere.agentPane.add.screenshot"), "no screenshot: the agent looks at the page itself")
+        XCTAssertNil(menu.row("aere.agentPane.chip.page"), "no This page toggle")
         await paneSnapshot(window, "agent-pane-add-menu-light")
         AgentPaneController.testFilePanelResult = [png, pdf]
         paneClick(try XCTUnwrap(menu.row("aere.agentPane.add.files")), in: window)
@@ -342,14 +342,6 @@ extension AgentPaneE2ETests {
         window.layoutIfNeeded()
         XCTAssertEqual(pane.composerCard.fileChips.map(\.attachment.name), ["photo.png"])
 
-        // + ▸ Screenshot of this page.
-        try paneOpenMenu("add", in: window)
-        paneClick(try paneFind("aere.agentPane.add.screenshot", in: window), in: window)
-        let shot = await waitUntil(timeout: 5) { pane.composerCard.fileChips.count == 2 }
-        XCTAssertTrue(shot, "the page screenshot attached")
-        XCTAssertTrue(pane.composerCard.fileChips.last?.attachment.name.hasPrefix("Screenshot of") ?? false)
-        XCTAssertEqual(pane.composerCard.fileChips.last?.attachment.mimeType, "image/png")
-
         // ⌘V of a picture attaches it; ⌘V of text still pastes text.
         let board = NSPasteboard.general
         let savedText = board.string(forType: .string)
@@ -357,13 +349,13 @@ extension AgentPaneE2ETests {
         board.setData(Self.tinyPNG(side: 16), forType: .png)
         window.makeFirstResponder(pane.composer)
         pane.composer.paste(nil)
-        XCTAssertEqual(pane.composerCard.fileChips.count, 3, "the pasted picture attached")
+        XCTAssertEqual(pane.composerCard.fileChips.count, 2, "the pasted picture attached")
         XCTAssertEqual(pane.composerCard.fileChips.last?.attachment.name, "Pasted image.png")
         board.clearContents()
         board.setString("plain words", forType: .string)
         pane.composer.paste(nil)
         XCTAssertEqual(pane.composer.string, "plain words")
-        XCTAssertEqual(pane.composerCard.fileChips.count, 3)
+        XCTAssertEqual(pane.composerCard.fileChips.count, 2)
         board.clearContents()
         if let savedText { board.setString(savedText, forType: .string) }
         pane.composer.string = ""
@@ -375,7 +367,7 @@ extension AgentPaneE2ETests {
         _ = await paneWaitTurn(controller)
         let sent = try XCTUnwrap(client.prompts.last)
         let files = sent.compactMap { if case .attachment(let file) = $0 { file } else { nil } }
-        XCTAssertEqual(files.count, 3)
+        XCTAssertEqual(files.count, 2)
         XCTAssertTrue(files.allSatisfy { $0.imageData != nil }, "pictures go with their bytes to an agent that takes them")
         XCTAssertTrue(pane.composerCard.fileChips.isEmpty, "the composer is empty again")
         let userRow = try XCTUnwrap(pane.transcript.rows.last { $0 is AgentPaneUserRow })
@@ -412,30 +404,48 @@ extension AgentPaneE2ETests {
         board.releaseGlobally()
     }
 
-    func testPaneContextTokensFollowTheAddMenu() async throws {
+    func testPaneSendsNoContextUnlessASelectionIsPicked() async throws {
         let rig = paneRig()
         let (controller, window) = try paneWindow()
-        _ = try await paneOpenChat(rig, in: controller, window: window)
+        _ = try await openTabAndWait(fixtureURL("/pane/page"))
+        let client = try await paneStart(.claude, rig: rig, controller: controller, window: window)
         let pane = try paneView(controller)
-        XCTAssertEqual(pane.composerCard.tokens.map(\.kind), [.page], "this tab goes by default")
+        XCTAssertTrue(pane.composerCard.tokens.isEmpty, "nothing rides along by default: the agent asks for what it needs")
         try paneOpenMenu("add", in: window)
-        // The add menu: Files · Photos · Screenshot tiles, then one-line toggles (This page, All tabs); the selection
-        // isn't one: it comes from the page's selection popup.
-        for tile in ["files", "photos", "screenshot"] { XCTAssertNotNil(driver.findView(identifier: "aere.agentPane.add.\(tile)", in: window)) }
-        XCTAssertNil(driver.findView(identifier: "aere.agentPane.chip.selection", in: window))
-        paneClick(try paneFind("aere.agentPane.chip.tabs", in: window), in: window)
-        XCTAssertNotNil(pane.popUpMenu, "toggles keep the menu open")
-        XCTAssertEqual(pane.composerCard.tokens.map(\.kind), [.page, .tabs])
+        // The add menu is only Files · Photos; the selection comes from the page's selection popup.
+        for tile in ["files", "photos"] { XCTAssertNotNil(driver.findView(identifier: "aere.agentPane.add.\(tile)", in: window)) }
+        for gone in ["add.screenshot", "chip.page", "chip.tabs", "chip.history", "chip.selection"] {
+            XCTAssertNil(driver.findView(identifier: "aere.agentPane.\(gone)", in: window), gone)
+        }
         // Esc closes the menu (and doesn't stop anything).
         XCTAssertTrue(controller.agentPaneController.handleEscape())
         XCTAssertNil(pane.popUpMenu)
-        // × on a token turns it off.
-        paneClick(try paneFind("aere.agentPane.token.page.remove", in: window), in: window)
-        XCTAssertEqual(pane.composerCard.tokens.map(\.kind), [.tabs])
-        // A click outside closes an open menu (in the chat area: the header sits under the window's titlebar strip, where
-        // AppKit keeps plain-view clicks for moving the window).
+
+        // A plain message goes as the person typed it.
+        try await paneSend("hello there", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        let plain = try XCTUnwrap(client.prompts.last)
+        let plainText = String(describing: plain)
+        XCTAssertFalse(plainText.contains("<page"), "no page text is spoonfed")
+        XCTAssertFalse(plainText.contains("Open tabs"), "no tab list is spoonfed")
+
+        // A picked selection shows as a token, goes once, and × drops it.
+        controller.agentPaneController.attachSelection("picked words", url: "https://example.com/a", title: "A")
+        window.layoutIfNeeded()
+        XCTAssertEqual(pane.composerCard.tokens.map(\.kind), [.selection])
+        paneClick(try paneFind("aere.agentPane.token.selection.remove", in: window), in: window)
+        XCTAssertTrue(pane.composerCard.tokens.isEmpty)
+        controller.agentPaneController.attachSelection("picked words", url: "https://example.com/a", title: "A")
+        try await paneSend("what about this", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        let withSelection = try XCTUnwrap(client.prompts.last)
+        let selText = String(describing: withSelection)
+        XCTAssertTrue(selText.contains("picked words"), "the picked selection went with the message")
+        XCTAssertTrue(pane.composerCard.tokens.isEmpty, "a selection goes once")
+
+        // A click outside closes an open menu.
         try paneOpenMenu("add", in: window)
-        paneClick(pane.empty, in: window)
+        paneClick(pane.transcript, in: window)
         XCTAssertNil(pane.popUpMenu)
     }
 

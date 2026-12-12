@@ -333,22 +333,15 @@ final class AgentPaneTokenView: FlippedDrawnView {
         ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
         ctx.setLineWidth(1.1)
         ctx.strokePath()
-        // A tiny glyph: a tab outline for the page kinds, lines for text kinds.
+        // A tiny glyph: three lines of text for the picked selection.
         let g = CGRect(x: 7, y: 6, width: 10, height: 10)
         ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
         ctx.setLineWidth(1.3)
         ctx.setLineCap(.round)
-        switch kind {
-        case .page, .tabs:
-            ctx.addRect(g)
-            ctx.move(to: CGPoint(x: g.minX, y: g.minY + 3))
-            ctx.addLine(to: CGPoint(x: g.maxX, y: g.minY + 3))
-        case .selection, .history:
-            for i in 0..<3 {
-                let y = g.minY + 1.5 + CGFloat(i) * 3.5
-                ctx.move(to: CGPoint(x: g.minX, y: y))
-                ctx.addLine(to: CGPoint(x: g.maxX - (i == 2 ? 3 : 0), y: y))
-            }
+        for i in 0..<3 {
+            let y = g.minY + 1.5 + CGFloat(i) * 3.5
+            ctx.move(to: CGPoint(x: g.minX, y: y))
+            ctx.addLine(to: CGPoint(x: g.maxX - (i == 2 ? 3 : 0), y: y))
         }
         ctx.strokePath()
     }

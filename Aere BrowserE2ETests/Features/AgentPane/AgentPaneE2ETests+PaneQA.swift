@@ -264,9 +264,8 @@ extension AgentPaneE2ETests {
         let shadowSelection = await AgentPaneContext.selection(in: try XCTUnwrap(shadow as? WebKitTab))
         XCTAssertNil(shadowSelection, "a selection while the focus is in a shadow-root field is not read (#1742)")
 
-        // A page that hangs (an endless script) with This page on (it sends the page's text with the first message about
-        // a page): the read gives up, the message goes without it, and
-        // the composer works again (it stayed locked for good before #1741).
+        // A page that hangs (an endless script): a send never reads the page any more (the agent asks through its
+        // tools), so it goes at once and the composer works again (it stayed locked for good before #1741).
         fixtureServer.registerRoute("/pane/hang") { _ in .html("""
             <!doctype html><html><head><meta charset="utf-8"><title>Hangs</title></head><body><p>Busy page text.</p>
             <script>setTimeout(() => { for (;;) {} }, 400);</script></body></html>
@@ -275,29 +274,16 @@ extension AgentPaneE2ETests {
         let hangPid = try XCTUnwrap(try webView(of: hang).value(forKey: "_webProcessIdentifier") as? Int32)
         try await Task.sleep(for: .milliseconds(600))
         let client = try await paneOpenChat(rig, in: controller, window: window)
-        XCTAssertTrue(controller.agentPaneController.chipsOn.contains(.page), "This page is on by default")
+        XCTAssertTrue(controller.agentPaneController.chipsOn.isEmpty, "nothing rides along by default")
         let started = Date()
         try await paneSend("while it hangs", controller: controller, window: window)
         XCTAssertLessThan(Date().timeIntervalSince(started), 5, "the send didn't wait for the hung page")
-        XCTAssertGreaterThanOrEqual(AgentPaneContext.timedOutReads, 1)
         _ = await paneWaitTurn(controller)
         XCTAssertFalse(client.allSentText.contains("Busy page text"))
         try await paneSend("and again", controller: controller, window: window)
         _ = await paneWaitTurn(controller)
         XCTAssertTrue(paneTranscriptText(controller).contains("U: and again"), "the composer isn't locked")
         kill(hangPid, SIGKILL)
-
-        // "All tabs" lists this window's Space only: never the agent's tabs (hidden Agent profile).
-        let session = try XCTUnwrap(AgentSessionManager.shared.sessions[try XCTUnwrap(controller.agentPaneController.chat?.openSessionID)])
-        _ = try await session.navigate(fixtureURL("/pane/agent?agentonly=1").absoluteString, tab: nil, newTab: true)
-        paneClick(try paneFind("aere.agentPane.chip.tabs", in: window), in: window)
-        try await paneSend("tabs please", controller: controller, window: window)
-        _ = await paneWaitTurn(controller)
-        let sent = client.allSentText
-        XCTAssertTrue(sent.contains("My open tabs:"))
-        XCTAssertTrue(sent.contains("/pane/shadow"))
-        XCTAssertFalse(sent.contains("/pane/agent"), "the agent's own tabs are not the person's tabs")
-        XCTAssertFalse(sent.contains("hunter2shadow"))
 
         // A private window has no pane: ⇧⌘A there is refused, nothing starts, nothing is read.
         let launchesBefore = rig.launcher.clients.count
@@ -310,8 +296,9 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(incognito.agentPaneAvailability.enabled)
         XCTAssertFalse(incognito.agentPaneController.open(animated: false))
         XCTAssertEqual(rig.launcher.clients.count, launchesBefore, "no agent started for a private window")
-        let gathered = await AgentPaneContext.gather([.page, .tabs, .selection], from: incognito, agent: .claude,
-                                                     embedded: false)
+        let gathered = AgentPaneContext.gather(selection: AgentPanePickedSelection(text: "secret", url: "https://example.com/",
+                                                                                   title: "Private"),
+                                               from: incognito, embedded: false)
         XCTAssertTrue(gathered.blocks.isEmpty, "a private window gives no context")
         // An Expand routed to a private front window doesn't open a pane there either.
         XCTAssertFalse(AgentPaneFeature.routesExpandUnderTests && incognito.isAgentPaneOpen)

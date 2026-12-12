@@ -38,6 +38,13 @@ final class FakePaneChatClient: AgentChatClient {
     private(set) var optionChanges: [(id: String, value: String)] = []
     /// A change fails with this (the pane shows a notice and keeps the old value).
     var optionError: AgentChatError?
+    /// (Session history) The agent's own earlier chats; nil = it can't list or reopen any. A reopened one replays
+    /// `replay` (user, agent) pairs.
+    var history: [AgentChatSessionSummary]?
+    var replay: [String: [(user: String, agent: String)]] = [:]
+    private(set) var loaded: [String] = []
+    private(set) var listCalls = 0
+    private var sessionCounter = 0
 
     init(kind: AgentPaneAgentKind) {
         self.kind = kind
@@ -56,7 +63,8 @@ final class FakePaneChatClient: AgentChatClient {
         if let startError { throw startError }
         started = true
         return AgentChatAgentInfo(name: "fake-\(kind.rawValue)", version: "1.0", acceptsImages: acceptsImages,
-                                  acceptsEmbeddedContext: acceptsEmbeddedContext)
+                                  acceptsEmbeddedContext: acceptsEmbeddedContext,
+                                  canListSessions: history != nil, canLoadSessions: history != nil)
     }
 
     func newSession(_ options: AgentChatSessionOptions) async throws -> String {
@@ -64,8 +72,36 @@ final class FakePaneChatClient: AgentChatClient {
         sessionOptions = options
         if !offeredOptions.isEmpty { emit(.configOptions(offeredOptions)) }
         if !offeredCommands.isEmpty { emit(.commands(offeredCommands)) }
-        return "fake-session-1"
+        sessionCounter += 1
+        return history == nil ? "fake-session-1" : "fake-\(kind.rawValue)-new-\(sessionCounter)"
     }
+
+    func listSessions(cursor: String?) async throws -> AgentChatSessionPage {
+        guard let history else { throw AgentChatError.protocolError("no session/list") }
+        listCalls += 1
+        // Two per page, so "Show more" has something to do.
+        let start = Int(cursor ?? "0") ?? 0
+        let slice = Array(history.dropFirst(start).prefix(2))
+        let next = start + 2 < history.count ? String(start + 2) : nil
+        return AgentChatSessionPage(sessions: slice, nextCursor: next)
+    }
+
+    func loadSession(_ id: String, cwd: String?, options: AgentChatSessionOptions) async throws -> String {
+        guard !closed else { throw AgentChatError.closed }
+        guard let history, history.contains(where: { $0.id == id }) || id.hasPrefix("fake-\(kind.rawValue)-new-") else {
+            throw AgentChatError.protocolError("Session not found: \(id)")
+        }
+        sessionOptions = options
+        loaded.append(id)
+        for turn in replay[id] ?? [] {
+            emit(.userMessageChunk(turn.user))
+            emit(.messageChunk(turn.agent))
+        }
+        emit(.historyLoaded)
+        return id
+    }
+
+    func sessionWorkingDirectory() async -> String? { history == nil ? nil : "/tmp" }
 
     func setConfigOption(_ id: String, value: String) async throws -> [AgentChatConfigOption] {
         try? await Task.sleep(nanoseconds: 30_000_000)
@@ -272,6 +308,9 @@ final class FakePaneLauncher: AgentPaneLaunching {
                              unavailableReason: "Codex isn't installed (no `codex` on your PATH).", models: []),
     ]
     var chunkDelay: TimeInterval = 0.01
+    /// (Session history) The earlier chats each kind's clients list (none: the agent can't list or reopen).
+    var historyByKind: [AgentPaneAgentKind: [AgentChatSessionSummary]] = [:]
+    var replay: [String: [(user: String, agent: String)]] = [:]
 
     func choices() async -> [AgentPaneAgentChoice] { choiceList }
 
@@ -327,6 +366,8 @@ final class FakePaneLauncher: AgentPaneLaunching {
         client.offeredOptions = optionsByKind[kind] ?? []
         client.acceptsImages = imagesByKind.contains(kind)
         client.offeredCommands = commandsByKind[kind] ?? []
+        client.history = historyByKind[kind]
+        client.replay = replay
         clients.append(client)
         return client
     }
@@ -416,7 +457,6 @@ extension AgentPaneE2ETests {
                 AgentMonitorController.expandHandler = AgentMonitorController.bringAgentTabInFront
                 BrowserRootView.sidebarAnimationOverride = nil
                 AgentWatchMode.resetForTests()
-                for key in AgentPaneAgentKind.allCases { AgentPaneContext.setHistoryAllowed(false, for: key) }
                 AereSettings.shared.defaults.removeObject(forKey: AereSettings.agentPaneWidthKey)
             }
         }

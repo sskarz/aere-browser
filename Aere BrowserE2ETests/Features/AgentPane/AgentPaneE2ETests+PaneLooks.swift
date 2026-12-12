@@ -5,7 +5,8 @@ import WebKit
 import XCTest
 
 /// (M18 Phase 5, pane-ui) The pane in Light and Dark: a chat with a streamed reply, a condensed tools line expanded,
-/// a plan and chips, then the Watch tab. Snapshots `agent-pane-review-<light|dark>-<chat|watch>.png`; checks that the
+/// a plan and the + menu, then (2026-12-12) the agent's page as a tab in the sidebar, and the chat as a tab. Snapshots
+/// `agent-pane-review-<light|dark>-<chat|agent-tab|chat-tab>.png`; checks that the
 /// pane's text stays readable against its card in both appearances.
 extension AgentPaneE2ETests {
     func testPaneLooksInLightAndDark() async throws {
@@ -26,8 +27,8 @@ extension AgentPaneE2ETests {
             if let activity = chat.entries.last(where: { if case .activity = $0.kind { true } else { false } }) {
                 paneClick(try paneFind("aere.agentPane.activity.\(activity.id)", in: window), in: window)
             }
-            paneClick(try paneFind("aere.agentPane.chip.tabs", in: window), in: window)
-            // (Chat redesign) The chip is a toggle in the + menu, which stays open: Esc closes it, as a person would.
+            paneClick(try paneFind("aere.agentPane.add", in: window), in: window)
+            XCTAssertNotNil(pane.popUpMenu)
             XCTAssertTrue(controller.agentPaneController.handleEscape(), "Esc closes the + menu")
             XCTAssertNil(pane.popUpMenu)
             window.makeFirstResponder(pane.composer)
@@ -42,16 +43,20 @@ extension AgentPaneE2ETests {
                 XCTAssertGreaterThan(view.bounds.height, 10, "the reply is laid out")
             }
 
-            // The Watch tab with the chat's agent tab.
+            // (2026-12-12) The chat's agent page is a tab in this window's sidebar; selecting it shows it live.
             let session = try XCTUnwrap(AgentSessionManager.shared.sessions[try XCTUnwrap(chat.openSessionID)])
             _ = try await session.navigate(fixtureURL("/pane/agent").absoluteString, tab: nil, newTab: true)
             let tab = try XCTUnwrap(session.liveTabs.last)
             _ = await waitUntil(timeout: 10) { tab.state.title == "Agent Work" && !tab.state.isLoading }
-            _ = await waitUntil(timeout: 3) { pane.showsTabs }
-            paneClick(try paneFind("aere.agentPane.watchTab", in: window), in: window)
-            XCTAssertTrue(controller.agentPaneController.isWatching)
-            await paneSnapshot(window, "agent-pane-review-\(name)-watch")
-            paneClick(try paneFind("aere.agentPane.chatTab", in: window), in: window)
+            XCTAssertNotNil(controller.workspace.items[tab.id], "the agent's page is a tab of this window")
+            controller.selectTab(id: tab.id)
+            _ = await waitUntil(timeout: 3) { tab.webView?.window === window }
+            await paneSnapshot(window, "agent-pane-review-\(name)-agent-tab")
+            // The chat as a tab (full width).
+            paneClick(try paneFind("aere.agentPane.placement", in: window), in: window)
+            _ = await waitUntil(timeout: 3) { controller.isShowingAgentChat }
+            await paneSnapshot(window, "agent-pane-review-\(name)-chat-tab")
+            controller.agentPaneController.moveToSide()
             controller.agentPaneController.close(animated: false)
         }
     }
