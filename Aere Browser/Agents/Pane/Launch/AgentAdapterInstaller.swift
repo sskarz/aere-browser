@@ -8,14 +8,16 @@
 //  agent needs itself, in one press, into its OWN folder (never a global npm install, never sudo):
 //
 //      ~/Library/Application Support/<Aere Browser | Aere Browser Dev>/Agent Adapters/
-//          node_modules/.bin/claude-agent-acp | gemini | copilot | codex
+//          node_modules/.bin/claude-agent-acp | copilot | codex
+//          Antigravity/antigravity                    (Google's official build, not npm: `AgentAntigravityRuntime`)
 //          Node/node-v<version>-darwin-<arch>/        (only when the Mac has no Node.js 22+: `AgentNodeRuntime`)
 //
 //  (Agent setup, beta 20) Owner's rule: if an agent isn't fully set up, Aere sets it up, installing what's missing in a
 //  way that can't harm the Mac. So:
 //    - no Node.js, or an old one: Aere downloads its own pinned, checksum-verified Node.js (`AgentNodeRuntime`);
-//    - Gemini CLI, GitHub Copilot CLI and Codex that aren't on this Mac install with one press, the same way
-//      (`packages`), each pinned to a reviewed version;
+//    - GitHub Copilot CLI and Codex that aren't on this Mac install with one press, the same way (`packages`), each
+//      pinned to a reviewed version; Antigravity (which replaced the deprecated Gemini CLI) installs with one press
+//      from Google's own checksum-pinned build (`AgentAntigravityRuntime`);
 //    - Claude Code's adapter brings Claude Code itself (its SDK ships the `claude` program), so it installs even on a Mac
 //      without Claude Code; signing in then opens in Terminal (`signInCommand`).
 //
@@ -41,14 +43,13 @@ nonisolated enum AgentAdapterInstaller {
         var version: String
         /// Its program in `node_modules/.bin`.
         var program: String
-        /// For people: "Claude Code", "Gemini CLI", …
+        /// For people: "Claude Code", "Codex", …
         var displayName: String
     }
 
     /// What one press installs for each pane agent. Bump a version to move it (and check its `engines.node`).
     static let packages: [AgentPaneAgentKind: Package] = [
         .claude: Package(name: claudePackage, version: claudeVersion, program: claudeProgram, displayName: "Claude Code"),
-        .gemini: Package(name: "@google/gemini-cli", version: "0.73.0", program: "gemini", displayName: "Gemini CLI"),
         .copilot: Package(name: "@github/copilot", version: "1.0.125", program: "copilot", displayName: "GitHub Copilot"),
         .codex: Package(name: "@openai/codex", version: "0.177.3", program: "codex", displayName: "Codex"),
     ]
@@ -96,7 +97,7 @@ nonisolated enum AgentAdapterInstaller {
     /// `<root>/node_modules/.bin`, where npm links the programs it installs.
     static var binDirectory: URL { root.appendingPathComponent("node_modules/.bin", isDirectory: true) }
 
-    /// A program Aere installed (`gemini`, `copilot`, `codex`, `claude-agent-acp`), when it is there and executable.
+    /// A program Aere installed with npm (`copilot`, `codex`, `claude-agent-acp`), when it is there and executable.
     static func installedProgram(_ name: String) -> String? {
         let path = binDirectory.appendingPathComponent(name).path
         return FileManager.default.isExecutableFile(atPath: path) ? path : nil
@@ -162,9 +163,11 @@ nonisolated enum AgentAdapterInstaller {
 
     /// Installs `kind`'s package into `root` (and Node.js first, when the Mac has no Node 22+), returns the program's path.
     /// `loginPath` is the user's login-shell PATH (nil: the usual folders). Throws a `LocalizedError` with a sentence for
-    /// people. `progress` gets plain one-line updates ("Downloading Node.js… 40%", "Installing Gemini CLI…").
+    /// people. `progress` gets plain one-line updates ("Downloading Node.js… 40%", "Installing Codex…").
+    /// Antigravity isn't an npm package: its official build is downloaded instead (`AgentAntigravityRuntime`).
     static func install(_ kind: AgentPaneAgentKind, loginPath: String?, timeout: TimeInterval = 600,
                         progress: @escaping @Sendable (String) -> Void = { _ in }) async throws -> String {
+        if kind == .antigravity { return try await AgentAntigravityRuntime.install(progress: progress) }
         guard let package = packages[kind] else { throw Failure.installFailed("Aere doesn't know how to install this agent.") }
         let home = NSHomeDirectory()
         let search = searchPath(loginPath)
@@ -205,9 +208,9 @@ nonisolated enum AgentAdapterInstaller {
 
     // MARK: Signing in
 
-    /// What to run in Terminal so the person can sign in to an agent Aere installed, or nil when the agent signs in some
-    /// other way (Gemini: an API key in Settings) or Aere didn't install it (the person's own copy: they know it).
-    static func signInCommand(_ kind: AgentPaneAgentKind) -> [String]? {
+    /// What to run in Terminal so the person can sign in to an agent Aere installed, or nil when Aere didn't install it
+    /// (the person's own copy: they know it). Antigravity is the exception: `agy login` for whichever copy is used.
+    static func signInCommand(_ kind: AgentPaneAgentKind, detection: AgentDetection? = nil) -> [String]? {
         switch kind {
         case .claude:
             // The `claude` program that came with the adapter's SDK (its platform package).
@@ -220,15 +223,16 @@ nonisolated enum AgentAdapterInstaller {
             return nil
         case .codex: return installedProgram("codex").map { [$0, "login"] }
         case .copilot: return installedProgram("copilot").map { [$0] }
-        case .gemini: return nil
+        case .antigravity: return AgentAntigravityRuntime.signInCommand(detection)
         }
     }
 
     /// Writes a small script into Aere's folder that runs `command` with Aere's PATH, and opens it in Terminal. Returns
     /// false when it couldn't. Nothing is installed or changed by this; the person signs in with the agent's own steps.
     @MainActor
-    static func openSignIn(_ kind: AgentPaneAgentKind, displayName: String, loginPath: String?) -> Bool {
-        guard let command = signInCommand(kind) else { return false }
+    static func openSignIn(_ kind: AgentPaneAgentKind, displayName: String, loginPath: String?,
+                           detection: AgentDetection? = nil) -> Bool {
+        guard let command = signInCommand(kind, detection: detection) else { return false }
         if let hook = signInOpener { return hook(kind, command) }
         let folder = root.appendingPathComponent("Sign In", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

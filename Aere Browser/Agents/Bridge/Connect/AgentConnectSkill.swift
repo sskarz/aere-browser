@@ -3,7 +3,7 @@
 //  Aere Browser
 //
 //  (M18 Phase 3, connect-setup) The text of Aere's `SKILL.md` (agent skill format: front matter with `name` and
-//  `description`, then Markdown). Written to the user's skills folder of Claude Code, Codex and Gemini CLI, next to
+//  `description`, then Markdown). Written to the user's skills folder of Claude Code, Codex and Antigravity, next to
 //  the `aere` wrapper (#1662) that runs the helper with the agent's own key.
 //
 

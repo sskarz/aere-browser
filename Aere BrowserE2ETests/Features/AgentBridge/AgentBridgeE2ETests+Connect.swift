@@ -424,20 +424,33 @@ extension AgentBridgeE2ETests {
         AgentClientTokens.shared.register(token: known, name: "Claude Code", target: AgentConnectTarget.claudeCode.rawValue, via: "mcp")
         try connectWrite(home, ".claude.json", "{\"mcpServers\":{\"aere\":{\"command\":\"\(Self.connectHelper)\",\"args\":[\"mcp\"],"
                          + "\"env\":{\"AERE_CLIENT_TOKEN\":\"\(known)\"}}}}")
-        try connectWrite(home, ".gemini/settings.json", "{ \"mcpServers\": { \"aere\": { \"command\": \"/other\" } } }")
+        try connectWrite(home, ".gemini/config/mcp_config.json", "{ \"mcpServers\": { \"aere\": { \"command\": \"/other\" } } }")
         statuses = await connector.targets()
         func status(_ t: AgentConnectTarget) -> AgentConnectTargetStatus { statuses.first { $0.target == t }! }
         XCTAssertTrue(status(.claudeCode).isInstalled && status(.claudeCode).isConnected)
         XCTAssertTrue(status(.codex).isInstalled && !status(.codex).isConnected)
-        XCTAssertTrue(status(.geminiCLI).isInstalled && !status(.geminiCLI).isConnected, "another command isn't connected")
+        XCTAssertTrue(status(.antigravity).isInstalled && !status(.antigravity).isConnected, "another command isn't connected")
         XCTAssertFalse(status(.cursor).isInstalled)
-        _ = try await connectApply(connector, .geminiCLI)
+        XCTAssertFalse(statuses.contains { $0.target == .geminiCLI }, "Gemini CLI is no longer listed")
+        _ = try await connectApply(connector, .antigravity)
         statuses = await connector.targets()
-        XCTAssertTrue(status(.geminiCLI).isConnected)
-        XCTAssertFalse(status(.antigravity).isInstalled)
-        try FileManager.default.createDirectory(at: home.appendingPathComponent(".gemini/config"), withIntermediateDirectories: true)
-        statuses = await connector.targets()
-        XCTAssertTrue(status(.antigravity).isInstalled && !status(.antigravity).isConnected)
+        XCTAssertTrue(status(.antigravity).isConnected)
+
+        // (Antigravity, beta 21) Its CLI alone (no app, no shared config yet) counts as installed: its own folder, or `agy`
+        // where Google's installer puts it.
+        for marker in [".gemini/antigravity-cli", ".local/bin/agy"] {
+            let other = try connectTempHome()
+            let otherConnector = connectConnector(other)
+            var before = await otherConnector.targets()
+            XCTAssertFalse(before.first { $0.target == .antigravity }!.isInstalled, marker)
+            if marker.hasSuffix("agy") {
+                _ = try connectWrite(other, marker, "#!/bin/sh\n")
+            } else {
+                try FileManager.default.createDirectory(at: other.appendingPathComponent(marker), withIntermediateDirectories: true)
+            }
+            before = await otherConnector.targets()
+            XCTAssertTrue(before.first { $0.target == .antigravity }!.isInstalled, marker)
+        }
     }
 
     /// Every file target at once from several tasks: each result is complete and no target disturbs another.
@@ -451,7 +464,7 @@ extension AgentBridgeE2ETests {
         async let d = connectApply(connector, .antigravity)
         _ = try await (a, b, c, d)
         let statuses = await connector.targets()
-        for target in [AgentConnectTarget.cursor, .codex, .geminiCLI, .antigravity] {
+        for target in [AgentConnectTarget.cursor, .codex, .antigravity] {
             XCTAssertTrue(statuses.first { $0.target == target }?.isConnected ?? false, "\(target)")
         }
         XCTAssertTrue(try connectRead(home, ".cursor/mcp.json").contains("\"z\": {}"))
@@ -461,7 +474,7 @@ extension AgentBridgeE2ETests {
         let home = try connectTempHome()
         let connector = connectConnector(home)
         let expected: [(AgentConnectTarget, String)] = [(.claudeCode, ".claude/skills/aere"), (.codex, ".agents/skills/aere"),
-                                                        (.geminiCLI, ".gemini/skills/aere")]
+                                                        (.antigravity, ".gemini/skills/aere")]
         for (target, folder) in expected {
             let path = try await connector.installSkill(for: target)
             XCTAssertEqual(path, home.appendingPathComponent(folder + "/SKILL.md").path)
@@ -497,9 +510,7 @@ extension AgentBridgeE2ETests {
         try connectWrite(home, ".claude/skills/other/SKILL.md", "mine")
         _ = try await connector.installSkill(for: .claudeCode)
         XCTAssertEqual(try connectRead(home, ".claude/skills/other/SKILL.md"), "mine")
-        for target in [AgentConnectTarget.antigravity, .cursor] {
-            await connectExpectError(.unsupported) { _ = try await connector.installSkill(for: target) }
-        }
+        await connectExpectError(.unsupported) { _ = try await connector.installSkill(for: .cursor) }
     }
 
     /// Under the test host the default connector lives in the session's storage, with no Claude CLI.

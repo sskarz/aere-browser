@@ -22,20 +22,32 @@ nonisolated enum AgentPaneAgentKind: String, Sendable, Codable, CaseIterable {
     case claude
     /// `codex app-server` (the user's own Codex login), or `codex-acp` when that adapter is installed.
     case codex
-    /// `gemini --acp`, started only with `GEMINI_API_KEY` from Settings ▸ Agents ▸ Accounts (owner decision 3).
-    case gemini
+    /// Google's Antigravity CLI, `agy acp` (it replaced the deprecated Gemini CLI); the user's own Google sign-in.
+    case antigravity
     /// `copilot --acp --stdio`.
     case copilot
+}
+
+extension AgentPaneAgentKind {
+    /// Reads "gemini" (the Gemini CLI row before Antigravity replaced it) as `.antigravity`.
+    nonisolated init(from decoder: any Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        if raw == "gemini" { self = .antigravity; return }
+        guard let kind = AgentPaneAgentKind(rawValue: raw) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Unknown agent \(raw)"))
+        }
+        self = kind
+    }
 }
 
 /// One row of the pane's agent picker.
 nonisolated struct AgentPaneAgentChoice: Sendable, Equatable, Identifiable {
     var kind: AgentPaneAgentKind
-    /// For people: "Claude Code", "Codex", "Gemini CLI", "GitHub Copilot".
+    /// For people: "Claude Code", "Codex", "Antigravity", "GitHub Copilot".
     var displayName: String
-    /// Ready to start (program found, and for Gemini a key stored).
+    /// Ready to start (its program was found).
     var isAvailable: Bool
-    /// Why not, in one line ("claude-agent-acp isn't installed", "Add a Gemini API key in Settings ▸ Agents").
+    /// Why not, in one line ("claude-agent-acp isn't installed", "Not on this Mac yet. Press to install it").
     var unavailableReason: String?
     /// Models the picker may offer (empty = the agent's default only).
     var models: [String]
@@ -57,7 +69,7 @@ protocol AgentPaneLaunching: AnyObject {
     /// One-time setup for a choice with `needsSetup` (installs Claude Code's chat adapter into Aere's own folder). Throws
     /// with one sentence for people. Detection is read again afterwards, so the next `choices()` sees the result.
     func setUp(_ kind: AgentPaneAgentKind) async throws
-    /// The same, with plain one-line progress ("Downloading Node.js… 40%", "Installing Gemini CLI…"). A setup already
+    /// The same, with plain one-line progress ("Downloading Node.js… 40%", "Downloading Antigravity… 40%"). A setup already
     /// running for `kind` is joined, not started twice.
     func setUp(_ kind: AgentPaneAgentKind, progress: @escaping @MainActor (String) -> Void) async throws
     /// (Agent setup) Opens Terminal with the sign-in of an agent Aere installed. False when there's nothing to open.

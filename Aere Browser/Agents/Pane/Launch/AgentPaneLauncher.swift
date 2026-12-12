@@ -11,7 +11,10 @@
 //                                                         login PATH, else the copy Aere installs on Set up
 //                                                         (`AgentAdapterInstaller`).
 //    codex    `codex-acp` if present, else `codex app-server`   ACP / codex app-server; the user's own Codex login
-//    gemini   `gemini --acp`                              ACP; ONLY with `GEMINI_API_KEY` from Settings ▸ Agents ▸ Accounts
+//    antigravity `agy acp --process-per-session`          ACP; the user's own Google sign-in to Antigravity (`agy login`).
+//                                                         Google's Antigravity CLI replaced the deprecated Gemini CLI. On the
+//                                                         login PATH or in its installer's ~/.local/bin, else the official
+//                                                         build Aere downloads on Set up (`AgentAntigravityRuntime`).
 //    copilot  `copilot --acp --stdio`                     ACP; the sign-in of its own command line tool
 //
 //  (Agent setup, beta 20) Each program is looked up on the login PATH first, then in Aere's own folder
@@ -71,13 +74,12 @@ final class AgentPaneLauncher: AgentPaneLaunching {
     // MARK: Choices
 
     static let displayNames: [AgentPaneAgentKind: String] = [
-        .claude: "Claude Code", .codex: "Codex", .gemini: "Gemini CLI", .copilot: "GitHub Copilot",
+        .claude: "Claude Code", .codex: "Codex", .antigravity: "Antigravity", .copilot: "GitHub Copilot",
     ]
 
     func choices() async -> [AgentPaneAgentChoice] {
         if let override = AgentPaneServices.testChoicesOverride { return override }
         let found = await cachedDetection()
-        let geminiKey = await hasGeminiKey()
         return AgentPaneAgentKind.allCases.map { kind in
             let name = Self.displayNames[kind] ?? kind.rawValue
             switch kind {
@@ -86,10 +88,8 @@ final class AgentPaneLauncher: AgentPaneLaunching {
             case .codex:
                 let ready = found.program("codex-acp")?.isFound == true || AgentAdapterInstaller.programPath("codex", found) != nil
                 return ready ? Self.ready(kind, name) : Self.installChoice(kind, name)
-            case .gemini:
-                guard AgentAdapterInstaller.programPath("gemini", found) != nil else { return Self.installChoice(kind, name) }
-                return AgentPaneAgentChoice(kind: kind, displayName: name, isAvailable: geminiKey,
-                                            unavailableReason: geminiKey ? nil : "Add a Gemini API key in Settings ▸ AI Agents", models: [])
+            case .antigravity:
+                return AgentAntigravityRuntime.programPath(found) != nil ? Self.ready(kind, name) : Self.installChoice(kind, name)
             case .copilot:
                 return AgentAdapterInstaller.programPath("copilot", found) != nil ? Self.ready(kind, name) : Self.installChoice(kind, name)
             }
@@ -178,11 +178,13 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         case .claude: detection.program("claude")?.path
         case .codex: detection.program("codex")?.path
         case .copilot: detection.program("copilot")?.path
-        case .gemini: nil
+        // Antigravity always signs in with `agy login` (a Google sign-in in the browser), whichever copy it is: people
+        // who installed it themselves may never have signed in, and the chat can't start until they do.
+        case .antigravity: nil
         }
         guard ownProgram == nil else { return false }
         return AgentAdapterInstaller.openSignIn(kind, displayName: Self.displayNames[kind] ?? kind.rawValue,
-                                                loginPath: detection.loginPath)
+                                                loginPath: detection.loginPath, detection: detection)
     }
 
     private func cachedDetection() async -> AgentDetection {
@@ -193,13 +195,6 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         return result
     }
 
-    /// Whether a Gemini key is stored for the front profile (the list never reads a secret).
-    private func hasGeminiKey() async -> Bool {
-        guard let target = AgentCredentials.shared.target() else { return false }
-        let accounts = await AgentCredentials.shared.accounts(profileID: target.id)
-        return accounts.contains { $0.provider == .gemini }
-    }
-
     // MARK: Clients
 
     /// What to run for `kind`, from the cached detection (nil when the program wasn't found).
@@ -208,7 +203,7 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         var protocolKind: AgentChatProtocolKind
         var executable: URL
         var arguments: [String]
-        /// The environment variable a stored key is delivered in (Gemini), or nil.
+        /// The environment variable a stored key is delivered in, or nil (every agent today signs in on its own).
         var keyVariable: String?
         var loginPath: String?
     }
@@ -226,8 +221,8 @@ final class AgentPaneLauncher: AgentPaneLaunching {
                 return Plan(kind: kind, protocolKind: .acp, executable: adapter, arguments: [], keyVariable: nil, loginPath: detection.loginPath)
             }
             return aere("codex").map { Plan(kind: kind, protocolKind: .codexAppServer, executable: $0, arguments: ["app-server"], keyVariable: nil, loginPath: detection.loginPath) }
-        case .gemini:
-            return aere("gemini").map { Plan(kind: kind, protocolKind: .acp, executable: $0, arguments: ["--acp"], keyVariable: "GEMINI_API_KEY", loginPath: detection.loginPath) }
+        case .antigravity:
+            return AgentAntigravityRuntime.programPath(detection).map { Plan(kind: kind, protocolKind: .acp, executable: URL(fileURLWithPath: $0), arguments: AgentAntigravityRuntime.acpArguments, keyVariable: nil, loginPath: detection.loginPath) }
         case .copilot:
             return aere("copilot").map { Plan(kind: kind, protocolKind: .acp, executable: $0, arguments: ["--acp", "--stdio"], keyVariable: nil, loginPath: detection.loginPath) }
         }
@@ -243,13 +238,15 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         }
         return track(AgentPaneDeferredClient {
             var credential: String?
-            if plan.keyVariable != nil {
+            if let variable = plan.keyVariable {
+                // (No agent takes a key from Aere today: each signs in on its own. Kept for a plan that names one.)
+                let provider = AgentProvider.allCases.first { $0.apiKeyEnvironmentVariable == variable }
                 let (store, profile) = await MainActor.run { (AgentCredentials.shared.store, AgentCredentials.shared.target()?.id) }
-                if let profile {
-                    credential = await store.credential(provider: .gemini, account: AgentAccountCatalog.defaultAccount, profileID: profile)?.secret
+                if let provider, let profile {
+                    credential = await store.credential(provider: provider, account: AgentAccountCatalog.defaultAccount, profileID: profile)?.secret
                 }
                 guard let credential, !credential.isEmpty else {
-                    throw AgentChatError.notSignedIn("Add a Gemini API key in Settings ▸ Agents ▸ Accounts.")
+                    throw AgentChatError.notSignedIn("Add a \(provider?.displayName ?? "provider") API key in Settings ▸ AI Agents ▸ Accounts.")
                 }
             }
             let (folder, isTemporary) = try Self.workingFolder(projectFolder)

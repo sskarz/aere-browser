@@ -3,7 +3,7 @@
 //  Aere Browser
 //
 //  (M18 Phase 3, connect-setup) The one-click setup behind Settings ▸ Agents ▸ Connect (`AgentConnecting`). It adds
-//  `aere mcp` to Claude Code (through its own `claude mcp add`), Codex (`~/.codex/config.toml`), Gemini CLI
+//  `aere mcp` to Claude Code (through its own `claude mcp add`), Codex (`~/.codex/config.toml`), Gemini CLI (no longer listed)
 //  (`~/.gemini/settings.json`), Antigravity (`~/.gemini/config/mcp_config.json`) and Cursor (`~/.cursor/mcp.json`),
 //  after a preview, keeping everything else in those files byte for byte.
 //
@@ -231,8 +231,9 @@ final class AgentConnector: AgentConnecting {
         switch target {
         case .claudeCode: ".claude/skills/aere"
         case .codex: ".agents/skills/aere"
-        case .geminiCLI: ".gemini/skills/aere"
-        case .antigravity, .cursor: nil
+        // Antigravity's CLI and app both read skills from ~/.gemini/skills (the folder Gemini CLI used).
+        case .geminiCLI, .antigravity: ".gemini/skills/aere"
+        case .cursor: nil
         }
     }
 
@@ -298,8 +299,12 @@ final class AgentConnector: AgentConnecting {
                 installed = AgentConnectFiles.exists(home.appendingPathComponent(".gemini"))
                 connected = fileConnected(target, home: home, helper: helper, known: known[target] ?? [])
             case .antigravity:
+                // The app (~/.gemini/antigravity), the CLI (~/.gemini/antigravity-cli, `agy` in ~/.local/bin), their
+                // shared config, or the copy Aere installed for the Agent pane.
                 installed = AgentConnectFiles.exists(home.appendingPathComponent(".gemini/config"))
                     || AgentConnectFiles.exists(home.appendingPathComponent(".gemini/antigravity"))
+                    || AgentConnectFiles.exists(home.appendingPathComponent(".gemini/antigravity-cli"))
+                    || AgentConnectFiles.exists(home.appendingPathComponent(".local/bin/agy"))
                 connected = fileConnected(target, home: home, helper: helper, known: known[target] ?? [])
             case .cursor:
                 installed = AgentConnectFiles.exists(home.appendingPathComponent(".cursor"))

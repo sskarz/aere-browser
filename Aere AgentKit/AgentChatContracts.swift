@@ -3,7 +3,7 @@
 //  AereAgentKit
 //
 //  (M18 Phase 5) The one interface the Agent pane talks to, whatever program is on the other end: an ACP agent
-//  (`claude-agent-acp`, `codex-acp`, `gemini --acp`, `copilot --acp --stdio`, JSON-RPC 2.0 over stdio) or
+//  (`claude-agent-acp`, `codex-acp`, `agy acp`, `copilot --acp --stdio`, JSON-RPC 2.0 over stdio) or
 //  `codex app-server` (OpenAI's own JSON-RPC over stdio). Each client turns its protocol into `AgentChatEvent`s, so
 //  the pane never sees protocol names. The clients live in this framework (provider names stay out of
 //  "Aere Browser/", tools/ai-guard.sh); the app picks one through `Agents/Pane/AgentPaneContracts.swift`.

@@ -3,7 +3,7 @@
 //  AereAgentKit
 //
 //  (M18 Phase 5, acp-client) An Agent Client Protocol client (agentclientprotocol.com, protocol version 1) over stdio:
-//  one child process per chat (`claude-agent-acp`, `codex-acp`, `gemini --acp`, `copilot --acp --stdio`).
+//  one child process per chat (`claude-agent-acp`, `codex-acp`, `agy acp`, `copilot --acp --stdio`).
 //
 //  Flow: `initialize` (capabilities below) → `session/new` {cwd, mcpServers:[Aere's, stdio form]} → `session/prompt`
 //  {sessionId, prompt:[text | resource blocks]} with `session/update` notifications streamed back as `AgentChatEvent`s

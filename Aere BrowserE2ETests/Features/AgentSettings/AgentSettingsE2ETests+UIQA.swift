@@ -69,7 +69,7 @@ extension AgentSettingsE2ETests {
         try fm.createDirectory(at: cli.bin.appendingPathComponent("codex"), withIntermediateDirectories: false)
         try cli.installScript("codex", body: "echo boom\nexit 1", in: second)
         // A symlink to itself (a loop) is not a program.
-        try fm.createSymbolicLink(atPath: cli.bin.appendingPathComponent("gemini").path, withDestinationPath: cli.bin.appendingPathComponent("gemini").path)
+        try fm.createSymbolicLink(atPath: cli.bin.appendingPathComponent("agy").path, withDestinationPath: cli.bin.appendingPathComponent("agy").path)
         // A symlink to a real script is found under its own name.
         let real = try cli.installScript("real-copilot", body: "echo 'copilot 0.1'", in: second)
         try fm.createSymbolicLink(atPath: cli.bin.appendingPathComponent("copilot").path, withDestinationPath: real.path)
@@ -87,7 +87,7 @@ extension AgentSettingsE2ETests {
         XCTAssertEqual(version, "claude 9.9", "Escape codes are stripped: \(version.debugDescription)")
         XCTAssertEqual(detection.program("codex")?.path, "\(second.path)/codex", "A directory called codex is skipped")
         XCTAssertNil(detection.program("codex")?.version, "A failing --version gives no version")
-        XCTAssertFalse(try XCTUnwrap(detection.program("gemini")).isFound, "A symlink loop is not a program")
+        XCTAssertFalse(try XCTUnwrap(detection.program("agy")).isFound, "A symlink loop is not a program")
         XCTAssertEqual(detection.program("copilot")?.path, "\(cli.bin.path)/copilot")
         XCTAssertEqual(detection.program("copilot")?.version, "copilot 0.1")
         XCTAssertEqual(detection.program("claude-agent-acp")?.path, "\(spaced.path)/claude-agent-acp", "A PATH folder with spaces works")
@@ -112,7 +112,7 @@ extension AgentSettingsE2ETests {
     func testQAHangingChildIsKilledAndRapidChecksStartOneShell() async throws {
         relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
         let cli = try makeFakeCLIs()
-        try cli.installPidHanging("gemini")
+        try cli.installPidHanging("agy")
         try cli.install("claude")
         let shell = try cli.countingShell(path: cli.bin.path, delay: 0.6)
         AgentSettingsHooks.detectorEnvironment = cli.environment(shell: shell, versionTimeout: 0.5, shellTimeout: 5)
@@ -125,7 +125,7 @@ extension AgentSettingsE2ETests {
         XCTAssertTrue(done)
         XCTAssertEqual(cli.shellRunCount, 1, "Rapid presses while checking started \(cli.shellRunCount) shells")
         // The hung program was killed, not left behind.
-        let pid = try XCTUnwrap(cli.recordedPID("gemini"))
+        let pid = try XCTUnwrap(cli.recordedPID("agy"))
         let gone = await waitUntil(timeout: 5) { kill(pid, 0) != 0 }
         XCTAssertTrue(gone, "pid \(pid) of the hung --version is still alive")
         // After it finished, one more press is one more check.
@@ -192,21 +192,21 @@ extension AgentSettingsE2ETests {
         // 3. The preview arrives after the master switch went off: nothing is written, now or after turning it on again.
         var applied = connector.applied.count
         connector.previewDelay = 600_000_000
-        press("aere.settings.agents.connect.geminiCLI", in: window)
+        press("aere.settings.agents.connect.antigravity", in: window)
         await agents(false)
         await pause(1.0)
         XCTAssertEqual(connector.applied.count, applied, "Nothing written after Agents went off")
         await agents(true)
         await pause(0.3)
         XCTAssertEqual(connector.applied.count, applied)
-        XCTAssertNotEqual(agentValue("aere.settings.agents.connectStatus.geminiCLI", in: window), "connecting")
+        XCTAssertNotEqual(agentValue("aere.settings.agents.connectStatus.antigravity", in: window), "connecting")
         connector.previewDelay = 0
 
         // 4. The connector slot changes while connecting: nothing is applied by either, and the page says so.
         applied = connector.applied.count
         connector.previewDelay = 500_000_000
-        _ = await waitUntil(timeout: 5) { self.isShown("aere.settings.agents.connect.geminiCLI", in: window) }
-        press("aere.settings.agents.connect.geminiCLI", in: window)
+        _ = await waitUntil(timeout: 5) { self.isShown("aere.settings.agents.connect.antigravity", in: window) }
+        press("aere.settings.agents.connect.antigravity", in: window)
         let other = FakeAgentConnector()
         AgentServices.shared.connectors = other
         let noted = await waitUntil(timeout: 5) { (self.agentValue("aere.settings.agents.connectMessage", in: window) ?? "").contains("changed") }

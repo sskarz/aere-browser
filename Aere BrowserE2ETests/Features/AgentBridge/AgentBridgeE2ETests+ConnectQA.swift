@@ -376,12 +376,12 @@ extension AgentBridgeE2ETests {
         XCTAssertEqual(dirError?.code, .invalidArguments)
 
         let home2 = try qaHome()
-        let file = try qaWrite(home2, ".gemini/settings.json", "{}")
+        let file = try qaWrite(home2, ".gemini/config/mcp_config.json", "{}")
         chmod(file.path, 0)
         let connector = qaConnector(home2)
         let status = await connector.targets()
-        XCTAssertEqual(status.first(where: { $0.target == .geminiCLI })?.isConnected, false)
-        let error = await qaRefused(connector, .geminiCLI)
+        XCTAssertEqual(status.first(where: { $0.target == .antigravity })?.isConnected, false)
+        let error = await qaRefused(connector, .antigravity)
         XCTAssertEqual(error?.code, .invalidArguments)
         XCTAssertTrue(error?.message.contains("can't read") ?? false, "\(String(describing: error))")
         chmod(file.path, 0o600)
@@ -574,7 +574,7 @@ extension AgentBridgeE2ETests {
         try FileManager.default.createSymbolicLink(atPath: home3.appendingPathComponent(".gemini/skills/aere").path,
                                                    withDestinationPath: outside.path)
         do {
-            _ = try await qaConnector(home3).installSkill(for: .geminiCLI)
+            _ = try await qaConnector(home3).installSkill(for: .antigravity)
             XCTFail("expected a refusal")
         } catch is AgentError {}
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: outside.path), [])

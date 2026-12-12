@@ -3,12 +3,15 @@
 //  Aere Browser
 //
 //  (M18 Phase 4, settings-ui) Finds the coding-agent programs on this Mac for Settings ▸ Agents ▸ Installed agents:
-//  `claude`, `codex`, `gemini`, `copilot`, `claude-agent-acp`, `codex-acp`.
+//  `claude`, `codex`, `agy` (Antigravity), `copilot`, `claude-agent-acp`, `codex-acp`.
 //
 //  A Finder-launched app has launchd's short PATH, not the one the user's terminal has, so the search path is read from
 //  the user's LOGIN shell (`$SHELL -l -c 'printf "%s\n" "$PATH"'`, ≤ 5 s, killed after). Each program found is run once
 //  with `--version` (≤ 3 s, killed after; a program that hangs is still "found", just without a version). Everything
-//  runs off the main actor, the child processes write to a temp file (not a pipe: a grandchild that outlives its parent
+//  (Antigravity, beta 21) The folders installers put programs in (`~/.local/bin`, Homebrew's bin) are searched AFTER the
+//  login PATH too (`alsoSearched`): zsh's login shell (`-l -c`) never reads ~/.zshrc, so a PATH line an installer added
+//  only there was invisible, and Aere said a program the person had installed "isn't on this Mac".
+//  Everything runs off the main actor, the child processes write to a temp file (not a pipe: a grandchild that outlives its parent
 //  can't keep us waiting), and nothing here is called while the master switch is off (the page decides).
 //
 //  Tests inject the shell, HOME, extra environment and timeouts (`Environment`) and read `launchCount` to prove that no
@@ -43,7 +46,7 @@ nonisolated struct AgentDetection: Sendable, Equatable {
 }
 
 nonisolated enum AgentDetector {
-    static let programNames = ["claude", "codex", "gemini", "copilot", "claude-agent-acp", "codex-acp"]
+    static let programNames = ["claude", "codex", AgentAntigravityRuntime.programName, "copilot", "claude-agent-acp", "codex-acp"]
 
     struct Environment: Sendable {
         /// The login shell's path; nil → `$SHELL`, else /bin/zsh.
@@ -56,12 +59,17 @@ nonisolated enum AgentDetector {
         var checksVersions = true
         /// Searched when the login shell can't be read.
         var fallbackDirectories: [String]
+        /// Searched after the login PATH (or the fallback folders): where installers put programs even when the login
+        /// shell's PATH doesn't list them.
+        var alsoSearched: [String] = []
 
         /// The real environment (never used under the XCTest host: see `AgentSettingsHooks.detectorEnvironment`).
         static func current() -> Environment {
             let home = NSHomeDirectory()
             return Environment(shell: ProcessInfo.processInfo.environment["SHELL"], home: home,
-                               fallbackDirectories: ["/opt/homebrew/bin", "/usr/local/bin", home + "/.local/bin"])
+                               fallbackDirectories: ["/opt/homebrew/bin", "/usr/local/bin", home + "/.local/bin"],
+                               alsoSearched: AgentAntigravityRuntime.knownDirectories(home: home)
+                                   + [home + "/.npm-global/bin", home + "/.bun/bin", home + "/.volta/bin", home + "/bin"])
         }
     }
 
@@ -80,7 +88,7 @@ nonisolated enum AgentDetector {
 
     static func detect(_ environment: Environment) async -> AgentDetection {
         let (loginPath, problem) = await readLoginPath(environment)
-        let searchPath = loginPath ?? environment.fallbackDirectories.joined(separator: ":")
+        let searchPath = Self.searchPath(loginPath: loginPath, environment)
         let resolved = programNames.map { ($0, resolve($0, inPath: searchPath)) }
         var programs: [AgentDetectedProgram] = []
         await withTaskGroup(of: (Int, AgentDetectedProgram).self) { group in
@@ -103,6 +111,13 @@ nonisolated enum AgentDetector {
             programs = collected.sorted { $0.0 < $1.0 }.map(\.1)
         }
         return AgentDetection(programs: programs, loginPath: loginPath, shellProblem: problem)
+    }
+
+    /// The login PATH (else the fallback folders), then `alsoSearched` folders it doesn't already list.
+    static func searchPath(loginPath: String?, _ environment: Environment) -> String {
+        var parts = (loginPath ?? environment.fallbackDirectories.joined(separator: ":")).split(separator: ":").map(String.init)
+        for directory in environment.alsoSearched where !parts.contains(directory) { parts.append(directory) }
+        return parts.joined(separator: ":")
     }
 
     /// `$SHELL -l -c 'printf "%s\n" "$PATH"'`: the last non-empty line, or the reason it failed.

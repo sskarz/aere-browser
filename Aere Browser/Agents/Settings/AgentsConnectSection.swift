@@ -14,7 +14,7 @@
 //    `aere.settings.agents.connectNote`              what connecting does, in one line
 //
 //  (Settings redesign) There is no "Install skill" button and no preview card any more: a connected agent that takes a
-//  skill (Claude Code, Codex, Gemini CLI) gets it by itself, when it is connected here and, for one connected some other
+//  skill (Claude Code, Codex, Antigravity) gets it by itself, when it is connected here and, for one connected some other
 //  way, the first time the page sees it without one. A connected agent shows "Connected" and no button.
 //
 //  (Agent pane setup) "Connected" means the agent can use Aere. Claude Code also needs a small chat adapter before it can
