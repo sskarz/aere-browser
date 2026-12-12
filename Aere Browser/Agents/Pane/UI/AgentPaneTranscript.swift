@@ -89,7 +89,9 @@ final class AgentPaneUserRow: AgentPaneRowView {
 
     private func textWidth(_ width: CGFloat) -> CGFloat {
         let maxText = width * Self.maxBubbleFraction - 2 * Self.pad - AereTheme.compactShadowOffset
-        let natural = ceil(text.attributedStringValue.size().width) + 2
+        // The cell's own one-line width (its insets and line padding included), so a short message stays on one line.
+        let unbounded = NSRect(x: 0, y: 0, width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        let natural = ceil(text.cell?.cellSize(forBounds: unbounded).width ?? text.attributedStringValue.size().width) + 1
         return max(20, min(maxText, natural))
     }
 

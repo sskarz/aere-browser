@@ -422,6 +422,8 @@ extension AgentPaneE2ETests {
         }
         let reason = try await turn.value
         XCTAssertEqual(reason, .cancelled)
+        // The log hears the turn's end through the event stream, a moment after the prompt returns.
+        _ = await waitUntil(timeout: 3) { !log.turnEnds.isEmpty }
         XCTAssertEqual(log.turnEnds, [.cancelled])
         // The chat still works after a storm of cancels.
         try await ask(client, "stream")

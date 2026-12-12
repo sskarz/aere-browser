@@ -122,6 +122,10 @@ extension AgentPaneE2ETests {
     func testPaneEmptyChatSuggestsAndWorkingMarkFollowsTheTurn() async throws {
         let rig = paneRig()
         let (controller, window) = try paneWindow()
+        // A web page in this tab, so "with this tab" has a page to send (a blank tab is skipped as "not a web page").
+        let page = try await openTabAndWait(fixtureURL("/pane/page"))
+        controller.selectTab(id: page.id)
+        _ = await waitUntil(timeout: 3) { controller.selectedTabID == page.id }
         let client = try await paneOpenChat(rig, in: controller, window: window)
         let pane = try paneView(controller)
         window.layoutIfNeeded()
@@ -226,7 +230,7 @@ extension AgentPaneE2ETests {
         AgentPaneController.testFilePanelResult = [png, pdf]
         paneClick(try XCTUnwrap(menu.row("aere.agentPane.add.files")), in: window)
         window.layoutIfNeeded()
-        XCTAssertNil(pane.menu, "an action closes the menu")
+        XCTAssertNil(pane.popUpMenu, "an action closes the menu")
         XCTAssertEqual(pane.composerCard.fileChips.map(\.attachment.name), ["photo.png", "report.pdf"])
         XCTAssertNotNil(pane.composerCard.fileChips.first?.attachment.thumbnail, "a picture shows as a thumbnail")
         let copied = try XCTUnwrap(pane.composerCard.fileChips.first?.attachment.fileURL)
@@ -318,18 +322,19 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(pane.composerCard.tokens.map(\.kind), [.page], "this tab goes by default")
         try paneOpenMenu("add", in: window)
         paneClick(try paneFind("aere.agentPane.chip.pageText", in: window), in: window)
-        XCTAssertNotNil(pane.menu, "toggles keep the menu open")
+        XCTAssertNotNil(pane.popUpMenu, "toggles keep the menu open")
         XCTAssertEqual(pane.composerCard.tokens.map(\.kind), [.page, .pageText])
         // Esc closes the menu (and doesn't stop anything).
         XCTAssertTrue(controller.agentPaneController.handleEscape())
-        XCTAssertNil(pane.menu)
+        XCTAssertNil(pane.popUpMenu)
         // × on a token turns it off.
         paneClick(try paneFind("aere.agentPane.token.page.remove", in: window), in: window)
         XCTAssertEqual(pane.composerCard.tokens.map(\.kind), [.pageText])
-        // A click outside closes an open menu.
+        // A click outside closes an open menu (in the chat area: the header sits under the window's titlebar strip, where
+        // AppKit keeps plain-view clicks for moving the window).
         try paneOpenMenu("add", in: window)
-        paneClick(pane.titleLabel, in: window)
-        XCTAssertNil(pane.menu)
+        paneClick(pane.empty, in: window)
+        XCTAssertNil(pane.popUpMenu)
     }
 
     // MARK: Model and options, every agent
@@ -359,7 +364,7 @@ extension AgentPaneE2ETests {
             XCTAssertEqual(client.optionChanges.last?.id, "model")
             XCTAssertEqual(client.optionChanges.last?.value, "opus")
             XCTAssertEqual(card.modelButton.title, "Opus 4.5", "\(kind.rawValue): the pill follows")
-            XCTAssertNil(pane.menu, "a choice closes the menu")
+            XCTAssertNil(pane.popUpMenu, "a choice closes the menu")
 
             try paneOpenMenu("options", in: window)
             paneClick(try paneFind("aere.agentPane.option.thought.2", in: window), in: window)

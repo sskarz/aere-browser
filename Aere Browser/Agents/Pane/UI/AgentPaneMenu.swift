@@ -11,6 +11,7 @@
 
 import AppKit
 import Foundation
+import SwiftUI
 
 struct AgentPaneMenuItem {
     enum Kind { case heading, action, choice, toggle, note }

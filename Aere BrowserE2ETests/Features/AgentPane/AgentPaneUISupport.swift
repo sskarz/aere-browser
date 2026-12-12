@@ -513,6 +513,15 @@ extension AgentPaneE2ETests {
     }
 
     func paneSnapshot(_ window: NSWindow, _ name: String) async {
+        // Let a menu's rise (0.14 s) and other short pane animations finish, so the picture isn't caught mid-fade.
+        // A "-light" / "-dark" name is drawn in that appearance (the session follows this Mac, which may be in Dark).
+        let saved = window.appearance
+        if name.hasSuffix("-light") { window.appearance = NSAppearance(named: .aqua) }
+        if name.hasSuffix("-dark") { window.appearance = NSAppearance(named: .darkAqua) }
+        window.layoutIfNeeded()
+        try? await Task.sleep(for: .milliseconds(350))
+        window.displayIfNeeded()
         await saveComposedSnapshot(window: window, name)
+        window.appearance = saved
     }
 }

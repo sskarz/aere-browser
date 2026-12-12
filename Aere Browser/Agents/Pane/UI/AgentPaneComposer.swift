@@ -18,6 +18,7 @@
 import AereAgentKit
 import AppKit
 import Foundation
+import SwiftUI
 
 /// The message field: several lines; Return sends, ⇧Return (or ⌥Return) makes a new line; ⌘V of files or a picture
 /// attaches them instead of pasting text.
@@ -218,11 +219,11 @@ final class AgentPanePillButton: ScribbleDrawnButton {
     override var mouseDownCanMoveWindow: Bool { false }
     override var title: String { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
 
-    private var font: NSFont { AereTheme.nsBodyFont(size: 11.5, weight: .semibold) }
+    private var labelFont: NSFont { AereTheme.nsBodyFont(size: 11.5, weight: .semibold) }
     private var shown: String { isBusy ? "\(title)…" : title }
 
     override var intrinsicContentSize: NSSize {
-        let w = ceil((shown as NSString).size(withAttributes: [.font: font]).width)
+        let w = ceil((shown as NSString).size(withAttributes: [.font: labelFont]).width)
         return NSSize(width: w + 30, height: Self.height)
     }
 
@@ -253,9 +254,13 @@ final class AgentPanePillButton: ScribbleDrawnButton {
         ctx.setLineWidth(isOpen ? 1.6 : 1.2)
         ctx.strokePath()
         let color = (isEnabled ? AereTheme.Swatch.ink : AereTheme.Swatch.inkFaint).resolved(dark: dark)
-        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
+        // Cut with "…" before the chevron when the bar gives the pill less than its natural width.
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingTail
+        let attributes: [NSAttributedString.Key: Any] = [.font: labelFont, .foregroundColor: color, .paragraphStyle: style]
         let size = (shown as NSString).size(withAttributes: attributes)
-        (shown as NSString).draw(at: NSPoint(x: 10, y: (bounds.height - size.height) / 2), withAttributes: attributes)
+        let textRect = NSRect(x: 10, y: (bounds.height - size.height) / 2, width: max(0, bounds.width - 30), height: size.height)
+        (shown as NSString).draw(with: textRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attributes)
         // Chevron.
         let x = bounds.width - 15, y = bounds.height / 2 - 1.5
         ctx.move(to: CGPoint(x: x, y: y))

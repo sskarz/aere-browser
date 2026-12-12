@@ -578,7 +578,7 @@ final class AgentPaneController {
     /// it was used.
     func handleEscape() -> Bool {
         // An open menu closes first.
-        if isOpen, let pane = view, pane.menu != nil {
+        if isOpen, let pane = view, pane.popUpMenu != nil {
             pane.closeMenu()
             return true
         }
@@ -694,7 +694,7 @@ final class AgentPaneController {
         case "commands": items = commandMenuItems(); anchor = pane.composerCard
         default: items = optionsMenuItems(); anchor = pane.composerCard.optionsButton
         }
-        if openMenuName == name, let menu = pane.menu {
+        if openMenuName == name, let menu = pane.popUpMenu {
             menu.setItems(items)
             pane.needsLayout = true
             return
