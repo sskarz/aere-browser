@@ -42,6 +42,9 @@ nonisolated struct AgentPaneAgentChoice: Sendable, Equatable, Identifiable {
     /// Not ready yet, but one press of its button sets it up (Claude Code without its chat adapter): the button stays
     /// enabled and runs `AgentPaneLaunching.setUp(_:)` before the chat starts.
     var needsSetup: Bool = false
+    /// (Agent setup, beta 20) The setup installs the agent itself (it isn't on this Mac), not just a missing part.
+    /// Onboarding only finishes setups of agents people already have; installing a new one always takes a press.
+    var setupInstallsAgent: Bool = false
 
     var id: String { kind.rawValue }
 }
@@ -54,11 +57,32 @@ protocol AgentPaneLaunching: AnyObject {
     /// One-time setup for a choice with `needsSetup` (installs Claude Code's chat adapter into Aere's own folder). Throws
     /// with one sentence for people. Detection is read again afterwards, so the next `choices()` sees the result.
     func setUp(_ kind: AgentPaneAgentKind) async throws
+    /// The same, with plain one-line progress ("Downloading Node.js… 40%", "Installing Gemini CLI…"). A setup already
+    /// running for `kind` is joined, not started twice.
+    func setUp(_ kind: AgentPaneAgentKind, progress: @escaping @MainActor (String) -> Void) async throws
+    /// (Agent setup) Opens Terminal with the sign-in of an agent Aere installed. False when there's nothing to open.
+    func openSignIn(_ kind: AgentPaneAgentKind) -> Bool
     /// A new, not yet started client for `kind`. Throws `AgentChatError.launchFailed` with a one-line reason.
     func makeClient(for kind: AgentPaneAgentKind, model: String?, projectFolder: URL?) throws -> any AgentChatClient
     /// Aere's MCP server entry for a chat whose session is `sessionID`: the embedded `aere` helper with that chat's
     /// key (`AgentPaneSessionKeying.issueKey`) in `AERE_CLIENT_TOKEN`.
     func mcpServer(for sessionID: AgentSessionID) throws -> AgentChatMCPServer
+}
+
+extension AgentPaneLaunching {
+    func setUp(_ kind: AgentPaneAgentKind, progress: @escaping @MainActor (String) -> Void) async throws {
+        try await setUp(kind)
+    }
+
+    func openSignIn(_ kind: AgentPaneAgentKind) -> Bool { false }
+
+    /// (Agent setup, onboarding) Finishes, in the background, the setup of every agent this Mac already has that isn't
+    /// fully set up (Claude Code without its chat adapter, and Node.js when it's missing). Never installs a new agent.
+    func setUpAgentsAlreadyHere() async {
+        for choice in await choices() where choice.needsSetup && !choice.isAvailable && !choice.setupInstallsAgent {
+            try? await setUp(choice.kind)
+        }
+    }
 }
 
 /// Per-chat MCP keys (implemented next to `AgentClientTokens` in `Agents/Bridge/Consent/`). A helper whose hello

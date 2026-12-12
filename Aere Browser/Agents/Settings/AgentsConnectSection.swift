@@ -21,6 +21,8 @@
 //  chat in the Agent pane (`AgentAdapterInstaller`). While Claude Code is connected without it, its row says
 //  "✓ Connected · chat needs setup" (value `connectedNeedsSetup`) with a "Set up" button (`…connect.claudeCode`, same
 //  identifier); pressing Connect on Claude Code also does this setup, so one press leaves it fully ready.
+//  (Agent setup, beta 20) The page also starts that setup by itself, once per launch, when it finds a connected agent
+//  that needs it, with plain progress in its message line ("Downloading Node.js… 40%"); "Set up" is then only a retry.
 //
 
 import AppKit
@@ -152,17 +154,53 @@ final class AgentsConnectSection: AgentsSectionView {
         var needed: Set<AgentConnectTarget> = []
         for target in AgentConnectTarget.allCases where statuses[target]?.isConnected == true {
             guard let kind = Self.paneKind(target), let choice = choices.first(where: { $0.kind == kind }) else { continue }
-            if choice.needsSetup, !choice.isAvailable { needed.insert(target) }
+            // Only a missing part of an agent that is here; installing a new agent is the Agent pane's one press.
+            if choice.needsSetup, !choice.isAvailable, !choice.setupInstallsAgent { needed.insert(target) }
         }
         chatSetupNeeded = needed
         render()
+        // (Agent setup, beta 20) Not fully set up: Aere sets it up by itself, once per launch, without a press (the
+        // agent being connected was the go-ahead). The Set up button stays for a retry after a failure.
+        for target in AgentConnectTarget.allCases where needed.contains(target) && !Self.autoChatSetupTried.contains(target) {
+            guard working == nil else { break }
+            autoChatSetupCount += 1
+            startChatSetup(target)
+        }
+    }
+
+    /// Connected agents whose chat setup this launch already started by itself (tried once per launch).
+    private static var autoChatSetupTried: Set<AgentConnectTarget> = []
+    /// How many setups this page started by itself (tests).
+    private(set) var autoChatSetupCount = 0
+    static func resetAutoChatSetupForTests() { autoChatSetupTried = [] }
+
+    /// Runs `target`'s chat setup with its progress in the page's message line, then says how it went.
+    private func startChatSetup(_ target: AgentConnectTarget) {
+        working = target
+        setMessage("Setting up \(target.displayName) to chat in the Agent pane… this can take a minute.")
+        render()
+        Task { [weak self] in
+            guard let self else { return }
+            let problem = await self.runChatSetup(target)
+            self.working = nil
+            if let problem {
+                self.setMessage(problem)
+            } else {
+                self.setMessage("\(target.displayName) is ready. Open the Agent pane (⇧⌘A) to chat with it.")
+            }
+            self.render()
+        }
     }
 
     /// Runs `target`'s chat setup. Returns a problem in one sentence, or nil when it worked.
     private func runChatSetup(_ target: AgentConnectTarget) async -> String? {
         guard let kind = Self.paneKind(target), let launcher = AgentPaneServices.launcher else { return nil }
+        Self.autoChatSetupTried.insert(target)   // A press counts: the page doesn't start another by itself this launch.
         do {
-            try await launcher.setUp(kind)
+            try await launcher.setUp(kind) { [weak self] line in
+                guard let self, self.working == target else { return }
+                self.setMessage(line)
+            }
             chatSetupNeeded.remove(target)
             return nil
         } catch {
@@ -179,18 +217,7 @@ final class AgentsConnectSection: AgentsSectionView {
         setMessage("")
         render()
         if statuses[target]?.isConnected == true, chatSetupNeeded.contains(target) {
-            setMessage("Setting up \(target.displayName) to chat in the Agent pane… this can take a minute.")
-            Task { [weak self] in
-                guard let self else { return }
-                let problem = await self.runChatSetup(target)
-                self.working = nil
-                if let problem {
-                    self.setMessage(problem)
-                } else {
-                    self.setMessage("\(target.displayName) is ready. Open the Agent pane (⇧⌘A) to chat with it.")
-                }
-                self.render()
-            }
+            startChatSetup(target)
             return
         }
         applyCount += 1

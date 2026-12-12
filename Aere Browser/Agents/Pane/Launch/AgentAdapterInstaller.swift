@@ -4,21 +4,28 @@
 //
 //  (Agent pane setup, beta 19) Claude Code chats in the Agent pane through `claude-agent-acp`, a small adapter that
 //  speaks the Agent Client Protocol. Settings ▸ AI Agents ▸ "Connected" only means Claude Code can use Aere (its MCP
-//  config points at Aere's helper); it says nothing about the adapter, so a user could see "Connected" in Settings and
-//  "claude-agent-acp isn't installed" in the pane. This file closes that gap: Aere installs the adapter itself, in one
-//  press, into its OWN folder (never a global npm install, never sudo):
+//  config points at Aere's helper); it says nothing about the adapter. This file closes that gap: Aere installs what an
+//  agent needs itself, in one press, into its OWN folder (never a global npm install, never sudo):
 //
 //      ~/Library/Application Support/<Aere Browser | Aere Browser Dev>/Agent Adapters/
-//          node_modules/.bin/claude-agent-acp
+//          node_modules/.bin/claude-agent-acp | gemini | copilot | codex
+//          Node/node-v<version>-darwin-<arch>/        (only when the Mac has no Node.js 22+: `AgentNodeRuntime`)
 //
-//  The install is `npm install --prefix <that folder> --ignore-scripts --no-audit --no-fund <package>@<pinned version>`,
-//  run with the user's login-shell PATH (where their `node` / `npm` live), and only when the user presses Set up. The
-//  version is pinned so what runs is what was reviewed; bump `claudeVersion` to move it. The adapter needs Node.js 22 or
-//  newer: without it the user gets one plain sentence saying so.
+//  (Agent setup, beta 20) Owner's rule: if an agent isn't fully set up, Aere sets it up, installing what's missing in a
+//  way that can't harm the Mac. So:
+//    - no Node.js, or an old one: Aere downloads its own pinned, checksum-verified Node.js (`AgentNodeRuntime`);
+//    - Gemini CLI, GitHub Copilot CLI and Codex that aren't on this Mac install with one press, the same way
+//      (`packages`), each pinned to a reviewed version;
+//    - Claude Code's adapter brings Claude Code itself (its SDK ships the `claude` program), so it installs even on a Mac
+//      without Claude Code; signing in then opens in Terminal (`signInCommand`).
 //
-//  The launcher looks here after the login PATH, so a copy the user installed themselves still wins.
+//  Each install is `npm install --prefix <that folder> --ignore-scripts --no-audit --no-fund <package>@<pinned version>`,
+//  run with the chosen Node first on PATH, and only when the user asks (a press, or finishing onboarding with agents on).
+//  `--ignore-scripts`: no package runs code at install time. npm checks every package against the registry's integrity
+//  hash. The user's own copy of a program (on the login PATH) always wins over Aere's.
 //
 
+import AppKit
 import Foundation
 
 nonisolated enum AgentAdapterInstaller {
@@ -26,7 +33,25 @@ nonisolated enum AgentAdapterInstaller {
     static let claudeVersion = "0.117.1"
     static let claudeProgram = "claude-agent-acp"
     /// The oldest Node.js the adapter runs on (its `engines.node`).
-    static let minimumNodeMajor = 22
+    static let minimumNodeMajor = AgentNodeRuntime.minimumMajor
+
+    /// One npm package Aere can install for an agent, pinned to a reviewed version.
+    struct Package: Sendable, Equatable {
+        var name: String
+        var version: String
+        /// Its program in `node_modules/.bin`.
+        var program: String
+        /// For people: "Claude Code", "Gemini CLI", …
+        var displayName: String
+    }
+
+    /// What one press installs for each pane agent. Bump a version to move it (and check its `engines.node`).
+    static let packages: [AgentPaneAgentKind: Package] = [
+        .claude: Package(name: claudePackage, version: claudeVersion, program: claudeProgram, displayName: "Claude Code"),
+        .gemini: Package(name: "@google/gemini-cli", version: "0.73.0", program: "gemini", displayName: "Gemini CLI"),
+        .copilot: Package(name: "@github/copilot", version: "1.0.125", program: "copilot", displayName: "GitHub Copilot"),
+        .codex: Package(name: "@openai/codex", version: "0.177.3", program: "codex", displayName: "Codex"),
+    ]
 
     enum Failure: LocalizedError, Equatable {
         case noNode
@@ -36,9 +61,9 @@ nonisolated enum AgentAdapterInstaller {
         var errorDescription: String? {
             switch self {
             case .noNode:
-                "Claude Code's chat needs Node.js \(AgentAdapterInstaller.minimumNodeMajor) or newer. Install it from nodejs.org (or `brew install node`), then press Set up again."
+                "Aere couldn't get Node.js \(AgentAdapterInstaller.minimumNodeMajor) or newer ready for the agent. Press again to retry."
             case .oldNode(let version):
-                "Claude Code's chat needs Node.js \(AgentAdapterInstaller.minimumNodeMajor) or newer, and this Mac has \(version). Update Node.js, then press Set up again."
+                "Aere couldn't use Node.js \(version) for the agent. Press again to retry."
             case .installFailed(let why):
                 "The setup didn't finish: \(why)"
             }
@@ -68,10 +93,21 @@ nonisolated enum AgentAdapterInstaller {
             .appendingPathComponent("Agent Adapters", isDirectory: true)
     }
 
-    /// The adapter Aere installed, when it is there and executable.
-    static func installedClaudeAdapter() -> String? {
-        let path = root.appendingPathComponent("node_modules/.bin/\(claudeProgram)").path
+    /// `<root>/node_modules/.bin`, where npm links the programs it installs.
+    static var binDirectory: URL { root.appendingPathComponent("node_modules/.bin", isDirectory: true) }
+
+    /// A program Aere installed (`gemini`, `copilot`, `codex`, `claude-agent-acp`), when it is there and executable.
+    static func installedProgram(_ name: String) -> String? {
+        let path = binDirectory.appendingPathComponent(name).path
         return FileManager.default.isExecutableFile(atPath: path) ? path : nil
+    }
+
+    /// The adapter Aere installed, when it is there and executable.
+    static func installedClaudeAdapter() -> String? { installedProgram(claudeProgram) }
+
+    /// `name` on the login PATH (found by `AgentDetector`), else Aere's own copy.
+    static func programPath(_ name: String, _ detection: AgentDetection) -> String? {
+        detection.program(name)?.path ?? installedProgram(name)
     }
 
     /// The adapter to run: the one on the login PATH (found by `AgentDetector`), else Aere's own copy.
@@ -97,22 +133,53 @@ nonisolated enum AgentAdapterInstaller {
         return pick.isEmpty ? "npm stopped without saying why." : String(pick.prefix(200))
     }
 
-    /// Installs the Claude adapter into `root` and returns its path. `loginPath` is the user's login-shell PATH (nil:
-    /// the usual folders). Throws `Failure` with a sentence for people.
-    static func installClaude(loginPath: String?, timeout: TimeInterval = 300) async throws -> String {
+    /// The usual folders, when the login shell's PATH couldn't be read.
+    static func searchPath(_ loginPath: String?) -> String {
+        loginPath ?? "/opt/homebrew/bin:/usr/local/bin:\(NSHomeDirectory())/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    }
+
+    /// The PATH for a program Aere installed: Aere's Node first (when it has one), so `#!/usr/bin/env node` finds a Node
+    /// new enough even when the user's is old, then Aere's programs, then the user's own PATH.
+    static func pathForAereProgram(loginPath: String?) -> String {
+        var parts: [String] = []
+        if let node = AgentNodeRuntime.installedBin() { parts.append(node) }
+        parts.append(binDirectory.path)
+        parts.append(searchPath(loginPath))
+        return parts.joined(separator: ":")
+    }
+
+    /// Whether `path` is a program Aere installed (it then runs with `pathForAereProgram`).
+    static func isAereProgram(_ path: String) -> Bool {
+        let rootPath = root.standardizedFileURL.path
+        return URL(fileURLWithPath: path).standardizedFileURL.path.hasPrefix(rootPath + "/")
+    }
+
+    /// Installs Claude Code's adapter (kept for callers from beta 19).
+    static func installClaude(loginPath: String?, timeout: TimeInterval = 600,
+                              progress: @escaping @Sendable (String) -> Void = { _ in }) async throws -> String {
+        try await install(.claude, loginPath: loginPath, timeout: timeout, progress: progress)
+    }
+
+    /// Installs `kind`'s package into `root` (and Node.js first, when the Mac has no Node 22+), returns the program's path.
+    /// `loginPath` is the user's login-shell PATH (nil: the usual folders). Throws a `LocalizedError` with a sentence for
+    /// people. `progress` gets plain one-line updates ("Downloading Node.js… 40%", "Installing Gemini CLI…").
+    static func install(_ kind: AgentPaneAgentKind, loginPath: String?, timeout: TimeInterval = 600,
+                        progress: @escaping @Sendable (String) -> Void = { _ in }) async throws -> String {
+        guard let package = packages[kind] else { throw Failure.installFailed("Aere doesn't know how to install this agent.") }
         let home = NSHomeDirectory()
-        let searchPath = loginPath ?? "/opt/homebrew/bin:/usr/local/bin:\(home)/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-        guard let node = AgentDetector.resolve("node", inPath: searchPath),
-              let npm = AgentDetector.resolve("npm", inPath: searchPath) else { throw Failure.noNode }
-        var env: [String: String] = ["HOME": home, "PATH": searchPath, "TERM": "dumb"]
+        let search = searchPath(loginPath)
+        var env: [String: String] = ["HOME": home, "PATH": search, "TERM": "dumb"]
         let process = ProcessInfo.processInfo.environment
         for key in ["USER", "LOGNAME", "LANG", "TMPDIR", "SHELL"] { if let value = process[key] { env[key] = value } }
 
-        let version = await AgentDetector.run(node, ["--version"], environment: env, timeout: 5)
-        guard version.status == 0, let major = nodeMajor(version.output) else { throw Failure.noNode }
-        guard major >= minimumNodeMajor else {
-            throw Failure.oldNode(version.output.trimmingCharacters(in: .whitespacesAndNewlines))
-        }
+        progress("Getting \(package.displayName) ready…")
+        let node = try await AgentNodeRuntime.ensure(searchPath: search, environment: env, progress: progress)
+        let npm = (node.bin as NSString).appendingPathComponent("npm")
+        guard FileManager.default.isExecutableFile(atPath: npm) else { throw Failure.noNode }
+        env["PATH"] = node.bin + ":" + search
+        // npm's cache stays in Aere's folder too, never ~/.npm.
+        env["npm_config_cache"] = root.appendingPathComponent(".npm-cache", isDirectory: true).path
+        env["npm_config_update_notifier"] = "false"
 
         let folder = root
         do {
@@ -120,15 +187,72 @@ nonisolated enum AgentAdapterInstaller {
         } catch {
             throw Failure.installFailed("Aere couldn't make its folder for agent add-ons.")
         }
+        progress("Installing \(package.displayName)… this can take a minute.")
         let result = await AgentDetector.run(npm, ["install", "--prefix", folder.path, "--ignore-scripts", "--no-audit", "--no-fund",
-                                                   "--loglevel=error", "\(claudePackage)@\(claudeVersion)"],
+                                                   "--loglevel=error", "\(package.name)@\(package.version)"],
                                              environment: env, timeout: timeout, keepsTail: true, includeErrors: true)
         if let launchError = result.launchError { throw Failure.installFailed("npm couldn't start (\(launchError)).") }
         if result.timedOut { throw Failure.installFailed("npm took too long. Check your connection and try again.") }
         guard result.status == 0 else { throw Failure.installFailed(summarize(result.output)) }
-        guard let path = installedClaudeAdapter() else {
-            throw Failure.installFailed("npm finished, but \(claudeProgram) wasn't where it should be.")
+        guard let path = installedProgram(package.program) else {
+            throw Failure.installFailed("npm finished, but \(package.displayName) wasn't where it should be.")
         }
+        progress("\(package.displayName) is set up.")
         return path
     }
+
+    // MARK: Signing in
+
+    /// What to run in Terminal so the person can sign in to an agent Aere installed, or nil when the agent signs in some
+    /// other way (Gemini: an API key in Settings) or Aere didn't install it (the person's own copy: they know it).
+    static func signInCommand(_ kind: AgentPaneAgentKind) -> [String]? {
+        switch kind {
+        case .claude:
+            // The `claude` program that came with the adapter's SDK (its platform package).
+            let base = root.appendingPathComponent("node_modules/@anthropic-ai", isDirectory: true)
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: base.path)) ?? []
+            for name in names.sorted() where name.hasPrefix("claude-agent-sdk-darwin") {
+                let program = base.appendingPathComponent(name).appendingPathComponent("claude").path
+                if FileManager.default.isExecutableFile(atPath: program) { return [program] }
+            }
+            return nil
+        case .codex: return installedProgram("codex").map { [$0, "login"] }
+        case .copilot: return installedProgram("copilot").map { [$0] }
+        case .gemini: return nil
+        }
+    }
+
+    /// Writes a small script into Aere's folder that runs `command` with Aere's PATH, and opens it in Terminal. Returns
+    /// false when it couldn't. Nothing is installed or changed by this; the person signs in with the agent's own steps.
+    @MainActor
+    static func openSignIn(_ kind: AgentPaneAgentKind, displayName: String, loginPath: String?) -> Bool {
+        guard let command = signInCommand(kind) else { return false }
+        if let hook = signInOpener { return hook(kind, command) }
+        let folder = root.appendingPathComponent("Sign In", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let script = folder.appendingPathComponent("Sign in to \(displayName).command")
+        func quoted(_ text: String) -> String { "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        let text = """
+        #!/bin/zsh
+        # Opened by Aere Browser so you can sign in to \(displayName). Close this window when you're done.
+        export PATH=\(quoted(pathForAereProgram(loginPath: loginPath)))
+        cd "$HOME"
+        echo "Sign in to \(displayName) below, then close this window and go back to Aere."
+        echo
+        exec \(command.map(quoted).joined(separator: " "))
+
+        """
+        do {
+            try text.write(to: script, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        } catch {
+            return false
+        }
+        let terminal = URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app")
+        NSWorkspace.shared.open([script], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration())
+        return true
+    }
+
+    /// (Tests) Answers instead of opening Terminal.
+    @MainActor static var signInOpener: ((AgentPaneAgentKind, [String]) -> Bool)?
 }

@@ -45,6 +45,7 @@ enum AgentSettingsHooks {
         chooseUploadFolder = nil
         answerDelay = 0.5
         AgentsSettingsPageView.resetMeasuredHeight()
+        AgentsConnectSection.resetAutoChatSetupForTests()
     }
 }
 

@@ -40,8 +40,12 @@ final class FakePaneChatClient: AgentChatClient {
 
     var isAlive: Bool { started && !closed }
 
+    /// Thrown by `start()` (a signed-out agent: `.notSignedIn`).
+    var startError: AgentChatError?
+
     func start() async throws -> AgentChatAgentInfo {
         guard !closed else { throw AgentChatError.closed }
+        if let startError { throw startError }
         started = true
         return AgentChatAgentInfo(name: "fake-\(kind.rawValue)", version: "1.0", acceptsImages: false,
                                   acceptsEmbeddedContext: acceptsEmbeddedContext)
@@ -187,19 +191,46 @@ final class FakePaneLauncher: AgentPaneLaunching {
     var setUpError: Error?
     var setUpDelay: TimeInterval = 0.05
 
+    /// What a kind's row becomes after its setup (default: available).
+    var choiceAfterSetUp: [AgentPaneAgentKind: AgentPaneAgentChoice] = [:]
+    /// Progress lines a setup reports, one at a time during its delay.
+    var progressLines: [String] = []
+    /// Sign-ins asked for, and whether one opens.
+    private(set) var signIns: [AgentPaneAgentKind] = []
+    var signInOpens = false
+
+    func openSignIn(_ kind: AgentPaneAgentKind) -> Bool {
+        signIns.append(kind)
+        return signInOpens
+    }
+
     func setUp(_ kind: AgentPaneAgentKind) async throws {
+        try await setUp(kind, progress: { _ in })
+    }
+
+    func setUp(_ kind: AgentPaneAgentKind, progress: @escaping @MainActor (String) -> Void) async throws {
         setUps.append(kind)
-        try await Task.sleep(nanoseconds: UInt64(setUpDelay * 1_000_000_000))
+        let step = setUpDelay / Double(progressLines.count + 1)
+        for line in progressLines {
+            try await Task.sleep(nanoseconds: UInt64(step * 1_000_000_000))
+            progress(line)
+        }
+        try await Task.sleep(nanoseconds: UInt64(step * 1_000_000_000))
         if let setUpError { throw setUpError }
         choiceList = choiceList.map { choice in
             guard choice.kind == kind else { return choice }
+            if let after = choiceAfterSetUp[kind] { return after }
             return AgentPaneAgentChoice(kind: kind, displayName: choice.displayName, isAvailable: true, unavailableReason: nil, models: [])
         }
     }
 
+    /// Clients of these kinds fail to start as not signed in.
+    var signedOut: Set<AgentPaneAgentKind> = []
+
     func makeClient(for kind: AgentPaneAgentKind, model: String?, projectFolder: URL?) throws -> any AgentChatClient {
         let client = FakePaneChatClient(kind: kind)
         client.chunkDelay = chunkDelay
+        if signedOut.contains(kind) { client.startError = .notSignedIn("Not logged in. Run /login.") }
         clients.append(client)
         return client
     }
