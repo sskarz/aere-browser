@@ -5,6 +5,18 @@
         <link>https://raw.githubusercontent.com/sskarz/aere-browser/main/appcast.xml</link>
         <language>en</language>
         <item>
+            <title>Aere Browser 1.0.0 (v1.0.0-beta.21)</title>
+            <pubDate>Sat, 12 Dec 2026 04:47:03 +0000</pubDate>
+            <sparkle:version>698</sparkle:version>
+            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.21</link>
+            <description sparkle:format="markdown"><![CDATA[- Antigravity replaces Gemini CLI; agents run with your full Terminal environment.
+- Agent pane redesign: Markdown answers, tool trail, attachments, model and permission pickers.
+]]></description>
+            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.21/Aere-Browser-1.0.0-698.dmg" length="22207886" type="application/octet-stream" sparkle:edSignature="xu22pXxC7/0ZR7dJlYgXj8xsxPv36gz+w5/USPrN/1e6iN8iTEpJeDMywI+DnguNKTIpK9oPE/HyupZ9vLmNAw=="/>
+        </item>
+        <item>
             <title>Aere Browser 1.0.0 (v1.0.0-beta.20)</title>
             <pubDate>Sat, 12 Dec 2026 01:54:50 +0000</pubDate>
             <sparkle:version>663</sparkle:version>
@@ -112,18 +124,6 @@
             <description sparkle:format="markdown"><![CDATA[- Pinch to resize the miniplayer works while another app is in front.
 ]]></description>
             <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.12/Aere-Browser-1.0.0-605.dmg" length="15661582" type="application/octet-stream" sparkle:edSignature="qjSPaAmG5Gnr+FWFR4JD6vnqZ5ysXXkBZNGJFe2lTz7peDjSN0wKCu5osrdY9gT/nuNzTW+EzEdqVoEGkYd8Bw=="/>
-        </item>
-        <item>
-            <title>Aere Browser 1.0.0 (v1.0.0-beta.11)</title>
-            <pubDate>Fri, 11 Dec 2026 08:41:44 +0000</pubDate>
-            <sparkle:version>603</sparkle:version>
-            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.11</link>
-            <description sparkle:format="markdown"><![CDATA[- Videos pop into the miniplayer when the window leaves the screen (another desktop, hidden, minimised).
-- Resize the miniplayer from its corners; pinch works while another app is in front.
-]]></description>
-            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.11/Aere-Browser-1.0.0-603.dmg" length="15653468" type="application/octet-stream" sparkle:edSignature="pnPZFo5VlaGs5ZvvitZjdPspaNktbN/zJpVZHIfnoPWJuQ1aPYBwu5C6mawVLgBwKdzE5xuvItnh/QJTYfRdCw=="/>
         </item>
     </channel>
 </rss>
