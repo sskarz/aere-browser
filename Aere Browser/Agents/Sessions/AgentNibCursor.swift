@@ -413,7 +413,16 @@ final class AgentNibCursorView: NSView {
             ring.removeAllAnimations()
             write(from: now + arrival)
         case .rest:
-            break
+            // The focus click's loop sits at the field's centre: it goes as the nib moves on to the end of the text.
+            if ring.animation(forKey: "show") != nil {
+                let current = ring.presentation()?.opacity ?? 0
+                ring.removeAllAnimations()
+                let out = CABasicAnimation(keyPath: "opacity")
+                out.fromValue = current
+                out.toValue = 0
+                out.duration = 0.12
+                ring.add(out, forKey: "out")
+            }
         }
         scheduleLinger(after: arrival)
         return glided ? arrival : 0
