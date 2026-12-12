@@ -39,6 +39,9 @@ nonisolated struct AgentPaneAgentChoice: Sendable, Equatable, Identifiable {
     var unavailableReason: String?
     /// Models the picker may offer (empty = the agent's default only).
     var models: [String]
+    /// Not ready yet, but one press of its button sets it up (Claude Code without its chat adapter): the button stays
+    /// enabled and runs `AgentPaneLaunching.setUp(_:)` before the chat starts.
+    var needsSetup: Bool = false
 
     var id: String { kind.rawValue }
 }
@@ -48,6 +51,9 @@ nonisolated struct AgentPaneAgentChoice: Sendable, Equatable, Identifiable {
 protocol AgentPaneLaunching: AnyObject {
     /// Detection through `AgentDetector` (login-shell PATH; run when the picker opens, cached for the pane's life).
     func choices() async -> [AgentPaneAgentChoice]
+    /// One-time setup for a choice with `needsSetup` (installs Claude Code's chat adapter into Aere's own folder). Throws
+    /// with one sentence for people. Detection is read again afterwards, so the next `choices()` sees the result.
+    func setUp(_ kind: AgentPaneAgentKind) async throws
     /// A new, not yet started client for `kind`. Throws `AgentChatError.launchFailed` with a one-line reason.
     func makeClient(for kind: AgentPaneAgentKind, model: String?, projectFolder: URL?) throws -> any AgentChatClient
     /// Aere's MCP server entry for a chat whose session is `sessionID`: the embedded `aere` helper with that chat's
@@ -78,9 +84,12 @@ enum AgentPaneServices {
     static var testLaunchOverride: (@MainActor (AgentPaneAgentKind) -> AgentChatLaunch?)?
     /// (Tests) Picker rows returned instead of running the detector.
     static var testChoicesOverride: [AgentPaneAgentChoice]?
+    /// (Tests) Runs instead of a real setup (no npm); throw to test the failure path.
+    static var testSetUpOverride: (@MainActor (AgentPaneAgentKind) async throws -> Void)?
 
     static func resetForTests() {
         testLaunchOverride = nil
         testChoicesOverride = nil
+        testSetUpOverride = nil
     }
 }

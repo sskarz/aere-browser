@@ -161,17 +161,17 @@ nonisolated enum AgentDetector {
     // MARK: Running a program with a deadline
 
     static func run(_ executable: String, _ arguments: [String], environment: [String: String],
-                    timeout: TimeInterval, keepsTail: Bool = false) async -> RunResult {
+                    timeout: TimeInterval, keepsTail: Bool = false, includeErrors: Bool = false) async -> RunResult {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
                 continuation.resume(returning: runBlocking(executable, arguments, environment: environment, timeout: timeout,
-                                                           keepsTail: keepsTail))
+                                                           keepsTail: keepsTail, includeErrors: includeErrors))
             }
         }
     }
 
     private static func runBlocking(_ executable: String, _ arguments: [String], environment: [String: String],
-                                    timeout: TimeInterval, keepsTail: Bool) -> RunResult {
+                                    timeout: TimeInterval, keepsTail: Bool, includeErrors: Bool) -> RunResult {
         launches.withLock { $0 += 1 }
         let outURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("aere-agent-detect-\(UUID().uuidString).txt")
@@ -185,7 +185,8 @@ nonisolated enum AgentDetector {
         process.arguments = arguments
         process.environment = environment
         process.standardOutput = out
-        process.standardError = FileHandle.nullDevice
+        // (Agent adapter setup) npm says why it failed on stderr; detection never wants it.
+        process.standardError = includeErrors ? out : FileHandle.nullDevice
         process.standardInput = FileHandle.nullDevice
         let finished = DispatchSemaphore(value: 0)
         process.terminationHandler = { _ in finished.signal() }

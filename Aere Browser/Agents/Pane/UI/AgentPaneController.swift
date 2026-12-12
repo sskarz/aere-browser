@@ -262,6 +262,9 @@ final class AgentPaneController {
         choices = list
         guard let pane = view else { return }
         pane.setChoices(list, target: self, action: #selector(agentPicked(_:)))
+        if let settingUp, let name = list.first(where: { $0.kind == settingUp })?.displayName {
+            pane.setChoiceNote(settingUp, "Setting up \(name)… this can take a minute.", buttonEnabled: false)
+        }
         if list.isEmpty, chat == nil, pane.mode == .chooser {
             pane.statusLabel.stringValue = "no agents found"
         }
@@ -328,9 +331,49 @@ final class AgentPaneController {
     // MARK: Chats
 
     @objc private func agentPicked(_ sender: ScribbleNSButton) {
-        guard let pane = view, let match = pane.chooserButtons.first(where: { $0.button === sender }),
-              match.choice.isAvailable else { return }
+        guard let pane = view, let match = pane.chooserButtons.first(where: { $0.button === sender }) else { return }
+        if match.choice.needsSetup, !match.choice.isAvailable {
+            setUpAndStart(match.choice)
+            return
+        }
+        guard match.choice.isAvailable else { return }
         startChat(match.choice)
+    }
+
+    /// The agent being set up right now (tests).
+    private(set) var settingUp: AgentPaneAgentKind?
+
+    /// (Agent setup) One press: sets the agent up (Claude Code's chat adapter), then starts the chat. A failure stays
+    /// under the button in one sentence, and the button can be pressed again.
+    func setUpAndStart(_ choice: AgentPaneAgentChoice) {
+        guard settingUp == nil, AereSettings.shared.agentsEnabled, let launcher = AgentPaneServices.launcher else { return }
+        settingUp = choice.kind
+        view?.setChoiceNote(choice.kind, "Setting up \(choice.displayName)… this can take a minute.", buttonEnabled: false)
+        view?.statusLabel.stringValue = "setting up…"
+        Task { [weak self] in
+            var failure: String?
+            do { try await launcher.setUp(choice.kind) } catch {
+                failure = (error as? LocalizedError)?.errorDescription ?? (error as NSError).localizedDescription
+            }
+            guard let self else { return }
+            self.settingUp = nil
+            guard AereSettings.shared.agentsEnabled, self.chat == nil else { return }
+            if let failure {
+                self.view?.setChoiceNote(choice.kind, failure, buttonEnabled: true)
+                self.refreshPhase()
+                return
+            }
+            let list = await launcher.choices()
+            guard self.chat == nil else { return }
+            self.applyChoices(list)
+            if let ready = list.first(where: { $0.kind == choice.kind && $0.isAvailable }) {
+                self.startChat(ready)
+            } else {
+                self.view?.setChoiceNote(choice.kind, "Setup finished, but \(choice.displayName) still couldn't be found. Try again.",
+                                         buttonEnabled: true)
+                self.refreshPhase()
+            }
+        }
     }
 
     /// Starts a chat with `choice` (closing any chat first).

@@ -17,6 +17,11 @@
 //  skill (Claude Code, Codex, Gemini CLI) gets it by itself, when it is connected here and, for one connected some other
 //  way, the first time the page sees it without one. A connected agent shows "Connected" and no button.
 //
+//  (Agent pane setup) "Connected" means the agent can use Aere. Claude Code also needs a small chat adapter before it can
+//  chat in the Agent pane (`AgentAdapterInstaller`). While Claude Code is connected without it, its row says
+//  "✓ Connected · chat needs setup" (value `connectedNeedsSetup`) with a "Set up" button (`…connect.claudeCode`, same
+//  identifier); pressing Connect on Claude Code also does this setup, so one press leaves it fully ready.
+//
 
 import AppKit
 import Foundation
@@ -40,6 +45,10 @@ final class AgentsConnectSection: AgentsSectionView {
     private var accessoryHeights: [AgentConnectTarget: (CGFloat) -> CGFloat] = [:]
     /// The agent being connected right now (its row says "Connecting…").
     private var working: AgentConnectTarget?
+    /// Connected agents whose Agent pane chat still needs its one-time setup (Claude Code without its adapter).
+    private(set) var chatSetupNeeded: Set<AgentConnectTarget> = []
+    /// The pane agent a connect target chats as, when it has a setup step.
+    private static func paneKind(_ target: AgentConnectTarget) -> AgentPaneAgentKind? { target == .claudeCode ? .claude : nil }
     private var loadedAt: Date?
     /// Agents whose missing skill was already installed (or tried) by this page: tried once per launch.
     private var autoSkillTried: Set<AgentConnectTarget> = []
@@ -107,6 +116,7 @@ final class AgentsConnectSection: AgentsSectionView {
             self.statuses = Dictionary(list.map { ($0.target, $0) }, uniquingKeysWith: { $1 })
             self.render()
             await self.installMissingSkills(connectors)
+            await self.readChatSetup()
         }
     }
 
@@ -133,6 +143,33 @@ final class AgentsConnectSection: AgentsSectionView {
         }
     }
 
+    /// Which connected agents still need their chat setup, from the same detection the Agent pane uses (so the two can
+    /// never disagree).
+    private func readChatSetup() async {
+        guard agentsOn, let launcher = AgentPaneServices.launcher else { return }
+        let choices = await launcher.choices()
+        guard agentsOn else { return }
+        var needed: Set<AgentConnectTarget> = []
+        for target in AgentConnectTarget.allCases where statuses[target]?.isConnected == true {
+            guard let kind = Self.paneKind(target), let choice = choices.first(where: { $0.kind == kind }) else { continue }
+            if choice.needsSetup, !choice.isAvailable { needed.insert(target) }
+        }
+        chatSetupNeeded = needed
+        render()
+    }
+
+    /// Runs `target`'s chat setup. Returns a problem in one sentence, or nil when it worked.
+    private func runChatSetup(_ target: AgentConnectTarget) async -> String? {
+        guard let kind = Self.paneKind(target), let launcher = AgentPaneServices.launcher else { return nil }
+        do {
+            try await launcher.setUp(kind)
+            chatSetupNeeded.remove(target)
+            return nil
+        } catch {
+            return Self.describe(error)
+        }
+    }
+
     // MARK: Actions
 
     @objc private func connectPressed(_ sender: NSButton) {
@@ -141,6 +178,21 @@ final class AgentsConnectSection: AgentsSectionView {
         working = target
         setMessage("")
         render()
+        if statuses[target]?.isConnected == true, chatSetupNeeded.contains(target) {
+            setMessage("Setting up \(target.displayName) to chat in the Agent pane… this can take a minute.")
+            Task { [weak self] in
+                guard let self else { return }
+                let problem = await self.runChatSetup(target)
+                self.working = nil
+                if let problem {
+                    self.setMessage(problem)
+                } else {
+                    self.setMessage("\(target.displayName) is ready. Open the Agent pane (⇧⌘A) to chat with it.")
+                }
+                self.render()
+            }
+            return
+        }
         applyCount += 1
         Task { [weak self] in
             do {
@@ -159,13 +211,24 @@ final class AgentsConnectSection: AgentsSectionView {
                     do { _ = try await connectors.installSkill(for: target) } catch { skillProblem = Self.describe(error) }
                 }
                 self.autoSkillTried.insert(target)
+                self.statuses[target] = AgentConnectTargetStatus(target: target, isInstalled: true, isConnected: true)
+                // (Agent pane setup) The same press finishes the chat setup, so "Connected" also means it chats here.
+                var chatProblem: String?
+                if Self.paneKind(target) != nil {
+                    await self.readChatSetup()
+                    if self.chatSetupNeeded.contains(target) {
+                        self.setMessage("Setting up \(target.displayName) to chat in the Agent pane… this can take a minute.")
+                        chatProblem = await self.runChatSetup(target)
+                    }
+                }
                 self.working = nil
                 if let skillProblem {
                     self.setMessage("\(target.displayName) is connected, but Aere couldn't add its browsing skill: \(skillProblem)")
+                } else if let chatProblem {
+                    self.setMessage("\(target.displayName) is connected, but its Agent pane chat isn't set up yet. \(chatProblem)")
                 } else {
                     self.setMessage("\(target.displayName) is connected. Ask it to use Aere for anything on the web.")
                 }
-                self.statuses[target] = AgentConnectTargetStatus(target: target, isInstalled: true, isConnected: true)
                 self.render()
                 // Agents turned off or the connector replaced meanwhile: nothing more to read.
                 if self.agentsOn, AgentServices.shared.connectors === connectors { self.reload() }
@@ -198,9 +261,15 @@ final class AgentsConnectSection: AgentsSectionView {
 
     /// The words and accessibility value of a row's status, and whether its Connect button shows.
     private func state(of target: AgentConnectTarget) -> (text: String, value: String, canConnect: Bool) {
-        if working == target { return ("Connecting…", "connecting", false) }
+        if working == target {
+            if statuses[target]?.isConnected == true, chatSetupNeeded.contains(target) { return ("Setting up…", "connecting", false) }
+            return ("Connecting…", "connecting", false)
+        }
         guard agentsOn, let status = statuses[target] else { return (agentsOn ? "Checking…" : "—", "unknown", false) }
-        if status.isConnected { return ("✓ Connected", "connected", false) }
+        if status.isConnected {
+            if chatSetupNeeded.contains(target) { return ("✓ Connected · chat needs setup", "connectedNeedsSetup", true) }
+            return ("✓ Connected", "connected", false)
+        }
         if status.isInstalled { return ("Not connected", "notConnected", true) }
         return ("Not on this Mac", "notFound", false)
     }
@@ -218,6 +287,8 @@ final class AgentsConnectSection: AgentsSectionView {
             statusLabels[target]?.isHidden = !shown
             accessories[target]?.isHidden = !shown || !agentsOn
             connectButtons[target]?.isHidden = !available || !canConnect
+            connectButtons[target]?.title = value == "connectedNeedsSetup" ? "Set up" : "Connect"
+            connectButtons[target]?.setAccessibilityLabel(connectButtons[target]?.title)
             statusLabels[target]?.stringValue = text
             statusLabels[target]?.expose(value: value)
             statusLabels[target]?.textColor = (value == "connected" ? AereTheme.Swatch.ink : AereTheme.Swatch.inkSecondary).nsColor

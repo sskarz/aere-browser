@@ -4984,3 +4984,13 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
   a converter's output is regrouped (network vs cosmetic shards), check that each rule's meaning survives the move — an
   `ignore-previous-rules` cancels whatever precedes it in *its* list, not what its author had in mind.
 
+### Agent pane: Claude Code "Connected" but unusable (2026-12-11, #1763)
+
+- **#1763 Settings said "Claude Code ✓ Connected" while the Agent pane said "claude-agent-acp isn't installed".** The two
+  screens checked different things under one word: Settings checked that Claude Code's MCP config points at Aere, the pane
+  needs the separate ACP adapter that nothing installed or explained (seen on the owner's MacBook after beta 18). Not user
+  error. Fix: the pane offers a one-press setup that installs a pinned adapter into Aere's own folder
+  (`AgentAdapterInstaller`), the launcher finds that copy, Settings reads the pane's own choices and shows "chat needs
+  setup" + Set up, and Connect on Claude Code finishes the setup. Lesson: a status word in Settings must mean what the
+  feature that uses it needs; when two parts of the app judge readiness, make one read the other's answer instead of
+  checking something nearby. Tests: `AgentPaneE2ETests+Setup.swift`, `AgentSettingsE2ETests+ChatSetup.swift`.
