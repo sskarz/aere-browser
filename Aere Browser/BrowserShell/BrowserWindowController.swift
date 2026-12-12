@@ -239,7 +239,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         if let store = workspace.store, !workspace.isIncognito {
             commandBar.historyProvider = { [weak self] text in
                 guard let profileID = self?.currentSpace.profileID else { return [] }
-                return await store.searchHistory(profileID: profileID, text: text, limit: 8)
+                return await store.searchHistory(profileID: profileID, text: text, limit: HistorySuggestions.fetchLimit)
             }
             commandBar.meaningProvider = { [weak self] text in
                 // (QA) With AI or History search off the index is not even built (touching `historyIndex` builds it).
