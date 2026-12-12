@@ -139,11 +139,11 @@ extension CaptureE2ETests {
         }
         XCTAssertNil(browser.capture.overlay, "A right click cancels")
 
-        // The shortcut again closes an open picker; a plain click inside the page (no drag) starts over.
+        // The shortcut again closes an open picker; a plain click on bare page (no drag, no part under it) starts over.
         pressCaptureShortcut(in: window)
         up = await waitForPicker(in: browser)
         XCTAssertTrue(up)
-        driver.clickInWindow(at: windowPoint(100, 100, in: webView), in: window)
+        driver.clickInWindow(at: windowPoint(270, 220, in: webView), in: window)
         XCTAssertNotNil(browser.capture.overlay, "A click without a drag keeps the picker")
         XCTAssertNil(browser.capture.overlay?.selection)
         pressCaptureShortcut(in: window)

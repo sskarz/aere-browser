@@ -163,6 +163,9 @@ extension BrowserWindowController {
         let overlay = CaptureOverlayView(frame: rootView.bounds)
         overlay.target = { [weak self, weak tab] in tab.flatMap { self?.captureTargetRect(of: $0) } }
         overlay.onComplete = { [weak self] rect in self?.completeRegion(rect) }
+        overlay.onSnapComplete = { [weak self] snap in self?.completeSnap(snap) }
+        overlay.findParts = { [weak tab] point in await tab?.captureSnapChain(at: point) ?? .empty }
+        overlay.scrollTarget = { [weak tab] in tab?.webView }
         overlay.onCancel = { [weak self] in _ = self?.cancelCapture() }
         rootView.addSubview(overlay)
         capture.overlay = overlay
@@ -171,6 +174,10 @@ extension BrowserWindowController {
         window?.invalidateCursorRects(for: overlay)
         window?.makeFirstResponder(overlay)
         blendCaptureOverlay(overlay, appearing: true)
+        // The part already under the pointer is outlined at once (not under tests: the real pointer is anywhere).
+        if !AereLaunchOptions.current.isXCTestHost, let window {
+            overlay.hover(at: overlay.convert(window.mouseLocationOutsideOfEventStream, from: nil))
+        }
     }
 
     /// File ▸ Capture Whole Page / the Command Bar: the page from its top to its bottom.
@@ -283,6 +290,22 @@ extension BrowserWindowController {
                 let token = await markTask?.value
                 let rendered = try await tab.captureRegion(rect, token: token)
                 self?.deliver(rendered, kind: .region, tab: tab, cutNote: nil)
+            } catch {
+                self?.finishCapture(.refused(Self.captureError(error)))
+            }
+        }
+    }
+
+    /// A part of the page was picked: fitted to its edges, whole even where it runs past the screen.
+    private func completeSnap(_ snap: CaptureSnap) {
+        guard let overlay = capture.overlay, let tab = capture.tab else { return }
+        endCapturePicker(overlay)
+        let markTask = capture.markTask
+        capture.renderTask = Task { @MainActor [weak self] in
+            do {
+                let token = await markTask?.value
+                let result = try await tab.captureSnap(snap, token: token)
+                self?.deliver(result.rendered, kind: .region, tab: tab, cutNote: result.cutNote)
             } catch {
                 self?.finishCapture(.refused(Self.captureError(error)))
             }
