@@ -91,7 +91,9 @@ nonisolated enum AgentDetector {
         // that only ~/.zshrc adds, e.g. nvm / asdf / fnm, counts); the plain login PATH, with its error messages, is
         // the fallback when that shell fails.
         var (loginPath, problem): (String?, String?)
-        if let interactive = await readLoginEnvironment(environment)?["PATH"], !interactive.isEmpty {
+        // Only the interactive try here: readLoginPath below is already the login-only fallback, so a shell whose rc
+        // file hangs or fails costs two waits per check, not three.
+        if let interactive = await readLoginEnvironment(environment, interactiveOnly: true)?["PATH"], !interactive.isEmpty {
             (loginPath, problem) = (interactive, nil)
         } else {
             (loginPath, problem) = await readLoginPath(environment)
@@ -154,11 +156,11 @@ nonisolated enum AgentDetector {
     /// read) prints it after a marker with `env -0`. An rc file that waits or fails falls back to a login shell without
     /// `-i`; both failing gives nil (the caller then uses the app's own environment). Each try is killed after
     /// `shellTimeout`. The shell starts clean (`loginShellSeed`), as Terminal's login does.
-    static func readLoginEnvironment(_ environment: Environment) async -> [String: String]? {
+    static func readLoginEnvironment(_ environment: Environment, interactiveOnly: Bool = false) async -> [String: String]? {
         let shell = environment.shell.flatMap { $0.isEmpty ? nil : $0 } ?? "/bin/zsh"
         let script = "printf '\\n%s\\n' \(environmentMarker); /usr/bin/env -0"
         let seed = loginShellSeed(environment)
-        for flags in [["-l", "-i", "-c"], ["-l", "-c"]] {
+        for flags in interactiveOnly ? [["-l", "-i", "-c"]] : [["-l", "-i", "-c"], ["-l", "-c"]] {
             let result = await run(shell, flags + [script], environment: seed, timeout: environment.shellTimeout, keepsTail: true)
             guard result.status == 0, !result.timedOut, let parsed = parseEnvironment(result.output) else { continue }
             return parsed

@@ -460,7 +460,9 @@ extension AgentBridgeE2ETests {
             var before = await otherConnector.targets()
             XCTAssertFalse(before.first { $0.target == .antigravity }!.isInstalled, marker)
             if marker.hasSuffix("agy") {
-                _ = try connectWrite(other, marker, "#!/bin/sh\n")
+                // Executable, as the installer leaves it: a plain file called agy isn't a program.
+                let agy = try connectWrite(other, marker, "#!/bin/sh\n")
+                try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: agy.path)
             } else {
                 try FileManager.default.createDirectory(at: other.appendingPathComponent(marker), withIntermediateDirectories: true)
             }

@@ -64,7 +64,12 @@ final class AgentFakeCLIs {
     func countingShell(path: String, delay: Double = 0.3, bannerBytes: Int = 0) throws -> URL {
         let runs = root.appendingPathComponent("shell-runs.txt").path
         let banner = bannerBytes > 0 ? "head -c \(bannerBytes) /dev/zero | tr '\\0' 'x'; echo\n" : ""
-        return try writeScript("counting-shell", in: root, "echo run >> '\(runs)'\n/bin/sleep \(delay)\n\(banner)printf '%s\\n' '\(path)'")
+        // Answers like a real shell: the environment list for the login-environment script (after its marker), the
+        // bare PATH line otherwise; so one check is one run, as on a Mac whose rc files work.
+        let marker = AgentDetector.environmentMarker
+        let answer = "case \"$*\" in *\(marker)*) printf '\\n%s\\n' '\(marker)'; printf 'PATH=%s\\0' '\(path)' ;; "
+            + "*) printf '%s\\n' '\(path)' ;; esac"
+        return try writeScript("counting-shell", in: root, "echo run >> '\(runs)'\n/bin/sleep \(delay)\n\(banner)\(answer)")
     }
 
     var shellRunCount: Int {
