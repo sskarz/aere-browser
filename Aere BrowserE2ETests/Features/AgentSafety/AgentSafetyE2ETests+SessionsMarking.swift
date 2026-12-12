@@ -39,8 +39,15 @@ extension AgentSafetyE2ETests {
         XCTAssertEqual(slotViews("aere.agentCursor", in: window).count, 1)
         XCTAssertTrue(AgentMarkingHooks.showCursor(at: CGPoint(x: 80, y: 90), tabID: tab.id))
         XCTAssertEqual(slotViews("aere.agentCursor", in: window).count, 1, "one cursor, moved")
+        // (Pen nib cursor) Typing makes the same nib write on the field; it carries the agent's name.
+        XCTAssertTrue(AgentMarkingHooks.showCursor(at: CGPoint(x: 60, y: 70), tabID: tab.id, action: .type))
+        let nib = try XCTUnwrap(slotViews("aere.agentCursor", in: window).first as? AgentNibCursorView)
+        XCTAssertEqual(slotViews("aere.agentCursor", in: window).count, 1, "still one cursor")
+        XCTAssertEqual(nib.lastAction, .type)
+        XCTAssertEqual(nib.tipPoint, CGPoint(x: 60, y: 70))
+        XCTAssertEqual(nib.agentName, "Claude Code")
         let faded = await waitUntil(timeout: 3) { self.slotViews("aere.agentCursor", in: window).isEmpty }
-        XCTAssertTrue(faded, "the cursor goes after about 0.6 s")
+        XCTAssertTrue(faded, "the cursor goes a moment after the last action")
 
         session.close()
         let gone = await waitUntil(timeout: 4) {

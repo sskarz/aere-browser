@@ -8,7 +8,8 @@
 //    card → a ring around the page + a chip "<Agent> is browsing" with Take over / Give back and Stop
 //           (`aere.agentRing.card`, `aere.agentChip`, `aere.agentTakeOver` / `aere.agentGiveBack`, `aere.agentStop`)
 //    pill → a caption "<Agent> is browsing" / "Paused — you have control" (`aere.agentPillCaption`)
-//    cursor → an arrow the driver shows where it acts, gone after ~0.6 s   (`aere.agentCursor`)
+//    cursor → a pen nib where the driver acts: glides, rings clicks, writes while typing (`aere.agentCursor`,
+//             AgentNibCursor.swift)
 //  Decorators are called on every state change, so each one updates what is there instead of adding again.
 //
 
@@ -27,14 +28,15 @@ enum AgentMarking {
     static let stopID = "aere.agentStop"
     static let pillCaptionID = "aere.agentPillCaption"
     static let cursorID = "aere.agentCursor"
-    /// How long the cursor stays after the driver last showed it.
+    /// How long the monitor's cursor stays after the driver last showed it (the page's nib: `AgentNibCursorView.linger`).
     static let cursorLifetime: TimeInterval = 0.6
 
     static func install() {
         AgentMarkingHooks.decorateRow = { slot, state in decorateRow(slot, state) }
         AgentMarkingHooks.decorateCard = { slot, state in decorateCard(slot, state) }
         AgentMarkingHooks.decoratePill = { slot, state in decoratePill(slot, state) }
-        AgentMarkingHooks.drawCursor = { slot, point in drawCursor(slot, at: point) }
+        AgentMarkingHooks.drawCursor = { slot, point in drawCursor(slot, at: point, action: .click) }
+        AgentMarkingHooks.drawCursorAction = { slot, point, action in drawCursor(slot, at: point, action: action) }
         AgentMarkingHooks.keepRowSlot = { tabID in AgentAttentionModel.shared.isWaitingForLook(tab: tabID) }
     }
 
@@ -105,12 +107,12 @@ enum AgentMarking {
 
     // MARK: Cursor
 
-    private static func drawCursor(_ slot: AgentDecorationSlot, at point: CGPoint) {
+    private static func drawCursor(_ slot: AgentDecorationSlot, at point: CGPoint, action: AgentCursorAction) {
         let tab = AgentTabLookup.tab(AgentTabID(slot.tabID))
-        let hex = tab?.state.agentControl?.colorHex ?? "#2F6FDE"
-        let cursor = subview(AgentCursorView.self, id: cursorID, in: slot) { AgentCursorView() }
-        cursor.colorHex = hex
-        cursor.show(at: point)
+        let cursor = subview(AgentNibCursorView.self, id: cursorID, in: slot) { AgentNibCursorView() }
+        cursor.colorHex = tab?.state.agentControl?.colorHex ?? "#2F6FDE"
+        cursor.agentName = tab?.state.agentControl?.agentName ?? ""
+        cursor.show(at: point, action: action)
         AgentMonitorCenter.shared.cursor(at: point, tabID: slot.tabID)
     }
 }
@@ -307,73 +309,3 @@ final class AgentCaptionField: NSTextField {
     }
 }
 
-// MARK: - Cursor
-
-/// The agent's pointer: a small arrow in the session's colour that stays ~0.6 s after the driver last showed it, then
-/// fades (an instant removal under Reduce Motion and the test host). Never takes a click.
-final class AgentCursorView: NSView {
-    var colorHex = "#2F6FDE" { didSet { needsDisplay = true } }
-    private var fadeTimer: Timer?
-
-    init() {
-        super.init(frame: NSRect(x: 0, y: 0, width: 20, height: 24))
-        autoresizingMask = []
-        setAccessibilityElement(false)
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    override var isFlipped: Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    func show(at point: CGPoint) {
-        frame = NSRect(x: point.x - 2, y: point.y - 2, width: 20, height: 24)
-        alphaValue = 1
-        setAccessibilityValue("\(Int(point.x)),\(Int(point.y))")
-        fadeTimer?.invalidate()
-        fadeTimer = Timer.scheduledTimer(withTimeInterval: AgentMarking.cursorLifetime, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated { self?.fade() }
-        }
-    }
-
-    private func fade() {
-        fadeTimer = nil
-        if AereLaunchOptions.current.isXCTestHost || AereTheme.reduceMotion {
-            removeFromSuperview()
-            return
-        }
-        NSAnimationContext.runAnimationGroup({ context in
-            context.duration = 0.15
-            animator().alphaValue = 0
-        }, completionHandler: { [weak self] in
-            MainActor.assumeIsolated { self?.removeFromSuperview() }
-        })
-    }
-
-    override func removeFromSuperview() {
-        fadeTimer?.invalidate()
-        fadeTimer = nil
-        super.removeFromSuperview()
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let path = CGMutablePath()
-        path.move(to: CGPoint(x: 2, y: 2))
-        path.addLine(to: CGPoint(x: 2, y: 19))
-        path.addLine(to: CGPoint(x: 7, y: 14.5))
-        path.addLine(to: CGPoint(x: 11, y: 22))
-        path.addLine(to: CGPoint(x: 14, y: 20.5))
-        path.addLine(to: CGPoint(x: 10, y: 13))
-        path.addLine(to: CGPoint(x: 16.5, y: 13))
-        path.closeSubpath()
-        ctx.addPath(path)
-        ctx.setFillColor(AgentMarking.color(colorHex).cgColor)
-        ctx.fillPath()
-        ctx.addPath(path)
-        ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: AereTheme.Swatch.isDark(effectiveAppearance)))
-        ctx.setLineWidth(1.4)
-        ctx.setLineJoin(.round)
-        ctx.strokePath()
-    }
-}

@@ -475,6 +475,10 @@ extension AgentDriver {
         try await refuseIfSecret(target, ctx: ctx)
         try await clickTarget(target, ctx: ctx)
         try ctx.ensureStillDriving("type.text")
+        // The nib writes on the field while the text goes in.
+        if !target.viaJS, let webView = try? webViewForInput(tab), let point = try? viewPoint(for: target, in: webView) {
+            AgentMarkingHooks.showCursor(at: point, tabID: tab.id, action: .type)
+        }
         var head = text
         var tail: String?
         if let last = text.last, !last.isNewline, AgentInput.parse(String(last)) != nil {
