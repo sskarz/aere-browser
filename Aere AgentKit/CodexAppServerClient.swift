@@ -237,8 +237,8 @@ public actor CodexAppServerClient: AgentChatClient {
         if let resumed = thread?["id"] as? String, !resumed.isEmpty { threadID = resumed }
         sessionCwd = (object["cwd"] as? String) ?? (thread?["cwd"] as? String) ?? folder?.path
         replay(thread?["turns"])
-        continuation.yield(.historyLoaded)
         await adoptThread(object, options: options)
+        continuation.yield(.historyLoaded)  // after the settings, so they're in when the chat says it's ready
         return threadID ?? id
     }
 

@@ -213,9 +213,10 @@ public actor ACPClient: AgentChatClient {
             throw error
         }
         sessionCwd = path
-        // Updates and answers share one ordered stream, so every replayed update was handled before this answer.
-        continuation.yield(.historyLoaded)
+        // Updates and answers share one ordered stream, so every replayed update was handled before this answer. The
+        // settings go first, so a chat that waits for `.historyLoaded` has them too when it says it's ready.
         await adoptSettings(answer?.object ?? [:], id: id, options: options)
+        continuation.yield(.historyLoaded)
         return id
     }
 
