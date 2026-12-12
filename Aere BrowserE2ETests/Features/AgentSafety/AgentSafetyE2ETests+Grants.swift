@@ -162,6 +162,8 @@ extension AgentSafetyE2ETests {
         let task = navigationTask(urlB("/safety/other"), nil, session: session)
         let first = try await waitForCard()
         let window = try XCTUnwrap(first.window)
+        window.layoutIfNeeded()
+        saveSnapshot(window: window, "agent-grant-card")
         try await clickCard("aere.agentGrant.read")
         XCTAssertEqual(first.ignoredEarlyPresses, 1)
         XCTAssertTrue(safety.presenter.shownCard === first, "the early press answered nothing")

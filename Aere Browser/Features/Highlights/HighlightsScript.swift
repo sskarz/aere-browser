@@ -658,7 +658,7 @@ enum HighlightsScript {
     },
     toolRect: (colour) => {
       if (!tools || !tools.host.isConnected) { return null; }
-      const b = tools.root.querySelector(`button[data-color="${colour}"]`);
+      const b = tools.root.querySelector(colour === 'agent' ? 'button[data-agent]' : `button[data-color="${colour}"]`);
       if (!b) { return null; }
       const r = b.getBoundingClientRect();
       return [r.left, r.top, r.width, r.height];

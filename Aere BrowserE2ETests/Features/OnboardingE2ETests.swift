@@ -243,7 +243,11 @@ final class OnboardingE2ETests: AereE2ETestCase {
         XCTAssertEqual(controller.bar.nextButton.title, "Get Started")
         XCTAssertTrue(controller.bar.backButton.isHidden)
 
-        for scene in OnboardingScene.allCases.dropFirst() {
+        // (2026-12-12) The agents step is only part of the tour when its Customize toggle is on: 8 scenes here.
+        XCTAssertFalse(controller.includesAgentsStep)
+        XCTAssertEqual(controller.tourScenes.count, 8)
+        let tour = controller.tourScenes
+        for scene in tour.dropFirst() {
             press("aere.onboarding.nextButton", in: window)
             XCTAssertEqual(controller.timeline.scene, scene)
             if scene == .spaces {
@@ -258,7 +262,7 @@ final class OnboardingE2ETests: AereE2ETestCase {
             XCTAssertEqual(canvas.accessibilityValue() as? String, scene.id)
             XCTAssertEqual(driver.elementLabel(identifier: "aere.onboarding.progress", in: window), "Progress")
             XCTAssertEqual(driver.findView(identifier: "aere.onboarding.progress", in: window)?.accessibilityValue() as? String,
-                           "\(scene.rawValue + 1) of 8")
+                           "\((tour.firstIndex(of: scene) ?? 0) + 1) of 8")
             XCTAssertEqual(controller.importPanel.isHidden, scene != .importData)
             XCTAssertEqual(controller.customizePanel.isHidden, scene != .customize)
             saveSnapshot(window: window, "m8-scene-\(scene.id)")
@@ -279,7 +283,7 @@ final class OnboardingE2ETests: AereE2ETestCase {
         settle(controller)
         sendKey(36, characters: "\r", to: window)
         XCTAssertEqual(controller.timeline.scene, .done)
-        XCTAssertEqual(controller.timeline.visited.count, OnboardingScene.allCases.count)
+        XCTAssertEqual(controller.timeline.visited.count, tour.count)
     }
 
     private func ob_ReduceMotionShowsFinishedFrames() throws {

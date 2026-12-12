@@ -82,6 +82,7 @@ extension AgentSettingsE2ETests {
         AgentServices.shared.connectors = connector
         let launcher = setupLauncher()
         launcher.setUpError = AgentAdapterInstaller.Failure.noNode
+        AgentConnectFlow.autoConnect = false   // presses Connect itself (automatic connecting has its own test)
         AereSettings.shared.setAgentsEnabled(true)
         let (window, _) = openAgentsSettings()
         let id = "aere.settings.agents.connectStatus.claudeCode"
@@ -103,5 +104,49 @@ extension AgentSettingsE2ETests {
         let ready = await waitUntil(timeout: 5) { self.agentValue(id, in: window) == "connected" }
         XCTAssertTrue(ready)
         XCTAssertEqual(launcher.setUps, [.claude, .claude])
+    }
+
+    /// (2026-12-12) "Connect agents automatically" (on by default): every agent found on this Mac that isn't connected yet
+    /// is connected without a press, one at a time, once per launch; switched off, nothing connects by itself. Connecting
+    /// opens no window of any kind (a demo showed an empty floating panel over Settings after Connect).
+    func testAutoConnectConnectsFoundAgentsOnceAndOpensNoWindow() async throws {
+        relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        let connector = FakeAgentConnector()
+        connector.statuses = AgentConnectTarget.allCases.map {
+            AgentConnectTargetStatus(target: $0, isInstalled: $0 == .claudeCode || $0 == .codex, isConnected: false)
+        }
+        AgentServices.shared.connectors = connector
+        let launcher = setupLauncher()
+        XCTAssertTrue(AgentConnectFlow.autoConnect, "on by default")
+        let before = Set(NSApp.windows.filter(\.isVisible).map(ObjectIdentifier.init))
+        AereSettings.shared.setAgentsEnabled(true)
+        let (window, page) = openAgentsSettings()
+        XCTAssertTrue(isShown("aere.settings.agents.autoConnect", in: window))
+        let both = await waitUntil(timeout: 8) {
+            self.agentValue("aere.settings.agents.connectStatus.claudeCode", in: window) == "connected"
+                && self.agentValue("aere.settings.agents.connectStatus.codex", in: window) == "connected"
+        }
+        XCTAssertTrue(both, "applied: \(connector.applied.map(\.target))")
+        XCTAssertEqual(Set(connector.applied.map(\.target)), [.claudeCode, .codex])
+        XCTAssertEqual(connector.applied.count, 2, "each once")
+        XCTAssertEqual(launcher.setUps, [.claude], "Claude Code's chat set up in the same go")
+        await pause(0.8)
+        let stray = NSApp.windows.filter { $0.isVisible && !before.contains(ObjectIdentifier($0)) && $0 !== window }
+        XCTAssertTrue(stray.isEmpty, "no window appears after connecting: \(stray.map { "\(type(of: $0)) \($0.identifier?.rawValue ?? "-") \($0.frame)" })")
+        saveSnapshot(window: window, "agent-settings-auto-connect")
+        _ = page
+
+        // Off: a new agent found later isn't connected by itself.
+        closeUIWindows()
+        AgentConnectFlow.resetForTests()
+        AgentConnectFlow.autoConnect = false
+        connector.statuses = AgentConnectTarget.allCases.map {
+            AgentConnectTargetStatus(target: $0, isInstalled: $0 != .cursor, isConnected: $0 == .claudeCode || $0 == .codex)
+        }
+        let (second, _) = openAgentsSettings()
+        _ = await waitUntil(timeout: 5) { self.isShown("aere.settings.agents.connect.antigravity", in: second) }
+        await pause(0.6)
+        XCTAssertEqual(connector.applied.count, 2, "nothing connects by itself while the switch is off")
+        XCTAssertEqual(agentValue("aere.settings.agents.autoConnect", in: second), "off")
     }
 }

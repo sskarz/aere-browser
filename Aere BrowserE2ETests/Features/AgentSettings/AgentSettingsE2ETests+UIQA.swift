@@ -162,6 +162,7 @@ extension AgentSettingsE2ETests {
             AgentConnectTargetStatus(target: $0, isInstalled: true, isConnected: false)
         }
         AgentServices.shared.connectors = connector
+        AgentConnectFlow.autoConnect = false   // presses Connect itself (automatic connecting has its own test)
         AereSettings.shared.setAgentsEnabled(true)
         let (window, _) = openAgentsSettings()
         _ = await waitUntil(timeout: 5) { self.isShown("aere.settings.agents.connect.codex", in: window) }

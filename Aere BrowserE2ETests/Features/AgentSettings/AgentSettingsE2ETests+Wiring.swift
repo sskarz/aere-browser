@@ -42,8 +42,8 @@ extension AgentSettingsE2ETests {
         controller.finish(.finished)
         _ = try await completeExit(controller)
         XCTAssertTrue(AereSettings.shared.agentsEnabled)
-        XCTAssertEqual(AereSettings.shared.selectedSettingsTab, "agents")
-        XCTAssertEqual(opened, 1)
+        XCTAssertNotEqual(AereSettings.shared.selectedSettingsTab, "agents", "(2026-12-12) Settings doesn't open at the end")
+        XCTAssertEqual(opened, 0)
 
         // Off: nothing changes.
         AereSettings.shared.setAgentsEnabled(false)
@@ -56,7 +56,7 @@ extension AgentSettingsE2ETests {
         _ = try await completeExit(controller)
         XCTAssertFalse(AereSettings.shared.agentsEnabled)
         XCTAssertNotEqual(AereSettings.shared.selectedSettingsTab, "agents")
-        XCTAssertEqual(opened, 1)
+        XCTAssertEqual(opened, 0)
 
         // Skipped with the toggle on: nothing changes either.
         controller = try launchOnboarding(scene: "customize")
@@ -65,7 +65,7 @@ extension AgentSettingsE2ETests {
         controller.skip()
         _ = try await completeExit(controller)
         XCTAssertFalse(AereSettings.shared.agentsEnabled)
-        XCTAssertEqual(opened, 1)
+        XCTAssertEqual(opened, 0)
     }
 
     /// A replay (existing user, browser window already open) turns Agents on the same way, without a second window.
@@ -86,9 +86,57 @@ extension AgentSettingsE2ETests {
         let closed = await waitUntilAsync(timeout: 5) { self.onboarding == nil }
         XCTAssertTrue(closed)
         XCTAssertTrue(AereSettings.shared.agentsEnabled)
-        XCTAssertEqual(opened, 1)
+        XCTAssertEqual(opened, 0, "no Settings window either")
         XCTAssertEqual(AereAppController.shared.browserControllers.count, windows, "A replay opens no extra browser window")
         XCTAssertTrue(AereAppController.shared.browserControllers.contains { $0 === browser })
+    }
+
+    /// (2026-12-12) With "Use your coding agents in Aere" on, the tour has its own agents step after Customize (9 scenes;
+    /// 8 with it off): the agents found on this Mac with their logos, "Connect every agent" picked by default, "Let me
+    /// pick" to choose; Next connects the picked ones, then moves on.
+    func testOnboardingAgentsStepConnectsThePickedAgents() async throws {
+        let connector = FakeAgentConnector()
+        connector.statuses = AgentConnectTarget.allCases.map {
+            AgentConnectTargetStatus(target: $0, isInstalled: $0 == .claudeCode || $0 == .codex || $0 == .antigravity, isConnected: false)
+        }
+        AgentServices.shared.connectors = connector
+        AgentSettingsHooks.openAgentsSettings = {}
+        let controller = try launchOnboarding(scene: "customize")
+        settle(controller)
+        let window = try onboardingWindow(controller)
+        XCTAssertNotNil(controller.agentsStep, "the feature registered the step")
+        XCTAssertEqual(controller.tourScenes.count, 8, "off: no agents step")
+        press("aere.onboarding.agentsToggle", in: window)
+        XCTAssertTrue(controller.includesAgentsStep)
+        XCTAssertEqual(controller.tourScenes.count, 9)
+        XCTAssertEqual(driver.findView(identifier: "aere.onboarding.progress", in: window)?.accessibilityValue() as? String, "7 of 9")
+
+        press("aere.onboarding.nextButton", in: window)
+        XCTAssertEqual(controller.timeline.scene, .agents)
+        settle(controller)
+        let rows = await waitUntil(timeout: 5) { self.driver.findView(identifier: "aere.onboarding.agents.row.codex", in: window) != nil }
+        XCTAssertTrue(rows)
+        settle(controller)
+        XCTAssertFalse(try XCTUnwrap(driver.findView(identifier: "aere.onboarding.agents", in: window)).isHiddenOrHasHiddenAncestor)
+        XCTAssertNil(driver.findView(identifier: "aere.onboarding.agents.row.cursor", in: window), "only agents on this Mac get a row")
+        XCTAssertEqual(agentValue("aere.onboarding.agents.mode.all", in: window), "selected")
+        XCTAssertEqual(driver.findView(identifier: "aere.onboarding.progress", in: window)?.accessibilityValue() as? String, "8 of 9")
+        saveSnapshot(window: window, "onboarding-agents-step")
+
+        // Let me pick: leave Antigravity out.
+        press("aere.onboarding.agents.mode.pick", in: window)
+        XCTAssertEqual(agentValue("aere.onboarding.agents.mode.pick", in: window), "selected")
+        press("aere.onboarding.agents.use.antigravity", in: window)
+        saveSnapshot(window: window, "onboarding-agents-step-pick")
+        press("aere.onboarding.nextButton", in: window)
+        let moved = await waitUntil(timeout: 8) { controller.timeline.scene == .done }
+        XCTAssertTrue(moved)
+        XCTAssertEqual(Set(connector.applied.map(\.target)), [.claudeCode, .codex])
+        XCTAssertFalse(AgentConnectFlow.autoConnect, "Let me pick turns automatic connecting off")
+        controller.finish(.finished)
+        _ = try await completeExit(controller)
+        XCTAssertTrue(AereSettings.shared.agentsEnabled)
+        AgentConnectFlow.autoConnect = true
     }
 
     /// Deleting a real profile removes its agent accounts and leaves another profile's alone.

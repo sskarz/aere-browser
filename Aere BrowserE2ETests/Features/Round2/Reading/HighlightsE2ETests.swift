@@ -248,6 +248,37 @@ final class HighlightsE2ETests: AereE2ETestCase {
         return driver.srgbColor(in: bitmap, x: Int(point.x * scale), y: Int(point.y * scale))
     }
 
+    /// (2026-12-12) With agents on, the selection popup has an Ask button after the colours: a real click hands the
+    /// selected text (and the page's address and title) to the window's Agent pane, which opens with it as a token.
+    func testSelectionPopupAskSendsTheSelectionToTheAgentPane() async throws {
+        relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
+        HighlightsController.shared.resetForTests()
+        AereSettings.shared.setAgentsEnabled(true)
+        defer { AereSettings.shared.setAgentsEnabled(false) }
+        let tab = try await openTabAndWait(fixtureURL("/hl/article"))
+        let web = try webView(of: tab)
+        let page = try aereTab(tab)
+        expect(await waitForScript(page))
+        try await dragSelect("every sandbar of the estuary", in: "p1", web: web)
+        let shown = await waitUntilAsync { (await self.status(page))["tools"] as? Bool == true }
+        XCTAssertTrue(shown, "The popup shows after a real drag")
+        let ask = try unwrap(await page.evaluateInAereWorld("return window.__aereHL.toolRect('agent');") as? [Double])
+        XCTAssertGreaterThan(ask[2], 10, "The Ask button is shown while agents are on")
+        let browser = try self.browser
+        // The popup lives in the page (a shadow root), so the page's own snapshot shows it.
+        let shot: NSImage? = await withCheckedContinuation { c in web.takeSnapshot(with: nil) { image, _ in c.resume(returning: image) } }
+        if let tiff = shot?.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+            try? png.write(to: Self.snapshotDirectory.appendingPathComponent("highlights-selection-popup-ask.png"))
+        }
+        click(at: CGPoint(x: ask[0] + ask[2] / 2, y: ask[1] + ask[3] / 2), web: web)
+        let handed = await waitUntil(timeout: 4) { browser.agentPaneController.pickedSelection != nil }
+        XCTAssertTrue(handed, "A real click on Ask handed the selection to the pane")
+        XCTAssertEqual(browser.agentPaneController.pickedSelection?.text, "every sandbar of the estuary")
+        XCTAssertEqual(browser.agentPaneController.pickedSelection?.title, "Highlight Article")
+        XCTAssertTrue(browser.isAgentPaneOpen, "the pane opened")
+        XCTAssertTrue(browser.agentPaneController.visibleChips.contains(.selection))
+    }
+
     // MARK: 1. The user story: highlight, reload, relaunch
 
     /// Select with a drag → Highlight ▸ Yellow from the page's right-click; select again → the floating button's

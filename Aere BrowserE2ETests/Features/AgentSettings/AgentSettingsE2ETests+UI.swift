@@ -355,6 +355,7 @@ extension AgentSettingsE2ETests {
         relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
         let connector = FakeAgentConnector()
         AgentServices.shared.connectors = connector
+        AgentConnectFlow.autoConnect = false   // presses Connect itself (automatic connecting has its own test)
         AereSettings.shared.setAgentsEnabled(true)
         let (window, _) = openAgentsSettings()
         let loaded = await waitUntil(timeout: 5) { self.agentValue("aere.settings.agents.connectStatus.codex", in: window) == "connected" }
@@ -760,8 +761,8 @@ extension AgentSettingsE2ETests {
         XCTAssertEqual(row.toggle.accessibilityLabel(), "Use your coding agents in Aere")
         XCTAssertNotNil(driver.findView(identifier: "aere.onboarding.agentsToggle", in: window))
         let note = try XCTUnwrap(agentText("aere.onboarding.agentsNote", in: window))
-        XCTAssertTrue(note.contains("Settings ▸ AI Agents"), note)
-        XCTAssertTrue(note.contains("doesn't sign you in"), note)
+        XCTAssertTrue(note.contains("finds the agents on this Mac"), note)
+        XCTAssertTrue(note.contains("only get the sites you allow"), note)
         XCTAssertEqual(agentValue("aere.onboarding.agentsToggle", in: window), "off")
 
         // Finished with the toggle off, or skipped with it on: nothing happens.
@@ -775,11 +776,11 @@ extension AgentSettingsE2ETests {
         XCTAssertFalse(AereSettings.shared.agentsEnabled, "Skipping onboarding turns nothing on")
         XCTAssertEqual(opened, 0)
         XCTAssertNotEqual(AereSettings.shared.selectedSettingsTab, "agents")
-        // Finished with it on: Agents on, Settings ▸ Agents opened.
+        // Finished with it on: Agents on. (2026-12-12) Settings doesn't open: the tour's agents step connected them.
         row.onboardingDidFinish(completed: true)
         XCTAssertTrue(AereSettings.shared.agentsEnabled)
-        XCTAssertEqual(AereSettings.shared.selectedSettingsTab, "agents")
-        XCTAssertEqual(opened, 1)
+        XCTAssertNotEqual(AereSettings.shared.selectedSettingsTab, "agents")
+        XCTAssertEqual(opened, 0)
         // Nothing else was switched on by it.
         XCTAssertFalse(AereSettings.shared.agentsUseSignedInSessions)
     }

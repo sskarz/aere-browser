@@ -81,7 +81,12 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
         currentTabID = tab.id
         if let previous, previous != tab.id { refreshAwake(previous) }
         refreshAwake(tab.id)
+        // (2026-12-12) The Agent pane's Watch chip follows the agent to the tab it works in now.
+        if previous != tab.id { NotificationCenter.default.post(name: Self.currentTabDidChangeNotification, object: self) }
     }
+
+    /// Posted (object: the session) when the session's current tab changes.
+    static let currentTabDidChangeNotification = Notification.Name("aere.agents.sessionCurrentTabDidChange")
 
     /// Sets `tab`'s hold from what the session does with it now.
     private func refreshAwake(_ uuid: UUID) {

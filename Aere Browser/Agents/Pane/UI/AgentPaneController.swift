@@ -211,6 +211,9 @@ final class AgentPaneController {
         observers.append(center.addObserver(forName: AgentSessionDirectory.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshSessions() }
         })
+        observers.append(center.addObserver(forName: AgentSession.currentTabDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshSessions() }
+        })
         observers.append(center.addObserver(forName: AereSettings.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.refreshChips()
@@ -1070,7 +1073,13 @@ final class AgentPaneController {
         if let watched = watchTabID, AgentTabLookup.tab(AgentTabID(watched)).map({ $0.isClosed }) ?? true {
             stopWatching()
         }
-        let candidate = watchTabID ?? chatAgentTabID
+        // (2026-12-12) Watching this chat's agent and it moved to another tab (a page "in a new tab", in the agent window
+        // behind the others): Watch moves with it, and the page it left goes home.
+        if pane.isWatching, watchFollowsChat, let current = chatAgentTabID, let watched = watchTabID, watched != current,
+           watch(tabID: current, session: chat?.openSessionID) {
+            return   // `watch` refreshed the pane
+        }
+        let candidate = watchCandidate
         pane.showsTabs = candidate != nil
         if let id = candidate, let tab = AgentTabLookup.tab(AgentTabID(id)) {
             // Follows the page's title as it changes (one observation of that tab's state).
@@ -1099,6 +1108,15 @@ final class AgentPaneController {
         pane.watchTab.title = title
         pane.watchTab.setAccessibilityLabel(title)
         pane.needsLayout = true
+    }
+
+    /// True when the Watch tab shows this chat's own agent (not another agent's session picked from its row).
+    private var watchFollowsChat: Bool { watchSessionID == nil || watchSessionID == chat?.openSessionID }
+
+    /// The tab the Watch chip names and a press shows: another agent's tab picked from its row while it lives; for this
+    /// chat's agent, the tab it works in now (it moves on to new tabs), else the one watched last.
+    var watchCandidate: UUID? {
+        watchFollowsChat ? (chatAgentTabID ?? watchTabID) : (watchTabID ?? chatAgentTabID)
     }
 
     /// The chat's agent tab (its current one, else its newest).
@@ -1132,8 +1150,8 @@ final class AgentPaneController {
     @objc private func chatTabPressed() { setWatching(false) }
 
     @objc private func watchTabPressed() {
-        if let id = watchTabID ?? chatAgentTabID {
-            watch(tabID: id, session: watchSessionID ?? chat?.openSessionID)
+        if let id = watchCandidate {
+            watch(tabID: id, session: watchFollowsChat ? chat?.openSessionID : watchSessionID)
         }
     }
 

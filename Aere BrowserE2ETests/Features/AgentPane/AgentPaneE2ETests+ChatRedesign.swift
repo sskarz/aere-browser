@@ -142,7 +142,7 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 3) { client.prompts.count == 1 }
         guard case .text(let first)? = client.prompts.first?.first else { return XCTFail("no prompt") }
         XCTAssertEqual(first, "Summarize this page")
-        XCTAssertEqual(client.prompts.first?.count, 2, "with this tab")
+        XCTAssertEqual(client.prompts.first?.count, 3, "with this page: its address and, the first time, its text")
         window.layoutIfNeeded()
         XCTAssertTrue(pane.empty.isHidden)
         XCTAssertFalse(pane.transcript.isHidden)
