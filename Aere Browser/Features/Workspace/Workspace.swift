@@ -1403,9 +1403,19 @@ final class Workspace {
                 record.interactionState = item.tab?.captureInteractionState() ?? item.interactionState
                 if item.section == .today, let shown = item.tab?.state.url { record.url = shown.absoluteString }
                 if let title = item.tab?.state.title, !title.isEmpty { record.title = title }
+                if item.section != .today, let store {
+                    // (Owner 2026-12-12) A pinned tab goes to the archive (30 days), at the page it showed, with its
+                    // back/forward list: it can still come back from Library ▸ Archive once Undo and ⇧⌘T are gone.
+                    store.archive(ArchivedTabRecord(id: item.id, profileID: item.profileID, spaceID: item.spaceID,
+                                                    url: (item.tab?.state.url ?? item.url)?.absoluteString ?? record.url,
+                                                    title: record.title, interactionState: record.interactionState,
+                                                    archivedAt: Date(), lastActiveAt: item.lastActiveAt))
+                    archived = true
+                } else {
+                    deleted.append(item.id)
+                }
                 item.tab?.close()
                 item.tab = nil
-                deleted.append(item.id)
             case .easel, .note:
                 if let store {
                     // Like closing a Today Easel or note: the row goes to the archive, the content stays in the store.
@@ -1445,12 +1455,14 @@ final class Workspace {
         defer { restoringFolders.remove(first.record.id) }
         // (Review) Every store read first; then everything goes in at once below, with no suspension point between the
         // checks and the inserts, so a quit or `pruneEmptyTodayFolders` can't run in the middle and orphan rows.
-        enum Taken { case easel(ArchivedTabRecord, EaselRecord), note(ArchivedTabRecord, NoteRecord) }
+        enum Taken { case tab(ArchivedTabRecord), easel(ArchivedTabRecord, EaselRecord), note(ArchivedTabRecord, NoteRecord) }
         var taken: [UUID: Taken] = [:]
         if let store {
             for row in deleted.rows where row.archived {
                 guard let archived = await store.takeArchivedTab(row.record.id) else { continue }
-                if row.record.kind == .easel {
+                if row.record.kind == .tab {
+                    taken[row.record.id] = .tab(archived)
+                } else if row.record.kind == .easel {
                     if let stored = await store.storedEasel(row.record.id) { taken[row.record.id] = .easel(archived, stored) }
                     else { store.archive(archived) }
                 } else {
@@ -1462,7 +1474,7 @@ final class Workspace {
         func giveBack(_ ids: some Sequence<UUID>) {
             for id in ids {
                 switch taken[id] {
-                case .easel(let archived, _), .note(let archived, _): store?.archive(archived)
+                case .tab(let archived), .easel(let archived, _), .note(let archived, _): store?.archive(archived)
                 case nil: break
                 }
             }
@@ -1487,6 +1499,8 @@ final class Workspace {
             }
             if row.archived {
                 switch taken[record.id] {
+                case .tab:
+                    break  // the snapshot's record has its pinned address and back/forward list
                 case .easel(_, let stored):
                     easels[record.id] = stored
                     if stored.damagedDocument != nil { easelDamage[record.id] = EaselDamage() }
@@ -1500,7 +1514,10 @@ final class Workspace {
             } else if let note = row.note {
                 noteStored[record.id] = note
             }
-            guard items[record.id] == nil else { continue }
+            guard items[record.id] == nil else {
+                giveBack([record.id])  // already back some other way: what was taken stays in the archive
+                continue
+            }
             let item = SidebarItem(record: record)
             item.savedPlacement = nil
             items[item.id] = item

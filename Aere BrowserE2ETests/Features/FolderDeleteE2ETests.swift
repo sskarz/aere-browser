@@ -75,6 +75,10 @@ final class FolderDeleteE2ETests: AereE2ETestCase {
         // The note's text and the drawing are kept in the archive (for 30 days).
         let archived = await workspace.archivedTabs(for: browser.currentSpace.profileID).map(\.id)
         XCTAssertTrue(archived.contains(ids.note) && archived.contains(ids.easel), "\(archived)")
+        // (Owner 2026-12-12) The pinned tabs go to the archive too, at the page they showed.
+        XCTAssertTrue(archived.contains(ids.a) && archived.contains(ids.b), "Pinned tabs are archived: \(archived)")
+        let archivedA = await workspace.archivedTabs(for: browser.currentSpace.profileID).first { $0.id == ids.a }
+        XCTAssertEqual(archivedA?.url, aURL?.absoluteString)
         let text = await storedNoteText(ids.note)
         XCTAssertEqual(text?.contains("pack the charger"), true)
         let notice = try XCTUnwrap(browser.folderDeletedNotice, "A notice says what went, with Undo")
@@ -95,6 +99,7 @@ final class FolderDeleteE2ETests: AereE2ETestCase {
                        aURL, "The tab comes back at its page")
         let archivedAfter = await workspace.archivedTabs(for: browser.currentSpace.profileID).map(\.id)
         XCTAssertFalse(archivedAfter.contains(ids.note) || archivedAfter.contains(ids.easel), "Taken back out of the archive")
+        XCTAssertFalse(archivedAfter.contains(ids.a) || archivedAfter.contains(ids.b), "No archive copy is left behind")
         let textAfter = await storedNoteText(ids.note)
         XCTAssertEqual(textAfter?.contains("pack the charger"), true, "The note comes back with its text")
 
@@ -119,6 +124,36 @@ final class FolderDeleteE2ETests: AereE2ETestCase {
             XCTAssertEqual(relaunched.workspace.items[id]?.parentID, ids.outer, "Moved up into Trips")
         }
         XCTAssertNil(relaunched.folderDeletedNotice, "Nothing was deleted, so there is nothing to undo")
+    }
+
+    /// (Owner 2026-12-12) A pinned tab of a deleted folder can come back from the archive after Undo is gone; a later
+    /// Undo / ⇧⌘T then brings the folder back without it (never twice), and the archive keeps no copy.
+    func testAPinnedTabOfADeletedFolderComesBackFromTheArchive() async throws {
+        _ = relaunchSession(storageID: nil, arguments: light)
+        let browser = try browser
+        let workspace = browser.workspace
+        let space = browser.currentSpace
+        let ids = try await makeNestedFolders(in: browser)
+        let aURL = workspace.items[ids.a]?.tab?.state.url
+        try chooseMenuItem("aere.menu.deleteFolder", for: .item(ids.outer), in: browser)
+        let archived = await workspace.archivedTabs(for: space.profileID).map(\.id)
+        XCTAssertTrue(archived.contains(ids.a), "\(archived)")
+
+        // From the archive (Library ▸ Archive): back at the top of Today, at its page.
+        let restored = await workspace.restoreArchived(ids.a, into: space)
+        XCTAssertEqual(restored?.id, ids.a)
+        XCTAssertEqual(workspace.items[ids.a]?.section, .today)
+        XCTAssertEqual(workspace.items[ids.a]?.url, aURL)
+
+        // ⇧⌘T then brings the folder back with the rest, and the tab is not doubled.
+        browser.reopenClosedTab()
+        await browser.waitForReopens()
+        XCTAssertNotNil(workspace.items[ids.outer])
+        XCTAssertEqual(workspace.items[ids.b]?.parentID, ids.inner)
+        XCTAssertEqual(workspace.items[ids.a]?.section, .today, "Stays where the archive put it")
+        XCTAssertNotEqual(workspace.items[ids.a]?.parentID, ids.outer, "…not put back in the folder a second time")
+        let left = await workspace.archivedTabs(for: space.profileID).map(\.id)
+        XCTAssertFalse([ids.a, ids.b, ids.note, ids.easel].contains { left.contains($0) }, "\(left)")
     }
 
     /// A Today folder made by Tidy Tabs (or by hand): deleting it, from the menu or by closing its row, closes its tabs.
