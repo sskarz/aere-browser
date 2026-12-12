@@ -15,6 +15,9 @@ import Foundation
 nonisolated enum FilterListConverter {
     /// WebKit refuses lists with more than 150 000 rules; shards stay well under it.
     static let maxRulesPerShard = 50_000
+    /// (Page speed) Site-specific hiding rules go in smaller shards of their own, attached only to pages on their sites
+    /// (`siteHidingDomains`), so a page carries the few thousand rules of its own shard, not every site's.
+    static let maxRulesPerSiteHidingShard = 5_000
     /// The most `@@` exceptions copied into each network shard.
     static let maxExceptions = 20_000
     /// Chunk size for ContentBlockerConverter.convertArray so large lists never hit SafariCbBuilder's 150k cap.
@@ -491,6 +494,10 @@ nonisolated enum FilterListConverter {
         var removeParamRules: [RemoveParamRule] = []
         /// Generic hiding rules left out (`plan(…, genericHiding: false)`).
         var genericHidingOmitted = 0
+        /// (Page speed) Shards (by hash) that hold only site-specific hiding rules (`siteHidingDomains(of:)`), with every
+        /// domain their rules name. A page whose address can't be on any of them doesn't need the shard
+        /// (`FilterListManager.applyBlocking`). Not in the plan cache: a placeholder plan attaches every shard.
+        var siteHidingDomains: [String: Set<String>] = [:]
         var ruleCount: Int { shards.reduce(0) { $0 + $1.count } }
     }
 
@@ -498,6 +505,74 @@ nonisolated enum FilterListConverter {
     /// `unless-domain` list still leaves it generic).
     static func isGenericHiding(_ entry: String) -> Bool {
         !entry.contains("\"if-domain\"") && !entry.contains("\"if-top-url\"")
+    }
+
+    /// (Page speed) The domains of a hiding rule that applies only on the pages of some sites, exactly as SafariConverterLib
+    /// writes one: `{"trigger":{"url-filter":".*","if-domain":["*example.com",…]},"action":{"type":"css-display-none",…}}`
+    /// with plain lower-case names (leading `*` dropped). nil for any other rule (other triggers, conditions or names):
+    /// those stay in shards every page gets.
+    ///
+    /// Why it matters (WebKit `ContentExtensionCompiler.cpp` / `ContentExtensionsBackend.cpp`): `.*` makes the rule
+    /// "universal" in the URL automaton, and `if-domain` only filters it afterwards against the top URL, so every
+    /// resource load of every page collects and tests every such rule of every attached list. Speedometer 3.1 lost ~2.7
+    /// points to these rules on a site none of them names (docs/features/m17-performance.md, 2026-12-09).
+    static func siteHidingDomains(of entry: String) -> [String]? {
+        let head = "{\"trigger\":{\"url-filter\":\".*\",\"if-domain\":["
+        let tail = "]},\"action\":{\"type\":\"css-display-none\",\"selector\":\""
+        guard entry.hasPrefix(head), let end = entry.range(of: tail) else { return nil }
+        let start = entry.index(entry.startIndex, offsetBy: head.count)
+        guard start < end.lowerBound else { return nil }
+        var domains: [String] = []
+        for item in entry[start..<end.lowerBound].split(separator: ",", omittingEmptySubsequences: false) {
+            guard item.count >= 3, item.first == "\"", item.last == "\"" else { return nil }
+            var name = item.dropFirst().dropLast()
+            if name.first == "*" { name = name.dropFirst() }
+            guard !name.isEmpty, name.utf8.allSatisfy({ byte in
+                (byte >= 0x61 && byte <= 0x7A) || (byte >= 0x30 && byte <= 0x39)
+                    || byte == UInt8(ascii: ".") || byte == UInt8(ascii: "-") || byte == UInt8(ascii: "_")
+            }) else { return nil }
+            domains.append(String(name))
+        }
+        return domains
+    }
+
+    /// (Page speed) Every name an `if-domain` entry could match in the top-level address `url`, or nil if that can't be
+    /// told (no address, non-ASCII or percent-encoded, a pathological address): then every shard is attached.
+    ///
+    /// WebKit (`ContentExtensionParser.cpp` `getDomainList`) turns `*example.com` into the unanchored, case-insensitive
+    /// pattern `[a-z][a-z+.-]*://([^/]*\.)*example\.com[:/]` (`example.com`: the same without the subdomain part) and
+    /// matches it against the whole page address. So after every `://` the text up to the next `/` is cut at its start
+    /// or after any `.`, and before any `:` or at its end: the pieces are a superset of the names any rule can match there.
+    static func siteHidingKeys(in url: URL?) -> Set<String>? {
+        guard let url else { return nil }
+        let bytes = Array(url.absoluteString.lowercased().utf8)
+        guard bytes.allSatisfy({ $0 < 0x80 }) else { return nil }
+        let slash = UInt8(ascii: "/"), colon = UInt8(ascii: ":"), dot = UInt8(ascii: ".")
+        var keys = Set<String>()
+        var index = 0
+        while index + 2 < bytes.count {
+            guard bytes[index] == colon, bytes[index + 1] == slash, bytes[index + 2] == slash else {
+                index += 1
+                continue
+            }
+            let start = index + 3
+            var end = start
+            while end < bytes.count, bytes[end] != slash { end += 1 }
+            var starts = [start]
+            var ends: [Int] = []
+            for position in start..<end {
+                if bytes[position] == dot { starts.append(position + 1) } else if bytes[position] == colon { ends.append(position) }
+                // A percent-encoded host (an IDN Foundation didn't turn into punycode) may be another name to WebKit.
+                if bytes[position] == UInt8(ascii: "%") { return nil }
+            }
+            ends.append(end)
+            guard starts.count * ends.count <= 1_024 else { return nil }
+            for first in starts {
+                for last in ends where last > first { keys.insert(String(decoding: bytes[first..<last], as: UTF8.self)) }
+            }
+            index = start
+        }
+        return keys
     }
 
     /// (#1761) Lets a top-level page load through every block rule before it in its shard. SafariConverterLib gives a
@@ -552,23 +627,48 @@ nonisolated enum FilterListConverter {
         // blocking shards), so they go in a fixed order.
         let allCosmetic = output.cosmetic.sorted()
         let cosmetic = genericHiding ? allCosmetic : allCosmetic.filter { !isGenericHiding($0) }
+        // (Page speed) Site-specific hiding rules (`siteHidingDomains(of:)`) get shards of their own, cut in the same fixed
+        // order; each such shard records its domains so pages on other sites go without it. The rest as before.
+        var everywhere: [String] = []
+        var siteSpecific: [(entry: String, domains: [String])] = []
+        for entry in cosmetic {
+            if let domains = siteHidingDomains(of: entry) {
+                siteSpecific.append((entry: entry, domains: domains))
+            } else {
+                everywhere.append(entry)
+            }
+        }
         start = 0
-        while start < cosmetic.count {
-            let end = min(start + maxRules - 1, cosmetic.count)
-            shards.append(Array(cosmetic[start..<end]))
+        while start < everywhere.count {
+            let end = min(start + maxRules - 1, everywhere.count)
+            shards.append(Array(everywhere[start..<end]))
             start = end
         }
+        let siteShardSize = max(1, min(maxRules - 1, maxRulesPerSiteHidingShard))
+        var siteShardDomains: [Int: Set<String>] = [:]
+        start = 0
+        while start < siteSpecific.count {
+            let end = min(start + siteShardSize, siteSpecific.count)
+            let slice = siteSpecific[start..<end]
+            siteShardDomains[shards.count] = Set(slice.flatMap { $0.domains })
+            shards.append(slice.map { $0.entry })
+            start = end
+        }
+        let hashes = shards.map { hash($0.joined(separator: ",")) }
+        var gates: [String: Set<String>] = [:]
+        for (index, domains) in siteShardDomains { gates[hashes[index]] = domains }
         let dropped = output.exceptions.count - exceptions.count
         return ShardPlan(
             shards: shards,
-            hashes: shards.map { hash($0.joined(separator: ",")) },
+            hashes: hashes,
             filters: output.converted,
             skipped: output.skippedTotal + dropped,
             scriptlets: output.scriptlets,
             extendedCss: output.extendedCss,
             documentExceptions: output.documentExceptions,
             removeParamRules: output.removeParamRules,
-            genericHidingOmitted: allCosmetic.count - cosmetic.count
+            genericHidingOmitted: allCosmetic.count - cosmetic.count,
+            siteHidingDomains: gates
         )
     }
 

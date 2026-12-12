@@ -544,6 +544,9 @@ final class AgentPaneChat {
     /// Changes the open activity row (thoughts / tools since the last answer text), making one when needed.
     private func updateActivity(_ change: (inout AgentPaneActivity) -> Void) {
         if let last = entries.indices.last, case .activity(var activity) = entries[last].kind, activity.isRunning {
+            // (Perf) The row lets go of its activity while it changes, so the thought and the tool list grow in place
+            // instead of being copied for every chunk (see `appendInPlace`).
+            entries[last].kind = .activity(AgentPaneActivity())
             change(&activity)
             entries[last].kind = .activity(activity)
             markDirty(last)
@@ -577,7 +580,7 @@ final class AgentPaneChat {
     /// row gets one note and later chunks are dropped. O(chunk) per chunk: the length is tracked, not recounted.
     private func appendReply(_ text: String) {
         guard !text.isEmpty else { return }
-        guard let last = entries.indices.last, case .agent(let old) = entries[last].kind else {
+        guard let last = entries.indices.last, case .agent = entries[last].kind else {
             let first = text.utf16.count <= Self.maxReplyCharacters ? text : String(text.prefix(Self.maxReplyCharacters))
             appendEntry(.agent(text: first))
             if first.utf16.count < text.utf16.count { capReply(at: entries.count - 1) }
@@ -590,16 +593,26 @@ final class AgentPaneChat {
         }
         let room = Self.maxReplyCharacters - lastReplyLength
         if text.utf16.count <= room {
-            entries[last].kind = .agent(text: old + text)
+            appendInPlace(text, toReplyAt: last)
             lastReplyLength += text.utf16.count
             markDirty(last)
         } else {
             let kept = String(text.prefix(max(0, room)))
-            entries[last].kind = .agent(text: old + kept)
+            appendInPlace(kept, toReplyAt: last)
             lastReplyLength += kept.utf16.count
             droppedReplyCharacters += text.utf16.count - kept.utf16.count
             capReply(at: last)
         }
+    }
+
+    /// (Perf) Appends to the answer row's text in place: the row lets go of its text while it grows, so the string is
+    /// usually the only reference to its buffer and a burst of chunks between two redraws (a fast agent, the drain at a
+    /// turn's end) grows one buffer instead of copying the whole answer for every chunk (O(n²) per burst).
+    private func appendInPlace(_ piece: String, toReplyAt index: Int) {
+        guard case .agent(var text) = entries[index].kind else { return }
+        entries[index].kind = .agent(text: "")
+        text += piece
+        entries[index].kind = .agent(text: text)
     }
 
     static let replyCapNote = "\n\n… The rest of this answer isn't shown (it is longer than 60,000 characters)."

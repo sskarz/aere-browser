@@ -39,7 +39,8 @@ final class AgentMCPServer {
     private(set) static var live: [ObjectIdentifier: () -> AgentMCPServer?] = [:]
     static var liveServers: [AgentMCPServer] { live.values.compactMap { $0() } }
 
-    private let send: (Data) -> Void
+    /// Queues one line, built by the closure off the main actor (`AgentBridgeConnection.send(encoding:)`), in order.
+    private let send: (@escaping @Sendable () -> Data) -> Void
     private let close: () -> Void
     /// The Connect key's entry (verified), or nil.
     let client: AgentClientTokens.Entry?
@@ -64,7 +65,7 @@ final class AgentMCPServer {
     /// Calls cancelled by `notifications/cancelled` (tests).
     private(set) var cancelledCalls = 0
 
-    init(send: @escaping (Data) -> Void, close: @escaping () -> Void, client: AgentClientTokens.Entry? = nil,
+    init(send: @escaping (@escaping @Sendable () -> Data) -> Void, close: @escaping () -> Void, client: AgentClientTokens.Entry? = nil,
          caller: AgentBridgeCaller? = nil, paneSession: (any AgentSessionHandle)? = nil) {
         self.send = send
         self.close = close
@@ -150,14 +151,18 @@ final class AgentMCPServer {
         return nil
     }
 
+    /// (Perf) Answers are encoded on the connection's write queue: a call's answer can carry a screenshot's base64 or a
+    /// long snapshot, and the main actor only builds the dictionary.
     private func reply(id: Any, result: [String: Any]) {
         guard !isClosed else { return }
-        send(AgentBridgeWire.line(["jsonrpc": "2.0", "id": id, "result": result]))
+        let message = AgentBridgeWireObject(["jsonrpc": "2.0", "id": id, "result": result])
+        send { AgentBridgeWire.line(message.object) }
     }
 
     private func reply(id: Any, error code: Int, _ message: String) {
         guard !isClosed else { return }
-        send(AgentBridgeWire.line(["jsonrpc": "2.0", "id": id, "error": ["code": code, "message": message]]))
+        let line = AgentBridgeWireObject(["jsonrpc": "2.0", "id": id, "error": ["code": code, "message": message]])
+        send { AgentBridgeWire.line(line.object) }
     }
 
     // MARK: initialize
@@ -331,13 +336,18 @@ final class AgentMCPServer {
               let resource = resources.first(where: { $0.uri == uri }) else {
             return reply(id: id, error: -32002, "Resource not found: \(uri).")
         }
-        var item: [String: Any] = ["uri": resource.uri, "mimeType": resource.mimeType]
-        if resource.isText {
-            item["text"] = AgentBridgeFormat.untrusted(String(decoding: resource.data, as: UTF8.self))
-        } else {
-            item["blob"] = resource.data.base64EncodedString()
+        // (Perf) A resource is up to 16 MiB: its text / base64 and the JSON are made on the connection's write queue.
+        guard !isClosed else { return }
+        let request = AgentBridgeWireObject(["id": id])
+        send {
+            var item: [String: Any] = ["uri": resource.uri, "mimeType": resource.mimeType]
+            if resource.isText {
+                item["text"] = AgentBridgeFormat.untrusted(String(decoding: resource.data, as: UTF8.self))
+            } else {
+                item["blob"] = resource.data.base64EncodedString()
+            }
+            return AgentBridgeWire.line(["jsonrpc": "2.0", "id": request.object["id"] ?? NSNull(), "result": ["contents": [item]]])
         }
-        reply(id: id, result: ["contents": [item]])
     }
 
     // MARK: Closing

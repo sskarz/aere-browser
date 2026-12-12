@@ -30,15 +30,29 @@ final class AgentPageFeature: AerePageFeature {
     /// (Review round 2026-12-11, #1697) At document start they run in the main frame only, except the ones also in
     /// `allFramesAgentWorldSources`; a child frame gets the rest when a call first needs it (`AgentDriver.inject`).
     static var extraAgentWorldSources: [String] = [] {
-        didSet { compactedExtras = extraAgentWorldSources.map(AerePageScript.compact) }
+        didSet { compactedExtrasCache = nil }
     }
     /// (#1697) The extra sources every frame runs at document start (the developer data: a child frame's console and
     /// requests are caught from its first line). They must work with either `__aereAgent` or `__aereAgentStub`.
     static var allFramesAgentWorldSources: [String] = [] {
-        didSet { compactedAllFrames = allFramesAgentWorldSources.map(AerePageScript.compact) }
+        didSet { compactedAllFramesCache = nil }
     }
-    private static var compactedExtras: [String] = []
-    private static var compactedAllFrames: [String] = []
+    /// (Perf) The extras compacted on first use (the first agent tab or injection), not at launch, where
+    /// `AgentDriverFeature.install()` sets them: most launches never drive a page.
+    private static var compactedExtrasCache: [String]?
+    private static var compactedAllFramesCache: [String]?
+    private static var compactedExtras: [String] {
+        if let cached = compactedExtrasCache { return cached }
+        let compacted = extraAgentWorldSources.map(AerePageScript.compact)
+        compactedExtrasCache = compacted
+        return compacted
+    }
+    private static var compactedAllFrames: [String] {
+        if let cached = compactedAllFramesCache { return cached }
+        let compacted = allFramesAgentWorldSources.map(AerePageScript.compact)
+        compactedAllFramesCache = compacted
+        return compacted
+    }
     /// Page-world scripts for agent tabs (actions stream: console capture). Empty here.
     static var pageWorldScripts: [AgentPageWorldScript] = []
 

@@ -120,6 +120,8 @@ final class FilterListManager {
     /// The plan changed (WebContentServices recompiles); status changed (the card refreshes).
     var onPlanChanged: (() -> Void)?
     var onStatusChanged: (() -> Void)?
+    /// (Page speed) A placeholder plan got its shard text, so `skippedSiteHidingShards` can now leave shards off pages.
+    var onSiteHidingDomainsChanged: (() -> Void)?
 
     init(sources: [Source], updateInterval: TimeInterval, directory: URL, settings: ContentBlockingSettings? = nil) {
         self.sources = sources
@@ -449,6 +451,8 @@ final class FilterListManager {
             // The cached plan was right: keep its version (its shards are compiled or compiling), now with the shard text.
             plan = newPlan
             planIsCachePlaceholder = false
+            // (Page speed) Its site-hiding shards' domains are known now: open pages drop the ones they don't need.
+            onSiteHidingDomainsChanged?()
             // Its compile may still be in flight: `didCompile` makes it .ready.
             phase = hasPendingFetch ? .downloading : (compiledPlanVersion == planVersion ? .ready : .compiling)
             onStatusChanged?()
@@ -620,11 +624,34 @@ final class FilterListManager {
     }
 
     /// Attaches the rule lists unless blocking is off for `topURL`'s site (no recompile when a site is switched).
+    /// (Page speed) `filterShardHashes` (the plan hashes of `filterShards`, same order) lets a site-specific hiding shard
+    /// stay off a page none of its sites can match (`skippedSiteHidingShards`); without them every shard is attached.
+    /// Returns the shards left off (empty when blocking is off for the site).
+    @discardableResult
     func applyBlocking(to controller: WKUserContentController, for tab: WebKitTab, topURL: URL?,
-                       baseList: WKContentRuleList, filterShards: [WKContentRuleList]) {
-        guard isSiteBlockingEnabled(for: tab, url: topURL) else { return }
+                       baseList: WKContentRuleList, filterShards: [WKContentRuleList],
+                       filterShardHashes: [String] = []) -> Set<String> {
+        guard isSiteBlockingEnabled(for: tab, url: topURL) else { return [] }
         controller.add(baseList)
-        for shard in filterShards { controller.add(shard) }
+        let skipped = skippedSiteHidingShards(filterShardHashes, topURL: topURL)
+        for (index, shard) in filterShards.enumerated() {
+            if index < filterShardHashes.count, skipped.contains(filterShardHashes[index]) { continue }
+            controller.add(shard)
+        }
+        return skipped
+    }
+
+    /// (Page speed) The shards among `hashes` that hold only site-specific hiding rules (`ShardPlan.siteHidingDomains`)
+    /// none of which can apply on the page at `topURL`. Empty when that can't be told (a placeholder plan from the plan
+    /// cache has no domains; an unusual address), so then every shard is attached as before.
+    func skippedSiteHidingShards(_ hashes: [String], topURL: URL?) -> Set<String> {
+        guard let gates = plan?.siteHidingDomains, !gates.isEmpty, !hashes.isEmpty,
+              let keys = FilterListConverter.siteHidingKeys(in: topURL) else { return [] }
+        var skipped = Set<String>()
+        for hash in hashes {
+            if let domains = gates[hash], keys.isDisjoint(with: domains) { skipped.insert(hash) }
+        }
+        return skipped
     }
 
     func userScripts(for tab: WebKitTab, url: URL?) -> [WKUserScript] {

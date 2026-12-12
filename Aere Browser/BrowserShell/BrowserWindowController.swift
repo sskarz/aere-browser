@@ -274,14 +274,17 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         commandBar.onCommit = { [weak self] suggestion, mode in self?.commit(suggestion, mode: mode) }
         commandBar.onDismiss = { [weak self] in self?.focusSelectedContent() }
 
-        let startPage = NSHostingView(rootView: AnyView(
-            StartPageView(isIncognito: workspace.isIncognito) { [weak self] in self?.showCommandBar(.newTab) }
-        ))
-        startPage.sizingOptions = []
-        // (ui-fixes) The window's content reaches under the hidden title bar, so the hosting view reported a top safe
-        // area and SwiftUI kept the paper out of it (a pale strip). The card is the page: fill all of it.
-        startPage.safeAreaRegions = []
-        rootView.container.setStartPage(startPage)
+        // Built only when the card first shows no tab (a restored window that opens on a tab never makes it).
+        let isIncognito = workspace.isIncognito
+        let onNewTab: () -> Void = { [weak self] in self?.showCommandBar(.newTab) }
+        rootView.container.setStartPage {
+            let startPage = NSHostingView(rootView: AnyView(StartPageView(isIncognito: isIncognito, onNewTab: onNewTab)))
+            startPage.sizingOptions = []
+            // (ui-fixes) The window's content reaches under the hidden title bar, so the hosting view reported a top
+            // safe area and SwiftUI kept the paper out of it (a pale strip). The card is the page: fill all of it.
+            startPage.safeAreaRegions = []
+            return startPage
+        }
         rootView.container.onReloadAfterCrash = { tab in tab.recoverFromCrash() }
         rootView.container.onRetryNavigation = { tab in tab.reload() }
         let split = rootView.container.splitView

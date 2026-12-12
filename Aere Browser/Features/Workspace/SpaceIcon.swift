@@ -63,6 +63,14 @@ enum SpaceIcon {
     // MARK: Drawing
 
     private static var tinted: [String: NSImage] = [:]
+    /// Icons kept before the cache starts over. A filled icon's key holds the Space's colours, so dragging a colour in
+    /// the Space colour picker (an icon Space's dot follows the preview) made a new image per colour and the cache only grew.
+    private static let tintedLimit = 256
+
+    private static func remember(_ image: NSImage, for key: String) {
+        if tinted.count >= tintedLimit { tinted.removeAll(keepingCapacity: true) }
+        tinted[key] = image
+    }
 
     /// (#1408) A Space's look, used to fill a symbol icon: its own colour (1–3 stops, drawn as the same blend as its
     /// dot) or its preset theme's face.
@@ -106,7 +114,7 @@ enum SpaceIcon {
             rect.fill(using: .sourceAtop)
             return true
         }
-        tinted[key] = image
+        remember(image, for: key)
         return image
     }
 
@@ -168,7 +176,7 @@ enum SpaceIcon {
             outline?.draw(in: centred(outline!.size, in: rect))
             return true
         }
-        tinted[key] = image
+        remember(image, for: key)
         return image
     }
 }

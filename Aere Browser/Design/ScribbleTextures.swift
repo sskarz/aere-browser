@@ -13,6 +13,15 @@ import SwiftUI
 
 enum ScribbleTexture {
     private static var cache: [String: CGImage] = [:]
+    /// Tiles kept before the cache starts over. Ordinary drawing needs a handful (a few colours × the screens'
+    /// scales), but the checker's `scale` comes from the context's transform: an Easel card's shadow drawn at every
+    /// zoom of a pinch (bounds-scaled board) made a new tile per zoom value, and the cache only ever grew.
+    private static let cacheLimit = 64
+
+    private static func store(_ image: CGImage?, for key: String) {
+        if cache.count >= cacheLimit { cache.removeAll(keepingCapacity: true) }
+        cache[key] = image
+    }
 
     /// 2×2-cell checkerboard tile in `color`; one cell = `cell` points, rendered at `scale` pixels per point.
     static func checker(_ color: CGColor, cell: CGFloat = AereTheme.checkerCell, scale: CGFloat) -> CGImage? {
@@ -30,7 +39,7 @@ enum ScribbleTexture {
         ctx.fill(CGRect(x: 0, y: 0, width: px, height: px))
         ctx.fill(CGRect(x: px, y: px, width: px, height: px))
         let image = ctx.makeImage()
-        cache[key] = image
+        store(image, for: key)
         if let image { rememberChecker(color, cell, scale, image) }
         return image
     }
@@ -54,7 +63,7 @@ enum ScribbleTexture {
         let o = (CGFloat(px) - d) / 2
         ctx.fillEllipse(in: CGRect(x: o, y: o, width: d, height: d))
         let image = ctx.makeImage()
-        cache[key] = image
+        store(image, for: key)
         return image
     }
 

@@ -154,12 +154,14 @@ nonisolated public final class AgentChatProcess: @unchecked Sendable {
 
     // MARK: Output (on `queue`)
 
+    /// (Perf) One read buffer for the life of the process (on `queue` only), not 64 KiB allocated and zeroed per wake-up.
+    private var stdoutChunk = [UInt8](repeating: 0, count: 64 * 1024)
+
     private func drainStdout(fd: Int32, exiting: Bool = false) {
         guard !stdoutClosed else { return }
-        var chunk = [UInt8](repeating: 0, count: 64 * 1024)
         while true {
-            let count = read(fd, &chunk, chunk.count)
-            if count > 0 { ingest(chunk[0..<count]); continue }
+            let count = stdoutChunk.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
+            if count > 0 { ingest(stdoutChunk[0..<count]); continue }
             if count == 0, !exiting { stdoutEnded() }
             break
         }
@@ -195,9 +197,17 @@ nonisolated public final class AgentChatProcess: @unchecked Sendable {
                     continuation.yield(.oversize)
                     continue
                 }
-                buffer.append(contentsOf: head)
-                let line = buffer
-                buffer.removeAll(keepingCapacity: true)
+                // (Perf) A line read whole is copied once, at its own size; only a line split across reads goes
+                // through `buffer`, which is then let go (a kept capacity made every later line allocate the size of
+                // the longest one seen, and each yielded line held that allocation).
+                let line: Data
+                if buffer.isEmpty {
+                    line = Data(head)
+                } else {
+                    buffer.append(contentsOf: head)
+                    line = buffer
+                    buffer = Data()
+                }
                 if !line.isEmpty { continuation.yield(.line(line)) }
             } else {
                 if !skippingOversize {
