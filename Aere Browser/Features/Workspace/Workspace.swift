@@ -1403,9 +1403,19 @@ final class Workspace {
                 record.interactionState = item.tab?.captureInteractionState() ?? item.interactionState
                 if item.section == .today, let shown = item.tab?.state.url { record.url = shown.absoluteString }
                 if let title = item.tab?.state.title, !title.isEmpty { record.title = title }
+                if item.section != .today, let store {
+                    // (Owner 2026-12-12) A pinned tab goes to the archive (30 days), at the page it showed, with its
+                    // back/forward list: it can still come back from Library ▸ Archive once Undo and ⇧⌘T are gone.
+                    store.archive(ArchivedTabRecord(id: item.id, profileID: item.profileID, spaceID: item.spaceID,
+                                                    url: (item.tab?.state.url ?? item.url)?.absoluteString ?? record.url,
+                                                    title: record.title, interactionState: record.interactionState,
+                                                    archivedAt: Date(), lastActiveAt: item.lastActiveAt))
+                    archived = true
+                } else {
+                    deleted.append(item.id)
+                }
                 item.tab?.close()
                 item.tab = nil
-                deleted.append(item.id)
             case .easel, .note:
                 if let store {
                     // Like closing a Today Easel or note: the row goes to the archive, the content stays in the store.
@@ -1445,12 +1455,19 @@ final class Workspace {
         defer { restoringFolders.remove(first.record.id) }
         // (Review) Every store read first; then everything goes in at once below, with no suspension point between the
         // checks and the inserts, so a quit or `pruneEmptyTodayFolders` can't run in the middle and orphan rows.
-        enum Taken { case easel(ArchivedTabRecord, EaselRecord), note(ArchivedTabRecord, NoteRecord) }
+        enum Taken { case tab(ArchivedTabRecord), easel(ArchivedTabRecord, EaselRecord), note(ArchivedTabRecord, NoteRecord) }
         var taken: [UUID: Taken] = [:]
+        // (Review) Archived again since (restored from the archive, then archived anew): that row stays in the archive.
+        var archivedSince: Set<UUID> = []
         if let store {
-            for row in deleted.rows where row.archived {
+            for row in deleted.rows where row.archived && items[row.record.id] == nil {
                 guard let archived = await store.takeArchivedTab(row.record.id) else { continue }
-                if row.record.kind == .easel {
+                if archived.archivedAt > deleted.deletedAt.addingTimeInterval(1) {
+                    store.archive(archived)
+                    archivedSince.insert(row.record.id)
+                } else if row.record.kind == .tab {
+                    taken[row.record.id] = .tab(archived)
+                } else if row.record.kind == .easel {
                     if let stored = await store.storedEasel(row.record.id) { taken[row.record.id] = .easel(archived, stored) }
                     else { store.archive(archived) }
                 } else {
@@ -1462,7 +1479,7 @@ final class Workspace {
         func giveBack(_ ids: some Sequence<UUID>) {
             for id in ids {
                 switch taken[id] {
-                case .easel(let archived, _), .note(let archived, _): store?.archive(archived)
+                case .tab(let archived), .easel(let archived, _), .note(let archived, _): store?.archive(archived)
                 case nil: break
                 }
             }
@@ -1485,22 +1502,27 @@ final class Workspace {
                     continue
                 }
             }
+            // Already back some other way (restored from the archive): left where it is. Nothing of it was taken.
+            guard items[record.id] == nil else { continue }
             if row.archived {
                 switch taken[record.id] {
+                case .tab:
+                    break  // the snapshot's record has its pinned address and back/forward list
                 case .easel(_, let stored):
                     easels[record.id] = stored
                     if stored.damagedDocument != nil { easelDamage[record.id] = EaselDamage() }
                 case .note(_, let stored):
                     noteStored[record.id] = stored
                 case nil:
-                    continue  // restored from the archive meanwhile, or expired
+                    // An Easel or a note needs what the archive kept (gone: cleared or expired). A tab needs only the
+                    // snapshot, so it still comes back, unless it was archived again since.
+                    guard record.kind == .tab, !archivedSince.contains(record.id) else { continue }
                 }
             } else if let easel = row.easel {
                 easels[record.id] = easel
             } else if let note = row.note {
                 noteStored[record.id] = note
             }
-            guard items[record.id] == nil else { continue }
             let item = SidebarItem(record: record)
             item.savedPlacement = nil
             items[item.id] = item

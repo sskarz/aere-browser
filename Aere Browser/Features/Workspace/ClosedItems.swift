@@ -77,7 +77,7 @@ struct DeletedFolder: Equatable {
     struct Row: Equatable {
         /// Where the item sat, with a tab's back/forward list.
         var record: SidebarItemRecord
-        /// An Easel or a note whose row went to the archive (it comes back out of there).
+        /// A pinned tab, an Easel or a note whose row went to the archive (it comes back out of there).
         var archived: Bool
         /// (Review) With no store (incognito windows) nothing is archived: the Easel's drawing or the note's text is
         /// kept here instead, so Undo brings it back whole.
@@ -85,6 +85,9 @@ struct DeletedFolder: Equatable {
         var note: NoteRecord? = nil
     }
     let rows: [Row]
+    /// When it was deleted: an archive row written after that (the tab was restored and archived again) is not the
+    /// folder's any more.
+    var deletedAt = Date()
 
     var id: UUID { rows[0].record.id }
     var title: String { rows[0].record.title }
