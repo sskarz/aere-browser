@@ -42,7 +42,7 @@ nonisolated enum AgentGrantQuestion: Equatable, Sendable {
         switch self {
         case .open(let origin), .act(let origin), .download(let origin, _): origin
         case .history: AgentOrigin.history
-        case .userPage(let origin): AgentOrigin.pageKey(origin)
+        case .userPage(let origin): AgentOrigin.pagePrefix + origin  // display form; the stored key adds the profile
         }
     }
 }

@@ -29,22 +29,24 @@ extension AgentSafety {
         }
         // Its own read-only key (review): never covered by the agent's grant for its own tabs on that site, and never
         // granting it the right to act there.
-        return try await ensure(origin: AgentOrigin.pageKey(origin), needed: .read, tab: tab, session: session, tool: .page)
+        return try await ensure(origin: AgentOrigin.pageKey(origin, profileID: tab.profile.id), needed: .read, tab: tab,
+                                session: session, tool: .page)
     }
 
-    func authorizeHistory(near tab: WebKitTab?, session: any AgentSessionContext) async throws -> AgentAuthorization {
+    func authorizeHistory(near tab: WebKitTab?, profileID: UUID, session: any AgentSessionContext) async throws -> AgentAuthorization {
         guard isEnabled else { throw AgentError(code: .agentsOff, message: "Agents are switched off in Settings.") }
         do {
-            return try await ensure(origin: AgentOrigin.history, needed: .read, tab: tab, session: session, tool: .history)
+            return try await ensure(origin: AgentOrigin.historyKey(profileID: profileID), needed: .read, tab: tab, session: session,
+                                    tool: .history)
         } catch let error as AgentError where error.code == .notGranted {
             throw AgentError(code: .notGranted, message: "The user declined to let you search their history.",
                              nextStep: "Carry on without it, or ask the user what you need.")
         }
     }
 
-    func maySeeUserSelection(origin: String, session: any AgentSessionContext) -> Bool {
+    func maySeeUserSelection(origin: String, profileID: UUID, session: any AgentSessionContext) -> Bool {
         guard isEnabled else { return false }
-        return grants.heldLevel(origin: AgentOrigin.pageKey(origin), session: session) != nil
+        return grants.heldLevel(origin: AgentOrigin.pageKey(origin, profileID: profileID), session: session) != nil
     }
 
     func auditUserContext(_ tool: AgentTool, origin: String?, action: String, decision: String,

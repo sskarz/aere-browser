@@ -38,15 +38,26 @@ nonisolated enum AgentOrigin {
     /// from the site's grant for the agent's own tabs: a grant earned while the agent browsed the site signed out never
     /// lets it read the user's signed-in page, and letting it read the user's page never lets it act on the site.
     static let pagePrefix = "aere:page:"
-    static func pageKey(_ origin: String) -> String { pagePrefix + origin }
+    /// (Review) Keyed by the profile whose page is read too: an "Always allow" given for one profile's page never
+    /// covers another profile's page on the same site. "aere:page:<profile uuid> <origin>" (origins have no spaces).
+    static func pageKey(_ origin: String, profileID: UUID) -> String { pagePrefix + profileID.uuidString + " " + origin }
+    /// The web origin of a `page` key (or of the display form "aere:page:<origin>").
+    static func pageOrigin(ofKey key: String) -> String {
+        let rest = String(key.dropFirst(pagePrefix.count))
+        guard let space = rest.firstIndex(of: " ") else { return rest }
+        return String(rest[rest.index(after: space)...])
+    }
+    /// (Review) The history grant is keyed by the profile whose history is searched: "aere:history:<profile uuid>".
+    static func historyKey(profileID: UUID) -> String { history + ":" + profileID.uuidString }
+    static func isHistoryKey(_ key: String) -> Bool { key == history || key.hasPrefix(history + ":") }
 
-    /// A reserved (non-web) grant key such as `history` or a `page` key.
-    static func isReserved(_ key: String) -> Bool { key == history || key.hasPrefix(pagePrefix) }
+    /// A reserved (non-web) grant key such as a `history` or a `page` key.
+    static func isReserved(_ key: String) -> Bool { isHistoryKey(key) || key.hasPrefix(pagePrefix) }
 
     /// "127.0.0.1:8080" / "example.com": what a card says ("Your history" for the history key).
     static func display(_ origin: String) -> String {
-        if origin == history { return "Your history" }
-        if origin.hasPrefix(pagePrefix) { return "Your page on " + display(String(origin.dropFirst(pagePrefix.count))) }
+        if isHistoryKey(origin) { return "Your history" }
+        if origin.hasPrefix(pagePrefix) { return "Your page on " + display(pageOrigin(ofKey: origin)) }
         guard let range = origin.range(of: "://") else { return origin }
         return String(origin[range.upperBound...])
     }

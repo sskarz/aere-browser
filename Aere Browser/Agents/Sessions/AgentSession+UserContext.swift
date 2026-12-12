@@ -69,7 +69,8 @@ extension AgentSession {
                 return try await pageNow(audited, tab: tab, authorization: granted, checker: checker)
             case .history:
                 // The card goes where the user is looking: their window.
-                let granted = try await checker.authorizeHistory(near: browser.selectedTab as? WebKitTab, session: self)
+                let granted = try await checker.authorizeHistory(near: browser.selectedTab as? WebKitTab,
+                                                                 profileID: browser.currentSpace.profileID, session: self)
                 authorization = granted
                 guard taskID == startTask else { throw AgentError.stoppedByUser }
                 try preflight()
@@ -119,7 +120,7 @@ extension AgentSession {
                 lines.append("Tab in front: \(title.isEmpty ? "(untitled)" : "“\(title)”") — \(address)")
                 if let url, AgentHardBlocks.reason(for: url) != nil {
                     lines.append("It's a page agents never read (payment, sign-in or account security).")
-                } else if let origin = frontOrigin, !checker.maySeeUserSelection(origin: origin, session: self) {
+                } else if let origin = frontOrigin, !checker.maySeeUserSelection(origin: origin, profileID: front.profile.id, session: self) {
                     lines.append("Call page to ask the user to let you read this page (and see what they selected on it).")
                 } else if let selected = await AgentUserContext.selection(in: front) {
                     selectionBytes = selected.utf8.count
@@ -170,7 +171,7 @@ extension AgentSession {
         // The page may have moved on while the card was up: only the granted site is read, and never a blocked page.
         guard !tab.isClosed, let url = tab.state.currentItemURL ?? tab.state.url,
               let origin = AgentOrigin.string(of: url),
-              origin == authorization.origin || AgentOrigin.pageKey(origin) == authorization.origin else {
+              origin == authorization.origin || AgentOrigin.pageKey(origin, profileID: tab.profile.id) == authorization.origin else {
             throw AgentError.make(.pageError, "The user's page changed while Aere was asking.", "Call page again.")
         }
         if let reason = AgentHardBlocks.reason(for: url) { throw AgentError.make(.blocked, reason) }
@@ -202,8 +203,13 @@ extension AgentSession {
         let limit = min(max(step.limit ?? AgentUserContext.defaultHistory, 1), AgentUserContext.maxHistory)
         let query = String((step.query ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(AgentUserContext.maxQueryCharacters))
         guard !browser.isIncognito else { throw AgentError.make(.blocked, "Agents never read private windows.") }
+        // (Review) The grant covers the profile it was asked for; a Space switch while the card was up asks again.
+        let profileID = browser.currentSpace.profileID
+        guard authorization.origin == AgentOrigin.historyKey(profileID: profileID) else {
+            throw AgentError.make(.notGranted, "The user switched Spaces while you asked.", "Call history again to ask for this Space.")
+        }
         // Fetched with room to spare: non-web pages (files, Aere's own pages) are left out.
-        let hits = await browser.workspace.historyEntries(profileID: browser.currentSpace.profileID, text: query,
+        let hits = await browser.workspace.historyEntries(profileID: profileID, text: query,
                                                           limit: min(limit * 2, 2 * AgentUserContext.maxHistory))
         var rows: [String] = []
         for hit in hits {
@@ -219,7 +225,7 @@ extension AgentSession {
             text = "\(rows.count) visit\(rows.count == 1 ? "" : "s")\(query.isEmpty ? "" : " matching the words"), latest first:\n"
                 + rows.joined(separator: "\n")
         }
-        checker.auditUserContext(.history, origin: AgentOrigin.history,
+        checker.auditUserContext(.history, origin: authorization.origin,
                                  action: AgentAuditText.action(for: step) + " results=\(rows.count) (\(rows.joined(separator: "\n").utf8.count) B)",
                                  decision: "allowed", authorization: authorization, session: self)
         return .text(text)

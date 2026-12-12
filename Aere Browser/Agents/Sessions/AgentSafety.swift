@@ -309,10 +309,10 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
             waiting.forEach { $0.resume() }
         }
         var questions: [AgentGrantQuestion] = []
-        if origin == AgentOrigin.history {
+        if AgentOrigin.isHistoryKey(origin) {
             questions.append(.history)  // read only: "<Agent> wants to search your history"
         } else if origin.hasPrefix(AgentOrigin.pagePrefix) {
-            questions.append(.userPage(origin: String(origin.dropFirst(AgentOrigin.pagePrefix.count))))  // read only
+            questions.append(.userPage(origin: AgentOrigin.pageOrigin(ofKey: origin)))  // read only
         } else {
             if grants.heldLevel(origin: origin, session: session) == nil { questions.append(.open(origin: origin)) }
             if needed == .act { questions.append(.act(origin: origin)) }

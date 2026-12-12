@@ -93,7 +93,7 @@ extension AgentBridgeE2ETests {
         XCTAssertFalse(ungranted.resultText.contains("Picked sentence about the copper kettle."), ungranted.resultText)
         XCTAssertTrue(ungranted.resultText.contains("Call page to ask"), ungranted.resultText)
         let frontOrigin = try XCTUnwrap(AgentOrigin.string(of: fixtureURL("/ctx/front")))
-        try XCTUnwrap(AgentSafety.shared).grants.add(origin: AgentOrigin.pageKey(frontOrigin), level: .read, scope: .session, session: session)
+        try XCTUnwrap(AgentSafety.shared).grants.add(origin: AgentOrigin.pageKey(frontOrigin, profileID: try browser.currentSpace.profileID), level: .read, scope: .session, session: session)
         let first = try required(await client.call("browser"))
         XCTAssertFalse(first.isToolError, first.resultText)
         let text = first.resultText
@@ -189,7 +189,13 @@ extension AgentBridgeE2ETests {
         let safety = try XCTUnwrap(AgentSafety.shared)
         let liveSession = try XCTUnwrap(AgentSessionManager.shared.sessions[try XCTUnwrap(AgentMCPServer.liveServers.first?.session?.id)])
         XCTAssertNil(safety.grants.heldLevel(origin: originA, session: liveSession), "no grant for the site itself")
-        XCTAssertEqual(safety.grants.heldLevel(origin: AgentOrigin.pageKey(originA), session: liveSession), .read)
+        XCTAssertEqual(safety.grants.heldLevel(origin: AgentOrigin.pageKey(originA, profileID: window.currentSpace.profileID),
+                                               session: liveSession), .read)
+        // (Review) Keyed by the profile read: the same site's page in another profile still asks.
+        XCTAssertNil(safety.grants.heldLevel(origin: AgentOrigin.pageKey(originA, profileID: UUID()), session: liveSession),
+                     "another profile's page on the same site is not covered")
+        XCTAssertFalse(safety.maySeeUserSelection(origin: originA, profileID: UUID(), session: liveSession))
+        XCTAssertTrue(safety.maySeeUserSelection(origin: originA, profileID: window.currentSpace.profileID, session: liveSession))
 
         // An agent's tab in front is not the user's page.
         let sessionID = try XCTUnwrap(AgentMCPServer.liveServers.first?.session?.id)
@@ -268,7 +274,11 @@ extension AgentBridgeE2ETests {
         // Stored under the reserved key, read only; Settings shows it readably.
         let editor = try XCTUnwrap(AgentServices.shared.grantEditor)
         let stored = await editor.storedGrants(profileID: nil)
-        let historyGrant = try XCTUnwrap(stored.first { $0.origin == AgentOrigin.history }, "Always allow is remembered")
+        let historyGrant = try XCTUnwrap(stored.first { AgentOrigin.isHistoryKey($0.origin) }, "Always allow is remembered")
+        // (Review) Keyed by the profile whose history was searched: another profile's history still asks.
+        XCTAssertEqual(historyGrant.origin, AgentOrigin.historyKey(profileID: profileID))
+        XCTAssertFalse(stored.contains { $0.origin == AgentOrigin.historyKey(profileID: UUID()) || $0.origin == AgentOrigin.history })
+        XCTAssertEqual(AgentOrigin.display(historyGrant.origin), "Your history")
         XCTAssertEqual(historyGrant.level, .read)
         XCTAssertEqual(AgentOrigin.display(AgentOrigin.history), "Your history")
         XCTAssertNil(AgentOrigin.normalized(AgentOrigin.history), "never a web origin")
@@ -277,7 +287,7 @@ extension AgentBridgeE2ETests {
         edited.expiresAt = Date().addingTimeInterval(86_400)
         edited.level = .act
         try await editor.setStoredGrant(edited)
-        let afterEdit = await editor.storedGrants(profileID: nil).first { $0.origin == AgentOrigin.history }
+        let afterEdit = await editor.storedGrants(profileID: nil).first { $0.origin == historyGrant.origin }
         XCTAssertEqual(afterEdit?.level, .read, "history is only ever read")
         XCTAssertNotNil(afterEdit?.expiresAt)
         try await assertSitesListShowsYourHistory()
