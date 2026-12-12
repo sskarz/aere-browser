@@ -152,15 +152,17 @@ final class SearchSuggestionsE2ETests: AereE2ETestCase {
         XCTAssertTrue(clicked, "Clicking the row searched it")
     }
 
-    /// Nothing leaves the Mac for addresses, hosts, emails, numbers, secrets, one letter; with the setting off (the
-    /// default); from an incognito window; or in "Search <site>" mode. A plain word in the same session does (so the
+    /// Nothing leaves the Mac for addresses, hosts, emails, numbers, secrets, one letter; with the setting off (it is
+    /// on by default since 2026-12-12); from an incognito window; or in "Search <site>" mode. A plain word in the same session does (so the
     /// negatives aren't vacuous), and the setting survives a relaunch.
     func testNothingIsSentForAddressesEmailsNumbersShortTextIncognitoSiteSearchOrWhenOff() async throws {
         let storage = UUID()
         _ = relaunchSession(storageID: storage)
-        // Off by default.
+        // On by default (like Zen / Firefox); turned off, nothing is sent.
         prepare(enable: false)
-        XCTAssertFalse(AereSettings.shared.searchSuggestionsEnabled, "Off unless the user turns it on")
+        XCTAssertTrue(AereSettings.shared.searchSuggestionsEnabled, "On unless the user turns it off")
+        AereSettings.shared.setSearchSuggestionsEnabled(false)
+        XCTAssertFalse(AereSettings.shared.searchSuggestionsEnabled)
         var bar = try self.browser
         var panel = try openBar(in: bar)
         driver.typeKeys("webkit", in: panel)

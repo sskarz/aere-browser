@@ -642,7 +642,7 @@ final class OnboardingE2ETests: AereE2ETestCase {
         XCTAssertTrue(AereSettings.shared.onboardingCompleted)
     }
 
-    /// (#1410) Customize offers "Show search suggestions as you type" (off; its note names the engine and follows
+    /// (#1410) Customize offers "Show search suggestions as you type" (on by default since 2026-12-12; its note names the engine and follows
     /// it), says what is always on, and no longer has "Always reduce motion" (Settings ▸ Appearance keeps it).
     private func ob_SearchSuggestionsSwitchAndPrivacyNotes() throws {
         let storage = UUID()
@@ -654,14 +654,14 @@ final class OnboardingE2ETests: AereE2ETestCase {
         XCTAssertTrue(privacy.stringValue.contains("cookie banners"))
         XCTAssertFalse(privacy.isHidden)
         let toggle = try XCTUnwrap(driver.findView(identifier: "aere.onboarding.searchSuggestionsToggle", in: window) as? ScribbleToggle)
-        XCTAssertFalse(toggle.isOn, "Suggestions are off until chosen")
-        XCTAssertFalse(AereSettings.shared.searchSuggestionsEnabled)
+        XCTAssertTrue(toggle.isOn, "Suggestions are on unless turned off")
+        XCTAssertTrue(AereSettings.shared.searchSuggestionsEnabled)
         let note = try XCTUnwrap(driver.findView(identifier: "aere.onboarding.searchSuggestionsNote", in: window) as? NSTextField)
         XCTAssertEqual(note.stringValue, AereSettings.shared.searchSuggestionsExplanation)
 
         press("aere.onboarding.searchSuggestionsToggle", in: window)
-        XCTAssertTrue(AereSettings.shared.searchSuggestionsEnabled)
-        XCTAssertTrue(toggle.isOn)
+        XCTAssertFalse(AereSettings.shared.searchSuggestionsEnabled)
+        XCTAssertFalse(toggle.isOn)
         press("aere.onboarding.searchEngine.\(SearchEngine.duckDuckGo.rawValue)", in: window)
         settle(controller)
         XCTAssertTrue(note.stringValue.contains(SearchEngine.duckDuckGo.displayName), "The note follows the engine: \(note.stringValue)")
@@ -673,7 +673,7 @@ final class OnboardingE2ETests: AereE2ETestCase {
         saveSnapshot(window: window, "onboarding-customize-1410")
 
         relaunchSession(storageID: storage, arguments: ["--skip-onboarding"])
-        XCTAssertTrue(AereSettings.shared.searchSuggestionsEnabled, "The choice persists")
+        XCTAssertFalse(AereSettings.shared.searchSuggestionsEnabled, "The choice persists")
     }
 
     // MARK: Hand-over

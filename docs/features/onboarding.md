@@ -170,7 +170,7 @@ All choices apply live (the preview, `aere.onboarding.customizePreview`, follows
 | Search engine: Google, DuckDuckGo, Bing, Kagi, Ecosia, Brave Search | `aere.onboarding.searchEngine.<raw>` | Command Bar and Little Arc searches | `aere.searchEngine` default |
 | Block ads and trackers | `aere.onboarding.contentBlockingToggle` | every Space (M6 content blocking) | the M6 per-Space setting |
 | (note) What is always on | `aere.onboarding.privacyDefaultsNote` | — ("cookie banners rejected, tracking stripped from links, HTTPS first"; each has a switch in Settings ▸ Privacy) | — |
-| Show search suggestions as you type (off) | `aere.onboarding.searchSuggestionsToggle` + note `aere.onboarding.searchSuggestionsNote` (what is sent and to which engine; follows the engine chips) | Command Bar suggestions | `aere.searchSuggestions.enabled` |
+| Show search suggestions as you type (on) | `aere.onboarding.searchSuggestionsToggle` + note `aere.onboarding.searchSuggestionsNote` (what is sent and to which engine; follows the engine chips) | Command Bar suggestions | `aere.searchSuggestions.enabled` |
 | Use on-device AI (off) | `aere.onboarding.aiToggle` + `aere.onboarding.aiNote` | Settings ▸ AI master switch | `aere.ai.enabled` |
 | Make Aere your default browser | `aere.onboarding.defaultBrowserButton` | `NSWorkspace.shared.setDefaultApplication(at:toOpenURLsWithScheme:)` for http and https; macOS asks the user to confirm | — |
 
