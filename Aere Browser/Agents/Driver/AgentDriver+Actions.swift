@@ -312,6 +312,8 @@ extension AgentDriver {
         }
         let webView = try webViewForInput(tab)
         let point = try viewPoint(for: target, in: webView)
+        // The nib's glide is short (≤ 0.18 s) and the click never waits for it: the web view and the probe's hit-test
+        // must stay in the same main-actor turn as the click (#1693).
         AgentMarkingHooks.showCursor(at: point, tabID: tab.id)
         AgentInput.click(at: point, in: webView)
         await awaitInput(tab, frame: target.frame, key: false, baseline: target.inputs)
@@ -475,6 +477,10 @@ extension AgentDriver {
         try await refuseIfSecret(target, ctx: ctx)
         try await clickTarget(target, ctx: ctx)
         try ctx.ensureStillDriving("type.text")
+        // The nib writes on the field while the text goes in.
+        if !target.viaJS, let webView = try? webViewForInput(tab), let point = try? viewPoint(for: target, in: webView) {
+            AgentMarkingHooks.showCursor(at: point, tabID: tab.id, action: .type)
+        }
         var head = text
         var tail: String?
         if let last = text.last, !last.isNewline, AgentInput.parse(String(last)) != nil {
@@ -501,6 +507,13 @@ extension AgentDriver {
                                           arguments: ["ref": target.localRef, "tail": tail ?? "", "before": before,
                                                       "base": ["mouseup": baseline.0, "keyup": baseline.1]])
         if after["reason"] as? String == "sensitive" { throw AgentError.sensitiveField }
+        // The nib rests where the typed text ends.
+        if !target.viaJS, let caret = after["caret"] as? [String: Any], let x = caret["x"] as? Double, let y = caret["y"] as? Double,
+           let webView = try? webViewForInput(tab), let offset = try? await frameOffset(target.frame, in: tab) {
+            let zoom = webView.pageZoom
+            let end = CGPoint(x: (x + offset.x) * zoom + 3, y: (y + offset.y) * zoom)
+            if webView.bounds.contains(end) { AgentMarkingHooks.showCursor(at: end, tabID: tab.id, action: .rest) }
+        }
         let isPassword = target.type.lowercased() == "password"
         var fragment = "type \(ref) " + (isPassword ? "(\(text.count) chars)" : Self.quoted(text, 40))
         if !isPassword, target.kind == .text, let value = after["value"] as? String, text.count <= 200, value != text {
