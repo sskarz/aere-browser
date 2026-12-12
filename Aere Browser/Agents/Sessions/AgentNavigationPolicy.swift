@@ -113,7 +113,7 @@ extension AgentSafety {
                 // (Security audit 2026-12-12) Watch mode follows the element's site too: a framed banking / health /
                 // government page inside an ordinary page is only acted on while the tab is in front.
                 if needed == .act, frame != pageOrigin, let frameHost = AgentOrigin.host(of: frame),
-                   AgentHardBlocks.isWatchModeHost(frameHost), !isInFront(tab) {
+                   AgentHardBlocks.isWatchModeHost(frameHost), !AgentWatchMode.isInFront(tab) {
                     throw Self.blocked("Watch mode: this frame's site (\(frameHost)) is only acted on while its tab is in front.",
                                        next: "Ask the user to bring the tab to the front, then try again.")
                 }
