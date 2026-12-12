@@ -837,6 +837,7 @@ final class AereAppController {
         }
         // (M18) Feature rows of the Customize step (Agents may open Settings ▸ Agents), after the browser window.
         for row in controller.customizePanel.extraRows { row.onboardingDidFinish(completed: outcome == .finished) }
+        controller.agentsStep?.onboardingDidFinish(completed: outcome == .finished && controller.includesAgentsStep)
         controller.window?.orderOut(nil)
         controller.window?.close()
     }
@@ -1396,14 +1397,14 @@ struct BrowserCommands: Commands {
                 .keyboardShortcut(key(.newNote))
                 .disabled(NotesMenuModel.shared.isIncognito)
             // (M16b) Disabled in private windows (the model never sees private tabs).
-            Button("Tidy Today Tabs") { perform(.tidyTabs) }
+            Button("Group Today Tabs") { perform(.tidyTabs) }
                 .keyboardShortcut(key(.tidyTabs))
                 .disabled(NotesMenuModel.shared.isIncognito)
             Button("New Window") { AereAppController.shared.openBrowserWindow() }
                 .keyboardShortcut(key(.newWindow))
             Button("New Incognito Window") { perform(.newIncognitoWindow) }
                 .keyboardShortcut(key(.newIncognitoWindow))
-            Button("New Little Arc Window") { perform(.newLittleArc) }
+            Button("New Paper Plane Window") { perform(.newLittleArc) }
                 .keyboardShortcut(key(.newLittleArc))
             Button("Open Location…") { perform(.openLocation) }
                 .keyboardShortcut(key(.openLocation))
@@ -1445,7 +1446,7 @@ struct BrowserCommands: Commands {
                 .disabled(!PageMenuModel.shared.pageActionsEnabled)
             Button("Capture Region to Clipboard") { AereAppController.shared.currentBrowser?.run(.captureToClipboard) }
                 .disabled(!PageMenuModel.shared.pageActionsEnabled)
-            Button("Capture Region to Easel") { AereAppController.shared.currentBrowser?.run(.captureToEasel) }
+            Button("Capture Region to Sketchbook") { AereAppController.shared.currentBrowser?.run(.captureToEasel) }
                 .disabled(!PageMenuModel.shared.pageActionsEnabled || NotesMenuModel.shared.isIncognito)
         }
         // (M13b) Edit ▸ Copy URL (a key Little Arc window copies its own page).

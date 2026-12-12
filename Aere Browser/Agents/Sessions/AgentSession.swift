@@ -81,7 +81,12 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
         currentTabID = tab.id
         if let previous, previous != tab.id { refreshAwake(previous) }
         refreshAwake(tab.id)
+        // (2026-12-12) The Agent pane's Watch chip follows the agent to the tab it works in now.
+        if previous != tab.id { NotificationCenter.default.post(name: Self.currentTabDidChangeNotification, object: self) }
     }
+
+    /// Posted (object: the session) when the session's current tab changes.
+    static let currentTabDidChangeNotification = Notification.Name("aere.agents.sessionCurrentTabDidChange")
 
     /// Sets `tab`'s hold from what the session does with it now.
     private func refreshAwake(_ uuid: UUID) {
@@ -149,6 +154,17 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
         let now = manager.clock()
         if now.timeIntervalSince(lastCallAt) > AgentSessionContextRules.taskIdleTimeout { endTask() }
         lastCallAt = now
+        setIdle(false)
+    }
+
+    /// Marks the session's tabs idle (between tasks) or busy again; the page's "is browsing" chip follows.
+    func setIdle(_ idle: Bool) {
+        for tabID in tabIDs {
+            guard let tab = AgentTabLookup.tab(AgentTabID(tabID)), var state = tab.state.agentControl,
+                  state.sessionID == id, state.isIdle != idle else { continue }
+            state.isIdle = idle
+            tab.state.agentControl = state
+        }
     }
 
     private func ensureNotPaused(_ tab: WebKitTab) throws {

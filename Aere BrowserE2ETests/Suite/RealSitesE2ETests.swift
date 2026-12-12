@@ -413,7 +413,7 @@ final class RealSitesE2ETests: AereE2ETestCase {
         let shiftClicked = try await clickElement(link, in: web, modifiers: .shift)
         XCTAssertTrue(shiftClicked, "⇧-clicked a link")
         let opened = await waitUntil(timeout: 5) { browser.peek != nil }
-        XCTAssertTrue(opened, "⇧-click opens Peek")
+        XCTAssertTrue(opened, "⇧-click opens Fold")
         let peek = try XCTUnwrap(browser.peek)
         try await waitForRealLoad(of: peek.tab, url: peek.tab.state.url ?? URL(string: "https://developer.mozilla.org")!)
         XCTAssertEqual(peek.tab.state.url?.host(), "developer.mozilla.org")

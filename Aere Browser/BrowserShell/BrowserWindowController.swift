@@ -1622,7 +1622,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
     func easelCanvas(for id: UUID) -> EaselCanvasView {
         if let canvas = easelCanvases[id] { return canvas }
-        let canvas = EaselCanvasView(easelID: id, title: workspace.items[id]?.title ?? "Easel",
+        let canvas = EaselCanvasView(easelID: id, title: workspace.items[id]?.title ?? "Sketchbook",
                                      document: workspace.easelDocument(id), undo: workspace.easelUndo(id),
                                      imageURL: { [weak self] name in self?.workspace.easelImageURL(easelID: id, fileName: name) },
                                      imageStore: workspace.easelImages)
@@ -1728,7 +1728,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     func addToEaselSubmenu(itemID: UUID?, prefix: String = "aere.menu.addToEasel") -> NSMenu {
         let submenu = NSMenu()
         submenu.autoenablesItems = false
-        submenu.addAction("New Easel", "\(prefix).new") { [weak self] in self?.clipToEasel(itemID: itemID, into: .newEasel) }
+        submenu.addAction("New Sketchbook", "\(prefix).new") { [weak self] in self?.clipToEasel(itemID: itemID, into: .newEasel) }
         let easels = workspace.items.values.filter { $0.kind == .easel && $0.spaceID == currentSpaceID }
             .sorted { $0.lastActiveAt > $1.lastActiveAt }
         if !easels.isEmpty { submenu.addItem(.separator()) }
@@ -1747,9 +1747,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         guard !isIncognito, workspace.items[tab.id]?.kind == .tab, Workspace.origin(of: tab.state.url) != nil,
               menu.item(withIdentifier: "aere.menu.pageAddToEasel") == nil else { return }
         menu.addItem(.separator())
-        menu.addSubmenu("Add Page to Easel", "aere.menu.pageAddToEasel",
+        menu.addSubmenu("Add Page to Sketchbook", "aere.menu.pageAddToEasel",
                         addToEaselSubmenu(itemID: tab.id, prefix: "aere.menu.pageAddToEasel"))
-        menu.addAction("Boost This Site…", "aere.menu.boostSite") { [weak self] in
+        menu.addAction("Touch Up This Site…", "aere.menu.boostSite") { [weak self] in
             guard let self else { return }
             if self.selectedItemID != tab.id { self.selectTab(id: tab.id) }
             self.showBoosts()
@@ -2060,26 +2060,26 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         case .item(let id):
             guard let item = workspace.items[id] else { return nil }
             if item.kind == .easel {
-                menu.addAction("Rename Easel…", "aere.menu.renameEasel") { [weak self] in self?.showRenameEasel(id) }
+                menu.addAction("Rename Sketchbook…", "aere.menu.renameEasel") { [weak self] in self?.showRenameEasel(id) }
                 // Pinned or not, as a tab: the same ids, so the same tests and habits work.
                 if item.section == .today {
-                    menu.addAction("Pin Easel", "aere.menu.pin") { [weak self] in self?.workspace.pin(id) }
+                    menu.addAction("Pin Sketchbook", "aere.menu.pin") { [weak self] in self?.workspace.pin(id) }
                     if workspace.store != nil, !isIncognito {
-                        menu.addAction("Archive Easel", "aere.menu.archive") { [weak self] in
+                        menu.addAction("Archive Sketchbook", "aere.menu.archive") { [weak self] in
                             self?.closeTab(id: id)
                         }
                     }
                 } else {
-                    menu.addAction("Unpin Easel", "aere.menu.unpin") { [weak self] in
+                    menu.addAction("Unpin Sketchbook", "aere.menu.unpin") { [weak self] in
                         guard let self else { return }
                         self.workspace.unpin(id, to: self.currentSpace)
                     }
                 }
                 menu.addItem(.separator())
-                menu.addAction(item.section == .today ? "Close Easel" : "Unload Easel", "aere.menu.close") { [weak self] in
+                menu.addAction(item.section == .today ? "Close Sketchbook" : "Unload Sketchbook", "aere.menu.close") { [weak self] in
                     self?.closeTab(id: id)
                 }
-                menu.addAction("Delete Easel", "aere.menu.deleteEasel") { [weak self] in self?.deleteEasel(id) }
+                menu.addAction("Delete Sketchbook", "aere.menu.deleteEasel") { [weak self] in self?.deleteEasel(id) }
                 return menu
             }
             if item.kind == .note { return noteMenu(for: item, menu: menu) }
@@ -2122,7 +2122,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             }
             // (2026-12-09) Clip to Easel moved here (and to the page's menu) from the address pill.
             if item.kind == .tab, !isIncognito, Workspace.origin(of: item.tab?.state.url ?? item.url) != nil {
-                menu.addSubmenu("Add to Easel", "aere.menu.addToEasel", addToEaselSubmenu(itemID: id))
+                menu.addSubmenu("Add to Sketchbook", "aere.menu.addToEasel", addToEaselSubmenu(itemID: id))
             }
             switch item.section {
             case .today, .pinned:
@@ -2680,7 +2680,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         guard let easel = workspace.items[id], easel.kind == .easel else { return }
         commandBar.dismiss()
         let anchorView = (rootView.sidebar.pinnedRows + rootView.sidebar.todayRows).first { ($0 as? EaselRowView)?.itemID == id } ?? rootView.sidebar
-        showRename("Rename Easel", name: easel.title, besides: anchorView) { [weak self] in
+        showRename("Rename Sketchbook", name: easel.title, besides: anchorView) { [weak self] in
             try self?.workspace.renameEasel(id, to: $0)
         }
     }

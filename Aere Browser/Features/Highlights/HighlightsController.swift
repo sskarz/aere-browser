@@ -295,6 +295,14 @@ final class HighlightsController: AerePageFeature {
 
     // MARK: Messages
 
+    /// The selection popup shows its Ask button only while agents are on, and never in a private window.
+    static func offersAgent(_ tab: WebKitTab) -> Bool {
+        AereSettings.shared.agentsEnabled && !(window(for: tab)?.isIncognito ?? true)
+    }
+
+    /// Selections sent to the Agent pane from the popup (tests).
+    private(set) var sentToAgent = 0
+
     /// Answers one message of the page script. `nil` replies are fine for every kind.
     func handle(_ body: [String: Any], webView: AereWebView, frame: WKFrameInfo) async -> Any? {
         guard frame.isMainFrame, let tab = webView.tab, !tab.isClosed, let kind = body["kind"] as? String,
@@ -313,7 +321,7 @@ final class HighlightsController: AerePageFeature {
             let list = await records(profile: tab.profile, pageKey: key)
             // The page moved on while the list was read.
             guard state.pageKey == key else { return nil }
-            var reply: [String: Any] = ["key": key, "highlights": list.map(\.scriptValue)]
+            var reply: [String: Any] = ["key": key, "highlights": list.map(\.scriptValue), "agent": Self.offersAgent(tab)]
             if let pending = state.pendingScroll, let at = state.pendingScrollAt, Date().timeIntervalSince(at) < 20 {
                 if list.contains(where: { $0.id == pending }) { reply["scrollTo"] = pending.uuidString }
             } else {
@@ -345,6 +353,16 @@ final class HighlightsController: AerePageFeature {
         case "selection":
             guard let has = body["has"] as? Bool else { return reject() }
             state.hasSelection = has
+            return ["agent": Self.offersAgent(tab)]
+        case "agent":
+            // (2026-12-12) The selection popup's Ask button: the selected text goes to this window's Agent pane.
+            guard Self.offersAgent(tab), let text = body["text"] as? String, !text.isEmpty, text.count <= 8_000,
+                  let url = pageURL(body["url"], frame: frame, webView: webView),
+                  let address = AgentPaneContext.cleaned(url, dropQuery: false),
+                  let window = Self.window(for: tab) else { return nil }
+            let title = (body["title"] as? String).map { AgentPaneContext.line($0) } ?? ""
+            window.agentPaneController.attachSelection(text, url: address, title: title)
+            sentToAgent += 1
             return nil
         case "context":
             guard let has = body["has"] as? Bool else { return reject() }

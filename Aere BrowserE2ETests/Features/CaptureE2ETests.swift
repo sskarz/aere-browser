@@ -20,7 +20,7 @@ final class CaptureE2ETests: AereE2ETestCase {
     /// Region over the red block with a margin: web points (30, 50) to (260, 200).
     let redRegion = (from: NSPoint(x: 30, y: 50), to: NSPoint(x: 260, y: 200))
     let region = (from: NSPoint(x: 30, y: 50), to: NSPoint(x: 260, y: 200))
-    let captureTitles = ["Capture Region", "Capture Whole Page", "Capture Region to Clipboard", "Capture Region to Easel"]
+    let captureTitles = ["Capture Region", "Capture Whole Page", "Capture Region to Clipboard", "Capture Region to Sketchbook"]
 
     override func setUpWithError() throws {
         try super.setUpWithError()

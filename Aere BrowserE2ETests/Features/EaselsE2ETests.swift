@@ -31,7 +31,7 @@ final class EaselsE2ETests: AereE2ETestCase {
     var app: AereAppController { AereAppController.shared }
 
     func shownCanvas(in window: NSWindow) throws -> EaselCanvasView {
-        try XCTUnwrap(driver.findView(identifier: "aere.easelCanvas", in: window) as? EaselCanvasView, "No Easel canvas shown")
+        try XCTUnwrap(driver.findView(identifier: "aere.easelCanvas", in: window) as? EaselCanvasView, "No Sketchbook canvas shown")
     }
 
     func strokeCount(in window: NSWindow) -> String? {

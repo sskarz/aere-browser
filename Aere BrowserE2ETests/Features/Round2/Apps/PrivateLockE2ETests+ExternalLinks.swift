@@ -24,7 +24,7 @@ extension PrivateLockE2ETests {
         app.externalURLRouter = { _ in .littleArc(spaceID: nil) }
         app.handleExternalURLs([fixtureURL("/pl/secret?from=mail")])
         XCTAssertFalse(app.littleArcControllers.contains { $0.workspace === incognito.workspace },
-                       "a locked private session never gets a Little Arc")
+                       "a locked private session never gets a Paper Plane")
         for arc in app.littleArcControllers { arc.window?.close() }
 
         // Tab route: the locked window takes no new tab.

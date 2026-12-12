@@ -413,7 +413,7 @@ extension PageAIE2ETests {
             XCTAssertNotNil(driver.findView(identifier: "aere.peekSummary", in: window))
             controller.dismissOverlay()
             let cancelled = await waitForCancelled()
-            XCTAssertTrue(cancelled, "A summary of a Peek page ends when the Peek closes")
+            XCTAssertTrue(cancelled, "A summary of a Fold page ends when the Fold closes")
             let gone = await waitUntil { self.summaryCard(in: window) == nil && self.driver.findView(identifier: "aere.summaryBackdrop", in: window) == nil }
             XCTAssertTrue(gone, "…and its card and backdrop go with it (card=\(summaryCard(in: window) != nil))")
             XCTAssertNil(controller.pageAI.summary)
@@ -1046,12 +1046,12 @@ extension PageAIE2ETests {
         _ = await waitForRequest(1)
         XCTAssertNotNil(summaryCard(in: window))
         await peekOpen(controller, "/ai/other")
-        XCTAssertNil(controller.pageAI.summary, "The main tab's summary ends when a Peek opens over it")
+        XCTAssertNil(controller.pageAI.summary, "The main tab's summary ends when a Fold opens over it")
         XCTAssertNil(summaryCard(in: window))
         XCTAssertTrue(driver.pressElement(identifier: "aere.peekSummaryButton", in: window))
         _ = await waitForRequest(2)
         let text = pageText(of: try XCTUnwrap(fakeAI.requests.last))
-        XCTAssertTrue(text.contains("lighthouse"), "The Peek page's text was read")
+        XCTAssertTrue(text.contains("lighthouse"), "The Fold page's text was read")
         XCTAssertFalse(text.contains("Alder Street"), "…never the main tab's")
 
         // Button 10 times fast: even = closed, nothing left. 9 = open.
@@ -1079,7 +1079,7 @@ extension PageAIE2ETests {
         let cancelledBefore = fakeAI.cancelledCount
         controller.peek?.tab.goBack()
         let ended = await waitUntil(timeout: 10) { controller.pageAI.summary == nil && self.fakeAI.cancelledCount > cancelledBefore }
-        XCTAssertTrue(ended, "Back in the Peek ends the summary of the page that is gone")
+        XCTAssertTrue(ended, "Back in the Fold ends the summary of the page that is gone")
         XCTAssertNil(summary())
 
         // Expand mid-stream cancels; a press on the new tab summarises the tab (plain card).
@@ -1126,7 +1126,7 @@ extension PageAIE2ETests {
                 self.peekView("aere.summaryMessage", in: window).map { !$0.isHiddenOrHasHiddenAncestor } == true
                     || self.peekView("aere.aiNotice", in: window) != nil
             }
-            XCTAssertTrue(visible, "\(path): the Peek card says why there is nothing to summarise")
+            XCTAssertTrue(visible, "\(path): the Fold card says why there is nothing to summarise")
             controller.dismissOverlay()
         }
 
@@ -1138,7 +1138,7 @@ extension PageAIE2ETests {
                 self.peekView("aere.peekSummary", in: window) != nil
                     && (self.summaryCard(in: window)?.model.phase != .working || target.path == "/ai/other")
             }
-            XCTAssertTrue(shown, "\(target): the button gives an answer in the Peek card")
+            XCTAssertTrue(shown, "\(target): the button gives an answer in the Fold card")
             controller.dismissOverlay()
         }
 
@@ -1215,7 +1215,7 @@ extension PageAIE2ETests {
         let iw = try XCTUnwrap(incognito.window)
         incognito.summarisePage()
         let shown = await waitUntil(timeout: 5) { self.peekView("aere.aiNotice", in: iw) != nil }
-        XCTAssertTrue(shown, "Incognito: the notice shows in the Peek card")
+        XCTAssertTrue(shown, "Incognito: the notice shows in the Fold card")
         XCTAssertTrue(incognito.pageAI.cache.isEmpty, "Nothing cached in a private window")
     }
 }

@@ -124,15 +124,15 @@ final class AISettingsPageView: NSView, AereSettingsPage, NSTextFieldDelegate {
     /// A feature's tile: a short name and one or two lines (the toggle keeps the feature's full title for VoiceOver).
     static func tileText(_ feature: AIFeature) -> (title: String, detail: String) {
         switch feature {
-        case .tidyTabs: ("Tidy Tabs", "Groups Today's tabs into folders when you ask.")
-        case .tidyTitles: ("Tidy tab titles", "Shortens tab titles when you ask; Undo brings them back.")
+        case .tidyTabs: ("Group Tabs", "Groups Today's tabs into folders when you ask.")
+        case .tidyTitles: ("Shorten tab titles", "Shortens tab titles when you ask; Undo brings them back.")
         case .summarise: ("Summarise pages", "Summarises the page you're on (⌥⌘S).")
         case .askPage: ("Ask about a page", "Answers questions about a page from the find bar.")
         case .linkPreview: ("Link previews", "Previews a link while you hold ⇧ over it.")
         case .askTabsHistory: ("Find tabs and History", "Finds open tabs and History pages by topic in the Command Bar.")
         case .historySearch: ("Search by meaning", "Remembers page titles on this Mac so History finds pages by topic.")
         case .historyPageText: ("Index page text", "Also reads pages open 20 s or more. Cleared with History.")
-        case .tidyTitlesAutomatic: ("Tidy new titles", "Shortens the titles of new pages as they load.")
+        case .tidyTitlesAutomatic: ("Shorten new titles", "Shortens the titles of new pages as they load.")
         case .tidyDownloads: ("Name downloads", "Renames finished downloads readably; Undo keeps the original.")
         case .spaceSuggest: ("Suggest a Space", "Offers to move a new tab to a Space it fits better.")
         }

@@ -409,7 +409,7 @@ extension PasswordsE2ETests {
         _ = await waitForLoad(of: peek.tab, title: "Strong Signup")
         try await focus("#new1", in: peek.tab, window: window)
         let peekCard = await waitForCard(in: window)
-        XCTAssertNotNil(peekCard, "The Peek page offers a strong password too")
+        XCTAssertNotNil(peekCard, "The Fold page offers a strong password too")
         if peekCard != nil {
             try await waitOutClickDelay()
             try clickRow(0, in: window)

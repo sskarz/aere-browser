@@ -847,23 +847,10 @@ final class AgentPaneActivityRow: AgentPaneRowView {
 // MARK: - Working
 
 /// The Aere working mark under the last row while a turn runs, with a handwritten phrase of what the agent is doing
-/// and the seconds so far. Two motions while Sanskar picks one (a click on the mark switches, and the pick is kept):
-/// - traffic lights: the logo's three loops blink smaller in turn and the red cursor glides along the line;
-/// - ink trail: a red pen writes one wavy ink line and lifts, again and again.
+/// and the seconds so far: a red pen writes one wavy ink line and lifts, again and again (the "ink trail"; Sanskar
+/// picked it over the three blinking loops after the beta 21 demo, 2026-12-12).
 /// Core Animation only (no main-thread timer); still under Reduce Motion; nothing runs while it's hidden.
 final class AgentPaneWorkingView: FlippedView {
-    enum Style: String, CaseIterable { case trafficLights, inkTrail }
-    static let styleKey = "aere.agentPane.workingStyle"
-    static var style: Style {
-        get { AereSettings.shared.defaults.string(forKey: styleKey).flatMap(Style.init(rawValue:)) ?? .trafficLights }
-        set { AereSettings.shared.defaults.set(newValue.rawValue, forKey: styleKey) }
-    }
-    /// The style this view shows now (tests).
-    private(set) var shownStyle: Style = AgentPaneWorkingView.style
-
-    private let loops: [CAShapeLayer] = (0..<3).map { _ in CAShapeLayer() }
-    private let baseline = CAShapeLayer()
-    private let cursor = CALayer()
     private let trail = CAShapeLayer()
     private let pen = CALayer()
     let label = AgentPaneRowView.label("", font: AgentPaneWorkingView.handFont, selectable: false)
@@ -871,7 +858,7 @@ final class AgentPaneWorkingView: FlippedView {
     static let height: CGFloat = 28
     private static let markWidth: CGFloat = 64
     /// Animations running (tests: none while hidden or under Reduce Motion).
-    var isAnimating: Bool { cursor.animation(forKey: "glide") != nil || trail.animation(forKey: "write") != nil }
+    var isAnimating: Bool { trail.animation(forKey: "write") != nil }
 
     static var handFont: NSFont {
         NSFont(name: "Noteworthy-Bold", size: 15) ?? AereTheme.nsBodyFont(size: 13, weight: .semibold)
@@ -880,14 +867,9 @@ final class AgentPaneWorkingView: FlippedView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.addSublayer(baseline)
-        loops.forEach { layer?.addSublayer($0) }
-        layer?.addSublayer(cursor)
         layer?.addSublayer(trail)
         layer?.addSublayer(pen)
-        cursor.cornerRadius = 1
         pen.cornerRadius = 2.5
-        toolTip = "Click to switch the working animation"
         [label, elapsed].forEach(addSubview)
         ScribbleLabels.identify(self, "aere.agentPane.working", label: "Working")
         setAccessibilityElement(true)
@@ -896,8 +878,12 @@ final class AgentPaneWorkingView: FlippedView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    /// While the agent waits on the person (a site permission card), the pen rests: no moving trail, no clock.
+    var isWaiting = false {
+        didSet { if isWaiting != oldValue { updateAnimations() } }
+    }
+
     func show(phrase: String, seconds: Int?) {
-        restyle()
         if label.stringValue != phrase {
             label.stringValue = phrase
             setAccessibilityValue(phrase)
@@ -916,26 +902,6 @@ final class AgentPaneWorkingView: FlippedView {
         updateAnimations()
     }
 
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    /// A click on the mark switches to the other motion (kept for every chat).
-    override func mouseDown(with event: NSEvent) {
-        let all = Style.allCases
-        Self.style = all[(all.firstIndex(of: Self.style)! + 1) % all.count]
-        restyle()
-    }
-
-    /// Shows the kept style (another pane may have switched it).
-    func restyle() {
-        guard shownStyle != Self.style else { return }
-        shownStyle = Self.style
-        loops.forEach { $0.removeAllAnimations() }
-        cursor.removeAllAnimations()
-        trail.removeAllAnimations()
-        pen.removeAllAnimations()
-        needsLayout = true
-    }
-
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         needsLayout = true
@@ -946,31 +912,7 @@ final class AgentPaneWorkingView: FlippedView {
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         let ink = AereTheme.Swatch.ink.cgColor(dark: dark)
         let lineY: CGFloat = 22
-        // Mark geometry (y-down, like the logo): three loops standing on the line, shrinking.
-        let specs: [(x: CGFloat, r: CGFloat)] = [(9, 6), (22, 5), (33, 4)]
-        for (i, loop) in loops.enumerated() {
-            let spec = specs[i]
-            let frame = CGRect(x: spec.x - spec.r, y: lineY - 2 * spec.r, width: 2 * spec.r, height: 2 * spec.r)
-            loop.frame = frame
-            loop.path = CGPath(ellipseIn: CGRect(origin: .zero, size: frame.size).insetBy(dx: 0.9, dy: 0.9), transform: nil)
-            loop.fillColor = nil
-            loop.strokeColor = ink
-            loop.lineWidth = 1.8
-            loop.anchorPoint = CGPoint(x: 0.5, y: 1)  // grows from its foot (layer is flipped with the view)
-            loop.position = CGPoint(x: spec.x, y: lineY)
-        }
-        let line = CGMutablePath()
-        line.move(to: CGPoint(x: 1, y: lineY))
-        line.addLine(to: CGPoint(x: Self.markWidth - 2, y: lineY))
-        baseline.path = line
-        baseline.strokeColor = AereTheme.Swatch.inkFaint.cgColor(dark: dark)
-        baseline.lineWidth = 1.6
-        baseline.lineCap = .round
-        cursor.backgroundColor = AereTheme.Swatch.accent.cgColor(dark: dark)
-        cursor.bounds = CGRect(x: 0, y: 0, width: 2.6, height: 15)
-        cursor.anchorPoint = CGPoint(x: 0.5, y: 1)
-        cursor.position = CGPoint(x: 40, y: lineY)
-        // Ink trail: one cursive line across the mark's width, written by a red pen.
+        // One cursive line across the mark's width, written by a red pen.
         let trailPath = CGMutablePath()
         let points = (0...48).map { i -> CGPoint in
             let t = CGFloat(i) / 48
@@ -990,12 +932,6 @@ final class AgentPaneWorkingView: FlippedView {
         pen.backgroundColor = AereTheme.Swatch.accent.cgColor(dark: dark)
         pen.bounds = CGRect(x: 0, y: 0, width: 5, height: 5)
         pen.position = points.last ?? .zero
-        let inkStyle = shownStyle == .inkTrail
-        loops.forEach { $0.isHidden = inkStyle }
-        cursor.isHidden = inkStyle
-        baseline.isHidden = inkStyle
-        trail.isHidden = !inkStyle
-        pen.isHidden = !inkStyle
         let labelWidth = ceil(label.attributedStringValue.size().width) + 6
         label.frame = NSRect(x: Self.markWidth + 8, y: 3, width: labelWidth, height: 22)
         elapsed.frame = NSRect(x: label.frame.maxX + 4, y: 8, width: 60, height: 14)
@@ -1003,68 +939,43 @@ final class AgentPaneWorkingView: FlippedView {
     }
 
     private func updateAnimations() {
-        let run = window != nil && !isHidden && !AereTheme.reduceMotion
+        let run = window != nil && !isHidden && !isWaiting && !AereTheme.reduceMotion
         guard run != isAnimating else { return }
-        loops.forEach { $0.removeAllAnimations() }
-        cursor.removeAllAnimations()
         trail.removeAllAnimations()
         pen.removeAllAnimations()
         guard run else { return }
-        if shownStyle == .inkTrail {
-            // Writes (0–60 %), rests (60–75 %), lifts as the ink is wiped from the start (75–100 %).
-            let duration = 2.2
-            let write = CAKeyframeAnimation(keyPath: "strokeEnd")
-            write.values = [0, 1, 1, 1]
-            write.keyTimes = [0, 0.6, 0.75, 1]
-            let wipe = CAKeyframeAnimation(keyPath: "strokeStart")
-            wipe.values = [0, 0, 0, 1]
-            wipe.keyTimes = [0, 0.6, 0.75, 1]
-            let group = CAAnimationGroup()
-            group.animations = [write, wipe]
-            group.duration = duration
-            group.repeatCount = .infinity
-            group.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            trail.add(group, forKey: "write")
-            if let path = trail.path {
-                let follow = CAKeyframeAnimation(keyPath: "position")
-                follow.path = path
-                follow.calculationMode = .paced
-                follow.duration = duration * 0.6
-                let move = CAAnimationGroup()
-                move.animations = [follow]
-                move.duration = duration
-                move.repeatCount = .infinity
-                move.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                pen.add(move, forKey: "pen")
-                let lift = CAKeyframeAnimation(keyPath: "opacity")
-                lift.values = [1, 1, 0, 0, 1]
-                lift.keyTimes = [0, 0.6, 0.7, 0.98, 1]
-                lift.duration = duration
-                lift.repeatCount = .infinity
-                pen.add(lift, forKey: "lift")
-            }
-            return
+        // Writes (0–60 %), rests (60–75 %), lifts as the ink is wiped from the start (75–100 %).
+        let duration = 2.2
+        let write = CAKeyframeAnimation(keyPath: "strokeEnd")
+        write.values = [0, 1, 1, 1]
+        write.keyTimes = [0, 0.6, 0.75, 1]
+        let wipe = CAKeyframeAnimation(keyPath: "strokeStart")
+        wipe.values = [0, 0, 0, 1]
+        wipe.keyTimes = [0, 0.6, 0.75, 1]
+        let group = CAAnimationGroup()
+        group.animations = [write, wipe]
+        group.duration = duration
+        group.repeatCount = .infinity
+        group.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        trail.add(group, forKey: "write")
+        if let path = trail.path {
+            let follow = CAKeyframeAnimation(keyPath: "position")
+            follow.path = path
+            follow.calculationMode = .paced
+            follow.duration = duration * 0.6
+            let move = CAAnimationGroup()
+            move.animations = [follow]
+            move.duration = duration
+            move.repeatCount = .infinity
+            move.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            pen.add(move, forKey: "pen")
+            let lift = CAKeyframeAnimation(keyPath: "opacity")
+            lift.values = [1, 1, 0, 0, 1]
+            lift.keyTimes = [0, 0.6, 0.7, 0.98, 1]
+            lift.duration = duration
+            lift.repeatCount = .infinity
+            pen.add(lift, forKey: "lift")
         }
-        let now = CACurrentMediaTime()
-        for (i, loop) in loops.enumerated() {
-            let blink = CAKeyframeAnimation(keyPath: "transform.scale")
-            blink.values = [1, 0.55, 1, 1]
-            blink.keyTimes = [0, 0.22, 0.45, 1]
-            blink.duration = 1.1
-            blink.beginTime = now + Double(i) * 0.18
-            blink.repeatCount = .infinity
-            blink.timingFunctions = [CAMediaTimingFunction(name: .easeInEaseOut), CAMediaTimingFunction(name: .easeInEaseOut),
-                                     CAMediaTimingFunction(name: .linear)]
-            loop.add(blink, forKey: "blink")
-        }
-        let glide = CABasicAnimation(keyPath: "position.x")
-        glide.fromValue = 38
-        glide.toValue = Self.markWidth - 4
-        glide.duration = 1.1
-        glide.autoreverses = true
-        glide.repeatCount = .infinity
-        glide.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        cursor.add(glide, forKey: "glide")
     }
 }
 
@@ -1119,7 +1030,13 @@ final class AgentPaneTranscriptView: NSScrollView {
 
     /// Updates the rows at `changed` (appending new ones) and moves the rest.
     func apply(_ entries: [AgentPaneEntry], changed: IndexSet) {
-        let follow = isAtBottom || rows.isEmpty
+        // (Demo feedback 2026-12-12) A message the person just sent always brings the view down to it, even when an
+        // opened tool step above had scrolled the bottom out of view.
+        let sentNow = changed.contains { index in
+            guard index >= rows.count, index < entries.count, case .user = entries[index].kind else { return false }
+            return true
+        }
+        let follow = isAtBottom || rows.isEmpty || sentNow
         let width = rowWidth
         for index in changed.sorted() where index < entries.count {
             let entry = entries[index]
@@ -1157,8 +1074,11 @@ final class AgentPaneTranscriptView: NSScrollView {
         }
         row.onHeightChange = { [weak self, weak row] in
             guard let self, let row, let index = self.rows.firstIndex(where: { $0 === row }) else { return }
+            let follow = self.isAtBottom && index == self.rows.count - 1
             self.heights[index] = row.height(forWidth: self.rowWidth)
             self.place()
+            // A streaming last row keeps the bottom in view; opening a step higher up leaves the scroll where it is.
+            if follow { self.scrollToBottom() }
         }
         (row as? AgentPaneActivityRow)?.memory = expansion
         if let agent = row as? AgentPaneAgentRow {
@@ -1206,10 +1126,11 @@ final class AgentPaneTranscriptView: NSScrollView {
     }
 
     /// Shows the working mark with `phrase` (nil hides it).
-    func setWorking(phrase: String?, seconds: Int?) {
+    func setWorking(phrase: String?, seconds: Int?, waiting: Bool = false) {
         let follow = isAtBottom
         let hide = phrase == nil
-        if let phrase { working.show(phrase: phrase, seconds: seconds) }
+        working.isWaiting = waiting
+        if let phrase { working.show(phrase: phrase, seconds: waiting ? nil : seconds) }
         guard working.isHidden != hide else { return }
         working.isHidden = hide
         place()

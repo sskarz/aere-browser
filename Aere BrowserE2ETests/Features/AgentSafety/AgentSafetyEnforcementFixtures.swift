@@ -135,6 +135,8 @@ extension AgentSafetyE2ETests {
     /// `window.sendEvent` mouse-down on an NSButton starts AppKit's tracking loop, which waits for events that never
     /// come in the non-intrusive host.)
     func clickCard(_ identifier: String) async throws {
+        // (Simpler card) Read / Read and act are one "Allow" button now.
+        let identifier = ["aere.agentGrant.read", "aere.agentGrant.act"].contains(identifier) ? "aere.agentGrant.allow" : identifier
         let card = try await waitForCard()
         let window = try XCTUnwrap(card.window)
         let button = try XCTUnwrap(driver.findViews(identifier: identifier, in: window).first as? NSControl, "no \(identifier) on the card")
@@ -145,12 +147,24 @@ extension AgentSafetyE2ETests {
         button.performClick(nil)
     }
 
-    /// Answers the next card: optional scope button first, then the answer button.
+    /// Answers the next card. The card itself only offers Deny / Always allow / Allow; the gate's finer answers (read
+    /// only; once, this task, this session, always) are given through `answer(_:)`, so the gate's rules stay tested.
+    /// `identifier` read / act picks the level, `scope` once | task | session | always (default task).
     func answerCard(_ identifier: String, scope: String? = nil) async throws {
-        _ = try await waitForCard()
+        let card = try await waitForCard()
         try await Task.sleep(nanoseconds: 120_000_000)  // past the (short) guard delay
-        if let scope { try await clickCard("aere.agentGrant.scope.\(scope)") }
-        try await clickCard(identifier)
+        let level: AgentGrantLevel? = identifier == "aere.agentGrant.read" ? .read : identifier == "aere.agentGrant.act" ? .act : nil
+        if let level {
+            let chosen: AgentGrantScope = switch scope {
+            case "once": .once
+            case "session": .session
+            case "always": .folder
+            default: .task
+            }
+            card.answer(.allow(level: level, scope: chosen))
+        } else {
+            try await clickCard(identifier)
+        }
         _ = await waitUntil(timeout: 3) { self.safety.presenter.shownCard == nil || self.safety.presenter.shownCard !== nil }
     }
 

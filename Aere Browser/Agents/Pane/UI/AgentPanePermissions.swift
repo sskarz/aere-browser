@@ -24,10 +24,12 @@ enum AgentPanePermissionDefault: String, CaseIterable {
 
     var title: String {
         switch self {
+        // (Demo feedback 2026-12-12) The words agents themselves use for these modes, so Settings and the pane's
+        // permission pill read the same.
         case .auto: "Auto"
         case .acceptEdits: "Accept edits"
-        case .ask: "Ask first"
-        case .plan: "Plan only"
+        case .ask: "Manual"
+        case .plan: "Plan"
         case .agentDefault: "The agent's own default"
         }
     }
@@ -36,7 +38,7 @@ enum AgentPanePermissionDefault: String, CaseIterable {
         switch self {
         case .auto: "The agent's Auto mode: it works on its own and asks only when something is risky"
         case .acceptEdits: "Edits files on its own, asks before anything else"
-        case .ask: "Asks before it changes or runs anything"
+        case .ask: "Manual (some agents call it Default or Ask): asks before it changes or runs anything"
         case .plan: "Plans and reads, changes nothing"
         case .agentDefault: "Whatever the agent's own settings say"
         }

@@ -242,7 +242,7 @@ final class TidyTabsE2ETests: AereE2ETestCase {
             try addTodayTabs([("Only one", "https://one.example/")])
             let result = try await runTidy()
             XCTAssertEqual(result, .nothingToTidy)
-            XCTAssertEqual(try browser.rootView.pageNotice.message, "Nothing to tidy. Open at least two tabs in Today.")
+            XCTAssertEqual(try browser.rootView.pageNotice.message, "Nothing to group. Open at least two tabs in Today.")
             XCTAssertTrue(fakeAI.requests.isEmpty)
         }
     }
@@ -261,7 +261,7 @@ final class TidyTabsE2ETests: AereE2ETestCase {
             XCTAssertTrue(driver.pressElement(identifier: "aere.tidyTabsButton", in: win))
             XCTAssertTrue(try browser.tidy.isRunning)
             let status = try XCTUnwrap(driver.findView(identifier: "aere.tidyTabsStatus", in: win))
-            XCTAssertEqual(status.accessibilityValue() as? String, "Tidying…")
+            XCTAssertEqual(status.accessibilityValue() as? String, "Grouping…")
             XCTAssertFalse(status.isHiddenOrHasHiddenAncestor)
             XCTAssertTrue(broom.isHidden, "The broom gives way to the status")
             let before = try todaySnapshot()
@@ -294,9 +294,9 @@ final class TidyTabsE2ETests: AereE2ETestCase {
             try addTodayTabs()
             let win = try window()
             XCTAssertTrue(AppCommand.allCases.contains(.tidyTabs))
-            XCTAssertEqual(AppCommand.tidyTabs.title, "Tidy Today Tabs")
+            XCTAssertEqual(AppCommand.tidyTabs.title, "Group Today Tabs")
             XCTAssertFalse(AppCommand.toolsMenuCommands.contains(.tidyTabs), "It has its own File menu item")
-            try runCommand("Tidy Today Tabs", in: try browser)
+            try runCommand("Group Today Tabs", in: try browser)
             let controller = try browser
             let done = await waitUntil { controller.tidy.applied == 1 }
             XCTAssertTrue(done)
@@ -307,7 +307,7 @@ final class TidyTabsE2ETests: AereE2ETestCase {
             // ⌃⌘T is the default key, rebindable like the others.
             XCTAssertEqual(BrowserShortcut.tidyTabs.defaultCombos, [KeyCombo("t", [.control, .command])])
             XCTAssertTrue(BrowserShortcut.all.contains(.tidyTabs))
-            XCTAssertEqual(BrowserShortcut.tidyTabs.menuTitle, "Tidy Today Tabs")
+            XCTAssertEqual(BrowserShortcut.tidyTabs.menuTitle, "Group Today Tabs")
             driver.sendKeyEquivalent(characters: "t", modifierFlags: [.control, .command], keyCode: 17, in: win)
             let again = await waitUntil { controller.tidy.applied == 2 }
             XCTAssertTrue(again, "⌃⌘T tidied again")
@@ -374,7 +374,7 @@ final class TidyTabsE2ETests: AereE2ETestCase {
             XCTAssertEqual(ws.items.count, itemCount, "The created folders are gone again")
             XCTAssertEqual(tabs.map { ObjectIdentifier($0.tab as AnyObject) }, tabObjects)
             XCTAssertNil(driver.findView(identifier: "aere.tidyUndoNotice", in: try window()))
-            XCTAssertEqual(try browser.rootView.pageNotice.message, "Tidy undone.")
+            XCTAssertEqual(try browser.rootView.pageNotice.message, "Grouping undone.")
         }
         try await scenario("TidyTabsSmokeE2ETests.testEditUndoThroughTheWindowUndoManager") {
             tidyFresh()
@@ -384,7 +384,7 @@ final class TidyTabsE2ETests: AereE2ETestCase {
             let win = try window()
             let manager = try XCTUnwrap(try browser.windowWillReturnUndoManager(win))
             XCTAssertTrue(manager.canUndo)
-            XCTAssertEqual(manager.undoActionName, "Tidy Tabs")
+            XCTAssertEqual(manager.undoActionName, "Group Tabs")
             manager.undo()
             XCTAssertEqual(try todaySnapshot(), before)
             XCTAssertFalse(manager.canUndo)
@@ -784,7 +784,7 @@ final class TidyTabsE2ETests: AereE2ETestCase {
             XCTAssertEqual(result, .timedOut)
             XCTAssertLessThan(Date().timeIntervalSince(started), 3)
             try assertUntouched(before)
-            XCTAssertEqual(try browser.rootView.pageNotice.message, "Tidy Tabs took too long. Nothing moved.")
+            XCTAssertEqual(try browser.rootView.pageNotice.message, "Group Tabs took too long. Nothing moved.")
         }
         try await scenario("AdversarialTidyTabsE2ETests.testPowerRestrictionDoesNotBlockAUserStartedRun") {
             tidyFresh()
@@ -837,7 +837,7 @@ final class TidyTabsE2ETests: AereE2ETestCase {
             let after = try todaySnapshot()
             try browser.undoTidy()
             XCTAssertEqual(try todaySnapshot(), after, "Nothing moved")
-            XCTAssertEqual(try browser.rootView.pageNotice.message, "Your tabs changed since. Couldn't undo the tidy.")
+            XCTAssertEqual(try browser.rootView.pageNotice.message, "Your tabs changed since. Couldn't undo the grouping.")
             XCTAssertNil(try browser.tidy.undoRecord)
             XCTAssertFalse(try browser.tidy.undoManager.canUndo)
         }

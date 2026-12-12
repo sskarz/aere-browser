@@ -74,30 +74,30 @@ extension NotificationsE2ETests {
         let session = try XCTUnwrap(browser.peek)
         _ = await waitForLoad(of: session.tab, title: "QA Notify")
         _ = await waitForPermission("granted", in: session.tab)
-        _ = try await js("notify('p', 'From Peek')", in: session.tab)
+        _ = try await js("notify('p', 'From Fold')", in: session.tab)
         _ = await waitUntil { sink.current.count == 1 }
         let peeked = try XCTUnwrap(sink.current.first)
         XCTAssertEqual(peeked.tabID, session.tab.id)
         let items = workspace.items.count
         XCTAssertTrue(sink.click(peeked.id))
         let reopened = await waitUntil { (try? self.browser.selectedTab?.state.url?.absoluteString) == origin + "/" }
-        XCTAssertTrue(reopened, "A Peek page's click opens the origin in a new tab")
+        XCTAssertTrue(reopened, "A Fold page's click opens the origin in a new tab")
         XCTAssertEqual(workspace.items.count, items + 1)
-        _ = try await js("notify('p2', 'From Peek again')", in: session.tab)
+        _ = try await js("notify('p2', 'From Fold again')", in: session.tab)
         _ = await waitUntil { sink.current.count == 1 }
         browser.dismissOverlay()
         let peekGone = await waitUntil { sink.current.isEmpty }
-        XCTAssertTrue(peekGone, "Closing Peek removed its notification")
+        XCTAssertTrue(peekGone, "Closing Fold removed its notification")
 
         let littleArc = try XCTUnwrap(AereAppController.shared.openLittleArc(url: fixtureURL("/qa12e/page")))
         _ = await waitForLoad(of: littleArc.tab, title: "QA Notify")
         _ = await waitForPermission("granted", in: littleArc.tab)
-        _ = try await js("notify('l', 'From Little Arc')", in: littleArc.tab)
+        _ = try await js("notify('l', 'From Paper Plane')", in: littleArc.tab)
         _ = await waitUntil { sink.current.count == 1 }
         XCTAssertEqual(sink.current.first?.tabID, littleArc.tab.id)
         littleArc.window?.close()
         let arcGone = await waitUntil { sink.current.isEmpty }
-        XCTAssertTrue(arcGone, "Closing Little Arc removed its notification")
+        XCTAssertTrue(arcGone, "Closing Paper Plane removed its notification")
 
         // Forged clicks (only an earlier launch's userInfo is trusted this far): loopback only, port 1 is closed.
         let before = workspace.items.count

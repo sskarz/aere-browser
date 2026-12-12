@@ -17,12 +17,12 @@ extension EaselsE2ETests {
 
         // A new Easel: a Today row, selected, its canvas in the page card.
         XCTAssertTrue(driver.pressElement(identifier: "aere.newEaselButton", in: window))
-        let easelID = try XCTUnwrap(browser.selectedEaselID, "The new Easel is selected")
-        XCTAssertEqual(workspace.items[easelID]?.section, .today, "A new Easel opens in Today, like a tab")
-        XCTAssertNotNil(driver.findView(identifier: "aere.easelRow.Easel", in: window))
+        let easelID = try XCTUnwrap(browser.selectedEaselID, "The new Sketchbook is selected")
+        XCTAssertEqual(workspace.items[easelID]?.section, .today, "A new Sketchbook opens in Today, like a tab")
+        XCTAssertNotNil(driver.findView(identifier: "aere.easelRow.Sketchbook", in: window))
         var canvas = try shownCanvas(in: window)
         XCTAssertEqual(canvas.easelID, easelID)
-        XCTAssertNil(browser.selectedTab, "No web page while the Easel is shown")
+        XCTAssertNil(browser.selectedTab, "No web page while the Sketchbook is shown")
 
         // Two text cards, typed into.
         XCTAssertTrue(driver.pressElement(identifier: "aere.easelAddTextButton", in: window))
@@ -78,7 +78,7 @@ extension EaselsE2ETests {
         let tab = try await openTabAndWait(fixtureURL("/easel-clip-target"))
         XCTAssertNil(driver.findView(identifier: "aere.easelCanvas", in: window), "The page replaces the canvas")
         XCTAssertNotNil(browser.selectedTab)
-        XCTAssertTrue(driver.pressElement(identifier: "aere.easelRow.Easel", in: window))
+        XCTAssertTrue(driver.pressElement(identifier: "aere.easelRow.Sketchbook", in: window))
         canvas = try shownCanvas(in: window)
         XCTAssertEqual(canvas.document, expected)
         XCTAssertNotNil((tab as? WebKitTab)?.webView, "The tab is only detached")
@@ -86,19 +86,19 @@ extension EaselsE2ETests {
         // Another Space and back.
         let other = try workspace.createSpace(name: "Elsewhere", theme: .blue)
         browser.switchToSpace(other.id)
-        XCTAssertNil(driver.findView(identifier: "aere.easelRow.Easel", in: window), "Easels belong to their Space")
+        XCTAssertNil(driver.findView(identifier: "aere.easelRow.Sketchbook", in: window), "Sketchbooks belong to their Space")
         browser.switchToSpace(home.id)
-        XCTAssertEqual(browser.selectedEaselID, easelID, "The Space remembers its selected Easel")
+        XCTAssertEqual(browser.selectedEaselID, easelID, "The Space remembers its selected Sketchbook")
         XCTAssertEqual(try shownCanvas(in: window).document, expected)
 
         // Saved, and back after a relaunch.
         let store = try XCTUnwrap(app.store)
         let saved = await waitUntilAsync { await store.storedEasels().first { $0.id == easelID }?.document == expected }
-        XCTAssertTrue(saved, "The Easel is saved in the easels table")
+        XCTAssertTrue(saved, "The Sketchbook is saved in the easels table")
         _ = relaunchSession(storageID: storageID, arguments: ["-AppleInterfaceStyle", "Light"])
         browser = try self.browser
         window = try mainWindow(of: browser)
-        XCTAssertEqual(browser.selectedEaselID, easelID, "Restored with the Easel selected")
+        XCTAssertEqual(browser.selectedEaselID, easelID, "Restored with the Sketchbook selected")
         canvas = try shownCanvas(in: window)
         XCTAssertEqual(canvas.document, expected)
         XCTAssertEqual(strokeCount(in: window), "1 stroke")
@@ -115,30 +115,30 @@ extension EaselsE2ETests {
 
         // Clip a page: there's no Easel yet, so one is made; the page stays selected.
         let tab = try await openTabAndWait(fixtureURL("/easel-clip-target"))
-        XCTAssertNil(driver.findView(identifier: "aere.clipToEaselButton", in: window), "Clip to Easel left the pill")
+        XCTAssertNil(driver.findView(identifier: "aere.clipToEaselButton", in: window), "Clip to Sketchbook left the pill")
         XCTAssertTrue(try clipSelectedPageToEasel(in: browser))
         var easelID: UUID?
         let clipped = await waitUntil(timeout: 5) {
             easelID = workspace.items.values.first { $0.kind == .easel }?.id
             return easelID.map { workspace.easelDocument($0).clips.count == 1 } ?? false
         }
-        XCTAssertTrue(clipped, "The clip lands in a new Easel")
+        XCTAssertTrue(clipped, "The clip lands in a new Sketchbook")
         let id = try XCTUnwrap(easelID)
         XCTAssertEqual(browser.selectedTabID, tab.id, "Clipping doesn't leave the page")
         let clip = try XCTUnwrap(workspace.easelDocument(id).clips.first)
-        XCTAssertEqual(clip.title, "Easel Clip Target")
+        XCTAssertEqual(clip.title, "Sketchbook Clip Target")
         XCTAssertEqual(clip.url, fixtureURL("/easel-clip-target").absoluteString)
         XCTAssertNotNil(clip.imageFile, "The clip carries a snapshot of the page (M15b: as a file)")
 
         // A second clip goes to the same (most recently used) Easel.
         let otherTab = try await openTabAndWait(fixtureURL("/easel-clip-other"))
-        XCTAssertTrue(try clipSelectedPageToEasel("Easel", in: browser))
+        XCTAssertTrue(try clipSelectedPageToEasel("Sketchbook", in: browser))
         let second = await waitUntil(timeout: 5) { workspace.easelDocument(id).clips.count == 2 }
         XCTAssertTrue(second)
         XCTAssertEqual(workspace.items.values.filter { $0.kind == .easel }.count, 1)
 
         // On the Easel: clicking the first clip focuses the tab that already shows it (no new tab).
-        XCTAssertTrue(driver.pressElement(identifier: "aere.easelRow.Easel", in: window))
+        XCTAssertTrue(driver.pressElement(identifier: "aere.easelRow.Sketchbook", in: window))
         let canvas = try XCTUnwrap(driver.findView(identifier: "aere.easelCanvas", in: window) as? EaselCanvasView)
         XCTAssertEqual(canvas.document.clips.count, 2)
         let firstCard = try XCTUnwrap(driver.findView(identifier: "aere.easelClipCard.0", in: window))
@@ -151,23 +151,23 @@ extension EaselsE2ETests {
 
         // With that tab closed, the clip opens the page again.
         browser.closeTab(id: tab.id)
-        XCTAssertTrue(driver.pressElement(identifier: "aere.easelRow.Easel", in: window))
+        XCTAssertTrue(driver.pressElement(identifier: "aere.easelRow.Sketchbook", in: window))
         let card = try XCTUnwrap(driver.findView(identifier: "aere.easelClipCard.0", in: window))
         driver.clickInWindow(at: windowCenter(of: card), in: window)
         let reopened = try XCTUnwrap(browser.selectedTab)
         XCTAssertNotEqual(reopened.id, tab.id)
-        let loaded = await waitForLoad(of: reopened, title: "Easel Clip Target")
+        let loaded = await waitForLoad(of: reopened, title: "Sketchbook Clip Target")
         XCTAssertTrue(loaded, "The clip opened its page")
         XCTAssertEqual(browser.selectedTabID, reopened.id)
         _ = otherTab
 
         // Dragging a clip moves it instead of opening it.
-        XCTAssertTrue(driver.pressElement(identifier: "aere.easelRow.Easel", in: window))
+        XCTAssertTrue(driver.pressElement(identifier: "aere.easelRow.Sketchbook", in: window))
         let dragCard = try XCTUnwrap(driver.findView(identifier: "aere.easelClipCard.1", in: window))
         let origin = dragCard.frame.origin
         let from = windowCenter(of: dragCard)
         driver.dragPath(from: from, to: NSPoint(x: from.x - 80, y: from.y - 40), in: window)
-        XCTAssertNotNil(browser.selectedEaselID, "Still on the Easel")
+        XCTAssertNotNil(browser.selectedEaselID, "Still on the Sketchbook")
         let movedClip = workspace.easelDocument(id).clips[1]
         XCTAssertEqual(movedClip.x, Double(origin.x) - 80, accuracy: 1)
         XCTAssertEqual(movedClip.y, Double(origin.y) + 40, accuracy: 1)
@@ -175,7 +175,7 @@ extension EaselsE2ETests {
         // Delete the Easel from its context menu: gone from the sidebar and the store.
         try chooseMenuItem("aere.menu.deleteEasel", for: .item(id), in: browser)
         XCTAssertNil(workspace.items[id])
-        XCTAssertNil(driver.findView(identifier: "aere.easelRow.Easel", in: window))
+        XCTAssertNil(driver.findView(identifier: "aere.easelRow.Sketchbook", in: window))
         let store = try XCTUnwrap(app.store)
         let gone = await waitUntilAsync { await store.storedEasels().isEmpty }
         XCTAssertTrue(gone)

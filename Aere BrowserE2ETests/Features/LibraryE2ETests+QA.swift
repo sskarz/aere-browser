@@ -81,7 +81,7 @@ extension LibraryE2ETests {
             let archived = try await isArchived(easel, in: browser)
             let listed = row(.easels, easel, in: window) != nil
             // Either the row went away because the Easel is really gone, or it is still listed because it is still stored.
-            XCTAssertEqual(listed, archived, "The Library shows the Easel exactly while it is stored")
+            XCTAssertEqual(listed, archived, "The Library shows the Sketchbook exactly while it is stored")
             browser.dismissOverlay()
         }
 
@@ -105,7 +105,7 @@ extension LibraryE2ETests {
 
             if row(.easels, easel, in: window) != nil { try clickRow(.easels, easel, in: window) }
             _ = await waitUntil(timeout: 2) { browser.selectedItemID == easel }
-            XCTAssertEqual(browser.selectedItemID, easel, "A live Easel is opened, not reported gone")
+            XCTAssertEqual(browser.selectedItemID, easel, "A live Sketchbook is opened, not reported gone")
             XCTAssertNil(browser.libraryCard)
             XCTAssertNotNil(workspace.items[easel])
             XCTAssertEqual(workspace.items[easel]?.title, "Back again")
@@ -153,11 +153,11 @@ extension LibraryE2ETests {
             // Created in the background (another window): it is listed.
             let created = workspace.newEasel(in: browser.currentSpace)
             let appeared = await waitUntil(timeout: 5) { self.row(.easels, created.id, in: window) != nil }
-            XCTAssertTrue(appeared, "A new Easel shows up")
+            XCTAssertTrue(appeared, "A new Sketchbook shows up")
             // Renamed: the new title is shown.
             try workspace.renameEasel(first, to: "Renamed once")
             let renamed = await waitUntil(timeout: 5) { self.row(.easels, first, in: window)?.accessibilityLabel() == "Renamed once" }
-            XCTAssertTrue(renamed, "A renamed Easel shows its new title")
+            XCTAssertTrue(renamed, "A renamed Sketchbook shows its new title")
             // Search on the new title finds it.
             card.setSearch("renamed once")
             XCTAssertEqual(card.shownCount, 1)
@@ -165,7 +165,7 @@ extension LibraryE2ETests {
             // Deleted: the row is gone and its search count drops.
             browser.deleteEasel(created.id)
             let gone = await waitUntil(timeout: 5) { self.row(.easels, created.id, in: window) == nil }
-            XCTAssertTrue(gone, "A deleted Easel leaves the list")
+            XCTAssertTrue(gone, "A deleted Sketchbook leaves the list")
             XCTAssertEqual(tabCount(.easels, in: window), 1)
             // A new Note and a new Space appear in their sections.
             let note = try seedNote("Fresh note\nbody", in: browser)
@@ -232,7 +232,7 @@ extension LibraryE2ETests {
             let work = try workspace.createProfile(name: "Work")
             let space = try workspace.createSpace(name: "Work Space", theme: .blue, profileID: work.id)
             browser.switchToSpace(space.id)
-            let easel = try seedEasel("Work Easel", in: browser)
+            let easel = try seedEasel("Work Sketchbook", in: browser)
             let capture = try seedCapture("Work capture", in: browser)
             let file = try XCTUnwrap(workspace.captures).fileURL(profileID: work.id, id: capture.id)
             XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
@@ -295,7 +295,7 @@ extension LibraryE2ETests {
             browser = try self.browser
             workspace = try self.workspace
             let card = try await openLibrary(browser, in: window)
-            XCTAssertEqual(Set(card.content.easels.map(\.id)), [keeper], "Only the kept Easel is left")
+            XCTAssertEqual(Set(card.content.easels.map(\.id)), [keeper], "Only the kept Sketchbook is left")
             XCTAssertEqual(card.content.notes.count, 0)
             XCTAssertEqual(card.content.captures.map(\.id), [other.id])
             XCTAssertEqual(captureFiles(profileID: profileID).count, 2)
@@ -384,7 +384,7 @@ extension LibraryE2ETests {
             let window = relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
             let normal = try browser
             let engine = try XCTUnwrap(try normal.engine as? WebKitTabEngine)
-            let easel = try seedEasel("Secret Easel", in: normal)
+            let easel = try seedEasel("Secret Sketchbook", in: normal)
             try seedNote("Secret Note\nbody", in: normal)
             try seedCapture("Secret capture", in: normal)
             AereSettings.shared.setLibrarySection(LibrarySection.easels.rawValue)  // a remembered section from a normal window
@@ -431,12 +431,12 @@ extension LibraryE2ETests {
             let browser = try browser
             let workspace = try workspace
             let home = browser.currentSpace
-            let homeEasel = try seedEasel("Home Easel", in: browser)
+            let homeEasel = try seedEasel("Home Sketchbook", in: browser)
             let homeCapture = try seedCapture("Home capture", in: browser)
             let work = try workspace.createProfile(name: "Work")
             let workSpace = try workspace.createSpace(name: "Work Space", theme: .blue, profileID: work.id)
             browser.switchToSpace(workSpace.id)
-            let workEasel = try seedEasel("Work Easel", in: browser)
+            let workEasel = try seedEasel("Work Sketchbook", in: browser)
             let workNote = try seedNote("Work Note\nbody", in: browser)
             let workCapture = try seedCapture("Work capture", in: browser)
             try await archive(workNote, in: browser)
@@ -476,7 +476,7 @@ extension LibraryE2ETests {
         try pngData().write(to: orphanPicture)
 
         // An Easel with 5,000 strokes and 5,000 cards, odd point arrays and absurd coordinates.
-        let easel = try seedEasel("Heavy Easel", in: browser)
+        let easel = try seedEasel("Heavy Sketchbook", in: browser)
         var document = EaselDocument()
         for index in 0..<5_000 {
             let big = Double(index % 3 == 0 ? Double.greatestFiniteMagnitude : Double(index))
@@ -486,7 +486,7 @@ extension LibraryE2ETests {
         document.strokes.append(.init(points: [], pressures: nil))
         document.strokes.append(.init(points: [1], pressures: nil))
         workspace.updateEasel(easel, document: document)
-        let empty = try seedEasel("Empty Easel", in: browser)
+        let empty = try seedEasel("Empty Sketchbook", in: browser)
 
         let card = try await openLibrary(browser, in: window)
         choose(.captures, in: window)
@@ -545,7 +545,7 @@ extension LibraryE2ETests {
             XCTAssertNotNil(browser.peek)
             browser.showLibrary()
             XCTAssertNotNil(browser.libraryCard)
-            XCTAssertNil(browser.peek, "One overlay at a time: the Library replaces the Peek, as every other card does")
+            XCTAssertNil(browser.peek, "One overlay at a time: the Library replaces the Fold, as every other card does")
             browser.showLibrary()
             XCTAssertNil(browser.libraryCard)
         }

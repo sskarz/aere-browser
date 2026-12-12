@@ -263,7 +263,7 @@ extension MotionE2ETests {
         browser.showPeek(fixtureURL("/peek-target"))
         let session = try XCTUnwrap(browser.peek)
         let overlay = try XCTUnwrap(root.overlay)
-        XCTAssertEqual(AereMotion.startedByKind[.peekIn], peeksBefore + 1, "a Peek uses its own, bigger blend")
+        XCTAssertEqual(AereMotion.startedByKind[.peekIn], peeksBefore + 1, "a Fold uses its own, bigger blend")
         XCTAssertNotNil(driver.findView(identifier: "aere.peekOverlay", in: window))
         XCTAssertEqual(scale(session.card.layer), 0.94, accuracy: 0.01)
         XCTAssertEqual(opacity(overlay.layer), 0, accuracy: 0.01)

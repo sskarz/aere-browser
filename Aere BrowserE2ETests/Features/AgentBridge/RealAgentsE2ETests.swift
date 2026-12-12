@@ -224,7 +224,7 @@ final class RealAgentsE2ETests: AereE2ETestCase {
             // A grant card: the scenario's answer after the guard.
             if let card = AgentSafety.shared?.presenter.shownCard {
                 if grantSeenAt == nil { grantSeenAt = Date() }
-                let identifier = grant == .deny ? "aere.agentGrant.deny" : "aere.agentGrant.read"
+                let identifier = grant == .deny ? "aere.agentGrant.deny" : "aere.agentGrant.allow"
                 if Date().timeIntervalSince(grantSeenAt!) > 0.6 {
                     let pressed = grantByRealClick ? clickReally(identifier, on: card) : press(identifier, on: card)
                     if pressed || (grant == .allowRead && press("aere.agentGrant.act", on: card)) {

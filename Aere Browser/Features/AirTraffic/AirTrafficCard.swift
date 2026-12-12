@@ -61,7 +61,7 @@ final class AirTrafficCard: OverlayCardView {
 
     let patternBox = ScribbleFieldBox(identifier: "aere.atcPatternInput", placeholder: "Host, address prefix or regex")
     let kindPicker = ScribbleMenuButton(identifier: "aere.atcMatchKindPicker", title: "Host ▾")
-    let targetPicker = ScribbleMenuButton(identifier: "aere.atcTargetPicker", title: "→ Little Arc ▾")
+    let targetPicker = ScribbleMenuButton(identifier: "aere.atcTargetPicker", title: "→ Paper Plane ▾")
     private(set) var addButton: ScribbleNSButton!
     let errorBanner = ScribbleBanner(identifier: "aere.atcErrorBanner")
     private let rulesCaption = ScribbleLabels.body("Rules — the first match wins", size: 11, weight: .semibold)
@@ -75,7 +75,7 @@ final class AirTrafficCard: OverlayCardView {
     static let visibleListRows = 6
     private(set) var rows: [ATCRuleRowView] = []
     private let fallbackCaption = ScribbleLabels.body("Other links open in", size: 12, swatch: .ink, weight: .medium)
-    let fallbackPicker = ScribbleMenuButton(identifier: "aere.atcFallbackPicker", title: "Little Arc ▾")
+    let fallbackPicker = ScribbleMenuButton(identifier: "aere.atcFallbackPicker", title: "Paper Plane ▾")
     /// (M15b) "Also route links clicked inside Aere".
     let inAppLinksToggle: ScribbleToggle
     private let inAppLinksLabel = ScribbleLabels.body("Also route links clicked inside Aere (new-tab links to another site)",
@@ -90,7 +90,7 @@ final class AirTrafficCard: OverlayCardView {
         self.spacesProvider = spacesProvider
         inAppLinksToggle = ScribbleToggle(identifier: "aere.atcInAppLinksToggle", label: "Route Links Clicked Inside Aere",
                                           isOn: atc.routesInAppLinks)
-        super.init(identifier: "aere.atcRulesCard", title: "Air Traffic Control")
+        super.init(identifier: "aere.atcRulesCard", title: "Flight Paths")
         inAppLinksToggle.target = self
         inAppLinksToggle.action = #selector(inAppLinksToggled(_:))
         inAppLinksLabel.maximumNumberOfLines = 2
@@ -124,7 +124,7 @@ final class AirTrafficCard: OverlayCardView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     private func name(of spaceID: UUID?) -> String {
-        guard let spaceID else { return "Little Arc" }
+        guard let spaceID else { return "Paper Plane" }
         return spacesProvider().first { $0.id == spaceID }?.name ?? "Deleted Space"
     }
 
@@ -141,7 +141,7 @@ final class AirTrafficCard: OverlayCardView {
     /// "Little Arc" then every Space; identifiers `<prefix>.littleArc` and `<prefix>.<Space name>`.
     private func spaceMenu(prefix: String, select: @escaping (AirTrafficCard, UUID?) -> Void) -> NSMenu {
         let menu = NSMenu()
-        menu.addAction("Little Arc", "\(prefix).littleArc") { [weak self] in
+        menu.addAction("Paper Plane", "\(prefix).littleArc") { [weak self] in
             guard let self else { return }
             select(self, nil)
         }

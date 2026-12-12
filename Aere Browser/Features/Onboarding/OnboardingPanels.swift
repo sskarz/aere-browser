@@ -262,6 +262,36 @@ protocol OnboardingExtraRow: AnyObject {
     func height(forWidth width: CGFloat) -> CGFloat
     /// Onboarding ended (after the first-run browser window opened); `completed` false when skipped.
     func onboardingDidFinish(completed: Bool)
+    /// (2026-12-12) True when this row's choice adds the agents step after Customize.
+    var wantsAgentsStep: Bool { get }
+    /// Called whenever the row's choice changes (the window updates its steps).
+    var onChange: (() -> Void)? { get set }
+}
+
+extension OnboardingExtraRow {
+    var wantsAgentsStep: Bool { false }
+    var onChange: (() -> Void)? { get { nil } set {} }
+}
+
+/// (2026-12-12, Sanskar: "when toggling for AI Agents to be set up, there should be another onboarding screen after
+/// that to actually get that set up and configured … if users don't select it then they skip that screen.") The
+/// agents step's panel, made by `OnboardingAgentsStepFactory.make` (set by `AgentSettingsFeature.install()`, so
+/// Onboarding needn't know Agents).
+@MainActor
+protocol OnboardingAgentsStep: AnyObject {
+    var view: NSView { get }
+    /// The step is about to show (it looks for agents).
+    func willShow()
+    /// Next was pressed: connect what the person picked, then call `done` (the tour moves on). While it works the
+    /// window's Next is disabled and says "Connecting…".
+    func commit(_ done: @escaping () -> Void)
+    /// Onboarding ended; `completed` false when skipped.
+    func onboardingDidFinish(completed: Bool)
+}
+
+@MainActor
+enum OnboardingAgentsStepFactory {
+    static var make: (() -> OnboardingAgentsStep)?
 }
 
 final class OnboardingCustomizePanel: NSView, NSTextFieldDelegate {

@@ -135,4 +135,57 @@ extension AgentPaneE2ETests {
         paneClick(try paneFind("aere.agentPane.external.stop.0", in: window), in: window)
         XCTAssertTrue(controller.isAgentPaneOpen)
     }
+
+    /// (2026-12-12) The agent opens a page "in a new tab" (signed-in sessions off: the separate agent window, behind
+    /// others): the Watch chip stays, follows the agent to its new tab, and a press shows that tab in the pane. While
+    /// the person watches the earlier page, Watch moves with the agent too.
+    func testPaneWatchChipFollowsTheAgentToANewTab() async throws {
+        let rig = paneRig()
+        fixtureServer.registerRoute("/pane/agent-next") { _ in .html("""
+            <!doctype html><html><head><meta charset="utf-8"><title>Next Page</title></head><body><p>next</p></body></html>
+            """) }
+        fixtureServer.registerRoute("/pane/agent-third") { _ in .html("""
+            <!doctype html><html><head><meta charset="utf-8"><title>Third Page</title></head><body><p>third</p></body></html>
+            """) }
+        let (controller, window) = try paneWindow()
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let pane = try paneView(controller)
+        let sessionID = try XCTUnwrap(controller.agentPaneController.chat?.openSessionID)
+        let session = try XCTUnwrap(AgentSessionManager.shared.sessions[sessionID])
+        XCTAssertFalse(session.usesSignedInSessions, "the agent's own profile and window")
+        let first = try await paneAgentTab(session)
+        _ = await waitUntil(timeout: 3) { pane.showsTabs }
+        let watchTab = try XCTUnwrap(try paneFind("aere.agentPane.watchTab", in: window) as? ScribbleNSButton)
+        _ = await waitUntil(timeout: 2) { watchTab.title == "Agent Work" }
+        XCTAssertEqual(watchTab.title, "Agent Work")
+
+        // A new tab: the chip stays and names the new page.
+        _ = try await session.navigate(fixtureURL("/pane/agent-next").absoluteString, tab: nil, newTab: true)
+        let next = try XCTUnwrap(session.liveTabs.last)
+        XCTAssertFalse(next.id == first.id)
+        _ = await waitUntil(timeout: 10) { next.state.title == "Next Page" && !next.state.isLoading }
+        let followed = await waitUntil(timeout: 3) { pane.showsTabs && !watchTab.isHidden && watchTab.title == "Next Page" }
+        XCTAssertTrue(followed, "the Watch chip follows the agent's new tab (shown \(pane.showsTabs), title \(watchTab.title))")
+        XCTAssertEqual(controller.agentPaneController.chatAgentTabID, next.id)
+
+        // A press shows that tab, live, in the pane.
+        paneClick(watchTab, in: window)
+        XCTAssertTrue(controller.agentPaneController.isWatching)
+        let nextWeb = try XCTUnwrap(next.webView)
+        XCTAssertTrue(controller.agentPaneController.watchedWebView === nextWeb, "the agent's current tab, not the earlier one")
+        XCTAssertTrue(nextWeb.superview === pane.watchPane)
+
+        // Watching, the agent opens yet another tab: Watch moves with it, and the page it left goes home.
+        _ = try await session.navigate(fixtureURL("/pane/agent-third").absoluteString, tab: nil, newTab: true)
+        let third = try XCTUnwrap(session.liveTabs.last)
+        _ = await waitUntil(timeout: 10) { third.state.title == "Third Page" && !third.state.isLoading }
+        let moved = await waitUntil(timeout: 3) {
+            controller.agentPaneController.watchedWebView === third.webView && watchTab.title == "Third Page"
+        }
+        XCTAssertTrue(moved, "Watch follows the agent to its new tab")
+        XCTAssertTrue(controller.agentPaneController.isWatching)
+        XCTAssertFalse(nextWeb.superview === pane.watchPane, "the earlier page was given back")
+        paneClick(try paneFind("aere.agentPane.chatTab", in: window), in: window)
+        XCTAssertFalse(controller.agentPaneController.isWatching)
+    }
 }

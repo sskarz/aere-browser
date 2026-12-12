@@ -548,7 +548,7 @@ final class AuditsE2ETests: AereE2ETestCase {
             }
             pressEscape(in: window)
             let peekClosed = await waitUntil { self.driver.findView(identifier: "aere.peekOverlay", in: window) == nil }
-            XCTAssertTrue(peekClosed, "Esc closes Peek")
+            XCTAssertTrue(peekClosed, "Esc closes Fold")
 
             // Command Bar with a few rows.
             XCTAssertTrue(driver.sendKeyEquivalent(characters: "t", modifierFlags: .command, in: window))
@@ -745,7 +745,7 @@ final class AuditsE2ETests: AereE2ETestCase {
         XCTAssertTrue(forwardEnabled, "Forward is enabled after going back")
         XCTAssertTrue(driver.pressElement(identifier: "aere.peekForwardButton", in: window))
         let peekForward = await waitUntil { peekTab.state.url?.path == "/page-b" && !peekTab.state.isLoading }
-        XCTAssertTrue(peekForward, "Peek's Forward goes forward")
+        XCTAssertTrue(peekForward, "Fold's Forward goes forward")
         escape(window)
         _ = await waitUntil { browser.peek == nil }
 
@@ -759,7 +759,7 @@ final class AuditsE2ETests: AereE2ETestCase {
         _ = await waitUntil { littleArc.tab.state.url?.path == "/page-a" && !littleArc.tab.state.isLoading }
         XCTAssertTrue(driver.pressElement(identifier: "aere.littleArcForwardButton", in: panel))
         let arcForward = await waitUntil { littleArc.tab.state.url?.path == "/page-b" && !littleArc.tab.state.isLoading }
-        XCTAssertTrue(arcForward, "Little Arc's Forward goes forward")
+        XCTAssertTrue(arcForward, "Paper Plane's Forward goes forward")
         panel.close()
         XCTAssertFalse(NSApp.isActive)
     }

@@ -37,10 +37,10 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(text.contains("A: You said: hello pane."), text)
         XCTAssertTrue(pane.composer.string.isEmpty, "the composer empties after sending")
         XCTAssertLessThan(chat.flushCount, chat.chunkCount, "chunks are drawn per frame, not one redraw each")
-        // The default chip: this tab's title and address only.
+        // The default chip, This page: the page's title and address, and its text with the first message about it.
         XCTAssertTrue(client.allSentText.contains("Pane Fixture"))
         XCTAssertTrue(client.allSentText.contains(fixtureURL("/pane/page").absoluteString))
-        XCTAssertFalse(client.allSentText.contains("quick brown fox"), "no page text unless asked")
+        XCTAssertTrue(client.allSentText.contains("quick brown fox"), "the page's text goes with the first message about it")
         _ = page
 
         // ⇧Return makes a new line, Return sends.
@@ -168,12 +168,15 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(try paneFind("aere.agentPane.chip.page", in: window).accessibilityValue() as? String, "on")
         XCTAssertFalse(controller.agentPaneController.visibleChips.contains(.history), "no history chip unless allowed for this agent")
         XCTAssertNil(try paneOpenMenu("add", in: window).row("aere.agentPane.chip.history"))
-        for kind in ["pageText", "selection", "tabs"] {
-            let chip = try paneFind("aere.agentPane.chip.\(kind)", in: window)
-            XCTAssertEqual(chip.accessibilityValue() as? String, "off")
-            paneClick(chip, in: window)
-            XCTAssertEqual(chip.accessibilityValue() as? String, "on")
-        }
+        // All tabs from the add menu; the selection from the page (the selection popup's Ask hands it to the pane).
+        let tabsChip = try paneFind("aere.agentPane.chip.tabs", in: window)
+        XCTAssertEqual(tabsChip.accessibilityValue() as? String, "off")
+        paneClick(tabsChip, in: window)
+        XCTAssertEqual(tabsChip.accessibilityValue() as? String, "on")
+        pane.closeMenu()
+        controller.agentPaneController.attachSelection("The quick brown fox reads the agent pane fixture.",
+                                                       url: fixtureURL("/pane/page").absoluteString, title: "Pane Fixture")
+        XCTAssertEqual(pane.composerCard.tokens.map(\.kind), [.page, .selection, .tabs])
         await paneSnapshot(window, "agent-pane-chips")
         try await paneSend("with context", controller: controller, window: window)
         _ = await paneWaitTurn(controller)
@@ -184,15 +187,17 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(sent.contains("hunter2secret"), "never a typed password")
         XCTAssertFalse(sent.contains("1 Infinite Loop"), "never a typed form value")
         XCTAssertTrue(paneTranscriptText(controller).contains("A: You said: with context."), paneTranscriptText(controller))
-        // The one-message chips switched themselves off; the tab chip stays.
-        for kind in ["pageText", "selection", "tabs"] {
-            XCTAssertEqual(try paneFind("aere.agentPane.chip.\(kind)", in: window).accessibilityValue() as? String, "off")
-        }
+        // The one-message chips switched themselves off (the selection is gone); This page stays.
+        XCTAssertEqual(pane.composerCard.tokens.map(\.kind), [.page])
+        XCTAssertFalse(controller.agentPaneController.visibleChips.contains(.selection))
+        XCTAssertEqual(try paneFind("aere.agentPane.chip.tabs", in: window).accessibilityValue() as? String, "off")
         XCTAssertEqual(try paneFind("aere.agentPane.chip.page", in: window).accessibilityValue() as? String, "on")
+        pane.closeMenu()
         // One audit row: kinds and byte counts, not the text.
         let row = try XCTUnwrap(AgentPaneContext.auditedRows.last)
         XCTAssertTrue(row.action.hasPrefix("pane context: "), row.action)
-        XCTAssertTrue(row.action.contains("pageText("))
+        XCTAssertTrue(row.action.contains("page("))
+        XCTAssertTrue(row.action.contains("selection("))
         XCTAssertFalse(row.action.contains("quick brown fox"))
         XCTAssertEqual(row.sessionID, controller.agentPaneController.chat?.openSessionID)
 
@@ -206,7 +211,7 @@ extension AgentPaneE2ETests {
         try await paneSend("second", controller: controller, window: window)
         _ = await paneWaitTurn(controller)
         XCTAssertEqual(client.prompts.count, before + 1)
-        XCTAssertEqual(client.prompts.last?.count, 2, "message + this tab")
+        XCTAssertEqual(client.prompts.last?.count, 2, "message + this page (its text went once already)")
 
         // History appears once Settings allows it for this agent.
         AgentPaneContext.setHistoryAllowed(true, for: .claude)

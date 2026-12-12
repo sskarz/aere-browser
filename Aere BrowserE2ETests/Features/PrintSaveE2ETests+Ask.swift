@@ -371,7 +371,7 @@ extension PrintSaveE2ETests {
         count = browser.pageOutputCount
         pressPrint(in: window)
         outcome = await waitForOutcome(after: count, in: browser)
-        XCTAssertEqual(engine.printRequests.last?.tabID, peekTab.id, "⌘P with a Peek open prints the Peek")
+        XCTAssertEqual(engine.printRequests.last?.tabID, peekTab.id, "⌘P with a Fold open prints the Fold")
         XCTAssertTrue(driver.pressElement(identifier: "aere.peekCloseButton", in: window))
         _ = await waitUntil { browser.peek == nil }
 
@@ -382,7 +382,7 @@ extension PrintSaveE2ETests {
         AereAppController.shared.perform(.print)
         outcome = await waitForOutcome(after: count, in: browser)
         XCTAssertEqual(outcome, .printed)
-        XCTAssertNotEqual(engine.printRequests.last?.tabID, littleArc.tab.id, "Little Arc has no page commands (documented)")
+        XCTAssertNotEqual(engine.printRequests.last?.tabID, littleArc.tab.id, "Paper Plane has no page commands (documented)")
         littleArc.window?.close()
 
         // Incognito: no history, no download rows.

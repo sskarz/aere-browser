@@ -24,7 +24,7 @@ nonisolated enum LibrarySection: String, CaseIterable, Sendable {
         switch self {
         case .downloads: "Downloads"
         case .readingList: "Reading List"
-        case .easels: "Easels"
+        case .easels: "Sketchbooks"
         case .notes: "Notes"
         case .highlights: "Highlights"
         case .captures: "Captures"
@@ -37,7 +37,7 @@ nonisolated enum LibrarySection: String, CaseIterable, Sendable {
         switch self {
         case .downloads: "Nothing downloaded yet. Files you download show up here."
         case .readingList: "Nothing to read later. Right-click a page and choose Add to Reading List."
-        case .easels: "No Easels yet. A new Easel starts at the top of Today."
+        case .easels: "No Sketchbooks yet. A new Sketchbook starts at the top of Today."
         case .notes: "No Notes yet. ⌃⌘N starts one."
         case .highlights: "No highlights yet. Select text on a page, then right-click ▸ Highlight."
         case .captures: "No captures yet. ⇧⌘2 captures part of a page."

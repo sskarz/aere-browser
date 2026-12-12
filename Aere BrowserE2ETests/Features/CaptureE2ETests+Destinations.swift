@@ -23,19 +23,19 @@ extension CaptureE2ETests {
         let peekView = try webView(of: session.tab)
 
         let picture = try await captureRegion(in: browser, window: window, webView: peekView)
-        XCTAssertNotNil(browser.peek, "The Peek is still open")
+        XCTAssertNotNil(browser.peek, "The Fold is still open")
         XCTAssertEqual(picture.sourceURL?.path(), "/capture/blocks")
-        XCTAssertEqual(picture.title, "Peeked", "The picture is of the Peek's page")
+        XCTAssertEqual(picture.title, "Peeked", "The picture is of the Fold's page")
         let rep = try bitmap(of: picture.rendered.png)
         let scale = Double(rep.pixelsWide) / 230
-        XCTAssertTrue(try pixel(rep, x: Int(110 * scale), y: Int(70 * scale), is: 0xFFA500), "The Peek's orange block, not the page under it")
+        XCTAssertTrue(try pixel(rep, x: Int(110 * scale), y: Int(70 * scale), is: 0xFFA500), "The Fold's orange block, not the page under it")
         XCTAssertNotNil(driver.findView(identifier: "aere.captureCard", in: window))
         // Esc closes the card first, then the Peek.
         driver.pressKey("\u{1b}", keyCode: 53, in: window)
         XCTAssertNil(browser.capture.card, "Esc closes the capture card")
-        XCTAssertNotNil(browser.peek, "…and not the Peek")
+        XCTAssertNotNil(browser.peek, "…and not the Fold")
         driver.pressKey("\u{1b}", keyCode: 53, in: window)
-        XCTAssertNil(browser.peek, "The next Esc closes the Peek")
+        XCTAssertNil(browser.peek, "The next Esc closes the Fold")
     }
 
     func partCaptureInASplitViewIsOfTheFocusedPane() async throws {
@@ -171,7 +171,7 @@ extension CaptureE2ETests {
 
         // 1. A new Easel from the picker.
         var picture = try await captureRegion(in: browser, window: window, webView: webView)
-        XCTAssertEqual(pickerItems("aere.captureEaselPicker", in: window), ["aere.captureEaselPicker.new"], "No Easel yet")
+        XCTAssertEqual(pickerItems("aere.captureEaselPicker", in: window), ["aere.captureEaselPicker.new"], "No Sketchbook yet")
         var finished = browser.capture.finishedCount
         try choose("aere.captureEaselPicker.new", inPicker: "aere.captureEaselPicker", in: window)
         var outcome = await waitForCaptureOutcome(after: finished, in: browser)
@@ -237,7 +237,7 @@ extension CaptureE2ETests {
         workspace.easelImages?.drain()
         let tallURL = try XCTUnwrap(workspace.easelImageURL(easelID: secondEasel, fileName: try XCTUnwrap(tallClip.imageFile)))
         let tallRep = try bitmap(of: try Data(contentsOf: tallURL))
-        print("CAPTURE-METRIC page capture \(picture.rendered.pixelWidth)x\(picture.rendered.pixelHeight) -> Easel picture \(tallRep.pixelsWide)x\(tallRep.pixelsHigh)")
+        print("CAPTURE-METRIC page capture \(picture.rendered.pixelWidth)x\(picture.rendered.pixelHeight) -> Sketchbook picture \(tallRep.pixelsWide)x\(tallRep.pixelsHigh)")
         XCTAssertLessThanOrEqual(tallRep.pixelsWide, 1_280)
         XCTAssertLessThanOrEqual(try Data(contentsOf: tallURL).count, EaselImageStore.maxImageBytes)
         XCTAssertEqual(Double(tallRep.pixelsHigh) / Double(tallRep.pixelsWide),
@@ -279,12 +279,12 @@ extension CaptureE2ETests {
         XCTAssertTrue(loaded)
         let webView = try self.webView(of: tab)
 
-        XCTAssertFalse(incognito.availableCommands.contains(.captureToEasel), "Capture to Easel isn't offered")
+        XCTAssertFalse(incognito.availableCommands.contains(.captureToEasel), "Capture to Sketchbook isn't offered")
         for command in [AppCommand.captureRegion, .captureWholePage, .captureToClipboard] {
             XCTAssertTrue(incognito.availableCommands.contains(command), "\(command.title) is offered in incognito")
         }
         incognito.run(.captureToEasel)
-        XCTAssertEqual(incognito.capture.lastOutcome, .refused(.failed("Incognito windows have no Easels.")))
+        XCTAssertEqual(incognito.capture.lastOutcome, .refused(.failed("Incognito windows have no Sketchbooks.")))
         XCTAssertNil(incognito.capture.overlay)
 
         // A region capture works, with no Easel buttons on the card.
@@ -296,13 +296,13 @@ extension CaptureE2ETests {
         let outcome = await waitForCaptureOutcome(after: finished, in: incognito)
         XCTAssertNotNil(outcome)
         XCTAssertNotNil(driver.findView(identifier: "aere.captureCard", in: window))
-        XCTAssertNil(driver.findView(identifier: "aere.captureEaselButton", in: window), "No Easel button")
-        XCTAssertNil(driver.findView(identifier: "aere.captureEaselPicker", in: window), "No Easel picker")
+        XCTAssertNil(driver.findView(identifier: "aere.captureEaselButton", in: window), "No Sketchbook button")
+        XCTAssertNil(driver.findView(identifier: "aere.captureEaselPicker", in: window), "No Sketchbook picker")
         XCTAssertNotNil(driver.findView(identifier: "aere.captureCopyButton", in: window))
         XCTAssertNotNil(driver.findView(identifier: "aere.captureSaveButton", in: window))
         XCTAssertNil(incognito.capture.picture?.record, "Nothing remembered for the Library")
         incognito.addCaptureToEasel(nil, choice: .new)
-        XCTAssertEqual(incognito.capture.lastOutcome, .refused(.failed("Incognito windows have no Easels.")), "Even asked directly")
+        XCTAssertEqual(incognito.capture.lastOutcome, .refused(.failed("Incognito windows have no Sketchbooks.")), "Even asked directly")
         XCTAssertEqual(incognito.workspace.items.values.filter { $0.kind == .easel }.count, 0)
 
         // The clipboard and a file still work.

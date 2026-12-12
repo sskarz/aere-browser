@@ -93,7 +93,7 @@ extension BrowserWindowController {
         if let tab = item.tab, titleCenter.isShowingOverride(tab) {
             menu.addAction("Restore Original Title", "aere.menu.restoreTitle") { [weak self] in self?.restoreTitle(of: item.id) }
         } else if !isIncognito, AereSettings.shared.aiFeatureEnabled(.tidyTitles) {
-            menu.addAction("Tidy Title", "aere.menu.tidyTitle") { [weak self] in self?.tidyTitle(of: item.id) }
+            menu.addAction("Shorten Title", "aere.menu.tidyTitle") { [weak self] in self?.tidyTitle(of: item.id) }
         }
     }
 
@@ -160,7 +160,7 @@ extension BrowserWindowController {
         let candidates = titleCandidates(only: id)
         guard !candidates.isEmpty else {
             titles.finish(.nothingToChange)
-            rootView.pageNotice.show("No website tabs to tidy.", kind: .problem)
+            rootView.pageNotice.show("No website tabs to group.", kind: .problem)
             return
         }
         var jobs: [TitleJob] = []
@@ -281,7 +281,7 @@ extension BrowserWindowController {
     }
 
     private func showTitlesAINotice(_ failure: AIFailure) {
-        presentAINotice(for: failure, fallback: "Tidy Tab Titles isn't available right now.", anchor: titlesCardRect())
+        presentAINotice(for: failure, fallback: "Shorten Tab Titles isn't available right now.", anchor: titlesCardRect())
     }
 }
 
@@ -291,7 +291,7 @@ extension BrowserWindowController {
 /// another notice replaces it.
 final class TidyTitlesUndoNoticeView: UndoToastView {
     convenience init() {
-        self.init(identifier: "aere.tidyTitlesUndoNotice", label: "Tidy Tab Titles", undoIdentifier: "aere.tidyTitlesUndo",
+        self.init(identifier: "aere.tidyTitlesUndoNotice", label: "Shorten Tab Titles", undoIdentifier: "aere.tidyTitlesUndo",
                   seedName: "tidyTitlesUndoNotice")
     }
 }

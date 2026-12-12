@@ -57,11 +57,11 @@ extension EaselsE2ETests {
         let expired = await waitUntilAsync { await self.archivedIDs(workspace, browser) == [tabB.id, freshEasel.id] }
         XCTAssertTrue(expired, "Only the two older rows expire")
         let stored = await storedEaselIDs(workspace)
-        XCTAssertFalse(stored.contains(oldEasel.id), "The expired Easel's document is gone")
+        XCTAssertFalse(stored.contains(oldEasel.id), "The expired Sketchbook's document is gone")
         XCTAssertTrue(stored.isSuperset(of: [freshEasel.id, todayEasel.id, pinnedEasel.id]),
-                      "Fresher archived, Today and Pinned Easels keep their documents")
+                      "Fresher archived, Today and Pinned Sketchbooks keep their documents")
         images.drain()
-        XCTAssertFalse(FileManager.default.fileExists(atPath: oldEasel.folder.path), "The expired Easel's picture folder is gone")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: oldEasel.folder.path), "The expired Sketchbook's picture folder is gone")
         XCTAssertTrue(FileManager.default.fileExists(atPath: freshEasel.folder.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: todayEasel.folder.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: pinnedEasel.folder.path))
@@ -74,7 +74,7 @@ extension EaselsE2ETests {
         XCTAssertTrue(listed)
         let rows = (0..<2).compactMap { driver.findView(identifier: "aere.archivedRow.\($0)", in: window)?.accessibilityLabel() }
         XCTAssertEqual(rows.count, 2)
-        let easelRow = try XCTUnwrap(rows.firstIndex { $0.hasPrefix("Easel") })
+        let easelRow = try XCTUnwrap(rows.firstIndex { $0.hasPrefix("Sketchbook") })
         XCTAssertTrue(driver.pressElement(identifier: "aere.archivedRestoreButton.\(easelRow)", in: window))
         let back = await waitUntil { workspace.items[freshEasel.id] != nil && browser.selectedEaselID == freshEasel.id }
         XCTAssertTrue(back)

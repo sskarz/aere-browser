@@ -561,9 +561,9 @@ final class MediaE2ETests: AereE2ETestCase {
         let peekIcon = await waitUntil(timeout: 10) {
             (self.driver.findView(identifier: "aere.peekFavicon", in: window) as? FaviconView)?.image != nil
         }
-        XCTAssertTrue(peekIcon, "Peek shows the site's icon")
+        XCTAssertTrue(peekIcon, "Fold shows the site's icon")
         _ = await waitUntil(timeout: 5) {
-            self.driver.findView(identifier: "aere.peekOverlay", in: window)?.accessibilityLabel() == "Peek: Page B"
+            self.driver.findView(identifier: "aere.peekOverlay", in: window)?.accessibilityLabel() == "Fold: Page B"
         }
         await saveComposedSnapshot(window: window, "m9-favicons-peek")
         XCTAssertTrue(driver.pressElement(identifier: "aere.peekCloseButton", in: window))
@@ -1002,7 +1002,7 @@ final class MediaE2ETests: AereE2ETestCase {
         let peekLoaded = await waitForLoad(of: peek.tab, title: "Audio Fixture")
         XCTAssertTrue(peekLoaded)
         browser.toggleMute()
-        XCTAssertTrue(peek.tab.state.isAudioMuted, "The Peek's page is muted")
+        XCTAssertTrue(peek.tab.state.isAudioMuted, "The Fold's page is muted")
         XCTAssertFalse(other.state.isAudioMuted, "Not the tab under it")
         browser.expandPeek()
         let expandedID = try XCTUnwrap(browser.selectedTabID)

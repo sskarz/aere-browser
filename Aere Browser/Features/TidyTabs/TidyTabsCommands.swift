@@ -129,7 +129,7 @@ extension BrowserWindowController {
         tidy.truncatedFrom = everyCandidate.count > limit ? everyCandidate.count : nil
         guard candidates.count >= 2 else {
             tidy.finish(.nothingToTidy)
-            rootView.pageNotice.show("Nothing to tidy. Open at least two tabs in Today.", kind: .problem)
+            rootView.pageNotice.show("Nothing to group. Open at least two tabs in Today.", kind: .problem)
             return
         }
         let stamp = workspace.tidyStamp(for: space)
@@ -178,7 +178,7 @@ extension BrowserWindowController {
                     end(.cancelled)
                 case .timedOut:
                     end(.timedOut)
-                    rootView.pageNotice.show("Tidy Tabs took too long. Nothing moved.", kind: .problem)
+                    rootView.pageNotice.show("Group Tabs took too long. Nothing moved.", kind: .problem)
                 case .unavailable, .unsupportedLanguage:
                     end(.refused(AIService.code(failure)))
                     showAINotice(failure)
@@ -187,13 +187,13 @@ extension BrowserWindowController {
                     rootView.pageNotice.show("The model's answer didn't make sense. Nothing moved.", kind: .problem)
                 default:
                     end(.failed(AIService.code(failure)))
-                    rootView.pageNotice.show("Couldn't tidy these tabs. Nothing moved.", kind: .problem)
+                    rootView.pageNotice.show("Couldn't group these tabs. Nothing moved.", kind: .problem)
                 }
             case is CancellationError:
                 end(.cancelled)
             default:
                 end(.failed("error"))
-                rootView.pageNotice.show("Couldn't tidy these tabs. Nothing moved.", kind: .problem)
+                rootView.pageNotice.show("Couldn't group these tabs. Nothing moved.", kind: .problem)
             }
             return
         }
@@ -236,7 +236,7 @@ extension BrowserWindowController {
         manager.registerUndo(withTarget: self) { target in
             MainActor.assumeIsolated { target.undoTidy() }
         }
-        manager.setActionName("Tidy Tabs")
+        manager.setActionName("Group Tabs")
         manager.endUndoGrouping()
     }
 
@@ -246,9 +246,9 @@ extension BrowserWindowController {
         tidy.undoRecord = nil
         hideTidyNotices()
         if workspace.undoTidy(record) {
-            rootView.pageNotice.show("Tidy undone.", kind: .saved)
+            rootView.pageNotice.show("Grouping undone.", kind: .saved)
         } else {
-            rootView.pageNotice.show("Your tabs changed since. Couldn't undo the tidy.", kind: .problem)
+            rootView.pageNotice.show("Your tabs changed since. Couldn't undo the grouping.", kind: .problem)
         }
         // The action is spent either way. From the notice's button it is still on the manager's stack (Edit ▸ Undo would
         // stay on for nothing); from the manager's own undo it is already off, and removing actions while undoing raises
@@ -301,7 +301,7 @@ extension BrowserWindowController {
     }
 
     private func showAINotice(_ failure: AIFailure) {
-        presentAINotice(for: failure, fallback: "Tidy Tabs isn't available right now.", anchor: cardRectInRoot())
+        presentAINotice(for: failure, fallback: "Group Tabs isn't available right now.", anchor: cardRectInRoot())
     }
 }
 
@@ -311,7 +311,7 @@ extension BrowserWindowController {
 /// under normal motion), when Undo is pressed, or when another notice replaces it.
 final class TidyUndoNoticeView: UndoToastView {
     convenience init() {
-        self.init(identifier: "aere.tidyUndoNotice", label: "Tidy Tabs", undoIdentifier: "aere.tidyUndo",
+        self.init(identifier: "aere.tidyUndoNotice", label: "Group Tabs", undoIdentifier: "aere.tidyUndo",
                   seedName: "tidyUndoNotice")
     }
 }

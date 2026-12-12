@@ -109,7 +109,7 @@ final class DuplicateTabE2ETests: AereE2ETestCase {
         XCTAssertEqual(browser.selectedItemID, easel)
         XCTAssertEqual(count(), 5)
         let menuIDs = menuIdentifiers(for: .item(easel), in: browser)
-        XCTAssertFalse(menuIDs.contains("aere.menu.duplicateTab"), "No Duplicate Tab on an Easel's row")
+        XCTAssertFalse(menuIDs.contains("aere.menu.duplicateTab"), "No Duplicate Tab on a Sketchbook's row")
     }
 
     /// A sleeping tab is duplicated without waking; a pinned tab keeps its pin and the copy is a Today tab; the copy

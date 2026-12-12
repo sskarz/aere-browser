@@ -348,8 +348,8 @@ final class CookieBannersQAE2ETests: AereE2ETestCase {
         let (tab, _) = try await open("/qa/late-easel")
         XCTAssertNotNil(try browser.newEasel())
         let done = await waitUntil(timeout: 12) { !manager.results(for: tab.id).isEmpty }
-        XCTAssertTrue(done, "A background tab's banner is still handled; the Easel stays selected")
-        XCTAssertNil(try self.browser.selectedTab as? WebKitTab, "the Easel is what the window shows")
+        XCTAssertTrue(done, "A background tab's banner is still handled; the Sketchbook stays selected")
+        XCTAssertNil(try self.browser.selectedTab as? WebKitTab, "the Sketchbook is what the window shows")
     }
 
     // MARK: 5. Hostile pages and cost

@@ -4,12 +4,12 @@
 //
 //  (Agent pane redesign, "Notebook") The composer card at the bottom of the chat (`aere.agentPane.composerCard`):
 //
-//      [ file chips + context tokens ]            files attached / what goes with the message ("This tab ×")
+//      [ file chips + context tokens ]            files attached / what goes with the message ("This page ×")
 //      [ Ask Claude Code…               ]          the message (`aere.agentPane.composer`)
 //      (+)  [Opus 4.5 ⌄] [Auto ⌄] [Think: high ⌄] (↑)   add menu, model, permission mode, other options, Send / Stop
 //
-//  + (`aere.agentPane.add`) opens the add menu: Photos and files… (⌘U), Screenshot of this page, and the page context
-//  toggles (`aere.agentPane.chip.<kind>`). The model pill (`aere.agentPane.model`) and the options pill
+//  + (`aere.agentPane.add`) opens the add menu: a row of icons (Files ⌘U, Photos, Screenshot) and what goes with the
+//  message (`aere.agentPane.chip.<kind>`: This page, All tabs, History). The model pill (`aere.agentPane.model`) and the options pill
 //  (`aere.agentPane.options`) show only what the agent itself offers (ACP session config options, Codex's model list);
 //  an agent that offers none shows neither. Files also come in by paste (⌘V of files or a picture) and by dropping
 //  them on the pane. Every control is an AppKit view tests press with real clicks.
@@ -311,9 +311,8 @@ final class AgentPaneTokenView: FlippedDrawnView {
 
     static func help(_ kind: AgentPaneChipKind) -> String {
         switch kind {
-        case .page: return "Sends this tab's title and address"
-        case .pageText: return "Sends the page's text with the next message"
-        case .selection: return "Sends what's selected on the page with the next message"
+        case .page: return "Sends this page's title and address, and its text the first time you ask about it"
+        case .selection: return "Sends the text you picked on the page with the next message"
         case .tabs: return "Sends the titles and addresses of this window's tabs with the next message"
         case .history: return "Sends your recent history with each message"
         }
@@ -350,7 +349,7 @@ final class AgentPaneTokenView: FlippedDrawnView {
             ctx.addRect(g)
             ctx.move(to: CGPoint(x: g.minX, y: g.minY + 3))
             ctx.addLine(to: CGPoint(x: g.maxX, y: g.minY + 3))
-        case .pageText, .selection, .history:
+        case .selection, .history:
             for i in 0..<3 {
                 let y = g.minY + 1.5 + CGFloat(i) * 3.5
                 ctx.move(to: CGPoint(x: g.minX, y: y))
@@ -365,7 +364,7 @@ final class AgentPaneTokenView: FlippedDrawnView {
 final class AgentPaneComposerView: FlippedDrawnView {
     let scroll = NSScrollView()
     let textView: AgentPaneComposerTextView
-    let addButton = AgentPaneRoundButton(glyph: .plus, identifier: "aere.agentPane.add", label: "Add files, a screenshot or page context")
+    let addButton = AgentPaneRoundButton(glyph: .plus, identifier: "aere.agentPane.add", label: "Add files, photos, a screenshot or page context")
     let modelButton = AgentPanePillButton(identifier: "aere.agentPane.model", label: "Model")
     let permissionButton = AgentPanePillButton(identifier: "aere.agentPane.permissions", label: "Permissions")
     let optionsButton = AgentPanePillButton(identifier: "aere.agentPane.options", label: "Options")

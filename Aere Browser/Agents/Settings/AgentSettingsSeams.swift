@@ -46,6 +46,7 @@ enum AgentSettingsHooks {
         answerDelay = 0.5
         AgentsSettingsPageView.resetMeasuredHeight()
         AgentsConnectSection.resetAutoChatSetupForTests()
+        AgentConnectFlow.resetForTests()
     }
 }
 

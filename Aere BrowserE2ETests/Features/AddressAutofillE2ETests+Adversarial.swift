@@ -113,14 +113,14 @@ extension AddressAutofillE2ETests {
         _ = await waitForCard(in: window)
         let peekLayer = try XCTUnwrap(AddressSuggestionsLayer.visible(in: window))
         let overlay = try XCTUnwrap(driver.findView(identifier: "aere.peekOverlay", in: window))
-        XCTAssertTrue(peekLayer.isDescendant(of: overlay), "The card is inside Peek")
+        XCTAssertTrue(peekLayer.isDescendant(of: overlay), "The card is inside Fold")
         try await waitOutClickDelay()
         try clickQARow(0, in: window)
         _ = try await waitForFill(after: 2)
         let peekLine = try await inputValue("#line1", in: peek.tab)
         XCTAssertEqual(peekLine, "12 Example Street")
         let underLine = try await inputValue("#line1", in: a)
-        XCTAssertEqual(underLine, "under peek", "The page under Peek is left alone")
+        XCTAssertEqual(underLine, "under peek", "The page under Fold is left alone")
         browser.dismissOverlay()
 
         // Little Arc: its own panel, its own card.
@@ -130,7 +130,7 @@ extension AddressAutofillE2ETests {
         _ = await waitForLoad(of: little.tab, title: "AQ Checkout")
         try await focus("#name", in: little.tab, window: panel)
         let littleCard = await waitForCard(in: panel)
-        print("M12F-QA-NOTE Little Arc card shown: \(littleCard != nil)")
+        print("M12F-QA-NOTE Paper Plane card shown: \(littleCard != nil)")
         if littleCard != nil {
             XCTAssertNil(qaSuggestionsCard(in: window), "Not in the main window")
             try await waitOutClickDelay()

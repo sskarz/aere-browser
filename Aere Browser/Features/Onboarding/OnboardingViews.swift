@@ -301,6 +301,10 @@ final class OnboardingSwatchButton: OnboardingChoiceButton {
 final class OnboardingProgressView: NSView {
     var current: OnboardingScene = .welcome { didSet { refresh() } }
     var visited: Set<OnboardingScene> = [] { didSet { refresh() } }
+    /// The scenes this tour has (the agents step only when the person asked for agents).
+    var scenes: [OnboardingScene] = OnboardingScene.allCases {
+        didSet { if scenes != oldValue { invalidateIntrinsicContentSize(); refresh() } }
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -313,10 +317,10 @@ final class OnboardingProgressView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     override var isFlipped: Bool { true }
-    override var intrinsicContentSize: NSSize { NSSize(width: CGFloat(OnboardingScene.allCases.count) * 20 + 8, height: 28) }
+    override var intrinsicContentSize: NSSize { NSSize(width: CGFloat(scenes.count) * 20 + 8, height: 28) }
 
     private func refresh() {
-        setAccessibilityValue("\(current.rawValue + 1) of \(OnboardingScene.allCases.count)")
+        setAccessibilityValue("\((scenes.firstIndex(of: current) ?? current.rawValue) + 1) of \(scenes.count)")
         needsDisplay = true
     }
 
@@ -329,11 +333,11 @@ final class OnboardingProgressView: NSView {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         let ink = AereTheme.Swatch.ink.cgColor(dark: dark)
-        let count = OnboardingScene.allCases.count
+        let count = scenes.count
         let spacing: CGFloat = 20
         let startX = bounds.midX - CGFloat(count - 1) * spacing / 2
-        for scene in OnboardingScene.allCases {
-            let center = CGPoint(x: startX + CGFloat(scene.rawValue) * spacing, y: bounds.midY)
+        for (index, scene) in scenes.enumerated() {
+            let center = CGPoint(x: startX + CGFloat(index) * spacing, y: bounds.midY)
             let isCurrent = scene == current
             let r: CGFloat = isCurrent ? 5 : 3.4
             let rect = CGRect(x: center.x - r, y: center.y - r, width: 2 * r, height: 2 * r)

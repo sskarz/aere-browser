@@ -64,7 +64,7 @@ final class LinkPreviewCardView: NSView {
         titleLabel.maximumNumberOfLines = 2
         gistLabel.maximumNumberOfLines = 5
         statusLabel.maximumNumberOfLines = 4
-        peekButton = ScribbleNSButton.make("Open in Peek", identifier: "aere.linkPreviewPeek", style: .primary,
+        peekButton = ScribbleNSButton.make("Open in a Fold", identifier: "aere.linkPreviewPeek", style: .primary,
                                            target: self, action: #selector(peekPressed))
         openButton = ScribbleNSButton.make("Open", identifier: "aere.linkPreviewOpen", style: .secondary,
                                            target: self, action: #selector(openPressed))
@@ -113,17 +113,17 @@ final class LinkPreviewCardView: NSView {
             showsButtons = true
         case .needsPeek(let title):
             titleLabel.stringValue = title.isEmpty ? hostLabel : title
-            statusLabel.stringValue = "Open in Peek to see this page."
+            statusLabel.stringValue = "Open in a Fold to see this page."
             setAccessibilityValue("needsPeek")
             showsButtons = true
         case .failed(let code):
             titleLabel.stringValue = hostLabel
-            statusLabel.stringValue = "This page couldn't be read here. Open it in Peek to see it."
+            statusLabel.stringValue = "This page couldn't be read here. Open it in a Fold to see it."
             setAccessibilityValue("failed.\(code)")
             showsButtons = true
         case .refused(let why):
             titleLabel.stringValue = hostLabel
-            statusLabel.stringValue = "Aere doesn't read this kind of address for a preview. Open it in Peek to see it."
+            statusLabel.stringValue = "Aere doesn't read this kind of address for a preview. Open it in a Fold to see it."
             setAccessibilityValue("refused.\(why.rawValue)")
             showsButtons = true
         case .notice(let failure):

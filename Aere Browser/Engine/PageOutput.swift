@@ -64,7 +64,7 @@ enum PageOutputError: Error, Equatable {
     func message(for action: PageOutputAction) -> String {
         switch self {
         case .noPage: "There's no page to \(action.verb) here."
-        case .easel: "Easels can't be \(action.pastParticiple) yet."
+        case .easel: "Sketchbooks can't be \(action.pastParticiple) yet."
         case .unsupportedPage: "This page can't be \(action.pastParticiple)."
         case .crashed: "This page crashed. Reload it, then try again."
         case .busy: "Still saving the last one…"

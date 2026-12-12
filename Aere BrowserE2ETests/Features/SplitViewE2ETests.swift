@@ -826,20 +826,20 @@ final class SplitViewE2ETests: AereE2ETestCase {
         // Under a Peek: the layout changes behind it; the Peek's page and the panes are untouched.
         browser.workspace(workspace, peek: fixtureURL("/peek-target"), from: a.id)
         let peek = try XCTUnwrap(browser.peek)
-        let peekLoaded = await waitForLoad(of: peek.tab, title: "Peek Target")
+        let peekLoaded = await waitForLoad(of: peek.tab, title: "Fold Target")
         XCTAssertTrue(peekLoaded)
         browser.setSplitLayout(.grid)
         browser.cycleSplitLayout()
         XCTAssertEqual(split.kind, .horizontal)
-        XCTAssertNotNil(browser.peek, "The Peek stays open")
+        XCTAssertNotNil(browser.peek, "The Fold stays open")
         XCTAssertNil(browser.splitDropTarget(for: d.id, atWindowPoint: point(in: split.panes[0])),
-                     "No drops into the card under a Peek")
+                     "No drops into the card under a Fold")
         browser.dismissOverlay()
         let peekGone = await waitUntil(timeout: 3) { browser.peek == nil }
         XCTAssertTrue(peekGone)
 
         // A grid taken apart: 4 → 3 (the third spans both columns) → 2 (one row) → 1 (no split).
-        XCTAssertEqual(browser.selectedTabID, a.id, "Still on A after the Peek")
+        XCTAssertEqual(browser.selectedTabID, a.id, "Still on A after the Fold")
         XCTAssertEqual(browser.displayedItemIDs, [a.id, b.id, c.id, d.id])
         XCTAssertTrue(browser.rootView.container.isShowingSplit)
         browser.setSplitLayout(.grid)
@@ -1089,7 +1089,7 @@ final class SplitViewE2ETests: AereE2ETestCase {
 
         // A folder, an Easel and the shown tab are never offered.
         let folderRow = try XCTUnwrap(driver.findView(identifier: "aere.folderRow.Box", in: window))
-        let easelRow = try XCTUnwrap(firstView(prefixed: "aere.easelRow.", in: window), "An Easel row")
+        let easelRow = try XCTUnwrap(firstView(prefixed: "aere.easelRow.", in: window), "A Sketchbook row")
         let right = point(in: zone, fx: 0.95, fy: 0.5)
         for (label, source) in [("folder", folderRow), ("easel", easelRow), ("shown tab", try row(a.id, in: window))] {
             driver.pressAndDrag(from: point(in: source), through: [point(in: zone), right], in: window)

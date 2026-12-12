@@ -259,7 +259,7 @@ extension TranslationE2ETests {
         XCTAssertTrue(peekTranslated)
         let peekText = try await qaString("p1.innerText", in: peekTab)
         XCTAssertEqual(peekText, "The dog is in the garden.")
-        XCTAssertEqual(b.state.translation.phase, .original, "The focused pane behind the Peek is untouched")
+        XCTAssertEqual(b.state.translation.phase, .original, "The focused pane behind the Fold is untouched")
         browser.dismissOverlay()
 
         // A second window.

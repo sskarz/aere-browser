@@ -13,7 +13,7 @@ extension DesignSystemE2ETests {
         for mode in ["Light", "Dark"] {
             let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", mode])
             _ = try await openTabAndWait(fixtureURL("/page-a?title=Google"))
-            _ = try await openTabAndWait(fixtureURL("/page-a?title=Easel%202"))
+            _ = try await openTabAndWait(fixtureURL("/page-a?title=Sketchbook%202"))
             _ = try await openTabAndWait(fixtureURL("/page-a?title=Docs"))
             await saveComposedSnapshot(window: window, "boxes-ui-\(label)-\(mode)-sidebar")
             XCTAssertTrue(driver.sendKeyEquivalent(characters: "t", modifierFlags: .command, in: window))

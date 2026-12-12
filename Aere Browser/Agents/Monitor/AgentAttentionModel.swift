@@ -294,6 +294,7 @@ final class AgentAttentionModel {
                       case .working = entry.state else { return }
                 self.set(session, .done)
                 self.scheduleRemoval(session, after: Self.doneRemovalDelay)
+                AgentSessionManager.shared.sessions[session]?.setIdle(true)
             }
         }
         idles[session] = work

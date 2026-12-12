@@ -559,9 +559,9 @@ extension PerfAndDeadCodeE2ETests {
             let seed: String
         }
         let specs = [
-            Spec(make: { TidyUndoNoticeView() }, identifier: "aere.tidyUndoNotice", label: "Tidy Tabs",
+            Spec(make: { TidyUndoNoticeView() }, identifier: "aere.tidyUndoNotice", label: "Group Tabs",
                  undoIdentifier: "aere.tidyUndo", seed: "tidyUndoNotice"),
-            Spec(make: { TidyTitlesUndoNoticeView() }, identifier: "aere.tidyTitlesUndoNotice", label: "Tidy Tab Titles",
+            Spec(make: { TidyTitlesUndoNoticeView() }, identifier: "aere.tidyTitlesUndoNotice", label: "Shorten Tab Titles",
                  undoIdentifier: "aere.tidyTitlesUndo", seed: "tidyTitlesUndoNotice"),
         ]
         let messages = ["", "Tidied 9 tabs into 3 folders", String(repeating: "Tidied a very long message ", count: 30), "Ünï 🪄 日本語"]
@@ -707,7 +707,7 @@ extension PerfAndDeadCodeE2ETests {
         let titles = TidyTitlesUndoNoticeView()
         titles.present("t", seconds: 30, in: host, anchor: card)
         XCTAssertTrue(controller.tidyTitlesUndoNotice === titles)
-        XCTAssertNil(controller.tidyUndoNotice, "A titles notice is not a Tidy Tabs notice")
+        XCTAssertNil(controller.tidyUndoNotice, "A titles notice is not a Group Tabs notice")
         controller.hideTidyTitlesNotices()
         XCTAssertNil(controller.tidyTitlesUndoNotice)
         XCTAssertFalse(titles.isFadeScheduled)
@@ -741,9 +741,9 @@ extension PerfAndDeadCodeE2ETests {
         }
         // No notice for the failure: the fallback is shown as a problem page notice, nothing is added.
         let count = root.subviews.count
-        controller.presentAINotice(for: .cancelled, fallback: "Tidy Tabs isn't available right now.", anchor: anchors[0])
+        controller.presentAINotice(for: .cancelled, fallback: "Group Tabs isn't available right now.", anchor: anchors[0])
         XCTAssertEqual(root.subviews.count, count)
-        XCTAssertEqual(root.pageNotice.message, "Tidy Tabs isn't available right now.")
+        XCTAssertEqual(root.pageNotice.message, "Group Tabs isn't available right now.")
     }
 
     /// The two real commands with AI off: both reach the shared placement with their own fallback texts' notices
@@ -866,7 +866,7 @@ extension PerfAndDeadCodeE2ETests {
             view.subviews.flatMap { ($0 as? NSTextField).map { [$0] } ?? [] } + view.subviews.flatMap(fields(in:))
         }
         let all = fields(in: pane)
-        let expected = ["Show the sidebar on the right", "Show New Easel button in the sidebar", "Check for updates automatically",
+        let expected = ["Show the sidebar on the right", "Show New Sketchbook button in the sidebar", "Check for updates automatically",
                         "Block ads and trackers in every Space", "Always reduce motion", "Ask where to save each download",
                         "Use extra blocking lists (EasyList & EasyPrivacy)", "Allow websites to ask to send notifications",
                         "Offer to save and fill addresses", "Keep a playing video in a floating window when you switch tabs",

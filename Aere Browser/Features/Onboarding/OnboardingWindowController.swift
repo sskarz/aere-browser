@@ -54,6 +54,8 @@ final class OnboardingRootView: NSView {
     let canvas = OnboardingCanvasView(frame: .zero)
     let importPanel = OnboardingImportPanel(frame: .zero)
     let customizePanel = OnboardingCustomizePanel(frame: .zero)
+    /// (2026-12-12) The agents step's panel (nil when no feature registered one).
+    let agentsStep: OnboardingAgentsStep? = OnboardingAgentsStepFactory.make?()
     let trafficLights = TrafficLightsView(frame: .zero)
     let pointer = OnboardingPointerView(frame: .zero)
     let bar: OnboardingBarView
@@ -65,11 +67,13 @@ final class OnboardingRootView: NSView {
         super.init(frame: NSRect(x: 0, y: 0, width: 1100, height: 720))
         importPanel.isHidden = true
         customizePanel.isHidden = true
+        agentsStep?.view.isHidden = true
         pendingLinkCard.isHidden = true
         pointer.isHidden = true
         for view in [canvas, importPanel, customizePanel, bar, pendingLinkCard, trafficLights, pointer] as [NSView] {
             addSubview(view)
         }
+        if let agents = agentsStep?.view { addSubview(agents, positioned: .below, relativeTo: bar) }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -84,6 +88,7 @@ final class OnboardingRootView: NSView {
         let panelRect = stage.rect(CGRect(x: 90, y: 136, width: 1020, height: 560))
         importPanel.frame = panelRect
         customizePanel.frame = stage.rect(CGRect(x: 110, y: 150, width: 980, height: 540))
+        agentsStep?.view.frame = stage.rect(CGRect(x: 230, y: 150, width: 740, height: 540))
         bar.frame = NSRect(x: 0, y: bounds.height - OnboardingStage.barHeight, width: bounds.width,
                            height: OnboardingStage.barHeight)
         trafficLights.frame = NSRect(x: 18, y: 14, width: TrafficLightsView.fittingWidth, height: 16)
@@ -135,6 +140,13 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     var bar: OnboardingBarView { rootView.bar }
     var importPanel: OnboardingImportPanel { rootView.importPanel }
     var customizePanel: OnboardingCustomizePanel { rootView.customizePanel }
+    var agentsStep: OnboardingAgentsStep? { rootView.agentsStep }
+    /// The agents step is part of the tour: a feature made it and a Customize row asked for it.
+    var includesAgentsStep: Bool { agentsStep != nil && customizePanel.extraRows.contains { $0.wantsAgentsStep } }
+    /// The scenes of this tour, in order.
+    var tourScenes: [OnboardingScene] { OnboardingScene.allCases.filter { $0 != .agents || includesAgentsStep } }
+    /// Next pressed on the agents step: it is connecting (Next waits).
+    private(set) var isCommittingAgents = false
     var onboardingWindow: OnboardingWindow { window as! OnboardingWindow }
 
     private struct ImportRun {
@@ -260,17 +272,41 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     // MARK: Navigation
 
     func next() {
-        guard outcome == nil else { return }
+        guard outcome == nil, !isCommittingAgents else { return }
         if timeline.scene == .done {
             finish(.finished)
             return
         }
-        timeline.next()
+        if timeline.scene == .agents, let agentsStep {
+            // Connect what was picked first; the tour moves on when that's done.
+            isCommittingAgents = true
+            bar.setNextTitle("Connecting…")
+            bar.nextButton.isEnabled = false
+            agentsStep.commit { [weak self] in
+                guard let self else { return }
+                self.isCommittingAgents = false
+                self.bar.nextButton.isEnabled = true
+                guard self.outcome == nil, self.timeline.scene == .agents else { return }
+                self.timeline.next()
+                self.sceneDidChange()
+            }
+            return
+        }
+        if timeline.scene == .customize, !includesAgentsStep {
+            timeline.go(to: .done)
+        } else {
+            timeline.next()
+        }
         sceneDidChange()
     }
 
     func back() {
-        guard outcome == nil, timeline.back() else { return }
+        guard outcome == nil, !isCommittingAgents else { return }
+        if timeline.scene == .done, !includesAgentsStep {
+            timeline.go(to: .customize)
+        } else {
+            guard timeline.back() else { return }
+        }
         sceneDidChange()
     }
 
@@ -295,11 +331,13 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         let scene = timeline.scene
         bar.setNextTitle(scene == .welcome ? "Get Started" : scene == .done ? "Start Browsing" : "Next")
         bar.backButton.isHidden = scene == .welcome
+        bar.progress.scenes = tourScenes
         bar.progress.current = scene
         bar.progress.visited = timeline.visited
         canvas.setAccessibilityValue(scene.id)
         if scene == .done { canvas.artState = artState }
         if scene == .customize { refreshCustomize() }
+        if scene == .agents { agentsStep?.willShow() }
         if let first = window?.firstResponder as? NSView, first.isHiddenOrHasHiddenAncestor || first is NSTextView {
             window?.makeFirstResponder(bar.nextButton)
         }
@@ -313,6 +351,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         let ready = !exiting && settled && (timeline.reduceMotion || timeline.localTime >= 0.8)
         setHidden(importPanel, !(ready && timeline.scene == .importData))
         setHidden(customizePanel, !(ready && timeline.scene == .customize))
+        if let agents = agentsStep?.view { setHidden(agents, !(ready && timeline.scene == .agents)) }
         setHidden(bar, exiting)
         setHidden(rootView.pendingLinkCard, exiting || pendingURLs.isEmpty)
     }
@@ -488,6 +527,8 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     private func didDetect(_ browsers: [DetectedBrowser]) {
         guard !isShutDown else { return }
         detectedBrowsers = browsers
+        artState.importBrowsers = browsers.map(\.kind)
+        canvas.artState = artState
         var icons: [BrowserKind: NSImage] = [:]
         for browser in browsers {
             if let app = browser.appURL { icons[browser.kind] = NSWorkspace.shared.icon(forFile: app.path) }
@@ -496,6 +537,13 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func wirePanels() {
+        for row in customizePanel.extraRows {
+            row.onChange = { [weak self] in
+                guard let self else { return }
+                self.bar.progress.scenes = self.tourScenes
+            }
+        }
+        bar.progress.scenes = tourScenes
         importPanel.onImport = { [weak self] browser, profileID in self?.importBrowser(browser, profileID: profileID) }
         importPanel.onImportFile = { [weak self] in self?.chooseBookmarksFile() }
         importPanel.onOpenPrivacySettings = { [weak self] in self?.openSystemURL(Self.privacySettingsURL) }

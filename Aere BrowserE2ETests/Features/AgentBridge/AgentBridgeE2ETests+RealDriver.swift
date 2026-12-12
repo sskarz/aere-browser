@@ -58,6 +58,7 @@ extension AgentBridgeE2ETests {
 
     /// Presses a button of the grant card (safety's) the way a click does.
     func pressGrantCard(_ identifier: String) async throws {
+        let identifier = ["aere.agentGrant.read", "aere.agentGrant.act"].contains(identifier) ? "aere.agentGrant.allow" : identifier
         let safety = try XCTUnwrap(AgentSafety.shared)
         _ = await waitUntil(timeout: 10) { safety.presenter.shownCard != nil }
         let card = try XCTUnwrap(safety.presenter.shownCard, "the grant card appears")

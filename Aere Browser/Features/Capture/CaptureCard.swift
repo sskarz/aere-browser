@@ -60,10 +60,10 @@ final class CaptureCard: OverlayCardView {
         noticeLabel.lineBreakMode = .byTruncatingMiddle
         copyButton = .make("Copy", identifier: "aere.captureCopyButton", style: .primary, target: self, action: #selector(copyClicked))
         saveButton = .make("Save…", identifier: "aere.captureSaveButton", target: self, action: #selector(saveClicked))
-        easelButton = .make("Add to Easel", identifier: "aere.captureEaselButton", target: self, action: #selector(easelClicked))
+        easelButton = .make("Add to Sketchbook", identifier: "aere.captureEaselButton", target: self, action: #selector(easelClicked))
         doneButton = .make("Done", identifier: "aere.captureDoneButton", target: self, action: #selector(doneClicked))
         easelPicker.menuProvider = { [weak self] in self?.easelMenu() ?? NSMenu() }
-        easelPicker.button.setAccessibilityLabel("Choose an Easel")
+        easelPicker.button.setAccessibilityLabel("Choose a Sketchbook")
         [thumbnail, caption, noticeLabel, copyButton, saveButton, doneButton].forEach(addSubview)
         if offersEasel { [easelButton, easelPicker].forEach(addSubview) }
         setNotice(note ?? "")
@@ -97,7 +97,7 @@ final class CaptureCard: OverlayCardView {
 
     private func easelMenu() -> NSMenu {
         let menu = NSMenu()
-        menu.addAction("New Easel", "aere.captureEaselPicker.new") { [weak self] in
+        menu.addAction("New Sketchbook", "aere.captureEaselPicker.new") { [weak self] in
             guard let self, !self.isBusy else { return }
             self.onAddToEasel?(.new)
         }

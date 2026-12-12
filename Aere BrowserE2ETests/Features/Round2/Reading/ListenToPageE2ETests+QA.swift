@@ -116,7 +116,7 @@ extension ListenToPageE2ETests {
             XCTAssertNil(synth.current)
         }
 
-        try await scenario("Peek expanded keeps reading under the new tab's id") {
+        try await scenario("Fold expanded keeps reading under the new tab's id") {
             let start = synth.spoken.count
             browser.showPeek(fixtureURL("/listen/article"))
             let peek = try XCTUnwrap(browser.peek)
@@ -126,7 +126,7 @@ extension ListenToPageE2ETests {
             browser.expandPeek()
             let adopted = try XCTUnwrap(browser.selectedTab)
             try await Task.sleep(for: .milliseconds(700))
-            XCTAssertEqual(listen.status, .playing, "Expanding the Peek does not end the reading")
+            XCTAssertEqual(listen.status, .playing, "Expanding the Fold does not end the reading")
             XCTAssertEqual(listen.speakingTabID, adopted.id, "The session follows the adopted tab")
             XCTAssertNotNil(player(in: window))
             let menu = try pageMenu(for: adopted, in: browser)
@@ -134,7 +134,7 @@ extension ListenToPageE2ETests {
             listen.stop()
         }
 
-        try await scenario("Split View reads the focused pane; Easel in front keeps the player") {
+        try await scenario("Split View reads the focused pane; Sketchbook in front keeps the player") {
             let workspace = try workspace
             let home = browser.currentSpace
             let a1 = try await openTabAndWait(fixtureURL("/listen/article"))
@@ -153,10 +153,10 @@ extension ListenToPageE2ETests {
             XCTAssertEqual(driver.findViews(identifier: ListenPlayerView.identifier, in: window).count, 1)
 
             _ = browser.newEasel()
-            XCTAssertFalse(ListenToPage.perform(in: browser), "An Easel has nothing to read")
+            XCTAssertFalse(ListenToPage.perform(in: browser), "A Sketchbook has nothing to read")
             XCTAssertEqual(listen.speakingTabID, a1.id, "…and leaves the reading alone")
             XCTAssertEqual(listen.status, .playing)
-            XCTAssertNotNil(player(in: window), "The player stays over the Easel")
+            XCTAssertNotNil(player(in: window), "The player stays over the Sketchbook")
             try click("aere.listenPlayPause", in: window)
             XCTAssertEqual(listen.status, .paused)
             listen.stop()

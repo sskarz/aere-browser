@@ -85,7 +85,7 @@ final class AereSettingsPaneView: NSView {
     private(set) var refreshRateToggle: ScribbleToggle!
     /// "Show New Easel button in the sidebar".
     private(set) var showEaselButtonToggle: ScribbleToggle!
-    private let showEaselButtonLabel = AereSettingsPaneView.rowLabel("Show New Easel button in the sidebar")
+    private let showEaselButtonLabel = AereSettingsPaneView.rowLabel("Show New Sketchbook button in the sidebar")
     /// "Check for updates automatically" (Sparkle); disabled, with `autoUpdateNote` saying why, while the updater is inert.
     private(set) var autoUpdateToggle: ScribbleToggle!
     private let autoUpdateLabel = AereSettingsPaneView.rowLabel("Check for updates automatically")
@@ -155,7 +155,7 @@ final class AereSettingsPaneView: NSView {
                                            label: "Match the display's refresh rate (up to 120 Hz)", target: self,
                                            action: #selector(refreshRateToggled))
         showEaselButtonToggle = ScribbleToggle(identifier: "aere.settings.showEaselButtonToggle",
-                                               label: "Show New Easel button in the sidebar", target: self,
+                                               label: "Show New Sketchbook button in the sidebar", target: self,
                                                action: #selector(showEaselButtonToggled))
         autoUpdateToggle = ScribbleToggle(identifier: "aere.settings.autoUpdateToggle",
                                           label: "Check for updates automatically", target: self,

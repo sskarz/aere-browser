@@ -16,6 +16,7 @@
 import AereAgentKit
 import AppKit
 import Foundation
+import UniformTypeIdentifiers
 import WebKit
 
 @MainActor
@@ -25,6 +26,10 @@ final class AgentPaneController {
     private(set) var chat: AgentPaneChat?
     private(set) var choices: [AgentPaneAgentChoice] = []
     private(set) var chipsOn: Set<AgentPaneChipKind> = [.page]
+    /// Text picked on a page with the selection popup's agent button, sent with the next message.
+    private(set) var pickedSelection: AgentPanePickedSelection?
+    /// The page whose text this chat already has (This page sends a page's text once, then only its title and address).
+    private var pageTextSentFor: String?
     /// The agent tab the Watch tab shows (nil = no Watch tab).
     private(set) var watchTabID: UUID?
     private(set) var watchSessionID: AgentSessionID?
@@ -152,6 +157,7 @@ final class AgentPaneController {
         }
         card.onRemoveToken = { [weak self] kind in
             self?.chipsOn.remove(kind)
+            if kind == .selection { self?.pickedSelection = nil }
             self?.refreshChips()
         }
         pane.composer.onSubmit = { [weak self] in self?.sendFromComposer() }
@@ -197,9 +203,15 @@ final class AgentPaneController {
         guard observers.isEmpty else { return }
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: AgentMonitorCenter.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refreshSessions() }
+            MainActor.assumeIsolated {
+                self?.refreshSessions()
+                self?.refreshPhase()
+            }
         })
         observers.append(center.addObserver(forName: AgentSessionDirectory.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshSessions() }
+        })
+        observers.append(center.addObserver(forName: AgentSession.currentTabDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshSessions() }
         })
         observers.append(center.addObserver(forName: AereSettings.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -240,8 +252,9 @@ final class AgentPaneController {
         if !AereSettings.shared.agentsEnabled {
             pane.mode = .unavailable
             pane.offersTurnOn = true
-            pane.unavailableLabel.stringValue = "Agents are switched off. Turn them on to chat with a coding agent (Claude Code, Codex, Antigravity or Copilot) here. It's the same switch as Settings ▸ Agents ▸ Let coding agents use Aere."
+            pane.unavailableLabel.stringValue = "Agents are switched off. Turn them on to chat with a coding agent (Claude Code, Codex, Antigravity or Copilot) here. It's the same switch as Settings ▸ AI Agents ▸ Let AI agents use Aere."
             pane.titleLabel.stringValue = "Agent"
+            pane.headerLogo.logo = nil
             pane.statusLabel.stringValue = "off"
             pane.setExternalRows([])
             refreshChips()
@@ -251,12 +264,14 @@ final class AgentPaneController {
         if let chat {
             pane.mode = .chat
             pane.titleLabel.stringValue = chat.choice.displayName
+            pane.headerLogo.logo = AgentBrandLogo.forAgent(chat.choice.kind.rawValue)
             pane.transcript.reload(chat.entries, chat: ObjectIdentifier(chat))
             pane.plan.show(chat.plan)
             refreshEmpty()
         } else {
             pane.mode = .chooser
             pane.titleLabel.stringValue = "Agent"
+            pane.headerLogo.logo = nil
             loadChoices()
         }
         refreshPhase()
@@ -297,6 +312,11 @@ final class AgentPaneController {
     private func refreshPhase() {
         guard let pane = view else { return }
         let running = chat?.isRunning ?? false
+        if wasRunning, !running, let id = chat?.openSessionID {
+            // The turn ended: the agent's tab stops saying it is browsing until the next call.
+            AgentSessionManager.shared.sessions[id]?.setIdle(true)
+        }
+        wasRunning = running
         pane.isTurnRunning = running
         let name = chat?.choice.displayName ?? "the agent"
         switch chat?.phase {
@@ -307,6 +327,9 @@ final class AgentPaneController {
         case .ready:
             pane.statusLabel.stringValue = "ready"
             pane.composer.placeholder = "Ask \(name)…"
+        case .running where isWaitingForYou:
+            pane.statusLabel.stringValue = "waiting for you"
+            pane.composer.placeholder = "Answer the card to let \(name) go on…"
         case .running:
             pane.statusLabel.stringValue = "working · \(Self.elapsed(chat?.turnStartedAt))"
             pane.composer.placeholder = "Steer \(name) after this turn…"
@@ -328,6 +351,14 @@ final class AgentPaneController {
             statusTimer?.invalidate()
             statusTimer = nil
         }
+    }
+
+    private var wasRunning = false
+
+    /// The chat's turn is held on the person: a site permission or download card (or a hand-off) waits for an answer.
+    var isWaitingForYou: Bool {
+        guard let chat, chat.isRunning, let id = chat.openSessionID else { return false }
+        return AgentMonitorCenter.shared.entry(for: id)?.state.needsUser ?? false
     }
 
     /// The header's elapsed-time timer runs (tests: only during a turn).
@@ -427,6 +458,8 @@ final class AgentPaneController {
         let chat = AgentPaneChat(choice: choice, model: model ?? choice.models.first)
         self.chat = chat
         chipsOn = [.page]
+        pageTextSentFor = nil
+        if pickedSelection != nil { chipsOn.insert(.selection) }
         chat.onChange = { [weak self, weak chat] change in
             guard let self, let chat, chat === self.chat else { return }
             self.chatChanged(change)
@@ -508,6 +541,10 @@ final class AgentPaneController {
             pane.transcript.setWorking(phrase: nil, seconds: nil)
             return
         }
+        if isWaitingForYou {
+            pane.transcript.setWorking(phrase: "waiting for you", seconds: nil, waiting: true)
+            return
+        }
         let seconds = chat.turnStartedAt.map { max(0, Int(Date().timeIntervalSince($0))) }
         pane.transcript.setWorking(phrase: chat.workingLabel, seconds: seconds)
     }
@@ -547,10 +584,14 @@ final class AgentPaneController {
         isSending = true
         let chips = visibleChips.filter { chipsOn.contains($0) }
         let embedded = chat.agentInfo?.acceptsEmbeddedContext ?? false
+        // This page: the text goes with the first message about a page, then again only when the page changed.
+        let pageKey = (browser.selectedTab as? WebKitTab).flatMap { AgentPaneContext.cleaned($0.state.currentItemURL ?? $0.state.url, dropQuery: false) }
+        let sendsText = pageKey != nil && pageKey != pageTextSentFor
+        let picked = pickedSelection
         Task { [weak self, weak chat, weak browser] in
             guard let browser else { return }
             let gathered = await AgentPaneContext.gather(Set(chips), from: browser, agent: chat?.choice.kind ?? .claude,
-                                                         embedded: embedded)
+                                                         embedded: embedded, pageText: sendsText, selection: picked)
             guard let self else { return }
             self.isSending = false
             guard let chat, chat === self.chat, chat.phase == .ready else { return }
@@ -563,6 +604,8 @@ final class AgentPaneController {
                 self.view?.composer.needsDisplay = true
                 self.view?.composerDidChange()
                 self.chipsOn = self.chipsOn.filter { !$0.isOneShot }
+                if chips.contains(.page), sendsText { self.pageTextSentFor = pageKey }
+                if chips.contains(.selection) { self.pickedSelection = nil }
                 self.refreshChips()
             }
         }
@@ -593,11 +636,30 @@ final class AgentPaneController {
 
     // MARK: Chips
 
-    /// The chips this pane offers now (history only when allowed for the chat's agent).
+    /// The chips this pane offers now (history only when allowed for the chat's agent; the selection only while one
+    /// was picked on the page).
     var visibleChips: [AgentPaneChipKind] {
-        var kinds: [AgentPaneChipKind] = [.page, .pageText, .selection, .tabs]
+        var kinds: [AgentPaneChipKind] = [.page]
+        if pickedSelection != nil { kinds.append(.selection) }
+        kinds.append(.tabs)
         if let kind = chat?.choice.kind, AgentPaneContext.historyAllowed(for: kind) { kinds.append(.history) }
         return kinds
+    }
+
+    /// The chips the add menu lists (the selection comes from the page's selection popup instead).
+    var menuChips: [AgentPaneChipKind] { visibleChips.filter { $0 != .selection } }
+
+    /// The selection popup's agent button: `text` (selected on `url`) goes with the next message. Opens the pane when it
+    /// is closed and focuses the composer.
+    func attachSelection(_ text: String, url: String, title: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, browser?.isIncognito != true else { return }
+        pickedSelection = AgentPanePickedSelection(text: String(trimmed.prefix(AgentPaneContext.maxSelectionCharacters)),
+                                                   url: url, title: title)
+        chipsOn.insert(.selection)
+        if !isOpen { _ = open(animated: true) }
+        refreshChips()
+        view.map { browserWindowFocus($0.composer) }
     }
 
     /// Turns one kind of page context on or off (the add menu's toggles).
@@ -707,21 +769,24 @@ final class AgentPaneController {
         openMenuName = name
     }
 
+    /// (2026-12-12) Compact: a row of icons to add things, then what goes with the message, one line each.
     private func addMenuItems() -> [AgentPaneMenuItem] {
         let canAdd = (chat?.attachments.pending.count ?? 0) < AgentPaneAttachmentStore.maxFiles
         let images = chat?.agentInfo?.acceptsImages ?? true
+        let agent = chat?.choice.displayName ?? "This agent"
+        let canShoot = canAdd && browser?.isIncognito != true && browser?.selectedTab is WebKitTab
         var items: [AgentPaneMenuItem] = [
-            AgentPaneMenuItem(kind: .action, id: "aere.agentPane.add.files", title: "Photos and files…",
-                              detail: images ? nil : "\(chat?.choice.displayName ?? "This agent") gets the file's path, not the picture",
-                              shortcut: "⌘U", isEnabled: canAdd),
-            AgentPaneMenuItem(kind: .action, id: "aere.agentPane.add.screenshot", title: "Screenshot of this page",
-                              isEnabled: canAdd && browser?.isIncognito != true && browser?.selectedTab is WebKitTab),
-            .heading("Page context"),
+            .tile("aere.agentPane.add.files", "Files", glyph: .note, help: "Attach files (⌘U)", isEnabled: canAdd),
+            .tile("aere.agentPane.add.photos", "Photos", glyph: .photo,
+                  help: images ? "Attach photos" : "\(agent) gets the photo's path, not the picture", isEnabled: canAdd),
+            .tile("aere.agentPane.add.screenshot", "Screenshot", glyph: .screenshot, help: "A picture of this page as you see it",
+                  isEnabled: canShoot),
+            .heading("Send with the message"),
         ]
         if browser?.isIncognito == true {
             items.append(.note("Nothing is sent from private windows."))
         }
-        for kind in visibleChips {
+        for kind in menuChips {
             items.append(AgentPaneMenuItem(kind: .toggle, id: kind.identifier, title: kind.title, detail: AgentPaneTokenView.help(kind),
                                            isOn: chipsOn.contains(kind)))
         }
@@ -829,6 +894,9 @@ final class AgentPaneController {
         case "aere.agentPane.add.files":
             pane.closeMenu()
             chooseFiles()
+        case "aere.agentPane.add.photos":
+            pane.closeMenu()
+            chooseFiles(photosOnly: true)
         case "aere.agentPane.add.screenshot":
             pane.closeMenu()
             attachScreenshot()
@@ -857,8 +925,8 @@ final class AgentPaneController {
     /// Tests: what the file panel returns (the panel itself isn't shown).
     static var testFilePanelResult: [URL]?
 
-    /// + ▸ Photos and files… / ⌘U.
-    func chooseFiles() {
+    /// + ▸ Files (⌘U), or + ▸ Photos (`photosOnly`: the panel shows pictures only).
+    func chooseFiles(photosOnly: Bool = false) {
         guard let chat, let window = browser?.window else { return }
         if let urls = Self.testFilePanelResult {
             attach(urls: urls)
@@ -869,7 +937,8 @@ final class AgentPaneController {
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
         panel.resolvesAliases = true
-        panel.message = "Choose photos or files for \(chat.choice.displayName)"
+        panel.message = photosOnly ? "Choose photos for \(chat.choice.displayName)" : "Choose files for \(chat.choice.displayName)"
+        if photosOnly { panel.allowedContentTypes = [.image] }
         panel.prompt = "Attach"
         panel.beginSheetModal(for: window) { [weak self, weak panel] response in
             MainActor.assumeIsolated {
@@ -938,7 +1007,6 @@ final class AgentPaneController {
     /// The empty chat's suggestion: sent as typed, with this tab.
     private func sendSuggestion(_ prompt: String) {
         guard let pane = view, chat?.phase == .ready else { return }
-        if prompt.lowercased().contains("selection") { chipsOn.insert(.selection) }
         chipsOn.insert(.page)
         pane.composer.string = prompt
         sendFromComposer()
@@ -1005,7 +1073,13 @@ final class AgentPaneController {
         if let watched = watchTabID, AgentTabLookup.tab(AgentTabID(watched)).map({ $0.isClosed }) ?? true {
             stopWatching()
         }
-        let candidate = watchTabID ?? chatAgentTabID
+        // (2026-12-12) Watching this chat's agent and it moved to another tab (a page "in a new tab", in the agent window
+        // behind the others): Watch moves with it, and the page it left goes home.
+        if pane.isWatching, watchFollowsChat, let current = chatAgentTabID, let watched = watchTabID, watched != current,
+           watch(tabID: current, session: chat?.openSessionID) {
+            return   // `watch` refreshed the pane
+        }
+        let candidate = watchCandidate
         pane.showsTabs = candidate != nil
         if let id = candidate, let tab = AgentTabLookup.tab(AgentTabID(id)) {
             // Follows the page's title as it changes (one observation of that tab's state).
@@ -1034,6 +1108,15 @@ final class AgentPaneController {
         pane.watchTab.title = title
         pane.watchTab.setAccessibilityLabel(title)
         pane.needsLayout = true
+    }
+
+    /// True when the Watch tab shows this chat's own agent (not another agent's session picked from its row).
+    private var watchFollowsChat: Bool { watchSessionID == nil || watchSessionID == chat?.openSessionID }
+
+    /// The tab the Watch chip names and a press shows: another agent's tab picked from its row while it lives; for this
+    /// chat's agent, the tab it works in now (it moves on to new tabs), else the one watched last.
+    var watchCandidate: UUID? {
+        watchFollowsChat ? (chatAgentTabID ?? watchTabID) : (watchTabID ?? chatAgentTabID)
     }
 
     /// The chat's agent tab (its current one, else its newest).
@@ -1067,8 +1150,8 @@ final class AgentPaneController {
     @objc private func chatTabPressed() { setWatching(false) }
 
     @objc private func watchTabPressed() {
-        if let id = watchTabID ?? chatAgentTabID {
-            watch(tabID: id, session: watchSessionID ?? chat?.openSessionID)
+        if let id = watchCandidate {
+            watch(tabID: id, session: watchFollowsChat ? chat?.openSessionID : watchSessionID)
         }
     }
 

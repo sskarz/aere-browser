@@ -94,7 +94,7 @@ extension AgentPaneE2ETests {
             if let card = AgentSafety.shared?.presenter.shownCard as? AgentGrantCardView, let window = card.window,
                settled(card) {
                 let host = URL(string: card.question.origin)?.host ?? card.question.origin
-                if let read = test.driver.findViews(identifier: "aere.agentGrant.read", in: window).first {
+                if let read = test.driver.findViews(identifier: "aere.agentGrant.allow", in: window).first {
                     click(read, test: test)
                     grantsRead += 1
                 } else if let actHost, host == actHost || host.hasSuffix("." + actHost),

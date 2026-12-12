@@ -369,7 +369,7 @@ final class ListenToPageE2ETests: AereE2ETestCase {
             listen.stop()
         }
 
-        try await scenario("Peek: reads the peeked page; closing the Peek stops") {
+        try await scenario("Fold: reads the peeked page; closing the Fold stops") {
             let start = synth.spoken.count
             browser.showPeek(fixtureURL("/listen/article"))
             let peek = try XCTUnwrap(browser.peek)
@@ -380,12 +380,12 @@ final class ListenToPageE2ETests: AereE2ETestCase {
             XCTAssertEqual(synth.spoken.last?.text, ListenToPageFixtures.title)
             _ = driver.sendKeyEquivalent(characters: "\u{1b}", modifierFlags: [], keyCode: 53, in: window)
             let stopped = await waitUntil(timeout: 3) { self.listen.status == .idle }
-            XCTAssertTrue(stopped, "Closing the Peek stops Listen")
+            XCTAssertTrue(stopped, "Closing the Fold stops Listen")
         }
 
-        try await scenario("Easel selected: nothing to read") {
+        try await scenario("Sketchbook selected: nothing to read") {
             _ = browser.newEasel()
-            XCTAssertFalse(ListenToPage.perform(in: browser), "An Easel has no page to read")
+            XCTAssertFalse(ListenToPage.perform(in: browser), "A Sketchbook has no page to read")
             XCTAssertNil(listen.speakingTabID)
         }
 

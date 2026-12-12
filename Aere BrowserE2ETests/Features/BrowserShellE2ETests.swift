@@ -177,7 +177,7 @@ final class BrowserShellE2ETests: AereE2ETestCase {
         XCTAssertEqual(AereAppController.shared.receivedExternalURLs, [homeURL])
         let littleArc = try XCTUnwrap(AereAppController.shared.littleArcControllers.last)
         let openedTab = await waitUntil { littleArc.tab.state.title == "Aere Fixture Home" }
-        XCTAssertTrue(openedTab, "External URL should open in Little Arc")
+        XCTAssertTrue(openedTab, "External URL should open in Paper Plane")
         XCTAssertFalse(NSApp.isActive)
         let tabRequested = await fixtureServer.waitForRequest(matchingPath: "/", origin: .primary, minimumCount: 2)
         XCTAssertTrue(tabRequested, "The new tab should load the external URL")
@@ -642,7 +642,7 @@ final class BrowserShellE2ETests: AereE2ETestCase {
         // target=_blank links take the same path.
         let home = try await openTabAndWait(fixtureURL("/"))
         _ = try await evaluateJavaScript("document.getElementById('to-peek').click()", in: webView(of: home))
-        let blankOpened = await waitUntil { browser.selectedTab?.state.title == "Peek Target" }
+        let blankOpened = await waitUntil { browser.selectedTab?.state.title == "Fold Target" }
         XCTAssertTrue(blankOpened)
         XCTAssertEqual(browser.selectedTab?.openerID, home.id)
     }
@@ -1109,7 +1109,7 @@ final class BrowserShellE2ETests: AereE2ETestCase {
         let text = card.textView.string
         XCTAssertTrue(text.contains("READER-BODY-TEXT"))
         XCTAssertTrue(text.contains("Reparenting"))
-        XCTAssertTrue(text.contains("Little Arc"))
+        XCTAssertTrue(text.contains("Paper Plane"))
         for clutter in ["NAV-CLUTTER", "AD-CLUTTER", "FOOTER-CLUTTER"] {
             XCTAssertFalse(text.contains(clutter), "Reader drops \(clutter)")
         }

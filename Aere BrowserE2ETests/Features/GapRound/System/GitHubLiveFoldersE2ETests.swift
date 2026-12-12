@@ -97,7 +97,7 @@ final class GitHubLiveFoldersE2ETests: AereE2ETestCase {
     private func openCardAndType(_ text: String, in window: NSWindow, browser: BrowserWindowController) async throws -> LiveFolderCard {
         try runCommand("new live folder", in: browser)
         let shown = await waitUntil { self.driver.findView(identifier: "aere.liveFolderCard", in: window) != nil }
-        XCTAssertTrue(shown, "The New Live Folder card opens from the Command Bar")
+        XCTAssertTrue(shown, "The New Feed Folder card opens from the Command Bar")
         let card = try XCTUnwrap(driver.findView(identifier: "aere.liveFolderCard", in: window) as? LiveFolderCard)
         let field = try textField("aere.liveFolderURLField", in: window)
         let focused = await waitUntil { field.currentEditor() != nil }

@@ -1151,7 +1151,7 @@ final class Workspace {
     func newEasel(in space: Space) -> SidebarItem {
         let existing = Set(items.values.filter { $0.kind == .easel && $0.spaceID == space.id }.map(\.title))
         let easel = SidebarItem(profileID: space.profileID, spaceID: space.id, section: .today, kind: .easel,
-                                title: Self.uniqueName("Easel", taken: existing))
+                                title: Self.uniqueName("Sketchbook", taken: existing))
         items[easel.id] = easel
         placeToday(easel, after: nil, in: space, isNew: true)
         let record = EaselRecord(id: easel.id, spaceID: space.id, title: easel.title, document: EaselDocument(),
@@ -1209,15 +1209,15 @@ final class Workspace {
     func easelDamageMessage(_ id: UUID) -> String? {
         guard let damage = easelDamage[id] else { return nil }
         if damage.backupFailed {
-            return "This Easel couldn't be read, and a copy of it couldn't be kept, so your changes aren't being saved. "
-                + "The damaged Easel is left as it was."
+            return "This Sketchbook couldn't be read, and a copy of it couldn't be kept, so your changes aren't being saved. "
+                + "The damaged Sketchbook is left as it was."
         }
         if let backup = damage.backup {
-            return "This Easel couldn't be read, so it started fresh. The damaged copy was kept as "
-                + "\(backup.lastPathComponent) in the Easel's folder under EaselImages."
+            return "This Sketchbook couldn't be read, so it started fresh. The damaged copy was kept as "
+                + "\(backup.lastPathComponent) in the Sketchbook's folder under EaselImages."
         }
-        return "This Easel couldn't be read, so it opened empty. The damaged copy is kept as it is; your first change "
-            + "keeps it in a file next to the Easel's pictures."
+        return "This Sketchbook couldn't be read, so it opened empty. The damaged copy is kept as it is; your first change "
+            + "keeps it in a file next to the Sketchbook's pictures."
     }
 
     /// (#362) Writes the damaged document's bytes to `damaged-<time>.json` in the Easel's picture folder, synchronously

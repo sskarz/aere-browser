@@ -55,9 +55,9 @@ final class PeekLittleArcE2ETests: AereE2ETestCase {
         let browser = try browser
         try await shiftClick(link, in: tab)
         let opened = await waitUntil { browser.peek != nil }
-        XCTAssertTrue(opened, "⇧-click should open Peek")
+        XCTAssertTrue(opened, "⇧-click should open Fold")
         let session = try XCTUnwrap(browser.peek)
-        let loaded = await waitForLoad(of: session.tab, title: "Peek Target")
+        let loaded = await waitForLoad(of: session.tab, title: "Fold Target")
         XCTAssertTrue(loaded)
         return session
     }
@@ -76,35 +76,35 @@ final class PeekLittleArcE2ETests: AereE2ETestCase {
         XCTAssertNotNil(driver.findView(identifier: "aere.peekBackdrop", in: window))
         let peekWebView = try webView(of: session.tab)
         XCTAssertTrue(peekWebView.isDescendant(of: try XCTUnwrap(driver.findView(identifier: "aere.peekOverlay", in: window))))
-        XCTAssertNotIdentical(peekWebView, try webView(of: source), "Peek has its own web view")
-        XCTAssertEqual(source.state.url?.path(), "/peek-source", "The page under Peek didn't navigate")
+        XCTAssertNotIdentical(peekWebView, try webView(of: source), "Fold has its own web view")
+        XCTAssertEqual(source.state.url?.path(), "/peek-source", "The page under Fold didn't navigate")
         let sourceTokenAfter = try await loadToken(of: source)
         XCTAssertEqual(sourceTokenAfter, sourceToken)
-        XCTAssertEqual(workspace.todayItems(in: browser.currentSpace).count, todayBefore, "Peek adds no sidebar row")
+        XCTAssertEqual(workspace.todayItems(in: browser.currentSpace).count, todayBefore, "Fold adds no sidebar row")
         XCTAssertNil(workspace.items[session.tab.id])
         // Same profile: the cookie set by another tab of this Space is visible inside Peek.
         let cookie = try await text("#peek-cookie", in: session.tab)
-        XCTAssertTrue(cookie?.contains("peekc=shared") == true, "Peek cookie: \(cookie ?? "nil")")
+        XCTAssertTrue(cookie?.contains("peekc=shared") == true, "Fold cookie: \(cookie ?? "nil")")
         XCTAssertEqual(session.tab.profile, try XCTUnwrap(browser.currentProfile).tabProfile)
 
         // Its own back/forward list.
         _ = try await evaluateJavaScript("document.getElementById('to-step2').click(); 0", in: peekWebView)
-        let step2 = await waitForLoad(of: session.tab, title: "Peek Step 2")
+        let step2 = await waitForLoad(of: session.tab, title: "Fold Step 2")
         XCTAssertTrue(step2)
         XCTAssertTrue(try XCTUnwrap(driver.findView(identifier: "aere.peekBackButton", in: window) as? NSButton).isEnabled)
         XCTAssertTrue(driver.pressElement(identifier: "aere.peekBackButton", in: window))
-        let back = await waitForLoad(of: session.tab, title: "Peek Target")
+        let back = await waitForLoad(of: session.tab, title: "Fold Target")
         XCTAssertTrue(back)
-        XCTAssertFalse(source.state.canGoBack, "Peek navigation never touches the source tab's history")
+        XCTAssertFalse(source.state.canGoBack, "Fold navigation never touches the source tab's history")
 
         // target=_blank inside Peek stays in Peek.
         _ = try await evaluateJavaScript("document.getElementById('blank-step2').click(); 0", in: peekWebView)
-        let inPlace = await waitForLoad(of: session.tab, title: "Peek Step 2")
-        XCTAssertTrue(inPlace, "target=_blank loads inside Peek")
+        let inPlace = await waitForLoad(of: session.tab, title: "Fold Step 2")
+        XCTAssertTrue(inPlace, "target=_blank loads inside Fold")
         XCTAssertTrue(browser.peek === session)
         XCTAssertEqual(workspace.todayItems(in: browser.currentSpace).count, todayBefore)
         XCTAssertTrue(driver.pressElement(identifier: "aere.peekBackButton", in: window))
-        let backAgain = await waitForLoad(of: session.tab, title: "Peek Target")
+        let backAgain = await waitForLoad(of: session.tab, title: "Fold Target")
         XCTAssertTrue(backAgain)
         try await setInputValue("#peek-input", "peek-typed", in: session.tab)
         let peekToken = try await loadToken(of: session.tab)
@@ -139,9 +139,9 @@ final class PeekLittleArcE2ETests: AereE2ETestCase {
         let todayBefore = workspace.todayItems(in: browser.currentSpace).count
 
         func assertDiscarded(_ session: PeekSession, _ how: String) {
-            XCTAssertNil(browser.peek, "\(how) closes Peek")
+            XCTAssertNil(browser.peek, "\(how) closes Fold")
             XCTAssertNil(driver.findView(identifier: "aere.peekOverlay", in: window), how)
-            XCTAssertFalse(session.tab.isLoaded, "\(how) discards the Peek's web view")
+            XCTAssertFalse(session.tab.isLoaded, "\(how) discards the Fold's web view")
             XCTAssertNil(workspace.items[session.tab.id])
             XCTAssertNotNil(workspace.items[source.id], "\(how) leaves the source tab open")
             XCTAssertEqual(browser.selectedTabID, source.id)
@@ -178,8 +178,8 @@ final class PeekLittleArcE2ETests: AereE2ETestCase {
         XCTAssertFalse(second.tab.isLoaded)
         XCTAssertTrue(third.tab.isLoaded)
         let overlays = driver.findViews(identifier: "aere.peekOverlay", in: window)
-        XCTAssertEqual(overlays.count, 1, "One Peek at a time")
-        let loaded = await waitForLoad(of: third.tab, title: "Peek Target")
+        XCTAssertEqual(overlays.count, 1, "One Fold at a time")
+        let loaded = await waitForLoad(of: third.tab, title: "Fold Target")
         XCTAssertTrue(loaded)
         driver.sendKeyEquivalent(characters: "\u{1b}", modifierFlags: [], keyCode: 53, in: window)
         assertDiscarded(third, "Esc after rapid Peeks")
@@ -198,19 +198,19 @@ final class PeekLittleArcE2ETests: AereE2ETestCase {
             setTimeout(() => document.getElementById('peek-same').dispatchEvent(
               new MouseEvent('click', {bubbles: true, cancelable: true, view: window, shiftKey: true})), 0); 0
             """, in: sourceWebView)
-        let navigated = await waitForLoad(of: source, title: "Peek Target")
+        let navigated = await waitForLoad(of: source, title: "Fold Target")
         XCTAssertTrue(navigated)
-        XCTAssertNil(browser.peek, "Synthetic ⇧-clicks don't open Peek")
+        XCTAssertNil(browser.peek, "Synthetic ⇧-clicks don't open Fold")
         source.goBack()
-        let returned = await waitForLoad(of: source, title: "Peek Source")
+        let returned = await waitForLoad(of: source, title: "Fold Source")
         XCTAssertTrue(returned)
 
         // A real ⇧-click NSEvent on the target=_blank link reaches WebKit as a link activation with ⇧.
         try await shiftClick("#peek-link", in: source)
         let opened = await waitUntil { browser.peek != nil }
-        XCTAssertTrue(opened, "A real ⇧-click opens Peek")
+        XCTAssertTrue(opened, "A real ⇧-click opens Fold")
         if let session = browser.peek {
-            let loaded = await waitForLoad(of: session.tab, title: "Peek Target")
+            let loaded = await waitForLoad(of: session.tab, title: "Fold Target")
             XCTAssertTrue(loaded)
             XCTAssertEqual(source.state.url?.path(), "/peek-source")
         }
@@ -270,17 +270,17 @@ final class PeekLittleArcE2ETests: AereE2ETestCase {
         let todayBefore = workspace.todayItems(in: browser.currentSpace).count
 
         driver.openExternalURL(fixtureURL("/split/pane-a"))
-        XCTAssertEqual(app.littleArcControllers.count, 1, "A web link from another app opens Little Arc")
+        XCTAssertEqual(app.littleArcControllers.count, 1, "A web link from another app opens Paper Plane")
         let littleArc = try XCTUnwrap(app.littleArcControllers.first)
         let panel = try panel(of: littleArc)
         XCTAssertTrue(panel.isVisible)
         XCTAssertFalse(panel.isKeyWindow)
-        XCTAssertFalse(NSApp.isActive, "Little Arc never steals focus under tests")
+        XCTAssertFalse(NSApp.isActive, "Paper Plane never steals focus under tests")
         XCTAssertTrue(driver.window(identifier: "aere.littleArcPanel") === panel)
         let loaded = await waitForLoad(of: littleArc.tab, title: "Pane A")
         XCTAssertTrue(loaded)
         XCTAssertTrue(try webView(of: littleArc.tab).isDescendant(of: try XCTUnwrap(panel.contentView)))
-        XCTAssertNil(workspace.items[littleArc.tab.id], "No sidebar item while in Little Arc")
+        XCTAssertNil(workspace.items[littleArc.tab.id], "No sidebar item while in Paper Plane")
         XCTAssertEqual(workspace.todayItems(in: browser.currentSpace).count, todayBefore)
         XCTAssertEqual(littleArc.tab.profile, try XCTUnwrap(browser.currentProfile).tabProfile)
         let address = try textField("aere.littleArcAddressInput", in: panel)
@@ -377,7 +377,7 @@ final class PeekLittleArcE2ETests: AereE2ETestCase {
         let itemCount = workspace.items.count
         XCTAssertTrue(driver.pressElement(identifier: "aere.littleArcCloseButton", in: try self.panel(of: discarded)))
         XCTAssertTrue(app.littleArcControllers.isEmpty)
-        XCTAssertFalse(discarded.tab.isLoaded, "Closing Little Arc discards the page")
+        XCTAssertFalse(discarded.tab.isLoaded, "Closing Paper Plane discards the page")
         XCTAssertEqual(workspace.items.count, itemCount)
 
         // With no browser window open, promotion opens one (behind other apps under tests).
@@ -386,7 +386,7 @@ final class PeekLittleArcE2ETests: AereE2ETestCase {
         driver.openExternalURL(fixtureURL("/peek-target"))
         let lonely = try XCTUnwrap(app.littleArcControllers.last)
         XCTAssertEqual(lonely.targetSpaceID, workspace.defaultSpace.id)
-        let lonelyLoaded = await waitForLoad(of: lonely.tab, title: "Peek Target")
+        let lonelyLoaded = await waitForLoad(of: lonely.tab, title: "Fold Target")
         XCTAssertTrue(lonelyLoaded)
         let created = try XCTUnwrap(lonely.promote())
         XCTAssertEqual(app.browserControllers.count, 1)
@@ -477,7 +477,7 @@ final class PeekLittleArcE2ETests: AereE2ETestCase {
         driver.openExternalURL(fixtureURL("/page-b"))
         let another = try XCTUnwrap(app.littleArcControllers.last)
         XCTAssertEqual(another.tab.profile.id, browser.currentSpace.profileID,
-                       "Little Arc opens on the window's current Space")
+                       "Paper Plane opens on the window's current Space")
         another.selectSpace(home.id)
         _ = await waitForLoad(of: another.tab, title: "Page B")
         XCTAssertNotNil(another.promote())
@@ -567,7 +567,7 @@ final class PeekLittleArcE2ETests: AereE2ETestCase {
             driver.openExternalURL(url)
             let controller = try XCTUnwrap(app.littleArcControllers.last)
             let loaded = await waitForLoad(of: controller.tab, title: title)
-            XCTAssertTrue(loaded, "\(url) loaded in Little Arc")
+            XCTAssertTrue(loaded, "\(url) loaded in Paper Plane")
             return controller
         }
         func promote(_ controller: LittleArcWindowController) throws -> BrowserTabHandle {
@@ -655,7 +655,7 @@ final class PeekLittleArcE2ETests: AereE2ETestCase {
         let downloadTab = try promote(downloader)
         let item = try XCTUnwrap(downloads.items.last { $0.filename == "slow-large.bin" })
         let settled = await waitUntil(timeout: 20) { item.status != .inProgress }
-        print("M15A-QA-METRIC download across a Little Arc promotion: \(item.status)")
+        print("M15A-QA-METRIC download across a Paper Plane promotion: \(item.status)")
         XCTAssertTrue(settled)
         XCTAssertNotEqual(downloadTab.state.url?.lastPathComponent, "slow-large.bin", "The download isn't loaded as a page")
         XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/download/slow-large.bin"), 1, "Not downloaded twice")
@@ -666,7 +666,7 @@ final class PeekLittleArcE2ETests: AereE2ETestCase {
         let windowI = try XCTUnwrap(incognito.window)
         XCTAssertTrue(incognito.perform(.newLittleArc))
         let fromIncognito = try XCTUnwrap(app.littleArcControllers.last)
-        XCTAssertTrue(fromIncognito.tab.profile.isIncognito, "Little Arc from incognito is private")
+        XCTAssertTrue(fromIncognito.tab.profile.isIncognito, "Paper Plane from incognito is private")
         fromIncognito.tab.load(fixtureURL("/page-a?title=Private"))
         _ = await waitForLoad(of: fromIncognito.tab, title: "Private")
         XCTAssertTrue(fromIncognito.promote() === incognito)
@@ -752,7 +752,7 @@ final class PeekLittleArcE2ETests: AereE2ETestCase {
         let externalCookie = try await driver.evaluateJavaScript("document.cookie", in: webView(of: external.tab)) as? String
         XCTAssertTrue(externalCookie?.contains("m15lane=private") == true)
         incognitoWindow.close()
-        XCTAssertTrue(app.littleArcControllers.isEmpty, "A private Little Arc ends with its incognito window")
+        XCTAssertTrue(app.littleArcControllers.isEmpty, "A private Paper Plane ends with its incognito window")
         XCTAssertFalse(external.tab.isLoaded)
 
         // Nothing of the private browsing was recorded: history, favicons, items.

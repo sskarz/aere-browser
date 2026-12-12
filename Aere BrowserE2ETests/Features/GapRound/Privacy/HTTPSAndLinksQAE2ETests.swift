@@ -53,7 +53,7 @@ final class HTTPSAndLinksQAE2ETests: AereE2ETestCase {
         func articleRequests() -> [String] { secure.requests.filter { $0.hasPrefix("/qa/article") } }
         XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/qa/article"), 0)
 
-        try await scenario("⇧-click Peek of a tracked http link: the Peek page is https and clean, asked for once") {
+        try await scenario("⇧-click Fold of a tracked http link: the Fold page is https and clean, asked for once") {
             let webView = try self.webView(of: tab)
             let center = try await evaluateJavaScript("""
                 (() => { const r = document.querySelector('#peek').getBoundingClientRect();
@@ -62,10 +62,10 @@ final class HTTPSAndLinksQAE2ETests: AereE2ETestCase {
             let point = try XCTUnwrap(center)
             driver.clickDirectly(webView, at: webView.convert(NSPoint(x: point[0], y: point[1]), to: nil), modifiers: .shift)
             let opened = await waitUntil(timeout: 10) { browser.peek?.tab.state.url?.path() == "/qa/article" && browser.peek?.tab.state.isLoading == false }
-            XCTAssertTrue(opened, "Peek at \(String(describing: browser.peek?.tab.state.url))")
+            XCTAssertTrue(opened, "Fold at \(String(describing: browser.peek?.tab.state.url))")
             XCTAssertEqual(browser.peek?.tab.state.url?.absoluteString, "\(https)/qa/article?id=1")
             XCTAssertEqual(articleRequests(), ["/qa/article?id=1"])
-            XCTAssertEqual(tab.state.url?.path(), "/qa/list", "The page behind Peek didn't navigate")
+            XCTAssertEqual(tab.state.url?.path(), "/qa/list", "The page behind Fold didn't navigate")
             XCTAssertEqual(browser.selectedTabID, tab.id)
             driver.sendKeyEquivalent(characters: "\u{1b}", modifierFlags: [], keyCode: 53, in: try XCTUnwrap(browser.window))
             XCTAssertNil(browser.peek)
@@ -84,12 +84,12 @@ final class HTTPSAndLinksQAE2ETests: AereE2ETestCase {
             XCTAssertEqual(articleRequests().filter { $0 == "/qa/article?id=2" }.count, 1)
             browser.selectTab(id: tab.id)
         }
-        try await scenario("Little Arc (a link from another app): https, clean, once, nothing in the main window changes") {
+        try await scenario("Paper Plane (a link from another app): https, clean, once, nothing in the main window changes") {
             let tabsBefore = (try workspace).todayItems(in: browser.currentSpace).count
             driver.openExternalURL(URL(string: "\(http)/qa/article?id=3&utm_source=mail&fbclid=z")!)
             let littleArc = try XCTUnwrap(AereAppController.shared.littleArcControllers.last)
             let loaded = await waitUntil(timeout: 10) { littleArc.tab.state.url?.path() == "/qa/article" && !littleArc.tab.state.isLoading }
-            XCTAssertTrue(loaded, "Little Arc at \(String(describing: littleArc.tab.state.url))")
+            XCTAssertTrue(loaded, "Paper Plane at \(String(describing: littleArc.tab.state.url))")
             XCTAssertEqual(littleArc.tab.state.url?.absoluteString, "\(https)/qa/article?id=3")
             XCTAssertEqual(articleRequests().filter { $0 == "/qa/article?id=3" }.count, 1)
             XCTAssertEqual(articleRequests().filter { $0.contains("utm_") || $0.contains("fbclid") }.count, 0)

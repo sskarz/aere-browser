@@ -395,7 +395,7 @@ extension ProfilesE2ETests {
         let personalEasels = workspace.items.values.filter { $0.kind == .easel && $0.profileID == pair.personalID }
         XCTAssertEqual(personalEasels.count, 1, "Positive control")
         XCTAssertTrue(workspace.items.values.filter { $0.kind == .easel && $0.profileID == pair.workID }.isEmpty)
-        XCTAssertTrue(workspace.todayItems(in: pair.work).isEmpty, "Work's Space lists no Easel")
+        XCTAssertTrue(workspace.todayItems(in: pair.work).isEmpty, "Work's Space lists no Sketchbook")
         XCTAssertTrue(images.fileNames(profileID: pair.workID, easelID: easel.id).isEmpty, "Pictures are filed per profile")
         XCTAssertEqual(images.fileNames(profileID: pair.personalID, easelID: easel.id), [file])
         XCTAssertNil(images.url(profileID: pair.workID, easelID: easel.id, fileName: file).flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil },
@@ -666,7 +666,7 @@ extension ProfilesE2ETests {
         }
         XCTAssertEqual(try sql_AdversarialProfileIsolation("SELECT COUNT(*) FROM profiles WHERE id = ?", id), 0)
         XCTAssertEqual(try sql_AdversarialProfileIsolation("SELECT COUNT(*) FROM easels WHERE id = ?", [.uuid(workData.easel.id)]), 0)
-        XCTAssertEqual(try sql_AdversarialProfileIsolation("SELECT COUNT(*) FROM live_folders WHERE folder_id NOT IN (SELECT id FROM sidebar_items)"), 0, "No orphan Live Folder")
+        XCTAssertEqual(try sql_AdversarialProfileIsolation("SELECT COUNT(*) FROM live_folders WHERE folder_id NOT IN (SELECT id FROM sidebar_items)"), 0, "No orphan Feed Folder")
         XCTAssertEqual(try sql_AdversarialProfileIsolation("SELECT COUNT(*) FROM live_folder_items WHERE item_id NOT IN (SELECT id FROM sidebar_items)"), 0)
         XCTAssertEqual(try sql_AdversarialProfileIsolation("SELECT COUNT(*) FROM history_fts WHERE history_fts MATCH 'kangaroo AND work'"), 0, "history_fts follows the rows")
         XCTAssertEqual(try sql_AdversarialProfileIsolation("SELECT COUNT(*) FROM notes_fts WHERE notes_fts MATCH 'wombat AND work'"), 0, "notes_fts follows the rows")

@@ -9,8 +9,9 @@
 //  `AgentSettingsFeature.install()`. `onboardingDidFinish(completed:)` runs after the first-run browser window opened
 //  (and on replays too, where it turns agents on the same way).
 //
-//  Finishing the tour with the toggle on turns Agents on and opens Settings ▸ Agents; skipping, or finishing with the
-//  toggle off, changes nothing. No connect and no sign-in happen in onboarding.
+//  (2026-12-12) With the toggle on, the tour gets its own agents step after Customize (`AgentsOnboardingStep`), where
+//  the agents are found and connected; Settings no longer opens at the end. Skipping, or finishing with the toggle off,
+//  changes nothing.
 //
 //  (Agent setup, beta 20) Owner's rule: an agent that isn't fully set up gets set up. So finishing with the toggle on also
 //  starts, in the background, the setup of agents this Mac already has that aren't ready to chat (Claude Code without its
@@ -31,18 +32,23 @@ final class AgentsOnboardingRow: NSObject, OnboardingExtraRow {
 
     static func makeRow() -> AgentsOnboardingRow { AgentsOnboardingRow() }
 
+    var onChange: (() -> Void)?
+    var wantsAgentsStep: Bool { content.toggle.isOn }
+
     override init() {
         content = AgentsOnboardingRowView(frame: .zero)
         super.init()
+        content.toggle.target = self
+        content.toggle.action = #selector(toggled)
     }
+
+    @objc private func toggled() { onChange?() }
 
     func height(forWidth width: CGFloat) -> CGFloat { content.height(forWidth: width) }
 
     func onboardingDidFinish(completed: Bool) {
         guard completed, content.toggle.isOn else { return }
         AereSettings.shared.setAgentsEnabled(true)
-        AereSettings.shared.setSelectedSettingsTab("agents")
-        if let hook = AgentSettingsHooks.openAgentsSettings { hook() } else { AereAppController.shared.showSettings() }
         if let launcher = AgentPaneServices.launcher {
             setUpTask = Task { await launcher.setUpAgentsAlreadyHere() }
         }
@@ -55,9 +61,7 @@ final class AgentsOnboardingRow: NSObject, OnboardingExtraRow {
 final class AgentsOnboardingRowView: NSView {
     let toggle: ScribbleToggle
     let label = ScribbleLabels.body("Use your coding agents in Aere", size: 13, swatch: .ink, weight: .medium)
-    let note = ScribbleLabels.body("Opens Settings ▸ AI Agents when you finish, where you connect the agents you use. "
-                                   + "Aere sets up anything they still need, in its own folder. "
-                                   + "It doesn't sign you in to anything, and agents only get the sites you allow.",
+    let note = ScribbleLabels.body("Next, Aere finds the agents on this Mac and sets them up. They only get the sites you allow.",
                                    size: 12, swatch: .inkSecondary)
 
     override init(frame frameRect: NSRect) {

@@ -173,7 +173,7 @@ final class BackupsE2ETests: AereE2ETestCase {
         let stored = try XCTUnwrap(app.store)
         let notes = await stored.storedNotes()
         XCTAssertEqual(notes.map(\.plainText), ["Packing list"], "The note is back as it was backed up")
-        XCTAssertNotNil(workspace.items[easelID], "The deleted Easel is back")
+        XCTAssertNotNil(workspace.items[easelID], "The deleted Sketchbook is back")
         let picturePath = root(id).appendingPathComponent("EaselImages/\(easel.profileID.uuidString)/\(easelID.uuidString)/\(pictureName)")
         XCTAssertEqual(try? Data(contentsOf: picturePath), picture, "…with its picture")
         XCTAssertFalse(AereSettings.shared.showsEaselButton, "…and the setting")

@@ -87,7 +87,7 @@ final class CrossFeatureE2ETests: AereE2ETestCase {
                                              targetSpaceID: work.id)
 
         driver.openExternalURL(fixtureURL("/atc/work", secondary: true))
-        XCTAssertTrue(app.littleArcControllers.isEmpty, "A matched link skips Little Arc")
+        XCTAssertTrue(app.littleArcControllers.isEmpty, "A matched link skips Paper Plane")
         XCTAssertEqual(browser.currentSpaceID, work.id)
         let workTab = try XCTUnwrap(browser.selectedTab)
         XCTAssertEqual(workTab.profile, workProfile.tabProfile)
@@ -95,13 +95,13 @@ final class CrossFeatureE2ETests: AereE2ETestCase {
         XCTAssertTrue(workLoaded)
 
         driver.openExternalURL(fixtureURL("/atc/unmatched"))
-        XCTAssertEqual(app.littleArcControllers.count, 1, "An unmatched link opens Little Arc")
+        XCTAssertEqual(app.littleArcControllers.count, 1, "An unmatched link opens Paper Plane")
         let littleArc = try XCTUnwrap(app.littleArcControllers.first)
         XCTAssertEqual(browser.currentSpaceID, work.id, "…without moving the window")
         let littleLoaded = await waitForLoad(of: littleArc.tab, title: "ATC Default")
         XCTAssertTrue(littleLoaded)
         XCTAssertNil(workspace.items[littleArc.tab.id])
-        XCTAssertEqual(littleArc.tab.profile, workProfile.tabProfile, "Little Arc uses the window's current profile")
+        XCTAssertEqual(littleArc.tab.profile, workProfile.tabProfile, "Paper Plane uses the window's current profile")
         XCTAssertNotEqual(littleArc.tab.profile.id, personal.profileID)
         let panel = try XCTUnwrap(littleArc.window)
         XCTAssertTrue(driver.pressElement(identifier: "aere.littleArcPromoteButton", in: panel))
@@ -203,11 +203,11 @@ final class CrossFeatureE2ETests: AereE2ETestCase {
         XCTAssertEqual(report, "first,custom", "Ads stay blocked")
         XCTAssertEqual(display, "none", "The cosmetic rule still hides the slot")
         let color = try await jsString("getComputedStyle(document.querySelector('h1')).color", in: tab)
-        XCTAssertEqual(color, "rgb(7, 8, 9)", "The Boost's CSS applies")
+        XCTAssertEqual(color, "rgb(7, 8, 9)", "The Touch-up's CSS applies")
         let boosted = await waitUntilAsync {
             ((try? await self.jsString("document.documentElement.dataset.boosted || ''", in: tab)) ?? nil) == "yes"
         }
-        XCTAssertTrue(boosted, "The Boost's JS runs")
+        XCTAssertTrue(boosted, "The Touch-up's JS runs")
         for path in ["/ads/banner.js", "/trackers/pixel.gif", "/analytics/collect"] {
             XCTAssertEqual(fixtureServer.requestCount(matchingPath: path), 0, path)
         }
@@ -225,7 +225,7 @@ final class CrossFeatureE2ETests: AereE2ETestCase {
                               js: """
                               const note = document.createElement('p');
                               note.id = 'boost-note';
-                              note.textContent = 'BOOST-NOTE added by a Boost.';
+                              note.textContent = 'BOOST-NOTE added by a Touch-up.';
                               document.querySelector('article').appendChild(note);
                               """)
         let article = try await openTabAndWait(fixtureURL("/article"))
@@ -248,9 +248,9 @@ final class CrossFeatureE2ETests: AereE2ETestCase {
 
         XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/article"), 1, "Reader doesn't reload the page")
         let note = try await text("#boost-note", in: article)
-        XCTAssertEqual(note, "BOOST-NOTE added by a Boost.")
+        XCTAssertEqual(note, "BOOST-NOTE added by a Touch-up.")
         let nav = try await jsString("getComputedStyle(document.getElementById('site-nav')).display", in: article)
-        XCTAssertEqual(nav, "none", "The Boost's CSS is still there")
+        XCTAssertEqual(nav, "none", "The Touch-up's CSS is still there")
         article.reload()
         let reboosted = await waitUntilAsync(timeout: 10) {
             guard self.fixtureServer.requestCount(matchingPath: "/article") == 2, !article.state.isLoading else { return false }
@@ -270,7 +270,7 @@ final class CrossFeatureE2ETests: AereE2ETestCase {
         let (_, work) = try makeWorkSpace(in: browser)
         let origin = try XCTUnwrap(Workspace.origin(of: fixtureURL("/")))
         workspace.boosts.save(origin: origin, profileID: home.profileID, css: "#computed-bg { background-color: rgb(9, 9, 9); }",
-                              js: "document.getElementById('boost-marker').textContent = 'Relaunched Boost';")
+                              js: "document.getElementById('boost-marker').textContent = 'Relaunched Touch-up';")
         _ = try workspace.airTraffic.addRule(kind: .host, pattern: "localhost", targetSpaceID: work.id)
         _ = try await openTabAndWait(fixtureURL("/easel-clip-target"))
         XCTAssertTrue(try clipSelectedPageToEasel(in: browser))
@@ -281,13 +281,13 @@ final class CrossFeatureE2ETests: AereE2ETestCase {
         }
         XCTAssertTrue(clipped)
         let easelID = try XCTUnwrap(clippedID)
-        XCTAssertTrue(driver.pressElement(identifier: "aere.easelRow.Easel", in: window))
+        XCTAssertTrue(driver.pressElement(identifier: "aere.easelRow.Sketchbook", in: window))
         let canvas = try XCTUnwrap(driver.findView(identifier: "aere.easelCanvas", in: window) as? EaselCanvasView)
         canvas.addText("Remember the relaunch")
         let saved = await waitUntilAsync {
             await workspace.store?.storedEasels().first { $0.id == easelID }?.document.texts.first?.text == "Remember the relaunch"
         }
-        XCTAssertTrue(saved, "The Easel is written to the store")
+        XCTAssertTrue(saved, "The Sketchbook is written to the store")
         let storedBoosts = await workspace.store?.storedBoosts() ?? []
         XCTAssertEqual(storedBoosts.count, 1)
 
@@ -298,23 +298,23 @@ final class CrossFeatureE2ETests: AereE2ETestCase {
         XCTAssertEqual(workspace.airTraffic.rules.map(\.pattern), ["localhost"])
         let document = workspace.easelDocument(easelID)
         XCTAssertEqual(document.texts.map(\.text), ["Remember the relaunch"])
-        XCTAssertEqual(document.clips.first?.title, "Easel Clip Target")
+        XCTAssertEqual(document.clips.first?.title, "Sketchbook Clip Target")
 
         // …and they still work.
         let boosted = browser.openTab(url: fixtureURL("/boost-target"))
-        let loaded = await waitForLoad(of: boosted, title: "Boost Target")
+        let loaded = await waitForLoad(of: boosted, title: "Touch-up Target")
         XCTAssertTrue(loaded)
         let marker = await waitUntilAsync {
-            ((try? await self.text("#boost-marker", in: boosted)) ?? nil) == "Relaunched Boost"
+            ((try? await self.text("#boost-marker", in: boosted)) ?? nil) == "Relaunched Touch-up"
         }
-        XCTAssertTrue(marker, "The Boost applies after relaunch")
+        XCTAssertTrue(marker, "The Touch-up applies after relaunch")
         let workID = try XCTUnwrap(workspace.space(named: "Work")?.id)
         driver.openExternalURL(fixtureURL("/atc/work", secondary: true))
         XCTAssertEqual(browser.currentSpaceID, workID, "The ATC rule routes after relaunch")
         XCTAssertTrue(app.littleArcControllers.isEmpty)
         browser.switchToSpace(home.id)
-        XCTAssertTrue(driver.pressElement(identifier: "aere.easelRow.Easel", in: window))
-        XCTAssertNotNil(driver.findView(identifier: "aere.easelClipCard.0", in: window), "The Easel shows its clip again")
+        XCTAssertTrue(driver.pressElement(identifier: "aere.easelRow.Sketchbook", in: window))
+        XCTAssertNotNil(driver.findView(identifier: "aere.easelClipCard.0", in: window), "The Sketchbook shows its clip again")
     }
 
     /// T3-15: clipping the live tab into an Easel leaves the tab exactly as it was (typed input, no reload),
@@ -340,7 +340,7 @@ final class CrossFeatureE2ETests: AereE2ETestCase {
         let tokenAfter = try await loadToken(of: tab)
         XCTAssertEqual(tokenAfter, token)
 
-        XCTAssertTrue(driver.pressElement(identifier: "aere.easelRow.Easel", in: window))
+        XCTAssertTrue(driver.pressElement(identifier: "aere.easelRow.Sketchbook", in: window))
         let card = try XCTUnwrap(driver.findView(identifier: "aere.easelClipCard.0", in: window))
         driver.clickInWindow(at: windowCenter(of: card), in: window)
         XCTAssertEqual(browser.selectedTabID, tab.id, "The clip focuses the live tab")
@@ -477,7 +477,7 @@ final class CrossFeatureE2ETests: AereE2ETestCase {
 
         browser.showPeek(fixtureURL("/peek-target"), from: source.id)
         let session = try XCTUnwrap(browser.peek)
-        let peekLoaded = await waitForLoad(of: session.tab, title: "Peek Target")
+        let peekLoaded = await waitForLoad(of: session.tab, title: "Fold Target")
         XCTAssertTrue(peekLoaded)
         let overlay = try XCTUnwrap(driver.findView(identifier: "aere.peekOverlay", in: window))
         XCTAssertFalse(try splitView(in: window).isHidden, "The split stays underneath")
@@ -486,7 +486,7 @@ final class CrossFeatureE2ETests: AereE2ETestCase {
         XCTAssertNotNil(driver.findView(identifier: "aere.peekBackdrop", in: window))
 
         driver.sendKeyEquivalent(characters: "\u{1b}", modifierFlags: [], keyCode: 53, in: window)
-        XCTAssertNil(browser.peek, "Esc closes Peek")
+        XCTAssertNil(browser.peek, "Esc closes Fold")
         XCTAssertNil(driver.findView(identifier: "aere.peekOverlay", in: window))
         XCTAssertEqual(browser.displayedItemIDs, [source.id, b.id])
         XCTAssertTrue(try webView(of: source).isDescendant(of: try pane(0, in: window)))
@@ -497,7 +497,7 @@ final class CrossFeatureE2ETests: AereE2ETestCase {
 
         browser.showPeek(fixtureURL("/peek-target"), from: source.id)
         let second = try XCTUnwrap(browser.peek)
-        let secondLoaded = await waitForLoad(of: second.tab, title: "Peek Target")
+        let secondLoaded = await waitForLoad(of: second.tab, title: "Fold Target")
         XCTAssertTrue(secondLoaded)
         let peekToken = try await loadToken(of: second.tab)
         browser.expandPeek()
@@ -605,15 +605,15 @@ final class CrossFeatureE2ETests: AereE2ETestCase {
         let engine = try XCTUnwrap(browser.engine as? WebKitTabEngine)
         let origin = try XCTUnwrap(Workspace.origin(of: fixtureURL("/", secondary: true)))
         workspace.boosts.save(origin: origin, profileID: browser.currentSpace.profileID, css: "",
-                              js: "document.getElementById('boost-marker').textContent = 'Inspected Boost';")
+                              js: "document.getElementById('boost-marker').textContent = 'Inspected Touch-up';")
         let plain = try await openTabAndWait(fixtureURL("/split/pane-a"))
         let boosted = browser.openTab(url: fixtureURL("/boost-target", secondary: true))
-        let boostedLoaded = await waitForLoad(of: boosted, title: "Boost Target")
+        let boostedLoaded = await waitForLoad(of: boosted, title: "Touch-up Target")
         XCTAssertTrue(boostedLoaded)
         try makeSplit(plain, boosted, in: browser)
         let plainToken = try await loadToken(of: plain)
         let marker = "document.getElementById('boost-marker').textContent"
-        let applied = await waitUntilAsync { ((try? await self.jsString(marker, in: boosted)) ?? nil) == "Inspected Boost" }
+        let applied = await waitUntilAsync { ((try? await self.jsString(marker, in: boosted)) ?? nil) == "Inspected Touch-up" }
         XCTAssertTrue(applied)
 
         browser.focusPane(1)
@@ -625,7 +625,7 @@ final class CrossFeatureE2ETests: AereE2ETestCase {
         let plainTokenAfter = try await loadToken(of: plain)
         XCTAssertEqual(plainTokenAfter, plainToken, "Pane 0 is untouched")
         let stillBoosted = try await jsString(marker, in: boosted)
-        XCTAssertEqual(stillBoosted, "Inspected Boost")
+        XCTAssertEqual(stillBoosted, "Inspected Touch-up")
 
         browser.focusPane(0)
         driver.sendKeyEquivalent(characters: "i", modifierFlags: [.command, .option], keyCode: 34, in: window)

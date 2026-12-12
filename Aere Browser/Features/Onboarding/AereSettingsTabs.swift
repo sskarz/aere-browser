@@ -230,6 +230,21 @@ final class AereSettingsTabsView: NSView {
 
     private(set) var selectedPageID: String
     private(set) var tabButtons: [SettingsTabButton] = []
+    /// The chosen page's tab.
+    var selectedTabButton: SettingsTabButton? {
+        Self.pages.firstIndex(where: { $0.id == selectedPageID }).flatMap { tabButtons.indices.contains($0) ? tabButtons[$0] : nil }
+    }
+
+    /// The window starts with the chosen tab focused, never a text field. Left to AppKit, its first showing focused the
+    /// first text field in the key-view loop (AI Agents ▸ Sites' "example.com" field, far down the page), and macOS
+    /// AutoFill answered that focus with an empty, blurred suggestions panel (SafariPlatformSupport's SPRoundedWindow,
+    /// about 275×220) that showed over the window once Connect changed the page.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window, window.contentView === self, let tab = selectedTabButton else { return }
+        window.initialFirstResponder = tab
+        if window.firstResponder === window { window.makeFirstResponder(tab) }
+    }
     private var pageViews: [String: AereSettingsPage] = [:]
     /// (#1406) Each page sits in a scroll view right of the sidebar, so a page taller than the window scrolls.
     private var pageScrollers: [String: NSScrollView] = [:]

@@ -261,7 +261,7 @@ extension EaselsE2ETests {
             """)
         XCTAssertEqual(userVersion(file), 13)
         startSession(arguments: ["-AppleInterfaceStyle", "Light", "--ui-testing-storage-id=\(storage.uuidString)"])
-        XCTAssertNil(app.storeIssue, "A v13 database with damaged Easels opens")
+        XCTAssertNil(app.storeIssue, "A v13 database with damaged Sketchbooks opens")
         workspace = try self.workspace
         browser = try self.browser
         XCTAssertEqual(workspace.easelDocument(plain).texts.first?.text, "hello")
@@ -273,7 +273,7 @@ extension EaselsE2ETests {
         XCTAssertEqual(junkDoc.clips.count, 2)
         XCTAssertTrue(junkDoc.clips.allSatisfy { $0.image == nil && $0.imageFile != nil }, "Junk and huge pictures moved out too")
         XCTAssertEqual(workspace.easelDocument(damaged), EaselDocument(), "A damaged document opens empty")
-        XCTAssertNotNil(workspace.items[damaged], "…and the Easel is still there")
+        XCTAssertNotNil(workspace.items[damaged], "…and the Sketchbook is still there")
         // The junk picture's card shows no picture, without trouble.
         browser.selectTab(id: junk)
         let window = try mainWindow(of: browser)

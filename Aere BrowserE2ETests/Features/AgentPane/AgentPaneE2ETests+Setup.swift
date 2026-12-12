@@ -309,7 +309,8 @@ extension AgentPaneE2ETests {
         let row = AgentsOnboardingRow.makeRow()
         row.toggle.isOn = true
         row.onboardingDidFinish(completed: true)
-        XCTAssertEqual(opened, 1)
+        XCTAssertEqual(opened, 0, "Settings doesn't open at the end: the tour's own agents step connected them")
+        XCTAssertTrue(AereSettings.shared.agentsEnabled)
         await row.setUpTask?.value
         XCTAssertEqual(rig.launcher.setUps, [.claude], "Claude Code's missing part only; Copilot isn't installed unasked")
     }

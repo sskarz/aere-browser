@@ -20,7 +20,7 @@ import Foundation
 nonisolated enum LiveFolderPolicy {
     /// Between two automatic refreshes (`--live-folder-refresh-seconds=N` under tests).
     static let refreshInterval: TimeInterval = 30 * 60
-    static let folderPlaceholderName = "Live Folder"
+    static let folderPlaceholderName = "Feed Folder"
     static let maxRows = LiveFeedLimits.maxItemsKept
 }
 

@@ -21,11 +21,11 @@ extension EaselsE2ETests {
         XCTAssertEqual(browser.commandBar.mode, .newTab)
         XCTAssertNotNil(commandBarPanel())
         try commandBarCommand(#selector(NSResponder.cancelOperation(_:)))
-        XCTAssertEqual(workspace.items.values.filter { $0.kind == .easel }.count, easelsBefore, "⌘T made no Easel")
+        XCTAssertEqual(workspace.items.values.filter { $0.kind == .easel }.count, easelsBefore, "⌘T made no Sketchbook")
 
         // ⌘W on the selected Easel archives it (Today); the stack remembers it.
         key("w", in: window)
-        XCTAssertNil(workspace.items[easelID], "A Today Easel is archived by ⌘W")
+        XCTAssertNil(workspace.items[easelID], "A Today Sketchbook is archived by ⌘W")
         XCTAssertEqual(browser.closedItems.items.last, .archivedEasel(id: easelID))
         XCTAssertNil(browser.selectedEaselID)
         // ⌘W on the tab that is selected now closes it.
@@ -42,12 +42,12 @@ extension EaselsE2ETests {
         workspace.pin(pinnedID)
         browser.selectTab(id: pinnedID)
         key("w", in: window)
-        XCTAssertNotNil(workspace.items[pinnedID], "A pinned Easel's row stays")
+        XCTAssertNotNil(workspace.items[pinnedID], "A pinned Sketchbook's row stays")
         XCTAssertNil(browser.selectedEaselID)
         XCTAssertEqual(browser.closedItems.items.last, .pinnedEasel(id: pinnedID))
         key("t", [.command, .shift], in: window)
         await browser.waitForReopens()
-        XCTAssertEqual(browser.selectedEaselID, pinnedID, "⇧⌘T selects the pinned Easel again")
+        XCTAssertEqual(browser.selectedEaselID, pinnedID, "⇧⌘T selects the pinned Sketchbook again")
     }
 
     func partReopenBringsBackTheLatestClosedItemOfAnyKindInCloseOrder() async throws {
@@ -80,7 +80,7 @@ extension EaselsE2ETests {
         // 2: the Easel, with its drawing.
         key("t", [.command, .shift], in: window)
         await browser.waitForReopens()
-        XCTAssertEqual(browser.selectedEaselID, easelID, "Then the Easel")
+        XCTAssertEqual(browser.selectedEaselID, easelID, "Then the Sketchbook")
         window.layoutIfNeeded()
         let restored = try XCTUnwrap(driver.findView(identifier: "aere.easelCanvas", in: window) as? EaselCanvasView)
         XCTAssertEqual(restored.document.strokes.count, 3, "With its drawing")
@@ -123,7 +123,7 @@ extension EaselsE2ETests {
         // Three presses without waiting: Easel 2, (Easel 1 is skipped: it is already back), tab A.
         for _ in 0..<3 { key("t", [.command, .shift], in: window) }
         await browser.waitForReopens()
-        XCTAssertNotNil(workspace.items[e2], "Easel 2 came back")
+        XCTAssertNotNil(workspace.items[e2], "Sketchbook 2 came back")
         XCTAssertNotNil(workspace.items[e1])
         let gotA = await waitUntil(timeout: 5) { workspace.items.values.contains { $0.kind == .tab && ($0.url?.path == "/page-a" || $0.tab?.state.url?.path == "/page-a") } }
         XCTAssertTrue(gotA, "The tab came back last")
@@ -181,7 +181,7 @@ extension EaselsE2ETests {
                 let before = browser.ignoredPageRequests
                 XCTAssertTrue(driver.sendKeyEquivalent(characters: combo.key, modifierFlags: combo.modifiers.eventFlags, in: window),
                               "\(combo.display) reached the window")
-                XCTAssertEqual(browser.ignoredPageRequests, before + 1, "\(shortcut.title) \(combo.display) did nothing on an Easel")
+                XCTAssertEqual(browser.ignoredPageRequests, before + 1, "\(shortcut.title) \(combo.display) did nothing on a Sketchbook")
                 rows.append("\(shortcut.title) | \(combo.display) | ignored")
             }
         }
@@ -190,14 +190,14 @@ extension EaselsE2ETests {
         XCTAssertNil(browser.rootView.overlay, "No card opened")
         XCTAssertFalse(browser.isFindBarVisible, "No find bar")
         XCTAssertNil(commandBarPanel(), "No Command Bar")
-        XCTAssertEqual(browser.selectedEaselID, easelID, "Still on the Easel")
+        XCTAssertEqual(browser.selectedEaselID, easelID, "Still on the Sketchbook")
         XCTAssertTrue(browser.rootView.pageNotice.isHidden, "No notice")
         print("EASEL-AUDIT shortcuts: \n" + rows.joined(separator: "\n"))
 
         // Commands: not offered, and running one does nothing.
         let offered = Set(browser.availableCommands)
         for command in AppCommand.selectedPageCommands {
-            XCTAssertFalse(offered.contains(command), "\(command.menuTitle) isn't offered with an Easel selected")
+            XCTAssertFalse(offered.contains(command), "\(command.menuTitle) isn't offered with a Sketchbook selected")
             let before = browser.ignoredPageRequests
             browser.run(command)
             XCTAssertEqual(browser.ignoredPageRequests, before + 1, "\(command.menuTitle) did nothing")
@@ -208,10 +208,10 @@ extension EaselsE2ETests {
         if let mainMenu = NSApp.mainMenu, !mainMenu.items.isEmpty {
             func enabled(_ title: String) -> Bool? { PageMenuModel.shared.menuItemIsEnabled(title) }
             for title in ["Reload Page", "Stop Loading", "Back", "Forward", "Print…", "Save Page As…", "Export as PDF…", "Copy URL"] {
-                XCTAssertEqual(enabled(title), false, "\"\(title)\" is disabled on an Easel")
+                XCTAssertEqual(enabled(title), false, "\"\(title)\" is disabled on a Sketchbook")
             }
             XCTAssertEqual(enabled("New Tab"), true)
-            XCTAssertEqual(enabled("Close Tab"), true, "⌘W still closes the Easel")
+            XCTAssertEqual(enabled("Close Tab"), true, "⌘W still closes the Sketchbook")
             let tab = try XCTUnwrap(browser.workspace.todayItems(in: browser.currentSpace).first { $0.kind == .tab })
             browser.selectTab(id: tab.id)
             XCTAssertTrue(PageMenuModel.shared.pageActionsEnabled)
@@ -237,7 +237,7 @@ extension EaselsE2ETests {
         _ = try newEasel(in: window, browser: browser)
         XCTAssertTrue(browser.hasNoPageSelected)
         browser.showPeek(fixtureURL("/page-a"))
-        XCTAssertFalse(browser.hasNoPageSelected, "A Peek is a page")
+        XCTAssertFalse(browser.hasNoPageSelected, "A Fold is a page")
         browser.dismissOverlay()
     }
 

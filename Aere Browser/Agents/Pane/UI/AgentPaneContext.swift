@@ -3,9 +3,13 @@
 //  Aere Browser
 //
 //  (M18 Phase 5, pane-ui) The context chips under the composer (`aere.agentPane.chip.<kind>`) and what each one adds to
-//  a message. The rules (owner, 2026-12-10):
-//    - "This tab" (address + title) is on by default and stays as set;
-//    - page text, selection and open tabs go with ONE message, then switch themselves off again;
+//  a message. The rules (owner, 2026-12-10; simplified 2026-12-12):
+//    - "This page" is on by default and stays as set. It sends the page's title and address with every message, and
+//      the page's text with the first message about that page (again only when the page changes), so one chip covers
+//      what "This tab" and "Page text" did;
+//    - a selection comes from the page itself: select text, press the agent button on the selection popup, and it
+//      goes with the next message (read when the button is pressed, not when the message is sent);
+//    - open tabs go with ONE message, then switch themselves off again;
 //    - history is off by default and only offered when Settings ▸ Agents turned it on for this agent;
 //    - never passwords, addresses, cookies or form values: page text is `AIPageText` (rendered text, no form fields),
 //      the selection is refused while the focus is in a field, and addresses lose their user name / password (and, for
@@ -19,12 +23,11 @@ import AereAgentKit
 import Foundation
 
 enum AgentPaneChipKind: String, CaseIterable {
-    case page, pageText, selection, tabs, history
+    case page, selection, tabs, history
 
     var title: String {
         switch self {
-        case .page: return "This tab"
-        case .pageText: return "Page text"
+        case .page: return "This page"
         case .selection: return "Selection"
         case .tabs: return "All tabs"
         case .history: return "History"
@@ -32,7 +35,7 @@ enum AgentPaneChipKind: String, CaseIterable {
     }
 
     /// Chips that switch themselves off after one message.
-    var isOneShot: Bool { self == .pageText || self == .selection || self == .tabs }
+    var isOneShot: Bool { self == .selection || self == .tabs }
 
     var identifier: String { "aere.agentPane.chip.\(rawValue)" }
 }
@@ -41,6 +44,14 @@ enum AgentPaneChipKind: String, CaseIterable {
 @MainActor
 final class AgentPaneOnce {
     var done = false
+}
+
+/// Text the person picked on a page with the selection popup's agent button, waiting for the next message.
+struct AgentPanePickedSelection: Equatable {
+    var text: String
+    /// The page's cleaned address and title when it was picked.
+    var url: String
+    var title: String
 }
 
 /// What gathering produced: the blocks to send and what the audit row says.
@@ -54,7 +65,8 @@ struct AgentPaneGatheredContext {
     var skipped: [String] = []
 
     var names: String? {
-        let sent = bytes.map(\.0.title)
+        var sent: [String] = []
+        for title in bytes.map(\.0.title) where !sent.contains(title) { sent.append(title) }
         return sent.isEmpty ? nil : sent.joined(separator: ", ")
     }
 }
@@ -101,8 +113,11 @@ enum AgentPaneContext {
     // MARK: Gathering
 
     /// Reads what `chips` ask for from `browser`'s page on screen. A private window gives nothing.
+    /// `pageText`: also send the page's text with "This page" (the first message about a page). `selection`: what the
+    /// person picked with the selection popup (sent with `.selection`).
     static func gather(_ chips: Set<AgentPaneChipKind>, from browser: BrowserWindowController,
-                       agent: AgentPaneAgentKind, embedded: Bool) async -> AgentPaneGatheredContext {
+                       agent: AgentPaneAgentKind, embedded: Bool, pageText: Bool = true,
+                       selection picked: AgentPanePickedSelection? = nil) async -> AgentPaneGatheredContext {
         var out = AgentPaneGatheredContext()
         guard !browser.isIncognito, !chips.isEmpty else { return out }
         let tab = browser.selectedTab as? WebKitTab
@@ -115,26 +130,26 @@ enum AgentPaneContext {
                 let text = "The page I'm looking at: \(pageTitle.isEmpty ? "(untitled)" : "“\(pageTitle)”") — \(pageURL)"
                 add(.page, .text(text), text: text, to: &out)
             } else {
-                out.skipped.append("This tab: not a web page")
+                out.skipped.append("This page: not a web page")
             }
         }
-        if chips.contains(.pageText) {
+        if chips.contains(.page), pageText {
             if let tab, pageURL != nil, let page = await withDeadline({ await tab.extractAIPageText() }), !page.text.isEmpty {
                 let text = String(page.text.prefix(maxPageTextCharacters))
                 let block: AgentChatContent = embedded
                     ? .resource(uri: pageURL!, title: pageTitle, mimeType: "text/plain", text: text)
                     : .text("Text of the page \(pageURL!):\n\(text)")
-                add(.pageText, block, text: text, to: &out)
+                add(.page, block, text: text, to: &out)
             } else {
                 out.skipped.append("Page text: nothing to read")
             }
         }
         if chips.contains(.selection) {
-            if let tab, pageURL != nil, let selected = await withDeadline({ await selection(in: tab) }), !selected.isEmpty {
-                let text = String(selected.prefix(maxSelectionCharacters))
+            if let picked, !picked.text.isEmpty {
+                let text = String(picked.text.prefix(maxSelectionCharacters))
                 let block: AgentChatContent = embedded
-                    ? .resource(uri: pageURL! + "#selection", title: "Selection on \(pageTitle)", mimeType: "text/plain", text: text)
-                    : .text("What I selected on \(pageURL!):\n\(text)")
+                    ? .resource(uri: picked.url + "#selection", title: "Selection on \(picked.title)", mimeType: "text/plain", text: text)
+                    : .text("What I selected on \(picked.url):\n\(text)")
                 add(.selection, block, text: text, to: &out)
             } else {
                 out.skipped.append("Selection: nothing selected")

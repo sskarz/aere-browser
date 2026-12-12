@@ -62,14 +62,14 @@ nonisolated enum AIFeature: String, CaseIterable, Sendable, Equatable, Hashable 
 
     var title: String {
         switch self {
-        case .tidyTabs: "Tidy Tabs"
+        case .tidyTabs: "Group Tabs"
         case .summarise: "Summarise pages"
         case .askPage: "Ask about a page"
         case .linkPreview: "Link previews"
         case .historySearch: "Search History by meaning"
         case .historyPageText: "Index the text of pages you read for 20 s or more (on power or battery ≥ 50 %)"
-        case .tidyTitles: "Tidy tab titles"
-        case .tidyTitlesAutomatic: "Tidy new tab titles automatically (on power or battery ≥ 50 %)"
+        case .tidyTitles: "Shorten tab titles"
+        case .tidyTitlesAutomatic: "Shorten new tab titles automatically (on power or battery ≥ 50 %)"
         case .tidyDownloads: "Give downloads readable names (on power or battery ≥ 50 %)"
         case .askTabsHistory: "Find tabs and History from the Command Bar"
         case .spaceSuggest: "Suggest a better Space for new tabs (on power or battery ≥ 50 %)"

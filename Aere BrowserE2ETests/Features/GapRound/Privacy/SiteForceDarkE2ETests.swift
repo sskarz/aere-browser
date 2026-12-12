@@ -309,7 +309,7 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
         let peek = try XCTUnwrap(browser.peek)
         _ = await waitForLoad(of: peek.tab, title: "Light")
         let peekDark = await waitUntilAsync(timeout: 5) { (try? await self.mode(of: peek.tab)) == "filter" }
-        XCTAssertTrue(peekDark, "A Peek of a forced site is dark")
+        XCTAssertTrue(peekDark, "A Fold of a forced site is dark")
         XCTAssertNotNil(try webView(of: peek.tab).appearance)
         driver.sendKeyEquivalent(characters: "\u{1b}", modifierFlags: [], keyCode: 53, in: window)
         _ = await waitUntil { browser.peek == nil }

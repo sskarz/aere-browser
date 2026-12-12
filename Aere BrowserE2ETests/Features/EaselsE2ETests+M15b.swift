@@ -52,7 +52,7 @@ extension EaselsE2ETests {
         XCTAssertNil(driver.findView(identifier: "aere.renameCard", in: window))
         XCTAssertEqual(workspace.items[easelID]?.title, "Trip Board")
         XCTAssertNotNil(driver.findView(identifier: "aere.easelRow.Trip Board", in: window))
-        XCTAssertNil(driver.findView(identifier: "aere.easelRow.Easel", in: window))
+        XCTAssertNil(driver.findView(identifier: "aere.easelRow.Sketchbook", in: window))
         XCTAssertEqual(canvas.title, "Trip Board")
         XCTAssertEqual((driver.findView(identifier: "aere.easelTitle", in: window) as? NSTextField)?.stringValue, "Trip Board")
         saveSnapshot(window: window, "m15b-easel-renamed")
@@ -194,7 +194,7 @@ extension EaselsE2ETests {
         let folder = movedFile.deletingLastPathComponent()
         browser.deleteEasel(legacyEasel.id)
         try XCTUnwrap(workspace.easelImages).drain()
-        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path), "The Easel's folder is gone")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path), "The Sketchbook's folder is gone")
     }
 
     func partPenPressureDrawsThinAndThickInkAndAMouseStaysUniform() async throws {

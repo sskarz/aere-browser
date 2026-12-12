@@ -97,7 +97,7 @@ extension EaselCanvasE2ETests {
         }
         // Budgets: opening adds well under what a canvas-sized bitmap would (20,000² × 4 B = 1.6 GB), and a scroll
         // step costs less than a 60 Hz frame (16.7 ms) at the median and about two frames at the 95th percentile.
-        XCTAssertLessThan(openDelta, 80, "Opening a 20,000 × 20,000 Easel adds under 80 MB")
+        XCTAssertLessThan(openDelta, 80, "Opening a 20,000 × 20,000 Sketchbook adds under 80 MB")
         for entry in budgets {
             XCTAssertLessThan(entry.median, 16.7, "Median scroll step at \(Int(entry.zoom * 100)) %")
             XCTAssertLessThan(entry.p95, 40, "p95 scroll step at \(Int(entry.zoom * 100)) %")
@@ -216,7 +216,7 @@ extension EaselCanvasE2ETests {
         XCTAssertEqual(Set(attached.map(\.elementID)).count, attached.count, "No element has two views")
         XCTAssertLessThan(attached.count, 100, "Only the cards near the 100 % viewport have views")
 
-        XCTAssertLessThan(loadMs, 300, "Opening a 5,000-item Easel (a frame's worth of cards, no per-item views)")
+        XCTAssertLessThan(loadMs, 300, "Opening a 5,000-item Sketchbook (a frame's worth of cards, no per-item views)")
         XCTAssertLessThan(opened - before, 80)
         for entry in frameMedians {
             XCTAssertLessThan(entry.median, 16.7, "Median frame at \(Int(entry.zoom * 100)) % (one 60 Hz frame)")

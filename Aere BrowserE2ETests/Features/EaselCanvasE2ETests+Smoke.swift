@@ -205,7 +205,7 @@ extension EaselCanvasE2ETests {
 
     func partScrollIndicatorsFollowTheViewAndHideWhenEverythingFits() async throws {
         let (_, window, canvas) = try openEasel()
-        XCTAssertTrue(canvas.horizontalIndicator.isHidden, "An empty Easel has nothing to scroll")
+        XCTAssertTrue(canvas.horizontalIndicator.isHidden, "An empty Sketchbook has nothing to scroll")
         XCTAssertTrue(canvas.verticalIndicator.isHidden)
         canvas.addText("far")
         canvas.moveElement(canvas.document.texts[0].id, to: CGPoint(x: 2_500, y: 1_800))
@@ -366,7 +366,7 @@ extension EaselCanvasE2ETests {
         let tab = try await openTabAndWait(fixtureURL("/page-a"))
         XCTAssertNil(browser.selectedEaselID)
         key("=", keyCode: 24, in: window)
-        XCTAssertEqual(canvas.zoom, 1, "The hidden Easel's zoom didn't change")
+        XCTAssertEqual(canvas.zoom, 1, "The hidden Sketchbook's zoom didn't change")
         let web = try webView(of: tab)
         let zoomed = await waitUntil(timeout: 5) { web.pageZoom > 1.05 }
         XCTAssertTrue(zoomed, "⌘+ is page zoom on a tab")

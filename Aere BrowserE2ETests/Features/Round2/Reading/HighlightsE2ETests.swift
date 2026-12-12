@@ -248,6 +248,37 @@ final class HighlightsE2ETests: AereE2ETestCase {
         return driver.srgbColor(in: bitmap, x: Int(point.x * scale), y: Int(point.y * scale))
     }
 
+    /// (2026-12-12) With agents on, the selection popup has an Ask button after the colours: a real click hands the
+    /// selected text (and the page's address and title) to the window's Agent pane, which opens with it as a token.
+    func testSelectionPopupAskSendsTheSelectionToTheAgentPane() async throws {
+        relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
+        HighlightsController.shared.resetForTests()
+        AereSettings.shared.setAgentsEnabled(true)
+        defer { AereSettings.shared.setAgentsEnabled(false) }
+        let tab = try await openTabAndWait(fixtureURL("/hl/article"))
+        let web = try webView(of: tab)
+        let page = try aereTab(tab)
+        expect(await waitForScript(page))
+        try await dragSelect("every sandbar of the estuary", in: "p1", web: web)
+        let shown = await waitUntilAsync { (await self.status(page))["tools"] as? Bool == true }
+        XCTAssertTrue(shown, "The popup shows after a real drag")
+        let ask = try unwrap(await page.evaluateInAereWorld("return window.__aereHL.toolRect('agent');") as? [Double])
+        XCTAssertGreaterThan(ask[2], 10, "The Ask button is shown while agents are on")
+        let browser = try self.browser
+        // The popup lives in the page (a shadow root), so the page's own snapshot shows it.
+        let shot: NSImage? = await withCheckedContinuation { c in web.takeSnapshot(with: nil) { image, _ in c.resume(returning: image) } }
+        if let tiff = shot?.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+            try? png.write(to: Self.snapshotDirectory.appendingPathComponent("highlights-selection-popup-ask.png"))
+        }
+        click(at: CGPoint(x: ask[0] + ask[2] / 2, y: ask[1] + ask[3] / 2), web: web)
+        let handed = await waitUntil(timeout: 4) { browser.agentPaneController.pickedSelection != nil }
+        XCTAssertTrue(handed, "A real click on Ask handed the selection to the pane")
+        XCTAssertEqual(browser.agentPaneController.pickedSelection?.text, "every sandbar of the estuary")
+        XCTAssertEqual(browser.agentPaneController.pickedSelection?.title, "Highlight Article")
+        XCTAssertTrue(browser.isAgentPaneOpen, "the pane opened")
+        XCTAssertTrue(browser.agentPaneController.visibleChips.contains(.selection))
+    }
+
     // MARK: 1. The user story: highlight, reload, relaunch
 
     /// Select with a drag → Highlight ▸ Yellow from the page's right-click; select again → the floating button's
@@ -640,7 +671,7 @@ final class HighlightsE2ETests: AereE2ETestCase {
             XCTAssertTrue(card.noticeText.contains("Sent to the note"))
         }
 
-        try await scenario("Add All to Easel ▸ New Easel: a text card per quote with its source") {
+        try await scenario("Add All to Sketchbook ▸ New Sketchbook: a text card per quote with its source") {
             let card = try XCTUnwrap(browser.highlightsCard)
             _ = card
             try choose("aere.highlightsEasel.new", inPicker: "aere.highlightsAddAllToEasel", in: window)
@@ -722,7 +753,7 @@ final class HighlightsE2ETests: AereE2ETestCase {
             expect(await waitUntilAsync(timeout: 6) { await self.found(privateTab) == [id.uuidString] }, "Kept for the session")
             incognito.showHighlights(for: privateTab)
             let card = try XCTUnwrap(incognito.highlightsCard)
-            XCTAssertFalse(card.sendAllButton.isEnabled, "Notes and Easels are refused in private windows")
+            XCTAssertFalse(card.sendAllButton.isEnabled, "Notes and Sketchbooks are refused in private windows")
             XCTAssertNil(incognito.sendHighlightsToNote(card.records))
             incognito.dismissOverlay()
             incognito.window?.close()
@@ -741,7 +772,7 @@ final class HighlightsE2ETests: AereE2ETestCase {
             expectEqual(await store?.highlightCount(profileID: made.profile.id), 0)
         }
 
-        try await scenario("With an Easel selected there is no page to act on") {
+        try await scenario("With a Sketchbook selected there is no page to act on") {
             _ = try XCTUnwrap(normal.newEasel())
             let refused = normal.highlightsTargetTab
             XCTAssertNil(refused)
