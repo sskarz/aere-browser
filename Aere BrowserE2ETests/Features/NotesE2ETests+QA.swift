@@ -294,10 +294,14 @@ extension NotesE2ETests {
             XCTAssertEqual(workspace.items[a.id]?.parentID, folder.id)
             let there = await waitForStored(a.id, contains: "inside folder")
             XCTAssertTrue(there)
-            workspace.deleteFolder(folder.id)
-            // Deleting a folder frees its contents (they move out); the note and its text stay.
-            XCTAssertEqual(workspace.items[a.id]?.kind, .note)
-            XCTAssertNil(workspace.items[a.id]?.parentID)
+            let deleted = try XCTUnwrap(workspace.deleteFolder(folder.id))
+            // Deleting a folder deletes what is in it, but a note goes to the archive: its text stays.
+            XCTAssertNil(workspace.items[a.id])
+            let archived = await workspace.archivedTabs(for: browser.currentSpace.profileID).map(\.id)
+            XCTAssertTrue(archived.contains(a.id))
+            let restored = await workspace.restoreFolder(deleted)
+            XCTAssertEqual(restored?.id, folder.id)
+            XCTAssertEqual(workspace.items[a.id]?.parentID, folder.id, "Undo puts the note back in its folder")
             let notes = await store.storedNotes()
             XCTAssertEqual(notes.map(\.id), [a.id])
             let indexed = await store.noteIndexRowCount()
