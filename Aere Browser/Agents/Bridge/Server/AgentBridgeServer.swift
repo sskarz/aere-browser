@@ -166,6 +166,13 @@ final class AgentBridgeClientBox: @unchecked Sendable {
     var client: AgentBridgeClient?
 }
 
+/// (Perf) A JSON object handed to the connection's write queue to be encoded there. Built on the main actor and never
+/// changed after (strings, numbers, `NSNull`, arrays and dictionaries of them).
+nonisolated struct AgentBridgeWireObject: @unchecked Sendable {
+    let object: [String: Any]
+    init(_ object: [String: Any]) { self.object = object }
+}
+
 /// JSON lines of the wire.
 nonisolated enum AgentBridgeWire {
     static func line(_ object: [String: Any]) -> Data {
@@ -272,7 +279,7 @@ final class AgentBridgeClient {
         server?.noteHello(mode: modeName, parent: parent, caller: caller, clientID: known?.clientID)
         switch modeName {
         case "mcp":
-            let mcp = AgentMCPServer(send: { [connection] in connection.send($0) },
+            let mcp = AgentMCPServer(send: { [connection] in connection.send(encoding: $0) },
                                      close: { [weak self] in self?.end(forced: false) },
                                      client: known, caller: caller, paneSession: paneSession)
             mode = .mcp(mcp)
@@ -288,9 +295,14 @@ final class AgentBridgeClient {
                 let answer = await AgentBridgeCLI.shared.run(argv: argv, files: files, parent: name.isEmpty ? "shell" : name,
                                                              client: known, caller: caller)
                 guard let self, case .cli = self.mode else { return }
-                var line: [String: Any] = ["output": answer.output, "exitCode": answer.exitCode]
-                if let png = answer.png { line["png"] = png.base64EncodedString() }
-                self.connection.send(AgentBridgeWire.line(line))
+                // (Perf) The picture's base64 and the JSON are made on the connection's write queue, before the close
+                // queued right after.
+                let output = answer.output, exitCode = answer.exitCode, png = answer.png
+                self.connection.send(encoding: {
+                    var line: [String: Any] = ["output": output, "exitCode": exitCode]
+                    if let png { line["png"] = png.base64EncodedString() }
+                    return AgentBridgeWire.line(line)
+                })
                 self.end(forced: false)
             }
         default:

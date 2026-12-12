@@ -79,8 +79,10 @@ final class WebViewHostContainerView: NSView {
         return NSRect(x: 0, y: 0, width: max(0, bounds.width - off), height: max(0, bounds.height - off))
     }
 
-    func setStartPage(_ view: NSView) {
-        primaryPane.placeholder = view
+    /// The start page, built the first time the card shows no tab: a window that opens on a tab (a restored session)
+    /// never builds its SwiftUI hosting view.
+    func setStartPage(_ makeView: @escaping () -> NSView) {
+        primaryPane.placeholderFactory = makeView
     }
 
     /// (M6) The Easel canvas shown full-card instead of a tab, if any.
@@ -558,6 +560,8 @@ final class TabPaneView: FlippedView {
             if hostedTab == nil, isActive { syncContent() }
         }
     }
+    /// Makes `placeholder` when it is first needed (used once).
+    var placeholderFactory: (() -> NSView)?
 
     /// (#668) A pane that only shows its page (the Space slide's incoming page): clicks pass through it.
     var isPassive = false
@@ -627,6 +631,11 @@ final class TabPaneView: FlippedView {
         if let tab = hostedTab, let borrower = Self.borrower(of: tab.id), borrower !== self {
             if let hostedContent, hostedContent.superview === self { hostedContent.removeFromSuperview() }
             hostedContent = nil
+            return
+        }
+        if hostedTab == nil, placeholder == nil, let makePlaceholder = placeholderFactory {
+            placeholderFactory = nil
+            placeholder = makePlaceholder()  // its didSet attaches it (syncContent again)
             return
         }
         let content = hostedTab.map { $0.contentView } ?? placeholder

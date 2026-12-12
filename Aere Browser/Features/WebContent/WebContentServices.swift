@@ -51,6 +51,12 @@ final class WebContentServices: WebContentConfigurator {
 
     /// (M9) The compiled filter-list shards, shared by every profile and incognito.
     private var sharedFilterLists: [WKContentRuleList] = []
+    /// (Page speed) The plan hash of each of `sharedFilterLists` (same order), so site-specific hiding shards can stay off
+    /// pages none of their sites can match (`FilterListManager.skippedSiteHidingShards`).
+    private var sharedFilterHashes: [String] = []
+    /// (Page speed) The site-hiding shards left off each web view (by its content controller) at its last attach, so a
+    /// commit on another site than the one decided for (a redirect WebKit didn't ask about) attaches them again.
+    private let siteHidingSkips = NSMapTable<WKUserContentController, NSSet>.weakToStrongObjects()
     /// The FilterListManager plan version that is compiled and active (0 = none).
     private(set) var activeFilterPlanVersion = 0
     /// Why the newest filter lists aren't active (the previous ones stay), nil when they are.
@@ -76,6 +82,7 @@ final class WebContentServices: WebContentConfigurator {
         workspace?.boosts.onChange = { [weak self] change in self?.boostDidChange(change) }
         filterLists.onPlanChanged = { [weak self] in self?.rebuildBlocking() }
         filterLists.onStatusChanged = { [weak self] in self?.onBlockingRebuilt?() }
+        filterLists.onSiteHidingDomainsChanged = { [weak self] in self?.applyBlockingToOpenTabs() }
         workspace?.contentBlocking.onFilterListsChange = { [weak self] on in self?.filterLists.setEnabled(on) }
         rebuildBlocking()
         if workspace?.contentBlocking.filterListsEnabled == true { filterLists.setEnabled(true) }
@@ -116,6 +123,16 @@ final class WebContentServices: WebContentConfigurator {
     }
 
     func tabDidCommitMainFrame(_ tab: WebKitTab) {
+        // (Page speed) The page committed on a site whose hiding shards were left off when the navigation was decided
+        // (a server redirect WebKit didn't put through the policy callback): attach them now.
+        if let webView = tab.webView {
+            let controller = webView.configuration.userContentController
+            if let applied = siteHidingSkips.object(forKey: controller) as? Set<String>,
+               !applied.isEmpty,
+               filterLists.skippedSiteHidingShards(sharedFilterHashes, topURL: webView.url) != applied {
+                applyBlocking(to: controller, for: tab, topURL: webView.url)
+            }
+        }
         filterLists.blockedCounter.pageDidCommit(tab: tab)
         cookieBanners.pageDidCommit(tab: tab)
         for feature in AerePageFeatures.all { feature.pageDidCommit(tab: tab) }
@@ -253,9 +270,14 @@ final class WebContentServices: WebContentConfigurator {
         controller.removeAllContentRuleLists()
         // (M18) An agent-controlled tab's strict-mode list is re-added after every rebuild, whichever way it ends.
         defer { if tab.isAgentControlled { AgentNavigationHooks.contentRuleListsDidReset?(tab, controller) } }
-        guard isBlockingEnabled(for: tab), let list = profileLists[tab.profile.id] ?? sharedList else { return }
-        filterLists.applyBlocking(to: controller, for: tab, topURL: topURL ?? tab.webView?.url ?? tab.state.url,
-                                  baseList: list, filterShards: sharedFilterLists)
+        guard isBlockingEnabled(for: tab), let list = profileLists[tab.profile.id] ?? sharedList else {
+            siteHidingSkips.removeObject(forKey: controller)
+            return
+        }
+        let skipped = filterLists.applyBlocking(to: controller, for: tab, topURL: topURL ?? tab.webView?.url ?? tab.state.url,
+                                                baseList: list, filterShards: sharedFilterLists,
+                                                filterShardHashes: sharedFilterHashes)
+        siteHidingSkips.setObject(skipped as NSSet, forKey: controller)
     }
 
     /// (M9) The rule that switches the filter lists off on a profile's sites with blocking off (shards are compiled
@@ -347,6 +369,7 @@ final class WebContentServices: WebContentConfigurator {
         guard let plan else {
             if activeFilterPlanVersion != 0 || !sharedFilterLists.isEmpty {
                 sharedFilterLists.removeAll()
+                sharedFilterHashes.removeAll()
                 activeFilterPlanVersion = 0
                 filterListsError = nil
                 Task { await self.blocker.removeFilterShards(keeping: []) }
@@ -369,6 +392,7 @@ final class WebContentServices: WebContentConfigurator {
             return
         }
         sharedFilterLists = shared
+        sharedFilterHashes = plan.hashes
         activeFilterPlanVersion = version
         filterListsError = nil
         lastFilterCompileSeconds = Date().timeIntervalSince(start)

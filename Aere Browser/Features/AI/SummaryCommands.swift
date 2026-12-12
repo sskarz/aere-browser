@@ -394,7 +394,9 @@ extension BrowserWindowController {
         rootView.sidebar.setAIButton(offered: glyph)
         peek?.card.setSummaryOffered(!isIncognito && settings.aiFeatureEnabled(.summarise))
         findSession.bar.setAskAvailable(!isIncognito && settings.aiFeatureEnabled(.askPage))
-        rootView.needsLayout = true
+        // (Shell memory) No window layout here: this runs from the page-tools binding (every tab switch, every load
+        // start / end of the selected tab), and the three setters above lay out what they change themselves (the
+        // sidebar, the Peek card, the find bar and its superview), and only when it changed.
     }
 
     @objc func pageAISettingsDidChange(_ notification: Notification) {

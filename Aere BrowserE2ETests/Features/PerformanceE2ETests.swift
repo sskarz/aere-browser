@@ -559,6 +559,11 @@ final class PerformanceE2ETests: AereE2ETestCase {
         XCTAssertTrue(requested)
         let animating = await waitUntil { mark.isAnimating && mark.hasDisplayLink }
         XCTAssertTrue(animating, "The mark animates while a page loads")
+        // A hidden ancestor (a collapsed sidebar) leaves the mark nothing to draw: no display link until it shows again.
+        pill.isHidden = true
+        XCTAssertTrue(mark.isAnimating && !mark.hasDisplayLink, "A hidden mark holds no display link while the page loads")
+        pill.isHidden = false
+        XCTAssertTrue(mark.hasDisplayLink, "…and ticks again once shown")
         hanging.stopLoading()
         let still = await waitUntil { !mark.isAnimating && !mark.hasDisplayLink }
         XCTAssertTrue(still, "…and its display link is gone as soon as loading ends (nothing ticks while idle)")

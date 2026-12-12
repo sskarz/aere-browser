@@ -488,6 +488,11 @@ class Session:
         self.safari_window = None   # (pid, CG window id) of the private window the current run uses
 
     # -- helpers --------------------------------------------------------------------------------------------
+    @property
+    def no_ax(self):
+        """--no-ax (a stubbed Session in --self-test has no args: off)."""
+        return bool(getattr(getattr(self, "args", None), "no_ax", False))
+
     def compile_tools(self):
         self.bbtool = os.path.join(self.tools, "bbtool")
         self.procstat = os.path.join(self.tools, "procstat")
@@ -591,11 +596,18 @@ class Session:
             self.quiet_owned = False
 
     def wait_until_quiet(self):
+        started = time.time()
         while True:
             reasons = busy_reasons()
             if not on_ac_power():
                 reasons.append("on battery")
             if not reasons:
+                return
+            if self.args.max_quiet_wait and (time.time() - started) / 60 >= self.args.max_quiet_wait \
+                    and reasons != ["on battery"]:
+                # (--max-quiet-wait) other agents' builds / tests still running: go on, and every record says so
+                self.busy_at_start = reasons
+                log("still busy after --max-quiet-wait, starting anyway: " + ", ".join(reasons))
                 return
             log("waiting: " + ", ".join(reasons))
             time.sleep(30)
@@ -839,6 +851,10 @@ class Session:
         frame gave Safari 1160x894 and the others 1400x913-954 (round 1). The waiting page reports its viewport; the
         window is resized by the difference (accessibility, window only) until it matches within 1 px.
         Returns (window, how); raises with the numbers when a browser refuses (e.g. a minimum size)."""
+        if self.no_ax:
+            # (--no-ax) No window can be resized: the window keeps its launch size (Chrome / Zen: --frame; Aere: its
+            # own default), and the run records the page size it got (`viewport`) instead of matching --viewport.
+            return w, "launch (no accessibility)"
         tw, th = self.viewport["w"], self.viewport["h"]
         f = dict(self.frame)
         via = "launch"
@@ -899,7 +915,7 @@ class Session:
         rec.setdefault("frameVia", via)
         rec.setdefault("windowFrames", []).append({k: w[k] for k in "xywh"})
         front, over = self.front_state(w["id"])
-        if not front:
+        if not front and not self.no_ax:
             self.bb("raise", root, f"title:bb-go {gid}")   # window raise + app frontmost (window level only)
             time.sleep(1)
             front, over = self.front_state(w["id"])
@@ -914,7 +930,8 @@ class Session:
         if not b:
             raise RuntimeError("the bb-go page did not report (did it load?)")
         rec.setdefault("viewport", f'{b["innerWidth"]}x{b["innerHeight"]}@{b["dpr"]}x')
-        if abs(b["innerWidth"] - self.viewport["w"]) > 2 or abs(b["innerHeight"] - self.viewport["h"]) > 2:
+        if not self.no_ax and (abs(b["innerWidth"] - self.viewport["w"]) > 2
+                                    or abs(b["innerHeight"] - self.viewport["h"]) > 2):
             raise RuntimeError(f"page viewport {b['innerWidth']}x{b['innerHeight']} differs from the common "
                                f"{self.viewport['w']}x{self.viewport['h']}")
         rec.setdefault("rafFps", b["rafFps"])
@@ -1011,6 +1028,8 @@ class Session:
         return path, self.ocr(path)
 
     def read_ax(self, root, wid, tries=4):
+        if self.no_ax:
+            return []        # (--no-ax) the OCR reads stand alone
         w = self.window_by_id(wid)
         for _ in range(tries):
             d = self.bb("axtext", root, f'frame:{w["x"]},{w["y"]},{w["w"]},{w["h"]}')
@@ -1187,6 +1206,10 @@ class Session:
         rec = {"round": rnd, "browser": name, "benchmark": label, "frame": self.frame,
                "startedAt": time.strftime("%Y-%m-%dT%H:%M:%S"), "onAC": on_ac_power(),
                "refreshTarget": self.args.expect_fps}
+        if self.no_ax:
+            rec["noAccessibility"] = True
+        if getattr(self, "busy_at_start", None):
+            rec["busyAtStart"] = self.busy_at_start
         if name == "safari":
             rec["safariMode"] = "private" if self.safari_private else "normal"
             rec["safariPrivateCheck"] = self.args.safari_private_check
@@ -1367,8 +1390,12 @@ class Session:
     def run(self):
         self.compile_tools()
         perm = self.bb("perm")
-        if not (perm.get("accessibility") and perm.get("screenCapture")):
-            sys.exit("this terminal lacks Screen Recording or Accessibility; see --check")
+        if self.no_ax:
+            if not perm.get("screenCapture"):
+                sys.exit("this terminal lacks Screen Recording; see --check")
+        elif not (perm.get("accessibility") and perm.get("screenCapture")):
+            sys.exit("this terminal lacks Screen Recording or Accessibility; see --check (--no-ax runs Aere, Chrome "
+                     "and Zen with Screen Recording alone)")
         browsers = self.args.browsers.split(",")
         kinds = self.args.benchmarks.split(",")
         runs_path = os.path.join(self.out, "runs.jsonl")
@@ -1494,6 +1521,8 @@ def validate_args(a):
         raise ValueError(f"--mm-fps: auto, 60 or 120, got {a.mm_fps!r}")
     if a.expect_fps is not None and not 20 <= a.expect_fps <= 240:
         raise ValueError(f"--expect-fps {a.expect_fps}: expected a refresh rate in Hz (e.g. 60)")
+    if getattr(a, "no_ax", False) and "safari" in a.browsers.split(","):
+        raise ValueError("--no-ax: Safari needs accessibility for its private window; leave it out of --browsers")
     if a.jetstream_diagnostic and len(a.browsers.split(",")) != 1:
         raise ValueError("--jetstream-diagnostic runs ONE browser: pass --browsers <name>")
     return plan_rounds(a)
@@ -2827,6 +2856,12 @@ if __name__ == "__main__":
     ap.add_argument("--cooldown", type=int, default=6)
     ap.add_argument("--motionmark-mode", choices=["tests", "official"], default="tests")
     ap.add_argument("--check", action="store_true")
+    ap.add_argument("--no-ax", action="store_true",
+                    help="run without Accessibility (Screen Recording alone): Aere, Chrome and Zen only; windows keep "
+                         "their launch size (no fit to --viewport, the page size is recorded), no raise, OCR only")
+    ap.add_argument("--max-quiet-wait", type=int, default=0,
+                    help="minutes to wait for other builds / E2E runs to end before starting anyway (0: wait for good); "
+                         "records then carry busyAtStart")
     ap.add_argument("--summarize", metavar="RUNS_JSONL")
     ap.add_argument("--reocr", action="store_true",
                     help="with --summarize: re-read older MotionMark screenshots for CI / raw complexity")

@@ -17,7 +17,8 @@
 //  `--reduce-motion`) every mode draws the still pose.
 //
 //  Animation is driven by an NSView display link capped at the mode's frame rate, and only runs while the
-//  view is in a window that is on screen (occlusion-aware). Each frame's time is read in draw(_:), so
+//  view is shown (not hidden, nor inside a hidden view) in a window that is on screen (occlusion-aware). Each
+//  frame's time is read in draw(_:), so
 //  cacheDisplay(in:to:) at two moments captures two different frames.
 //
 
@@ -106,9 +107,22 @@ final class AereBrowserMarkView: ScribbleDrawnView {
         updateAnimationState()
     }
 
+    // A hidden mark (itself or an ancestor: a collapsed sidebar's address pill, a Space preview's rows kept hidden in
+    // the window, a folded monitor card) draws nothing, so it holds no display link. AppKit calls these for an
+    // ancestor's change too.
+    override func viewDidHide() {
+        super.viewDidHide()
+        updateAnimationState()
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        updateAnimationState()
+    }
+
     private func updateAnimationState() {
         let onScreen = window.map { $0.occlusionState.contains(.visible) || !$0.isVisible || isTestHost } ?? false
-        let shouldRun = isAnimating && window != nil && onScreen
+        let shouldRun = isAnimating && window != nil && onScreen && !isHiddenOrHasHiddenAncestor
         if shouldRun {
             if displayLink == nil {
                 let link = displayLink(target: self, selector: #selector(tick))
