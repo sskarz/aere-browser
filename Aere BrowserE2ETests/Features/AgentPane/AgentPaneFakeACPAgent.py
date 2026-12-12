@@ -642,12 +642,12 @@ def cx_prompt(msg):
             {"step": "Look", "status": "completed"}, {"step": "Click", "status": "inProgress"}, {"step": "Report", "status": "pending"}]})
         delta("planned")
     elif "permission" in text:
-        reply = ask("item/commandExecution/requestApproval", {"threadId": thread, "turnId": turn_id, "itemId": "c2", "command": "rm x", "cwd": "/tmp", "startedAtMs": 3}, timeout=30)
-        delta("permission: " + str(reply.get("result", {}).get("decision", "none")))
+        answer = ask("item/commandExecution/requestApproval", {"threadId": thread, "turnId": turn_id, "itemId": "c2", "command": "rm x", "cwd": "/tmp", "startedAtMs": 3}, timeout=30)
+        delta("permission: " + str(answer.get("result", {}).get("decision", "none")))
     elif "elicit" in text:
-        reply = ask("mcpServer/elicitation/request", {"threadId": thread, "turnId": turn_id, "serverName": "aere", "mode": "form",
-                                                        "message": "Allow aere to run tabs?", "requestedSchema": {"type": "object", "properties": {}}}, timeout=30)
-        delta("elicitation: " + str(reply.get("result", {}).get("action", "none")))
+        answer = ask("mcpServer/elicitation/request", {"threadId": thread, "turnId": turn_id, "serverName": "aere", "mode": "form",
+                                                         "message": "Allow aere to run tabs?", "requestedSchema": {"type": "object", "properties": {}}}, timeout=30)
+        delta("elicitation: " + str(answer.get("result", {}).get("action", "none")))
     elif "cancel" in text:
         delta("waiting")
         cancelled.wait(30)
