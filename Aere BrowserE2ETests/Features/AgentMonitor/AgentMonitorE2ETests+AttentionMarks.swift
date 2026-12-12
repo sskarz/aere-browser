@@ -134,15 +134,21 @@ extension AgentMonitorE2ETests {
         let drawn = await waitUntil(timeout: 2) { marks.drawProgress == 1 && !marks.isDrawingIn }
         XCTAssertTrue(drawn, "drawn in, the timer stopped")
         var lit = Set<Bool>()
-        var reps: [NSBitmapImageRep] = []
+        var frames: [(lit: Bool, rep: NSBitmapImageRep)] = []
         for _ in 0..<9 {
             lit.insert(marks.caretIsLit)
-            reps.append(try bitmap(marks))
+            frames.append((marks.caretIsLit, try bitmap(marks)))
             try await Task.sleep(for: .milliseconds(200))
         }
         XCTAssertEqual(lit, [true, false], "the caret blinks")
-        let different = reps.dropFirst().contains { driver.pixelDiffRatio(between: reps[0], and: $0) > 0 }
-        XCTAssertTrue(different, "blink frames differ")
+        // The caret is 2 pt wide: look at its own rectangle in every frame. (`pixelDiffRatio` samples a 64 x 64 grid,
+        // which steps 5 px at 1x and 11 px at 2x, so whether it hit the caret at all depended on where the note card
+        // put it and on the screen's backing scale.)
+        let caretView = try XCTUnwrap(sub("aere.agentAttention.caret", in: marks))
+        let caretRect = marks.convert(caretView.bounds, from: caretView)
+        let caretInk = frames.map { (lit: $0.lit, accent: accentPixels($0.rep, in: caretRect, of: marks)) }
+        let litInk = caretInk.filter(\.lit).map(\.accent), unlitInk = caretInk.filter { !$0.lit }.map(\.accent)
+        XCTAssertGreaterThan(litInk.min() ?? 0, unlitInk.max() ?? .max, "blink frames differ: the caret shows only when lit \(caretInk)")
 
         marks.apply(marksEntry(.needsYou(need)), folded: false, cardRect: cardRect, reduceMotion: true)
         XCTAssertFalse(marks.isBlinking, "Reduce Motion: no blink timer")

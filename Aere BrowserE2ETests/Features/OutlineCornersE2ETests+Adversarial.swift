@@ -155,6 +155,9 @@ extension OutlineCornersE2ETests {
     }
 
     func scenarioBackingScaleChangeMarksEveryStripForANewPicture() async throws {
+        // The strips' own scale, not the 2x the picture comparisons ask for (see `resetHooks`).
+        EdgeStripsView.pictureScaleOverride = nil
+        defer { EdgeStripsView.pictureScaleOverride = 2 }
         let (_, browser) = try await openWindow()
         let root = browser.rootView
         for strips in allStrips(in: root) {
