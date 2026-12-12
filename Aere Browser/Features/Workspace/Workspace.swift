@@ -97,6 +97,12 @@ final class SidebarItem {
     var pendingProfileNotice: ProfileMoveNotice?
     /// The tab backing a `.tab` item (created on demand; it may itself be unloaded).
     var tab: BrowserTabHandle?
+    /// (2026-12-12) An agent's tab in a Space of the person's: the profile whose website data, site permissions and
+    /// zoom it uses instead of `profileID`'s. Never saved: such a row isn't written to the store, so it doesn't come
+    /// back after a relaunch with the person's cookies. Cleared when the person moves the tab to a profile.
+    var dataProfileID: UUID?
+    /// The profile whose website data the tab uses.
+    var webDataProfileID: UUID { dataProfileID ?? profileID }
 
     /// (#800) Where the item sits (container + order). What was last written to the store, nil for an item never
     /// written: a re-numbering saves only the rows whose placement differs from this.
@@ -668,7 +674,7 @@ final class Workspace {
     func tab(for item: SidebarItem) -> BrowserTabHandle? {
         guard item.kind == .tab else { return nil }
         if let tab = item.tab { return tab }
-        guard let profile = profile(item.profileID) else { return nil }
+        guard let profile = profile(item.webDataProfileID) else { return nil }
         let tab = engine.makeTab(id: item.id, profile: profile.tabProfile, spaceID: item.spaceID, url: item.url,
                                  title: item.title,
                                  interactionState: item.interactionState, load: false)
@@ -689,6 +695,8 @@ final class Workspace {
     private(set) var itemRowsSaved = 0
 
     func save(_ list: [SidebarItem]) {
+        // (2026-12-12) An agent's tab using another profile's data is never written (see `dataProfileID`).
+        let list = list.filter { $0.dataProfileID == nil }
         itemRowsSaved += list.count
         for item in list { item.savedPlacement = item.placement }
         store?.saveItems(list.map(\.record))
@@ -719,10 +727,13 @@ final class Workspace {
     /// Opens a Today tab at the top of `space` (or right after `openerID` when the opener is a Today tab).
     @discardableResult
     /// (M15a) `interactionState` restores a back/forward list (a page reopened in another profile).
+    /// (2026-12-12) `dataProfile`: the profile whose website data the tab uses instead of its Space's (an agent's tab in
+    /// a Space of the person's keeps the Agent profile's separate cookies and storage). The row is the Space's.
     func openTab(url: URL?, in space: Space, after openerID: UUID? = nil, load: Bool = true,
-                 interactionState: Data? = nil) -> SidebarItem {
+                 interactionState: Data? = nil, dataProfile: Profile? = nil) -> SidebarItem {
         let item = SidebarItem(profileID: space.profileID, spaceID: space.id, section: .today, kind: .tab, url: url)
         item.interactionState = interactionState
+        if let dataProfile, dataProfile.id != space.profileID { item.dataProfileID = dataProfile.id }
         items[item.id] = item
         placeToday(item, after: openerID, in: space, isNew: true)
         return attachNewTab(to: item, url: url, in: space, load: load, interactionState: interactionState)
@@ -731,7 +742,7 @@ final class Workspace {
     /// Gives a new tab item its tab handle.
     private func attachNewTab(to item: SidebarItem, url: URL?, in space: Space, load: Bool = true,
                               interactionState: Data? = nil) -> SidebarItem {
-        guard let profile = profile(space.profileID) else { return item }
+        guard let profile = profile(item.webDataProfileID) else { return item }
         let tab = engine.makeTab(id: item.id, profile: profile.tabProfile, spaceID: space.id, url: url, title: "",
                                  interactionState: interactionState,
                                  load: load)
@@ -1055,6 +1066,8 @@ final class Workspace {
     func pin(_ id: UUID) {
         guard let item = items[id], item.kind == .tab || item.kind == .easel || item.kind == .note, item.section == .today,
               let spaceID = item.spaceID else { return }
+        // (2026-12-12) An agent's tab the person keeps becomes theirs (rows on the Agent profile's data aren't saved).
+        if item.dataProfileID != nil { keepShownPage(item); rebind(item, to: item.profileID) }
         item.section = .pinned
         item.parentID = nil
         item.spaceID = spaceID
@@ -1077,6 +1090,8 @@ final class Workspace {
 
     func addToFavorites(_ id: UUID) {
         guard let item = items[id], item.kind == .tab, item.section != .favorite else { return }
+        // (Review) Like `pin`: an agent's tab the person keeps becomes theirs.
+        if item.dataProfileID != nil { keepShownPage(item); rebind(item, to: item.profileID) }
         item.section = .favorite
         item.parentID = nil
         item.spaceID = nil
@@ -1654,6 +1669,8 @@ final class Workspace {
             guard let parent = items[parentID], parent.kind == .folder, parent.section == section else { return }
         }
         if item.profileID != space.profileID { rebind(item, to: space.profileID) }
+        // (2026-12-12) An agent's tab pinned or made a favorite becomes the person's (it couldn't be saved otherwise).
+        if item.dataProfileID != nil, section != .today { keepShownPage(item); rebind(item, to: space.profileID) }
         // (M9) A Today tab that becomes pinned or a favorite keeps the page it is showing now (as `pin()` does).
         if item.section == .today, section != .today, item.kind == .tab { keepShownPage(item) }
         item.section = section
@@ -1788,6 +1805,7 @@ final class Workspace {
         }
         if item.kind == .easel { easelImages?.moveEasel(item.id, from: item.profileID, to: profileID) }  // (#657)
         item.profileID = profileID
+        item.dataProfileID = nil  // (2026-12-12) Moved by the person: now an ordinary tab of that profile.
         if item.kind == .tab { store?.saveInteractionState(item.interactionState, for: item.id) }
         if item.kind == .note {
             // (M14) The note's text follows its row to the other profile.
@@ -2790,12 +2808,18 @@ extension Workspace: TabHost {
         }
         let item = SidebarItem(id: newTab.id, profileID: space.profileID, spaceID: space.id, section: .today, kind: .tab,
                                url: newTab.state.url)
+        // (Review) A pop-up from an agent tab runs on the same (Agent profile) data: it is an agent tab too, never saved,
+        // closed with the chat and kept off ⇧⌘T.
+        item.dataProfileID = opener.dataProfileID
         items[item.id] = item
         placeToday(item, after: opener.section == .today ? opener.id : nil, in: space, isNew: true)
         newTab.host = self
         item.tab = newTab
         notify()
-        if !inBackground { window?.workspace(self, shouldSelect: item.id) }
+        // (2026-12-12) Agent tabs live in the person's sidebar: an agent page's pop-up opens behind, never taking the
+        // person's page away (unless they are watching that agent tab).
+        let fromAgent = tab.state.agentControl != nil
+        if !inBackground, !fromAgent || window?.selectedItemID == opener.id { window?.workspace(self, shouldSelect: item.id) }
     }
 
     /// The window showing a tab of this workspace (nil for a tab without a sidebar item or not shown).
@@ -2819,18 +2843,18 @@ extension Workspace: TabHost {
 
     func tabDidCommitNavigation(_ tab: BrowserTabHandle) {
         guard let item = items[tab.id], item.tab === tab else { return }
-        let zoom = pageZoom(for: tab.state.url, profileID: item.profileID)
+        let zoom = pageZoom(for: tab.state.url, profileID: item.webDataProfileID)
         if tab.pageZoom != zoom { tab.pageZoom = zoom }
     }
 
     func tab(_ tab: BrowserTabHandle, rememberedDecisionFor permission: SitePermission, origin: String) -> Bool? {
         guard let item = items[tab.id] else { return nil }
-        return permissionDecision(permission, origin: origin, profileID: item.profileID)
+        return permissionDecision(permission, origin: origin, profileID: item.webDataProfileID)
     }
 
     func tab(_ tab: BrowserTabHandle, remember decision: Bool, for permission: SitePermission, origin: String) {
         guard let item = items[tab.id] else { return }
-        setPermissionDecision(decision, for: permission, origin: origin, profileID: item.profileID)
+        setPermissionDecision(decision, for: permission, origin: origin, profileID: item.webDataProfileID)
     }
 
     /// (M15b) Air Traffic Control for links clicked inside Aere (off by default; never in incognito).
@@ -2868,9 +2892,12 @@ extension Workspace: TabHost {
         guard !isIncognito, let store else { return }
         store.saveInteractionState(tab.captureInteractionState(), for: item.id)
         if !restoring, let url = state.url, ["http", "https", "file"].contains(url.scheme?.lowercased() ?? "") {
-            store.recordVisit(profileID: item.profileID, url: url, title: state.title)
+            // (2026-12-12) History goes to the profile whose data the tab uses (an agent's tab in a Space of the
+            // person's that keeps the Agent profile's data records in the Agent profile, not in the person's history).
+            let historyProfile = tab.profile.id
+            store.recordVisit(profileID: historyProfile, url: url, title: state.title)
             if AereSettings.shared.aiFeatureEnabled(.historySearch) {
-                historyIndex?.noteVisit(profileID: item.profileID, url: url, title: state.title, tab: tab, itemID: item.id)
+                historyIndex?.noteVisit(profileID: historyProfile, url: url, title: state.title, tab: tab, itemID: item.id)
             }
         }
     }
@@ -2883,8 +2910,8 @@ extension Workspace: TabHost {
             save([item])
         }
         if !isIncognito, let url = state.url {
-            store?.updateHistoryTitle(profileID: item.profileID, url: url, title: state.title)
-            if !state.title.isEmpty, AereSettings.shared.aiFeatureEnabled(.historySearch) { historyIndex?.noteTitle(profileID: item.profileID, url: url, title: state.title) }
+            store?.updateHistoryTitle(profileID: tab.profile.id, url: url, title: state.title)
+            if !state.title.isEmpty, AereSettings.shared.aiFeatureEnabled(.historySearch) { historyIndex?.noteTitle(profileID: tab.profile.id, url: url, title: state.title) }
         }
     }
 }

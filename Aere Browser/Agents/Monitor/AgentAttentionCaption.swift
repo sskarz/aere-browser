@@ -36,6 +36,9 @@ nonisolated enum AgentAttentionCaption {
         case .tabs: return "Looking at the tabs"
         case .handoff: return "Waiting for you"
         case .run: return "Running a script"
+        case .browser: return "Looking at your tabs"
+        case .page: return "Reading your page"
+        case .history: return "Searching your history"
         case .batch:
             let steps = step.steps ?? []
             if steps.count == 1, let only = steps.first { return text(for: only) }

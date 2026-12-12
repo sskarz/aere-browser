@@ -111,8 +111,9 @@ extension AgentPaneE2ETests {
         // What the agent got with a message: the tab's title + address as one text line (echoed back by the agent).
         try await paneSend("echo", controller: controller, window: window)
         _ = await paneWaitTurn(controller, timeout: 10)
-        XCTAssertTrue(paneTranscriptText(controller).contains("[text] The page I'm looking at: “Pane Fixture” — "),
-                      paneTranscriptText(controller))
+        XCTAssertFalse(paneTranscriptText(controller).contains("The page I'm looking at"),
+                       "nothing about the page rides along: \(paneTranscriptText(controller))")
+        XCTAssertTrue(paneTranscriptText(controller).contains("[text] echo"), paneTranscriptText(controller))
 
         // The pane's × ends the process, the key and the session.
         XCTAssertEqual(AgentPaneKeys.shared.liveKeyCount, 1, "the chat holds one key")
@@ -158,20 +159,20 @@ extension AgentPaneE2ETests {
         let token = try await loadToken(of: tab)
         let requests = fixtureServer.requestCount(matchingPath: "/pane/agent")
 
-        // Watch: the live web view, no reload; back on Chat it goes home.
-        let pane = try paneView(controller)
-        _ = await waitUntil(timeout: 3) { pane.showsTabs }
-        paneClick(try paneFind("aere.agentPane.watchTab", in: window), in: window)
+        // (2026-12-12) The agent's page is a tab in this window's sidebar: selecting it shows the live web view in the
+        // page card, no reload, and counts as in front.
+        XCTAssertNotNil(controller.workspace.items[tab.id], "the agent's page is a tab of the pane's window")
+        XCTAssertTrue(controller.workspace.isItem(try XCTUnwrap(controller.workspace.items[tab.id]), visibleIn: controller.currentSpace))
+        controller.selectTab(id: tab.id)
         let webView = try XCTUnwrap(tab.webView)
-        XCTAssertTrue(webView.superview === pane.watchPane)
+        _ = await waitUntil(timeout: 3) { webView.window === window }
+        XCTAssertTrue(webView.window === window, "the page card shows the agent's live page")
         AgentWatchMode.isOnScreen = { _ in true }
-        XCTAssertTrue(AgentWatchMode.isInFront(tab), "watching in the pane counts as in front")
+        XCTAssertTrue(AgentWatchMode.isInFront(tab), "the selected agent tab counts as in front")
         let tokenWatching = try await loadToken(of: tab)
         XCTAssertEqual(tokenWatching, token)
         XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/pane/agent"), requests, "no reload")
-        await paneSnapshot(window, "agent-pane-real-watch")
-        paneClick(try paneFind("aere.agentPane.chatTab", in: window), in: window)
-        XCTAssertFalse(webView.superview === pane.watchPane)
+        await paneSnapshot(window, "agent-pane-real-agent-tab")
 
         // Agents off ends everything.
         AereSettings.shared.setAgentsEnabled(false)

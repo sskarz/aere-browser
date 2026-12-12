@@ -121,14 +121,22 @@ nonisolated enum AgentSnapshotMode: String, Codable, Sendable, CaseIterable {
 nonisolated enum AgentTool: String, Codable, Sendable, CaseIterable {
     case navigate, read, find, click, type, fill, select, key, scroll, wait, tabs, screenshot
     case batch, console, network, inspect, handoff, run
+    /// (2026-12-12, owner: "agents can figure out context for themselves") The user's own context, looked up by the
+    /// agent instead of sent with a message: what the user has open (`browser`), the text of the page they are looking
+    /// at (`page`, gated like any read) and a search of their history (`history`, its own grant). Never an agent tab,
+    /// never a private window.
+    case browser, page, history
 
     /// Tools that change nothing on the page (MCP `readOnlyHint`).
     var isReadOnly: Bool {
         switch self {
-        case .read, .find, .wait, .tabs, .screenshot, .console, .network, .inspect: true
+        case .read, .find, .wait, .tabs, .screenshot, .console, .network, .inspect, .browser, .page, .history: true
         default: false
         }
     }
+
+    /// The user-context tools: they read the user's own window and history, not one of the session's tabs.
+    var isUserContext: Bool { self == .browser || self == .page || self == .history }
 }
 
 nonisolated enum AgentScrollDirection: String, Codable, Sendable {
@@ -172,6 +180,8 @@ nonisolated struct AgentStep: Codable, Sendable, Hashable {
     var js: String?
     var newTab: Bool?
     var steps: [AgentStep]?
+    /// `history`: how many visits at most (default 20, at most 50).
+    var limit: Int?
 
     init(tool: AgentTool) { self.tool = tool }
 }

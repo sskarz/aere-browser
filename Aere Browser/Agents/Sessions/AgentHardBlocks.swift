@@ -29,8 +29,42 @@ nonisolated enum AgentOrigin {
         return string(of: url)
     }
 
-    /// "127.0.0.1:8080" / "example.com": what a card says.
+    /// (2026-12-12) The reserved grant key of the user's browsing history (the `history` tool). Not a web origin: it
+    /// never matches a page, normalizes to nil and is kept out of the origins strict mode lets through; it is stored
+    /// like a site's "Always allow" (`agent_grants`) and shown as "Your history".
+    static let history = "aere:history"
+
+    /// (2026-12-12, review) The reserved key that lets the `page` tool read the user's OWN page on an origin. Kept apart
+    /// from the site's grant for the agent's own tabs: a grant earned while the agent browsed the site signed out never
+    /// lets it read the user's signed-in page, and letting it read the user's page never lets it act on the site.
+    static let pagePrefix = "aere:page:"
+    /// (Review) Keyed by the profile whose page is read too: an "Always allow" given for one profile's page never
+    /// covers another profile's page on the same site. "aere:page:<profile uuid> <origin>" (origins have no spaces).
+    static func pageKey(_ origin: String, profileID: UUID) -> String { pagePrefix + profileID.uuidString + " " + origin }
+    /// The web origin of a `page` key (or of the display form "aere:page:<origin>").
+    static func pageOrigin(ofKey key: String) -> String {
+        let rest = String(key.dropFirst(pagePrefix.count))
+        guard let space = rest.firstIndex(of: " ") else { return rest }
+        return String(rest[rest.index(after: space)...])
+    }
+    /// (Review) The history grant is keyed by the profile whose history is searched: "aere:history:<profile uuid>".
+    static func historyKey(profileID: UUID) -> String { history + ":" + profileID.uuidString }
+    static func isHistoryKey(_ key: String) -> Bool { key == history || key.hasPrefix(history + ":") }
+    /// The profile a `page` or `history` key reads (nil for other keys and the old unkeyed forms).
+    static func profileID(ofKey key: String) -> UUID? {
+        if key.hasPrefix(history + ":") { return UUID(uuidString: String(key.dropFirst(history.count + 1))) }
+        guard key.hasPrefix(pagePrefix) else { return nil }
+        let rest = key.dropFirst(pagePrefix.count)
+        return rest.firstIndex(of: " ").flatMap { UUID(uuidString: String(rest[..<$0])) }
+    }
+
+    /// A reserved (non-web) grant key such as a `history` or a `page` key.
+    static func isReserved(_ key: String) -> Bool { isHistoryKey(key) || key.hasPrefix(pagePrefix) }
+
+    /// "127.0.0.1:8080" / "example.com": what a card says ("Your history" for the history key).
     static func display(_ origin: String) -> String {
+        if isHistoryKey(origin) { return "Your history" }
+        if origin.hasPrefix(pagePrefix) { return "Your page on " + display(pageOrigin(ofKey: origin)) }
         guard let range = origin.range(of: "://") else { return origin }
         return String(origin[range.upperBound...])
     }

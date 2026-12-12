@@ -46,7 +46,10 @@ nonisolated enum AgentAuditText {
         case .inspect: text = "inspect \(ref(step.ref))"
         case .screenshot: text = "screenshot" + (step.ref.map { " \(ref($0))" } ?? "")
         case .batch: text = "batch \(step.steps?.count ?? 0) steps"
-        case .console, .network, .tabs, .handoff: text = step.tool.rawValue
+        case .console, .network, .tabs, .handoff, .browser: text = step.tool.rawValue
+        // (2026-12-12) The session puts the user's page address in `url` (cleaned here like navigate's).
+        case .page: text = "page" + (step.url.map { " \(cleanedURL($0))" } ?? "")
+        case .history: text = "history query len=\(step.query?.count ?? 0)"
         }
         if let frameOrigin { text += " (frame \(frameOrigin))" }
         return text

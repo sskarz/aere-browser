@@ -12,7 +12,7 @@
 //    type <ref> <text> [--submit] · fill <ref>=<value>… · select <ref> <value>… · key <key>
 //    scroll <up|down|left|right> [ref] [--amount N] · wait <navigation|quiet|text|ref|time> [value] [--timeout S]
 //    tabs · screenshot [ref] [--boxes] [--out file] · batch <file.json|-> · console [--since N] · network [--since N]
-//    inspect <ref> · handoff · run <script.js|-> · close · help
+//    inspect <ref> · handoff · run <script.js|-> · browser · page · history [words…] [--limit N] · close · help
 //    global: --tab <id>, --json (the raw result as JSON)
 //  Exit codes: 0 ok, 1 tool error, 2 not allowed / Agents off / consent denied, 3 Aere unreachable (helper), 64 usage.
 //
@@ -47,6 +47,7 @@ final class AgentBridgeCLI {
       tabs                                screenshot [ref] [--boxes] [--out file]
       batch <file.json|->                 console [--since N]      network [--since N]
       inspect <ref>                       handoff                  run <script.js|->
+      browser (what the user has open)    page (the user's page)   history [words...] [--limit N]
       close                               aere mcp (for coding agents)
     """
 
@@ -77,7 +78,7 @@ final class AgentBridgeCLI {
 
     struct UsageError: Error { var message: String }
 
-    private static let valueOptions: Set<String> = ["--tab", "--mode", "--amount", "--timeout", "--since", "--out"]
+    private static let valueOptions: Set<String> = ["--tab", "--mode", "--amount", "--timeout", "--since", "--out", "--limit"]
     private static let flagOptions: Set<String> = ["--json", "--new-tab", "--submit", "--boxes"]
 
     static func parse(_ argv: [String], files: [String: String]) throws -> ParsedCommand {
@@ -200,6 +201,14 @@ final class AgentBridgeCLI {
         case .run:
             try need(1, "a script file (or - for stdin)")
             step.js = try file(rest[0])
+        case .browser, .page:
+            break
+        case .history:
+            step.query = rest.isEmpty ? nil : rest.joined(separator: " ")
+            if let text = values["--limit"] {
+                guard let value = Int(text), value > 0 else { throw UsageError(message: "--limit takes a whole number above 0.") }
+                step.limit = value
+            }
         }
         parsed.step = step
         return parsed

@@ -237,14 +237,13 @@ extension AgentPaneE2ETests {
         report("hackernews-top-story", pass: hnPass, hn, answerer)
         print("PANE-REAL-UI hackernews-page-top=\"\(topTitle ?? "?")\"")
 
-        // Watch the agent's live tab in the pane.
-        let pane = try paneView(controller)
+        // (2026-12-12) The agent's live tab is a tab of this window: select it to watch.
         await saveRealShot(window, "agent-pane-real-codex-chat")
-        if pane.showsTabs {
-            paneClick(try paneFind("aere.agentPane.watchTab", in: window), in: window)
-            _ = await waitUntil(timeout: 3) { controller.agentPaneController.isWatching }
-            await saveRealShot(window, "agent-pane-real-codex-watch")
-            paneClick(try paneFind("aere.agentPane.chatTab", in: window), in: window)
+        if let id = controller.agentPaneController.chat?.openSessionID,
+           let agentTab = AgentSessionManager.shared.sessions[id]?.liveTabs.last, controller.workspace.items[agentTab.id] != nil {
+            controller.selectTab(id: agentTab.id)
+            _ = await waitUntil(timeout: 3) { agentTab.webView?.window === window }
+            await saveRealShot(window, "agent-pane-real-codex-agent-tab")
         }
         XCTAssertTrue(wikiPass, "Wikipedia: \(wiki.reply)")
         XCTAssertTrue(hnPass, "Hacker News: \(hn.reply) vs page \(topTitle ?? "?")")

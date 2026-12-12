@@ -511,6 +511,12 @@ final class AgentMonitorController {
         refresh()
     }
 
+    /// (2026-12-12) The Agent pane's row of another agent: shows that agent's tab where it lives (as Expand does).
+    func expandFromPane(tabID: UUID, session: AgentSessionID) {
+        lender?.giveBack()
+        Self.bringAgentTabInFront(AgentMonitorExpandRequest(sessionID: session, tabID: tabID, fromTakeOver: false))
+    }
+
     /// (M18 Phase 5) The Agent pane is about to watch `tabID`: the lens gives the web view back to its pane first, so
     /// the lens and the pane never both hold it.
     func releaseLens(tabID: UUID) {

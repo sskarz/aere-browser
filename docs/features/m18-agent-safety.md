@@ -40,12 +40,19 @@ Stream sessions-profile. Code: `Aere Browser/Agents/Sessions/` (`AgentSessionMan
   (tabs stay in the Agents Space). With `agentsUseSignedInSessions` on **and** `agentsSignedInConsentAt != nil`, tabs open in
   the user's front non-incognito, non-agent window's profile and Space and are woken without being selected. Never an
   incognito workspace (`.blocked`, also when a private window is in front).
+  **(2026-12-12) A pane chat's tabs live in the person's sidebar.** A session opened by the Agent pane
+  (`openSession(for:homeWindow:)`, `AgentSession.homeWindow`) opens its tabs in that window's current Space, as normal
+  sidebar tabs marked as the agent's (ring, chip), not selected, so the person clicks one to watch it live. They keep the
+  hidden Agent profile's data store (`Workspace.openTab(..., dataProfile:)`; history is recorded under `tab.profile.id`,
+  so the agent's visits stay out of the person's history) unless signed-in sessions are on. When the home window is gone
+  (or for external MCP / command-line agents) tabs go to the Agents Space as before.
 - **Occlusion.** Each agent tab's web view gets `WebKitTab.ignoreWindowOcclusion` so WebKit doesn't throttle a page whose window
   sits behind others (it is a static function; no Engine edit needed).
 - **Marking** (`AgentMarking`, subviews of the slots): `aere.agentRing.row` (hand-drawn ring, session colour),
   `aere.agentRing.card` + chip `aere.agentChip` (label `aere.agentChipLabel` "<Agent> is browsing" / "Paused — you have
   control", button `aere.agentTakeOver` or `aere.agentGiveBack` (one button that switches id, title and action), `aere.agentStop`),
-  `aere.agentPillCaption`, cursor `aere.agentCursor` (a pen nib, `AgentNibCursorView`, one per tab: each `showCursor` glides it there
+  `aere.agentPillCaption` (2026-12-12: always empty. It used to say "Paused — you have control" next to the sidebar's
+  address bar, which read like a bug; the paused state shows on the chip and the dashed ring only), cursor `aere.agentCursor` (a pen nib, `AgentNibCursorView`, one per tab: each `showCursor` glides it there
   along a dotted red ink trail (≤ 0.18 s; the click never waits for it); a click rings the spot with a red loop,
   `action: .type` makes it write on the field and `.rest` moves it to where the typed text ends; it
   fades 1.2 s after the last one; no glide or loop and an instant removal under Reduce Motion / the test host). Decorators are called on every state change and update
@@ -98,6 +105,7 @@ and hidden-profile windows are never saved or restored.
 - Scopes: `once` (spent by the first call it allows), `task` (until the task ends or the task id changes), `session`, `folder` (`agent_grants`, per profile, "Always" = 30 days; expired = absent and deleted on read).
 - A grant comes only from the Aere-drawn card (`aere.agentGrantCard`: `aere.agentGrant.read|act|deny|allow`, scope `aere.agentGrant.scope.once|task|session|always`) or from the user typing an address in an agent tab (`AgentSafety.userTyped`, read for the session). The card ignores presses in its first 0.5 s and on a swapped card, has no Return/Esc default, is never first responder, queues (8), times out to deny after 120 s, denies when its tab or session goes. An act card is asked only when read is held. A download card has no scope.
 - The card is a subview of the agent tab's window root view (not the overlay slot): page content cannot draw over it, and it cannot collide with another overlay.
+- (2026-12-12) Two more uses of the same card, for the user-context tools (`docs/features/m18-agent-bridge.md` "User-context tools"): `page` asks the ordinary read card for the origin of the USER's front page, shown in the user's window (the user's tab is never made an agent tab, strict mode is not attached to it); `history` asks `AgentGrantQuestion.history` ("<Agent> wants to search your history"), stored under the reserved key `aere:history:<profile uuid>` (`AgentOrigin.historyKey(profileID:)`; the `page` key is `aere:page:<profile uuid> <origin>`, both keyed by the profile read): read only, Allow = session, Always allow = `agent_grants` like a site (30 days), left out of `grantedOrigins` (strict mode, frame filter), kept as it is by `setStoredGrant`, shown as "Your history" in Settings. Audit: `card history`, `history query len=N results=M (B bytes)`, `page https://host/path text=N B`, `browser front=… tabs=N (B) selection=N B`.
 
 ## Enforcement
 - `AgentNavigationHooks.gate` (sync): main-frame navigation and redirect check hard blocks, then the read set (no grant: card for a navigation, deny for a redirect); a link into a new window with no target frame is normalized to a pop-up (deny without a card unless the destination is granted); subframes load (their actions are checked by frame origin); POST (any non-GET/HEAD, also in subframes) needs act on the destination (read-only destination: card, from a redirect or pop-up: deny); external schemes always deny; downloads always ask. A session's own navigation call leaves a 30 s lease so the load and same-origin redirects pass.

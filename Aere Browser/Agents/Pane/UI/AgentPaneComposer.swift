@@ -309,12 +309,7 @@ final class AgentPaneTokenView: FlippedDrawnView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     static func help(_ kind: AgentPaneChipKind) -> String {
-        switch kind {
-        case .page: return "Sends this page's title and address, and its text the first time you ask about it"
-        case .selection: return "Sends the text you picked on the page with the next message"
-        case .tabs: return "Sends the titles and addresses of this window's tabs with the next message"
-        case .history: return "Sends your recent history with each message"
-        }
+        "Sends the text you picked on the page with the next message"
     }
 
     var preferredWidth: CGFloat { ceil(text.attributedStringValue.size().width) + 44 }
@@ -338,22 +333,15 @@ final class AgentPaneTokenView: FlippedDrawnView {
         ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
         ctx.setLineWidth(1.1)
         ctx.strokePath()
-        // A tiny glyph: a tab outline for the page kinds, lines for text kinds.
+        // A tiny glyph: three lines of text for the picked selection.
         let g = CGRect(x: 7, y: 6, width: 10, height: 10)
         ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
         ctx.setLineWidth(1.3)
         ctx.setLineCap(.round)
-        switch kind {
-        case .page, .tabs:
-            ctx.addRect(g)
-            ctx.move(to: CGPoint(x: g.minX, y: g.minY + 3))
-            ctx.addLine(to: CGPoint(x: g.maxX, y: g.minY + 3))
-        case .selection, .history:
-            for i in 0..<3 {
-                let y = g.minY + 1.5 + CGFloat(i) * 3.5
-                ctx.move(to: CGPoint(x: g.minX, y: y))
-                ctx.addLine(to: CGPoint(x: g.maxX - (i == 2 ? 3 : 0), y: y))
-            }
+        for i in 0..<3 {
+            let y = g.minY + 1.5 + CGFloat(i) * 3.5
+            ctx.move(to: CGPoint(x: g.minX, y: y))
+            ctx.addLine(to: CGPoint(x: g.maxX - (i == 2 ? 3 : 0), y: y))
         }
         ctx.strokePath()
     }
@@ -363,7 +351,7 @@ final class AgentPaneTokenView: FlippedDrawnView {
 final class AgentPaneComposerView: FlippedDrawnView {
     let scroll = NSScrollView()
     let textView: AgentPaneComposerTextView
-    let addButton = AgentPaneRoundButton(glyph: .plus, identifier: "aere.agentPane.add", label: "Add files, photos, a screenshot or page context")
+    let addButton = AgentPaneRoundButton(glyph: .plus, identifier: "aere.agentPane.add", label: "Add files or photos")
     let modelButton = AgentPanePillButton(identifier: "aere.agentPane.model", label: "Model")
     let permissionButton = AgentPanePillButton(identifier: "aere.agentPane.permissions", label: "Permissions")
     let optionsButton = AgentPanePillButton(identifier: "aere.agentPane.options", label: "Options")

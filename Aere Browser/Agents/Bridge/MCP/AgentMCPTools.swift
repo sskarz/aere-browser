@@ -5,8 +5,10 @@
 //  (M18 Phase 3, socket-mcp) The tool list the bridge offers (MCP `tools/list`, the command line's commands): the 12
 //  browser tools named like Anthropic's browser toolset, then batch, console, network, inspect, handoff and run. One-line
 //  descriptions and terse JSON Schemas whose property names are exactly `AgentStep`'s coding keys (plus the bridge's
-//  `inline` on read / screenshot), so a call's arguments decode straight into an `AgentStep`. Budget (docs): the 12
-//  ≤ 1,500 tokens, all 18 ≤ 2,300, tokens estimated as compact JSON bytes / 3.5.
+//  `inline` on read / screenshot), so a call's arguments decode straight into an `AgentStep`. (2026-12-12) Then the
+//  user-context tools browser, page and history: the agent looks up what the user has open, reads or visited instead
+//  of the Agent pane sending it with a message. Budget (docs): the 12 ≤ 1,500 tokens, all 21 ≤ 2,300 (they measured
+//  ≈ 1,808), tokens estimated as compact JSON bytes / 3.5.
 //
 
 import Foundation
@@ -14,7 +16,9 @@ import Foundation
 nonisolated enum AgentMCPTools {
     static let core: [AgentTool] = [.navigate, .read, .find, .click, .type, .fill, .select, .key, .scroll, .wait, .tabs, .screenshot]
     static let extra: [AgentTool] = [.batch, .console, .network, .inspect, .handoff, .run]
-    static var all: [AgentTool] { core + extra }
+    /// (2026-12-12) The user's own context.
+    static let user: [AgentTool] = [.browser, .page, .history]
+    static var all: [AgentTool] { core + extra + user }
 
     private static let string: [String: Any] = ["type": "string"]
     private static let bool: [String: Any] = ["type": "boolean"]
@@ -41,6 +45,9 @@ nonisolated enum AgentMCPTools {
         case .inspect: "Developer details of an element."
         case .handoff: "Ask the user to take over (log in, CAPTCHA), then continue."
         case .run: "Run JavaScript in Aere's agent world (needs the user's permission)."
+        case .browser: "What the user has open: their front tab, its window's other tabs and any selected text."
+        case .page: "Text of the page the user is looking at (Aere asks the user first)."
+        case .history: "Search the user's browsing history by words (Aere asks the user first)."
         }
     }
 
@@ -69,6 +76,8 @@ nonisolated enum AgentMCPTools {
         case .inspect: (["ref": string, "tab": string], ["ref"])
         case .handoff: (["tab": string], [])
         case .run: (["js": string, "tab": string], ["js"])
+        case .browser, .page: ([:], [])
+        case .history: (["query": string, "limit": integer], [])
         }
     }
 
@@ -94,7 +103,8 @@ nonisolated enum AgentMCPTools {
 
     /// `AgentStep`'s coding keys (what a step may carry).
     static let stepKeys: Set<String> = ["tool", "tab", "ref", "url", "text", "submit", "fields", "values", "key", "direction",
-                                        "amount", "wait", "timeout", "query", "mode", "boxes", "since", "js", "newTab", "steps"]
+                                        "amount", "wait", "timeout", "query", "mode", "boxes", "since", "js", "newTab", "steps",
+                                        "limit"]
     static let batchStepExample = #"{"tool":"click","ref":"b7"}"#
 
     /// One `batch` step as an `AgentStep` (#1553). A step is that tool's arguments plus `"tool"`; the shapes agents

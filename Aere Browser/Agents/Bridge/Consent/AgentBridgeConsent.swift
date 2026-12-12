@@ -280,7 +280,8 @@ final class AgentConsentCardView: ScribbleDrawnView {
         titleLabel.textColor = AereTheme.Swatch.ink.nsColor
         titleLabel.maximumNumberOfLines = 3
         ScribbleLabels.identify(titleLabel, "aere.agentConsentTitle", label: title)
-        messageLabel.stringValue = "It gets its own browser tabs. Aere still asks before it opens or acts on a site, and "
+        messageLabel.stringValue = "It gets its own browser tabs and can see the titles and addresses of your open tabs. "
+            + "Aere still asks before it opens or acts on a site or reads your page or history, and "
             + "it never types into password, card or code fields."
         messageLabel.font = AereTheme.nsBodyFont(size: 12)
         messageLabel.textColor = AereTheme.Swatch.inkSecondary.nsColor

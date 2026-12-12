@@ -104,6 +104,7 @@ extension SidebarContent {
             case .folder(let name, let expanded): row.tag = 1; row.name = name; row.flag = expanded
             case .easel(let name): row.tag = 2; row.name = name
             case .note(let name): row.tag = 3; row.name = name
+            case .agentChat(let name): row.tag = 4; row.name = name
             }
             return row
         }

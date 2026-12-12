@@ -26,7 +26,7 @@ nonisolated enum AgentConnectSkill {
         """
         ---
         name: aere
-        description: Drive the Aere browser (read pages, click, type, fill forms, take screenshots) in its own marked agent tabs through the `aere` command. Use it when a task needs a real browser, a signed-out look at a web page, or a page that needs JavaScript.
+        description: Drive the Aere browser (read pages, click, type, fill forms, take screenshots) in its own marked agent tabs through the `aere` command. Use it when a task needs a real browser, a signed-out look at a web page, a page that needs JavaScript, or what the user has open in Aere (their page, tabs, history).
         ---
 
         # Driving Aere
@@ -50,6 +50,8 @@ nonisolated enum AgentConnectSkill {
         - `aere batch <file.json|->` (a JSON array of steps like `{"tool":"click","ref":"b7"}`, or `{"steps":[...]}`)
         - `aere console [--since N]`, `aere network [--since N]`, `aere inspect <ref>`
         - `aere handoff` (ask the user to take over), `aere run <script.js|->`, `aere close`
+        - `aere browser` (what the user has open: the tab in front, the window's other tabs, selected text)
+        - `aere page` (the text of the page the user is looking at), `aere history [words...] [--limit N]` (search their history)
         - Global options: `--tab <id>`, `--json`.
 
         ## Working well
@@ -58,6 +60,7 @@ nonisolated enum AgentConnectSkill {
         2. Act on refs with `click`, `type`, `fill`, `select`. Refs go stale when the page changes: read again.
         3. Prefer `aere batch` for several steps in a row; it returns one result at the end.
         4. Use `aere wait` instead of sleeping.
+        5. When the task is about what the user is looking at, has open or visited before ("this page", "my tabs", "that site I saw yesterday"), look it up with `aere browser`, `aere page` or `aere history` instead of asking the user to paste it. Aere may ask the user first.
 
         ## Rules
 
