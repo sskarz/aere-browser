@@ -434,9 +434,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// Easel closes the same way in its section, except that a Today Easel is archived (the drawing is never lost).
     /// Everything that can come back is pushed on `closedItems`.
     func closeTab(id: UUID) {
-        // (M16b QA) Closing a Today folder row deletes the folder; its tabs stay open (the Workspace rule, now reachable).
+        // (M16b QA) Closing a Today folder row deletes the folder, with everything in it (as Delete Folder does).
         if let folder = workspace.items[id], folder.kind == .folder, folder.section == .today {
-            workspace.deleteFolder(id)
+            deleteFolder(id)
             return
         }
         guard let item = workspace.items[id], item.kind == .tab || item.kind == .easel || item.kind == .note else { return }
@@ -470,6 +470,47 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
         reloadSidebar()
         refreshSelection()
+    }
+
+    /// Delete Folder: the folder goes with everything in it (tabs close; Easels and notes go to the archive, never
+    /// lost). A notice says what went, with Undo; ⇧⌘T ("Reopen Closed Item") brings it back too.
+    func deleteFolder(_ id: UUID) {
+        guard let folder = workspace.items[id], folder.kind == .folder else { return }
+        // Open Easels and notes inside save what they have first (as closing one does).
+        for item in workspace.itemsInside(folder: id) {
+            if item.kind == .easel {
+                easelCanvases[item.id]?.flushViewState()
+                easelCanvases[item.id] = nil
+            }
+            if item.kind == .note { releaseNoteEditor(item.id) }
+        }
+        let profileID = folder.profileID
+        guard let deleted = workspace.deleteFolder(id) else { return }
+        closedItems.push(.folder(deleted), profileID: profileID)
+        updatePageMenu()
+        showFolderDeletedNotice(deleted)
+    }
+
+    var folderDeletedNotice: FolderDeletedNoticeView? { rootView.subviews.compactMap { $0 as? FolderDeletedNoticeView }.first }
+    /// How long the "Deleted …" notice stays (tests shorten it).
+    var folderDeletedNoticeSeconds: TimeInterval = 8
+
+    private func showFolderDeletedNotice(_ deleted: DeletedFolder) {
+        folderDeletedNotice?.removeFromSuperview()
+        let notice = FolderDeletedNoticeView()
+        notice.present(FolderDeletedNoticeView.message(for: deleted), seconds: folderDeletedNoticeSeconds, in: rootView,
+                       anchor: rootView.container.convert(rootView.container.cardRect, to: rootView))
+        notice.onUndo = { [weak self, weak notice] in
+            notice?.removeFromSuperview()
+            guard let self else { return }
+            Task { await self.undoDeleteFolder(deleted) }
+        }
+    }
+
+    /// The notice's Undo: the folder comes back where it was, with everything that was in it.
+    func undoDeleteFolder(_ deleted: DeletedFolder) async {
+        guard await workspace.restoreFolder(deleted) != nil else { return }
+        reloadSidebar()
     }
 
     /// The idle clocks (hibernation, archive) start when you leave a tab, not when you entered it: a tab read
@@ -548,6 +589,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             return await restoreClosed(id) { await self.workspace.restoreArchived(id, into: $0) }
         case .archivedNote(let id):
             return await restoreClosed(id) { await self.workspace.restoreArchivedNote(id, into: $0) }
+        case .folder(let deleted):
+            folderDeletedNotice?.removeFromSuperview()
+            return await workspace.restoreFolder(deleted) != nil
         case .pinnedEasel(let id), .pinnedNote(let id):
             let kind: SidebarItemKind
             if case .pinnedEasel = item { kind = .easel } else { kind = .note }
@@ -2103,7 +2147,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                     }
                 }
                 menu.addItem(.separator())
-                menu.addAction("Delete Folder", "aere.menu.deleteFolder") { [weak self] in self?.workspace.deleteFolder(id) }
+                if !workspace.liveFolders.isLiveFolder(id) {
+                    menu.addAction("Remove Folder, Keep Tabs", "aere.menu.ungroupFolder") { [weak self] in
+                        self?.workspace.ungroupFolder(id)
+                    }
+                }
+                menu.addAction("Delete Folder", "aere.menu.deleteFolder") { [weak self] in self?.deleteFolder(id) }
                 return menu
             }
             if let group = workspace.splitGroup(containing: id), group.spaceID == currentSpaceID {

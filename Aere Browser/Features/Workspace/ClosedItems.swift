@@ -12,6 +12,9 @@
 //  `BrowserWindowController.closeTab(id:)` is the one place that pushes (⌘W, ×, the row's Close / Archive / Unload);
 //  incognito windows refuse notes, so they never push one.
 //
+//  A folder deleted with its contents (`BrowserWindowController.deleteFolder(_:)`) pushes `.folder`, so ⇧⌘T brings it
+//  back with everything that was in it (as the Undo button on its notice does).
+//
 //  Adding a kind: add a case, push it from the place that closes it, and handle it in
 //  `BrowserWindowController.reopen(_:)` (return false when it can't come back any more, so the next entry is tried).
 //
@@ -30,6 +33,8 @@ enum ClosedItem: Equatable {
     case archivedNote(id: UUID)
     /// (M14) A Pinned note closed in this window (its editor freed; the row and the text stay): reopening selects it.
     case pinnedNote(id: UUID)
+    /// A folder deleted with everything in it: it comes back where it was, contents and all.
+    case folder(DeletedFolder)
 }
 
 struct ClosedItemsStack: Equatable {
@@ -64,4 +69,23 @@ struct ClosedItemsStack: Equatable {
     var tabURLs: [URL] {
         items.compactMap { if case .tab(let url) = $0 { url } else { nil } }
     }
+}
+
+/// A deleted sidebar folder and everything that was in it, the folder first and parents before children, so Undo or
+/// ⇧⌘T can put it all back (`Workspace.restoreFolder`).
+struct DeletedFolder: Equatable {
+    struct Row: Equatable {
+        /// Where the item sat, with a tab's back/forward list.
+        var record: SidebarItemRecord
+        /// An Easel or a note whose row went to the archive (it comes back out of there).
+        var archived: Bool
+    }
+    let rows: [Row]
+
+    var id: UUID { rows[0].record.id }
+    var title: String { rows[0].record.title }
+    /// The tabs, Easels and notes that were in it, at any depth.
+    var contentCount: Int { rows.filter { $0.record.kind != .folder }.count }
+    /// Whether everything in it was a tab (the notice can say "tabs" instead of "items").
+    var holdsOnlyTabs: Bool { rows.dropFirst().allSatisfy { $0.record.kind == .tab || $0.record.kind == .folder } }
 }

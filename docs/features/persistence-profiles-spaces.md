@@ -131,7 +131,7 @@ tab hibernation, auto-archive and a Command Bar that searches history.
   - **Today tab:** pin, addToFavorites, newFolder (puts the tab in a new pinned folder), moveToSpace.<name>, archive, close.
   - **Pinned tab:** unpin, addToFavorites, moveToFolder.<title> or moveToFolder.top, moveToSpace.<name>, close.
   - **Favorite:** removeFromFavorites, close.
-  - **Folder:** renameFolder (rename card `aere.renameCard`), newSubfolder, deleteFolder.
+  - **Folder:** renameFolder (rename card `aere.renameCard`), newSubfolder, ungroupFolder ("Remove Folder, Keep Tabs"), deleteFolder (deletes the contents too; `docs/features/folder-delete.md`).
   - **Space dot:** editSpace, deleteSpace.
 - **Folders.**
   - `aere.newFolderButton` sits in the Pinned header.

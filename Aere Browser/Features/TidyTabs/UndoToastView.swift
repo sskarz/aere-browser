@@ -3,7 +3,8 @@
 //  Aere Browser
 //
 //  The "<what happened>   [Undo]" notice at the bottom of the page card, shared by Tidy Tabs (`TidyUndoNoticeView`) and
-//  Tidy Tab Titles (`TidyTitlesUndoNoticeView`): the two differ only in their ids, label and card seed.
+//  Tidy Tab Titles (`TidyTitlesUndoNoticeView`) and Delete Folder (`FolderDeletedNoticeView`): they differ only in their
+//  ids, label and card seed.
 //
 
 import AppKit
@@ -118,5 +119,22 @@ extension BrowserWindowController {
         notice.frame = NSRect(x: anchor.midX - width / 2, y: anchor.maxY - height - 16, width: width, height: height)
         notice.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin]
         rootView.addSubview(notice)
+    }
+}
+
+/// "Deleted “Trips” and 3 tabs" with an Undo button, at the bottom of the page card, after Delete Folder.
+final class FolderDeletedNoticeView: UndoToastView {
+    convenience init() {
+        self.init(identifier: "aere.folderDeletedNotice", label: "Folder deleted", undoIdentifier: "aere.folderDeletedUndo",
+                  seedName: "folderDeletedNotice")
+    }
+
+    /// Plain words for what went: "Deleted “Trips”", "Deleted “Trips” and 1 tab", "Deleted “Work” and 5 items".
+    static func message(for deleted: DeletedFolder) -> String {
+        let name = deleted.title.isEmpty ? "Folder" : deleted.title
+        let count = deleted.contentCount
+        guard count > 0 else { return "Deleted “\(name)”" }
+        let noun = deleted.holdsOnlyTabs ? (count == 1 ? "tab" : "tabs") : (count == 1 ? "item" : "items")
+        return "Deleted “\(name)” and \(count) \(noun)"
     }
 }
