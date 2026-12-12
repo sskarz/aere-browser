@@ -301,6 +301,54 @@ extension AgentPaneE2ETests {
         XCTAssertNil(item.dataProfileID, "now an ordinary tab of the person's profile")
     }
 
+    /// (Review) Favorites keep an agent tab the same way: by the menu (`addToFavorites`) or by dragging (`move`).
+    func testMakingAnAgentTabAFavoriteMakesItThePersons() async throws {
+        let rig = paneRig()
+        let (controller, window) = try paneWindow()
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let session = try chatSession(controller)
+        let first = try await agentTab(session)
+        controller.workspace.addToFavorites(first.id)
+        let favorite = try XCTUnwrap(controller.workspace.items[first.id])
+        XCTAssertEqual(favorite.section, .favorite)
+        XCTAssertNil(favorite.dataProfileID, "Add to Favorites makes it the person's")
+        let second = try await agentTab(session)
+        XCTAssertNotNil(controller.workspace.items[second.id]?.dataProfileID)
+        controller.workspace.move(second.id, to: .favorite, parentID: nil, index: nil, in: controller.currentSpace)
+        let moved = try XCTUnwrap(controller.workspace.items[second.id])
+        XCTAssertEqual(moved.section, .favorite)
+        XCTAssertNil(moved.dataProfileID, "dragging it to Favorites makes it the person's")
+    }
+
+    /// (Review) A pop-up from an agent tab is an agent tab too: it closes with the chat, kept off ⇧⌘T, and the window
+    /// says how many agent tabs closed.
+    func testAnAgentTabsPopUpClosesWithTheChat() async throws {
+        let rig = paneRig()
+        let (controller, window) = try paneWindow()
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let tab = try await agentTab(try chatSession(controller))
+        let before = Set(controller.workspace.items.keys)
+        _ = try await evaluateJavaScript("window.open('\(fixtureURL("/pane/page").absoluteString)'); 0", in: try webView(of: tab))
+        var popupID: UUID?
+        let opened = await waitUntil(timeout: 5) {
+            popupID = controller.workspace.items.values.first { !before.contains($0.id) && $0.kind == .tab }?.id
+            return popupID != nil
+        }
+        XCTAssertTrue(opened, "the pop-up opened as a sidebar tab")
+        let popup = try XCTUnwrap(popupID)
+        XCTAssertEqual(controller.workspace.items[popup]?.dataProfileID, controller.workspace.items[tab.id]?.dataProfileID,
+                       "on the agent's data, like its opener")
+        XCTAssertNotNil(controller.workspace.items[popup]?.dataProfileID)
+        let closedBefore = controller.recentlyClosedURLs.count
+        paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
+        let gone = await waitUntil(timeout: 3) {
+            controller.workspace.items[popup] == nil && controller.workspace.items[tab.id] == nil
+        }
+        XCTAssertTrue(gone, "the pop-up closed with the chat")
+        XCTAssertEqual(controller.recentlyClosedURLs.count, closedBefore, "nothing for ⇧⌘T to reopen")
+        XCTAssertEqual(controller.rootView.pageNotice.message, "2 agent tabs closed with the chat. Pin a tab to keep it.")
+    }
+
     /// A live echo of the person's message (not a replay) doesn't add a second user row.
     func testALiveUserEchoIsIgnored() async throws {
         let rig = paneRig()

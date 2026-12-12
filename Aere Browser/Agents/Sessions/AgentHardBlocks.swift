@@ -50,6 +50,13 @@ nonisolated enum AgentOrigin {
     /// (Review) The history grant is keyed by the profile whose history is searched: "aere:history:<profile uuid>".
     static func historyKey(profileID: UUID) -> String { history + ":" + profileID.uuidString }
     static func isHistoryKey(_ key: String) -> Bool { key == history || key.hasPrefix(history + ":") }
+    /// The profile a `page` or `history` key reads (nil for other keys and the old unkeyed forms).
+    static func profileID(ofKey key: String) -> UUID? {
+        if key.hasPrefix(history + ":") { return UUID(uuidString: String(key.dropFirst(history.count + 1))) }
+        guard key.hasPrefix(pagePrefix) else { return nil }
+        let rest = key.dropFirst(pagePrefix.count)
+        return rest.firstIndex(of: " ").flatMap { UUID(uuidString: String(rest[..<$0])) }
+    }
 
     /// A reserved (non-web) grant key such as a `history` or a `page` key.
     static func isReserved(_ key: String) -> Bool { isHistoryKey(key) || key.hasPrefix(pagePrefix) }

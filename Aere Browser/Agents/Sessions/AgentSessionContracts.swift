@@ -81,7 +81,7 @@ protocol AgentSafetyChecking: AnyObject {
     /// `url`) is read. Private windows and hard-blocked pages are refused; otherwise a read grant on the page's origin,
     /// asking with the card (shown in the user's window) when missing, exactly as for a page the agent opened.
     func authorizeUserPage(_ url: URL, on tab: WebKitTab, session: any AgentSessionContext) async throws -> AgentAuthorization
-    /// (2026-12-12) The `history` tool: a read grant on the reserved key `AgentOrigin.history`, asking "<Agent> wants to
+    /// (2026-12-12) The `history` tool: a read grant on the reserved key `AgentOrigin.historyKey(profileID:)`, asking "<Agent> wants to
     /// search your history" when missing (the card near `tab`, the user's front tab). Throws `.notGranted` when declined.
     func authorizeHistory(near tab: WebKitTab?, profileID: UUID, session: any AgentSessionContext) async throws -> AgentAuthorization
     /// (2026-12-12, review) Whether the `browser` tool may include the text the user selected on a page of `origin`:

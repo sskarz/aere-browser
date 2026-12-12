@@ -751,7 +751,7 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
         currentTabID = nil
         // (2026-12-12, review) A pane chat's pages in the person's sidebar use the hidden Agent profile's data: they
         // close with the session instead of staying as unmarked tabs the person might sign in on.
-        for browser in AereAppController.shared.browserControllers { browser.closeEndedAgentTabs(ids) }
+        BrowserWindowController.closeEndedAgentTabs(ids, home: homeWindow)
         AgentSafetyServices.checker?.sessionDidEnd(id)
     }
 

@@ -238,7 +238,7 @@ final class FakeSafetyChecker: AgentSafetyChecking {
     func maySeeUserSelection(origin: String, profileID: UUID, session: any AgentSessionContext) -> Bool { sharesSelection }
 
     func authorizeHistory(near tab: WebKitTab?, profileID: UUID, session: any AgentSessionContext) async throws -> AgentAuthorization {
-        AgentAuthorization(origin: AgentOrigin.history, level: .read, scope: .session)
+        AgentAuthorization(origin: AgentOrigin.historyKey(profileID: profileID), level: .read, scope: .session)
     }
 
     func auditUserContext(_ tool: AgentTool, origin: String?, action: String, decision: String,

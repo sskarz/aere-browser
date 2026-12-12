@@ -1090,6 +1090,8 @@ final class Workspace {
 
     func addToFavorites(_ id: UUID) {
         guard let item = items[id], item.kind == .tab, item.section != .favorite else { return }
+        // (Review) Like `pin`: an agent's tab the person keeps becomes theirs.
+        if item.dataProfileID != nil { keepShownPage(item); rebind(item, to: item.profileID) }
         item.section = .favorite
         item.parentID = nil
         item.spaceID = nil
@@ -2806,6 +2808,9 @@ extension Workspace: TabHost {
         }
         let item = SidebarItem(id: newTab.id, profileID: space.profileID, spaceID: space.id, section: .today, kind: .tab,
                                url: newTab.state.url)
+        // (Review) A pop-up from an agent tab runs on the same (Agent profile) data: it is an agent tab too, never saved,
+        // closed with the chat and kept off ⇧⌘T.
+        item.dataProfileID = opener.dataProfileID
         items[item.id] = item
         placeToday(item, after: opener.section == .today ? opener.id : nil, in: space, isNew: true)
         newTab.host = self

@@ -34,6 +34,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     private var agentChatFrontOver: UUID?
     /// The chat row's title as last drawn (the sidebar reloads only when it changes).
     private var agentChatShownTitle: String?
+    /// (Review) Set as the window starts closing: an ended chat's agent tabs are not closed through it.
+    private(set) var isClosingWindow = false
     /// True while the page card shows the agent chat (selecting anything else, by any path, ends it).
     var isShowingAgentChat: Bool { agentChatTabOpen && agentChatIsFront && agentChatFrontOver == selectedItemID }
     let commandBar = CommandBarController()
@@ -2854,6 +2856,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     // MARK: NSWindowDelegate
 
     func windowWillClose(_ notification: Notification) {
+        isClosingWindow = true
         // (M18 Phase 5) The Agent pane's chat ends with its window (process, key, session; a watched page goes back).
         if hasAgentPaneController { agentPaneController.windowWillClose() }
         downloadActivityBinding?.cancel()
@@ -3101,6 +3104,7 @@ extension BrowserWindowController {
         let wasFront = isShowingAgentChat
         agentChatTabOpen = false
         agentChatIsFront = false
+        agentChatShownTitle = nil  // (Review) drawn afresh when the row comes back
         reloadSidebar()
         refreshSelection()
         if wasFront { focusSelectedContent() }
@@ -3116,8 +3120,27 @@ extension BrowserWindowController {
 
     /// (2026-12-12) An agent session ended: its pages in this window's sidebar (on the Agent profile's data) close, so
     /// none is left unmarked for the person to sign in on with the agent's data store.
-    func closeEndedAgentTabs(_ ids: [UUID]) {
-        for id in ids where workspace.items[id]?.dataProfileID != nil { closeTab(id: id) }
+    /// (Review) Closed through the chat's own window when it is open (else another open window showing the workspace,
+    /// else the workspace directly), never through a window that is closing; none goes to ⇧⌘T. The window that closed
+    /// them says so, as the person may have been looking at one.
+    static func closeEndedAgentTabs(_ ids: [UUID], home: BrowserWindowController?) {
+        let open = AereAppController.shared.browserControllers.filter { !$0.isClosingWindow }
+        let home = home.flatMap { $0.isClosingWindow ? nil : $0 }
+        var closedBy: [ObjectIdentifier: (window: BrowserWindowController, count: Int)] = [:]
+        let candidates = (home.map { [$0] } ?? []) + open
+        for id in ids {
+            if let owner = candidates.first(where: { $0.workspace.items[id]?.dataProfileID != nil }) {
+                owner.closeTab(id: id)
+                closedBy[ObjectIdentifier(owner), default: (owner, 0)].count += 1
+            } else if let workspace = AereAppController.shared.browserControllers
+                        .first(where: { $0.workspace.items[id]?.dataProfileID != nil })?.workspace {
+                workspace.closeItem(id)
+            }
+        }
+        for (window, count) in closedBy.values {
+            let tabs = count == 1 ? "1 agent tab" : "\(count) agent tabs"
+            window.rootView.pageNotice.show("\(tabs) closed with the chat. Pin a tab to keep it.", kind: .saved)
+        }
     }
 
     /// Whether the toggle can act here, and why not (the View menu item and the Command Bar row show the reason).

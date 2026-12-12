@@ -95,6 +95,8 @@ final class AgentPaneController {
     static func sessionInUse(_ id: String, besides me: AgentPaneController) -> Bool {
         all.contains { other in
             guard other !== me, let chat = other.chat else { return false }
+            // (Review) Only a chat that is starting or live holds its session; a failed or closed one doesn't.
+            guard chat.phase == .starting || chat.phase == .ready || chat.phase == .running else { return false }
             return chat.agentSessionID == id || (chat.agentSessionID == nil && chat.resume?.id == id)
         }
     }

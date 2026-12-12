@@ -10,7 +10,7 @@
 //    `aere.settings.agents.sitesUnavailable`      note while there is no source
 //    `aere.settings.agents.sitesEmpty`            note while there are no grants
 //    `aere.settings.agents.grant.<n>`             the origin of row n (accessibility value = the origin); (2026-12-12) the
-//                                                 reserved history key (`AgentOrigin.history`, the `history` tool's "Always
+//                                                 reserved history key (`AgentOrigin.historyKey(profileID:)`, the `history` tool's "Always
 //                                                 allow") reads "Your history" (value too) and has no level menu
 //    `aere.settings.agents.grantLevel.<n>`        menu: items `….read` / `….act`
 //    `aere.settings.agents.grantExpiry.<n>`       menu: items `….never` / `….day` / `….week` / `….month`
@@ -170,7 +170,7 @@ final class AgentsSitesSection: AgentsSectionView, NSTextFieldDelegate {
         moreLabel.isHidden = moreLabel.stringValue.isEmpty
         if available {
             for (index, grant) in grants.prefix(Self.maxRows).enumerated() {
-                let shown = AgentOrigin.isReserved(grant.origin) ? AgentOrigin.display(grant.origin) : grant.origin
+                let shown = AgentOrigin.isReserved(grant.origin) ? Self.reservedTitle(grant.origin) : grant.origin
                 let origin = AgentsLayout.valueLabel(shown, size: 13, swatch: .ink, weight: .medium)
                 AgentsLayout.expose(origin, "aere.settings.agents.grant.\(index)", value: shown)
                 let level = ScribbleMenuButton(identifier: "aere.settings.agents.grantLevel.\(index)",
@@ -268,6 +268,15 @@ final class AgentsSitesSection: AgentsSectionView, NSTextFieldDelegate {
             self?.reload()
         }
         relayout()
+    }
+
+    /// (Review) "Your history" / "Your page on host", with the profile's name when the person has more than one.
+    private static func reservedTitle(_ key: String) -> String {
+        let shown = AgentOrigin.display(key)
+        guard let workspace = AereAppController.shared.workspace, let id = AgentOrigin.profileID(ofKey: key) else { return shown }
+        let people = workspace.profiles.filter { !$0.isIncognito && $0.id != workspace.agentProfileID }
+        guard people.count > 1, let name = people.first(where: { $0.id == id })?.name else { return shown }
+        return shown + " (" + name + ")"
     }
 
     /// Typed sites go to the hidden Agent profile (where agents work), else the first profile.

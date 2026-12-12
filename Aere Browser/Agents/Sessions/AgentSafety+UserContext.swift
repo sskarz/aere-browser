@@ -5,11 +5,11 @@
 //  (2026-12-12) The gate of the user-context tools (`AgentSession+UserContext.swift`). The owner removed the Agent
 //  pane's context chips ("agents are good enough to figure out what context they need"): the agent looks things up
 //  itself, and these are the checks.
-//    page    : the text of the user's own front page. Its own read-only grant per site (key `AgentOrigin.pageKey`,
+//    page    : the text of the user's own front page. Its own read-only grant per site (key `AgentOrigin.pageKey(origin, profileID:)`,
 //              card "<Agent> wants to read your page on <site>": Deny · Always allow · Allow), separate from the
 //              agent's grant for its own tabs. Private windows and hard-blocked pages are refused whatever the grants.
 //    history : its own question, "<Agent> wants to search your history", with the same three answers. Allow = this
-//              session, Always allow = a stored grant under the reserved key `AgentOrigin.history` (Settings ▸ AI
+//              session, Always allow = a stored grant under the reserved key `AgentOrigin.historyKey(profileID:)` (Settings ▸ AI
 //              Agents ▸ Sites shows it as "Your history"; strict mode never sees the key).
 //    browser : no grant for the titles and query-free addresses of the user's own non-private window; the text the
 //              user selected only once they let the agent read their page on that site (`page` grant), never on a

@@ -12,7 +12,7 @@
 //  an unanswered card is a deny after `answerTimeout` seconds, closing the tab / session denies.
 //
 //  (2026-12-12) "<Agent> wants to search your history" (`.history`, the `history` tool) has the same three answers:
-//  Allow = this session, Always allow = remembered under the reserved key `AgentOrigin.history`.
+//  Allow = this session, Always allow = remembered under the reserved key `AgentOrigin.historyKey(profileID:)`.
 //
 //  (Simpler card, Sanskar 2026-12-12) Three answers only: Deny · Always allow · Allow (`aere.agentGrant.deny`,
 //  `…always`, `…allow`). Allow lets the agent read and act on the site until its chat (session) ends; Always allow keeps
@@ -32,10 +32,10 @@ nonisolated enum AgentGrantQuestion: Equatable, Sendable {
     case act(origin: String)
     /// A download from an origin.
     case download(origin: String, fileName: String)
-    /// (2026-12-12) Search the user's browsing history (the `history` tool). Its grant key is `AgentOrigin.history`.
+    /// (2026-12-12) Search the user's browsing history (the `history` tool). Its grant key is `AgentOrigin.historyKey(profileID:)`.
     case history
     /// (2026-12-12, review) Read the user's own page on an origin (the `page` tool), read only. Its grant key is
-    /// `AgentOrigin.pageKey(origin)`.
+    /// `AgentOrigin.pageKey(origin, profileID:)`.
     case userPage(origin: String)
 
     var origin: String {
