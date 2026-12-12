@@ -536,10 +536,11 @@ extension TidyTabsE2ETests {
             let travel = try XCTUnwrap(ws.todayFolders(in: space).first { $0.title == "Travel" })
             let inside = ws.items.values.filter { $0.parentID == travel.id }.sorted { $0.sortOrder < $1.sortOrder }
             XCTAssertEqual(inside.count, 2)
-            // ⌘W / × on the folder row: the folder goes, its tabs stay open at the top level.
+            // ⌘W / × on the folder row: the folder goes with its tabs (Delete Folder, 2026-12-12; FolderDeleteE2ETests
+            // covers its Undo).
             controller.closeTab(id: travel.id)
             XCTAssertNil(ws.items[travel.id])
-            XCTAssertTrue(inside.allSatisfy { ws.items[$0.id] != nil && ws.items[$0.id]?.parentID == nil })
+            XCTAssertTrue(inside.allSatisfy { ws.items[$0.id] == nil })
             // Close a tab that sits in another folder, then ⇧⌘T: it comes back (top of Today), the emptied folder is not revived.
             let cooking = try XCTUnwrap(ws.todayFolders(in: space).first { $0.title == "Cooking" })
             let cookTabs = ws.items.values.filter { $0.parentID == cooking.id }
