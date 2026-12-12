@@ -16,6 +16,7 @@
 import AereAgentKit
 import AppKit
 import Foundation
+import UniformTypeIdentifiers
 import WebKit
 
 @MainActor
