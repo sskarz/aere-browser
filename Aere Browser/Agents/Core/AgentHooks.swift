@@ -142,8 +142,10 @@ enum AgentMarkingHooks {
     /// (M18b, #1643) A tab closed (called by `WebKitTab.close` for every tab; set by Agents/Monitor so a session's
     /// thumbnail stops showing a page that is gone).
     static var tabDidClose: (@MainActor (UUID) -> Void)?
-    /// Draws the agent cursor at `point` (the card slot's coordinates, flipped) when `showCursor` is asked.
+    /// Draws the agent cursor at `point` (the card slot's coordinates, flipped) when `showCursor` is asked for a click.
     static var drawCursor: (@MainActor (AgentDecorationSlot, CGPoint) -> Void)?
+    /// (2026-12-12, pen nib cursor) Draws it for any other action (typing, resting after typing); unset → `drawCursor`.
+    static var drawCursorAction: (@MainActor (AgentDecorationSlot, CGPoint, AgentCursorAction) -> Void)?
 
     static func decorator(for surface: AgentDecorationSlot.Surface) -> Decorator? {
         switch surface {
@@ -173,12 +175,16 @@ enum AgentMarkingHooks {
         return nil
     }
 
-    /// Shows the agent cursor at `point` in the tab's page coordinates (the web view's, flipped). False when no window
-    /// shows the tab or no `drawCursor` is set.
+    /// Shows the agent cursor at `point` in the tab's page coordinates (the web view's, flipped), doing `action`. False
+    /// when no window shows the tab or no `drawCursor` is set.
     @discardableResult
-    static func showCursor(at point: CGPoint, tabID: UUID) -> Bool {
+    static func showCursor(at point: CGPoint, tabID: UUID, action: AgentCursorAction = .click) -> Bool {
         guard let slot = cardSlot(for: tabID), let drawCursor else { return false }
-        drawCursor(slot, point)
+        if action != .click, let drawCursorAction {
+            drawCursorAction(slot, point, action)
+        } else {
+            drawCursor(slot, point)
+        }
         return true
     }
 }

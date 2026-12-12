@@ -46,8 +46,12 @@ final class FakePaneChatClient: AgentChatClient {
     private(set) var listCalls = 0
     private var sessionCounter = 0
 
-    init(kind: AgentPaneAgentKind) {
+    /// Whether it promises a `.turnEnded` marker (it never sends one; only the promise is read).
+    nonisolated let sendsTurnEnded: Bool
+
+    init(kind: AgentPaneAgentKind, sendsTurnEnded: Bool = false) {
         self.kind = kind
+        self.sendsTurnEnded = sendsTurnEnded
         let (stream, continuation) = AsyncStream<AgentChatEvent>.makeStream()
         events = stream
         self.continuation = continuation

@@ -429,6 +429,10 @@ public protocol AgentChatClient: AnyObject, Sendable {
     /// (Session history) The folder the current session runs in, as sent to the agent (nil before a session, or
     /// when the client doesn't know).
     func sessionWorkingDirectory() async -> String?
+    /// True when every `prompt` that returns puts `.turnEnded` into `events` first, so a turn can wait for that marker
+    /// instead of guessing from a quiet moment that the stream is drained. No default (review): a wrapper that forgot
+    /// it silently said false. Clients that answer false are drained until the stream goes quiet.
+    var sendsTurnEnded: Bool { get }
 }
 
 extension AgentChatClient {

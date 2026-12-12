@@ -52,8 +52,10 @@ Stream sessions-profile. Code: `Aere Browser/Agents/Sessions/` (`AgentSessionMan
   `aere.agentRing.card` + chip `aere.agentChip` (label `aere.agentChipLabel` "<Agent> is browsing" / "Paused — you have
   control", button `aere.agentTakeOver` or `aere.agentGiveBack` (one button that switches id, title and action), `aere.agentStop`),
   `aere.agentPillCaption` (2026-12-12: always empty. It used to say "Paused — you have control" next to the sidebar's
-  address bar, which read like a bug; the paused state shows on the chip and the dashed ring only), cursor `aere.agentCursor` (an arrow, one per tab, moved by each `showCursor`, removed 0.6 s after
-  the last one; instantly under Reduce Motion / the test host). Decorators are called on every state change and update
+  address bar, which read like a bug; the paused state shows on the chip and the dashed ring only), cursor `aere.agentCursor` (a pen nib, `AgentNibCursorView`, one per tab: each `showCursor` glides it there
+  along a dotted red ink trail (≤ 0.18 s; the click never waits for it); a click rings the spot with a red loop,
+  `action: .type` makes it write on the field and `.rest` moves it to where the typed text ends; it
+  fades 1.2 s after the last one; no glide or loop and an instant removal under Reduce Motion / the test host). Decorators are called on every state change and update
   in place; `(slot, nil)` removes everything. A paused ring is dashed and faded.
 - **Control** (`AgentControl`): `AgentInputHooks.userInput`: a real mouse or key press pauses that tab (take over, calls in
   flight for the tab end with `.paused`); Esc twice within 0.8 s stops (first Esc takes over). ⌘. (`stopRequested`) stops and

@@ -531,14 +531,17 @@ extension LibraryE2ETests {
         choose(.easels, in: window)
         XCTAssertEqual(card.shownCount, 1_000)
         let typingStarted = CFAbsoluteTimeGetCurrent()
-        try typeSearch("easel 99", in: window)
-        for _ in 0..<8 { driver.pressKey("\u{7f}", keyCode: 51, in: window) }
-        try typeSearch("easel 98", in: window)
+        // The seeded titles are "Sketchbook <n>" (the Easels were renamed): the query's first word must be in them.
+        let first = "sketchbook 99", second = "sketchbook 98"
+        try typeSearch(first, in: window)
+        for _ in 0..<first.count { driver.pressKey("\u{7f}", keyCode: 51, in: window) }
+        try typeSearch(second, in: window)
         let elapsed = CFAbsoluteTimeGetCurrent() - typingStarted
-        XCTAssertEqual(card.searchText, "easel 98")
-        XCTAssertEqual(card.shownCount, 20, "Every word must occur: \"easel\" and \"98\" (98, 198 … 998 and 980 … 989)")
+        XCTAssertEqual(card.searchText, second)
+        XCTAssertEqual(card.shownCount, 20, "Every word must occur: \"sketchbook\" and \"98\" (98, 198 … 998 and 980 … 989)")
         XCTAssertEqual(tabCount(.easels, in: window), 20)
-        XCTAssertLessThan(elapsed, 10, "Typing 24 keys over 1,000 items took \(elapsed) s")
+        let keys = first.count * 2 + second.count
+        XCTAssertLessThan(elapsed, 10, "Typing \(keys) keys over 1,000 items took \(elapsed) s")
         print("LIBRARY-QA-METRIC typing over 1000 items: \(Int(elapsed * 1000)) ms")
         browser.dismissOverlay()
         AereSettings.shared.setLibrarySection(LibrarySection.downloads.rawValue)

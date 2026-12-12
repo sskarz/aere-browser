@@ -28,6 +28,7 @@ final class CaptureE2ETests: AereE2ETestCase {
         try FileManager.default.createDirectory(at: outputFolder, withIntermediateDirectories: true)
         registerCaptureFixtures()
         registerQAFixtures()
+        registerSnapFixtures()
     }
 
     /// Every static test hook the merged scenarios set; run before each scenario and in tearDown (a knob left by one
@@ -253,6 +254,14 @@ final class CaptureE2ETests: AereE2ETestCase {
         try await scenario("CaptureSmokeE2ETests.testRegionCaptureFromTheCommandBar (#580)") { self.resetHooks(); try self.resetOutputFolder(); try await self.partRegionCaptureFromTheCommandBar() }
         try await scenario("CaptureSmokeE2ETests.testEscapeMidDragAndOutsideClicksCancelWithNoCardAndNoFile") { self.resetHooks(); try self.resetOutputFolder(); try await self.partEscapeMidDragAndOutsideClicksCancelWithNoCardAndNoFile() }
         try await scenario("CaptureRulesE2ETests.testTheShortcutIsRebindableAndTheMenuFollowsIt") { self.resetHooks(); try self.resetOutputFolder(); try await self.partTheShortcutIsRebindableAndTheMenuFollowsIt() }
+    }
+
+    /// Snapping: hovering outlines the part of the page under the pointer (nested parts with ↑ / ↓, SVG, inline text,
+    /// pinned parts, nothing on bare page) and a click or Return captures it fitted to its edges; a part taller than
+    /// the screen on a scrolled page is captured whole; zoom; scrolling under the veil.
+    func testSnappingOutlinesThePartUnderThePointerAndCapturesItFittedToItsEdges() async throws {
+        try await scenario("CaptureSnap.hoverOutlinesNestedPartsAndAClickCapturesThem") { self.resetHooks(); try self.resetOutputFolder(); try await self.partHoverOutlinesNestedPartsAndAClickCapturesThemFittedToTheirEdges() }
+        try await scenario("CaptureSnap.aTallPartOnAScrolledOrZoomedPageIsCapturedWhole") { self.resetHooks(); try self.resetOutputFolder(); try await self.partATallPartOnAScrolledOrZoomedPageIsCapturedWhole() }
     }
 
     /// Whole-page capture: a tall page includes the bottom, a page over the cap is cut with a notice, a zoomed page / cross-origin frames / a PDF, fixed headers, wide and endlessly growing pages.

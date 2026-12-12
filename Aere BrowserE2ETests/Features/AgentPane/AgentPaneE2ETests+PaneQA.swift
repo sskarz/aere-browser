@@ -143,6 +143,8 @@ extension AgentPaneE2ETests {
         // Bidi overrides, controls, separators, markdown / HTML-looking text, a 1 MiB thought.
         try await paneSend("ui:bidi", controller: controller, window: window)
         _ = await paneWaitTurn(controller, timeout: 30)
+        // The transcript redraws once a frame: flush so its rows are the chat's (as the 800-row check above does).
+        chat.flush()
         let bidi = try XCTUnwrap(qaReplies(chat).last)
         for bad in ["\u{202E}", "\u{202C}", "\u{2066}", "\u{2069}", "\u{200E}", "\u{200F}", "\u{200B}", "\u{07}", "\u{1B}",
                     "\u{7F}", "\u{85}", "\u{2028}", "\u{2029}"] {

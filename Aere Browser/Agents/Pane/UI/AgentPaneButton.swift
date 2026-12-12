@@ -3,12 +3,13 @@
 //  Aere Browser
 //
 //  (2026-12-11, owner: "there is no button that is obvious to me on how to spawn the ai agent stuff") The sidebar
-//  footer's Agent button (`aere.agentPaneButton`): a hand-drawn speech bubble with a sparkle, beside Downloads and
+//  footer's Agent button (`aere.agentPaneButton`): a hand-drawn pen nib with a red-inked tip (2026-12-12, it replaced a
+//  speech bubble with a sparkle; the same nib is the agent's cursor in the page), beside Downloads and
 //  Archived Tabs. A click does what ⇧⌘A does. While the pane is open a red hand-drawn underline sits under it
 //  (accessibility value "open" / "closed").
 //
 //  Until the pane has been opened once (`aere.agentPane.everOpened`), the button says hello once per launch, in the
-//  first window that shows it: the bubble boils (its scribble is redrawn with a new seed a few times a second) and the sparkle pops, for about
+//  first window that shows it: the nib boils (its scribble is redrawn with a new seed a few times a second) and pops, for about
 //  two seconds, then it goes still. Reduce Motion and the XCTest host never start it.
 //
 
@@ -98,10 +99,20 @@ final class AgentPaneButton: ScribbleIconButton {
         needsDisplay = true
     }
 
+    /// The nib's red tip, in the same box the glyph is drawn in (`ScribbleIconButton.draw`).
+    private func inkTip(_ ctx: CGContext) {
+        let sink: CGFloat = isHighlighted ? 1 : 0
+        let box = bounds.insetBy(dx: 2, dy: 2).offsetBy(dx: sink, dy: sink)
+        ctx.addPath(ScribbleGlyph.agentTip(in: box))
+        let swatch = isEnabled ? AereTheme.Swatch.accent : AereTheme.Swatch.inkFaint
+        ctx.setFillColor(swatch.cgColor(dark: AereTheme.Swatch.isDark(effectiveAppearance)))
+        ctx.fillPath()
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return super.draw(dirtyRect) }
         if let helloTimer, helloTimer.isValid {
-            // The sparkle pops: the whole glyph swells a little and settles (scale about the centre).
+            // The nib pops: the whole glyph swells a little and settles (scale about the centre).
             let t = CACurrentMediaTime() - helloStart
             let wave = sin(min(1, t / Self.helloDuration) * .pi * 3) * (1 - t / Self.helloDuration)
             let scale = 1 + 0.12 * CGFloat(max(0, wave))
@@ -110,9 +121,11 @@ final class AgentPaneButton: ScribbleIconButton {
             ctx.scaleBy(x: scale, y: scale)
             ctx.translateBy(x: -bounds.midX, y: -bounds.midY)
             super.draw(dirtyRect)
+            inkTip(ctx)
             ctx.restoreGState()
         } else {
             super.draw(dirtyRect)
+            inkTip(ctx)
         }
         guard isPaneOpen else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
