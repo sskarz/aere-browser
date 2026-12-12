@@ -126,6 +126,8 @@ nonisolated enum BackupFiles {
     static let pendingMarkerName = "pending-restore.json"
     static let replacedPrefix = "Replaced-"
     static let stagingPrefix = ".restore-staging-"
+    /// How long a `Replaced-*` folder (the data a restore set aside) is kept.
+    static let replacedKeepSeconds: TimeInterval = 30 * 24 * 3600
     static let defaultMaxBytes: Int64 = 2 << 30
 
     // MARK: Names
@@ -394,7 +396,7 @@ nonisolated enum BackupFiles {
     }
 
     /// Deletes every backup folder (and stale `.partial` left by a crashed run) that rotation doesn't keep. Returns
-    /// the names removed. Never touches `Replaced-*`, the pending marker, or anything not named like a backup.
+    /// the names removed. Never touches the pending marker or anything not named like a backup; `Replaced-*` goes after 30 days.
     @discardableResult
     static func rotate(in root: URL, protected: Set<String>, maxBytes: Int64 = defaultMaxBytes, now: Date = Date(),
                        calendar: Calendar = Calendar(identifier: .iso8601)) -> [String] {
@@ -420,6 +422,13 @@ nonisolated enum BackupFiles {
             let url = root.appendingPathComponent(name)
             let modified = (try? fileManager.attributesOfItem(atPath: url.path)[.modificationDate]) as? Date ?? .distantPast
             if now.timeIntervalSince(modified) > 3600 { try? fileManager.removeItem(at: url) }
+        }
+        // (Security audit 2026-12-12, DA-1) What a restore set aside is kept 30 days, then removed: it holds the whole
+        // history, notes and captures of that moment and nothing else ever deleted it (Clear History never reached it).
+        for name in (try? fileManager.contentsOfDirectory(atPath: root.path)) ?? [] where name.hasPrefix(replacedPrefix) {
+            let url = root.appendingPathComponent(name)
+            let modified = (try? fileManager.attributesOfItem(atPath: url.path)[.modificationDate]) as? Date ?? now
+            if now.timeIntervalSince(modified) > replacedKeepSeconds { try? fileManager.removeItem(at: url) }
         }
         return removed
     }

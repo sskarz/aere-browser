@@ -81,6 +81,21 @@ final class BackupsE2ETests: AereE2ETestCase {
         try BackupManifest.encoder().encode(manifest).write(to: folder.appendingPathComponent(BackupManifest.fileName))
     }
 
+    /// (Security audit DA-1) What a restore set aside goes after 30 days; a younger one stays.
+    func testRotationRemovesReplacedFoldersAfterThirtyDays() throws {
+        let folder = backupsDirectory
+        let base = baseDate()
+        let old = folder.appendingPathComponent("Replaced-2026-10-01-000000")
+        let young = folder.appendingPathComponent("Replaced-2026-12-07-000000")
+        for (url, days) in [(old, 40.0), (young, 2.0)] {
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            try FileManager.default.setAttributes([.modificationDate: base.addingTimeInterval(-days * 86_400)], ofItemAtPath: url.path)
+        }
+        BackupFiles.rotate(in: folder, protected: [], now: base)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: old.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: young.path))
+    }
+
     private func baseDate() -> Date {
         var parts = DateComponents()
         parts.year = 2026; parts.month = 12; parts.day = 9; parts.hour = 12

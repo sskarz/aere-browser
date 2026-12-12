@@ -102,6 +102,10 @@ else
   dd="${AERE_E2E_DD:-/tmp/aere-dd}"
   snapshots="/tmp/aere-e2e-snapshots"
 fi
+# /tmp is shared by every account: never build from derived data someone else owns or can write (audit SC-2).
+if [[ -e "$dd" || -L "$dd" ]] && { [[ -L "$dd" || ! -O "$dd" ]] || [[ -n "$(find "$dd" -maxdepth 0 -perm -0002)" ]]; }; then
+  echo "error: $dd is not a folder owned by $(id -un) and closed to others; remove it or set AERE_E2E_DD" >&2; exit 1
+fi
 bundle_id="com.sanskarthapa.Aere-Browser.dev$suffix"
 stores="$HOME/Library/WebKit/$bundle_id/WebsiteDataStore"
 
