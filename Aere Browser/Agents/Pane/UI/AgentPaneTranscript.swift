@@ -716,6 +716,9 @@ final class AgentPaneActivityRow: AgentPaneRowView {
                 step.onHeightChange = { [weak self] in self?.onHeightChange?() }
                 step.onToggle = { [weak self] open in
                     if open { self?.memory?.openSteps.insert(identifier) } else { self?.memory?.openSteps.remove(identifier) }
+                    // Opening a step is choosing to keep its trail open: it doesn't fold under the person when the
+                    // turn ends or the row is made again.
+                    if open, self?.userExpanded == nil { self?.userExpanded = true }
                 }
                 if memory?.openSteps.contains(identifier) == true { step.setExpanded(true) }
                 details.addSubview(step)
