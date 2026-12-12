@@ -342,7 +342,7 @@ final class AgentPaneChat {
     static func reopenReason(_ error: Error) -> String {
         let why: String
         switch error as? AgentChatError {
-        case .protocolError(let text), .notSignedIn(let text), .launchFailed(let text): why = text
+        case .protocolError(let text), .agentError(let text), .notSignedIn(let text), .launchFailed(let text): why = text
         case .closed: why = "the agent closed"
         case nil: why = describe(error)
         }
@@ -398,6 +398,7 @@ final class AgentPaneChat {
             case .launchFailed(let why): return "Couldn't start the agent: \(why)"
             case .notSignedIn(let why): return why.isEmpty ? "Sign in to the agent first." : why
             case .protocolError(let why): return "The agent answered something Aere doesn't understand (\(why))."
+            case .agentError(let why): return why.isEmpty ? "The agent ran into a problem." : why
             case .closed: return "The agent closed."
             }
         }
@@ -489,7 +490,13 @@ final class AgentPaneChat {
     private func turnFailed(_ error: Error) {
         guard phase == .running else { return }
         finishActivity()
-        appendEntry(.notice(text: Self.describe(error), isProblem: true))
+        let text = Self.describe(error)
+        // The agent often reports the same error twice (an error event, then the failed turn): show it once.
+        var repeated = false
+        if case .notice(let last, true)? = entries.last?.kind {
+            repeated = last == text || last == AgentAttentionCaption.singleLine(text, limit: 300)
+        }
+        if !repeated { appendEntry(.notice(text: text, isProblem: true)) }
         endTurn()
     }
 

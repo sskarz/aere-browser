@@ -204,6 +204,13 @@ final class FakePaneChatClient: AgentChatClient {
             }
             return .cancelled
         }
+        if message.contains("[agent-error]") {
+            // Like codex: an error event, then the failed turn with the same words.
+            let why = "The 'gpt-x' model is not supported when using Codex with a ChatGPT account."
+            emit(.failed(why))
+            await pause()
+            throw AgentChatError.agentError(why)
+        }
         if message.contains("[exit]") {
             emit(.exited(3))
             closed = true

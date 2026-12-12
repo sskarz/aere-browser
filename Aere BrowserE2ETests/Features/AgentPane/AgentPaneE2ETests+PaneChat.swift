@@ -254,4 +254,21 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(controller.agentPaneController.statusValue, "failed")
         _ = fourth
     }
+
+    /// (2026-12-12) An error the agent itself reports shows once, in its own words, and the chat stays usable.
+    func testPaneAgentErrorShowsOnceInItsOwnWords() async throws {
+        let rig = paneRig()
+        let (controller, window) = try paneWindow()
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        try await paneSend("[agent-error] hello", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        let text = paneTranscriptText(controller)
+        let why = "The 'gpt-x' model is not supported when using Codex with a ChatGPT account."
+        XCTAssertEqual(text.components(separatedBy: why).count - 1, 1, "shown once: \(text)")
+        XCTAssertFalse(text.contains("doesn't understand"), text)
+        try await paneSend("hello again", controller: controller, window: window)
+        let finished = await paneWaitTurn(controller)
+        XCTAssertTrue(finished)
+        XCTAssertTrue(paneTranscriptText(controller).contains("A: You said: hello again."))
+    }
 }

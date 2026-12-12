@@ -165,29 +165,86 @@ extension AgentPaneE2ETests {
 
     func testCodexModelListEffortAndTurnParameters() async throws {
         let scratch = try makeScratch()
+        // The thread's own model ("fake") isn't in this account's list: the picker and the turn both use the model
+        // Codex marks as this account's default (gpt-deep, on the list's second page), not the list's first entry.
         let (client, log, info) = try await startFake(codex: true, ["--models"], scratch: scratch)
         XCTAssertTrue(info.acceptsImages, "Codex takes pictures as local files")
         let options = await waitOptions(log)
         let model = try XCTUnwrap(options.first { $0.isModel })
-        XCTAssertEqual(model.choices.map(\.value), ["gpt-fast", "gpt-deep"], "hidden models stay hidden")
-        XCTAssertEqual(model.currentValue, "gpt-fast", "the default model")
+        XCTAssertEqual(model.choices.map(\.value), ["gpt-fast", "gpt-deep"], "every page; hidden models stay hidden")
+        XCTAssertEqual(model.currentValue, "gpt-deep", "the account's default model")
         let effort = try XCTUnwrap(options.first { $0.id == CodexAppServerClient.effortOptionID })
         XCTAssertEqual(effort.category, "thought_level")
-        XCTAssertEqual(effort.choices.map(\.value), ["low", "medium"])
-        XCTAssertEqual(effort.currentValue, "low")
-
-        let updated = try await client.setConfigOption(CodexAppServerClient.modelOptionID, value: "gpt-deep")
-        let newEffort = try XCTUnwrap(updated.first { $0.id == CodexAppServerClient.effortOptionID })
-        XCTAssertEqual(newEffort.choices.map(\.value), ["medium", "high"], "efforts follow the model")
-        XCTAssertEqual(newEffort.currentValue, "high", "the new model's default effort")
+        XCTAssertEqual(effort.choices.map(\.value), ["medium", "high"])
+        XCTAssertEqual(effort.currentValue, "high")
         try await ask(client, "settings")
         _ = await waitUntil { log.text.contains("settings:") }
-        XCTAssertTrue(log.text.contains(#"settings: {"effort": "high", "model": "gpt-deep"}"#), log.text)
-        _ = try await client.setConfigOption(CodexAppServerClient.effortOptionID, value: "medium")
+        XCTAssertTrue(log.text.contains(#"settings: {"effort": "high", "model": "gpt-deep"}"#),
+                      "the first turn asks for the model the picker shows: \(log.text)")
+
+        let updated = try await client.setConfigOption(CodexAppServerClient.modelOptionID, value: "gpt-fast")
+        let newEffort = try XCTUnwrap(updated.first { $0.id == CodexAppServerClient.effortOptionID })
+        XCTAssertEqual(newEffort.choices.map(\.value), ["low", "medium"], "efforts follow the model")
+        XCTAssertEqual(newEffort.currentValue, "low", "the new model's default effort")
         try await ask(client, "settings again")
-        _ = await waitUntil { log.text.contains(#""effort": "medium""#) }
-        XCTAssertTrue(log.text.contains(#"settings: {"effort": "medium", "model": "gpt-deep"}"#), log.text)
+        _ = await waitUntil { log.text.contains(#""model": "gpt-fast""#) }
+        XCTAssertTrue(log.text.contains(#"settings: {"effort": "low", "model": "gpt-fast"}"#), log.text)
+        _ = try await client.setConfigOption(CodexAppServerClient.effortOptionID, value: "medium")
+        try await ask(client, "settings once more")
+        _ = await waitUntil { log.text.contains(#"{"effort": "medium", "model": "gpt-fast"}"#) }
+        XCTAssertTrue(log.text.contains(#"settings: {"effort": "medium", "model": "gpt-fast"}"#), log.text)
         await client.close()
+    }
+
+    func testCodexKeepsTheModelItsOwnConfigPicks() async throws {
+        let scratch = try makeScratch()
+        // A listed model from the person's Codex config stays the current one.
+        do {
+            let (client, log, _) = try await startFake(codex: true, ["--models", "--thread-model", "gpt-fast"], scratch: scratch)
+            let offered = await waitOptions(log)
+            let model = try XCTUnwrap(offered.first { $0.isModel })
+            XCTAssertEqual(model.currentValue, "gpt-fast")
+            try await ask(client, "settings")
+            _ = await waitUntil { log.text.contains("settings:") }
+            XCTAssertTrue(log.text.contains(#""model": "gpt-fast""#), log.text)
+            await client.close()
+        }
+        // A hidden model the config names is shown (and sent) as the current one; other hidden models stay out.
+        do {
+            let (client, log, _) = try await startFake(codex: true, ["--models", "--thread-model", "gpt-secret"], scratch: scratch)
+            let offered = await waitOptions(log)
+            let model = try XCTUnwrap(offered.first { $0.isModel })
+            XCTAssertEqual(model.currentValue, "gpt-secret")
+            XCTAssertEqual(model.choices.map(\.value), ["gpt-fast", "gpt-deep", "gpt-secret"])
+            try await ask(client, "settings")
+            _ = await waitUntil { log.text.contains("settings:") }
+            XCTAssertTrue(log.text.contains(#""model": "gpt-secret""#), log.text)
+            await client.close()
+        }
+        // With an API key, or another provider, model/list is only Codex's catalog: the configured model is kept.
+        for extra in [["--api-key"], ["--provider", "ollama"]] {
+            let (client, log, _) = try await startFake(codex: true, ["--models", "--thread-model", "llama3"] + extra, scratch: scratch)
+            let offered = await waitOptions(log)
+            let model = try XCTUnwrap(offered.first { $0.isModel })
+            XCTAssertEqual(model.currentValue, "llama3", "\(extra)")
+            XCTAssertEqual(model.choices.last?.value, "llama3")
+            try await ask(client, "settings")
+            _ = await waitUntil { log.text.contains("settings:") }
+            XCTAssertTrue(log.text.contains(#""model": "llama3""#), "\(extra): \(log.text)")
+            await client.close()
+        }
+        // Signed in with ChatGPT on OpenAI's models, a model the plan doesn't list gives way to the account's default.
+        do {
+            let (client, log, _) = try await startFake(codex: true, ["--models", "--thread-model", "gpt-6.1-sol"], scratch: scratch)
+            let offered = await waitOptions(log)
+            let model = try XCTUnwrap(offered.first { $0.isModel })
+            XCTAssertEqual(model.currentValue, "gpt-deep")
+            try await ask(client, "settings")
+            _ = await waitUntil { log.text.contains("settings:") }
+            XCTAssertTrue(log.text.contains(#""model": "gpt-deep""#), log.text)
+            XCTAssertFalse(log.text.contains("gpt-6.1-sol"), log.text)
+            await client.close()
+        }
     }
 
     func testCodexWithoutModelListOffersNoPicker() async throws {

@@ -92,13 +92,17 @@ extension AgentPaneE2ETests {
 
     func testCodexFailedTurnThrowsAndSignedOutIsMapped() async throws {
         let scratch = try makeScratch()
-        let (client, _, _) = try await startFake(codex: true, scratch: scratch)
+        let (client, log, _) = try await startFake(codex: true, scratch: scratch)
         do {
             _ = try await client.prompt([.text("failed")])
             XCTFail("a failed turn throws")
         } catch let error as AgentChatError {
-            XCTAssertEqual(error, .protocolError("the model said no"))
+            XCTAssertEqual(error, .agentError("the model said no"), "the agent's own error, shown as it said it")
         }
+        // Codex's error event carries the same words as the failed turn, so the pane can show it once.
+        _ = await waitUntil { log.events.contains { if case .failed = $0 { true } else { false } } }
+        let failures = log.events.compactMap { event -> String? in if case .failed(let why) = event { why } else { nil } }
+        XCTAssertEqual(failures, ["the model said no"])
         await client.close()
 
         let signedOut = CodexAppServerClient(launch: try fakeLaunch(codex: true, ["--auth-required"], scratch: scratch))
