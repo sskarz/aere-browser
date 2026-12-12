@@ -322,12 +322,20 @@ final class AgentAttentionMarksView: AgentAttentionOverlayView {
         note.isHidden = true
         caret.isHidden = true
         reasonLabel.isHidden = true
-        let inset: CGFloat = folded ? 6 : 8
+        // (2026-12-12) Unfolded: the header slot just left of Fold (it used to sit on top of Fold). Folded: the pill's
+        // right end, where the pill's caption leaves room for it.
+        func headerRect(_ size: CGFloat) -> NSRect {
+            if folded {
+                let pillFace = cardRect.width - AereTheme.shadowOffset
+                return NSRect(x: cardRect.minX + pillFace - AgentMonitorLayout.pillMarkInset - size,
+                              y: (cardRect.minY + (cardRect.height - AereTheme.shadowOffset - size) / 2).rounded(),
+                              width: size, height: size)
+            }
+            return AgentMonitorLayout.headerMarkFrame(size: size).offsetBy(dx: cardRect.minX, dy: cardRect.minY)
+        }
         switch entry.state {
         case .working:
-            let size: CGFloat = folded ? 14 : 22
-            mark.frame = NSRect(x: cardRect.maxX - size - inset, y: folded ? cardRect.midY - size / 2 : cardRect.minY + inset,
-                                width: size, height: size)
+            mark.frame = headerRect(folded ? AgentMonitorLayout.pillMarkSize : 22)
             mark.setAccessibilityValue(entry.caption)
         case .needsYou(let need):
             circle.shapeRect = cardRect.insetBy(dx: -6, dy: -6)
@@ -345,15 +353,11 @@ final class AgentAttentionMarksView: AgentAttentionOverlayView {
                 caret.setAccessibilityLabel("Waiting for you")
             }
         case .done:
-            let size: CGFloat = folded ? 14 : 28
-            tick.shapeRect = NSRect(x: cardRect.maxX - size - inset - 4, y: folded ? cardRect.midY - size / 2 : cardRect.minY + inset,
-                                    width: size, height: size)
+            tick.shapeRect = headerRect(folded ? AgentMonitorLayout.pillMarkSize : AgentMonitorLayout.headerMarkMaxSize)
             tick.isHidden = false
             tick.setAccessibilityLabel("Done")
         case .failed(let reason):
-            let size: CGFloat = folded ? 14 : 24
-            cross.shapeRect = NSRect(x: cardRect.maxX - size - inset - 4, y: folded ? cardRect.midY - size / 2 : cardRect.minY + inset,
-                                     width: size, height: size)
+            cross.shapeRect = headerRect(folded ? AgentMonitorLayout.pillMarkSize : 20)
             cross.isHidden = false
             cross.setAccessibilityLabel("Failed")
             cross.setAccessibilityValue(reason)

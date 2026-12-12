@@ -77,6 +77,14 @@ final class AgentMonitorController {
     private var settingsObserver: NSObjectProtocol?
     private var panelObservers: [NSObjectProtocol] = []
     private var isRefreshing = false
+    /// (2026-12-12, owner) Every listed session's page is in front of the person (its tab selected in a window they can
+    /// see, or its agent window in front): the panel is ordered out, and comes back when they look elsewhere.
+    private(set) var isHiddenWhileViewed = false
+    /// The panel is ordered in (it starts out ordered out while the person is already looking at the page).
+    private var isPresented = false
+    /// The panel got its first place (the screen's bottom-right corner); later showings keep where it was put.
+    private var isPlaced = false
+    private var viewRefreshPending = false
 
     private var isTestHost: Bool { AereLaunchOptions.current.isXCTestHost }
     private var isTestingUI: Bool { AereLaunchOptions.current.isXCTestHost || AereLaunchOptions.current.isUITesting }
@@ -138,9 +146,13 @@ final class AgentMonitorController {
 
         let ids = Set(entries.map(\.sessionID))
         if let chosen = chosenSessionID, !ids.contains(chosen) { chosenSessionID = nil }
-        let entry = entries.first { $0.sessionID == chosenSessionID }
-            ?? entries.first { $0.state.needsUser }
-            ?? entries[entries.count - 1]
+        // (2026-12-12, owner) A session whose page the person is looking at needs no picture-in-picture: the monitor
+        // shows another one, or hides while every page is in front of them.
+        let watchable = entries.filter { !isViewedByPerson($0) }
+        guard !watchable.isEmpty else { return hideWhileViewed() }
+        let entry = watchable.first { $0.sessionID == chosenSessionID }
+            ?? watchable.first { $0.state.needsUser }
+            ?? watchable[watchable.count - 1]
         let switched = shownSessionID != entry.sessionID
         if switched { lender?.giveBack() }
         shownSessionID = entry.sessionID
@@ -190,12 +202,66 @@ final class AgentMonitorController {
         }
 
         let foldChanged = panel.isFolded != isFolded
-        let animated = !created && foldChanged && !isTestingUI && !AereTheme.reduceMotion && panel.isVisible
-        panel.layoutSurface(folded: isFolded, animated: animated, firstPlacement: created)
-        if created || moved || switched || foldChanged { panel.armPressGuard() }
+        let animated = !created && isPresented && foldChanged && !isTestingUI && !AereTheme.reduceMotion && panel.isVisible
+        panel.layoutSurface(folded: isFolded, animated: animated, firstPlacement: !isPlaced)
+        isPlaced = true
+        let appearing = !isPresented
+        if created || appearing || moved || switched || foldChanged { panel.armPressGuard() }
+        isHiddenWhileViewed = false
         applyAttention(entry)
-        if created { present(panel) }
+        if appearing {
+            isPresented = true
+            present(panel)
+        }
         scheduleThumbnails(entries)
+    }
+
+    /// (2026-12-12, owner) The person looks at the page of every listed session: no panel on screen. The panel (with its
+    /// place and its observers) is kept, ordered out; nothing in it animates or is lent.
+    private func hideWhileViewed() {
+        let panel = ensurePanel()
+        lender?.giveBack()
+        thumbnailWork?.cancel()
+        thumbnailWork = nil
+        cursorView?.removeFromSuperview()
+        cursorView = nil
+        panel.cardOverlay.apply(nil, folded: false, cardRect: .zero, reduceMotion: true)
+        panel.pillOverlay.apply(nil, folded: true, cardRect: .zero, reduceMotion: true)
+        if isPresented { panel.orderOut(nil) }
+        isPresented = false
+        isHiddenWhileViewed = true
+        shownSessionID = nil
+        status = .shownInWindow
+    }
+
+    /// The person can see `entry`'s page right now: its web view is in a window in front of them (a visible window of
+    /// theirs that isn't covered, or an agent window that is key / main or was just expanded), not in the lens.
+    func isViewedByPerson(_ entry: AgentMonitorEntry) -> Bool {
+        guard let tabID = entry.tabID, let tab = AgentTabLookup.tab(AgentTabID(tabID)), !tab.isClosed,
+              let view = tab.webView, view.superview != nil, view.superview !== lender?.lens,
+              let window = view.window, !(window is AgentMonitorPanel) else { return false }
+        guard AgentMonitorLender.isShownToUser(view, expanded: expandedTabs.contains(tabID)) else { return false }
+        // Under the XCTest host windows sit behind other apps (occluded) by design.
+        return isTestHost || window.occlusionState.contains(.visible)
+    }
+
+    /// A window's selected tab changed (`BrowserWindowController.refreshSelection`): the person may have opened or
+    /// left an agent's page. One refresh a turn later; nothing while no panel exists.
+    func selectionDidChange() {
+        guard panel != nil else { return }
+        scheduleViewRefresh()
+    }
+
+    private func scheduleViewRefresh() {
+        guard !viewRefreshPending else { return }
+        viewRefreshPending = true
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.viewRefreshPending = false
+                if self.panel != nil { self.refresh() }
+            }
+        }
     }
 
     /// (#1643) A tab closed: if a listed session shows it, its thumbnail turns to "No page" (a turn later, once the
@@ -367,6 +433,9 @@ final class AgentMonitorController {
         lender = nil
         shownSessionID = nil
         status = .noPage
+        isPresented = false
+        isPlaced = false
+        isHiddenWhileViewed = false
     }
 
     /// Nothing runs: no panel and no observer but the center's.
@@ -417,6 +486,18 @@ final class AgentMonitorController {
                           AgentSessionManager.shared.windows.isAgentWindow(controller) else { return }
                     if resigned { self.expandedTabs = [] }
                     self.refresh()
+                }
+            })
+        }
+        // (2026-12-12) A window of the person's covered / uncovered, minimized or closed: the page they were looking at
+        // may have gone out of sight (the monitor comes back) or into it (it hides).
+        for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.willCloseNotification] {
+            panelObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let window = note.object as? NSWindow
+                MainActor.assumeIsolated {
+                    guard let self, let window, !(window is AgentMonitorPanel),
+                          AereAppController.shared.browserControllers.contains(where: { $0.window === window }) else { return }
+                    self.scheduleViewRefresh()
                 }
             })
         }

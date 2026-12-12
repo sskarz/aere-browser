@@ -39,6 +39,19 @@ enum AgentMonitorLayout {
     static var thumbnailsPerRow: Int { max(1, Int((viewportWidth + thumbnailGap) / (thumbnailSize.width + thumbnailGap))) }
     static let maxThumbnails = 12
     static let pillSize = NSSize(width: 230, height: 38)
+    /// The fold button, top-right of the card (card coordinates, flipped).
+    static var foldButtonFrame: NSRect { NSRect(x: cardWidth - pad - 28 + 4, y: 4, width: 28, height: 28) }
+    /// (2026-12-12) Attention's header mark (working / done / failed) sits just left of Fold, centred on the header line.
+    /// It used to be drawn over Fold, so the working mark's loops and Fold's bar mixed into one broken picture.
+    static func headerMarkFrame(size: CGFloat) -> NSRect {
+        let fold = foldButtonFrame
+        return NSRect(x: fold.minX - 2 - size, y: (fold.midY - size / 2).rounded(), width: size, height: size)
+    }
+    /// The widest header mark (the done tick); the agent's name stops before it.
+    static let headerMarkMaxSize: CGFloat = 24
+    /// Room kept at the pill's right end for its small mark, so the caption never runs under it.
+    static let pillMarkSize: CGFloat = 14
+    static let pillMarkInset: CGFloat = 8
     /// Margin from the screen's visible frame (bottom-right corner).
     static let screenMargin: CGFloat = 16
     /// The viewport's height / width: the page's own aspect, clamped.
@@ -371,8 +384,10 @@ final class AgentMonitorCardView: FlippedView {
         let pad = AgentMonitorLayout.pad
         let width = AgentMonitorLayout.cardWidth
         let inner = AgentMonitorLayout.viewportWidth
-        nameLabel.frame = NSRect(x: pad + 16, y: 9, width: inner - 16 - 32, height: 18)
-        foldButton.frame = NSRect(x: width - pad - 28 + 4, y: 4, width: 28, height: 28)
+        let nameX = pad + 16
+        let nameEnd = AgentMonitorLayout.headerMarkFrame(size: AgentMonitorLayout.headerMarkMaxSize).minX - 6
+        nameLabel.frame = NSRect(x: nameX, y: 9, width: max(0, nameEnd - nameX), height: 18)
+        foldButton.frame = AgentMonitorLayout.foldButtonFrame
         let viewportRect = NSRect(x: pad, y: AgentMonitorLayout.headerHeight + 6, width: inner,
                                   height: (inner * aspect).rounded())
         viewport.frame = viewportRect
@@ -819,7 +834,8 @@ final class AgentMonitorPillView: NSView {
         addSubview(label)
         let size = AgentMonitorLayout.pillSize
         setFrameSize(NSSize(width: size.width + AereTheme.shadowOffset, height: size.height + AereTheme.shadowOffset))
-        label.frame = NSRect(x: 30, y: (size.height - 16) / 2, width: size.width - 40, height: 16)
+        let markRoom = AgentMonitorLayout.pillMarkSize + AgentMonitorLayout.pillMarkInset + 6
+        label.frame = NSRect(x: 30, y: (size.height - 16) / 2, width: size.width - 30 - markRoom, height: 16)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }

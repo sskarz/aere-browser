@@ -486,8 +486,9 @@ extension AgentMonitorE2ETests {
         let web = try XCTUnwrap(tab.webView)
         XCTAssertTrue(web.superview is TabPaneView, "the page is back in its pane: \(String(describing: web.superview))")
         XCTAssertFalse(web.window is AgentMonitorPanel)
-        XCTAssertEqual(e2eFace(panel), "Shown in your window")
-        await e2eSnapshot(panel, "taken-over")
+        // (2026-12-12, owner) The person is looking at the agent's page: the monitor hides until they look elsewhere.
+        XCTAssertTrue(monitor.isHiddenWhileViewed)
+        XCTAssertFalse(panel.isVisible)
         let window = try e2eAgentWindow()
         _ = await waitUntil(timeout: 3) { !self.driver.findViews(identifier: "aere.agentGiveBack", in: window).isEmpty }
         XCTAssertTrue(driver.pressElement(identifier: "aere.agentGiveBack", in: window), "the chip's Give back")
