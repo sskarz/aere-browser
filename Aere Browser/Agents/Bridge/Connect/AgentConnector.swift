@@ -240,8 +240,21 @@ final class AgentConnector: AgentConnecting {
     func hasSkill(for target: AgentConnectTarget) async -> Bool {
         guard let relative = Self.skillFolder(for: target) else { return false }
         let folder = home.appendingPathComponent(relative, isDirectory: true)
-        return AgentConnectFiles.exists(folder.appendingPathComponent("SKILL.md"))
-            && AgentConnectFiles.exists(folder.appendingPathComponent("aere"))
+        guard AgentConnectFiles.exists(folder.appendingPathComponent("SKILL.md")),
+              AgentConnectFiles.exists(folder.appendingPathComponent("aere")) else { return false }
+        // A shared folder (~/.gemini/skills/aere, Gemini CLI then Antigravity) counts only when its key is this agent's,
+        // so Antigravity never runs under a Gemini CLI key left there.
+        guard let owner = Self.wrapperEntry(folder) else { return true }
+        return owner.target == target.rawValue
+    }
+
+    /// The registered key in the `aere` wrapper of a skill folder, or nil (no wrapper, or a key Aere doesn't know).
+    private static func wrapperEntry(_ folder: URL) -> AgentClientTokens.Entry? {
+        guard let data = try? AgentConnectFiles.read(folder.appendingPathComponent("aere")),
+              let text = String(data: data, encoding: .utf8),
+              let start = text.range(of: "AERE_CLIENT_TOKEN='") else { return nil }
+        let token = text[start.upperBound...].prefix { $0 != "'" }
+        return AgentClientTokens.shared.entry(forToken: String(token))
     }
 
     func installSkill(for target: AgentConnectTarget) async throws -> String {
@@ -254,12 +267,16 @@ final class AgentConnector: AgentConnecting {
         // agent's session; the helper itself (no key) would ask every time.
         let folder = home.appendingPathComponent(relative, isDirectory: true)
         let wrapper = folder.appendingPathComponent("aere").path
+        // Another agent's key in a shared folder (Gemini CLI's, before Antigravity took ~/.gemini/skills) is dropped
+        // once the new wrapper replaces it, not left registered and unused.
+        let previous = Self.wrapperEntry(folder).flatMap { $0.target == target.rawValue ? nil : $0 }
         let token = AgentClientTokens.newToken()
         let text = AgentConnectSkill.text(commandPath: wrapper)
         let path = try await Self.writeSkill(text, wrapper: AgentConnectSkill.wrapper(helperPath: helperPath, token: token),
                                              folder: folder, home: home)
         AgentClientTokens.shared.register(token: token, name: "\(target.displayName) (aere command line)",
                                           target: target.rawValue, via: "cli")
+        if let previous { AgentClientTokens.shared.revoke(clientID: previous.clientID) }
         return path
     }
 
@@ -304,7 +321,10 @@ final class AgentConnector: AgentConnecting {
                 installed = AgentConnectFiles.exists(home.appendingPathComponent(".gemini/config"))
                     || AgentConnectFiles.exists(home.appendingPathComponent(".gemini/antigravity"))
                     || AgentConnectFiles.exists(home.appendingPathComponent(".gemini/antigravity-cli"))
-                    || AgentConnectFiles.exists(home.appendingPathComponent(".local/bin/agy"))
+                    || AgentAntigravityRuntime.knownDirectories(home: home.path).contains { folder in
+                        FileManager.default.isExecutableFile(atPath: folder + "/" + AgentAntigravityRuntime.programName)
+                    }
+                    || AgentAntigravityRuntime.installedProgram() != nil
                 connected = fileConnected(target, home: home, helper: helper, known: known[target] ?? [])
             case .cursor:
                 installed = AgentConnectFiles.exists(home.appendingPathComponent(".cursor"))

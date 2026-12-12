@@ -3,8 +3,8 @@
 //  aere
 //
 //  (M18) The `aere` helper, embedded at "Aere Browser.app/Contents/Helpers/aere" and signed with the app. One binary,
-//  two front doors: `aere mcp` is an MCP server over stdio for coding agents (Claude Code, Codex, Antigravity, Cursor,
-//  Antigravity), and `aere <command>` is the same tool set as a command line. Both only relay to the running app over
+//  two front doors: `aere mcp` is an MCP server over stdio for coding agents (Claude Code, Codex, Antigravity,
+//  Cursor), and `aere <command>` is the same tool set as a command line. Both only relay to the running app over
 //  its Unix socket (`AgentSocketPath`); the helper itself never touches pages. The app checks the helper's code
 //  signature on every connection (docs/features/m18-agent-bridge.md).
 //

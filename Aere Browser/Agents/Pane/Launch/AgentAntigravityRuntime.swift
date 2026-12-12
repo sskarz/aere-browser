@@ -156,10 +156,9 @@ nonisolated enum AgentAntigravityRuntime {
             throw Failure.unpackFailed("the program wasn't in the archive")
         }
         let final = programURL
-        try? manager.removeItem(at: final)
-        do {
-            try manager.moveItem(at: program, to: final)
-        } catch {
+        // rename(2) replaces a copy already there in one step (staging is in the same folder), so a failed move leaves
+        // the old copy working instead of none.
+        guard rename(program.path, final.path) == 0 else {
             throw Failure.unpackFailed("it couldn't be moved into place")
         }
         log.notice("antigravity \(version, privacy: .public) installed")
