@@ -115,16 +115,18 @@ nonisolated public final class AgentRPCChannel: @unchecked Sendable {
         if sendsVersionMember { message["jsonrpc"] = "2.0" }
         let line = Self.encode(message)
         var timer: Task<Void, Never>?
-        if let timeout {
-            timer = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(timeout))
-                guard !Task.isCancelled else { return }
-                self?.complete(id: id, result: nil, error: AgentChatError.protocolError("\(method) took longer than \(Int(timeout)) s."))
-            }
-        }
         defer { timer?.cancel() }
         return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<AgentJSON?, Error>) in
             lock.withLock { pending[id] = continuation }
+            // The timer starts only once the request waits in `pending`: one started earlier could fire first, find
+            // nothing to fail, and leave the request waiting with no limit.
+            if let timeout {
+                timer = Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(timeout))
+                    guard !Task.isCancelled else { return }
+                    self?.complete(id: id, result: nil, error: AgentChatError.protocolError("\(method) took longer than \(Int(timeout)) s."))
+                }
+            }
             if !process.send(line: line) {
                 complete(id: id, result: nil, error: AgentChatError.closed)
             }

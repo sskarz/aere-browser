@@ -344,6 +344,48 @@ extension AgentPaneE2ETests {
         _ = try? await starting.value
     }
 
+    /// Every zero-second request to an agent that never answers times out. (2026-12-12) The timer used to start before
+    /// the request waited in `pending`: one that fired first found nothing to fail, and the request then waited with no
+    /// limit. A tear model test (requests from two threads at once) hit that about once per 100–400 runs and never once
+    /// the timer started after registering; this volume check guards the timeout path, it can't force that ordering.
+    func testRPCZeroTimeoutsAlwaysFireAgainstASilentAgent() async throws {
+        let scratch = try makeScratch()
+        let channel = AgentRPCChannel(sendsVersionMember: true)
+        // An agent that reads every request and never answers.
+        try channel.start(AgentChatLaunch(protocolKind: .acp, executable: URL(fileURLWithPath: "/bin/sh"),
+                                          arguments: ["-c", "exec cat >/dev/null"], environment: ["PATH": "/usr/bin:/bin"],
+                                          workingDirectory: scratch.folder))
+        let total = 1000
+        let finished = await withTaskGroup(of: Bool.self) { group -> Int in
+            for _ in 0..<total {
+                group.addTask {
+                    do {
+                        _ = try await channel.request("ping", [:], timeout: 0)
+                        return false
+                    } catch AgentChatError.protocolError {
+                        return true
+                    } catch {
+                        return false
+                    }
+                }
+            }
+            group.addTask {
+                // The watchdog: anything still waiting after 20 s lost its timeout; failing it ends the wait.
+                try? await Task.sleep(for: .seconds(20))
+                channel.failAll(AgentChatError.closed)
+                return false
+            }
+            var timedOut = 0
+            for await result in group {
+                if result { timedOut += 1 }
+                if timedOut == total { group.cancelAll() }
+            }
+            return timedOut
+        }
+        XCTAssertEqual(finished, total, "every zero-second request timed out instead of waiting for an answer")
+        await channel.close()
+    }
+
     func testACPLaunchFailureIsAnErrorNotACrash() async throws {
         let scratch = try makeScratch()
         let launch = AgentChatLaunch(protocolKind: .acp, executable: URL(fileURLWithPath: "/nonexistent/agent"), arguments: [],
