@@ -293,9 +293,18 @@ final class AgentNibCursorView: NSView {
         restyle()
     }
 
-    /// The chip's top-left corner for a tip at `tip`.
-    private static func chipOrigin(for tip: CGPoint) -> CGPoint {
-        CGPoint(x: tip.x + 24 * nibScale, y: tip.y - 12)
+    /// The chip's top-left corner for a tip at `tip`: right of the nib, or (review) left of the tip when it would run
+    /// past the right edge, and always inside the view, so it never draws over the browser's chrome.
+    /// Where the name chip is now (tests).
+    var chipFrame: CGRect { chip.isHidden ? .zero : CGRect(origin: chip.position, size: chip.bounds.size) }
+
+    func chipOrigin(for tip: CGPoint) -> CGPoint {
+        let size = chip.bounds.size
+        var x = tip.x + 24 * Self.nibScale
+        if x + size.width > bounds.maxX { x = tip.x - 8 - size.width }
+        x = max(bounds.minX, min(x, bounds.maxX - size.width))
+        let y = max(bounds.minY, min(tip.y - 12, bounds.maxY - size.height))
+        return CGPoint(x: x, y: y)
     }
 
     // MARK: Showing
@@ -321,7 +330,7 @@ final class AgentNibCursorView: NSView {
                 nib.removeAllAnimations()
                 nib.position = point
                 nib.opacity = 1
-                chip.position = Self.chipOrigin(for: point)
+                chip.position = chipOrigin(for: point)
                 chip.opacity = 1
             }
             scheduleLinger(after: 0)
@@ -342,7 +351,7 @@ final class AgentNibCursorView: NSView {
             nib.removeAnimation(forKey: "bob")
             nib.position = point
             nib.opacity = 1
-            chip.position = Self.chipOrigin(for: point)
+            chip.position = chipOrigin(for: point)
             chip.opacity = 1
         }
         if let from, hypot(point.x - from.x, point.y - from.y) > 2 {
