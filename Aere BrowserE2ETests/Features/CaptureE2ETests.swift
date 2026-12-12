@@ -255,6 +255,14 @@ final class CaptureE2ETests: AereE2ETestCase {
         try await scenario("CaptureRulesE2ETests.testTheShortcutIsRebindableAndTheMenuFollowsIt") { self.resetHooks(); try self.resetOutputFolder(); try await self.partTheShortcutIsRebindableAndTheMenuFollowsIt() }
     }
 
+    /// Snapping: hovering outlines the part of the page under the pointer (nested parts with ↑ / ↓, SVG, inline text,
+    /// pinned parts, nothing on bare page) and a click or Return captures it fitted to its edges; a part taller than
+    /// the screen on a scrolled page is captured whole; zoom; scrolling under the veil.
+    func testSnappingOutlinesThePartUnderThePointerAndCapturesItFittedToItsEdges() async throws {
+        try await scenario("CaptureSnap.hoverOutlinesNestedPartsAndAClickCapturesThem") { self.resetHooks(); try self.resetOutputFolder(); try await self.partHoverOutlinesNestedPartsAndAClickCapturesThemFittedToTheirEdges() }
+        try await scenario("CaptureSnap.aTallPartOnAScrolledOrZoomedPageIsCapturedWhole") { self.resetHooks(); try self.resetOutputFolder(); try await self.partATallPartOnAScrolledOrZoomedPageIsCapturedWhole() }
+    }
+
     /// Whole-page capture: a tall page includes the bottom, a page over the cap is cut with a notice, a zoomed page / cross-origin frames / a PDF, fixed headers, wide and endlessly growing pages.
     ///
     /// Merged from: CaptureSmokeE2ETests.testWholePageCaptureOfATallPageIncludesTheBottom, CaptureSmokeE2ETests.testAPageOverTheCapIsCutAndTheNoticeSaysSo, AdversarialCaptureQAE2ETests.testZoomedWholePageAndCrossOriginFramesAndPDF, AdversarialCaptureQAE2ETests.testFixedHeaderWideAndEndlesslyGrowingPages.
