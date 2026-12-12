@@ -16,6 +16,16 @@
 #                                                  opt-in check of Apple's REAL on-device model on this Mac (sets
 #                                                  TEST_RUNNER_AERE_REAL_AI=1): no download, no prompt, invented text only
 #
+# Faster runs (docs/features/build-flavors-and-parallel-testing.md, "Faster runs"):
+#   tools/e2e.sh --build-only                      compile the app and tests once (build-for-testing), run nothing
+#   tools/e2e.sh --no-build ...                    run on that build (test-without-building); refuses if the sources
+#                                                  changed since, so a run never tests stale code
+#   tools/e2e.sh --workers 2 ...                   split the classes across 2 copies of the test host (XCTest parallel
+#                                                  testing, one build); 1–3, default 1; 16 GB Macs: keep to 2
+#   tools/e2e.sh --changed[=<ref>] ...             only the classes this branch touches against origin/main (or <ref>),
+#                                                  picked by tools/e2e-affected.py; for review runs, never for releases
+#   tools/e2e.sh --timings ...                     also print the slowest classes and tests from the result
+#
 # Slot   bundle id                                  derived data          snapshots
 # (none) com.sanskarthapa.Aere-Browser.dev          /tmp/aere-dd          /tmp/aere-e2e-snapshots/
 # N      com.sanskarthapa.Aere-Browser.dev.slotN    /tmp/aere-dd-slotN    /tmp/aere-e2e-snapshots-slotN/
@@ -42,6 +52,11 @@ real_sites=0
 real_import=0
 real_ai=0
 wait_minutes=0
+build_only=0
+no_build=0
+workers=1
+changed=""
+timings=0
 args=()
 while (( $# )); do
   case "$1" in
@@ -53,7 +68,14 @@ while (( $# )); do
     --real-sites) real_sites=1; shift ;;
     --real-import) real_import=1; shift ;;
     --real-ai) real_ai=1; shift ;;
-    -h|--help) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --build-only) build_only=1; shift ;;
+    --no-build) no_build=1; shift ;;
+    --workers) workers="${2:-}"; shift 2 || { echo "error: --workers needs a number" >&2; exit 64; } ;;
+    --workers=*) workers="${1#--workers=}"; shift ;;
+    --changed) changed="origin/main"; shift ;;
+    --changed=*) changed="${1#--changed=}"; shift ;;
+    --timings) timings=1; shift ;;
+    -h|--help) sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) args+=("$1"); shift ;;
   esac
 done
@@ -89,6 +111,30 @@ for a in "${args[@]}"; do
       echo "error: don't pass an xcodebuild action ('$a'); tools/e2e.sh always runs 'test'" >&2; exit 64 ;;
   esac
 done
+
+(( build_only && no_build )) && { echo "error: --build-only and --no-build don't go together" >&2; exit 64; }
+if [[ ! "$workers" =~ '^[1-3]$' ]]; then
+  echo "error: --workers takes 1, 2 or 3 (got '$workers'); more copies of the host than that swap on a 16 GB Mac" >&2; exit 64
+fi
+if (( build_only )) && { (( workers > 1 )) || [[ -n "$changed" ]] || (( timings )); }; then
+  echo "error: --workers, --changed and --timings are for runs; --build-only runs nothing" >&2; exit 64
+fi
+
+# --changed: only the classes this branch touches (tools/e2e-affected.py prints class names, ALL, or nothing).
+if [[ -n "$changed" ]]; then
+  (( has_only )) && { echo "error: --changed picks the classes itself; drop -only-testing" >&2; exit 64; }
+  picked="$(/usr/bin/python3 -I "$ROOT/tools/e2e-affected.py" --base "$changed")" || { echo "error: tools/e2e-affected.py failed" >&2; exit 65; }
+  if [[ "$picked" == "ALL" ]]; then
+    echo "==> --changed: this change needs the whole suite (tools/e2e-affected.py --explain says why)"
+  elif [[ -z "$picked" ]]; then
+    echo "==> --changed: nothing here can change what a test sees (docs, art, benchmarks); no tests to run"
+    exit 0
+  else
+    for c in ${(f)picked}; do args+=("-only-testing:Aere BrowserE2ETests/$c"); done
+    has_only=1
+    echo "==> --changed: ${#${(f)picked}} classes against $changed"
+  fi
+fi
 (( has_only )) || args+=("-only-testing:Aere BrowserE2ETests")
 
 if [[ -n "$slot" ]]; then
@@ -145,6 +191,43 @@ done
 # AI is on-device only: refuse to test a tree that names Apple's server-side model, `fm` or a model provider.
 "$ROOT/tools/ai-guard.sh" >/dev/null || { "$ROOT/tools/ai-guard.sh" >&2; exit 65; }
 
+# --no-build reuses the products in $dd; a stamp written after each build says which sources and slot they came
+# from, so a run never tests code older than the tree it's started from.
+fingerprint() {
+  {
+    git rev-parse HEAD
+    git diff HEAD -- "Aere Browser" "Aere AgentKit" "Aere BrowserE2ETests" "Aere Browser.xcodeproj" aere
+    git ls-files -o --exclude-standard -z -- "Aere Browser" "Aere AgentKit" "Aere BrowserE2ETests" "Aere Browser.xcodeproj" aere \
+      | xargs -0 shasum 2>/dev/null
+  } | shasum | cut -d' ' -f1
+}
+build_stamp="$dd/aere-e2e-build.stamp"
+tree="$(fingerprint)"
+if (( no_build )); then
+  if [[ ! -f "$build_stamp" ]]; then
+    echo "error: no build to reuse in $dd; run tools/e2e.sh${slot:+ --slot $slot} --build-only first" >&2; exit 66
+  fi
+  built_suffix="$(sed -n 's/^suffix=//p' "$build_stamp")"
+  built_tree="$(sed -n 's/^tree=//p' "$build_stamp")"
+  if [[ "$built_suffix" != "$suffix" ]]; then
+    echo "error: $dd was built for slot '${built_suffix:-default}', not '$name'; build this slot with --build-only" >&2; exit 66
+  fi
+  if [[ "$built_tree" != "$tree" ]]; then
+    echo "error: the sources changed since the build in $dd; run --build-only again (or drop --no-build)" >&2; exit 66
+  fi
+fi
+
+swap_used_mb() { sysctl -n vm.swapusage 2>/dev/null | sed -n 's/.*used = \([0-9.]*\)M.*/\1/p' | cut -d. -f1; }
+swap_before="$(swap_used_mb)"
+if (( workers > 1 )); then
+  # Each worker is a whole browser (WebKit processes included). Past ~6 GB of swap a 16 GB Mac is already
+  # short of memory and more workers only add timeouts, so fall back to one.
+  if [[ -n "$swap_before" ]] && (( swap_before > 6144 )); then
+    echo "warning: ${swap_before} MB of swap in use; running with 1 worker instead of $workers (free memory first)" >&2
+    workers=1
+  fi
+fi
+
 stamp="$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$dd/Logs/e2e"
 result="$dd/Logs/e2e/e2e-$stamp.xcresult"
@@ -154,7 +237,13 @@ echo "==> E2E slot '$name': bundle id $bundle_id, derived data $dd"
 echo "    tests: ${(j: :)${(@M)args:#-only-testing*}}"
 echo "    log: $log"
 
-cmd=(xcodebuild test
+action=test
+(( build_only )) && action=build-for-testing
+(( no_build )) && action=test-without-building
+(( workers > 1 )) && echo "    workers: $workers copies of the test host (XCTest parallel testing)"
+echo "    action: $action"
+
+cmd=(xcodebuild $action
   -skipPackagePluginValidation
   -project "Aere Browser.xcodeproj"
   -scheme "Aere Browser"
@@ -163,6 +252,10 @@ cmd=(xcodebuild test
   -resultBundlePath "$result"
   "AERE_BUNDLE_SUFFIX=$suffix"
   "${args[@]}")
+# The scheme keeps parallel testing off; --workers turns it on for this run only. Classes are the unit XCTest
+# hands out, so a slow class still runs on one worker.
+(( workers > 1 )) && cmd+=(-parallel-testing-enabled YES -parallel-testing-worker-count "$workers"
+                           -maximum-parallel-testing-workers "$workers")
 
 # --real-sites: the opt-in real-website tests (RealSitesE2ETests, RealSiteRenderingE2ETests) load public pages.
 # xcodebuild passes TEST_RUNNER_* variables to the test host as the same name without the prefix.
@@ -186,7 +279,25 @@ else
   rc=${pipestatus[1]}
 fi
 
-echo "==> Result ($name)"
+elapsed=$SECONDS
+swap_after="$(swap_used_mb)"
+
+# Remember what this build was made from, for --no-build. Any action that compiled and got as far as the tests
+# (or finished compiling, for --build-only) leaves usable products.
+if [[ "$action" != test-without-building ]]; then
+  if grep -qE '^\*\* (BUILD SUCCEEDED|TEST BUILD SUCCEEDED|TEST SUCCEEDED|TEST FAILED) \*\*' "$log"; then
+    printf 'suffix=%s\ntree=%s\nbuilt=%s\n' "$suffix" "$tree" "$stamp" > "$build_stamp"
+  else
+    rm -f "$build_stamp"
+  fi
+fi
+
+echo "==> Result ($name): $(( elapsed / 60 )) min $(( elapsed % 60 )) s; swap ${swap_before:-?} -> ${swap_after:-?} MB"
+if (( build_only )); then
+  (( rc == 0 )) && echo "    built; run tests on it with tools/e2e.sh${slot:+ --slot $slot} --no-build ..." \
+                || echo "    build failed; see $log"
+  exit $rc
+fi
 if [[ -d "$result" ]]; then
   xcrun xcresulttool get test-results summary --path "$result" --compact 2>/dev/null | /usr/bin/python3 -I -c '
 import json, sys
@@ -202,6 +313,46 @@ print("    {}: total {}, passed {}, failed {}, skipped {}, expected failures {}"
 for f in s.get("testFailures", [])[:20]:
     print("    FAILED {}: {}".format(f.get("testIdentifierString", f.get("testName", "?")), f.get("failureText", "").splitlines()[0][:200] if f.get("failureText") else ""))
 '
+  if (( timings )); then
+    # Slowest classes and tests (seconds of test time; with --workers the classes overlap in wall time).
+    xcrun xcresulttool get test-results tests --path "$result" --compact 2>/dev/null | /usr/bin/python3 -I -c '
+import json, sys
+try:
+    root = json.load(sys.stdin)
+except Exception:
+    print("    (no per-test timings in the result bundle)"); sys.exit(0)
+def secs(n):
+    d = n.get("durationInSeconds")
+    if isinstance(d, (int, float)):
+        return float(d)
+    d = str(n.get("duration", "")).strip()
+    try:
+        return float(d.rstrip("s")) if d.endswith("s") and not d.endswith("ms") else 0.0
+    except ValueError:
+        return 0.0
+classes, tests = {}, []
+def walk(n, cls=None):
+    kind = n.get("nodeType", "")
+    if kind == "Test Suite":
+        cls = n.get("name", "?")
+    if kind == "Test Case":
+        t = secs(n)
+        tests.append((t, "{}/{}".format(cls, n.get("name", "?"))))
+        classes[cls] = classes.get(cls, 0.0) + t
+    for c in n.get("children", []) or []:
+        walk(c, cls)
+for n in root.get("testNodes", []):
+    walk(n)
+if not tests:
+    print("    (no per-test timings in the result bundle)"); sys.exit(0)
+print("    test time {:.0f} s over {} tests; slowest classes:".format(sum(t for t, _ in tests), len(tests)))
+for c, t in sorted(classes.items(), key=lambda kv: -kv[1])[:15]:
+    print("      {:7.1f} s  {}".format(t, c))
+print("    slowest tests:")
+for t, n in sorted(tests, reverse=True)[:10]:
+    print("      {:7.1f} s  {}".format(t, n))
+'
+  fi
   echo "    result bundle: $result"
 else
   echo "    no result bundle (the build probably failed; see $log)"
