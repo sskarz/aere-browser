@@ -87,7 +87,15 @@ nonisolated enum AgentDetector {
     // MARK: Detection
 
     static func detect(_ environment: Environment) async -> AgentDetection {
-        let (loginPath, problem) = await readLoginPath(environment)
+        // (Review, 2026-12-12) Find programs on the same PATH agents launch with (login + interactive, so a PATH line
+        // that only ~/.zshrc adds, e.g. nvm / asdf / fnm, counts); the plain login PATH, with its error messages, is
+        // the fallback when that shell fails.
+        var (loginPath, problem): (String?, String?)
+        if let interactive = await readLoginEnvironment(environment)?["PATH"], !interactive.isEmpty {
+            (loginPath, problem) = (interactive, nil)
+        } else {
+            (loginPath, problem) = await readLoginPath(environment)
+        }
         let searchPath = Self.searchPath(loginPath: loginPath, environment)
         let resolved = programNames.map { ($0, resolve($0, inPath: searchPath)) }
         var programs: [AgentDetectedProgram] = []
