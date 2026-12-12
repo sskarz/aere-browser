@@ -541,15 +541,20 @@ extension TidyTabsE2ETests {
             controller.closeTab(id: travel.id)
             XCTAssertNil(ws.items[travel.id])
             XCTAssertTrue(inside.allSatisfy { ws.items[$0.id] == nil })
-            // Close a tab that sits in another folder, then ⇧⌘T: it comes back (top of Today), the emptied folder is not revived.
+            // Close the tabs of another folder, then ⇧⌘T: (owner 2026-12-12) each comes back into that folder, the folder
+            // its last close emptied away coming back with it.
             let cooking = try XCTUnwrap(ws.todayFolders(in: space).first { $0.title == "Cooking" })
             let cookTabs = ws.items.values.filter { $0.parentID == cooking.id }
             for tab in cookTabs { controller.closeTab(id: tab.id) }
             XCTAssertNil(ws.items[cooking.id], "Emptied folder removed")
             let count = ws.items.values.filter { $0.section == .today && $0.kind == .tab }.count
-            controller.reopenClosedTab()
-            await controller.waitForReopens()
-            XCTAssertEqual(ws.items.values.filter { $0.section == .today && $0.kind == .tab }.count, count + 1)
+            for _ in cookTabs {
+                controller.reopenClosedTab()
+                await controller.waitForReopens()
+            }
+            XCTAssertEqual(ws.items.values.filter { $0.section == .today && $0.kind == .tab }.count, count + cookTabs.count)
+            XCTAssertEqual(ws.items[cooking.id]?.kind, .folder, "The folder comes back with its tabs")
+            XCTAssertEqual(ws.items.values.filter { $0.parentID == cooking.id }.count, cookTabs.count)
             _ = tabs
         }
         try await scenario("AdversarialTidyTabsQAE2ETests.testArchivingTabsInsideFoldersAndRestoringThem") {
