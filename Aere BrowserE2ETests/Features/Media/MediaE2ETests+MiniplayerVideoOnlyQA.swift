@@ -430,10 +430,14 @@ extension MediaE2ETests {
         XCTAssertGreaterThan(router.consumedEvents, 0, "The panel took events addressed to the other window")
         XCTAssertNotEqual(panel.frame.origin, frame.origin, "…and moved")
         let width = panel.frame.width
+        let consumedBeforePinch = router.consumedEvents
         for (amount, phase) in [(0.0, MiniplayerTestEvents.Phase.began), (0.1, .changed), (0.0, .ended)] {
             if let e = MiniplayerTestEvents.magnify(amount, phase: phase, at: miniplayerCardCenter(panel), to: otherWindow) { NSApp.sendEvent(e) }
         }
-        XCTAssertNotEqual(panel.frame.width, width, "A pinch addressed to the other window resizes the panel")
+        // (2026-12-12) Pinch-to-resize was removed: the panel still takes the pinch (the window behind never zooms)
+        // and does nothing with it.
+        XCTAssertGreaterThan(router.consumedEvents, consumedBeforePinch, "A pinch over the panel is taken from the other window")
+        XCTAssertEqual(panel.frame.width, width, "…and doesn't resize the panel")
         XCTAssertEqual(otherWindow.contentView?.subviews.isEmpty, false)
     }
 

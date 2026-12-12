@@ -342,7 +342,6 @@ extension MediaE2ETests {
         let panel = env.auto.miniplayer.panel
         let router = panel.eventRouter
         XCTAssertTrue(router.isInstalled, "The monitor is installed while the panel is shown")
-        XCTAssertTrue(router.asksForTouches, "Raw trackpad touches are asked for while the panel is shown (#1605)")
         let point = try placePageUnderPanel(env)
         let card = try XCTUnwrap(panel.cardRectOnScreen)
         let outside = NSPoint(x: card.minX - 30, y: card.midY)
@@ -416,7 +415,6 @@ extension MediaE2ETests {
         XCTAssertTrue(driver.pressElement(identifier: "aere.miniplayerCloseButton", in: panel))
         _ = await waitUntil(timeout: 4) { !panel.isVisible }
         XCTAssertFalse(router.isInstalled, "The monitor is removed with the panel")
-        XCTAssertFalse(router.asksForTouches, "…and so is the request for raw touches (#1605)")
         let wheelBefore = try await routingPageState(env.pageWV).wheel
         scroll(point, to: env.window, 0, .began)
         scroll(point, to: env.window, -40, .changed)

@@ -6,7 +6,8 @@
 //  miniplayer answer two-finger gestures on first contact and hide the pointer the way Arc's picture in picture does:
 //
 //  - `MiniplayerEventRouter`: an app-local event monitor, installed only while the panel is shown. A scroll, pinch,
-//    smart zoom, rotate or swipe whose SCREEN location is inside the panel's card goes to the panel and is consumed,
+//    smart zoom, rotate or swipe whose SCREEN location is inside the panel's card goes to the panel and is consumed
+//    (only a two-finger scroll moves it; the rest do nothing over the panel, so the page behind never zooms),
 //    whichever window AppKit addressed it to. The window server sends a gesture to the window it last saw under the
 //    pointer, and a scroll stays latched to the window it began in: a panel that appeared under a still pointer is
 //    not that window, so before this the first gestures scrolled / zoomed the page behind and never reached the
@@ -309,16 +310,10 @@ final class MiniplayerEventRouter {
     enum Owner: Equatable { case panel, elsewhere }
 
     static let routedTypes: NSEvent.EventTypeMask = [.scrollWheel, .magnify, .smartMagnify, .rotate, .swipe,
-                                                     .beginGesture, .endGesture, .gesture]
+                                                     .beginGesture, .endGesture]
 
     private weak var panel: MiniplayerPanel?
     private var monitor: Any?
-    /// (#1605) macOS sends an app raw trackpad touches (`.gesture`) only while that app has asked for them: a global
-    /// monitor for `.gesture` is that request (measured with a probe on a real trackpad: with it, every panel got both
-    /// touches of each pinch, pointer hidden or not; without it, none did). It does nothing with what it sees; the
-    /// touches then reach the panel's own `sendEvent`, where the pinch is read (#1603). Installed only while the
-    /// miniplayer is shown.
-    private var touchRequest: Any?
     private(set) var scrollOwner: Owner?
     private(set) var magnifyOwner: Owner?
     /// Events taken from another window and handled by the panel (tests and diagnostics).
@@ -327,7 +322,6 @@ final class MiniplayerEventRouter {
     private(set) var passedLatchedEvents = 0
 
     var isInstalled: Bool { monitor != nil }
-    var asksForTouches: Bool { touchRequest != nil }
 
     init(panel: MiniplayerPanel) {
         self.panel = panel
@@ -337,9 +331,6 @@ final class MiniplayerEventRouter {
         guard monitor == nil else { return }
         scrollOwner = nil
         magnifyOwner = nil
-        if touchRequest == nil {
-            touchRequest = NSEvent.addGlobalMonitorForEvents(matching: .gesture) { _ in }
-        }
         monitor = NSEvent.addLocalMonitorForEvents(matching: Self.routedTypes) { [weak self] event in
             MainActor.assumeIsolated {
                 guard let self else { return event }
@@ -351,8 +342,6 @@ final class MiniplayerEventRouter {
     func remove() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
-        if let touchRequest { NSEvent.removeMonitor(touchRequest) }
-        touchRequest = nil
         scrollOwner = nil
         magnifyOwner = nil
     }
@@ -403,13 +392,6 @@ final class MiniplayerEventRouter {
     /// Returns nil when the panel took the event, the event otherwise.
     func route(_ event: NSEvent) -> NSEvent? {
         guard let panel, panel.isVisible else { return event }
-        if event.type == .gesture {
-            // (#1605, review) Raw touches arrive for every touch while the miniplayer is shown: the cheap checks
-            // come first, the window-order lookup only for touches over the card. Never consumed.
-            guard event.window !== panel else { return event }
-            if panel.hasTouchPinch || (isOverCard(event) && !isAddressedAbovePanel(event)) { panel.handleRawTouches(event) }
-            return event
-        }
         if isAddressedAbovePanel(event) { return event }
         let addressedToPanel = event.window === panel
         switch event.type {
@@ -431,7 +413,7 @@ final class MiniplayerEventRouter {
             }
             if addressedToPanel { return event }
             consumedEvents += 1
-            panel.handleMagnify(event)
+            panel.noteGestureContact() // (2026-12-12) a pinch over the panel does nothing (no resize)
             return nil
         case .beginGesture, .endGesture:
             // The legacy bracket around a pinch / rotate: never let the page behind start a zoom gesture.
