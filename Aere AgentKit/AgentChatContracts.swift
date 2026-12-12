@@ -372,14 +372,12 @@ public protocol AgentChatClient: AnyObject, Sendable {
     /// refuses; the old value then stays.
     func setConfigOption(_ id: String, value: String) async throws -> [AgentChatConfigOption]
     /// True when every `prompt` that returns puts `.turnEnded` into `events` first, so a turn can wait for that marker
-    /// instead of guessing from a quiet moment that the stream is drained.
+    /// instead of guessing from a quiet moment that the stream is drained. No default (review): a wrapper that forgot
+    /// it silently said false. Clients that answer false are drained until the stream goes quiet.
     var sendsTurnEnded: Bool { get }
 }
 
 extension AgentChatClient {
-    /// Clients that don't promise a `.turnEnded` marker (test doubles) are drained until the stream goes quiet.
-    public var sendsTurnEnded: Bool { false }
-
     /// Clients without settings (test doubles) refuse every change.
     public func setConfigOption(_ id: String, value: String) async throws -> [AgentChatConfigOption] {
         throw AgentChatError.protocolError("This agent has no settings to change.")

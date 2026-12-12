@@ -39,8 +39,12 @@ final class FakePaneChatClient: AgentChatClient {
     /// A change fails with this (the pane shows a notice and keeps the old value).
     var optionError: AgentChatError?
 
-    init(kind: AgentPaneAgentKind) {
+    /// Whether it promises a `.turnEnded` marker (it never sends one; only the promise is read).
+    nonisolated let sendsTurnEnded: Bool
+
+    init(kind: AgentPaneAgentKind, sendsTurnEnded: Bool = false) {
         self.kind = kind
+        self.sendsTurnEnded = sendsTurnEnded
         let (stream, continuation) = AsyncStream<AgentChatEvent>.makeStream()
         events = stream
         self.continuation = continuation

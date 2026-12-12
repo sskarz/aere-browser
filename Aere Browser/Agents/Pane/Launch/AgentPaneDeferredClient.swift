@@ -55,6 +55,10 @@ nonisolated final class AgentPaneDeferredClient: AgentChatClient, @unchecked Sen
 
     private var current: (any AgentChatClient)? { lock.withLock { inner } }
 
+    /// (Review) The real client's promise, once it is known (a turn only starts after `start()` resolved it). Without
+    /// this the wrapper said false for every real agent and the first turn fell back to the quiet-hop guess.
+    var sendsTurnEnded: Bool { current?.sendsTurnEnded ?? false }
+
     func start() async throws -> AgentChatAgentInfo {
         if lock.withLock({ closedBeforeStart }) { throw AgentChatError.closed }
         let resolved: Resolved
