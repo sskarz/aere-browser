@@ -61,8 +61,9 @@ struct CommandBarSuggestion: Equatable {
 
     static let maxRows = 9
 
-    /// Suggestions for `text`, in this order: matching app commands (M6), open the address, search the web, open tabs, pinned items and
-    /// favorites, Spaces, then history ranked by frecency (history the bar already offers as a tab or pinned
+    /// Suggestions for `text`, in this order: matching app commands (M6), open the address (or the visited site the text
+    /// starts), search the web, open tabs, pinned items and favorites, Spaces, the search engine's suggestions, then notes
+    /// and history ranked by frecency (cleaned by `HistorySuggestions`; history the bar already offers as a tab or pinned
     /// item is dropped). Empty input lists the open tabs.
     static func suggestions(for text: String, entries: [Entry], spaces: [(id: UUID, name: String)],
                             history: [HistoryHit], searchTemplate: String,
@@ -94,7 +95,18 @@ struct CommandBarSuggestion: Equatable {
             results.append(CommandBarSuggestion(kind: .command, title: command.title, subtitle: "Open",
                                                 action: .command(command)))
         }
-        if let url = AddressResolver.url(from: query) {
+        // (2026-12-12) History is cleaned first (one row per page and per site + title; no "Redirecting…" pages or
+        // link wrappers), and text that starts a visited site ("mess", "messenger.com") opens that site, with the
+        // address the user visits it at, as the first row (Firefox's origin autofill; HistorySuggestions.swift).
+        let pages = HistorySuggestions.clean(history)
+        var offered = Set<String>()
+        if let top = HistorySuggestions.topSite(for: query, in: pages) {
+            var address = top.url.absoluteString
+            if address.hasSuffix("/") { address.removeLast() }
+            results.append(CommandBarSuggestion(kind: .address, title: address, subtitle: "Open",
+                                                action: .open(top.url), pageURL: top.url))
+            offered.insert(HistorySuggestions.pageKey(top.url))
+        } else if let url = AddressResolver.url(from: query) {
             results.append(CommandBarSuggestion(kind: .address, title: url.absoluteString, subtitle: "Open",
                                                 action: .open(url)))
         }
@@ -121,20 +133,19 @@ struct CommandBarSuggestion: Equatable {
             return words.allSatisfy { haystack.contains($0) }
         }
 
-        var offered = Set<String>()
         let matching = entries.filter { matches($0.title, $0.url) }
         for entry in matching.filter({ $0.kind == .tab }).prefix(3) {
             results.append(CommandBarSuggestion(kind: .tab, title: entry.title,
                                                 subtitle: entry.spaceName.map { "Switch to Tab in \($0)" } ?? "Switch to Tab",
                                                 action: .switchTab(entry.id), pageURL: entry.url))
-            if let url = entry.url { offered.insert(Self.key(url)) }
+            if let url = entry.url { offered.insert(HistorySuggestions.pageKey(url)) }
         }
         for entry in matching.filter({ $0.kind != .tab }).prefix(3) {
             let favorite = entry.kind == .favorite
             let label = favorite ? "Favorite" : entry.spaceName.map { "Pinned in \($0)" } ?? "Pinned"
             results.append(CommandBarSuggestion(kind: favorite ? .favorite : .pinned, title: entry.title,
                                                 subtitle: label, action: .switchTab(entry.id), pageURL: entry.url))
-            if let url = entry.url { offered.insert(Self.key(url)) }
+            if let url = entry.url { offered.insert(HistorySuggestions.pageKey(url)) }
         }
         for space in spaces.filter({ matches($0.name, nil) }).prefix(2) {
             results.append(CommandBarSuggestion(kind: .space, title: space.name, subtitle: "Switch to Space",
@@ -146,19 +157,20 @@ struct CommandBarSuggestion: Equatable {
                                                 subtitle: hit.snippet.isEmpty ? "Note" : "Note · \(hit.snippet)",
                                                 action: .switchTab(hit.id)))
         }
-        for hit in history where !offered.contains(Self.key(hit.url)) {
-            guard results.count < maxRows else { break }
-            offered.insert(Self.key(hit.url))
+        for hit in pages where !offered.contains(HistorySuggestions.pageKey(hit.url)) {
+            guard results.count < maxRows + maxWebSuggestionRows else { break }
+            offered.insert(HistorySuggestions.pageKey(hit.url))
             let title = hit.title.isEmpty ? (hit.url.host() ?? hit.url.absoluteString) : hit.title
             results.append(CommandBarSuggestion(kind: .history, title: title,
                                                 subtitle: hit.url.host() ?? "History", action: .open(hit.url),
                                                 pageURL: hit.url))
         }
         // (M16d) Up to 3 pages found by meaning, under the text matches (only when text matching found fewer than 3).
-        if history.count < 3 {
-            for hit in meaning.prefix(3) where !offered.contains(Self.key(hit.url)) {
-                guard results.count < maxRows else { break }
-                offered.insert(Self.key(hit.url))
+        if pages.count < 3 {
+            for hit in meaning.prefix(3) where !offered.contains(HistorySuggestions.pageKey(hit.url))
+                && !HistorySuggestions.isPassThrough(hit) {
+                guard results.count < maxRows + maxWebSuggestionRows else { break }
+                offered.insert(HistorySuggestions.pageKey(hit.url))
                 let title = hit.title.isEmpty ? (hit.url.host() ?? hit.url.absoluteString) : hit.title
                 var row = CommandBarSuggestion(kind: .history, title: title,
                                                subtitle: (hit.url.host() ?? "History") + " · by meaning",
@@ -202,16 +214,27 @@ struct CommandBarSuggestion: Equatable {
                 results.insert(contentsOf: fresh, at: at)
             }
         }
-        // (Apps 2026-12-10) The search engine's suggestions go under everything else; they keep up to
-        // `minWebSuggestionRows` of the rows when the others would fill the card, and are first only when nothing else is.
+        // (2026-12-12) The search engine's suggestions go right after the rows for what is open (tabs, pinned items,
+        // Spaces) and before notes and History, as in Firefox's address bar ("search suggestions first"). They share
+        // what is left of the card 2:1 with History (Firefox's flex), and take it all when there is no History.
         let web = webSuggestionRows(webSuggestions, query: query, template: searchTemplate, shown: results)
-        guard !web.isEmpty else { return Array(results.prefix(maxRows)) }
-        let webCount = min(web.count, max(minWebSuggestionRows, maxRows - results.count))
-        return Array(results.prefix(maxRows - webCount)) + web.prefix(webCount)
+        let leadingAnswers = answers?.leads ?? false
+        let tailStart = results.firstIndex { row in
+            [.note, .history].contains(row.kind) || (!leadingAnswers && [.tabAnswer, .historyAnswer].contains(row.kind))
+        } ?? results.count
+        let head = Array(results[..<tailStart].prefix(maxRows))
+        let tail = Array(results[tailStart...])
+        let room = maxRows - head.count
+        guard !web.isEmpty, room > 0 else { return Array((head + tail).prefix(maxRows)) }
+        let tailShare = min(tail.count, max(1, room / 3))  // (Review) History keeps a row even when little room is left
+        // (Review) Never leave the card short: suggestions fill whatever History can't.
+        let webCount = min(web.count, max(room - tail.count,
+                                          tail.isEmpty ? room : min(maxWebSuggestionRows, room - tailShare)))
+        return head + web.prefix(webCount) + tail.prefix(room - webCount)
     }
 
-    /// (Apps 2026-12-10) Rows a search-suggestion answer may take when the other rows would fill the card.
-    static let minWebSuggestionRows = 4
+    /// Most rows the search engine's suggestions take while History has enough rows to fill the rest of the card.
+    static let maxWebSuggestionRows = 4
 
     /// (Apps 2026-12-10) One "search for this" row per suggestion not already on the card.
     private static func webSuggestionRows(_ suggestions: [String], query: String, template: String,
@@ -861,13 +884,15 @@ final class CommandBarController: NSObject {
             self.history = hits
             self.noteHits = notes
             self.historyQuery = query
-            self.render(self.input.stringValue, keepingSelection: true)
+            // (Review) A cursor the user hasn't moved stays on the first row: the top site can arrive above Search, and
+            // Return must then open it, not search (the same rule the answers use).
+            self.render(self.input.stringValue, keepingSelection: self.selectedIndex > 0)
             // (M16d) Fewer than 3 text matches: the history index adds pages by meaning below them.
             if hits.count < 3, query.count >= 3, let meaningProvider = self.meaningProvider {
                 let found = await meaningProvider(query)
                 guard ticket == self.generation, !Task.isCancelled else { return }
                 self.meaningHits = found
-                self.render(self.input.stringValue, keepingSelection: true)
+                self.render(self.input.stringValue, keepingSelection: self.selectedIndex > 0)
             }
         }
     }

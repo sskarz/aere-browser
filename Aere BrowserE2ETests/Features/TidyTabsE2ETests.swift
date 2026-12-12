@@ -426,10 +426,10 @@ final class TidyTabsE2ETests: AereE2ETestCase {
             let other = ws.newTodayFolder(in: space, name: "Other")
             XCTAssertFalse(ws.canDrop(other.id, on: .intoFolder(folder.id, index: nil), in: space))
 
-            // Deleting a folder frees its tabs where it was.
+            // Deleting a folder deletes its tabs with it (FolderDeleteE2ETests covers Undo).
             ws.deleteFolder(folder.id)
             XCTAssertNil(ws.items[folder.id])
-            XCTAssertTrue([tabs[0], tabs[1], tabs[2]].allSatisfy { ws.items[$0.id]?.parentID == nil })
+            XCTAssertTrue([tabs[0], tabs[1], tabs[2]].allSatisfy { ws.items[$0.id] == nil })
         }
         try await scenario("TidyTabsSmokeE2ETests.testTodayFoldersSurviveARelaunchAndAnEmptiedFolderGoes") {
             tidyFresh()

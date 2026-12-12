@@ -5,14 +5,14 @@ import WebKit
 import XCTest
 
 /// (2026-12-09, docs/features/miniplayer-extensions-pill-2026-12-09.md) Arc's gesture mode: while the pointer is hidden
-/// over the panel, two-finger moves and pinches keep driving the panel wherever it goes (the hidden pointer is carried
-/// with it), a normal mouse move ends the mode; a pinch right after a two-finger touch resizes; Minimize keeps the
+/// over the panel, two-finger moves keep driving the panel wherever it goes (the hidden pointer is carried
+/// with it), a normal mouse move ends the mode; (2026-12-12) a pinch over the panel does nothing; Minimize keeps the
 /// video playing, × pauses it; the three top buttons are a natural size and never overlap.
 ///
 /// The pointer is pretend (`MiniplayerPointer.locationProvider`) and the warp only moves that pretend pointer
 /// (`warpHandler`): the real pointer is never moved or hidden under the test host.
 extension MediaE2ETests {
-    func testMiniplayerGestureModePinchMinimizeAndButtons() async throws {
+    func testMiniplayerGestureModeMinimizeAndButtons() async throws {
         try await scenario("Gesture mode: the hidden pointer travels with the panel, a mouse move ends it") {
             let env = try await self.firstContactStart()
             defer { self.firstContactFinish(); MiniplayerPointer.resetForTests() }
@@ -67,7 +67,7 @@ extension MediaE2ETests {
             MiniplayerCursorPolicy.resetForTests()
         }
 
-        try await scenario("Pinch right after a two-finger touch (scroll mayBegin) resizes the panel") {
+        try await scenario("(2026-12-12) A pinch over the panel does nothing: no resize, and the page behind never zooms") {
             let env = try await self.firstContactStart()
             defer { self.firstContactFinish(); MiniplayerPointer.resetForTests() }
             let panel = env.auto.miniplayer.panel
@@ -82,10 +82,11 @@ extension MediaE2ETests {
                 if let e = MiniplayerTestEvents.magnify(amount, phase: phase, at: point, to: env.window) { NSApp.sendEvent(e) }
             }
             try await Task.sleep(for: .milliseconds(400))
-            XCTAssertGreaterThan(panel.frame.width, width0 + 20, "The pinch resizes even after a scroll mayBegin")
+            XCTAssertEqual(panel.frame.width, width0, accuracy: 0.5, "A pinch after a scroll mayBegin doesn't resize")
             XCTAssertEqual(env.pageWV.magnification, 1, accuracy: 0.001, "The page is never magnified")
+            XCTAssertFalse(panel.isDragging, "…and nothing is left moving")
 
-            // A pinch the window server addresses to the panel itself (pointer over the video) resizes too.
+            // A pinch the window server addresses to the panel itself (pointer over the video) does nothing either.
             let width1 = panel.frame.width
             let card = try XCTUnwrap(panel.cardRectOnScreen)
             let over = NSPoint(x: card.midX, y: card.midY)
@@ -99,8 +100,7 @@ extension MediaE2ETests {
                 panel.sendEvent(e)
             }
             try await Task.sleep(for: .milliseconds(400))
-            print("MINIPLAYER-GESTURE pinch widths \(width0) → \(width1) → \(panel.frame.width)")
-            XCTAssertLessThan(panel.frame.width, width1 - 20, "A pinch addressed to the panel shrinks it")
+            XCTAssertEqual(panel.frame.width, width1, accuracy: 0.5, "A pinch addressed to the panel doesn't resize it")
         }
 
         try await scenario("Minimize keeps the video playing; × pauses it") {
