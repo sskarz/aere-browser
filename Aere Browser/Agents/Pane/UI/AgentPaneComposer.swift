@@ -254,9 +254,13 @@ final class AgentPanePillButton: ScribbleDrawnButton {
         ctx.setLineWidth(isOpen ? 1.6 : 1.2)
         ctx.strokePath()
         let color = (isEnabled ? AereTheme.Swatch.ink : AereTheme.Swatch.inkFaint).resolved(dark: dark)
-        let attributes: [NSAttributedString.Key: Any] = [.font: labelFont, .foregroundColor: color]
+        // Cut with "…" before the chevron when the bar gives the pill less than its natural width.
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingTail
+        let attributes: [NSAttributedString.Key: Any] = [.font: labelFont, .foregroundColor: color, .paragraphStyle: style]
         let size = (shown as NSString).size(withAttributes: attributes)
-        (shown as NSString).draw(at: NSPoint(x: 10, y: (bounds.height - size.height) / 2), withAttributes: attributes)
+        let textRect = NSRect(x: 10, y: (bounds.height - size.height) / 2, width: max(0, bounds.width - 30), height: size.height)
+        (shown as NSString).draw(with: textRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attributes)
         // Chevron.
         let x = bounds.width - 15, y = bounds.height / 2 - 1.5
         ctx.move(to: CGPoint(x: x, y: y))

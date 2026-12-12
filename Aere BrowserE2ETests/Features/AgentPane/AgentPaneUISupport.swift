@@ -508,6 +508,9 @@ extension AgentPaneE2ETests {
     }
 
     func paneSnapshot(_ window: NSWindow, _ name: String) async {
+        // Let a menu's rise (0.14 s) and other short pane animations finish, so the picture isn't caught mid-fade.
+        try? await Task.sleep(for: .milliseconds(350))
+        window.displayIfNeeded()
         await saveComposedSnapshot(window: window, name)
     }
 }
