@@ -281,7 +281,7 @@ final class AgentGrantPresenter {
 
     private func showNextIfNeeded() {
         guard current == nil, !queue.isEmpty else { return }
-        var next = queue.removeFirst()
+        let next = queue.removeFirst()
         if let tab = next.tab, tab.isClosed { next.resume(.deny); return showNextIfNeeded() }
         guard let host = controller(for: next.tab), host.window != nil else {
             next.resume(.deny)

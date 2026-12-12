@@ -170,11 +170,6 @@ final class AgentCredentials {
         }
     }
 
-    /// A fresh ChatGPT access token (refreshes one at a time per account).
-    func chatGPTAccessToken(profileID: UUID) async throws -> String {
-        try await refresher.accessToken(profileID: profileID)
-    }
-
     var refreshRequestCount: Int { refresher.refreshRequestCount }
 
     /// Deleting a profile removes its accounts.

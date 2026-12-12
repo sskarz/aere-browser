@@ -53,7 +53,6 @@ nonisolated public final class AgentChatProcess: @unchecked Sendable {
     private var stdoutClosed = false
     private var stderrClosed = false
     private var stderrRing = Data()
-    private var exitStatus: Int32?
     private var exitWaiters: [CheckedContinuation<Void, Never>] = []
 
     public init() {
@@ -249,7 +248,6 @@ nonisolated public final class AgentChatProcess: @unchecked Sendable {
         buffer.removeAll()
         let waiters: [CheckedContinuation<Void, Never>] = lock.withLock {
             finished = true
-            exitStatus = code
             let list = exitWaiters
             exitWaiters = []
             let fd = stdinFD

@@ -168,8 +168,3 @@ final class AgentPaneDivider: ScribbleDrawnView {
         ctx.strokePath()
     }
 }
-
-/// The Agent pane's key: ⇧⌘A (free in Aere and not reserved by macOS; the design's choice).
-enum AgentPaneShortcut {
-    static let combo = KeyCombo("a", [.command, .shift])
-}
