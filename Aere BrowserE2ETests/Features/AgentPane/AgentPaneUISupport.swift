@@ -33,6 +33,8 @@ final class FakePaneChatClient: AgentChatClient {
     /// (Chat redesign) Whether it takes pictures, the settings it offers after `newSession`, and the changes asked for.
     var acceptsImages = false
     var offeredOptions: [AgentChatConfigOption] = []
+    /// Slash commands it lists after `newSession` (as `available_commands_update`).
+    var offeredCommands: [AgentChatCommand] = []
     private(set) var optionChanges: [(id: String, value: String)] = []
     /// A change fails with this (the pane shows a notice and keeps the old value).
     var optionError: AgentChatError?
@@ -61,6 +63,7 @@ final class FakePaneChatClient: AgentChatClient {
         guard !closed else { throw AgentChatError.closed }
         sessionOptions = options
         if !offeredOptions.isEmpty { emit(.configOptions(offeredOptions)) }
+        if !offeredCommands.isEmpty { emit(.commands(offeredCommands)) }
         return "fake-session-1"
     }
 
@@ -315,6 +318,7 @@ final class FakePaneLauncher: AgentPaneLaunching {
     /// (Chat redesign) What each kind's client offers: settings and whether it takes pictures.
     var optionsByKind: [AgentPaneAgentKind: [AgentChatConfigOption]] = [:]
     var imagesByKind: Set<AgentPaneAgentKind> = []
+    var commandsByKind: [AgentPaneAgentKind: [AgentChatCommand]] = [:]
 
     func makeClient(for kind: AgentPaneAgentKind, model: String?, projectFolder: URL?) throws -> any AgentChatClient {
         let client = FakePaneChatClient(kind: kind)
@@ -322,6 +326,7 @@ final class FakePaneLauncher: AgentPaneLaunching {
         if signedOut.contains(kind) { client.startError = .notSignedIn("Not logged in. Run /login.") }
         client.offeredOptions = optionsByKind[kind] ?? []
         client.acceptsImages = imagesByKind.contains(kind)
+        client.offeredCommands = commandsByKind[kind] ?? []
         clients.append(client)
         return client
     }

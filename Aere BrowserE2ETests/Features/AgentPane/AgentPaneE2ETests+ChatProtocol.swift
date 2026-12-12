@@ -187,7 +187,30 @@ extension AgentPaneE2ETests {
         let (client, log, _) = try await startFake(codex: true, scratch: scratch)
         try await ask(client, "stream")
         let options = log.events.compactMap { if case .configOptions(let list) = $0 { list } else { nil } }.last ?? []
-        XCTAssertTrue(options.isEmpty)
+        XCTAssertFalse(options.contains { $0.isModel }, "no model picker without Codex's model list")
+        await client.close()
+    }
+
+    func testCodexPermissionsFollowItsConfigUntilPicked() async throws {
+        let scratch = try makeScratch()
+        let (client, log, _) = try await startFake(codex: true, scratch: scratch)
+        let options = await waitOptions(log)
+        let permissions = try XCTUnwrap(options.first { $0.id == CodexAppServerClient.permissionOptionID })
+        XCTAssertEqual(permissions.category, "mode")
+        XCTAssertEqual(permissions.currentValue, "read-only", "what Codex reported from its own config")
+        XCTAssertEqual(permissions.choices.map(\.value), ["read-only", "auto", "full-access"])
+        try await ask(client, "settings")
+        _ = await waitUntil { log.text.contains("settings:") }
+        XCTAssertTrue(log.text.contains("settings: {}"), "nothing sent until the person picks: \(log.text)")
+        _ = try await client.setConfigOption(CodexAppServerClient.permissionOptionID, value: "auto")
+        try await ask(client, "settings again")
+        _ = await waitUntil { log.text.contains("approvalPolicy") }
+        XCTAssertTrue(log.text.contains(#""approvalPolicy": "on-request""#), log.text)
+        XCTAssertTrue(log.text.contains(#""type": "workspaceWrite""#), log.text)
+        do {
+            _ = try await client.setConfigOption(CodexAppServerClient.permissionOptionID, value: "yolo")
+            XCTFail("only Codex's presets")
+        } catch {}
         await client.close()
     }
 

@@ -6,7 +6,7 @@
 //
 //      [ file chips + context tokens ]            files attached / what goes with the message ("This tab ×")
 //      [ Ask Claude Code…               ]          the message (`aere.agentPane.composer`)
-//      (+)  [Opus 4.5 ⌄] [Think: high ⌄]   (↑)     add menu, model, other options, Send / Stop
+//      (+)  [Opus 4.5 ⌄] [Auto ⌄] [Think: high ⌄] (↑)   add menu, model, permission mode, other options, Send / Stop
 //
 //  + (`aere.agentPane.add`) opens the add menu: Photos and files… (⌘U), Screenshot of this page, and the page context
 //  toggles (`aere.agentPane.chip.<kind>`). The model pill (`aere.agentPane.model`) and the options pill
@@ -358,6 +358,7 @@ final class AgentPaneComposerView: FlippedDrawnView {
     let textView: AgentPaneComposerTextView
     let addButton = AgentPaneRoundButton(glyph: .plus, identifier: "aere.agentPane.add", label: "Add files, a screenshot or page context")
     let modelButton = AgentPanePillButton(identifier: "aere.agentPane.model", label: "Model")
+    let permissionButton = AgentPanePillButton(identifier: "aere.agentPane.permissions", label: "Permissions")
     let optionsButton = AgentPanePillButton(identifier: "aere.agentPane.options", label: "Options")
     let sendButton = AgentPaneRoundButton(glyph: .send, identifier: "aere.agentPane.send", label: "Send")
     let stopButton = AgentPaneRoundButton(glyph: .stop, identifier: "aere.agentPane.stop", label: "Stop (esc)")
@@ -409,8 +410,9 @@ final class AgentPaneComposerView: FlippedDrawnView {
         hint.alignment = .right
         hint.maximumNumberOfLines = 1
         ScribbleLabels.identify(hint, "aere.agentPane.chipHint", label: "What goes with the message")
-        [scroll, addButton, modelButton, optionsButton, hint, sendButton, stopButton].forEach(addSubview)
+        [scroll, addButton, modelButton, permissionButton, optionsButton, hint, sendButton, stopButton].forEach(addSubview)
         modelButton.isHidden = true
+        permissionButton.isHidden = true
         optionsButton.isHidden = true
     }
 
@@ -497,7 +499,7 @@ final class AgentPaneComposerView: FlippedDrawnView {
         stopButton.isHidden = !isTurnRunning
         action.frame = NSRect(x: right - side, y: barY + 1, width: side, height: side)
         let room = action.frame.minX - 8
-        for pill in [modelButton, optionsButton] where !pill.isHidden {
+        for pill in [modelButton, permissionButton, optionsButton] where !pill.isHidden {
             let w = min(pill.intrinsicContentSize.width, max(40, room - x))
             pill.frame = NSRect(x: x, y: barY + 3, width: w, height: AgentPanePillButton.height)
             x += w + 6

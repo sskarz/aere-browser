@@ -1,0 +1,66 @@
+//
+//  AgentPanePermissions.swift
+//  Aere Browser
+//
+//  (Permission picker, owner request 2026-12-11) Which permission mode new agent chats start in, for every agent:
+//  Settings ▸ AI Agents ▸ Agent chat pane ▸ "New chats start in" (`aere.agents.defaultPermissionMode`, Auto by
+//  default), and changed per chat with the pane's permission pill. Aere never has its own list of an agent's modes: it
+//  matches this choice against the modes the agent itself lists (ACP `mode` settings or the older `modes`, Codex's
+//  approval presets). When an agent lists nothing that fits, the agent's own default stays and the pill shows it.
+//
+
+import AereAgentKit
+import Foundation
+
+enum AgentPanePermissionDefault: String, CaseIterable {
+    case auto, acceptEdits, ask, plan, agentDefault
+
+    static let key = "aere.agents.defaultPermissionMode"
+
+    static var current: AgentPanePermissionDefault {
+        get { AereSettings.shared.defaults.string(forKey: key).flatMap(Self.init(rawValue:)) ?? .auto }
+        set { AereSettings.shared.defaults.set(newValue.rawValue, forKey: key) }
+    }
+
+    var title: String {
+        switch self {
+        case .auto: "Auto"
+        case .acceptEdits: "Accept edits"
+        case .ask: "Ask first"
+        case .plan: "Plan only"
+        case .agentDefault: "The agent's own default"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .auto: "The agent's Auto mode: it works on its own and asks only when something is risky"
+        case .acceptEdits: "Edits files on its own, asks before anything else"
+        case .ask: "Asks before it changes or runs anything"
+        case .plan: "Plans and reads, changes nothing"
+        case .agentDefault: "Whatever the agent's own settings say"
+        }
+    }
+
+    /// The value of the agent's mode that fits, nil when none does (or for `.agentDefault`).
+    func match(_ option: AgentChatConfigOption) -> String? {
+        guard !option.isBoolean else { return nil }
+        func find(_ test: (String) -> Bool) -> String? {
+            option.choices.first { test(($0.value + " " + $0.name).lowercased()) }?.value
+        }
+        let editWords = { (t: String) in t.contains("accept") || t.contains("edit") }
+        switch self {
+        case .agentDefault: return nil
+        case .auto:
+            return find { $0.contains("auto") && !editWords($0) } ?? AgentPanePermissionDefault.acceptEdits.match(option)
+        case .acceptEdits: return find { editWords($0) && !$0.contains("plan") }
+        case .ask: return find { $0.contains("default") || $0.contains("ask") || $0.contains("manual") || $0.contains("read") }
+        case .plan: return find { $0.contains("plan") }
+        }
+    }
+
+    /// An agent's permission setting: the one in the `mode` category.
+    static func option(in options: [AgentChatConfigOption]) -> AgentChatConfigOption? {
+        options.first { $0.category == "mode" && !$0.isBoolean && !$0.choices.isEmpty }
+    }
+}

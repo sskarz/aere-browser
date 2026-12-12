@@ -434,7 +434,7 @@ def cx_prompt(msg):
     thread = state["thread"]
     turn_id = "turn-%d" % state["turn"]
     text = " ".join(i.get("text", "") for i in msg["params"]["input"] if i.get("type") == "text")
-    state["turn_params"] = {k: v for k, v in msg["params"].items() if k in ("model", "effort")}
+    state["turn_params"] = {k: v for k, v in msg["params"].items() if k in ("model", "effort", "approvalPolicy", "sandboxPolicy")}
     cancelled.clear()
     send({"id": msg["id"], "result": {"turn": {"id": turn_id, "status": "inProgress", "items": []}}})
     cx_notify("turn/started", {"threadId": thread, "turn": {"id": turn_id, "status": "inProgress", "items": []}})
@@ -533,7 +533,8 @@ def codex_main():
                 s = servers["aere"]
                 state["mcp"] = {"command": s["command"], "args": s.get("args", []), "env": s.get("env", {})}
             state["thread"] = "thr-1"
-            send({"id": msg["id"], "result": {"thread": {"id": "thr-1"}, "model": "fake", "cwd": params.get("cwd", "/")}})
+            send({"id": msg["id"], "result": {"thread": {"id": "thr-1"}, "model": "fake", "cwd": params.get("cwd", "/"),
+                                              "approvalPolicy": "on-request", "sandbox": {"type": "readOnly"}}})
         elif method == "model/list" and CODEX_MODELS:
             send({"id": msg["id"], "result": {"data": [
                 {"id": "gpt-fast", "model": "gpt-fast", "displayName": "GPT Fast", "description": "Quick answers", "hidden": False,

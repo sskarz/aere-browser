@@ -18,6 +18,8 @@ extension AgentPaneE2ETests {
         }
         for kind in AgentPaneAgentKind.allCases { rig.launcher.optionsByKind[kind] = options }
         rig.launcher.imagesByKind = images
+        // These tests pick modes themselves; the Settings default (Auto) has its own test.
+        AgentPanePermissionDefault.current = .agentDefault
         for kind in AgentPaneAgentKind.allCases {
             for option in options { AereSettings.shared.defaults.removeObject(forKey: AgentPaneChat.rememberedKey(kind, option.id)) }
         }
@@ -27,6 +29,7 @@ extension AgentPaneE2ETests {
                     for option in options { AereSettings.shared.defaults.removeObject(forKey: AgentPaneChat.rememberedKey(kind, option.id)) }
                 }
                 AgentPaneController.testFilePanelResult = nil
+                AereSettings.shared.defaults.removeObject(forKey: AgentPanePermissionDefault.key)
             }
         }
     }
@@ -342,7 +345,8 @@ extension AgentPaneE2ETests {
             _ = await waitUntil(timeout: 2) { !card.modelButton.isHidden }
             XCTAssertFalse(card.modelButton.isHidden, "\(kind.rawValue): the model pill shows")
             XCTAssertEqual(card.modelButton.title, "Sonnet 4.5", "\(kind.rawValue): the name without its note")
-            XCTAssertEqual(card.optionsButton.title, "Ask first · Think: medium")
+            XCTAssertEqual(card.permissionButton.title, "Ask first", "\(kind.rawValue): the permission pill")
+            XCTAssertEqual(card.optionsButton.title, "Think: medium")
 
             let models = try paneOpenMenu("model", in: window)
             XCTAssertEqual(models.rows.filter { $0.item.kind == .choice }.map(\.item.title),
@@ -359,8 +363,8 @@ extension AgentPaneE2ETests {
 
             try paneOpenMenu("options", in: window)
             paneClick(try paneFind("aere.agentPane.option.thought.2", in: window), in: window)
-            _ = await waitUntil(timeout: 2) { card.optionsButton.title == "Ask first · Think: high" }
-            XCTAssertEqual(card.optionsButton.title, "Ask first · Think: high")
+            _ = await waitUntil(timeout: 2) { card.optionsButton.title == "Think: high" }
+            XCTAssertEqual(card.optionsButton.title, "Think: high")
             XCTAssertEqual(AereSettings.shared.defaults.string(forKey: AgentPaneChat.rememberedKey(kind, "model")), "opus",
                            "remembered for this agent")
 
@@ -382,6 +386,7 @@ extension AgentPaneE2ETests {
             let card = try paneView(controller).composerCard
             XCTAssertTrue(card.modelButton.isHidden, "\(kind.rawValue): no picker when the agent offers no models")
             XCTAssertTrue(card.optionsButton.isHidden)
+            XCTAssertTrue(card.permissionButton.isHidden, "no permission pill without modes")
             XCTAssertFalse(card.addButton.isHidden, "+ is always there")
         }
         // A change the agent refuses leaves a notice and the old value.
@@ -415,5 +420,95 @@ extension AgentPaneE2ETests {
         // The chat still sends the file; the client turns it into a link for an agent that can't take pictures
         // (ACPClient against the real process: testACPImagesFallBackToLinksWhenTheAgentCantSeeThem).
         XCTAssertTrue(paneTranscriptText(controller).contains("[attachment photo.png image/png"), paneTranscriptText(controller))
+    }
+
+    // MARK: Permission mode
+
+    func testPanePermissionModeStartsInSettingsDefaultAndChangesPerChat() async throws {
+        let rig = paneRig()
+        paneEveryAgent(rig)
+        AgentPanePermissionDefault.current = .auto
+        let (controller, window) = try paneWindow()
+        for kind in AgentPaneAgentKind.allCases {
+            let client = try await paneStart(kind, rig: rig, controller: controller, window: window)
+            let card = try paneView(controller).composerCard
+            // The sample agent lists Ask first / Plan / Auto edit and no "auto": Auto falls to the closest, Auto edit.
+            _ = await waitUntil(timeout: 3) { card.permissionButton.title == "Auto edit" }
+            XCTAssertEqual(card.permissionButton.title, "Auto edit", "\(kind.rawValue): new chats start in Settings' default")
+            XCTAssertEqual(client.optionChanges.map { "\($0.id)=\($0.value)" }, ["mode=acceptEdits"])
+            let menu = try paneOpenMenu("permissions", in: window)
+            XCTAssertEqual(menu.rows.filter { $0.item.kind == .choice }.map(\.item.title), ["Ask first", "Plan", "Auto edit"],
+                           "the agent's own modes, nothing Aere made up")
+            if kind == .claude { await paneSnapshot(window, "agent-pane-permissions-menu-light") }
+            paneClick(try paneFind("aere.agentPane.option.mode.1", in: window), in: window)
+            _ = await waitUntil(timeout: 2) { card.permissionButton.title == "Plan" }
+            XCTAssertEqual(card.permissionButton.title, "Plan", "changed for this chat")
+            XCTAssertNil(AereSettings.shared.defaults.string(forKey: AgentPaneChat.rememberedKey(kind, "mode")),
+                         "a per-chat pick doesn't change what new chats start in")
+        }
+        // An agent with a real Auto mode gets it; the agent's own default leaves it alone.
+        var withAuto = FakePaneChatClient.sampleOptions
+        withAuto[1].choices.append(.init(value: "auto", name: "Auto"))
+        rig.launcher.optionsByKind[.claude] = withAuto
+        let auto = try await paneStart(.claude, rig: rig, controller: controller, window: window)
+        _ = await waitUntil(timeout: 3) { auto.optionChanges.count == 1 }
+        XCTAssertEqual(auto.optionChanges.map { "\($0.id)=\($0.value)" }, ["mode=auto"])
+        AgentPanePermissionDefault.current = .agentDefault
+        let untouched = try await paneStart(.claude, rig: rig, controller: controller, window: window)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertTrue(untouched.optionChanges.isEmpty, "the agent's own default: Aere changes nothing")
+        XCTAssertEqual(try paneView(controller).composerCard.permissionButton.title, "Ask first")
+    }
+
+    func testPermissionDefaultMatchesEachAgentsOwnModes() {
+        func option(_ pairs: [(String, String)]) -> AgentChatConfigOption {
+            AgentChatConfigOption(id: "mode", name: "Mode", category: "mode", currentValue: pairs[0].0,
+                                  choices: pairs.map { .init(value: $0.0, name: $0.1) })
+        }
+        // Mode lists as agents send them (Antigravity, Claude Code's adapter, Codex's presets).
+        let agy = option([("default", "Default"), ("accept-edits", "Accept edits"), ("auto", "Auto"), ("plan", "Plan")])
+        XCTAssertEqual(AgentPanePermissionDefault.auto.match(agy), "auto")
+        XCTAssertEqual(AgentPanePermissionDefault.acceptEdits.match(agy), "accept-edits")
+        XCTAssertEqual(AgentPanePermissionDefault.ask.match(agy), "default")
+        XCTAssertEqual(AgentPanePermissionDefault.plan.match(agy), "plan")
+        XCTAssertNil(AgentPanePermissionDefault.agentDefault.match(agy))
+        let claude = option([("default", "Default"), ("acceptEdits", "Accept Edits"), ("plan", "Plan Mode"),
+                             ("bypassPermissions", "Bypass Permissions")])
+        XCTAssertEqual(AgentPanePermissionDefault.auto.match(claude), "acceptEdits", "no Auto: the closest, never bypass")
+        let codex = option([("read-only", "Read only"), ("auto", "Auto"), ("full-access", "Full access")])
+        XCTAssertEqual(AgentPanePermissionDefault.auto.match(codex), "auto")
+        XCTAssertEqual(AgentPanePermissionDefault.ask.match(codex), "read-only")
+        XCTAssertNil(AgentPanePermissionDefault.plan.match(codex), "nothing fits: the agent's default stays")
+    }
+
+    // MARK: Slash commands
+
+    func testPaneSlashListsTheAgentsOwnCommands() async throws {
+        let rig = paneRig()
+        // The commands come from the agent; Aere has no list of its own.
+        rig.launcher.commandsByKind[.claude] = [AgentChatCommand(name: "review", description: "Review the changes"),
+                                                AgentChatCommand(name: "compact", description: "Shorten the conversation"),
+                                                AgentChatCommand(name: "web", description: "Search the web", hint: "what to search")]
+        let (controller, window) = try paneWindow()
+        let client = try await paneOpenChat(rig, in: controller, window: window)
+        let pane = try paneView(controller)
+        _ = await waitUntil(timeout: 5) { controller.agentPaneController.chat?.commands.count == 3 }
+        window.makeFirstResponder(pane.composer)
+        driver.typeKeys("/", in: window)
+        let menu = try XCTUnwrap(pane.menu, "typing / lists the commands")
+        XCTAssertEqual(menu.name, "commands")
+        XCTAssertEqual(menu.rows.filter { $0.item.kind == .action }.map(\.item.title), ["/review", "/compact", "/web"])
+        await paneSnapshot(window, "agent-pane-commands-light")
+        driver.typeKeys("re", in: window)
+        XCTAssertEqual(pane.menu?.rows.filter { $0.item.kind == .action }.map(\.item.title), ["/review"])
+        paneClick(try paneFind("aere.agentPane.command.review", in: window), in: window)
+        XCTAssertEqual(pane.composer.string, "/review ")
+        XCTAssertNil(pane.menu)
+        driver.typeKeys("x", in: window)
+        XCTAssertNil(pane.menu, "no list once the command has its argument")
+        driver.pressReturn(in: window)
+        _ = await waitUntil(timeout: 3) { client.prompts.count == 1 }
+        guard case .text(let sent)? = client.prompts.last?.first else { return XCTFail("nothing sent") }
+        XCTAssertEqual(sent, "/review x", "sent as typed, like in the terminal")
     }
 }

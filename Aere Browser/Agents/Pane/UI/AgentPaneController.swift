@@ -144,6 +144,8 @@ final class AgentPaneController {
         card.modelButton.action = #selector(modelPressed)
         card.optionsButton.target = self
         card.optionsButton.action = #selector(optionsPressed)
+        card.permissionButton.target = self
+        card.permissionButton.action = #selector(permissionsPressed)
         card.onRemoveFile = { [weak self] id in
             self?.chat?.attachments.remove(id)
             self?.refreshChips()
@@ -158,7 +160,10 @@ final class AgentPaneController {
         pane.onDropFiles = { [weak self] board in self?.attach(from: board) ?? false }
         pane.onMenuClosed = { [weak self] in self?.openMenuName = nil }
         pane.composer.delegate = composerDelegate
-        composerDelegate.onChange = { [weak pane] in pane?.composerDidChange() }
+        composerDelegate.onChange = { [weak self, weak pane] in
+            pane?.composerDidChange()
+            self?.refreshCommandMenu()
+        }
         pane.empty.onSuggestion = { [weak self] prompt in self?.sendSuggestion(prompt) }
         pane.transcript.onOpenLink = { [weak self] url in self?.openLink(url) }
         return pane
@@ -623,6 +628,14 @@ final class AgentPaneController {
         } else {
             card.modelButton.isHidden = true
         }
+        if let permission = chat?.permissionOption {
+            card.permissionButton.isHidden = false
+            card.permissionButton.title = Self.shortName(permission.currentName)
+            card.permissionButton.setAccessibilityValue(permission.currentValue)
+            card.permissionButton.isBusy = chat?.changingOption == permission.id
+        } else {
+            card.permissionButton.isHidden = true
+        }
         let others = chat?.otherOptions.filter { $0.isBoolean || !$0.choices.isEmpty } ?? []
         if others.isEmpty {
             card.optionsButton.isHidden = true
@@ -663,6 +676,7 @@ final class AgentPaneController {
     @objc private func addPressed() { toggleMenu("add") }
     @objc private func modelPressed() { toggleMenu("model") }
     @objc private func optionsPressed() { toggleMenu("options") }
+    @objc private func permissionsPressed() { toggleMenu("permissions") }
 
     private func toggleMenu(_ name: String) {
         if openMenuName == name { view?.closeMenu(); return }
@@ -676,6 +690,8 @@ final class AgentPaneController {
         switch name {
         case "add": items = addMenuItems(); anchor = pane.composerCard.addButton
         case "model": items = modelMenuItems(); anchor = pane.composerCard.modelButton
+        case "permissions": items = permissionMenuItems(); anchor = pane.composerCard.permissionButton
+        case "commands": items = commandMenuItems(); anchor = pane.composerCard
         default: items = optionsMenuItems(); anchor = pane.composerCard.optionsButton
         }
         if openMenuName == name, let menu = pane.menu {
@@ -726,6 +742,54 @@ final class AgentPaneController {
         return items
     }
 
+    // MARK: Slash commands (the agent's own, as in its terminal)
+
+    /// The agent's commands that start with what's typed after "/" (nil when the message isn't a bare "/word").
+    private var commandQuery: String? {
+        guard let text = view?.composer.string, text.hasPrefix("/"), !text.contains(" "), !text.contains("\n") else { return nil }
+        return String(text.dropFirst()).lowercased()
+    }
+
+    private var matchingCommands: [AgentChatCommand] {
+        guard let query = commandQuery else { return [] }
+        return (chat?.commands ?? []).filter { query.isEmpty || $0.name.lowercased().hasPrefix(query) }.prefix(30).map { $0 }
+    }
+
+    /// Typing "/" lists the agent's own commands above the composer; a click fills the command in.
+    private func refreshCommandMenu() {
+        guard let pane = view else { return }
+        let matches = matchingCommands
+        if matches.isEmpty {
+            if openMenuName == "commands" { pane.closeMenu() }
+            return
+        }
+        if openMenuName == nil || openMenuName == "commands" { reopenMenu("commands") }
+    }
+
+    private func commandMenuItems() -> [AgentPaneMenuItem] {
+        var items: [AgentPaneMenuItem] = [.heading("\(chat?.choice.displayName ?? "Agent") commands")]
+        for command in matchingCommands {
+            items.append(AgentPaneMenuItem(kind: .action, id: "aere.agentPane.command.\(command.name)", title: "/" + command.name,
+                                           detail: command.description.isEmpty ? command.hint : command.description))
+        }
+        return items
+    }
+
+    private func permissionMenuItems() -> [AgentPaneMenuItem] {
+        menuChoices = [:]
+        guard let option = chat?.permissionOption else { return [] }
+        var items: [AgentPaneMenuItem] = [.heading(option.name.isEmpty ? "Permissions" : option.name)]
+        for (index, choice) in option.choices.enumerated() {
+            let id = "aere.agentPane.option.\(option.id).\(index)"
+            menuChoices[id] = (option.id, choice.value)
+            items.append(AgentPaneMenuItem(kind: .choice, id: id, title: choice.name, detail: choice.description,
+                                           isOn: choice.value == option.currentValue, isEnabled: chat?.changingOption == nil))
+        }
+        let start = AgentPanePermissionDefault.current
+        items.append(.note("For this chat. New chats start in \(start.title) (Settings ▸ AI Agents)."))
+        return items
+    }
+
     private func optionsMenuItems() -> [AgentPaneMenuItem] {
         menuChoices = [:]
         var items: [AgentPaneMenuItem] = []
@@ -767,6 +831,15 @@ final class AgentPaneController {
             pane.closeMenu()
             attachScreenshot()
         default:
+            if item.id.hasPrefix("aere.agentPane.command.") {
+                let name = String(item.id.dropFirst("aere.agentPane.command.".count))
+                pane.closeMenu()
+                pane.composer.string = "/\(name) "
+                pane.composer.needsDisplay = true
+                pane.composerDidChange()
+                browserWindowFocus(pane.composer)
+                return
+            }
             if let kind = AgentPaneChipKind.allCases.first(where: { $0.identifier == item.id }) {
                 toggleChip(kind)
                 reopenMenu("add")  // toggles keep the menu open

@@ -324,8 +324,13 @@ final class AgentPaneChat {
 
     /// The option the composer's model pill shows (category `model`).
     var modelOption: AgentChatConfigOption? { configOptions.first(where: \.isModel) }
-    /// Every other option (mode, thinking, …), for the options menu.
-    var otherOptions: [AgentChatConfigOption] { configOptions.filter { !$0.isModel } }
+    /// The permission mode (the agent's `mode` setting), for the permission pill.
+    var permissionOption: AgentChatConfigOption? { AgentPanePermissionDefault.option(in: configOptions) }
+    /// Every other option (thinking, …), for the options menu.
+    var otherOptions: [AgentChatConfigOption] {
+        let permission = permissionOption?.id
+        return configOptions.filter { !$0.isModel && $0.id != permission }
+    }
 
     /// Changes one of the agent's settings; the pick is remembered for this agent's next chats.
     func setOption(_ id: String, value: String) {
@@ -338,7 +343,9 @@ final class AgentPaneChat {
             do {
                 let updated = try await client.setConfigOption(id, value: value)
                 if !updated.isEmpty { self?.configOptions = updated }
-                AereSettings.shared.defaults.set(value, forKey: Self.rememberedKey(kind, id))
+                // Model and thinking picks are kept per agent; the permission mode is per chat (new chats start in
+                // Settings' default).
+                if option.category != "mode" { AereSettings.shared.defaults.set(value, forKey: Self.rememberedKey(kind, id)) }
             } catch {
                 self?.appendEntry(.notice(text: "Couldn't change \(option.name): \(Self.describe(error))", isProblem: true))
             }
@@ -353,12 +360,17 @@ final class AgentPaneChat {
         guard !appliedRememberedOptions, let client else { return }
         appliedRememberedOptions = true
         let kind = choice.kind
-        let wanted: [(String, String)] = configOptions.compactMap { option in
-            guard let value = AereSettings.shared.defaults.string(forKey: Self.rememberedKey(kind, option.id)),
+        let permission = AgentPanePermissionDefault.option(in: configOptions)
+        var wanted: [(String, String)] = configOptions.compactMap { option in
+            guard option.id != permission?.id, let value = AereSettings.shared.defaults.string(forKey: Self.rememberedKey(kind, option.id)),
                   value != option.currentValue,
                   option.isBoolean ? (value == "true" || value == "false") : option.choices.contains(where: { $0.value == value })
             else { return nil }
             return (option.id, value)
+        }
+        // New chats start in the permission mode from Settings, matched against the modes this agent lists.
+        if let permission, let value = AgentPanePermissionDefault.current.match(permission), value != permission.currentValue {
+            wanted.append((permission.id, value))
         }
         guard !wanted.isEmpty else { return }
         Task {

@@ -48,6 +48,21 @@ public actor CodexAppServerClient: AgentChatClient {
     private var configOptions: [AgentChatConfigOption] = []
     public nonisolated static let modelOptionID = "model"
     public nonisolated static let effortOptionID = "reasoning_effort"
+    /// (Permission picker) Codex's approval + sandbox presets (the ones its own /approvals offers), as one "mode" setting.
+    public nonisolated static let permissionOptionID = "permissions"
+    private struct PermissionPreset { var value: String; var name: String; var detail: String; var approval: String; var sandbox: String }
+    private nonisolated static let presets: [PermissionPreset] = [
+        .init(value: "read-only", name: "Read only", detail: "Reads files; asks before edits and commands",
+              approval: "on-request", sandbox: "readOnly"),
+        .init(value: "auto", name: "Auto", detail: "Edits and runs commands in the folder; asks for anything beyond it",
+              approval: "on-request", sandbox: "workspaceWrite"),
+        .init(value: "full-access", name: "Full access", detail: "No sandbox and no questions",
+              approval: "never", sandbox: "dangerFullAccess"),
+    ]
+    /// What the thread started with (from the person's Codex config), shown as "Your Codex config" when no preset fits.
+    private var configPermission: String?
+    /// The preset the person picked (nil = Codex's own config).
+    private var chosenPermission: String?
     private var toolOrder: [String] = []
     private nonisolated static let maxTrackedTools = 500
     public nonisolated static let maxPendingPermissions = 16
@@ -141,6 +156,7 @@ public actor CodexAppServerClient: AgentChatClient {
         let thread = answer?.object ?? [:]
         chosenModel = (thread["model"] as? String) ?? options.model
         chosenEffort = thread["reasoningEffort"] as? String
+        configPermission = Self.preset(approval: thread["approvalPolicy"], sandbox: thread["sandbox"])
         await loadModels()
         if let model = options.model, !model.isEmpty, models.contains(where: { $0.id == model }) { chosenModel = model }
         rebuildOptions()
@@ -165,8 +181,28 @@ public actor CodexAppServerClient: AgentChatClient {
         }
     }
 
+    /// The preset matching what Codex reports (`approvalPolicy` string, `sandbox` policy object or mode string).
+    nonisolated static func preset(approval: Any?, sandbox: Any?) -> String {
+        let policy = approval as? String
+        let mode = ((sandbox as? [String: Any])?["type"] as? String) ?? (sandbox as? String)
+        let normalized = mode.map { $0.replacingOccurrences(of: "-", with: "").lowercased() }
+        return presets.first { preset in
+            preset.approval == policy && preset.sandbox.lowercased() == normalized
+        }?.value ?? "config"
+    }
+
+    private func permissionOption() -> AgentChatConfigOption {
+        var choices: [AgentChatConfigOption.Choice] = Self.presets.map { .init(value: $0.value, name: $0.name, description: $0.detail) }
+        let fromConfig = configPermission ?? "config"
+        if fromConfig == "config" {
+            choices.insert(.init(value: "config", name: "Your Codex config", description: "However your Codex settings say"), at: 0)
+        }
+        return AgentChatConfigOption(id: Self.permissionOptionID, name: "Permissions", category: "mode",
+                                     currentValue: chosenPermission ?? fromConfig, choices: choices)
+    }
+
     private func rebuildOptions() {
-        guard !models.isEmpty else { configOptions = []; return }
+        guard !models.isEmpty else { configOptions = [permissionOption()]; return }
         let current = models.first { $0.id == chosenModel } ?? models[0]
         var list = [AgentChatConfigOption(id: Self.modelOptionID, name: "Model", category: "model", currentValue: current.id,
                                           choices: models.map { .init(value: $0.id, name: $0.name, description: $0.description) })]
@@ -178,6 +214,7 @@ public actor CodexAppServerClient: AgentChatClient {
                                               currentValue: chosenEffort ?? current.efforts[0].0,
                                               choices: current.efforts.map { .init(value: $0.0, name: $0.0.capitalized, description: $0.1) }))
         }
+        list.append(permissionOption())
         configOptions = list
     }
 
@@ -193,6 +230,18 @@ public actor CodexAppServerClient: AgentChatClient {
                 throw AgentChatError.protocolError("\(value) isn't a reasoning level of this model.")
             }
             chosenEffort = value
+        case Self.permissionOptionID:
+            if value == "config" {
+                guard configPermission == "config" || configPermission == nil else {
+                    throw AgentChatError.protocolError("\(value) isn't a Codex permission setting.")
+                }
+                chosenPermission = nil
+            } else {
+                guard Self.presets.contains(where: { $0.value == value }) else {
+                    throw AgentChatError.protocolError("\(value) isn't a Codex permission setting.")
+                }
+                chosenPermission = value
+            }
         default:
             throw AgentChatError.protocolError("Codex has no setting called \(id).")
         }
@@ -227,6 +276,18 @@ public actor CodexAppServerClient: AgentChatClient {
         ]
         if let chosenModel, !models.isEmpty { params["model"] = chosenModel }
         if let chosenEffort, !models.isEmpty { params["effort"] = chosenEffort }
+        // Only when the person picked one; otherwise Codex keeps its own config.
+        if let chosenPermission, let preset = Self.presets.first(where: { $0.value == chosenPermission }) {
+            params["approvalPolicy"] = preset.approval
+            var sandbox: [String: Any] = ["type": preset.sandbox]
+            if preset.sandbox == "workspaceWrite" {
+                sandbox["writableRoots"] = [] as [String]
+                sandbox["networkAccess"] = false
+                sandbox["excludeTmpdirEnvVar"] = false
+                sandbox["excludeSlashTmp"] = false
+            }
+            params["sandboxPolicy"] = sandbox
+        }
         let answer: AgentJSON?
         do {
             answer = try await call("turn/start", params, timeout: nil)

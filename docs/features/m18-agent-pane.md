@@ -303,3 +303,17 @@ and protocol code:
   `cwd` and `mcpServers`.
 - Settings (model, mode, thinking) are only what the agent lists, changed only when the person picks one; the last
   pick per agent is applied again only if the agent still offers it. Permission questions always go to the person.
+
+### Permission mode and slash commands (2026-12-11)
+
+- **Permission pill** (`aere.agentPane.permissions`): the agent's own `mode` setting (ACP config option in the
+  `mode` category, or the older `modes`), or for Codex its approval presets (Read only / Auto / Full access, sent as
+  turn `approvalPolicy` + `sandboxPolicy` only after the person picks one; before that Codex follows its own config,
+  shown as what `thread/start` reported). A pick is for that chat only.
+- **Default for new chats**: Settings ▸ AI Agents ▸ Agent chat pane ▸ "New chats start in"
+  (`aere.settings.agents.panePermission`, key `aere.agents.defaultPermissionMode`): Auto (default), Accept edits, Ask
+  first, Plan only, or the agent's own default. `AgentPanePermissionDefault.match` finds the fitting mode among the ones
+  the agent lists (Auto without an Auto mode falls back to an accept-edits mode, never to bypass); nothing fits = the
+  agent's own default stays.
+- **Slash commands**: typing `/` lists the agent's own commands (`available_commands_update`) above the composer
+  (`aere.agentPane.command.<name>`); a click fills in `/name `, and the message goes as typed, as in the terminal.
