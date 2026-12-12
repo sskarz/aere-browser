@@ -300,9 +300,11 @@ final class OnboardingE2ETests: AereE2ETestCase {
         controller.canvas.display()
         let later = try XCTUnwrap(driver.captureBitmap(for: controller.canvas))
         XCTAssertEqual(first.tiffRepresentation, later.tiffRepresentation, "Reduce Motion frames must be still")
-        // The finished frame has the wordmark's caret (the one red accent).
+        // The finished frame has the wordmark's caret (the one red accent). Sampled once a point: every 2nd pixel at
+        // 2x, every pixel at 1x (on a 1x screen the caret is under 2 px wide and every 2nd column can miss it).
         let accent = AereTheme.Swatch.accent.resolved(dark: false)
-        XCTAssertGreaterThan(countPixels(in: first, near: accent), 20)
+        let pixelsPerPoint = max(1, Int((CGFloat(first.pixelsWide) / controller.canvas.bounds.width).rounded()))
+        XCTAssertGreaterThan(countPixels(in: first, near: accent, step: pixelsPerPoint), 20)
         saveSnapshot(window: window, "m8-reduce-motion-welcome")
 
         // Scenes crossfade (0.3 s) instead of wiping, and the panels appear as soon as the fade ends.

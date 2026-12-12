@@ -223,6 +223,14 @@ extension SpaceSwipeE2ETests {
         return (object["sx"] ?? 0, Int(object["n"] ?? 0), object["sum"] ?? 0)
     }
 
+    /// Resolves once the page has run two animation frames (it has been laid out and drawn since this was asked).
+    private func waitForTwoFrames(_ tab: BrowserTabHandle) async throws -> Bool {
+        let result = try await webView(of: tab).callAsyncJavaScript(
+            "await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); return 1",
+            arguments: [:], in: nil, contentWorld: .page)
+        return (result as? NSNumber)?.intValue == 1
+    }
+
     private func cardPoint(_ browser: BrowserWindowController, x: CGFloat = 0.5, y: CGFloat = 0.5) -> NSPoint {
         let card = browser.rootView.settledCardRect
         return NSPoint(x: card.minX + card.width * x, y: card.minY + card.height * y)
@@ -244,6 +252,11 @@ extension SpaceSwipeE2ETests {
             XCTAssertNil(browser.swipeStartRegion(at: cardPoint(browser, x: 0.98, y: 0.98)), "\(layout.name): nor its corner")
             let claimed = browser.spaceSwipe.claimedEvents
             let now = browser.currentSpaceID
+            // The page must have drawn at this layout before WebKit can route wheel events to it: `openTabAndWait`
+            // returns at the load's end, and the first frame (with the page's scrollable area and its wheel
+            // listener region) can come later on a busy machine; a gesture sent before that reached nobody.
+            let painted = try await waitForTwoFrames(tab)
+            XCTAssertTrue(painted, "\(layout.name): the page drew a frame")
             let before = try await readPage(tab)
             gesture(window, from: windowPoint(browser, point), step: -30, steps: 8, momentum: true)
             XCTAssertEqual(browser.spaceSwipe.claimedEvents, claimed, "\(layout.name): the swipe used none of the events")

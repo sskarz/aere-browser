@@ -217,6 +217,9 @@ public actor ACPClient: AgentChatClient {
         return updated + configOptions.filter { $0.id.hasPrefix("aere.legacy.") && !categories.contains($0.category) }
     }
 
+    /// `prompt` yields `.turnEnded` right before it returns.
+    public nonisolated var sendsTurnEnded: Bool { true }
+
     public func prompt(_ content: [AgentChatContent]) async throws -> AgentChatStopReason {
         guard let sessionID, let info else { throw AgentChatError.protocolError("No session yet.") }
         guard !turnRunning else { throw AgentChatError.protocolError("The agent is still answering.") }

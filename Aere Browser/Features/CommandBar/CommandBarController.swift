@@ -468,18 +468,19 @@ enum AppCommand: String, CaseIterable, Equatable {
         }
     }
 
-    /// Lower-case words a query may start (a query that starts with one also matches: "air traffic").
+    /// Lower-case words a query may start (a query that starts with one also matches: "air traffic"). The title, lower-cased,
+    /// comes first, so every title is found by what it says; a renamed feature keeps its old name as an alias.
     var keywords: [String] {
         switch self {
-        case .airTraffic: ["air traffic control", "atc", "traffic", "routing rules", "links from other apps"]
+        case .airTraffic: ["flight paths", "flight path", "air traffic control", "atc", "traffic", "routing rules", "links from other apps"]
         case .contentBlocking: ["content blocking", "blocker", "block ads", "ad blocker", "trackers"]
-        case .boosts: ["boost", "boost this site", "zap", "custom css"]
+        case .boosts: ["touch up this site", "touch up", "touch-up", "touch-ups", "touchups", "boost", "boost this site", "zap", "custom css"]
         case .extensions: ["extensions", "add-ons", "addons", "plugins", "load extension"]
-        case .newEasel: ["new easel", "easel", "canvas", "whiteboard"]
+        case .newEasel: ["new sketchbook", "sketchbook", "new easel", "easel", "canvas", "whiteboard"]
         case .newNote: ["new note", "note", "notes", "write", "notepad", "jot"]
-        case .tidyTabs: ["group today tabs", "group tabs", "tidy", "sort tabs", "group tabs", "organize tabs", "organise tabs", "clean up tabs", "declutter"]
-        case .tidyTabTitles: ["shorten tab titles", "shorten titles", "shorten titles", "clean tab titles", "shorten tab titles", "clean titles"]
-        case .clipToEasel: ["clip to easel", "clip", "easel clip"]
+        case .tidyTabs: ["group today tabs", "group tabs", "tidy today tabs", "tidy tabs", "tidy", "sort tabs", "organize tabs", "organise tabs", "clean up tabs", "declutter"]
+        case .tidyTabTitles: ["shorten tab titles", "shorten titles", "tidy tab titles", "tidy titles", "clean tab titles", "clean titles"]
+        case .clipToEasel: ["clip to sketchbook", "clip to easel", "clip", "sketchbook clip", "easel clip"]
         case .importBrowserData: ["import from another browser", "import bookmarks", "import history", "import"]
         case .replayOnboarding: ["replay onboarding", "onboarding", "getting started"]
         case .spaceColor: ["edit space colour", "edit space color", "space colour", "space color", "theme colour",
@@ -510,20 +511,21 @@ enum AppCommand: String, CaseIterable, Equatable {
                                  "capture full page", "screenshot page"]
         case .captureToClipboard: ["capture region to clipboard", "capture to clipboard", "screenshot to clipboard",
                                    "copy screenshot"]
-        case .captureToEasel: ["capture region to easel", "capture to easel", "screenshot to easel"]
+        case .captureToEasel: ["capture region to sketchbook", "capture to sketchbook", "screenshot to sketchbook",
+                                "capture region to easel", "capture to easel", "screenshot to easel"]
         case .splitSideBySide: ["split side by side", "side by side", "split horizontally", "horizontal split",
                                 "split layout", "split columns"]
         case .splitStacked: ["split stacked", "stacked split", "split vertically", "vertical split", "stack panes",
                              "split layout", "split rows"]
         case .checkForUpdates: ["check for updates", "updates", "update", "software update", "new version", "update aere"]
         case .previewUpdateCard: ["preview update card", "update card", "preview update"]
-        case .newLiveFolder: ["new live folder", "live folder", "rss", "atom", "feed", "subscribe", "rss feed"]
-        case .newGitHubLiveFolder: ["new live folder from github", "github", "pull requests", "prs", "live folder github", "github live folder"]
-        case .makeLiveFolder: ["make live folder from this page", "live folder from page", "subscribe to this page", "follow this site",
+        case .newLiveFolder: ["new feed folder", "feed folder", "new live folder", "live folder", "rss", "atom", "feed", "subscribe", "rss feed"]
+        case .newGitHubLiveFolder: ["new feed folder from github", "feed folder github", "github feed folder", "new live folder from github", "github", "pull requests", "prs", "live folder github", "github live folder"]
+        case .makeLiveFolder: ["make feed folder from this page", "feed folder from page", "make live folder from this page", "live folder from page", "subscribe to this page", "follow this site",
                                "rss", "feed"]
-        case .refreshLiveFolders: ["refresh live folders", "refresh feeds", "update feeds", "refresh rss", "reload feeds"]
-        case .markLiveFoldersRead: ["mark all live folder items read", "mark feeds read", "mark all read", "read all feeds"]
-        case .showLibrary: ["library", "show library", "open library", "downloads", "captures", "screenshots", "my easels", "my notes"]
+        case .refreshLiveFolders: ["refresh feed folders", "refresh live folders", "refresh feeds", "update feeds", "refresh rss", "reload feeds"]
+        case .markLiveFoldersRead: ["mark all feed folder items read", "mark all live folder items read", "mark feeds read", "mark all read", "read all feeds"]
+        case .showLibrary: ["library", "show library", "open library", "downloads", "captures", "screenshots", "my sketchbooks", "my easels", "my notes"]
         case .newProfile: ["new profile", "add profile", "create profile", "profile", "profiles", "separate profile"]
         case .duplicateTab: ["duplicate tab", "duplicate", "copy tab", "clone tab", "duplicate this tab"]
         case .shareSpace: ["share space", "share this space", "export space", "export this space", "share tabs", "send space"]

@@ -25,6 +25,7 @@ final class OutlineCornersE2ETests: AereE2ETestCase {
     }
 
     override func tearDownWithError() throws {
+        EdgeStripsView.pictureScaleOverride = nil
         BrowserRootView.sidebarAnimationOverride = nil
         BrowserRootView.holdsTransitionClock = false
         AereSettings.shared.setSidebarOnRight(false)
@@ -34,6 +35,12 @@ final class OutlineCornersE2ETests: AereE2ETestCase {
     /// Every scenario starts from the default hooks (a scenario that held or released the clock must not leak).
     /// `plain: true` = no transition hooks at all (what a scenario written against the bare test host expects).
     func resetHooks(plain: Bool = false) {
+        // Every picture here is read at 2 px per point (`inkPicture`), so the strips draw theirs at 2x as on a Retina
+        // screen. On a 1x display (the 5120 x 1440 ultrawide this suite also runs on) the real pictures are 1x and
+        // reading them at 2x interpolates them: the 1 pt checker shadow blurred to an even grey (no alternations) and
+        // outline edges came out half a pixel soft, so the corner checks passed or failed with the card's sub-pixel
+        // position. `scenarioBackingScaleChangeMarksEveryStripForANewPicture` checks the real (window) scale.
+        EdgeStripsView.pictureScaleOverride = 2
         BrowserRootView.sidebarAnimationOverride = plain ? nil : 0.4
         BrowserRootView.holdsTransitionClock = !plain
         AereSettings.shared.setSidebarOnRight(false)

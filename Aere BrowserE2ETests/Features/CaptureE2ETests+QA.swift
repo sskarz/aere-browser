@@ -285,7 +285,9 @@ extension CaptureE2ETests {
         var outcome = await waitForCaptureOutcome(after: finished, in: browser)
         guard case .captured(let tinyW, let tinyH, _)? = outcome else { return XCTFail("4 × 4: \(String(describing: outcome))") }
         XCTAssertEqual(tinyW, tinyH)
-        XCTAssertGreaterThanOrEqual(tinyW, 8)
+        // A region is captured at the screen's backing scale (`PageCapture.captureScale`): 4 pt is 8 px on a Retina
+        // screen but 4 px on a 1x display such as the 5120 x 1440 ultrawide, so the floor is 4 pt in pixels.
+        XCTAssertGreaterThanOrEqual(CGFloat(tinyW), 4 * window.backingScaleFactor)
 
         // Forward and reverse drags give the same picture size.
         driver.pressKey("\u{1b}", keyCode: 53, in: window)
