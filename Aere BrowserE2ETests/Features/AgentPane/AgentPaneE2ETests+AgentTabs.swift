@@ -196,8 +196,14 @@ extension AgentPaneE2ETests {
         _ = try await waitForView("aere.agentPane.history.1", in: window)
         XCTAssertEqual(client.listCalls, 1, "asked the agent, once")
         XCTAssertNotNil(driver.findView(identifier: "aere.agentPane.history.more", in: window), "two a page")
-        paneClick(try paneFind("aere.agentPane.history.more", in: window), in: window)
-        _ = try await waitForView("aere.agentPane.history.2", in: window)
+        let more = try paneFind("aere.agentPane.history.more", in: window)
+        let menu = try XCTUnwrap(pane.popUpMenu)
+        let before = "menu \(menu.frame) more \(more.convert(more.bounds, to: pane)) pane \(pane.bounds)"
+        paneClick(more, in: window)
+        let paged = await waitUntil(timeout: 3) { self.driver.findView(identifier: "aere.agentPane.history.2", in: window) != nil }
+        XCTAssertTrue(paged, "the next page: listCalls=\(client.listCalls) open=\(String(describing: controller.agentPaneController.openMenuName)) "
+                      + "rows=\(pane.popUpMenu.map { m in m.subviews.count } ?? -1) \(before)")
+        _ = try paneFind("aere.agentPane.history.2", in: window)
         XCTAssertNil(driver.findView(identifier: "aere.agentPane.history.more", in: window), "all listed")
         await paneSnapshot(window, "agent-pane-history-menu")
 
