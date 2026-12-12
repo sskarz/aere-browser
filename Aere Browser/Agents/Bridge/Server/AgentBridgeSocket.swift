@@ -140,13 +140,19 @@ nonisolated final class AgentBridgeConnection: @unchecked Sendable {
 
     /// Queues `line` (a newline is added).
     func send(_ line: Data) {
+        send(encoding: { line })
+    }
+
+    /// (Perf) Queues a line that `make` builds on the write queue, in order with every other send and `close`: a large
+    /// answer (a screenshot's base64, a resource of several MB) is encoded off the main actor.
+    func send(encoding make: @escaping @Sendable () -> Data) {
         writeQueue.async { [weak self] in
             guard let self else { return }
             self.lock.lock()
             let gone = self.descriptorClosed
             self.lock.unlock()
             guard !gone else { return }
-            var data = line
+            var data = make()
             data.append(0x0A)
             data.withUnsafeBytes { raw in
                 var offset = 0
