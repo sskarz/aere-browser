@@ -313,6 +313,7 @@ extension AgentDriver {
         let webView = try webViewForInput(tab)
         let point = try viewPoint(for: target, in: webView)
         AgentMarkingHooks.showCursor(at: point, tabID: tab.id)
+        AgentActionHooks.emit(.click, tabID: tab.id, at: point)
         AgentInput.click(at: point, in: webView)
         await awaitInput(tab, frame: target.frame, key: false, baseline: target.inputs)
     }
@@ -475,6 +476,8 @@ extension AgentDriver {
         try await refuseIfSecret(target, ctx: ctx)
         try await clickTarget(target, ctx: ctx)
         try ctx.ensureStillDriving("type.text")
+        AgentActionHooks.emit(.type, tabID: tab.id,
+                              at: (try? webViewForInput(tab)).flatMap { try? viewPoint(for: target, in: $0) })
         var head = text
         var tail: String?
         if let last = text.last, !last.isNewline, AgentInput.parse(String(last)) != nil {
@@ -678,6 +681,7 @@ extension AgentDriver {
         let inputs = try await actionsCall("inputs()", in: tab)
         let baseline = (inputs["mouseup"] as? Int ?? 0, inputs["keyup"] as? Int ?? 0)
         try ctx.ensureStillDriving("key")
+        AgentActionHooks.emit(.key, tabID: tab.id, at: nil)
         AgentInput.press(key, in: try webViewForInput(tab))
         await awaitInput(tab, frame: .main, key: true, baseline: baseline)
         return "key \(keyText)"
@@ -712,6 +716,7 @@ extension AgentDriver {
         var arguments: [String: Any] = ["dx": dx, "dy": dy]
         arguments["ref"] = local ?? NSNull()
         try ctx.ensureStillDriving("scroll")
+        AgentActionHooks.emit(.scroll, tabID: tab.id, at: nil)
         let answer = try await actionsCall("scrollBy(args.ref, args.dx, args.dy)", in: tab, frame: frame, arguments: arguments)
         guard answer["ok"] as? Bool == true else {
             if answer["reason"] as? String == "not-scrollable", let ref {
