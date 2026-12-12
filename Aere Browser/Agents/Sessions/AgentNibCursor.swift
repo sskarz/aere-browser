@@ -367,7 +367,9 @@ final class AgentNibCursorView: NSView {
             glide.beginTime = now
             nib.add(glide, forKey: "glide")
             let chipGlide = CAKeyframeAnimation(keyPath: "position")
-            var shift = CGAffineTransform(translationX: Self.chipOrigin(for: .zero).x, y: Self.chipOrigin(for: .zero).y)
+            // The chip follows the nib's curve at its place beside the landing point (right of it, or flipped left).
+            let landing = chipOrigin(for: point)
+            var shift = CGAffineTransform(translationX: landing.x - point.x, y: landing.y - point.y)
             chipGlide.path = curve.copy(using: &shift)
             chipGlide.calculationMode = .paced
             chipGlide.duration = duration
