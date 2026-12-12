@@ -186,7 +186,7 @@ extension AgentPaneE2ETests {
         let scratch = try makeScratch()
         let (client, log, _) = try await startFake(codex: true, scratch: scratch)
         try await ask(client, "stream")
-        let options = log.events.compactMap { if case .configOptions(let list) = $0 { list } else { nil } }.last ?? []
+        let options: [AgentChatConfigOption] = log.events.compactMap { event -> [AgentChatConfigOption]? in if case .configOptions(let list) = event { list } else { nil } }.last ?? []
         XCTAssertFalse(options.contains { $0.isModel }, "no model picker without Codex's model list")
         await client.close()
     }

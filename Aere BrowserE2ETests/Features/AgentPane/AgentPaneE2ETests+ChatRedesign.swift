@@ -500,17 +500,17 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { controller.agentPaneController.chat?.commands.count == 3 }
         window.makeFirstResponder(pane.composer)
         driver.typeKeys("/", in: window)
-        let menu = try XCTUnwrap(pane.menu, "typing / lists the commands")
+        let menu = try XCTUnwrap(pane.popUpMenu, "typing / lists the commands")
         XCTAssertEqual(menu.name, "commands")
         XCTAssertEqual(menu.rows.filter { $0.item.kind == .action }.map(\.item.title), ["/review", "/compact", "/web"])
         await paneSnapshot(window, "agent-pane-commands-light")
         driver.typeKeys("re", in: window)
-        XCTAssertEqual(pane.menu?.rows.filter { $0.item.kind == .action }.map(\.item.title), ["/review"])
+        XCTAssertEqual(pane.popUpMenu?.rows.filter { $0.item.kind == .action }.map(\.item.title), ["/review"])
         paneClick(try paneFind("aere.agentPane.command.review", in: window), in: window)
         XCTAssertEqual(pane.composer.string, "/review ")
-        XCTAssertNil(pane.menu)
+        XCTAssertNil(pane.popUpMenu)
         driver.typeKeys("x", in: window)
-        XCTAssertNil(pane.menu, "no list once the command has its argument")
+        XCTAssertNil(pane.popUpMenu, "no list once the command has its argument")
         driver.pressReturn(in: window)
         _ = await waitUntil(timeout: 3) { client.prompts.count == 1 }
         guard case .text(let sent)? = client.prompts.last?.first else { return XCTFail("nothing sent") }
