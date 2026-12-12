@@ -9,7 +9,9 @@
 //
 //  Streaming: the whole answer is parsed again on each flush (one frame at most), which is linear and cheap for the
 //  60,000-character cap. Blocks map to views by position; a view whose block didn't change isn't touched, so a chunk
-//  usually re-measures only the last block. An unclosed code fence is drawn as code while it streams.
+//  usually re-measures only the last block. Within a run of text blocks (one text view) only the blocks from the first
+//  changed one are styled again and replaced in the text storage (`AgentPaneTextBlockView.show(blocks:)`), so layout
+//  restarts at that block, not at the top of the answer. An unclosed code fence is drawn as code while it streams.
 //
 //  Safety: the text is the agent's (untrusted). It is drawn as text only: no HTML, no images, no remote loads. Links
 //  open only for http(s) and mailto, in a new tab of this window, after the person clicks them.
@@ -365,6 +367,17 @@ enum AgentPaneMarkdownStyle {
         return out
     }
 
+    /// What `text(_:)` puts down for `block` alone, without the line break it adds before it when text came first; nil
+    /// when it puts down nothing at all, not even that break (a code block, table, rule or an empty list). Joining the
+    /// pieces with "\n" the way `text(_:)` does gives exactly `text(blocks)` (`AgentPaneTextBlockView.show(blocks:)`).
+    static func piece(_ block: AgentPaneMarkdownBlock) -> NSAttributedString? {
+        switch block {
+        case .code, .table, .rule: return nil
+        case .list(let items) where items.isEmpty: return nil
+        default: return text([block])
+        }
+    }
+
     /// Consecutive text blocks as one attributed string (one text view: selection runs across them).
     static func text(_ blocks: [AgentPaneMarkdownBlock]) -> NSAttributedString {
         let out = NSMutableAttributedString()
@@ -542,9 +555,63 @@ final class AgentPaneTextBlockView: NSTextView, NSTextViewDelegate {
     override var mouseDownCanMoveWindow: Bool { false }
 
     func show(_ text: NSAttributedString) {
+        shownBlocks = nil
+        blockTexts = []
         guard textStorage?.isEqual(to: text) != true else { return }
         textStorage?.setAttributedString(text)
         setAccessibilityValue(text.string)
+    }
+
+    /// (Perf) The Markdown blocks on show (nil: the text came from `show(_:)`) and what each put down
+    /// (`AgentPaneMarkdownStyle.piece`).
+    private var shownBlocks: [AgentPaneMarkdownBlock]?
+    private var blockTexts: [NSAttributedString?] = []
+
+    /// Shows `AgentPaneMarkdownStyle.text(blocks)`. (Perf) Only the blocks from the first one that changed are styled
+    /// again and only that tail of the text storage is replaced, so a streamed chunk restyles (one Markdown parse per
+    /// block) and lays out again the answer's last paragraph, not the whole answer on every frame. The stored text is
+    /// the same as `show(AgentPaneMarkdownStyle.text(blocks))` would make.
+    func show(blocks: [AgentPaneMarkdownBlock]) {
+        guard let storage = textStorage else { return }
+        let previous = shownBlocks ?? []
+        var common = 0
+        if shownBlocks != nil {
+            let limit = min(previous.count, blocks.count)
+            while common < limit, previous[common] == blocks[common] { common += 1 }
+            if common == previous.count, common == blocks.count { return }
+        }
+        // The kept blocks' length, joined as `AgentPaneMarkdownStyle.text` joins them (a "\n" before each piece that
+        // follows text).
+        var texts = Array(blockTexts.prefix(common))
+        var kept = 0
+        for piece in texts {
+            guard let piece else { continue }
+            if kept > 0 { kept += 1 }
+            kept += piece.length
+        }
+        let tail = NSMutableAttributedString()
+        var running = kept
+        for block in blocks[common...] {
+            let piece = AgentPaneMarkdownStyle.piece(block)
+            texts.append(piece)
+            guard let piece else { continue }
+            if running > 0 {
+                tail.append(NSAttributedString(string: "\n"))
+                running += 1
+            }
+            tail.append(piece)
+            running += piece.length
+        }
+        shownBlocks = blocks
+        blockTexts = texts
+        if kept <= storage.length {
+            storage.beginEditing()
+            storage.replaceCharacters(in: NSRange(location: kept, length: storage.length - kept), with: tail)
+            storage.endEditing()
+        } else {
+            storage.setAttributedString(AgentPaneMarkdownStyle.text(blocks))
+        }
+        setAccessibilityValue(storage.string)
     }
 
     func height(forWidth width: CGFloat) -> CGFloat {
@@ -895,7 +962,7 @@ final class AgentPaneMarkdownView: FlippedView {
 
     private func update(_ view: NSView, with segment: Segment) {
         switch segment {
-        case .text(let blocks): (view as? AgentPaneTextBlockView)?.show(AgentPaneMarkdownStyle.text(blocks))
+        case .text(let blocks): (view as? AgentPaneTextBlockView)?.show(blocks: blocks)
         case .code(let language, let text): (view as? AgentPaneCodeBlockView)?.show(code: text, language: language)
         case .table(let header, let rows, let alignments):
             (view as? AgentPaneTableBlockView)?.show(header: header, rows: rows, alignments: alignments)

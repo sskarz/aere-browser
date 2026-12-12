@@ -120,6 +120,51 @@ extension AgentPaneE2ETests {
         XCTAssertLessThan(row.markdown.viewsMade, 20, "streaming updates blocks in place: \(row.markdown.viewsMade) views made")
     }
 
+    /// (Perf) A streamed answer's text views are edited from the first changed block on, never rebuilt whole; after every
+    /// chunk each text view holds exactly what a fresh render of the same text holds (characters, fonts, paragraph
+    /// styles, links, strikethrough).
+    func testPaneStreamedMarkdownTextEqualsAFreshRender() {
+        let text = FakePaneChatClient.sampleMarkdown + "\n\nA closing paragraph with **more** text.\n\n## Then a heading\n\nAnd the end."
+        let streamed = AgentPaneMarkdownView(frame: NSRect(x: 0, y: 0, width: 320, height: 10))
+        let keys: [NSAttributedString.Key] = [.font, .paragraphStyle, .link, .strikethroughStyle]
+        func sameRuns(_ left: NSAttributedString, _ right: NSAttributedString) -> Bool {
+            for key in keys {
+                var one: [(NSRange, NSObject?)] = []
+                var other: [(NSRange, NSObject?)] = []
+                left.enumerateAttribute(key, in: NSRange(location: 0, length: left.length)) { value, range, _ in
+                    one.append((range, value as? NSObject))
+                }
+                right.enumerateAttribute(key, in: NSRange(location: 0, length: right.length)) { value, range, _ in
+                    other.append((range, value as? NSObject))
+                }
+                guard one.count == other.count else { return false }
+                for (a, b) in zip(one, other) {
+                    guard NSEqualRanges(a.0, b.0) else { return false }
+                    if let x = a.1, let y = b.1 { if !x.isEqual(y) { return false } } else if (a.1 == nil) != (b.1 == nil) { return false }
+                }
+            }
+            return true
+        }
+        var index = text.startIndex
+        while index < text.endIndex {
+            index = text.index(index, offsetBy: 7, limitedBy: text.endIndex) ?? text.endIndex
+            let prefix = String(text[..<index])
+            streamed.show(prefix)
+            _ = streamed.height(forWidth: 320)
+            let fresh = AgentPaneMarkdownView(frame: NSRect(x: 0, y: 0, width: 320, height: 10))
+            fresh.show(prefix)
+            let a = streamed.blockViews.compactMap { $0 as? AgentPaneTextBlockView }
+            let b = fresh.blockViews.compactMap { $0 as? AgentPaneTextBlockView }
+            XCTAssertEqual(a.count, b.count, "same text blocks after \(prefix.count) characters")
+            for (one, other) in zip(a, b) {
+                XCTAssertEqual(one.string, other.string, "same characters after \(prefix.count) characters")
+                guard let left = one.textStorage, let right = other.textStorage else { return XCTFail("no text storage") }
+                XCTAssertTrue(sameRuns(left, right), "same attributes after \(prefix.count) characters")
+                XCTAssertEqual(one.height(forWidth: 320), other.height(forWidth: 320), "same height after \(prefix.count) characters")
+            }
+        }
+    }
+
     // MARK: Empty state, working mark, tool trail
 
     func testPaneEmptyChatSuggestsAndWorkingMarkFollowsTheTurn() async throws {
