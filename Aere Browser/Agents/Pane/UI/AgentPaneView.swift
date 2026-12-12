@@ -156,6 +156,8 @@ final class AgentPaneEmptyView: FlippedView {
 
 final class AgentPaneView: ScribbleDrawnView {
     // Header
+    /// (2026-12-12) The chat's agent logo before its name.
+    let headerLogo = AgentBrandLogoView(logo: nil, size: 20)
     let titleLabel = AgentPaneRowView.label("Agent", font: AereTheme.nsTitleFont(size: 15, weight: .bold), selectable: false)
     let statusLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 11), swatch: .inkSecondary, selectable: false)
     let newChatButton = ScribbleIconButton(glyph: .plus, identifier: "aere.agentPane.newChat", label: "New Chat")
@@ -172,6 +174,8 @@ final class AgentPaneView: ScribbleDrawnView {
     let chooserNote = AgentPaneRowView.label("It works in its own tabs and asks before anything risky.",
                                              font: AereTheme.nsBodyFont(size: 11.5), swatch: .inkSecondary, selectable: false)
     private(set) var chooserButtons: [(choice: AgentPaneAgentChoice, button: ScribbleNSButton, reason: NSTextField?)] = []
+    /// (2026-12-12) Each agent's hand-drawn logo, left of its button.
+    private var chooserLogos: [AgentPaneAgentKind: AgentBrandLogoView] = [:]
     let transcript = AgentPaneTranscriptView(frame: .zero)
     let empty = AgentPaneEmptyView(frame: .zero)
     let plan = AgentPanePlanView(frame: .zero)
@@ -241,7 +245,7 @@ final class AgentPaneView: ScribbleDrawnView {
         ScribbleLabels.identify(watchPane, "aere.agentPane.watch", label: "Agent tab")
         menuShield.onClick = { [weak self] in self?.closeMenu() }
 
-        [titleLabel, statusLabel, newChatButton, closeButton, chatTab, watchTab, unavailableLabel, turnOnButton, chooser, transcript, empty,
+        [headerLogo, titleLabel, statusLabel, newChatButton, closeButton, chatTab, watchTab, unavailableLabel, turnOnButton, chooser, transcript, empty,
          plan, composerCard, watchPane].forEach(addSubview)
         registerForDraggedTypes(AgentPaneAttachmentStore.pasteboardTypes)
     }
@@ -255,7 +259,13 @@ final class AgentPaneView: ScribbleDrawnView {
 
     func setChoices(_ choices: [AgentPaneAgentChoice], target: AnyObject, action: Selector) {
         chooserButtons.forEach { $0.button.removeFromSuperview(); $0.reason?.removeFromSuperview() }
+        chooserLogos.values.forEach { $0.removeFromSuperview() }
+        chooserLogos = [:]
         chooserButtons = choices.map { choice in
+            let logo = AgentBrandLogoView(logo: AgentBrandLogo.forAgent(choice.kind.rawValue), size: 26)
+            ScribbleLabels.identify(logo, "aere.agentPane.agentLogo.\(choice.kind.rawValue)")
+            chooser.addSubview(logo)
+            chooserLogos[choice.kind] = logo
             let button = ScribbleNSButton(frame: .zero)
             button.title = choice.displayName
             button.style = choice.isAvailable ? .primary : .secondary
@@ -393,11 +403,14 @@ final class AgentPaneView: ScribbleDrawnView {
         let buttonSize: CGFloat = 28
         closeButton.frame = NSRect(x: cardRect.maxX - 10 - buttonSize, y: 10, width: buttonSize, height: buttonSize)
         newChatButton.frame = NSRect(x: closeButton.frame.minX - 4 - buttonSize, y: 10, width: buttonSize, height: buttonSize)
-        let titleWidth = max(20, newChatButton.frame.minX - 8 - pad)
+        let logoWidth: CGFloat = headerLogo.isHidden ? 0 : 26
+        headerLogo.frame = NSRect(x: pad, y: 12, width: 20, height: 20)
+        let titleX = pad + logoWidth
+        let titleWidth = max(20, newChatButton.frame.minX - 8 - titleX)
         // The status sits beside the title, clear of the title's underline.
         let titleText = min(titleWidth * 0.7, ceil(titleLabel.attributedStringValue.size().width) + 6)
-        titleLabel.frame = NSRect(x: pad, y: 12, width: titleText, height: 20)
-        statusLabel.frame = NSRect(x: pad + titleText + 6, y: 16, width: max(0, titleWidth - titleText - 6), height: 15)
+        titleLabel.frame = NSRect(x: titleX, y: 12, width: titleText, height: 20)
+        statusLabel.frame = NSRect(x: titleX + titleText + 6, y: 16, width: max(0, titleWidth - titleText - 6), height: 15)
         var y = Self.headerHeight
         // Tabs
         chatTab.isHidden = !showsTabs
@@ -480,12 +493,13 @@ final class AgentPaneView: ScribbleDrawnView {
             let nh = AgentPaneRowView.textHeight(chooserNote, width: textWidth)
             chooserNote.frame = NSRect(x: 6, y: cy, width: textWidth, height: nh)
             cy += nh + 14
-            for (_, button, reason) in chooserButtons {
-                button.frame = NSRect(x: 6, y: cy, width: middle.width - 12, height: 34)
+            for (choice, button, reason) in chooserButtons {
+                chooserLogos[choice.kind]?.frame = NSRect(x: 6, y: cy + 3, width: 26, height: 26)
+                button.frame = NSRect(x: 40, y: cy, width: middle.width - 46, height: 34)
                 cy += 38
                 if let reason {
-                    let h = AgentPaneRowView.textHeight(reason, width: middle.width - 24)
-                    reason.frame = NSRect(x: 14, y: cy - 2, width: middle.width - 24, height: h)
+                    let h = AgentPaneRowView.textHeight(reason, width: middle.width - 56)
+                    reason.frame = NSRect(x: 46, y: cy - 2, width: middle.width - 56, height: h)
                     cy += h + 8
                 }
             }

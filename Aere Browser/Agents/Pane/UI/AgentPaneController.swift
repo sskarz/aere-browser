@@ -245,8 +245,9 @@ final class AgentPaneController {
         if !AereSettings.shared.agentsEnabled {
             pane.mode = .unavailable
             pane.offersTurnOn = true
-            pane.unavailableLabel.stringValue = "Agents are switched off. Turn them on to chat with a coding agent (Claude Code, Codex, Antigravity or Copilot) here. It's the same switch as Settings ▸ Agents ▸ Let coding agents use Aere."
+            pane.unavailableLabel.stringValue = "Agents are switched off. Turn them on to chat with a coding agent (Claude Code, Codex, Antigravity or Copilot) here. It's the same switch as Settings ▸ AI Agents ▸ Let AI agents use Aere."
             pane.titleLabel.stringValue = "Agent"
+            pane.headerLogo.logo = nil
             pane.statusLabel.stringValue = "off"
             pane.setExternalRows([])
             refreshChips()
@@ -256,12 +257,14 @@ final class AgentPaneController {
         if let chat {
             pane.mode = .chat
             pane.titleLabel.stringValue = chat.choice.displayName
+            pane.headerLogo.logo = AgentBrandLogo.forAgent(chat.choice.kind.rawValue)
             pane.transcript.reload(chat.entries, chat: ObjectIdentifier(chat))
             pane.plan.show(chat.plan)
             refreshEmpty()
         } else {
             pane.mode = .chooser
             pane.titleLabel.stringValue = "Agent"
+            pane.headerLogo.logo = nil
             loadChoices()
         }
         refreshPhase()
