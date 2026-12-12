@@ -205,7 +205,6 @@ extension MediaE2ETests {
                 proposedViewportWidth: 520,
                 aspectRatio: 16.0 / 9.0,
                 dockedCorner: corner,
-                anchorInScreen: nil,
                 visibleFrame: primaryScreen
             )
             switch corner {
@@ -224,26 +223,22 @@ extension MediaE2ETests {
             }
         }
 
-        // Cursor-anchor preservation when floating (dockedCorner == nil).
+        // Floating (dockedCorner == nil): the card keeps its centre.
         let floating = CGRect(x: 400, y: 300, width: 368, height: 210)
-        let anchor = CGPoint(x: floating.minX + floating.width * 0.25, y: floating.minY + floating.height * 0.75)
         let resizedFloating = MiniplayerResizeMath.resizedFrame(
             currentFrame: floating,
             proposedViewportWidth: 540,
             aspectRatio: 16.0 / 9.0,
             dockedCorner: nil,
-            anchorInScreen: anchor,
             visibleFrame: primaryScreen
         )
-        let newU = (anchor.x - resizedFloating.minX) / resizedFloating.width
-        let newV = (anchor.y - resizedFloating.minY) / resizedFloating.height
-        XCTAssertEqual(newU, 0.25, accuracy: 0.01)
-        XCTAssertEqual(newV, 0.75, accuracy: 0.01)
+        XCTAssertEqual(resizedFloating.midX, floating.midX, accuracy: 0.01)
+        XCTAssertEqual(resizedFloating.midY, floating.midY, accuracy: 0.01)
     }
 
     // MARK: - 2. Real NSEvent Gesture Dispatch on Live MiniplayerPanel
 
-    func testMiniplayerRealEventTrackpadPanWheelPinchDragAndDoubleClick() async throws {
+    func testMiniplayerRealEventTrackpadPanWheelDragAndDoubleClick() async throws {
         let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
         registerLongVideoFixtureRoutes()
         AutoPictureInPicture.useNativePiP = false
@@ -344,13 +339,15 @@ extension MediaE2ETests {
         XCTAssertTrue(unmutedAndClamped, "Discrete scroll up must unmute and clamp volume at 1.0")
         XCTAssertEqual(panel.frame, frameBeforeWheel)
 
-        // 3. Magnify pinch/spread resizes within [240, 65% width], locks aspect, pins outer corner, never resizes the WKWebView (#910).
-        let topLeftOriginBeforePinch = CGPoint(x: panel.frame.minX, y: panel.frame.maxY)
+        // 3. (2026-12-12) A pinch does nothing (pinch-to-resize was removed). A resize stays within [240, 65% width],
+        // locks aspect, pins the outer corner and never resizes the WKWebView (#910).
+        let frameBeforePinch = panel.frame
         if let grow = makeMagnifyEvent(0.6, at: panelCenter, in: panel) {
             panel.sendEvent(grow)
-        } else {
-            panel.resizeViewport(width: 576)
+            XCTAssertEqual(panel.frame, frameBeforePinch, "A pinch doesn't resize the panel")
         }
+        let topLeftOriginBeforePinch = CGPoint(x: panel.frame.minX, y: panel.frame.maxY)
+        panel.resizeViewport(width: 576)
         let maxAllowedWidth = MiniplayerResizeMath.maxViewportWidth(aspectRatio: panel.videoAspectRatio, visibleFrame: visibleFrame)
         let grownWidth = panel.viewportContainer.bounds.width
         XCTAssertGreaterThan(grownWidth, MiniplayerPanel.defaultViewportWidth + 50)
@@ -362,35 +359,15 @@ extension MediaE2ETests {
         )
         XCTAssertEqual(panel.frame.minX, topLeftOriginBeforePinch.x, accuracy: 1.0, "Top-left corner minX stays pinned during resize")
         XCTAssertEqual(panel.frame.maxY, topLeftOriginBeforePinch.y, accuracy: 1.0, "Top-left corner maxY stays pinned during resize")
-        XCTAssertEqual(wv.frame.size, paneSize, "A pinch resizes the panel, never the web view (it keeps its pane size)")
+        XCTAssertEqual(wv.frame.size, paneSize, "A resize changes the panel, never the web view (it keeps its pane size)")
 
         // Shrink below 240 clamps to 240; grow huge clamps to 65% visibleFrame width (or height bound).
-        if let shrink = makeMagnifyEvent(-0.85, at: panelCenter, in: panel) {
-            panel.sendEvent(shrink)
-            XCTAssertEqual(panel.viewportContainer.bounds.width, 240, accuracy: 1.0)
-        }
-        // Big enough to pass the cap from 240 on any screen (a 5120-wide display's cap is past 240 x 5).
-        let hugeGrowAmount = max(4.0, Double(maxAllowedWidth / MiniplayerResizeMath.minViewportWidth) * 2)
-        if let hugeGrow = makeMagnifyEvent(hugeGrowAmount, at: panelCenter, in: panel) {
-            panel.sendEvent(hugeGrow)
-            XCTAssertEqual(panel.viewportContainer.bounds.width, maxAllowedWidth, accuracy: 1.0)
-        }
+        panel.resizeViewport(width: 100)
+        XCTAssertEqual(panel.viewportContainer.bounds.width, 240, accuracy: 1.0)
+        panel.resizeViewport(width: maxAllowedWidth * 3)
+        XCTAssertEqual(panel.viewportContainer.bounds.width, maxAllowedWidth, accuracy: 1.0)
         XCTAssertEqual(wv.frame.size, paneSize)
         // Reset back to comfortable size before dragging.
-        panel.resizeViewport(width: 360)
-
-        // Floating magnify (dockedCorner == nil) preserves cursor anchor inside visibleFrame.
-        panel.dockedCorner = nil
-        panel.setFrameOrigin(NSPoint(x: visibleFrame.minX + 350, y: visibleFrame.minY + 250))
-        let floatingAnchorLocal = NSPoint(x: panel.frame.width * 0.25, y: panel.frame.height * 0.75)
-        let floatingAnchorScreenBefore = panel.convertPoint(toScreen: floatingAnchorLocal)
-        if let floatGrow = makeMagnifyEvent(0.4, at: floatingAnchorLocal, in: panel) {
-            panel.sendEvent(floatGrow)
-            let newU = (floatingAnchorScreenBefore.x - panel.frame.minX) / panel.frame.width
-            let newV = (floatingAnchorScreenBefore.y - panel.frame.minY) / panel.frame.height
-            XCTAssertEqual(newU, 0.25, accuracy: 0.02)
-            XCTAssertEqual(newV, 0.75, accuracy: 0.02)
-        }
         panel.resizeViewport(width: 360)
         panel.snapToNearestCorner()
 
@@ -745,7 +722,7 @@ extension MediaE2ETests {
             XCTAssertEqual(size.width, MiniplayerResizeMath.minViewportWidth, accuracy: 0.01)
         }
 
-        // NaN, -Inf, +Inf proposed widths and non-finite anchorInScreen / currentFrame.
+        // NaN, -Inf, +Inf proposed widths and a non-finite currentFrame.
         let maxLandscape = MiniplayerResizeMath.maxViewportWidth(aspectRatio: 16.0 / 9.0, visibleFrame: validScreen)
         let nanWidthSize = MiniplayerResizeMath.clampedViewportSize(proposedWidth: .nan, aspectRatio: 16.0 / 9.0, visibleFrame: validScreen)
         XCTAssertEqual(nanWidthSize.width, MiniplayerResizeMath.minViewportWidth, accuracy: 0.01)
@@ -761,7 +738,6 @@ extension MediaE2ETests {
             proposedViewportWidth: 420,
             aspectRatio: 16.0 / 9.0,
             dockedCorner: nil,
-            anchorInScreen: CGPoint(x: CGFloat.nan, y: CGFloat.infinity),
             visibleFrame: validScreen
         )
         XCTAssertTrue(nanAnchorFrame.origin.x.isFinite && nanAnchorFrame.origin.y.isFinite)
@@ -826,7 +802,7 @@ extension MediaE2ETests {
         }
     }
 
-    func testMiniplayerAdversarialGesturesAndMultiMonitorSecondaryPinch() async throws {
+    func testMiniplayerAdversarialGesturesAndMultiMonitorSecondaryResize() async throws {
         _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
         registerLongVideoFixtureRoutes()
         AutoPictureInPicture.useNativePiP = false
@@ -931,39 +907,16 @@ extension MediaE2ETests {
         XCTAssertTrue(volAtOne)
         XCTAssertEqual(panel.frame, frameBeforeExtremeWheel)
 
-        // 3. handleMagnify with NaN, +Inf, and extreme negative (-2.0) magnification.
+        // 3. (2026-12-12) Pinch-to-resize was removed: any magnify (NaN, +Inf, extreme, or in the middle of a pan)
+        // leaves the size alone and never leaves a pan stuck.
         let frameBeforeBadMagnify = panel.frame
-        if let nanMag = makeMagnifyEvent(.nan, phase: .changed, at: panelCenter, in: panel) {
-            panel.sendEvent(nanMag)
-            XCTAssertEqual(panel.frame.width, frameBeforeBadMagnify.width, accuracy: 0.5, "NaN magnification must not shrink/corrupt panel")
+        for amount in [Double.nan, .infinity, -2.0, 0.6] {
+            if let mag = makeMagnifyEvent(amount, phase: .changed, at: panelCenter, in: panel) {
+                panel.sendEvent(mag)
+                XCTAssertEqual(panel.frame, frameBeforeBadMagnify, "A magnify of \(amount) doesn't touch the panel")
+            }
         }
-        if let infMag = makeMagnifyEvent(.infinity, phase: .changed, at: panelCenter, in: panel) {
-            panel.sendEvent(infMag)
-            XCTAssertEqual(panel.frame.width, frameBeforeBadMagnify.width, accuracy: 0.5, "+Inf magnification must not corrupt panel")
-        }
-        if let extremeNegMag = makeMagnifyEvent(-2.0, phase: .changed, at: panelCenter, in: panel) {
-            panel.sendEvent(extremeNegMag)
-            XCTAssertTrue(panel.frame.origin.x.isFinite && panel.frame.origin.y.isFinite)
-            XCTAssertGreaterThanOrEqual(panel.viewportContainer.bounds.width, MiniplayerResizeMath.minViewportWidth - 0.5)
-        }
-        panel.resizeViewport(width: 360)
-
-        // 4. Interleaved gestures & out-of-order phases never leave isDragging or isPinching stuck.
-        // 4a. scrollWheel during active magnify (isPinching == true)
-        if let magBegan = makeMagnifyEvent(0.05, phase: .began, at: panelCenter, in: panel),
-           let magEnded = makeMagnifyEvent(0, phase: .ended, at: panelCenter, in: panel)
-        {
-            panel.sendEvent(magBegan)
-            XCTAssertTrue(panel.isPinching)
-            sendTrackpad(dx: -40, dy: -40, phase: .began)
-            sendTrackpad(dx: -40, dy: -40, phase: .changed) // no .ended!
-            XCTAssertFalse(panel.isDragging, "scrollWheel during active pinch must not leave isDragging stuck")
-            panel.sendEvent(magEnded)
-            XCTAssertFalse(panel.isPinching)
-            XCTAssertFalse(panel.isDragging)
-        }
-
-        // 4b. magnify during active scrollWheel pan (isDragging == true)
+        // A pinch during a two-finger pan: the pan goes on and ends with its snap as usual.
         sendTrackpad(dx: 0, dy: 0, phase: .began)
         sendTrackpad(dx: -20, dy: -20, phase: .changed)
         XCTAssertTrue(panel.isDragging)
@@ -971,17 +924,16 @@ extension MediaE2ETests {
            let magChanged = makeMagnifyEvent(0.2, phase: .changed, at: panelCenter, in: panel),
            let magEnded = makeMagnifyEvent(0, phase: .ended, at: panelCenter, in: panel)
         {
+            let widthBefore = panel.frame.width
             panel.sendEvent(magBegan)
             panel.sendEvent(magChanged)
-            // (2026-12-09, #1081) A pinch takes over a pan (the fingers' first touch also reads as a scroll).
-            XCTAssertTrue(panel.isPinching, "A pinch during a pan takes over")
-            XCTAssertFalse(panel.isDragging, "…and the pan is abandoned without a snap")
             panel.sendEvent(magEnded)
-            XCTAssertFalse(panel.isPinching)
+            XCTAssertEqual(panel.frame.width, widthBefore, "The pinch doesn't resize")
+            XCTAssertTrue(panel.isDragging, "…and doesn't end the pan")
         }
         sendTrackpad(dx: 0, dy: 0, phase: .ended)
         XCTAssertFalse(panel.isDragging)
-        XCTAssertFalse(panel.isPinching)
+        XCTAssertNotNil(panel.dockedCorner, "The pan snapped to a corner")
 
         // 4c. Out-of-order scrollWheel phases: .changed without .began -> .ended, .ended/.cancelled without .began,
         // .mayBegin -> .cancelled, and coalesced [.began, .ended] / [.mayBegin, .cancelled].
@@ -999,7 +951,7 @@ extension MediaE2ETests {
         XCTAssertFalse(panel.isDragging)
 
         sendTrackpad(dx: 0, dy: 0, phase: .mayBegin)
-        XCTAssertFalse(panel.isDragging, "(2026-12-09, #1081) A touch alone doesn't start a pan (it blocked pinch)")
+        XCTAssertFalse(panel.isDragging, "(2026-12-09, #1081) A touch alone doesn't start a pan")
         sendTrackpad(dx: 0, dy: 0, phase: .cancelled)
         XCTAssertFalse(panel.isDragging)
         XCTAssertNotNil(panel.dockedCorner)
@@ -1009,7 +961,7 @@ extension MediaE2ETests {
         sendTrackpad(dx: 0, dy: 0, phase: .mayBeginAndCancelled)
         XCTAssertFalse(panel.isDragging, "Coalesced [.mayBegin, .cancelled] must finish pan cleanly")
 
-        // 5. Multi-monitor secondary screen pinch: docked on wider secondary monitor pins outer corner &
+        // 5. Multi-monitor secondary screen resize: docked on wider secondary monitor pins outer corner &
         // respects secondary monitor's visibleFrame (not primary screen's).
         // Larger than the primary in both directions, so its cap is larger whatever the primary is.
         let secondaryScreen = CGRect(x: primaryScreen.maxX, y: primaryScreen.minY + 40,
@@ -1033,13 +985,8 @@ extension MediaE2ETests {
         let primaryMaxAllowed = MiniplayerResizeMath.maxViewportWidth(aspectRatio: panel.videoAspectRatio, visibleFrame: primaryScreen)
         XCTAssertGreaterThan(secMaxAllowed, primaryMaxAllowed)
 
-        let secHugeGrowAmount = max(5.0, Double(secMaxAllowed / max(1, panel.viewportContainer.bounds.width)) * 2)
-        if let hugeGrow = makeMagnifyEvent(secHugeGrowAmount, phase: .changed, at: panelCenter, in: panel) {
-            panel.sendEvent(hugeGrow)
-        } else {
-            panel.resizeViewport(width: secMaxAllowed)
-        }
-        XCTAssertEqual(panel.viewportContainer.bounds.width, secMaxAllowed, accuracy: 1.0, "Pinch on secondary monitor must respect secondary monitor's 65% cap")
+        panel.resizeViewport(width: secMaxAllowed * 3)
+        XCTAssertEqual(panel.viewportContainer.bounds.width, secMaxAllowed, accuracy: 1.0, "A resize on the secondary monitor must respect its 65% cap")
         XCTAssertEqual(panel.frame.maxX, secPinnedMaxX, accuracy: 1.0, "Secondary monitor topRight maxX must stay pinned")
         XCTAssertEqual(panel.frame.maxY, secPinnedMaxY, accuracy: 1.0, "Secondary monitor topRight maxY must stay pinned")
         XCTAssertTrue(secondaryScreen.contains(panel.frame), "Resized panel must stay inside secondary monitor visibleFrame")

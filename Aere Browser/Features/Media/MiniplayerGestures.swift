@@ -4,7 +4,7 @@
 //
 //  Pure physics and geometry helpers for the floating MiniplayerPanel: 50 ms velocity buffer,
 //  multi-monitor throw projection and corner snapping, elastic screen-edge rubber-banding, and
-//  aspect-ratio-locked resize math with outer-corner pinning or cursor-anchor preservation.
+//  aspect-ratio-locked resize math with outer-corner pinning (or, floating, around the card's centre).
 //
 
 import CoreGraphics
@@ -303,30 +303,25 @@ nonisolated enum MiniplayerResizeMath {
         return CGSize(width: width, height: height)
     }
 
-    /// Computes the resized panel frame, pinning outer edges when docked or preserving the cursor anchor
-    /// when floating and clamping within `visibleFrame`.
+    /// Computes the resized panel frame, pinning outer edges when docked or keeping the centre when floating,
+    /// clamped within `visibleFrame`.
     static func resizedFrame(
         currentFrame: CGRect,
         proposedViewportWidth: CGFloat,
         aspectRatio: CGFloat,
         dockedCorner: MiniplayerCorner?,
-        anchorInScreen: CGPoint?,
         visibleFrame: CGRect,
         padding: CGFloat = MiniplayerSnapper.defaultPadding,
-        panelExtra: CGFloat = defaultPanelExtra,
-        clampsWidth: Bool = true
+        panelExtra: CGFloat = defaultPanelExtra
     ) -> CGRect {
         let safeExtra = (panelExtra.isFinite && panelExtra >= 0) ? panelExtra : defaultPanelExtra
-        // (#1608) A pinch's rubber band passes a width a little past the limits on purpose (`clampsWidth: false`).
-        let viewport = clampsWidth || !(proposedViewportWidth.isFinite && proposedViewportWidth > 1)
-            ? clampedViewportSize(
-                proposedWidth: proposedViewportWidth,
-                aspectRatio: aspectRatio,
-                visibleFrame: visibleFrame,
-                padding: padding,
-                panelExtra: safeExtra
-            )
-            : CGSize(width: proposedViewportWidth, height: max(1, proposedViewportWidth / clampedAspectRatio(aspectRatio)))
+        let viewport = clampedViewportSize(
+            proposedWidth: proposedViewportWidth,
+            aspectRatio: aspectRatio,
+            visibleFrame: visibleFrame,
+            padding: padding,
+            panelExtra: safeExtra
+        )
         let panelSize = CGSize(width: viewport.width + safeExtra, height: viewport.height + safeExtra)
         let hasFiniteCurrent = !currentFrame.isNull
             && currentFrame.origin.x.isFinite
@@ -357,50 +352,11 @@ nonisolated enum MiniplayerResizeMath {
             return clampedToVisibleFrame(CGRect(origin: origin, size: panelSize), visibleFrame: visibleFrame)
         }
 
-        let fallbackAnchor = CGPoint(x: safeCurrent.midX, y: safeCurrent.midY)
-        let anchor: CGPoint
-        if let anchorInScreen, anchorInScreen.x.isFinite, anchorInScreen.y.isFinite {
-            anchor = anchorInScreen
-        } else {
-            anchor = fallbackAnchor
-        }
-        let rawU = safeCurrent.width > 0 ? (anchor.x - safeCurrent.minX) / safeCurrent.width : 0.5
-        let rawV = safeCurrent.height > 0 ? (anchor.y - safeCurrent.minY) / safeCurrent.height : 0.5
-        let u = min(1, max(0, rawU.isFinite ? rawU : 0.5))
-        let v = min(1, max(0, rawV.isFinite ? rawV : 0.5))
         let proposedOrigin = CGPoint(
-            x: anchor.x - u * panelSize.width,
-            y: anchor.y - v * panelSize.height
+            x: safeCurrent.midX - panelSize.width / 2,
+            y: safeCurrent.midY - panelSize.height / 2
         )
         return clampedToVisibleFrame(CGRect(origin: proposedOrigin, size: panelSize), visibleFrame: visibleFrame)
-    }
-
-    // MARK: Rubber band (#1608)
-
-    /// How far past a limit the band lets the card go, as a share of that limit, and how stiff it is (the classic
-    /// `c·x·L / (L + c·x)`: follows the fingers at `c` near the limit, never reaches `L`).
-    static let bandBelowFraction: CGFloat = 0.12
-    static let bandAboveFraction: CGFloat = 0.08
-    static let bandStiffness: CGFloat = 0.55
-    /// The finger-driven (raw) width is kept within this many band lengths past a limit.
-    static let bandReachLengths: CGFloat = 2
-
-    static func band(_ excess: CGFloat, length: CGFloat) -> CGFloat {
-        guard excess > 0, length > 0, excess.isFinite else { return 0 }
-        return bandStiffness * excess * length / (length + bandStiffness * excess)
-    }
-
-    /// The width shown for a raw (finger-driven) width: itself inside the limits, rubber-banded past them.
-    static func rubberBanded(_ raw: CGFloat, minWidth: CGFloat, maxWidth: CGFloat) -> CGFloat {
-        guard raw.isFinite else { return minWidth }
-        if raw < minWidth { return minWidth - band(minWidth - raw, length: minWidth * bandBelowFraction) }
-        if raw > maxWidth { return maxWidth + band(raw - maxWidth, length: maxWidth * bandAboveFraction) }
-        return raw
-    }
-
-    static func rubberBandReach(minWidth: CGFloat, maxWidth: CGFloat) -> (low: CGFloat, high: CGFloat) {
-        (minWidth - minWidth * bandBelowFraction * bandReachLengths,
-         maxWidth + maxWidth * bandAboveFraction * bandReachLengths)
     }
 
     static func clampedToVisibleFrame(_ frame: CGRect, visibleFrame: CGRect) -> CGRect {

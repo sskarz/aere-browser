@@ -72,18 +72,9 @@ enum AereMotion {
         static let easelZoom: TimeInterval = 0.12
         /// The "copied" toast's fade (it stays 1.6 s; that is reading time, not a transition).
         static let toastFade: TimeInterval = 0.20
-        // Miniplayer pinch (#1608)
-        /// The card springing back to its smallest / largest size after a pinch past it.
-        static let miniplayerPinchSettle: TimeInterval = 0.18
-        /// A pinch whose touches stopped mid-move coasting on and slowing to rest.
-        static let miniplayerPinchCoast: TimeInterval = 0.24
         // Safety nets (not visible lengths)
         /// How long after its length a run that never ticks (occluded window) is forced to land.
         static let safetyMargin: TimeInterval = 0.1
-        /// (#1608) No touch for this long while a background pinch moved fast: macOS took the pinch away, it coasts.
-        static let miniplayerTouchGap: TimeInterval = 0.05
-        /// (#1608) A two-finger pan this recent when a pinch starts was the fingers landing: its movement is given back.
-        static let miniplayerPinchPanGrace: TimeInterval = 0.3
 
         /// Every visible transition length (tests: all ≤ `cap`).
         static let all: [(name: String, seconds: TimeInterval)] = [
@@ -97,7 +88,6 @@ enum AereMotion {
             ("peekOut", peekOut), ("findBarIn", findBarIn), ("findBarOut", findBarOut),
             ("captureIn", captureIn), ("captureOut", captureOut),
             ("settingsTab", settingsTab), ("toastFade", toastFade), ("easelZoom", easelZoom),
-            ("miniplayerPinchSettle", miniplayerPinchSettle), ("miniplayerPinchCoast", miniplayerPinchCoast),
         ]
         /// No transition is longer than this.
         static let cap: TimeInterval = 0.25

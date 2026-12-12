@@ -914,7 +914,7 @@ final class Workspace {
         switch item.section {
         case .today:
             if item.kind == .folder {
-                deleteFolder(id)  // (Tidy Tabs) Closing a Today folder row never closes its tabs.
+                deleteFolder(id)  // Closing a folder deletes it with everything in it (as Delete Folder does).
                 return
             }
             if item.kind == .easel || item.kind == .note {
@@ -1358,8 +1358,170 @@ final class Workspace {
         notify()
     }
 
-    /// Deletes a folder; its contents move up to the folder's parent, in the folder's place.
-    func deleteFolder(_ id: UUID) {
+    /// Folders whose `restoreFolder` is running (it awaits the store before it puts anything back).
+    private var restoringFolders: Set<UUID> = []
+
+    /// The items inside a folder, any depth, parents before children (the folder itself not included).
+    func itemsInside(folder id: UUID) -> [SidebarItem] {
+        guard let folder = items[id], folder.kind == .folder else { return [] }
+        return Array(folderTree(folder).dropFirst())
+    }
+
+    /// The folder, then everything in it depth-first, in sidebar order.
+    private func folderTree(_ folder: SidebarItem) -> [SidebarItem] {
+        var tree: [SidebarItem] = []
+        func collect(_ item: SidebarItem) {
+            tree.append(item)
+            guard item.kind == .folder else { return }
+            for child in ordered(items.values.filter { $0.parentID == item.id }) { collect(child) }
+        }
+        collect(folder)
+        return tree
+    }
+
+    /// Deletes a folder and everything in it: its tabs close, folders inside go too, and an Easel or a note goes to
+    /// the archive (kept there for 30 days, `ArchivePolicy.retention`). Returns what `restoreFolder` needs to put it all
+    /// back (Undo, ⇧⌘T). A live folder's feed rows go for good (they come from its feed); the user's own items in or
+    /// around it are kept for Undo, and a live folder comes back as a plain folder holding them.
+    /// (Owner's call 2026-12-12: deleting a folder used to move its contents up a level, which left Tidy Tabs' folders'
+    /// tabs behind. "Remove Folder, Keep Tabs" (`ungroupFolder`) still does that.)
+    @discardableResult
+    func deleteFolder(_ id: UUID) -> DeletedFolder? {
+        guard let folder = items[id], folder.kind == .folder else { return nil }
+        var tree = folderTree(folder)
+        for item in tree where item.kind == .folder { liveFolders.willDelete(folder: item.id) }
+        tree.removeAll { items[$0.id] == nil }  // a live folder's feed rows are gone already
+        var rows: [DeletedFolder.Row] = []
+        var deleted: [UUID] = []
+        for item in tree {
+            var record = item.record
+            var archived = false
+            var keptEasel: EaselRecord?
+            var keptNote: NoteRecord?
+            switch item.kind {
+            case .tab:
+                record.interactionState = item.tab?.captureInteractionState() ?? item.interactionState
+                if item.section == .today, let shown = item.tab?.state.url { record.url = shown.absoluteString }
+                if let title = item.tab?.state.title, !title.isEmpty { record.title = title }
+                item.tab?.close()
+                item.tab = nil
+                deleted.append(item.id)
+            case .easel, .note:
+                if let store {
+                    // Like closing a Today Easel or note: the row goes to the archive, the content stays in the store.
+                    store.archive(ArchivedTabRecord(id: item.id, profileID: item.profileID, spaceID: item.spaceID, url: nil,
+                                                    title: item.title, interactionState: nil, archivedAt: Date(),
+                                                    lastActiveAt: item.lastActiveAt, kind: item.kind.rawValue))
+                    archived = true
+                } else {
+                    // No store to archive into: the content goes with the snapshot, for Undo.
+                    keptEasel = easels[item.id]
+                    keptNote = noteStored[item.id]
+                    deleted.append(item.id)
+                }
+                forgetContent(item.id)
+                easelDamage[item.id] = nil
+            case .folder:
+                deleted.append(item.id)
+            }
+            rows.append(DeletedFolder.Row(record: record, archived: archived, easel: keptEasel, note: keptNote))
+            items[item.id] = nil
+        }
+        store?.deleteItems(deleted)
+        // (#803) The gap it leaves in its container stays.
+        notify()
+        return rows.isEmpty ? nil : DeletedFolder(rows: rows)
+    }
+
+    /// Puts a deleted folder back where it was with everything that was in it (Undo, ⇧⌘T): tabs reopen unloaded with
+    /// their back/forward lists, Easels and notes come back out of the archive. Something restored from the archive
+    /// meanwhile (or expired) stays where it is now. Nil when the folder can't come back (it's back already, or its
+    /// Space or profile is gone).
+    @discardableResult
+    func restoreFolder(_ deleted: DeletedFolder) async -> SidebarItem? {
+        // (Review) One restore of a folder at a time: Undo and ⇧⌘T at once must not split its rows between them.
+        guard let first = deleted.rows.first, items[first.record.id] == nil,
+              restoringFolders.insert(first.record.id).inserted else { return nil }
+        defer { restoringFolders.remove(first.record.id) }
+        // (Review) Every store read first; then everything goes in at once below, with no suspension point between the
+        // checks and the inserts, so a quit or `pruneEmptyTodayFolders` can't run in the middle and orphan rows.
+        enum Taken { case easel(ArchivedTabRecord, EaselRecord), note(ArchivedTabRecord, NoteRecord) }
+        var taken: [UUID: Taken] = [:]
+        if let store {
+            for row in deleted.rows where row.archived {
+                guard let archived = await store.takeArchivedTab(row.record.id) else { continue }
+                if row.record.kind == .easel {
+                    if let stored = await store.storedEasel(row.record.id) { taken[row.record.id] = .easel(archived, stored) }
+                    else { store.archive(archived) }
+                } else {
+                    if let stored = await store.storedNote(row.record.id) { taken[row.record.id] = .note(archived, stored) }
+                    else { store.archive(archived) }
+                }
+            }
+        }
+        func giveBack(_ ids: some Sequence<UUID>) {
+            for id in ids {
+                switch taken[id] {
+                case .easel(let archived, _), .note(let archived, _): store?.archive(archived)
+                case nil: break
+                }
+            }
+        }
+        guard items[first.record.id] == nil, profile(first.record.profileID) != nil,
+              first.record.spaceID.map({ space($0) != nil }) ?? true else {
+            giveBack(taken.keys)
+            return nil
+        }
+        var restored: [SidebarItem] = []
+        var restoredIDs: Set<UUID> = []
+        for row in deleted.rows {
+            var record = row.record
+            if record.id == first.record.id {
+                // Its own parent folder went meanwhile: it comes back at the top level.
+                if let parentID = record.parentID, items[parentID]?.kind != .folder { record.parentID = nil }
+            } else {
+                guard let parentID = record.parentID, restoredIDs.contains(parentID) else {
+                    giveBack([record.id])
+                    continue
+                }
+            }
+            if row.archived {
+                switch taken[record.id] {
+                case .easel(_, let stored):
+                    easels[record.id] = stored
+                    if stored.damagedDocument != nil { easelDamage[record.id] = EaselDamage() }
+                case .note(_, let stored):
+                    noteStored[record.id] = stored
+                case nil:
+                    continue  // restored from the archive meanwhile, or expired
+                }
+            } else if let easel = row.easel {
+                easels[record.id] = easel
+            } else if let note = row.note {
+                noteStored[record.id] = note
+            }
+            guard items[record.id] == nil else { continue }
+            let item = SidebarItem(record: record)
+            item.savedPlacement = nil
+            items[item.id] = item
+            restored.append(item)
+            restoredIDs.insert(item.id)
+        }
+        guard let root = restored.first, root.id == first.record.id else { return nil }
+        // Back in its old place among what is there now.
+        let index = siblings(of: root).filter { $0 !== root && $0.sortOrder < root.sortOrder }.count
+        place(root, at: index)  // the folder's row first, then the rows inside it
+        save(Array(restored.dropFirst()))
+        for item in restored where item.kind == .tab && item.interactionState != nil {
+            store?.saveInteractionState(item.interactionState, for: item.id)
+        }
+        notify()
+        return root
+    }
+
+    /// Removes only the folder; what was in it moves up to the folder's parent, in the folder's place ("Remove Folder,
+    /// Keep Tabs").
+    func ungroupFolder(_ id: UUID) {
         guard let folder = items[id], folder.kind == .folder else { return }
         liveFolders.willDelete(folder: id)
         var list = siblings(of: folder)
