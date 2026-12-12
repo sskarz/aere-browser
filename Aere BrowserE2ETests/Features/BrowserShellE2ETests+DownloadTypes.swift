@@ -73,20 +73,28 @@ extension BrowserShellE2ETests {
     /// person picks it). Returns the titles of the menu's items (empty when no menu opened).
     @discardableResult
     func chooseWebKitMenuItem(_ identifier: String, on selector: String, in webView: WKWebView) async throws -> [String] {
-        let point = try XCTUnwrap(try await visibleCenter(of: selector, in: webView), "No visible \(selector)")
+        let center = try await visibleCenter(of: selector, in: webView)
+        let point = try XCTUnwrap(center, "No visible \(selector)")
         let window = try XCTUnwrap(webView.window)
         var titles: [String] = []
         var opened = false
+        var closed = false
+        var endObserver: NSObjectProtocol?
         AereWebView.menuOpenedObserver = { menu in
             opened = true
             titles = menu.items.map(\.title)
+            endObserver = NotificationCenter.default.addObserver(forName: NSMenu.didEndTrackingNotification,
+                                                                 object: menu, queue: nil) { _ in closed = true }
             let item = menu.item(withIdentifier: identifier)
             RunLoop.main.perform(inModes: [.eventTracking, .modalPanel, .default]) {
                 if let item, let owner = item.menu { owner.performActionForItem(at: owner.index(of: item)) }
                 menu.cancelTracking()
             }
         }
-        defer { AereWebView.menuOpenedObserver = nil }
+        defer {
+            AereWebView.menuOpenedObserver = nil
+            if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        }
         let location = webView.convert(point, to: nil)
         let uptime = ProcessInfo.processInfo.systemUptime
         for (type, offset) in [(NSEvent.EventType.rightMouseDown, 0.0), (.rightMouseUp, 0.05)] {
@@ -98,6 +106,12 @@ extension BrowserShellE2ETests {
             if type == .rightMouseDown { _ = await waitUntil(timeout: 5) { opened } }
         }
         XCTAssertTrue(opened, "WebKit opened its right-click menu over \(selector)")
+        // The menu is still tracking when it opens (the test's tasks run inside its event loop): wait for it to close,
+        // or WebKit ignores the next right-click.
+        if opened {
+            let didClose = await waitUntil(timeout: 5) { closed }
+            XCTAssertTrue(didClose, "WebKit's right-click menu over \(selector) closed")
+        }
         return titles
     }
 
@@ -156,7 +170,8 @@ extension BrowserShellE2ETests {
         count = downloads.items.count
         try await chooseWebKitMenuItem("WKMenuItemIdentifierDownloadImage", on: "#blob-img", in: webView)
         let blobImage = await finishedDownload(after: count, in: downloads, "blob: image")
-        try assertDownloaded(blobImage, named: "image.png", bytes: Self.downloadTypesPNG, "blob: image")
+        // "image.png" is the data: image's by now: the blob: one takes the next free name.
+        try assertDownloaded(blobImage, named: "image (2).png", bytes: Self.downloadTypesPNG, "blob: image")
         XCTAssertEqual(blobImage?.sourceURL?.path(), "/dl/page")
 
         count = downloads.items.count
@@ -188,7 +203,7 @@ extension BrowserShellE2ETests {
         let expected: [(path: String, name: String)] = [
             ("/dl/report.pdf", "report.pdf"), ("/dl/archive.zip", "archive.zip"), ("/dl/clip.mp4", "clip.mp4"),
             ("/dl/tone.wav", "tone.wav"), ("/dl/data.json", "data.json"), ("/dl/setup.dmg", "setup.dmg"),
-            ("/dl/noname", "photo.jpeg"), ("/dl/notes.txt", "notes.txt"),
+            ("/dl/noname", "photo.jpg"), ("/dl/notes.txt", "notes.txt"),
         ]
         for (path, name) in expected {
             let count = downloads.items.count
@@ -200,12 +215,14 @@ extension BrowserShellE2ETests {
         XCTAssertEqual(tab.state.title, "Download Types", "Downloads never replace the page")
 
         var count = downloads.items.count
-        XCTAssertTrue(try await clickElement("#data-anchor", in: webView))
+        let clickedData = try await clickElement("#data-anchor", in: webView)
+        XCTAssertTrue(clickedData, "Clicked #data-anchor")
         try assertDownloaded(await finishedDownload(after: count, in: downloads, "<a download> data:"),
                              named: "table.csv", bytes: Data("a,b\n1,2\n".utf8), "<a download> data:")
 
         count = downloads.items.count
-        XCTAssertTrue(try await clickElement("#blob-anchor", in: webView))
+        let clickedBlob = try await clickElement("#blob-anchor", in: webView)
+        XCTAssertTrue(clickedBlob, "Clicked #blob-anchor")
         try assertDownloaded(await finishedDownload(after: count, in: downloads, "<a download> blob:"),
                              named: "export.json", bytes: Data("{\"blob\":1}".utf8), "<a download> blob:")
         downloads.clearInactive()

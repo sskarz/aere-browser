@@ -299,9 +299,6 @@ final class DownloadCenter: NSObject {
         return name
     }
 
-    /// `directory/filename`, or `filename (2).ext`, `(3)`… if that name is taken on disk or by a download in
-    /// progress. The name is sanitized first (`sanitizedFilename`), and the result is checked to be a direct
-    /// child of `directory`.
     /// The name a download is saved under: WebKit's suggestion, with two fixes. A `data:` or `blob:` file (a Google
     /// Images thumbnail, a page-made export) has no name of its own and WebKit calls it "Unknown": it becomes "image"
     /// (or "download"). A name without an extension gets the one its type has ("photo" served as image/jpeg is
@@ -323,6 +320,9 @@ final class DownloadCenter: NSObject {
         return name.isEmpty ? "download" : name
     }
 
+    /// `directory/filename`, or `filename (2).ext`, `(3)`… if that name is taken on disk or by a download in
+    /// progress. The name is sanitized first (`sanitizedFilename`), and the result is checked to be a direct
+    /// child of `directory`.
     nonisolated static func uniqueDestination(for suggested: String, in directory: URL,
                                               reserved: Set<String> = []) -> URL {
         let name = sanitizedFilename(suggested)
