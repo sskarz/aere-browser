@@ -127,4 +127,85 @@ final class FolderTabReopenE2ETests: AereE2ETestCase {
         XCTAssertNil(back.parentID)
         XCTAssertEqual(workspace.todayTree(in: space, visibleOnly: false).first?.item.id, back.id)
     }
+
+    func testAFolderEmptiedByAnArchiveComesBackWithTheTab() async throws {
+        _ = relaunchSession(storageID: UUID(), arguments: light)
+        let browser = try browser
+        let workspace = browser.workspace
+        let space = browser.currentSpace
+        let made = try await makeFolder(in: browser)
+
+        // Close one tab while the folder still holds others; then the rest are archived (as auto-archive does), which
+        // takes the emptied folder away without this window closing anything.
+        browser.closeTab(id: made.tabs[0])
+        XCTAssertNotNil(workspace.items[made.folder])
+        for id in made.tabs.dropFirst() { workspace.archive(id) }
+        XCTAssertNil(workspace.items[made.folder], "The emptied folder goes")
+
+        let reopened = await reopen(browser)
+        let back = try XCTUnwrap(reopened)
+        XCTAssertEqual(back.parentID, made.folder, "The folder comes back with the tab")
+        XCTAssertEqual(workspace.items[made.folder]?.title, "Box")
+        XCTAssertEqual(workspace.items[made.folder]?.section, .today)
+        XCTAssertEqual(order(in: made.folder, browser), [made.tabs[0]])
+        _ = space
+    }
+
+    func testAFolderNameTakenSinceGetsANumber() async throws {
+        _ = relaunchSession(storageID: UUID(), arguments: light)
+        let browser = try browser
+        let workspace = browser.workspace
+        let space = browser.currentSpace
+        let made = try await makeFolder(in: browser)
+        for id in made.tabs { browser.closeTab(id: id) }
+        XCTAssertNil(workspace.items[made.folder])
+        let other = try await openTabAndWait(fixtureURL("/form"))
+        let newBox = workspace.newTodayFolder(in: space, containing: other.id, name: "Box")
+        XCTAssertEqual(newBox.title, "Box")
+
+        let reopened = await reopen(browser)
+        let back = try XCTUnwrap(reopened)
+        XCTAssertEqual(back.parentID, made.folder)
+        XCTAssertEqual(workspace.items[made.folder]?.title, "Box 2", "Two folders never share a name")
+        XCTAssertEqual(workspace.items[newBox.id]?.title, "Box")
+    }
+
+    func testADeletedFolderComesBackFirstThenItsClosedTabInsideIt() async throws {
+        _ = relaunchSession(storageID: UUID(), arguments: light)
+        let browser = try browser
+        let workspace = browser.workspace
+        let made = try await makeFolder(in: browser)
+
+        browser.closeTab(id: made.tabs[0])
+        browser.deleteFolder(made.folder)
+        XCTAssertNil(workspace.items[made.folder])
+
+        // ⇧⌘T: the folder comes back with what it held when deleted; ⇧⌘T again: the tab closed before goes back in.
+        browser.reopenClosedTab()
+        await browser.waitForReopens()
+        XCTAssertEqual(order(in: made.folder, browser), [made.tabs[1], made.tabs[2]])
+        let reopened = await reopen(browser)
+        let back = try XCTUnwrap(reopened)
+        XCTAssertEqual(back.parentID, made.folder)
+        XCTAssertEqual(order(in: made.folder, browser), made.tabs, "Back at its old place")
+    }
+
+    func testReopeningInAnotherSpaceOpensTheTabLooseThere() async throws {
+        _ = relaunchSession(storageID: UUID(), arguments: light)
+        let browser = try browser
+        let workspace = browser.workspace
+        let home = browser.currentSpace
+        let made = try await makeFolder(in: browser)
+        let other = try workspace.createSpace(name: "Elsewhere", theme: .blue, profileID: home.profileID)
+
+        browser.closeTab(id: made.tabs[1])
+        browser.switchToSpace(other.id)
+        XCTAssertEqual(browser.currentSpaceID, other.id)
+        let reopened = await reopen(browser)
+        let back = try XCTUnwrap(reopened)
+        XCTAssertNil(back.parentID, "Opens loose in the Space in front")
+        XCTAssertEqual(back.spaceID, other.id)
+        XCTAssertEqual(workspace.todayTree(in: other, visibleOnly: false).first?.item.id, back.id)
+        XCTAssertEqual(order(in: made.folder, browser), [made.tabs[0], made.tabs[2]], "The folder is left as it was")
+    }
 }

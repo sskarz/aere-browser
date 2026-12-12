@@ -73,8 +73,8 @@ struct ClosedItemsStack: Equatable {
 }
 
 /// Where a closed Today tab sat inside a folder, so ⇧⌘T puts it back in that folder at the same place
-/// (`Workspace.reopenTab(url:at:in:)`). Plain values: if the folder moved away (another Space, Pinned) or was removed
-/// on purpose, the tab comes back at the top of Today as any closed tab does.
+/// (`Workspace.reopenTab(url:at:in:)`, which also brings back a folder that went because it emptied). Plain values: if
+/// the folder moved to Pinned or was removed on purpose, the tab comes back at the top of Today as any closed tab does.
 struct ClosedTabSpot: Equatable {
     /// The closed tab's own id: it comes back under it, so the spots of tabs closed around it still find it.
     var itemID: UUID
@@ -85,9 +85,6 @@ struct ClosedTabSpot: Equatable {
     /// The rows right before and after it in the folder: it goes back between them when they are still there.
     var previousID: UUID?
     var nextID: UUID?
-    /// The folder itself, when closing its last tab took the emptied folder away (`pruneEmptyTodayFolders`): it comes
-    /// back with the tab. Nil when the folder outlived the close (then a folder gone later was removed on purpose).
-    var prunedFolder: SidebarItemRecord?
 }
 
 /// A deleted sidebar folder and everything that was in it, the folder first and parents before children, so Undo or

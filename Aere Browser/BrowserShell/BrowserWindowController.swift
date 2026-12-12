@@ -445,10 +445,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             easelCanvases[id] = nil
         }
         if item.kind == .note { releaseNoteEditor(id) }  // (M14) pending edits are saved before the note is archived
-        // A tab in a folder remembers its spot (and the folder, should its close take the emptied folder away) so
-        // ⇧⌘T puts it back there.
-        var spot = workspace.closedTabSpot(of: item)
-        let folderRecord = spot.flatMap { workspace.items[$0.folderID]?.record }
+        // A tab in a folder remembers its spot so ⇧⌘T puts it back there.
+        let spot = workspace.closedTabSpot(of: item)
         let closedURL = item.kind == .tab && item.section == .today ? item.tab?.state.url ?? item.url : nil
         if selectedItemID == id {
             selectedItemID = fallbackSelection(closing: item)
@@ -456,7 +454,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
         workspace.closeItem(id)
         if let url = closedURL {
-            if let folderID = spot?.folderID, workspace.items[folderID] == nil { spot?.prunedFolder = folderRecord }
             closedItems.push(.tab(url: url, spot: spot), profileID: item.profileID)
         }
         if item.kind != .tab {
