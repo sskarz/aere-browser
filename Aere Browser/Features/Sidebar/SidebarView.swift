@@ -956,9 +956,13 @@ final class ChromeHeaderView: NSView {
         forwardButton.isEnabled = canGoForward
         reloadStopButton.isEnabled = hasPage || loading
         reloadStopButton.glyph = loading ? .stop : .reload
-        reloadStopButton.setAccessibilityLabel(loading ? "Stop" : "Reload")
-        reloadStopButton.setAccessibilityValue(loading ? "stop" : "reload")
-        reloadStopButton.toolTip = loading ? "Stop" : "Reload (⌘R)"
+        // (Shell memory) Only on a change: this runs on every tab switch and every change of the tab's navigation state.
+        let label = loading ? "Stop" : "Reload"
+        if reloadStopButton.accessibilityLabel() != label { reloadStopButton.setAccessibilityLabel(label) }
+        let value = loading ? "stop" : "reload"
+        if reloadStopButton.accessibilityValue() as? String != value { reloadStopButton.setAccessibilityValue(value) }
+        let tip = loading ? "Stop" : "Reload (⌘R)"
+        if reloadStopButton.toolTip != tip { reloadStopButton.toolTip = tip }
     }
 
     override func layout() {

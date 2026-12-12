@@ -166,16 +166,25 @@ final class AddressPillView: ScribbleDrawnView {
             label.textColor = (host.isEmpty ? AereTheme.Swatch.inkSecondary : AereTheme.Swatch.ink).nsColor
         }
         // (M7) Never expose a URL's user:password, even to accessibility clients.
-        setAccessibilityValue(url.map(URLDisplay.withoutCredentials)?.absoluteString ?? "")
+        // (Shell memory) Everything below is set only when it differs: the binding re-runs on every progress tick of a
+        // load (estimatedProgress), and each set re-registered the tooltip or posted an accessibility change for
+        // nothing; only the progress line needs those ticks.
+        let urlValue = url.map(URLDisplay.withoutCredentials)?.absoluteString ?? ""
+        if accessibilityValue() as? String != urlValue { setAccessibilityValue(urlValue) }
         indicator.mode = loading ? .working : .still
-        indicator.setAccessibilityValue(loading ? "loading" : "idle")
+        let indicatorValue = loading ? "loading" : "idle"
+        if indicator.accessibilityValue() as? String != indicatorValue { indicator.setAccessibilityValue(indicatorValue) }
         securityGlyph.glyph = security == .secure ? .lock : .openLock
-        securityGlyph.isHidden = security == .none
+        if securityGlyph.isHidden != (security == .none) { securityGlyph.isHidden = security == .none }
         securityGlyph.tint = security == .notSecure ? .warningText : .inkSecondary
-        securityGlyph.setAccessibilityValue(security.rawValue)
+        if securityGlyph.accessibilityValue() as? String != security.rawValue {
+            securityGlyph.setAccessibilityValue(security.rawValue)
+        }
         let fellBackLabel = "Not secure — this site doesn't offer HTTPS"
-        securityGlyph.setAccessibilityLabel(security == .secure ? "Secure connection" : (fellBack ? fellBackLabel : "Not secure"))
-        securityGlyph.toolTip = security != .secure && fellBack ? fellBackLabel : nil
+        let securityLabel = security == .secure ? "Secure connection" : (fellBack ? fellBackLabel : "Not secure")
+        if securityGlyph.accessibilityLabel() != securityLabel { securityGlyph.setAccessibilityLabel(securityLabel) }
+        let securityTip = security != .secure && fellBack ? fellBackLabel : nil
+        if securityGlyph.toolTip != securityTip { securityGlyph.toolTip = securityTip }
         let captionApplies = security == .notSecure && Self.captionApplies(to: url)
         if captionApplies != isNotSecure || fellBack != httpsFellBack {
             isNotSecure = captionApplies
@@ -265,8 +274,23 @@ final class AddressPillView: ScribbleDrawnView {
     override func mouseEntered(with event: NSEvent) { isHovering = true }
     override func mouseExited(with event: NSEvent) { isHovering = false }
 
+    /// What the label was last fitted to (host, developer path, developer face, label width): the same inputs give
+    /// the same text and tooltip, so a progress tick of a load doesn't measure the host again (`URLDisplay.shortened`
+    /// measures a candidate per dropped label) or re-register the tooltip.
+    private var lastFit: FitInputs?
+
+    private struct FitInputs: Equatable {
+        let host: String
+        let path: String
+        let developer: Bool
+        let width: CGFloat
+    }
+
     /// Puts the host in the label, dropping leading labels until it fits the label's width.
     private func fitLabel() {
+        let inputs = FitInputs(host: fullHost, path: devPath, developer: isDeveloper, width: label.frame.width)
+        if let lastFit, lastFit == inputs { return }
+        lastFit = inputs
         guard !fullHost.isEmpty else {
             label.stringValue = "Search or enter address"
             toolTip = nil
@@ -672,14 +696,17 @@ final class TabRowView: ScribbleDrawnView, SidebarDraggable {
             titleLabel.textColor = (hibernated ? AereTheme.Swatch.inkSecondary : AereTheme.Swatch.ink).nsColor
         }
         isHibernated = hibernated
-        setAccessibilityLabel(title)
+        // (Shell memory) Label and tooltip only when they change: the binding re-runs for every change of the tab's
+        // state (a load's URL, title, loading flag, icon, sound), and a tooltip set re-registers it with AppKit.
+        if accessibilityLabel() != title { setAccessibilityLabel(title) }
         badgeLetter = letter
         isLoading = loading
         loadingMark.isHidden = !loading
         // (M17) Only a loading row's mark animates: a hidden `.working` mark still held a display link (#260).
         let mode: AereBrowserMarkView.Mode = loading ? .working : .still
         if loadingMark.mode != mode { loadingMark.mode = mode }
-        toolTip = tab.state.url.map(URLDisplay.withoutCredentials)?.absoluteString
+        let tip = tab.state.url.map(URLDisplay.withoutCredentials)?.absoluteString
+        if toolTip != tip { toolTip = tip }
     }
 
     private func updateCloseVisibility() {
