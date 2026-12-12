@@ -552,7 +552,7 @@ final class RealTidyTabsQualityE2ETests: AereE2ETestCase {
             return
         }
         XCTAssertGreaterThan(groups, 0)
-        XCTAssertEqual(try controller.selectedItemID, tabs[3].id)
+        XCTAssertEqual(controller.selectedItemID, tabs[3].id)
         tidyLog("M16-TIDY suite=endToEnd valid=1/1 groups=\(groups) grouped=\(grouped) calls=\(controller.tidy.lastCalls)")
         controller.undoTidy()
         XCTAssertEqual(try todaySnapshot(), before)

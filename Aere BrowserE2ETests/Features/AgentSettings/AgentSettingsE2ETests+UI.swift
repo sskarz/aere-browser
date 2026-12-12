@@ -69,10 +69,6 @@ extension AgentSettingsE2ETests {
         try XCTUnwrap(driver.findView(identifier: "aere.settings.page.agents", in: window) as? AgentsSettingsPageView)
     }
 
-    func press(_ id: String, in window: NSWindow, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertTrue(driver.pressElement(identifier: id, in: window), "Press \(id)", file: file, line: line)
-    }
-
     func pause(_ seconds: TimeInterval) async {
         try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
     }
@@ -734,14 +730,12 @@ extension AgentSettingsE2ETests {
 
     // MARK: Onboarding row
 
-    /// The onboarding row: off by default, a note that says what it does, and Agents + Settings only on finishing with
-    /// the toggle on.
+    /// The onboarding row: off by default, a note that says what it does, and Agents on only on finishing with the toggle
+    /// on (Settings doesn't open since 2026-12-12).
     ///
     /// Guards: #1511.
     func testOnboardingRowBehaviour() async throws {
         relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
-        var opened = 0
-        AgentSettingsHooks.openAgentsSettings = { opened += 1 }
         func host(_ row: AgentsOnboardingRow) -> NSWindow {
             let height = row.height(forWidth: 420)
             row.view.frame = NSRect(x: 0, y: 0, width: 420, height: height)
@@ -768,19 +762,19 @@ extension AgentSettingsE2ETests {
         // Finished with the toggle off, or skipped with it on: nothing happens.
         row.onboardingDidFinish(completed: true)
         XCTAssertFalse(AereSettings.shared.agentsEnabled)
-        XCTAssertEqual(opened, 0)
+        XCTAssertTrue(!(AereAppController.shared.settingsController?.window?.isVisible ?? false), "No Settings window")
         press("aere.onboarding.agentsToggle", in: window)
         XCTAssertTrue(row.isOn)
         XCTAssertEqual(agentValue("aere.onboarding.agentsToggle", in: window), "on")
         row.onboardingDidFinish(completed: false)
         XCTAssertFalse(AereSettings.shared.agentsEnabled, "Skipping onboarding turns nothing on")
-        XCTAssertEqual(opened, 0)
+        XCTAssertTrue(!(AereAppController.shared.settingsController?.window?.isVisible ?? false), "No Settings window")
         XCTAssertNotEqual(AereSettings.shared.selectedSettingsTab, "agents")
         // Finished with it on: Agents on. (2026-12-12) Settings doesn't open: the tour's agents step connected them.
         row.onboardingDidFinish(completed: true)
         XCTAssertTrue(AereSettings.shared.agentsEnabled)
         XCTAssertNotEqual(AereSettings.shared.selectedSettingsTab, "agents")
-        XCTAssertEqual(opened, 0)
+        XCTAssertTrue(!(AereAppController.shared.settingsController?.window?.isVisible ?? false), "No Settings window")
         // Nothing else was switched on by it.
         XCTAssertFalse(AereSettings.shared.agentsUseSignedInSessions)
     }

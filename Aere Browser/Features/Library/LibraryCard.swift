@@ -170,10 +170,10 @@ final class LibraryCard: OverlayCardView {
     var searchText: String { searchBox.field.stringValue }
 
     /// Gives the card its content (the whole of it: the search filters it again).
-    func setContent(_ content: LibraryContent, resetScroll: Bool = false) {
+    func setContent(_ content: LibraryContent) {
         self.content = content
         if let selected = selectedCaptureID, !content.captures.contains(where: { $0.id == selected }) { selectedCaptureID = nil }
-        refresh(resetScroll: resetScroll)
+        refresh(resetScroll: false)
     }
 
     /// Changes the content in place (a stored list arrived, an entry was deleted).

@@ -162,7 +162,7 @@ final class AgentStrictMode {
         identifiers = [:]
         generations = [:]
         compileCount = 0
-        if let store {
+        if store != nil {
             // Leave nothing behind in the temporary store.
             let root = AereAppController.shared.launchOptions.isolatedStorageRoot.appendingPathComponent("AgentStrict", isDirectory: true)
             try? FileManager.default.removeItem(at: root)

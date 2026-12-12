@@ -11,7 +11,6 @@
 //
 
 import Foundation
-import WebKit
 
 nonisolated enum OmahaUpdateParser {
     struct UpdateCheck: Sendable, Equatable {

@@ -303,7 +303,7 @@ extension TranslationE2ETests {
             XCTAssertLessThanOrEqual(card.confirmButton.frame.maxY, card.faceRect.maxY)
             saveSnapshot(of: card, "m12d-card-\(mode)")
             await saveComposedSnapshot(window: window, "m12d-card-window-\(mode)")
-            try press("aere.translateConfirmButton", in: window)
+            try pressChecked("aere.translateConfirmButton", in: window)
             _ = await waitForPhase(.translated, of: tab)
             card.layoutSubtreeIfNeeded()
             saveSnapshot(of: card, "m12d-card-translated-\(mode)")

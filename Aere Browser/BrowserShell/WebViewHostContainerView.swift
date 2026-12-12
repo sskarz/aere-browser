@@ -144,12 +144,6 @@ final class WebViewHostContainerView: NSView {
         if isTransitioning { paintBackdrop() }
     }
 
-    /// The pane showing `tab` (full-card or split), for notices and reader overlays.
-    func pane(for tab: BrowserTabHandle) -> TabPaneView? {
-        if isShowingSplit { return splitView.panes.first { $0.content.hostedTab === tab }?.content }
-        return primaryPane.hostedTab === tab ? primaryPane : nil
-    }
-
     override func layout() {
         super.layout()
         layoutCard()

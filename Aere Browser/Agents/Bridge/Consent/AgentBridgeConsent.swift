@@ -254,7 +254,6 @@ final class AgentConsentCardView: ScribbleDrawnView {
     let agentName: String
     /// The name came with a key Connect issued (else the program chose it, and there is no Always).
     let isVerified: Bool
-    let startedBy: String?
     var onAnswer: ((AgentBridgeConsent.Answer) -> Void)?
     /// Presses ignored because they came too soon (tests).
     private(set) var ignoredPresses = 0
@@ -271,7 +270,6 @@ final class AgentConsentCardView: ScribbleDrawnView {
     init(agentName: String, verified: Bool = false, startedBy: String? = nil) {
         self.agentName = agentName
         self.isVerified = verified
-        self.startedBy = startedBy
         super.init(frame: .zero)
         autoresizingMask = [.width, .height]
         let title = verified ? "\(agentName) wants to use Aere" : "\u{201C}\(agentName)\u{201D} (unverified name) wants to use Aere"
@@ -332,8 +330,6 @@ final class AgentConsentCardView: ScribbleDrawnView {
     @objc private func denyPressed() { if acceptsAnswer { onAnswer?(.deny) } }
     @objc private func oncePressed() { if acceptsAnswer { onAnswer?(.once) } }
     @objc private func alwaysPressed() { if isVerified, acceptsAnswer { onAnswer?(.always) } }
-
-    var cardFrame: NSRect { cardRect }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = superview.map { convert(point, from: $0) } ?? point

@@ -358,7 +358,7 @@ final class AIExtrasE2ETests: AereE2ETestCase {
         XCTAssertNil(incognito.commandBar.answerProvider)
         _ = incognito.openTab(url: answerPage("Flight booking incognito", id: "inc"))
         let incWindow = try XCTUnwrap(incognito.window)
-        try await openAnswerBar(incWindow)
+        await openAnswerBar(incWindow)
         try typeInCommandBar("which tab had the flight booking?")
         try? await Task.sleep(for: .milliseconds(500))
         XCTAssertFalse(incognito.commandBar.suggestions.contains(where: isAnswer), "no answers in incognito")

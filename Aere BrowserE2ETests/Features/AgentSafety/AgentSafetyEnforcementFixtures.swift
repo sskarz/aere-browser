@@ -110,7 +110,7 @@ extension AgentSafetyE2ETests {
     }
 
     /// Opens `url` in a normal tab, waits for it, then puts it under `session`'s control.
-    func makeRig(_ url: URL, session: SafetyFakeSession, title: String? = nil) async throws -> SafetyRig {
+    func makeRig(_ url: URL, session: SafetyFakeSession) async throws -> SafetyRig {
         registerSafetyRoutes()
         let opened = try await openTabAndWait(url)
         let tab = try XCTUnwrap(opened as? WebKitTab)

@@ -53,21 +53,12 @@ struct ClosedItemsStack: Equatable {
         if entries.count > Self.limit { entries.removeFirst(entries.count - Self.limit) }
     }
 
-    /// The most recently closed entry, removed.
-    mutating func pop() -> ClosedItem? { entries.popLast()?.item }
-
     /// The most recently closed entry of `profileID` (entries pushed without a profile belong to every profile),
     /// removed.
     mutating func pop(profileID: UUID) -> ClosedItem? {
         guard let index = entries.lastIndex(where: { $0.profileID == nil || $0.profileID == profileID }) else { return nil }
         return entries.remove(at: index).item
     }
-
-    /// Drops entries that can't come back (an Easel that was deleted, say).
-    mutating func removeAll(where shouldRemove: (ClosedItem) -> Bool) { entries.removeAll { shouldRemove($0.item) } }
-
-    /// Drops what a deleted profile closed.
-    mutating func removeAll(profileID: UUID) { entries.removeAll { $0.profileID == profileID } }
 
     /// The web addresses of the closed tabs, oldest first.
     var tabURLs: [URL] {

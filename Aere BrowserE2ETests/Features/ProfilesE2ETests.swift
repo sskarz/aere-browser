@@ -427,8 +427,6 @@ final class ProfilesE2ETests: AereE2ETestCase {
     // profile with the same name, moving a tab or a Space across profiles, links routed into another profile, and a
     // relaunch after creating / deleting.
 
-    var app: AereAppController { AereAppController.shared }
-
     func sql(_ query: String, _ arguments: [SQLiteValue] = []) throws -> Int {
         let store = try XCTUnwrap(app.store)
         store.flush()
@@ -650,7 +648,7 @@ final class ProfilesE2ETests: AereE2ETestCase {
         XCTAssertNil(browser.peek, "The Fold went with its profile")
         XCTAssertEqual(browser.currentSpaceID, personal.id)
         XCTAssertFalse(app.engine.downloads.items.contains { $0.profile?.id == made.profile.id })
-        XCTAssertTrue((app.engine as? WebKitTabEngine)?.openTabs.allSatisfy { $0.profile.id != made.profile.id } ?? false,
+        XCTAssertTrue(app.engine.openTabs.allSatisfy { $0.profile.id != made.profile.id },
                       "No web view still holds the deleted data store")
     }
 

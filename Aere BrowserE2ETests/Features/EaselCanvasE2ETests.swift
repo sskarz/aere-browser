@@ -34,8 +34,6 @@ final class EaselCanvasE2ETests: AereE2ETestCase {
 
     // MARK: Helpers (shared by the merged classes)
 
-    var app: AereAppController { AereAppController.shared }
-
     @discardableResult
     func openEasel(storageID: UUID? = nil, appearance: String = "Light") throws
         -> (browser: BrowserWindowController, window: NSWindow, canvas: EaselCanvasView) {
@@ -143,10 +141,6 @@ final class EaselCanvasE2ETests: AereE2ETestCase {
         return (browser, window, try shownCanvas(in: window))
     }
 
-    func windowFrame_QA(of card: EaselCardView) -> CGRect? {
-        card.superview == nil ? nil : card.convert(card.bounds, to: nil)
-    }
-
     func mouse_QA(_ type: NSEvent.EventType, _ point: NSPoint, in window: NSWindow, time: Double = 0) {
         let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
                                        timestamp: ProcessInfo.processInfo.systemUptime + time,
@@ -180,23 +174,6 @@ final class EaselCanvasE2ETests: AereE2ETestCase {
         XCTAssertTrue(driver.pressElement(identifier: "aere.newEaselButton", in: window))
         window.layoutIfNeeded()
         return (try XCTUnwrap(browser.selectedEaselID), try shownCanvas(in: window))
-    }
-
-    func footprintMB() -> Double {
-        var info = rusage_info_current()
-        let result = withUnsafeMutablePointer(to: &info) {
-            $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(getpid(), RUSAGE_INFO_CURRENT, $0) }
-        }
-        return result == 0 ? Double(info.ri_phys_footprint) / 1_048_576 : 0
-    }
-
-    /// phys_footprint of this process in MB (what Activity Monitor calls Memory).
-    func footprintMB_Performance() -> Double {
-        var info = rusage_info_current()
-        let result = withUnsafeMutablePointer(to: &info) {
-            $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(getpid(), RUSAGE_INFO_CURRENT, $0) }
-        }
-        return result == 0 ? Double(info.ri_phys_footprint) / 1_048_576 : 0
     }
 
     struct SeededGenerator: RandomNumberGenerator {

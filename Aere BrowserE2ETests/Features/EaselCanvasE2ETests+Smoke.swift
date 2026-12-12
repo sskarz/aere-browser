@@ -123,7 +123,7 @@ extension EaselCanvasE2ETests {
         EaselCanvasView.holdsAutoScrollClock = true
         let (_, window, canvas) = try openEasel()
         canvas.addText("resize me")
-        let id = canvas.document.texts[0].id
+        _ = canvas.document.texts[0].id
         window.layoutIfNeeded()
         let size = canvas.viewportSize
 

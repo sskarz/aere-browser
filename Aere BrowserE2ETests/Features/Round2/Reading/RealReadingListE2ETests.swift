@@ -38,7 +38,7 @@ final class RealReadingListE2ETests: AereE2ETestCase {
         _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
         let browser = try browser
         let url = try XCTUnwrap(URL(string: address))
-        let tab = try browser.openTab(url: url)
+        let tab = browser.openTab(url: url)
         let settled = await waitUntil(timeout: 45, pollIntervalMilliseconds: 100) {
             tab.state.navigationFailure != nil || tab.state.isCrashed
                 || (!tab.state.isLoading && !tab.state.title.isEmpty && tab.state.url != nil)

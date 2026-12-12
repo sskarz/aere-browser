@@ -160,7 +160,7 @@ final class AgentsConnectSection: AgentsSectionView {
             do {
                 _ = try await connectors.installSkill(for: target)
             } catch {
-                setMessage("\(target.displayName) is connected, but Aere couldn't add its browsing skill: \(Self.describe(error))")
+                setMessage("\(target.displayName) is connected, but Aere couldn't add its browsing skill: \(AgentConnectFlow.describe(error))")
             }
         }
     }
@@ -224,7 +224,7 @@ final class AgentsConnectSection: AgentsSectionView {
             chatSetupNeeded.remove(target)
             return nil
         } catch {
-            return Self.describe(error)
+            return AgentConnectFlow.describe(error)
         }
     }
 
@@ -301,7 +301,7 @@ final class AgentsConnectSection: AgentsSectionView {
             } catch {
                 guard let self else { return }
                 self.working = nil
-                self.setMessage("Couldn't connect \(target.displayName): \(Self.describe(error))")
+                self.setMessage("Couldn't connect \(target.displayName): \(AgentConnectFlow.describe(error))")
                 self.render()
                 then?()
             }
@@ -318,8 +318,6 @@ final class AgentsConnectSection: AgentsSectionView {
         messageLabel.expose(value: text)
         relayout()
     }
-
-    private static func describe(_ error: Error) -> String { AgentConnectFlow.describe(error) }
 
     // MARK: Drawing
 

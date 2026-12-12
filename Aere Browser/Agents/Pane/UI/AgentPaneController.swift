@@ -24,7 +24,6 @@ final class AgentPaneController {
     private(set) weak var browser: BrowserWindowController?
     private(set) var view: AgentPaneView?
     private(set) var chat: AgentPaneChat?
-    private(set) var choices: [AgentPaneAgentChoice] = []
     private(set) var chipsOn: Set<AgentPaneChipKind> = [.page]
     /// Text picked on a page with the selection popup's agent button, sent with the next message.
     private(set) var pickedSelection: AgentPanePickedSelection?
@@ -298,7 +297,6 @@ final class AgentPaneController {
     }
 
     private func applyChoices(_ list: [AgentPaneAgentChoice]) {
-        choices = list
         guard let pane = view else { return }
         pane.setChoices(list, target: self, action: #selector(agentPicked(_:)))
         if let settingUp, let name = list.first(where: { $0.kind == settingUp })?.displayName {

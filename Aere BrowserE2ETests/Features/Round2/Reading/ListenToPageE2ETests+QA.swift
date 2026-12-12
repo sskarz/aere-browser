@@ -169,7 +169,7 @@ extension ListenToPageE2ETests {
             XCTAssertTrue(ended, "The old session ends with its window")
             XCTAssertNil(listen.speakingTabID)
             XCTAssertFalse(listen.isWatching)
-            XCTAssertNil(try synth.current, "Nothing is left speaking")
+            XCTAssertNil(synth.current, "Nothing is left speaking")
             XCTAssertNil(player(in: fresh), "No stale player in the new window")
         }
     }
@@ -222,7 +222,7 @@ extension ListenToPageE2ETests {
             XCTAssertFalse(label.stringValue.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) },
                            "The player's title has no control characters: \(label.stringValue.debugDescription)")
             try await readToTheEnd()
-            let spoken = try synth.spoken.dropFirst(start).map(\.text)
+            let spoken = synth.spoken.dropFirst(start).map(\.text)
             XCTAssertGreaterThan(spoken.count, 8)
             for text in spoken {
                 XCTAssertLessThanOrEqual((text as NSString).length, ListenPlan.maxSentenceLength)
@@ -235,7 +235,7 @@ extension ListenToPageE2ETests {
             _ = tab
         }
 
-        try await scenario("The plan itself: emoji wall, 1 MB without spaces, nothing but symbols") {
+        try scenario("The plan itself: emoji wall, 1 MB without spaces, nothing but symbols") {
             // Emoji alone have no letter or digit: nothing is spoken for them, and nothing crashes.
             XCTAssertNil(ListenPlan.make(reader: nil, fallback: String(repeating: "😀", count: 1_000), pageTitle: "t", language: "en"))
             // The 600-unit cut falls between the two halves of an emoji unless the cut backs up.

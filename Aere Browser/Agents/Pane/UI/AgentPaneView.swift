@@ -14,10 +14,8 @@
 //  Every control is an AppKit view (tests press them with real events). `AgentPaneController` drives it.
 //
 
-import AereAgentKit
 import AppKit
 import Foundation
-import SwiftUI
 
 /// One other agent's session (MCP / command line): what it does now, Watch / Take over / Stop; a click on the line
 /// shows its last steps.
@@ -186,7 +184,6 @@ final class AgentPaneView: ScribbleDrawnView {
     var composer: AgentPaneComposerTextView { composerCard.textView }
     var sendButton: AgentPaneRoundButton { composerCard.sendButton }
     var stopButton: AgentPaneRoundButton { composerCard.stopButton }
-    var chipHint: NSTextField { composerCard.hint }
     /// The Watch tab's page (the agent tab's live web view, borrowed).
     let watchPane = TabPaneView()
     /// The open pop-up menu (add, model, options), with the shield that closes it on a click outside.

@@ -154,8 +154,8 @@ extension SidebarLayoutE2ETests {
     /// Sidebar Width" is a Command Bar / View menu command. The removed compact-mode setting opens windows collapsed once.
     func scenarioCollapsedSidebarRevealsAtTheEdgeHoldsForOverlaysAndMigratesOldCompactMode() async throws {
         let storage = UUID()
-        var window = relaunchSession(storageID: storage, arguments: ["-AppleInterfaceStyle", "Light"])
-        var browser = try browser
+        let window = relaunchSession(storageID: storage, arguments: ["-AppleInterfaceStyle", "Light"])
+        let browser = try browser
         let first = try await openTabAndWait(fixtureURL("/page-a"))
         let second = try await openTabAndWait(fixtureURL("/page-b"))
         var root = browser.rootView
@@ -462,14 +462,7 @@ extension SidebarLayoutE2ETests {
     func mainMenuItem(_ title: String) -> NSMenuItem? {
         guard let mainMenu = NSApp.mainMenu else { return nil }
         mainMenu.update()
-        func walk(_ menu: NSMenu) -> NSMenuItem? {
-            for item in menu.items {
-                if item.title == title { return item }
-                if let sub = item.submenu, let found = walk(sub) { return found }
-            }
-            return nil
-        }
-        return walk(mainMenu)
+        return menuItem(titled: title, in: mainMenu)
     }
 
     func startPlayback(of tab: BrowserTabHandle) async throws {

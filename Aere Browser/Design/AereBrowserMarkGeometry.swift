@@ -20,7 +20,6 @@ import Foundation
 nonisolated enum AereBrowserMarkGeometry {
     // MARK: Canvas & strokes
 
-    static let canvas: CGFloat = 1024
     /// Ink line width on the 1024 canvas (display cut).
     static let stroke: CGFloat = 50
     /// Heavier line for the small cut (16–48 px), where the shadow is dropped.
@@ -55,8 +54,6 @@ nonisolated enum AereBrowserMarkGeometry {
     static var pageRect: CGRect {
         CGRect(x: frame.minX, y: titleBarY, width: frame.width, height: frame.maxY - titleBarY)
     }
-
-    static var cursorRect: CGRect { cursorRect(atX: 0) }
 
     /// The cursor, slid `atX` (0 = home position at the left of the page, 1 = right of the page). The loading
     /// indicator moves it across the page as if typing.

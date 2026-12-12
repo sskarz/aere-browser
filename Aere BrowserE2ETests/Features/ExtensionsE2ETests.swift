@@ -309,8 +309,6 @@ final class ExtensionsE2ETests: AereE2ETestCase {
     // relaunch persistence, signed CRX3 installs, malformed manifest and corrupt .crx banners, and isolation
     // between profiles.
 
-    private var app: AereAppController { AereAppController.shared }
-
     private var zip_scratch: URL!
 
     // MARK: Fixtures
@@ -319,20 +317,7 @@ final class ExtensionsE2ETests: AereE2ETestCase {
     private func zip_writeExtension(name: String, key: String, manifestOverride: String? = nil) throws -> URL {
         let folder = zip_scratch.appendingPathComponent("\(key)-\(UUID().uuidString.prefix(6))", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let manifest = manifestOverride ?? """
-        {
-          "manifest_version": 3,
-          "name": "\(name)",
-          "version": "1.0",
-          "permissions": ["tabs"],
-          "action": { "default_popup": "popup.html", "default_title": "\(name)" },
-          "content_scripts": [{
-            "matches": ["http://127.0.0.1/*", "http://localhost/*"],
-            "js": ["content.js"],
-            "run_at": "document_end"
-          }]
-        }
-        """
+        let manifest = manifestOverride ?? testExtensionManifest(name: name)
         let content = """
         document.documentElement.dataset.\(key) = 'yes';
         const marker = document.createElement('div');
@@ -345,14 +330,7 @@ final class ExtensionsE2ETests: AereE2ETestCase {
         <body style="font: 14px sans-serif"><h3>\(name)</h3><div id="tab-title">pending</div>
         <script src="popup.js"></script></body></html>
         """
-        let popupJS = """
-        const api = globalThis.browser || globalThis.chrome;
-        api.tabs.query({ active: true, currentWindow: true }).then((tabs) => {
-          document.getElementById('tab-title').textContent = tabs.length ? String(tabs[0].title) : 'none';
-        }).catch((error) => {
-          document.getElementById('tab-title').textContent = 'error: ' + error.message;
-        });
-        """
+        let popupJS = Self.testExtensionPopupJS
         for (file, text) in [("manifest.json", manifest), ("content.js", content), ("popup.html", popup), ("popup.js", popupJS)] {
             try text.write(to: folder.appendingPathComponent(file), atomically: true, encoding: .utf8)
         }
@@ -2013,8 +1991,8 @@ final class ExtensionsE2ETests: AereE2ETestCase {
         XCTAssertTrue(removed, "\(logged(record.id, in: window))")
         try await Task.sleep(for: .seconds(1))
         XCTAssertEqual(logged(record.id, in: window)["removed"] ?? 0, removedBefore, "The pinned tab lives on in the first window")
-        XCTAssertTrue(browser.extensionTabs.contains { $0 === pinned as? WebKitTab })
-        XCTAssertFalse((pinned as? WebKitTab)?.isClosed ?? true)
+        XCTAssertTrue(browser.extensionTabs.contains { $0 === pinned })
+        XCTAssertFalse(pinned.isClosed)
     }
 
     private func m15b_SiteAccessPromptsQueueIgnoreEarlyPressesStayPerExtensionAndPrivateAnswersArentSaved() async throws {

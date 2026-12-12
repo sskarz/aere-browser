@@ -30,8 +30,6 @@ nonisolated struct AIPageText: Sendable, Equatable {
     var hash: String
     /// The page had more than `maxCharacters` characters and the rest was dropped.
     var wasCapped: Bool
-
-    var isEmpty: Bool { text.isEmpty }
 }
 
 nonisolated enum AIPageTextExtraction {

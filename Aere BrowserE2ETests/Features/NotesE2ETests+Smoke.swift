@@ -10,8 +10,6 @@ import XCTest
 /// restoring with the text intact, and the tab-only shortcuts leaving a note alone.
 @MainActor
 extension NotesE2ETests {
-    private var app: AereAppController { AereAppController.shared }
-
     // MARK: Helpers
 
     private func editor(in browser: BrowserWindowController) throws -> NoteEditorView {
@@ -62,7 +60,7 @@ extension NotesE2ETests {
     /// [testPrivateWindowsRefuseNotes] 
     /// [testNewNoteCanBeRebound] 
     func testEveryRouteToANewNoteAndTheRebinding() async throws {
-        try await scenario("NotesSmokeE2ETests.testNewNoteFromCommandBarMenuAndShortcut") {
+        try scenario("NotesSmokeE2ETests.testNewNoteFromCommandBarMenuAndShortcut") {
             let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
             let browser = try browser
             let workspace = try workspace
@@ -85,7 +83,7 @@ extension NotesE2ETests {
             XCTAssertNotEqual(first, second)
 
             // The menu action (what File ▸ New Note runs).
-            browser.perform(.newNote)
+            _ = browser.perform(.newNote)
             let third = try XCTUnwrap(browser.selectedNoteID)
             XCTAssertNotEqual(second, third)
             let todayIDs = workspace.todayItems(in: browser.currentSpace).map(\.id)
@@ -124,7 +122,7 @@ extension NotesE2ETests {
             _ = await waitUntil { app.browserControllers.count == count }
         }
 
-        try await scenario("NotesSmokeE2ETests.testNewNoteCanBeRebound") {
+        try scenario("NotesSmokeE2ETests.testNewNoteCanBeRebound") {
             let storageID = UUID()
             let window = relaunchSession(storageID: storageID, arguments: ["-AppleInterfaceStyle", "Light"])
             let browser = try browser
@@ -473,7 +471,7 @@ extension NotesE2ETests {
             XCTAssertFalse(gone, "Restoring takes it out of the archive")
         }
 
-        try await scenario("NotesSmokeE2ETests.testClosingAPinnedNoteUnloadsItAndKeepsTheRow") {
+        try scenario("NotesSmokeE2ETests.testClosingAPinnedNoteUnloadsItAndKeepsTheRow") {
             let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
             let browser = try browser
             let workspace = try workspace

@@ -32,9 +32,6 @@ final class AgentServices {
     /// Agents/Sessions (the activity log, read / export / clear).
     var audit: (any AgentAuditReading)?
 
-    /// Settings ▸ Agents' master switch (`aere.agents.enabled`, off by default).
-    var isEnabled: Bool { AereSettings.shared.agentsEnabled }
-
     private init() {}
 }
 

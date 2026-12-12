@@ -78,7 +78,7 @@ enum OnboardingArt {
     /// title finished typing.
     @discardableResult
     static func caption(_ p: OnboardingPainter, _ t: Double, title: String, body: [String], start: Double,
-                        titleTop: CGFloat = 486, caretAfter: Bool = true) -> Double {
+                        titleTop: CGFloat = 486) -> Double {
         let titleFont = p.font(title: 46)
         let width = p.size(title, font: titleFont).width
         let x = stage.width / 2 - width / 2
@@ -86,7 +86,7 @@ enum OnboardingArt {
         let typed = E.lin(t, start, typing)
         let caretX = p.type(title, font: titleFont, color: p.nsColor(.ink), at: CGPoint(x: x, y: titleTop), typed: typed)
         let end = start + typing
-        if t >= start, caretAfter || t < end {
+        if t >= start {
             p.caret(x: caretX, top: titleTop, font: titleFont, visible: t < end || p.blinkOn(t - end))
         }
         let bodyFont = p.font(body: 20)
@@ -184,7 +184,6 @@ enum OnboardingArt {
     // MARK: Sketched browser
 
     struct Sketch {
-        var outer: CGRect
         var sidebar: CGRect
         var page: CGRect
     }
@@ -194,7 +193,7 @@ enum OnboardingArt {
         let sidebar = CGRect(x: inner.minX + 10, y: inner.minY + 30, width: sidebarWidth, height: inner.height - 40)
         let page = CGRect(x: sidebar.maxX + 12, y: inner.minY + 8, width: inner.maxX - sidebar.maxX - 20,
                           height: inner.height - 16)
-        return Sketch(outer: rect, sidebar: sidebar, page: page)
+        return Sketch(sidebar: sidebar, page: page)
     }
 
     /// A browser window in ink: a Space-coloured bezel ring (recolouring left to right while `wipe` < 1), paper

@@ -14,7 +14,6 @@
 //  session or an earlier one — is looked up instead of compiled again.
 //
 
-import CryptoKit
 import Foundation
 import WebKit
 
@@ -100,10 +99,6 @@ nonisolated enum ContentRuleSource {
         return String(decoding: data, as: UTF8.self)
     }
 
-    static func hash(_ source: String) -> String {
-        SHA256.hash(data: Data(source.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
-    }
-
     /// Everything a profile's list needs, computed off the main actor: the source, its hash and the custom
     /// rules error (custom rules that don't validate are left out, the rest still compiles).
     struct Prepared: Sendable {
@@ -124,7 +119,7 @@ nonisolated enum ContentRuleSource {
         }
         let source = merged(custom: customRules, disabledOrigins: disabledOrigins)
         let fallback = customRules.isEmpty ? source : merged(custom: [], disabledOrigins: disabledOrigins)
-        return Prepared(source: source, hash: hash(source), customError: customError, fallbackSource: fallback)
+        return Prepared(source: source, hash: FilterListConverter.hash(source), customError: customError, fallbackSource: fallback)
     }
 }
 

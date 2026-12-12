@@ -140,33 +140,10 @@ final class PasswordsE2ETests: AereE2ETestCase {
         PasswordPolicy.origin(of: secondary ? fixtureServer.secondaryBaseURL : fixtureServer.primaryBaseURL)!
     }
 
-    /// Focuses `selector` with a real click (the web view first responder first, as a person's click would make it).
-    func focus(_ selector: String, in tab: BrowserTabHandle, window: NSWindow,
-                       file: StaticString = #filePath, line: UInt = #line) async throws {
-        let web = try webView(of: tab)
-        window.makeFirstResponder(web)
-        let clicked = try await clickElement(selector, in: web)
-        XCTAssertTrue(clicked, "Clicked \(selector)", file: file, line: line)
-        let id = String(selector.dropFirst())
-        let focused = await waitUntilAsync(timeout: 3) {
-            ((try? await self.js("document.activeElement && document.activeElement.id", in: tab)) as? String) == id
-        }
-        XCTAssertTrue(focused, "\(selector) has focus", file: file, line: line)
-    }
-
     /// A real click on a page element (fails the test if it isn't visible).
     func click(_ selector: String, in web: WKWebView, file: StaticString = #filePath, line: UInt = #line) async throws {
         let clicked = try await clickElement(selector, in: web)
         XCTAssertTrue(clicked, "Clicked \(selector)", file: file, line: line)
-    }
-
-    /// Types a user name and password into `#user` / `#pass` with real key events.
-    func typeLogin(_ username: String?, _ password: String, in tab: BrowserTabHandle, window: NSWindow,
-                           userSelector: String = "#user", passwordSelector: String = "#pass") async throws {
-        if let username {
-            try await type(username, into: userSelector, in: tab, window: window)
-        }
-        try await type(password, into: passwordSelector, in: tab, window: window)
     }
 
     /// Clicks `selector` and types `text` with real keys, waiting until WebKit handled every key: key events and
@@ -196,10 +173,6 @@ final class PasswordsE2ETests: AereE2ETestCase {
 
     func promptBanner(in window: NSWindow) -> TabNoticeView? {
         driver.findView(identifier: "aere.passwordSavePrompt", in: window) as? TabNoticeView
-    }
-
-    func button(_ identifier: String, in window: NSWindow) throws -> ScribbleNSButton {
-        try XCTUnwrap(driver.findView(identifier: identifier, in: window) as? ScribbleNSButton, "No \(identifier)")
     }
 
     /// Presses a banner button, after checking a real click at its centre would land on it (the banner takes

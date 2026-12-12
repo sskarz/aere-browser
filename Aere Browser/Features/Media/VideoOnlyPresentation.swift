@@ -101,7 +101,6 @@ final class VideoOnlyPresentation {
 
     /// One video shown in a host view. WebKit owns the container and the PIP controller; the session only watches.
     final class Session {
-        let id = UUID()
         private(set) weak var webView: WKWebView?
         private(set) weak var host: VideoOnlyHostView?
         fileprivate(set) weak var pipController: NSObject?
@@ -110,7 +109,6 @@ final class VideoOnlyPresentation {
         fileprivate(set) var endReason: EndReason?
         let requestedAt: TimeInterval
         fileprivate(set) var presentedAt: TimeInterval?
-        fileprivate(set) var dismissedAt: TimeInterval?
         var onEnd: ((EndReason) -> Void)?
 
         fileprivate init(webView: WKWebView?, host: VideoOnlyHostView) {
@@ -189,8 +187,6 @@ final class VideoOnlyPresentation {
     private typealias PresentFn = @convention(c) (AnyObject, Selector, AnyObject) -> Void
     private typealias PresentWithCompletionFn = @convention(c) (AnyObject, Selector, AnyObject, AnyObject?) -> Void
     private typealias DismissFn = @convention(c) (AnyObject, Selector, AnyObject) -> Void
-
-    static var isInstalled: Bool { hooks != nil }
 
     /// Every private name technique A needs, checked without changing anything (`forcedUnavailableReason` wins).
     static func availability() -> Availability {
@@ -280,7 +276,7 @@ final class VideoOnlyPresentation {
         let originalDismiss = method_getImplementation(inherited)
         let dismissBlock: @convention(block) (AnyObject, AnyObject) -> Void = { pip, controller in
             MainActor.assumeIsolated {
-                if VideoOnlyPresentation.shared.handleDismiss(pip: pip, controller: controller) { return }
+                if VideoOnlyPresentation.shared.handleDismiss(pip: pip) { return }
                 guard let original = VideoOnlyPresentation.hooks?.originalDismiss else { return }
                 unsafeBitCast(original, to: DismissFn.self)(pip, VideoOnlyPresentation.dismissSelector, controller)
             }
@@ -487,10 +483,9 @@ final class VideoOnlyPresentation {
 
     /// WebKit asked PIP.framework to dismiss: leave the container to WebKit and tell its delegate the window closed
     /// (next turn: WebKit sets its "exiting" state right after this call returns).
-    fileprivate func handleDismiss(pip: AnyObject, controller: AnyObject) -> Bool {
+    fileprivate func handleDismiss(pip: AnyObject) -> Bool {
         guard let pipObject = pip as? NSObject, presentedControllers.contains(pipObject) else { return false }
         if let session = sessions.last(where: { $0.pipController === pip && !$0.isEnded }) {
-            session.dismissedAt = ProcessInfo.processInfo.systemUptime
             end(session, reason: .dismissed)
         }
         DispatchQueue.main.async {
@@ -622,29 +617,4 @@ final class VideoOnlyStyleSheet {
         isRemoved = true
         controller?.perform(Self.removeSelector, with: sheet)
     }
-
-    /// The chosen video's structural path, computed in the "aere" world (read-only). Answers
-    /// `{ status: 'ok', selector }`, `{ status: 'no-video' }` or `{ status: 'shadow' }` (a video inside a shadow
-    /// root can't be reached by a document style sheet).
-    static let selectorScript = """
-    return (() => {
-      const media = Array.from(document.querySelectorAll('video'));
-      const s = window.__aereMiniplayer;
-      const remembered = s && s.ref ? s.ref.deref() : null;
-      const v = (remembered && remembered.isConnected ? remembered : null)
-        || media.find((m) => !m.paused && !m.muted) || media.find((m) => !m.paused) || media[0] || null;
-      if (!v) { return { status: 'no-video' }; }
-      if (v.getRootNode() !== document) { return { status: 'shadow' }; }
-      const steps = [];
-      let el = v;
-      while (el && el !== document.documentElement) {
-        const parent = el.parentElement;
-        if (!parent) { return { status: 'detached' }; }
-        const index = Array.prototype.indexOf.call(parent.children, el) + 1;
-        steps.unshift((el === v ? 'video' : '*') + ':nth-child(' + index + ')');
-        el = parent;
-      }
-      return { status: 'ok', selector: ':root > ' + steps.join(' > ') };
-    })();
-    """
 }

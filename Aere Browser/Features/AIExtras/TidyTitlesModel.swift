@@ -15,7 +15,6 @@
 
 import Foundation
 import FoundationModels
-import Observation
 
 /// One tab the model may be asked about.
 struct TitleJob {
@@ -237,13 +236,6 @@ final class TabTitleCenter {
         saveWork?.cancel()
         writeDirty()
         TabTitleIO.queue.sync {}
-    }
-
-    /// Tests: forget everything held in memory for this workspace (the next `sync` reloads from disk).
-    func teardown() {
-        flush()
-        cancelAutomatic()
-        autoLoops.removeAll()
     }
 
     // MARK: The model

@@ -345,8 +345,8 @@ extension ExtensionsE2ETests {
         menu.performActionForItem(at: menuIdx)
 
         let menuFired = await waitUntil(timeout: 10) {
-            let tip = (try? self.driver.findView(identifier: "aere.extensionAction.\(record.id.uuidString)",
-                                                  in: primaryWindow) as? ExtensionToolbarButton)?.toolTip ?? ""
+            let tip = (self.driver.findView(identifier: "aere.extensionAction.\(record.id.uuidString)",
+                                              in: primaryWindow) as? ExtensionToolbarButton)?.toolTip ?? ""
             return tip.contains("menu:aere-parity-menu:") && tip.contains("/page-a")
         }
         XCTAssertTrue(menuFired, "Invoking the menu item fires chrome.contextMenus.onClicked")
@@ -383,8 +383,8 @@ extension ExtensionsE2ETests {
         XCTAssertTrue(manager.performCommand(for: keyEvent, in: browser))
 
         let cmdFired = await waitUntil(timeout: 10) {
-            let tip = (try? self.driver.findView(identifier: "aere.extensionAction.\(record.id.uuidString)",
-                                                  in: primaryWindow) as? ExtensionToolbarButton)?.toolTip ?? ""
+            let tip = (self.driver.findView(identifier: "aere.extensionAction.\(record.id.uuidString)",
+                                              in: primaryWindow) as? ExtensionToolbarButton)?.toolTip ?? ""
             return tip.contains("cmd:ping-cmd")
         }
         XCTAssertTrue(cmdFired, "performCommand(for:in:) triggers chrome.commands.onCommand")
@@ -392,8 +392,8 @@ extension ExtensionsE2ETests {
         // Also verify BrowserWindow.sendEvent routes through keyDownInterceptor -> contentServices.extensions (ExtensionManager.performCommand).
         primaryWindow.sendEvent(keyEvent)
         let windowCmdFired = await waitUntil(timeout: 10) {
-            let tip = (try? self.driver.findView(identifier: "aere.extensionAction.\(record.id.uuidString)",
-                                                  in: primaryWindow) as? ExtensionToolbarButton)?.toolTip ?? ""
+            let tip = (self.driver.findView(identifier: "aere.extensionAction.\(record.id.uuidString)",
+                                              in: primaryWindow) as? ExtensionToolbarButton)?.toolTip ?? ""
             return tip.components(separatedBy: "cmd:ping-cmd").count - 1 >= 2
         }
         XCTAssertTrue(windowCmdFired, "NSWindow.sendEvent routes extension command shortcut through keyDownInterceptor")
@@ -596,12 +596,12 @@ extension ExtensionsE2ETests {
         XCTAssertNil(manager.extensionWebViewConfiguration(for: optionsURL, profile: profileB))
         XCTAssertNil(manager.extensionWebViewConfiguration(for: optionsURL, profile: incognitoProfile))
 
-        try workspace.extensions.setEnabled(record.id, false)
+        workspace.extensions.setEnabled(record.id, false)
         try await waitForExtensionsIdle()
         XCTAssertNil(manager.extensionWebViewConfiguration(for: optionsURL, profile: profileA),
                      "Disabled extension must return nil WebView configuration")
 
-        try workspace.extensions.setEnabled(record.id, true)
+        workspace.extensions.setEnabled(record.id, true)
         try await waitForExtensionsIdle()
         let reloadedContextA = try XCTUnwrap(manager.context(for: record.id))
         let reloadedOptionsURL = try XCTUnwrap(reloadedContextA.optionsPageURL)
@@ -653,7 +653,7 @@ extension ExtensionsE2ETests {
         XCTAssertEqual(AereAppController.shared.browserControllers.filter(\.isIncognito).count, incognitoBefore)
 
         // 4. Enable allowsPrivate: private WebView config now resolves, and windows.create({ incognito: true }) succeeds.
-        try workspace.extensions.setAllowsPrivate(record.id, true)
+        workspace.extensions.setAllowsPrivate(record.id, true)
         let privateLoaded = await waitUntil(timeout: 10) {
             manager.isIdle && manager.isLoadedPrivately(record.id)
         }
@@ -744,8 +744,8 @@ extension ExtensionsE2ETests {
         let primaryWindow = try mainWindow(of: browser)
         XCTAssertTrue(driver.pressElement(identifier: "aere.extensionAction.\(noOptRecord.id.uuidString)", in: primaryWindow))
         let openOptionsFailedCleanly = await waitUntil(timeout: 10) {
-            let tip = (try? self.driver.findView(identifier: "aere.extensionAction.\(noOptRecord.id.uuidString)",
-                                                  in: primaryWindow) as? ExtensionToolbarButton)?.toolTip ?? ""
+            let tip = (self.driver.findView(identifier: "aere.extensionAction.\(noOptRecord.id.uuidString)",
+                                              in: primaryWindow) as? ExtensionToolbarButton)?.toolTip ?? ""
             return tip.hasPrefix("no-options-err:")
         }
         XCTAssertTrue(openOptionsFailedCleanly, "openOptionsPage() without options_page fails cleanly")
@@ -1036,8 +1036,8 @@ extension ExtensionsE2ETests {
         XCTAssertFalse(manager.performCommand(for: keyDownEvent, in: incognitoWindow),
                        "Persistent-only extension command must not fire in incognito")
         try await Task.sleep(for: .milliseconds(100))
-        let tipAfterIncognito = (try? driver.findView(identifier: "aere.extensionAction.\(record.id.uuidString)",
-                                                     in: primaryWindow) as? ExtensionToolbarButton)?.toolTip ?? ""
+        let tipAfterIncognito = (driver.findView(identifier: "aere.extensionAction.\(record.id.uuidString)",
+                                                 in: primaryWindow) as? ExtensionToolbarButton)?.toolTip ?? ""
         XCTAssertEqual(tipAfterIncognito, "idle", "Persistent command listener must not have fired from incognito")
 
         // Empty profile window must return false.
@@ -1049,7 +1049,7 @@ extension ExtensionsE2ETests {
                        "Profile with no extensions must return false for performCommand")
 
         // Enabling allowsPrivate lets commands fire in incognito; disabling revokes it immediately.
-        try workspace.extensions.setAllowsPrivate(record.id, true)
+        workspace.extensions.setAllowsPrivate(record.id, true)
         let privateReady = await waitUntil(timeout: 10) {
             manager.isIdle && manager.isLoadedPrivately(record.id)
         }
@@ -1062,7 +1062,7 @@ extension ExtensionsE2ETests {
         XCTAssertTrue(privBgLoaded)
         XCTAssertTrue(manager.performCommand(for: keyDownEvent, in: incognitoWindow),
                       "Private-allowed extension command fires in incognito")
-        try workspace.extensions.setAllowsPrivate(record.id, false)
+        workspace.extensions.setAllowsPrivate(record.id, false)
         XCTAssertFalse(manager.performCommand(for: keyDownEvent, in: incognitoWindow),
                        "Disabling allowsPrivate immediately stops incognito command dispatch")
         XCTAssertNil(manager.extensionWebViewConfiguration(for: privURL, profile: incognitoWindow.currentProfile!.tabProfile),

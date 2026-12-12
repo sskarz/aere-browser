@@ -19,7 +19,6 @@
 
 import Foundation
 import ImageIO
-import UniformTypeIdentifiers
 
 nonisolated struct WebAppLauncherSpec: Sendable {
     var appID: UUID

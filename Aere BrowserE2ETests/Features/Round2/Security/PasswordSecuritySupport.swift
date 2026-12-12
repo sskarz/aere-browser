@@ -65,7 +65,6 @@ extension AereE2ETestCase {
     }
 
     var pwOrigin: String { PasswordPolicy.origin(of: fixtureServer.primaryBaseURL)! }
-    var pwSecondaryOrigin: String { PasswordPolicy.origin(of: fixtureServer.secondaryBaseURL)! }
 
     func pwSave(_ username: String, _ password: String, origin: String, profileID: UUID? = nil) async throws {
         let id = try profileID ?? browser.currentSpace.profileID
@@ -108,7 +107,7 @@ extension AereE2ETestCase {
     func pwMarkers(_ card: PasswordsCard) -> [String: String] {
         var result: [String: String] = [:]
         for row in card.rows where !row.issues.isEmpty {
-            result["\(row.login.username)@\(row.login.host)"] = row.healthLabel.accessibilityValue() as? String
+            result["\(row.login.username)@\(row.login.host)"] = row.healthLabel.accessibilityValue()
         }
         return result
     }

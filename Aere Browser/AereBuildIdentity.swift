@@ -49,7 +49,7 @@ nonisolated struct AereBuildIdentity: Sendable, Equatable {
         let flavor = declared ?? (identifier == Self.releaseBundleIdentifier ? .release : .dev)
         let suffix = (info["AereBundleSuffix"] as? String) ?? ""
         self.init(flavor: flavor, bundleIdentifier: identifier,
-                  bundleSuffix: flavor == .dev && Self.isSafeSuffix(suffix) ? suffix : "")
+                  bundleSuffix: flavor == .dev && AgentSocketPath.isSafeSuffix(suffix) ? suffix : "")
     }
 
     var isDev: Bool { flavor == .dev }
@@ -97,11 +97,4 @@ nonisolated struct AereBuildIdentity: Sendable, Equatable {
 
     /// Prefix of the throwaway UserDefaults suites and named pasteboards used under `--ui-testing`.
     var testNamePrefix: String { bundleIdentifier }
-
-    /// `.slot<N>` (letters, digits, dots, hyphens; ≤ 32 characters) or empty.
-    static func isSafeSuffix(_ suffix: String) -> Bool {
-        guard !suffix.isEmpty else { return true }
-        guard suffix.count <= 32, suffix.hasPrefix("."), !suffix.contains("..") else { return false }
-        return suffix.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-") }
-    }
 }

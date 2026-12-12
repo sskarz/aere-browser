@@ -86,7 +86,6 @@ enum AgentFrameFilterChange {
 @MainActor
 struct AgentFrameSnapshot {
     var text: String
-    var counter: Int
     var path: [Int]
     /// Frame markers in `text` (`\u{1}F<marker>` lines) with the child path each one shows.
     var markers: [Int: [Int]]
@@ -427,7 +426,7 @@ final class AgentDriver: AgentDriving {
         for case let frame as [String: Any] in (answer["frames"] as? [Any]) ?? [] {
             if let marker = frame["marker"] as? Int, let path = frame["path"] as? [Int] { markers[marker] = path }
         }
-        return AgentFrameSnapshot(text: (answer["text"] as? String) ?? "", counter: counter,
+        return AgentFrameSnapshot(text: (answer["text"] as? String) ?? "",
                                   path: (answer["path"] as? [Int]) ?? [], markers: markers,
                                   modal: answer["modal"] as? Bool ?? false)
     }
@@ -442,7 +441,7 @@ final class AgentDriver: AgentDriving {
             // (Integration) A frame the user didn't grant is never asked for its text: one placeholder line instead.
             let origin = Self.normalizedOrigin(frame.info.securityOrigin)
             if !Self.isAllowed(origin, by: state.allowedFrameOrigins) {
-                results[frame.path] = AgentFrameSnapshot(text: Self.placeholder("f\(frame.id)", origin: origin), counter: 0,
+                results[frame.path] = AgentFrameSnapshot(text: Self.placeholder("f\(frame.id)", origin: origin),
                                                          path: frame.path, markers: [:], modal: false)
                 continue
             }

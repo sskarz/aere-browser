@@ -376,7 +376,7 @@ extension HighlightsE2ETests {
 
     func testQATwoTabsPeekAndPageKeys() async throws {
         setUpQA()
-        try await scenario("Page keys: tracking parameters, ports, slash, fragment and credentials never split a page") {
+        scenario("Page keys: tracking parameters, ports, slash, fragment and credentials never split a page") {
             func key(_ text: String) -> String? { URL(string: text).flatMap(HighlightPageKey.key(for:)) }
             XCTAssertEqual(key("HTTP://Example.COM:80/a/?x=1#frag"), key("http://example.com/a?x=1"))
             XCTAssertEqual(key("https://example.com:443/a?utm_source=n&x=1&fbclid=z"), key("https://example.com/a?x=1"))
@@ -457,7 +457,7 @@ extension HighlightsE2ETests {
         expectEqual(await make(page), "ok")
         let id = try XCTUnwrap(controller.lastCreated)
 
-        try await scenario("A 100,000-character title is cut to 300") {
+        try scenario("A 100,000-character title is cut to 300") {
             let record = try XCTUnwrap(controller.record(id))
             XCTAssertLessThanOrEqual(record.pageTitle.count, HighlightLimits.maxTitleLength)
             XCTAssertTrue(record.pageTitle.hasPrefix("<b>bold</b> TTT"))
@@ -502,7 +502,7 @@ extension HighlightsE2ETests {
             incognito.window?.close()
             AereMotion.finishAll()
             // The next page commit anywhere prunes what no open window of that profile can show.
-            let next = try browser.openTab(url: fixtureURL("/hl/qa/blocks"))
+            let next = browser.openTab(url: fixtureURL("/hl/qa/blocks"))
             expect(await waitForLoad(of: next))
             expect(await waitUntil(timeout: 4) { self.controller.record(privateID) == nil }, "Gone with the window")
         }

@@ -12,9 +12,7 @@
 
 import AppKit
 import Foundation
-import SwiftUI
 import UniformTypeIdentifiers
-import WebKit
 
 /// What the last Print / Export as PDF / Save Page As of a window came to (tests wait on it).
 enum PageOutputOutcome: Equatable {

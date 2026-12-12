@@ -18,7 +18,6 @@
 //
 
 import AppKit
-import QuartzCore
 import SwiftUI
 
 final class CaptureOverlayView: ScribbleDrawnView {

@@ -33,7 +33,6 @@
 
 import AppKit
 import Foundation
-import SwiftUI
 
 /// Opt-in diagnostic logger for Space swipe & mouse-wheel switching (`AERE_LOG_SWIPE=1`). Zero overhead when off.
 enum SwipeLog {
@@ -283,9 +282,6 @@ struct SpaceSwipeModel {
     /// the same gesture see `.rejected` and are never hijacked if the fingers cross the sidebar.
     mutating func rejectGesture() -> Finish? { abandon(becoming: .rejected) }
 
-    /// Resets back to `.idle`. A swipe in progress is cancelled.
-    mutating func reset() -> Finish? { abandon(becoming: .idle) }
-
     /// Ends a swipe in progress without switching (its momentum isn't swallowed) and clears the gesture.
     private mutating func abandon(becoming next: Phase) -> Finish? {
         momentumUntil = nil
@@ -435,8 +431,6 @@ final class SpaceSwipeTracker {
     static let lineDeltaScale: CGFloat = 10
     /// Cooldown between non-phased mouse-wheel Space switches (Zen `ZenSpaceManager.mjs:674`).
     static let wheelCooldown: TimeInterval = 0.2
-    static let commitFraction = SpaceSwipeModel.commitFraction
-    static let maxCommitDistance = SpaceSwipeModel.maxCommitDistance
 
     private var model = SpaceSwipeModel()
 
@@ -480,12 +474,9 @@ final class SpaceSwipeTracker {
     var isActive: Bool { model.isActive }
     var isRejected: Bool { model.isRejected }
     var phaseName: String { model.phaseName }
-    var lastSampleTime: TimeInterval { model.lastSampleTime }
-    var hasSeenMayBegin: Bool { model.hasSeenMayBegin }
     var progress: CGFloat { model.progress }
     /// The fingers' travel in points (positive = toward the next Space), beyond the sidebar's width too.
     var travel: CGFloat { model.travel }
-    var displayProgress: CGFloat { model.displayProgress }
     var commitProgress: CGFloat { model.commitProgress }
 
     /// Events held back from `NSScrollView` while the gesture's direction is `.undecided`, so AppKit's scroll view
@@ -563,12 +554,6 @@ final class SpaceSwipeTracker {
     func rejectGesture() {
         clearBufferedUndecidedEvents()
         if let finished = model.rejectGesture() { complete(finished) }
-    }
-
-    /// Resets back to `.idle`. A swipe in progress is cancelled.
-    func reset() {
-        clearBufferedUndecidedEvents()
-        if let finished = model.reset() { complete(finished) }
     }
 
     /// Recovers a gesture whose `.began` event was swallowed (e.g. by a menu or window activation), treating the

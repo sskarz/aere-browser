@@ -54,7 +54,7 @@ extension AgentSettingsE2ETests {
         let p1 = UUID(), p2 = UUID()
         let expiry = Date().addingTimeInterval(3600)
 
-        try await scenario("save and read back") {
+        await scenario("save and read back") {
             let chat = AgentCredential(secret: "access-secret-1", refreshToken: "refresh-secret-1", expiresAt: expiry,
                                        scopes: ["openid", "offline_access"], metadata: ["email": "a@example.test"])
             let saved = await store.save(chat, provider: .chatgpt, account: "default", profileID: p1)
@@ -68,7 +68,7 @@ extension AgentSettingsE2ETests {
             XCTAssertNil(wrongProfile, "a profile never sees another profile's credential")
         }
 
-        try await scenario("replace is one step and the old value is gone") {
+        await scenario("replace is one step and the old value is gone") {
             let rotated = AgentCredential(secret: "access-secret-2", refreshToken: "refresh-secret-2", expiresAt: expiry,
                                           scopes: ["openid"], metadata: [:])
             _ = await store.save(rotated, provider: .chatgpt, account: "default", profileID: p1)
@@ -90,7 +90,7 @@ extension AgentSettingsE2ETests {
             XCTAssertFalse("\(AgentCredential(secret: "access-secret-9"))".contains("access-secret-9"), "a credential prints redacted")
         }
 
-        try await scenario("reading a secret goes through the confirmation") {
+        await scenario("reading a secret goes through the confirmation") {
             authorizer.allows = false
             let before = authorizer.askedCount
             let denied = await store.credential(provider: .anthropic, account: "default", profileID: p1)
@@ -101,7 +101,7 @@ extension AgentSettingsE2ETests {
             XCTAssertEqual(allowed?.secret, "sk-ant-secret-key-1234")
         }
 
-        try await scenario("remove, then removeAll(profile) leaves other profiles alone") {
+        await scenario("remove, then removeAll(profile) leaves other profiles alone") {
             let removed = await store.remove(provider: .anthropic, account: "default", profileID: p1)
             XCTAssertTrue(removed)
             let again = await store.remove(provider: .anthropic, account: "default", profileID: p1)
@@ -128,7 +128,7 @@ extension AgentSettingsE2ETests {
             XCTAssertEqual(remaining, 0)
         }
 
-        try await scenario("the Keychain store refuses to run under the test host") {
+        await scenario("the Keychain store refuses to run under the test host") {
             XCTAssertFalse(KeychainAgentCredentialStore.isAllowed)
             let keychain = KeychainAgentCredentialStore(servicePrefix: "com.sanskarthapa.never-used.", authorizer: nil)
             let saved = await keychain.save(AgentCredential(secret: "must-not-be-stored"), provider: .openai, account: "default", profileID: p1)
@@ -141,7 +141,7 @@ extension AgentSettingsE2ETests {
             XCTAssertTrue((AgentCredentials.shared.store as? TombstoningAgentCredentialStore)?.base is InMemoryAgentCredentialStore)
         }
 
-        try await scenario("key shape checks and local addresses") {
+        scenario("key shape checks and local addresses") {
             XCTAssertNotNil(AgentAccountCatalog.problem(withKey: "", for: .openai))
             XCTAssertNotNil(AgentAccountCatalog.problem(withKey: "sk-short", for: .openai))
             XCTAssertNotNil(AgentAccountCatalog.problem(withKey: "sk-has a space-0123456789", for: .openai))
@@ -171,7 +171,7 @@ extension AgentSettingsE2ETests {
         let (process, pipe) = AgentCredentialLaunch.makeProcess(plan)
         try process.run()
         AgentCredentialLaunch.deliverStandardInput(plan, to: pipe)
-        nonisolated(unsafe) let child = process
+        let child = process
         await Task.detached { child.waitUntilExit() }.value
         let text = try String(contentsOf: output, encoding: .utf8)
         var report = ChildReport()
@@ -248,7 +248,7 @@ extension AgentSettingsE2ETests {
             XCTAssertTrue(report.envNames.contains("ANTHROPIC_API_KEY"))
         }
 
-        try await scenario("never a file, never an argument") {
+        try scenario("never a file, never an argument") {
             let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
             XCTAssertEqual(Set(names), expectedFiles, "Aere wrote no file of its own")
             for name in names {
@@ -263,7 +263,7 @@ extension AgentSettingsE2ETests {
             }
         }
 
-        try await scenario("preference order") {
+        scenario("preference order") {
             XCTAssertEqual(AgentCredentialLaunch.chooseDelivery(hasOwnLogin: true, readsStandardInput: true, environmentVariable: "X_API_KEY"), .ownLogin)
             XCTAssertEqual(AgentCredentialLaunch.chooseDelivery(hasOwnLogin: false, readsStandardInput: true, environmentVariable: "X_API_KEY"), .standardInput)
             XCTAssertEqual(AgentCredentialLaunch.chooseDelivery(hasOwnLogin: false, readsStandardInput: false, environmentVariable: "X_API_KEY"), .environment("X_API_KEY"))

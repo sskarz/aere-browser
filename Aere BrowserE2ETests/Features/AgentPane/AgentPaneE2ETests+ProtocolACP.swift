@@ -1,4 +1,3 @@
-@testable import Aere_Browser
 import AereAgentKit
 import Darwin
 import Foundation

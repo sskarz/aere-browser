@@ -18,7 +18,6 @@
 //
 
 import AppKit
-import QuartzCore
 import WebKit
 
 nonisolated struct MiniplayerMediaState: Equatable, Sendable {
@@ -619,18 +618,6 @@ final class MiniplayerController {
         }
     }
 
-    func seek(toSeconds seconds: Double) {
-        guard seconds.isFinite, let tab = hostedTab, !tab.isClosed, tab.webView != nil else { return }
-        let target = max(0, seconds)
-        lastMediaState.currentTime = lastMediaState.duration > 0 ? min(lastMediaState.duration, target) : target
-        panel.hudContainer.apply(lastMediaState)
-        let token = generation
-        tab.callInAereWorld(Self.seekSecondsScript, arguments: ["seconds": target]) { [weak self, weak tab] result in
-            guard let self, let tab, token == self.generation, self.hostedTab === tab else { return }
-            self.applyPolledState(result, tab: tab)
-        }
-    }
-
     func toggleMute() {
         guard let tab = hostedTab, !tab.isClosed, tab.webView != nil else { return }
         let token = generation
@@ -954,21 +941,6 @@ final class MiniplayerController {
         const clamped = Math.min(1, Math.max(0, fraction));
         v.currentTime = dur * clamped;
       }
-      if (window.__aereMedia && typeof window.__aereMedia.report === 'function') {
-        window.__aereMedia.report();
-      }
-      return snapshot(v);
-    })();
-    """
-
-    static let seekSecondsScript = """
-    return (() => {
-    \(videoLookupJS)
-      const v = targetVideo();
-      if (!v) { return null; }
-      const dur = isFinite(v.duration) && v.duration > 0 ? v.duration : 0;
-      const clamped = dur > 0 ? Math.min(dur, Math.max(0, seconds)) : Math.max(0, seconds);
-      v.currentTime = clamped;
       if (window.__aereMedia && typeof window.__aereMedia.report === 'function') {
         window.__aereMedia.report();
       }

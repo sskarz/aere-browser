@@ -183,11 +183,6 @@ nonisolated struct NoteDocument: Codable, Equatable, Sendable {
         return try? JSONDecoder().decode(NoteDocument.self, from: data)
     }
 
-    /// Adjacent runs merged in every block (and no run is empty).
-    func normalized() -> NoteDocument {
-        NoteDocument(blocks: blocks.map { $0.normalized() })
-    }
-
     // MARK: Importers
 
     /// Plain text: one body block per line.
@@ -310,9 +305,9 @@ nonisolated enum NoteHTMLImporter {
             lastWasSpace = true
         }
 
-        func start(_ kind: NoteDocument.Kind, checked: Bool = false) {
+        func start(_ kind: NoteDocument.Kind) {
             flush()
-            current = NoteDocument.Block(kind: kind, checked: checked, runs: [])
+            current = NoteDocument.Block(kind: kind)
         }
 
         func append(_ text: String) {

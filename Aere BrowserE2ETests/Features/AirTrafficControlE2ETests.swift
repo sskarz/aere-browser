@@ -100,8 +100,6 @@ final class AirTrafficControlE2ETests: AereE2ETestCase {
     // Little Arc; the first enabled match wins, unmatched links go to the fallback, a deleted target Space
     // falls back safely, and a bad regex is refused with a banner.
 
-    private var app: AereAppController { AereAppController.shared }
-
     /// Opens the editor through the Command Bar and returns the browser window.
     private func openEditor(_ browser: BrowserWindowController) throws -> NSWindow {
         let window = try mainWindow(of: browser)
@@ -430,8 +428,6 @@ final class AirTrafficControlE2ETests: AereE2ETestCase {
     // never contacted.
 
     private var scratch: URL!
-
-    private func text(_ files: [String: String]) -> [String: Data] { files.mapValues { Data($0.utf8) } }
 
     // MARK: 6. ATC in-app links
 

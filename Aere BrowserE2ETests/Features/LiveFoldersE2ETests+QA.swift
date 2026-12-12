@@ -13,8 +13,6 @@ import XCTest
 /// migration on top of a rebuilt `sidebar_items`. Feeds come only from loopback servers; nothing real is fetched.
 @MainActor
 extension LiveFoldersE2ETests {
-    private var app: AereAppController { AereAppController.shared }
-
     // MARK: Helpers
 
     private func parse(_ data: Data, base: String = "https://feeds.test/feed.xml") -> Result<ParsedFeed, FeedParseError> {
@@ -316,7 +314,7 @@ extension LiveFoldersE2ETests {
     /// [testAtomWithManyLinksRelativeBasesAndAHugeNumberOfEntries] 
     /// Lessons guarded: #573.
     func testDoctypeTricksHostileFeedsAndHugeAtomParse() async throws {
-        try await scenario("AdversarialLiveFoldersQAE2ETests.testExternalEntitiesParameterEntitiesAndOtherDoctypeTricksNeverReadAnything (#38)") {
+        try scenario("AdversarialLiveFoldersQAE2ETests.testExternalEntitiesParameterEntitiesAndOtherDoctypeTricksNeverReadAnything (#38)") {
             let xxe = """
             <?xml version="1.0"?><!DOCTYPE r [<!ENTITY x SYSTEM "file:///etc/passwd">]>
             <rss version="2.0"><channel><title>&x;</title><item><title>&x;</title><link>https://a.test/1</link></item></channel></rss>
@@ -349,7 +347,7 @@ extension LiveFoldersE2ETests {
             }
         }
 
-        try await scenario("AdversarialLiveFoldersQAE2ETests.testTitlesLinksDatesAndDuplicatesFromHostileFeeds") {
+        try scenario("AdversarialLiveFoldersQAE2ETests.testTitlesLinksDatesAndDuplicatesFromHostileFeeds") {
             _ = relaunchSession(storageID: nil)  // fresh session, like the separate test had
             let ten = String(repeating: "A", count: 10_240)
             let items = """
@@ -381,7 +379,7 @@ extension LiveFoldersE2ETests {
             XCTAssertEqual(feed.items.filter { ["https://a.test/g", "https://a.test/g2"].contains($0.url.absoluteString) }.count, 2)
         }
 
-        try await scenario("AdversarialLiveFoldersQAE2ETests.testAtomWithManyLinksRelativeBasesAndAHugeNumberOfEntries") {
+        try scenario("AdversarialLiveFoldersQAE2ETests.testAtomWithManyLinksRelativeBasesAndAHugeNumberOfEntries") {
             _ = relaunchSession(storageID: nil)  // fresh session, like the separate test had
             let atom = """
             <?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom" xml:base="https://other.test/base/"><title>A</title>
@@ -640,7 +638,7 @@ extension LiveFoldersE2ETests {
             secondController.window?.close()
         }
 
-        try await scenario("AdversarialLiveFoldersQAE2ETests.testEveryIncognitoRouteIsRefusedAndNothingIsFetched") {
+        try scenario("AdversarialLiveFoldersQAE2ETests.testEveryIncognitoRouteIsRefusedAndNothingIsFetched") {
             _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
             let incognito = app.openIncognitoWindow()
             for command in [AppCommand.newLiveFolder, .makeLiveFolder, .refreshLiveFolders, .markLiveFoldersRead] {

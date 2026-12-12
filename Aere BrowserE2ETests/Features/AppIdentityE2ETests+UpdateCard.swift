@@ -10,7 +10,7 @@ extension AppIdentityE2ETests {
         let center = AereUpdateCenter.shared
         center.resetForTests()
         defer { center.resetForTests() }
-        try scenario("UpdateCard.offerText (#1411)") { self.uc_OfferText() }
+        scenario("UpdateCard.offerText (#1411)") { self.uc_OfferText() }
         try await scenario("UpdateCard.availableToReadyInTheSidebar (#1411)") {
             try self.resetScenarioState()
             try await self.uc_AvailableToReady()

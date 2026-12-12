@@ -10,7 +10,7 @@
 //      `contextSize` (4096 tests the macOS 26 path on a Mac whose model has 8192), `supportedLanguages`
 //    • `respond(to:)`: a responder per task id (`.text`, `.json`, `.failure`); the default answers `"Fake <task id>
 //      answer."` for free text and `{}` for guided output
-//    • `setDelay(_:for:)` / `defaultDelay`: how long a request takes (slow model, cancel and deadline tests);
+//    • `setDelay(_:for:)`: how long a request takes (slow model, cancel and deadline tests);
 //      `setPartialSteps(_:for:)`: a stream arrives as N growing snapshots, the delay split between them
 //    • `requests`: every request that started, with its task, priority, kind, instructions, trusted task text,
 //      untrusted blocks, the rendered prompt and a token estimate; `completedCount` / `cancelledCount`
@@ -37,7 +37,6 @@ nonisolated final class FakeAIEngine: AIEngine, @unchecked Sendable {
         var estimatedInputTokens: Int
         var isGuided: Bool
         var maxResponseTokens: Int
-        var language: String?
     }
 
     enum Output: Sendable {
@@ -55,7 +54,6 @@ nonisolated final class FakeAIEngine: AIEngine, @unchecked Sendable {
         var languages: Set<String>?
         var responders: [String: Responder] = [:]
         var delays: [String: Duration] = [:]
-        var defaultDelay = Duration.zero
         var steps: [String: Int] = [:]
         var log: [RecordedRequest] = []
         var completed = 0
@@ -90,11 +88,6 @@ nonisolated final class FakeAIEngine: AIEngine, @unchecked Sendable {
     var supportedLanguages: Set<String>? {
         get { state.withLock { $0.languages } }
         set { state.withLock { $0.languages = newValue } }
-    }
-
-    var defaultDelay: Duration {
-        get { state.withLock { $0.defaultDelay } }
-        set { state.withLock { $0.defaultDelay = newValue } }
     }
 
     func setDelay(_ delay: Duration, for task: AITask) { state.withLock { $0.delays[task.id] = delay } }
@@ -185,7 +178,7 @@ nonisolated final class FakeAIEngine: AIEngine, @unchecked Sendable {
     // MARK: Internals
 
     private func script(for task: AITask) -> (Duration, Int, Responder?) {
-        state.withLock { ($0.delays[task.id] ?? $0.defaultDelay, $0.steps[task.id] ?? 1, $0.responders[task.id]) }
+        state.withLock { ($0.delays[task.id] ?? .zero, $0.steps[task.id] ?? 1, $0.responders[task.id]) }
     }
 
     private func record(_ request: AIRequest, guided: Bool) -> RecordedRequest {
@@ -197,8 +190,7 @@ nonisolated final class FakeAIEngine: AIEngine, @unchecked Sendable {
                                         trusted: request.prompt.trusted, untrusted: request.prompt.untrusted,
                                         rendered: rendered,
                                         estimatedInputTokens: AITokenBudget.estimateTokens(instructions + rendered),
-                                        isGuided: guided, maxResponseTokens: request.effectiveMaxTokens,
-                                        language: request.language)
+                                        isGuided: guided, maxResponseTokens: request.effectiveMaxTokens)
             state.log.append(entry)
             return entry
         }

@@ -79,10 +79,6 @@ extension SpaceSwitchE2ETests {
         await waitUntil(timeout: 10) { !tab.state.isLoading && !tab.state.title.isEmpty }
     }
 
-    private func isInPreview(_ tab: WebKitTab, _ browser: BrowserWindowController) -> Bool {
-        tab.webView.map { $0.isDescendant(of: browser.rootView.container.previewPane) } ?? false
-    }
-
     /// Nothing of a live preview is left: no tab, no web view in the pane, balanced begin / end, backdrop given back.
     private func assertNoPreviewLeft(_ browser: BrowserWindowController, _ what: String, tabs: [WebKitTab] = [],
                                      file: StaticString = #filePath, line: UInt = #line) async {
@@ -471,27 +467,6 @@ extension SpaceSwitchE2ETests {
 
     // MARK: 9. Interruptions of a live preview
 
-    private func scroll(_ window: NSWindow, at point: NSPoint, dx: Int32, phase: Int64) {
-        guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: dx, wheel3: 0)
-        else { return XCTFail("event") }
-        let screen = window.convertPoint(toScreen: point)
-        let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
-        cg.location = CGPoint(x: screen.x, y: primaryHeight - screen.y)
-        cg.timestamp = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
-        cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-        cg.setIntegerValueField(.scrollWheelEventPointDeltaAxis2, value: Int64(dx))
-        cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
-        cg.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(window.windowNumber))
-        cg.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(window.windowNumber))
-        if let inverted = CGEventField(rawValue: 137) { cg.setIntegerValueField(inverted, value: 1) }
-        if let event = NSEvent(cgEvent: cg) { window.sendEvent(event) }
-    }
-
-    private func sidebarPoint(_ browser: BrowserWindowController) -> NSPoint {
-        let sidebar = browser.rootView.sidebar
-        return sidebar.convert(NSPoint(x: sidebar.bounds.midX, y: sidebar.bounds.midY), to: nil)
-    }
-
     func scenarioEveryInterruptionOfALivePreviewLeavesNothingInThePane() async throws {
         let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
         let (browser, all, tabs) = try await spaces(3, loaded: true)
@@ -544,14 +519,14 @@ extension SpaceSwitchE2ETests {
 
         // e) A swipe reversed through zero: the preview changes sides, never two pages at once.
         browser.switchToSpace(all[1].id)
-        scroll(window, at: point, dx: -4, phase: 1)
-        for _ in 0..<6 { scroll(window, at: point, dx: -10, phase: 2) }
+        sendSwipeScroll(window, at: point, dx: -4, phase: 1)
+        for _ in 0..<6 { sendSwipeScroll(window, at: point, dx: -10, phase: 2) }
         XCTAssertTrue(isInPreview(tabs[2][0], browser), "fingers left = the next Space's page")
-        for _ in 0..<14 { scroll(window, at: point, dx: 10, phase: 2) }
+        for _ in 0..<14 { sendSwipeScroll(window, at: point, dx: 10, phase: 2) }
         XCTAssertTrue(isInPreview(tabs[0][0], browser), "past zero = the previous Space's page")
         XCTAssertNil(tabs[2][0].webView?.window, "the next page left the window")
         XCTAssertEqual(c.previewPane.subviews.compactMap { $0 as? WKWebView }.count, 1)
-        scroll(window, at: point, dx: 0, phase: 8)  // cancelled
+        sendSwipeScroll(window, at: point, dx: 0, phase: 8)  // cancelled
         browser.spaceSlide.advance(toFraction: 1)
         XCTAssertEqual(browser.currentSpaceID, all[1].id)
         await assertNoPreviewLeft(browser, "cancelled gesture", tabs: allTabs)

@@ -42,8 +42,6 @@ extension LibraryE2ETests {
         return record
     }
 
-    @discardableResult
-
     private func archive(_ id: UUID, in browser: BrowserWindowController) async throws {
         let workspace = try workspace
         let profileID = browser.currentSpace.profileID
@@ -313,11 +311,11 @@ extension LibraryE2ETests {
         try await scenario("AdversarialLibraryQAE2ETests.testSearchSurvivesHostileTextAndFoldsCaseAndDiacritics") {
             let window = relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
             let browser = try browser
-            try seedEasel("Café Ünïcode ΑΒΓ", in: browser)
-            try seedEasel("שלום עולם", in: browser)
-            try seedEasel("regex (.*)[a-z]+ 100%", in: browser)
-            try seedEasel("Bobby'; DROP TABLE easels;--", in: browser)
-            try seedEasel("Ｆｕｌｌｗｉｄｔｈ", in: browser)
+            _ = try seedEasel("Café Ünïcode ΑΒΓ", in: browser)
+            _ = try seedEasel("שלום עולם", in: browser)
+            _ = try seedEasel("regex (.*)[a-z]+ 100%", in: browser)
+            _ = try seedEasel("Bobby'; DROP TABLE easels;--", in: browser)
+            _ = try seedEasel("Ｆｕｌｌｗｉｄｔｈ", in: browser)
             let card = try await openLibrary(browser, in: window)
             choose(.easels, in: window)
             card.setSearch("CAFE UNICODE αβγ")
@@ -383,7 +381,7 @@ extension LibraryE2ETests {
         try await scenario("AdversarialLibraryQAE2ETests.testIncognitoNeverListsTheNormalCollectionAndTheNormalCardNeverListsPrivateDownloads") {
             let window = relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
             let normal = try browser
-            let engine = try XCTUnwrap(try normal.engine as? WebKitTabEngine)
+            let engine = try XCTUnwrap(normal.engine as? WebKitTabEngine)
             let easel = try seedEasel("Secret Sketchbook", in: normal)
             try seedNote("Secret Note\nbody", in: normal)
             try seedCapture("Secret capture", in: normal)
@@ -568,7 +566,7 @@ extension LibraryE2ETests {
             XCTAssertNil(browser.capture.libraryNoticeOwner)
         }
 
-        try await scenario("AdversarialLibraryQAE2ETests.testAskingWhileTheCardAnimatesInAndOutLeavesNothingBehind") {
+        try scenario("AdversarialLibraryQAE2ETests.testAskingWhileTheCardAnimatesInAndOutLeavesNothingBehind") {
             AereMotion.durationOverride = 0.4
             AereMotion.holdsClock = true
             let window = relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
@@ -638,7 +636,7 @@ extension LibraryE2ETests {
     func testDownloadsFollowCancelAndFinishWhileTheCardIsOpen() async throws {
         let window = relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
         let browser = try browser
-        let engine = try XCTUnwrap(try browser.engine as? WebKitTabEngine)
+        let engine = try XCTUnwrap(browser.engine as? WebKitTabEngine)
         let card = try await openLibrary(browser, in: window)
         choose(.downloads, in: window)
         browser.openTab(url: fixtureURL("/download/slow-large.bin"))

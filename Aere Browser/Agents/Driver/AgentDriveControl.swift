@@ -20,7 +20,6 @@
 import AppKit
 import Foundation
 import Observation
-import WebKit
 
 /// (Review round, #1645) Counts the driver's main-actor wake-ups while it waits (event wake-ups, sleeps of the waits),
 /// for the `PERF-AGENT` probe.

@@ -297,7 +297,7 @@ extension PasswordsE2ETests {
         // origin's fields stay empty.
         tab.load(fixtureURL("/qa/login"))
         _ = await waitForLoad(of: tab, title: "QA Login")
-        let loginFound = try await manager.logins(profileID: try profileID).first
+        let loginFound = await manager.logins(profileID: try profileID).first
         let login = try XCTUnwrap(loginFound)
         func onHost(_ prefix: String) async -> Bool {
             await waitUntilAsync(timeout: 8) {

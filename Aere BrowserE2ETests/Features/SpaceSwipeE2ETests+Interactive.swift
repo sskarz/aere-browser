@@ -52,11 +52,6 @@ extension SpaceSwipeE2ETests {
         for _ in 0..<steps { send(window, at: point, dx: step, phase: .changed, natural: natural) }
     }
 
-    private func sidebarPoint(_ browser: BrowserWindowController) -> NSPoint {
-        let sidebar = browser.rootView.sidebar
-        return sidebar.convert(NSPoint(x: sidebar.bounds.midX, y: sidebar.bounds.midY), to: nil)
-    }
-
     /// Three Spaces (the first current), each with a tab of its own that doesn't load.
     private func threeSpaces(colors: Bool = false) throws -> (BrowserWindowController, [Space]) {
         let browser = try browser

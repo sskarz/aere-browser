@@ -115,7 +115,7 @@ final class AereUpdateDriver: NSObject {
     }
 }
 
-extension AereUpdateDriver: @preconcurrency SPUUserDriver {
+extension AereUpdateDriver: SPUUserDriver {
     func show(_ request: SPUUpdatePermissionRequest,
                                      reply: @escaping (SUUpdatePermissionResponse) -> Void) {
         // Info.plist sets SUEnableAutomaticChecks, so Sparkle shouldn't ask; if it does, keep checking, send nothing.
@@ -169,7 +169,7 @@ extension AereUpdateDriver: @preconcurrency SPUUserDriver {
 
     func showInstallingUpdate(withApplicationTerminated applicationTerminated: Bool,
                               retryTerminatingApplication: @escaping () -> Void) {
-        center.showInstalling(retry: retryTerminatingApplication)
+        center.showInstalling()
     }
 
     func showUpdateInstalledAndRelaunched(_ relaunched: Bool, acknowledgement: @escaping () -> Void) {

@@ -79,14 +79,7 @@ final class CaptureE2ETests: AereE2ETestCase {
     }
 
     func menuItem(_ title: String) -> NSMenuItem? {
-        func walk(_ menu: NSMenu) -> NSMenuItem? {
-            for item in menu.items {
-                if item.title == title, item.submenu == nil { return item }
-                if let sub = item.submenu, let found = walk(sub) { return found }
-            }
-            return nil
-        }
-        return NSApp.mainMenu.flatMap(walk)
+        NSApp.mainMenu.flatMap { menuItem(titled: title, in: $0, leavesOnly: true) }
     }
 
     var bindings: ShortcutBindings { AereSettings.shared.shortcuts }
@@ -184,14 +177,6 @@ final class CaptureE2ETests: AereE2ETestCase {
 
     func start(arguments: [String] = [], storageID: UUID? = UUID()) -> NSWindow {
         relaunchSession(storageID: storageID, arguments: ["-AppleInterfaceStyle", "Light"] + arguments)
-    }
-
-    func footprintMB() -> Double {
-        var info = rusage_info_current()
-        let result = withUnsafeMutablePointer(to: &info) {
-            $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(getpid(), RUSAGE_INFO_CURRENT, $0) }
-        }
-        return result == 0 ? Double(info.ri_phys_footprint) / 1_048_576 : 0
     }
 
     /// Opens the picker (⇧⌘2) and waits for it.

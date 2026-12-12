@@ -21,7 +21,7 @@ extension LinksAIE2ETests {
     /// Merged from: AdversarialLinksAIQAE2ETests.testEverySpellingOfAPrivateAddressIsRefused, AdversarialLinksAIQAE2ETests.testIDNLookAlikesOfLocalNamesAreRefusedOrNeedAPublicLookup, AdversarialLinksAIQAE2ETests.testActionLookingAddressesInOtherSpellings.
     /// Also guards: #745.
     func testAddressSpellingsIDNAndActionSpellings() async throws {
-        try await scenario("AdversarialLinksAIQAE2ETests.testEverySpellingOfAPrivateAddressIsRefused") {
+        scenario("AdversarialLinksAIQAE2ETests.testEverySpellingOfAPrivateAddressIsRefused") {
             resetLinksAI()
             fixtureServer.clearRequests()
             let refused = [
@@ -62,7 +62,7 @@ extension LinksAIE2ETests {
                 XCTAssertNil(LinkSafety.refusal(for: url), "\(string) is a public address")
             }
         }
-        try await scenario("AdversarialLinksAIQAE2ETests.testIDNLookAlikesOfLocalNamesAreRefusedOrNeedAPublicLookup") {
+        scenario("AdversarialLinksAIQAE2ETests.testIDNLookAlikesOfLocalNamesAreRefusedOrNeedAPublicLookup") {
             resetLinksAI()
             fixtureServer.clearRequests()
             // A look-alike letter that IDNA maps to a plain one must not slip past the "single label" rule.
@@ -75,7 +75,7 @@ extension LinksAIE2ETests {
                 }
             }
         }
-        try await scenario("AdversarialLinksAIQAE2ETests.testActionLookingAddressesInOtherSpellings") {
+        scenario("AdversarialLinksAIQAE2ETests.testActionLookingAddressesInOtherSpellings") {
             resetLinksAI()
             fixtureServer.clearRequests()
             let actions = [
@@ -105,7 +105,7 @@ extension LinksAIE2ETests {
     /// Merged from: AdversarialLinksAIQAE2ETests.testNamesThatResolveToPrivateAddressesAreRefusedWithAStubbedResolver, AdversarialLinksAIQAE2ETests.testRedirectHopsToPrivateHostsAndOtherSchemesAreRefused, AdversarialLinksAIQAE2ETests.testLoopbackSwitchIsReadAtEveryHopNotOnlyAtTheStart.
     /// Also guards: #745.
     func testResolverStubRedirectHopsAndLoopbackPerHop() async throws {
-        try await scenario("AdversarialLinksAIQAE2ETests.testNamesThatResolveToPrivateAddressesAreRefusedWithAStubbedResolver") {
+        await scenario("AdversarialLinksAIQAE2ETests.testNamesThatResolveToPrivateAddressesAreRefusedWithAStubbedResolver") {
             resetLinksAI()
             fixtureServer.clearRequests()
             LinkSafety.setResolverForTests { (name: String) -> [LinkSafety.Address]? in
@@ -319,7 +319,7 @@ extension LinksAIE2ETests {
     /// Merged from: AdversarialLinksAIQAE2ETests.testHostileHTMLShapesParseQuicklyAndNeverCrash, AdversarialLinksAIQAE2ETests.testBadCharsetsAndBinaryBodiesDoNotCrash, AdversarialLinksAIQAE2ETests.testAHugeSingleLineParsesOffTheMainThread, AdversarialLinksAIQAE2ETests.testAPageWithAMegabyteTitleStillPreviewsAndTheModelGetsABoundedTitle.
     /// Also guards: #714.
     func testHostileHTMLCharsetsHugeLineAndMegabyteTitle() async throws {
-        try await scenario("AdversarialLinksAIQAE2ETests.testHostileHTMLShapesParseQuicklyAndNeverCrash") {
+        await scenario("AdversarialLinksAIQAE2ETests.testHostileHTMLShapesParseQuicklyAndNeverCrash") {
             resetLinksAI()
             fixtureServer.clearRequests()
             let mb = 2 * 1024 * 1024
@@ -373,7 +373,7 @@ extension LinksAIE2ETests {
             }
             print("QA-PARSE slowest shape: \(slowest.0) \(String(format: "%.2f", slowest.1)) s")
         }
-        try await scenario("AdversarialLinksAIQAE2ETests.testBadCharsetsAndBinaryBodiesDoNotCrash") {
+        await scenario("AdversarialLinksAIQAE2ETests.testBadCharsetsAndBinaryBodiesDoNotCrash") {
             resetLinksAI()
             fixtureServer.clearRequests()
             var generator = SystemRandomNumberGenerator()
@@ -610,7 +610,7 @@ extension LinksAIE2ETests {
     /// Merged from: AdversarialLinksAIQAE2ETests.testAskQuestionsAreEncodedAndCapped, AdversarialLinksAIQAE2ETests.testCustomTemplatesAreValidatedAgainstTrickyShapes, AdversarialLinksAIQAE2ETests.testAskRowIsNeverFirstEvenWhenTheTextIsAProviderNameOrASiteSearchKeyword.
     /// Also guards: #752.
     func testAskEncodingTemplatesAndRowOrder() async throws {
-        try await scenario("AdversarialLinksAIQAE2ETests.testAskQuestionsAreEncodedAndCapped") {
+        scenario("AdversarialLinksAIQAE2ETests.testAskQuestionsAreEncodedAndCapped") {
             resetLinksAI()
             fixtureServer.clearRequests()
             let questions = [
@@ -648,7 +648,7 @@ extension LinksAIE2ETests {
             XCTAssertLessThanOrEqual(AskAI.destination(for: String(repeating: "é", count: 1900), provider: .chatGPT, customTemplate: "")?.url.absoluteString.count ?? 0,
                                      AskAI.maxAddressLength)
         }
-        try await scenario("AdversarialLinksAIQAE2ETests.testCustomTemplatesAreValidatedAgainstTrickyShapes") {
+        scenario("AdversarialLinksAIQAE2ETests.testCustomTemplatesAreValidatedAgainstTrickyShapes") {
             resetLinksAI()
             fixtureServer.clearRequests()
             let bad = [
@@ -733,7 +733,7 @@ extension LinksAIE2ETests {
             XCTAssertTrue(hint.contains { $0.contains("Shortened") }, "\(hint)")
             try browser.dismissAskCopyCard()
         }
-        try await scenario("AdversarialLinksAIQAE2ETests.testAskSettingsPersistAcrossARelaunch") {
+        scenario("AdversarialLinksAIQAE2ETests.testAskSettingsPersistAcrossARelaunch") {
             resetLinksAI()
             fixtureServer.clearRequests()
             let storage = UUID()

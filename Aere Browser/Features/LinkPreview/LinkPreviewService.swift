@@ -69,17 +69,6 @@ nonisolated enum LinkPreviewState: Sendable, Equatable {
     case refused(LinkSafety.Refusal)
     /// The page couldn't be read or summarised (a short code).
     case failed(String)
-
-    /// A stable word for accessibility values and tests.
-    var code: String {
-        switch self {
-        case .ready: "ready"
-        case .needsPeek: "needsPeek"
-        case .unavailable(let failure): "unavailable.\(AIService.code(failure))"
-        case .refused(let why): "refused.\(why.rawValue)"
-        case .failed(let code): "failed.\(code)"
-        }
-    }
 }
 
 /// The text of a page a tab already shows.
@@ -111,7 +100,6 @@ final class LinkPreviewService {
     private(set) var cacheHitCount = 0
     private(set) var openTabUseCount = 0
     private(set) var modelRequestCount = 0
-    private(set) var lastFetchedURL: URL?
 
     private let ai: @MainActor () -> AIService
 
@@ -157,7 +145,6 @@ final class LinkPreviewService {
         } else {
             guard !Task.isCancelled else { return .failed("cancelled") }
             fetchCount += 1
-            lastFetchedURL = url
             let agent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) "
                 + WebKitTabEngine.safariApplicationName
             let result = await LinkFetcher.fetch(url, userAgent: agent, timeout: fetchTimeout, maxBytes: fetchMaxBytes)

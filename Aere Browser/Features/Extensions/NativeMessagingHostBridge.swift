@@ -405,7 +405,6 @@ final class NativeMessagingHostBridge {
 
     func handleSendMessage(_ message: Any,
                            applicationIdentifier: String?,
-                           controller: WKWebExtensionController,
                            context: WKWebExtensionContext,
                            replyHandler: @escaping (Any?, (any Error)?) -> Void) {
         let requestData: Data
@@ -497,7 +496,6 @@ final class NativeMessagingHostBridge {
     // MARK: - Persistent connectNative
 
     func handleConnect(port: WKWebExtension.MessagePort,
-                       controller: WKWebExtensionController,
                        context: WKWebExtensionContext,
                        completionHandler: @escaping ((any Error)?) -> Void) {
         // Messages the extension posts while the consent card is up are kept and sent once the host runs. WebKit

@@ -183,7 +183,7 @@ final class HTTPSUpgradeE2ETests: AereE2ETestCase {
     /// global switch off; I switch "Upgrade to HTTPS" off for one site in Site Settings (real click) and it stays off
     /// after a relaunch; an incognito window doesn't share the normal profile's memory.
     func testExemptHostsSwitchesRelaunchAndIncognito() async throws {
-        try scenario("Never upgraded") {
+        scenario("Never upgraded") {
             for address in ["http://localhost/", "http://app.localhost/", "http://127.0.0.1/", "http://127.1/", "http://[::1]/",
                             "http://10.0.0.1/", "http://192.168.1.1/admin", "http://router/", "http://printer.local/",
                             "http://site.test/", "http://db.internal/", "http://nas.home.arpa/", "http://example.com:8080/",
@@ -307,18 +307,6 @@ final class HTTPSUpgradeE2ETests: AereE2ETestCase {
     /// `http://127.0.0.1:<fixture port>` is upgraded to `https://127.0.0.1:<port>`.
     private func upgrade(to port: Int) {
         HTTPSUpgradePolicy.setTestOverride(host: "127.0.0.1", port: fixturePort, to: (host: "127.0.0.1", port: port))
-    }
-
-    private func navigation(of tab: BrowserTabHandle) -> PrivacyNavigation {
-        (tab as! WebKitTab).privacyNavigation  // swiftlint:disable:this force_cast
-    }
-
-    /// Opens the Command Bar (a new tab, or this tab), types `text` and presses Return; returns the tab it loads in.
-    private func typeAddress(_ text: String, newTab: Bool, in browser: BrowserWindowController) async throws -> BrowserTabHandle {
-        browser.showCommandBar(newTab ? .newTab : .currentTab)
-        try typeInCommandBar(text)
-        try commandBarCommand(#selector(NSResponder.insertNewline(_:)))
-        return try XCTUnwrap(browser.selectedTab)
     }
 
     private func siteSettingsDiagnosis(_ browser: BrowserWindowController, _ window: NSWindow) -> String {

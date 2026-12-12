@@ -111,11 +111,6 @@ final class HistoryVectorIndex {
     var pendingDwellCount: Int { dwellTasks.count }
     func isWaiting(itemID: UUID) -> Bool { dwellTasks[itemID] != nil }
 
-    func cancelAll() {
-        dwellTasks.values.forEach { $0.cancel() }
-        dwellTasks.removeAll()
-    }
-
     private func indexTitle(profileID: UUID, url: URL, title: String) {
         let text = HistoryIndexText.titleText(title: title, url: url)
         guard !text.isEmpty else { return }
@@ -144,7 +139,7 @@ final class HistoryVectorIndex {
         guard settings().aiFeatureEnabled(.historySearch), settings().aiFeatureEnabled(.historyPageText) else { return }
         // Still the page the user stayed on, shown on screen.
         guard let webTab = tab as? WebKitTab, webTab.state.url == url, webTab.webView?.window != nil,
-              isSelectedAndShown(itemID: itemID, tab: webTab) else { return }
+              isSelectedAndShown(itemID: itemID) else { return }
         if AIPolicy.powerRestriction(for: .automatic, ai().powerSnapshot) != nil {
             blockedByPowerCount += 1
             return
@@ -171,7 +166,7 @@ final class HistoryVectorIndex {
     /// Set by the Workspace: whether `itemID` is the selected tab of its Space.
     var isSelected: (UUID) -> Bool = { _ in true }
 
-    private func isSelectedAndShown(itemID: UUID, tab: WebKitTab) -> Bool { isSelected(itemID) }
+    private func isSelectedAndShown(itemID: UUID) -> Bool { isSelected(itemID) }
 
     /// Pages visited before the index existed (or while it was off) get a title vector, a bounded batch per profile per
     /// launch, only when automatic work may run.

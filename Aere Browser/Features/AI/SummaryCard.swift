@@ -157,8 +157,6 @@ final class SummaryCard: OverlayCardView {
         button.alphaValue = enabled ? 1 : 0.4
     }
 
-    var isShowingNotice: Bool { noticeView != nil }
-
     @objc private func askClicked() { onAsk?() }
     @objc private func copyClicked() { onCopy?() }
     @objc private func stopClicked() { onStop?() }

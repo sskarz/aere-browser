@@ -81,10 +81,6 @@ final class RealHTTPSAndLinksE2ETests: AereE2ETestCase {
         return nil
     }
 
-    private func navigation(of tab: BrowserTabHandle) -> PrivacyNavigation {
-        (tab as! WebKitTab).privacyNavigation  // swiftlint:disable:this force_cast
-    }
-
     private func log(_ site: String, _ tab: BrowserTabHandle) {
         let nav = navigation(of: tab)
         print("REAL-HTTPS site=\(site) final=\(tab.state.url?.absoluteString ?? "nil") status=\(tab.state.httpsUpgradeStatus.rawValue) "

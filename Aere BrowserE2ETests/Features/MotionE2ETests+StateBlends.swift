@@ -289,7 +289,7 @@ extension MotionE2ETests {
         let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
         let browser = try browser
         let container = browser.rootView.container
-        let (a, b, c) = try await twoPages(browser)
+        let (a, b, c) = try await twoPages()
         browser.selectTab(id: a.id)
         AereMotion.finishAll()
         let tokenA = try await loadToken(of: a), tokenB = try await loadToken(of: b)
@@ -355,7 +355,7 @@ extension MotionE2ETests {
         _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
         let browser = try browser
         let container = browser.rootView.container
-        let (a, b, c) = try await twoPages(browser)
+        let (a, b, c) = try await twoPages()
         let order = [a, b, c, a, c, b, a, b, c, a]
         for (index, tab) in order.enumerated() {
             browser.selectTab(id: tab.id)
@@ -386,7 +386,7 @@ extension MotionE2ETests {
         _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
         let browser = try browser
         let container = browser.rootView.container
-        let (a, b, _) = try await twoPages(browser)
+        let (a, b, _) = try await twoPages()
         browser.selectTab(id: a.id)
         AereMotion.finishAll()
         let sleeper = try XCTUnwrap(b as? WebKitTab)
@@ -409,7 +409,7 @@ extension MotionE2ETests {
         _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
         let browser = try browser
         let container = browser.rootView.container
-        let (a, b, c) = try await twoPages(browser)
+        let (a, b, c) = try await twoPages()
         browser.selectTab(id: a.id)
         AereMotion.finishAll()
         // Sidebar collapse mid-blend.
@@ -442,7 +442,7 @@ extension MotionE2ETests {
         _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light", "--reduce-motion"])
         let browser = try browser
         let container = browser.rootView.container
-        let (a, b, _) = try await twoPages(browser)
+        let (a, b, _) = try await twoPages()
         browser.selectTab(id: a.id)
         AereMotion.finishAll()
         browser.selectTab(id: b.id)
@@ -464,7 +464,7 @@ extension MotionE2ETests {
         _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
         let browser = try browser
         let sidebar = browser.rootView.sidebar
-        let (a, b, c) = try await twoPages(browser)
+        let (a, b, c) = try await twoPages()
         AereMotion.finishAll()
         sidebar.layoutSubtreeIfNeeded()
         let rowC = try XCTUnwrap(sidebar.todayRows.first { ($0 as? TabRowView)?.tab === c })

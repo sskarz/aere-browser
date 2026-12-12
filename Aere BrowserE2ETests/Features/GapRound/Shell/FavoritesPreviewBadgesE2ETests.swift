@@ -56,15 +56,6 @@ final class FavoritesPreviewBadgesE2ETests: AereE2ETestCase {
         return tab.state.title
     }
 
-    private func hover(_ tile: NSView, entering: Bool = true, in window: NSWindow) {
-        guard let event = NSEvent.enterExitEvent(with: entering ? .mouseEntered : .mouseExited,
-                                                 location: tile.convert(NSPoint(x: 10, y: 10), to: nil), modifierFlags: [],
-                                                 timestamp: ProcessInfo.processInfo.systemUptime,
-                                                 windowNumber: window.windowNumber, context: nil, eventNumber: 0,
-                                                 trackingNumber: 0, userData: nil) else { return }
-        if entering { tile.mouseEntered(with: event) } else { tile.mouseExited(with: event) }
-    }
-
     // MARK: Parsing
 
     func testTitleRuleAcceptsCountsAndRefusesLookalikes() {
@@ -196,7 +187,7 @@ final class FavoritesPreviewBadgesE2ETests: AereE2ETestCase {
 
         let tile = try XCTUnwrap(driver.findView(identifier: "aere.favoriteTile.0", in: window))
         let requests = fixtureServer.requestCount(matchingPath: "/fav/mail")
-        hover(tile, in: window)
+        hoverTile(tile, in: window)
         let appeared = await waitUntil { previews.isShowing }
         XCTAssertTrue(appeared)
         let card = try XCTUnwrap(previews.card)
@@ -211,22 +202,22 @@ final class FavoritesPreviewBadgesE2ETests: AereE2ETestCase {
         XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/fav/mail"), requests, "Hovering loads nothing")
 
         // Leaving the tile closes it; hovering again and pressing the tile closes it and selects the tab.
-        hover(tile, entering: false, in: window)
+        hoverTile(tile, entering: false, in: window)
         XCTAssertFalse(previews.isShowing)
-        hover(tile, in: window)
+        hoverTile(tile, in: window)
         XCTAssertTrue(previews.isShowing)
         XCTAssertTrue(driver.pressElement(identifier: "aere.favoriteTile.0", in: window))
         driver.clickInWindow(at: windowCenter(of: tile), in: window)
         XCTAssertFalse(previews.isShowing, "A press closes the card")
         // The page in front is snapshotted live while the pointer rests on its own tile.
         let before = previews.snapshotRequests
-        hover(tile, in: window)
+        hoverTile(tile, in: window)
         XCTAssertTrue(previews.isShowing)
         XCTAssertGreaterThan(previews.snapshotRequests, before)
         // Window resigning key, and a Space switch.
         NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
         XCTAssertFalse(previews.isShowing, "The card goes when the window resigns key")
-        hover(tile, in: window)
+        hoverTile(tile, in: window)
         XCTAssertTrue(previews.isShowing)
         let second = try browser.workspace.createSpace(name: "Second", theme: .paper, profileID: browser.currentSpace.profileID)
         browser.switchToSpace(second.id)
@@ -251,12 +242,12 @@ final class FavoritesPreviewBadgesE2ETests: AereE2ETestCase {
         let window = try XCTUnwrap(browser.window)
         var tile = try XCTUnwrap(driver.findView(identifier: "aere.favoriteTile.0", in: window))
         var requests = fixtureServer.requestCount(matchingPath: "/fav/mail")
-        hover(tile, in: window)
+        hoverTile(tile, in: window)
         XCTAssertTrue(browser.favoritePreviews.isShowing)
         XCTAssertTrue(try XCTUnwrap(browser.favoritePreviews.card).hasSnapshot, "A sleeping tab shows its last picture")
         XCTAssertFalse(mail.isLoaded, "…without waking")
         XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/fav/mail"), requests)
-        hover(tile, entering: false, in: window)
+        hoverTile(tile, entering: false, in: window)
 
         // After a relaunch the Favorite is not loaded and there is no picture: a placeholder, still nothing loads.
         _ = relaunchSession(storageID: storage)
@@ -266,7 +257,7 @@ final class FavoritesPreviewBadgesE2ETests: AereE2ETestCase {
         tile = try XCTUnwrap(driver.findView(identifier: "aere.favoriteTile.0", in: window2))
         let restored = try XCTUnwrap(browser.workspace.favorites(for: browser.currentSpace.profileID).first.flatMap { browser.workspace.tab(for: $0) })
         requests = fixtureServer.requestCount(matchingPath: "/fav/mail")
-        hover(tile, in: window2)
+        hoverTile(tile, in: window2)
         let card = try XCTUnwrap(browser.favoritePreviews.card)
         XCTAssertTrue(browser.favoritePreviews.isShowing)
         XCTAssertFalse(card.hasSnapshot)
@@ -296,12 +287,12 @@ final class FavoritesPreviewBadgesE2ETests: AereE2ETestCase {
         try chooseMenuItem("aere.menu.addToFavorites", for: .item(mail.id), in: browser)
         let tile = try XCTUnwrap(driver.findView(identifier: "aere.favoriteTile.0", in: window))
         FavoritePreviewController.hoverDelay = 0.35
-        hover(tile, in: window)
+        hoverTile(tile, in: window)
         XCTAssertFalse(browser.favoritePreviews.isShowing, "Not at once")
-        hover(tile, entering: false, in: window)
+        hoverTile(tile, entering: false, in: window)
         try await Task.sleep(for: .milliseconds(500))
         XCTAssertFalse(browser.favoritePreviews.isShowing, "A quick pass shows nothing")
-        hover(tile, in: window)
+        hoverTile(tile, in: window)
         let shown = await waitUntil(timeout: 2) { browser.favoritePreviews.isShowing }
         XCTAssertTrue(shown, "A rest shows it")
     }

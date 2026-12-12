@@ -64,10 +64,6 @@ extension SpaceSwipeE2ETests {
         send(window, at: point, .ended, t: t + 0.008)
     }
 
-    private func centre(of view: NSView) -> NSPoint { view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil) }
-
-    private func sidebarPoint(_ browser: BrowserWindowController) -> NSPoint { centre(of: browser.rootView.sidebar) }
-
     private func launch() -> NSWindow { relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"]) }
 
     private func threeSpaces(pinned: Int = 0, today: Int = 0) throws -> (BrowserWindowController, [Space]) {
@@ -118,7 +114,7 @@ extension SpaceSwipeE2ETests {
         assertClear(browser, "zero-delta start")
         // A mayBegin over the page followed by a began over the sidebar (the pointer moved between the two): the
         // began decides.
-        let page = centre(of: browser.rootView.container)
+        let page = windowCenter(of: browser.rootView.container)
         send(window, at: page, .mayBegin, t: 1)
         let t2 = realisticStart(window, at: point, step: -4, steps: 40, from: 1.05)
         XCTAssertTrue(browser.spaceSwipe.isTracking, "decided by the began event's position")
@@ -149,7 +145,7 @@ extension SpaceSwipeE2ETests {
         var tried = 0
         for (name, view) in places {
             guard !view.isHiddenOrHasHiddenAncestor, view.bounds.width > 4, view.bounds.height > 4 else { continue }
-            let point = centre(of: view)
+            let point = windowCenter(of: view)
             guard sidebar.frame.contains(browser.rootView.convert(point, from: nil)) else { continue }
             tried += 1
             clockBase = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
@@ -175,7 +171,7 @@ extension SpaceSwipeE2ETests {
         clip.scroll(to: NSPoint(x: 0, y: 300))
         sidebar.scrollView.reflectScrolledClipView(clip)
         XCTAssertGreaterThan(clip.bounds.origin.y, 100, "the list is scrolled")
-        let point = centre(of: sidebar.scrollView)
+        let point = windowCenter(of: sidebar.scrollView)
         let t = realisticStart(window, at: point, step: -4, steps: 40)
         XCTAssertTrue(browser.spaceSwipe.isTracking)
         finishGesture(window, at: point, t: t)
@@ -185,7 +181,7 @@ extension SpaceSwipeE2ETests {
         defer { AereSettings.shared.setSidebarOnRight(false) }
         window.layoutIfNeeded()
         clockBase = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
-        let p2 = centre(of: browser.rootView.sidebar.scrollView)
+        let p2 = windowCenter(of: browser.rootView.sidebar.scrollView)
         let t2 = realisticStart(window, at: p2, step: 4, steps: 40)
         XCTAssertTrue(browser.spaceSwipe.isTracking, "right-hand sidebar, fingers right = previous Space")
         finishGesture(window, at: p2, t: t2)

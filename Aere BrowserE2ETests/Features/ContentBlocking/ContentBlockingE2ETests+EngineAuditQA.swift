@@ -598,7 +598,7 @@ extension ContentBlockingE2ETests {
         qaRelaunch(storageID)
         let services = try services()
         let content = try XCTUnwrap(workspace.contentBlocking)
-        try content.setFilterListsEnabled(false)
+        content.setFilterListsEnabled(false)
         try? await Task.sleep(for: .seconds(2))
         XCTAssertNil(services.filterLists.plan, "off: no plan")
         XCTAssertEqual(services.filterLists.phase, .off)
@@ -608,7 +608,7 @@ extension ContentBlockingE2ETests {
         XCTAssertEqual(off.page["script"] as? String, "loaded", "off: the lists' kinds load")
         XCTAssertEqual(off.page["banner"] as? String, "block")
         _ = tab
-        try content.setFilterListsEnabled(true)
+        content.setFilterListsEnabled(true)
         try await qaAssertReadyAndBlocking(services, "switched back on")
     }
 

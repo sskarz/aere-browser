@@ -71,24 +71,7 @@ extension AereStore {
     }
 
     private nonisolated static func siteSettingsHasPopups(_ db: SQLiteConnection) throws -> Bool {
-        var found = false
-        try db.query("SELECT name FROM pragma_table_info('site_settings')") { row in
-            if row.string(0) == "popups" { found = true }
-        }
-        return found
-    }
-
-    /// Deletes a `site_settings` row whose every value column is NULL.
-    private nonisolated static func deleteSiteRowIfEmpty(_ db: SQLiteConnection, profileID: UUID, origin: String) throws {
-        var columns: Set<String> = []
-        try db.query("SELECT name FROM pragma_table_info('site_settings')") { row in
-            if let name = row.string(0) { columns.insert(name) }
-        }
-        let values = columns.subtracting(["profile_id", "origin"]).sorted()
-        guard !values.isEmpty else { return }
-        let allNull = values.map { "\($0) IS NULL" }.joined(separator: " AND ")
-        try db.run("DELETE FROM site_settings WHERE profile_id = ? AND origin = ? AND \(allNull)",
-                   [.uuid(profileID), .text(origin)])
+        try siteSettingsColumns(db).contains("popups")
     }
 
     // MARK: Privacy Report

@@ -105,8 +105,6 @@ extension AgentPaneLaunching {
 protocol AgentPaneSessionKeying: AnyObject {
     /// A fresh key for `session` (replaces an earlier one of the same session).
     func issueKey(for session: AgentSessionID) -> String
-    /// The session a helper's key belongs to, or nil.
-    func session(forKey key: String?) -> AgentSessionID?
     /// Drops the session's key and ends MCP connections that came in with it.
     func revokeKey(for session: AgentSessionID)
 }

@@ -247,18 +247,13 @@ nonisolated enum ExtensionPackage {
         }
         let geckoSettings = ((manifest["browser_specific_settings"] as? [String: Any])?["gecko"] as? [String: Any])
             ?? ((manifest["applications"] as? [String: Any])?["gecko"] as? [String: Any])
-        let geckoID = nonEmptyTrimmed(geckoSettings?["id"] as? String)
-        let rawUpdateURL = nonEmptyTrimmed(manifest["update_url"] as? String)
-            ?? nonEmptyTrimmed(geckoSettings?["update_url"] as? String)
-        let rawSidePanel = nonEmptyTrimmed((manifest["side_panel"] as? [String: Any])?["default_path"] as? String)
-            ?? nonEmptyTrimmed((manifest["sidebar_action"] as? [String: Any])?["default_panel"] as? String)
+        let geckoID = ExtensionManifestNormalizer.nonEmptyTrimmed(geckoSettings?["id"] as? String)
+        let rawUpdateURL = ExtensionManifestNormalizer.nonEmptyTrimmed(manifest["update_url"] as? String)
+            ?? ExtensionManifestNormalizer.nonEmptyTrimmed(geckoSettings?["update_url"] as? String)
+        let rawSidePanel = ExtensionManifestNormalizer.nonEmptyTrimmed((manifest["side_panel"] as? [String: Any])?["default_path"] as? String)
+            ?? ExtensionManifestNormalizer.nonEmptyTrimmed((manifest["sidebar_action"] as? [String: Any])?["default_panel"] as? String)
         let sidePanelPath = ExtensionManifestNormalizer.sanitizedRelativePath(rawSidePanel)
         return ManifestMetadata(name: name, version: manifest["version"] as? String ?? "",
                                 updateURL: rawUpdateURL, geckoID: geckoID, sidePanelPath: sidePanelPath)
-    }
-
-    private static func nonEmptyTrimmed(_ text: String?) -> String? {
-        guard let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
-        return trimmed
     }
 }

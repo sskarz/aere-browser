@@ -121,8 +121,6 @@ final class LinksAIE2ETests: AereE2ETestCase {
 
     let light = ["-AppleInterfaceStyle", "Light"]
 
-    var app: AereAppController { AereAppController.shared }
-
     func start(loopback: Bool = true, storage: UUID? = nil, arguments: [String] = []) throws -> LinkPreviewController {
         relaunchSession(storageID: storage, arguments: light + arguments)
         registerPreviewRoutes()
@@ -186,15 +184,6 @@ final class LinksAIE2ETests: AereE2ETestCase {
         return result
     }
 
-    func exec(_ file: URL, _ script: String) -> String? {
-        var db: OpaquePointer?
-        guard sqlite3_open(file.path, &db) == SQLITE_OK else { return "open failed" }
-        defer { sqlite3_close(db) }
-        var message: UnsafeMutablePointer<CChar>?
-        guard sqlite3_exec(db, script, nil, nil, &message) == SQLITE_OK else { return message.map { String(cString: $0) } ?? "error" }
-        return nil
-    }
-
     /// A gzip stream of `count` zero bytes, made by /usr/bin/gzip.
     nonisolated static func gzip(ofZeros count: Int) throws -> Data {
         let directory = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("aere-qa-gzip-\(UUID().uuidString)")
@@ -252,7 +241,7 @@ final class LinksAIE2ETests: AereE2ETestCase {
             XCTAssertEqual(fakeAI.requests.first?.taskID, "linkPreview")
             controller.dismiss()
         }
-        try await scenario("LinkPreviewSmokeE2ETests.testHoverWithoutShiftOrWithOtherModifiersDoesNothing") {
+        try scenario("LinkPreviewSmokeE2ETests.testHoverWithoutShiftOrWithOtherModifiersDoesNothing") {
             resetLinksAI()
             fixtureServer.clearRequests()
             let (_, _, controller) = try lpStart()
@@ -791,7 +780,7 @@ final class LinksAIE2ETests: AereE2ETestCase {
             XCTAssertEqual(controller.service.fetchCount, 0)
             XCTAssertTrue(fakeAI.requests.isEmpty)
         }
-        try await scenario("AdversarialLinksAIE2ETests.testTheLoopbackSwitchCannotBeTurnedOnOutsideTheTestHost") {
+        scenario("AdversarialLinksAIE2ETests.testTheLoopbackSwitchCannotBeTurnedOnOutsideTheTestHost") {
             resetLinksAI()
             fixtureServer.clearRequests()
             // The guard reads the test configuration the XCTest host always has; the switch is a plain static otherwise.
@@ -974,7 +963,7 @@ final class LinksAIE2ETests: AereE2ETestCase {
     ///
     /// Merged from: AdversarialLinksAIE2ETests.testAskQuestionsWithOddTextAreEncodedNotInterpreted, AdversarialLinksAIE2ETests.testHistoryIndexIgnoresEmptyAndHugeTitles, AdversarialLinksAIE2ETests.testRealHoverCallbackIsAGuardedPrivateSelector.
     func testOddAskTextHugeTitlesAndPrivateHoverSelector() async throws {
-        try await scenario("AdversarialLinksAIE2ETests.testAskQuestionsWithOddTextAreEncodedNotInterpreted") {
+        scenario("AdversarialLinksAIE2ETests.testAskQuestionsWithOddTextAreEncodedNotInterpreted") {
             resetLinksAI()
             fixtureServer.clearRequests()
             relaunchSession(storageID: nil)

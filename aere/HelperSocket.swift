@@ -48,7 +48,7 @@ nonisolated enum HelperEnvironment {
         let folder: String
         if !isDev {
             folder = "Aere Browser"
-        } else if isSafeSuffix(suffix), suffix.count > 1 {
+        } else if AgentSocketPath.isSafeSuffix(suffix), suffix.count > 1 {
             folder = "Aere Browser Dev \(suffix.dropFirst())"
         } else {
             folder = "Aere Browser Dev"
@@ -56,13 +56,6 @@ nonisolated enum HelperEnvironment {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
         return AgentSocketPath.resolve(storageRoot: appSupport.appendingPathComponent(folder, isDirectory: true))
-    }
-
-    /// `AereBuildIdentity.isSafeSuffix`: empty, or `.slot<N>`-like (letters, digits, dots, hyphens; ≤ 32).
-    static func isSafeSuffix(_ suffix: String) -> Bool {
-        guard !suffix.isEmpty else { return true }
-        guard suffix.count <= 32, suffix.hasPrefix("."), !suffix.contains("..") else { return false }
-        return suffix.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-") }
     }
 
     /// The name of the program that started the helper ("claude", "zsh", …).

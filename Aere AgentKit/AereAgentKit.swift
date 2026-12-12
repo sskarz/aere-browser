@@ -15,5 +15,5 @@ import Foundation
 
 public enum AereAgentKit {
     /// Bumped when the app ↔ helper wire format changes incompatibly (the bridge checks it on connect).
-    public static let version = 1
+    public nonisolated static let version = 1
 }

@@ -86,8 +86,6 @@ nonisolated enum SearchSuggestionPolicy {
     static let maximumLength = 200
     static let digitRunLimit = 6
 
-    static func shouldSend(_ text: String) -> Bool { verdict(for: text) == .send }
-
     static func verdict(for text: String) -> Verdict {
         let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if query.count < minimumLength { return .tooShort }
@@ -176,12 +174,7 @@ nonisolated enum SearchSuggestionFetcher {
 
     /// One session for every window: ephemeral, nothing stored, nothing sent but the request itself.
     static let session: URLSession = {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.httpCookieAcceptPolicy = .never
-        configuration.httpShouldSetCookies = false
-        configuration.httpCookieStorage = nil
-        configuration.urlCredentialStorage = nil
-        configuration.urlCache = nil
+        let configuration = URLSessionConfiguration.statelessEphemeral()
         configuration.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         configuration.timeoutIntervalForRequest = timeout
         configuration.timeoutIntervalForResource = timeout

@@ -9,7 +9,6 @@
 //
 
 import Foundation
-import Accelerate
 
 nonisolated enum TidyClustering {
     /// Unit vectors with the mean of the set removed, re-normalized.
@@ -25,20 +24,13 @@ nonisolated enum TidyClustering {
         }
     }
 
-    static func similarity(_ a: [Float], _ b: [Float]) -> Float {
-        guard a.count == b.count, !a.isEmpty else { return 0 }
-        var result: Float = 0
-        vDSP_dotpr(a, 1, b, 1, &result, vDSP_Length(a.count))
-        return result
-    }
-
     /// Clusters of indices (each at least `minimumSize`), in order of first member. `vectors` should be unit length.
     /// Average linkage; merging stops when the best cluster pair's average similarity falls below `threshold`.
     static func cluster(_ vectors: [[Float]], threshold: Float, minimumSize: Int = 2, maximumSize: Int = Int.max) -> [[Int]] {
         let n = vectors.count
         guard n > 1 else { return [] }
         var sim = [[Float]](repeating: [Float](repeating: 0, count: n), count: n)
-        for i in 0..<n { for j in (i + 1)..<n { let s = similarity(vectors[i], vectors[j]); sim[i][j] = s; sim[j][i] = s } }
+        for i in 0..<n { for j in (i + 1)..<n { let s = VectorMath.dot(vectors[i], vectors[j]); sim[i][j] = s; sim[j][i] = s } }
         var members: [[Int]] = (0..<n).map { [$0] }
         var alive = Array(repeating: true, count: n)
         // Average similarity between live clusters, kept as sums.

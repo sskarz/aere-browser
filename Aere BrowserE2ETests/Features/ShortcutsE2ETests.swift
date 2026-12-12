@@ -212,14 +212,7 @@ final class ShortcutsE2ETests: AereE2ETestCase {
 
     private func sm_menuItem(_ title: String) -> NSMenuItem? {
         guard let mainMenu = NSApp.mainMenu else { return nil }
-        func walk(_ menu: NSMenu) -> NSMenuItem? {
-            for item in menu.items {
-                if item.title == title, item.submenu == nil { return item }
-                if let sub = item.submenu, let found = walk(sub) { return found }
-            }
-            return nil
-        }
-        return walk(mainMenu)
+        return menuItem(titled: title, in: mainMenu, leavesOnly: true)
     }
 
     /// A window hosting the Settings pages, as the Settings scene shows them.
@@ -2133,16 +2126,7 @@ final class ShortcutsE2ETests: AereE2ETestCase {
         guard let mainMenu = NSApp.mainMenu, !mainMenu.items.isEmpty else {
             throw XCTSkip("The test host has no main menu")
         }
-        func item(_ title: String) -> NSMenuItem? {
-            func walk(_ menu: NSMenu) -> NSMenuItem? {
-                for item in menu.items {
-                    if item.title == title { return item }
-                    if let sub = item.submenu, let found = walk(sub) { return found }
-                }
-                return nil
-            }
-            return walk(mainMenu)
-        }
+        func item(_ title: String) -> NSMenuItem? { self.menuItem(titled: title, in: mainMenu) }
         func run(_ title: String, file: StaticString = #filePath, line: UInt = #line) {
             guard let found = item(title), let menu = found.menu else {
                 XCTFail("No menu item \"\(title)\"", file: file, line: line)
@@ -2263,16 +2247,7 @@ final class ShortcutsE2ETests: AereE2ETestCase {
     private func aud_EveryLiveBindingMatchesAndTheMenuBarMirrorsIt() throws {
         let window = relaunchSession(storageID: nil)
         let bindings = AereSettings.shared.shortcuts
-        func item(_ title: String) -> NSMenuItem? {
-            func walk(_ menu: NSMenu) -> NSMenuItem? {
-                for item in menu.items {
-                    if item.title == title, item.submenu == nil { return item }
-                    if let sub = item.submenu, let found = walk(sub) { return found }
-                }
-                return nil
-            }
-            return NSApp.mainMenu.flatMap(walk)
-        }
+        func item(_ title: String) -> NSMenuItem? { NSApp.mainMenu.flatMap { self.menuItem(titled: title, in: $0, leavesOnly: true) } }
         func assertAllMatch(_ label: String) {
             var seen: [KeyCombo: BrowserShortcut] = [:]
             for shortcut in BrowserShortcut.all {

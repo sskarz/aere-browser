@@ -253,7 +253,7 @@ extension AIExtrasE2ETests {
     /// A page deleted from History while the bar is open: the row can still be committed; the next question no longer finds it.
     func testQAHistoryClearedWhileTheBarIsOpen() async throws {
         let window = askStart(now: pinnedNow)
-        let ws = try workspace
+        _ = try workspace
         try await visit("Chicken curry recipe", id: "curry", at: pinnedNow.addingTimeInterval(-86_400))
         try await waitForAnswerVectors(1)
         var rows = try await ask("the recipe I read yesterday", in: window)
@@ -284,7 +284,7 @@ extension AIExtrasE2ETests {
         let incognito = AereAppController.shared.openIncognitoWindow()
         _ = incognito.openTab(url: answerPage("Flight booking incognito secret", id: "inc"))
         let incWindow = try XCTUnwrap(incognito.window)
-        try await openAnswerBar(incWindow)
+        await openAnswerBar(incWindow)
         try typeInCommandBar("which tab had the flight booking?")
         try? await Task.sleep(for: .milliseconds(400))
         XCTAssertFalse(incognito.commandBar.suggestions.contains(where: isAnswer))

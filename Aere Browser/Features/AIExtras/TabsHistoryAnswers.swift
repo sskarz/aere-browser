@@ -101,12 +101,6 @@ nonisolated final class AnswerVectorCache: @unchecked Sendable {
         vectors = vectors.filter { texts.contains($0.key) }
         lock.unlock()
     }
-
-    var count: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return vectors.count
-    }
 }
 
 // MARK: - Result
@@ -208,7 +202,7 @@ final class TabsHistoryAnswerEngine {
                     tabRows.append(CommandBarSuggestion(kind: .tabAnswer, title: Self.rowTitle(entry.title).isEmpty ? "Untitled" : Self.rowTitle(entry.title),
                                                         subtitle: place.isEmpty ? label : "\(label) · \(place)",
                                                         action: .switchTab(entry.id), pageURL: entry.url))
-                    if let url = entry.url { tabURLs.insert(Self.key(url)) }
+                    if let url = entry.url { tabURLs.insert(CommandBarSuggestion.key(url)) }
                     if tabRows.count == Self.maxRows { break }
                 }
             }
@@ -232,14 +226,14 @@ final class TabsHistoryAnswerEngine {
                 exact = !text.isEmpty
                 // The open tabs' own History rows would crowd the others out of the score window: drop them first.
                 let scored = await index.searchScored(profileID: profile, text: parsed.content, limit: 30)
-                    .filter { !tabURLs.contains(Self.key($0.hit.url)) }
+                    .filter { !tabURLs.contains(CommandBarSuggestion.key($0.hit.url)) }
                 let best = scored.map(\.score).max() ?? 0
                 found = text + scored.filter { $0.score >= best - Self.scoreWindow }.map(\.hit)
             }
             var seen = Set<String>()
             for hit in found {
                 if let window = parsed.window, !window.contains(hit.lastVisitAt) { continue }
-                let key = Self.key(hit.url)
+                let key = CommandBarSuggestion.key(hit.url)
                 guard !tabURLs.contains(key), seen.insert(key).inserted else { continue }
                 let host = hit.url.host() ?? hit.url.absoluteString
                 let cleaned = Self.rowTitle(hit.title)
@@ -322,12 +316,5 @@ final class TabsHistoryAnswerEngine {
             return time.string(from: date)
         }
         return "\(day) \(time.string(from: date))"
-    }
-
-    private static func key(_ url: URL) -> String {
-        var string = url.absoluteString
-        if let hash = string.firstIndex(of: "#") { string = String(string[..<hash]) }
-        if string.hasSuffix("/") { string.removeLast() }
-        return string.lowercased()
     }
 }

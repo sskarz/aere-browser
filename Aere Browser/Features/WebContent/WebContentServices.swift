@@ -340,7 +340,7 @@ final class WebContentServices: WebContentConfigurator {
                     // WebKit refused the custom rules (bad regex, unknown action…): keep the built-in list.
                     problem = "WebKit rejected the custom rules: \(error.localizedDescription)"
                     list = try? await self.blocker.list(source: prepared.fallbackSource,
-                                                        hash: ContentRuleSource.hash(prepared.fallbackSource))
+                                                        hash: FilterListConverter.hash(prepared.fallbackSource))
                 }
                 if let profileID = input.profileID { lists[profileID] = list } else { shared = list }
             }

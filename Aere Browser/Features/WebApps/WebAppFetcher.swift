@@ -29,12 +29,7 @@ nonisolated enum WebAppFetcher {
     }
 
     static let session: URLSession = {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.httpCookieAcceptPolicy = .never
-        configuration.httpShouldSetCookies = false
-        configuration.httpCookieStorage = nil
-        configuration.urlCredentialStorage = nil
-        configuration.urlCache = nil
+        let configuration = URLSessionConfiguration.statelessEphemeral()
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.timeoutIntervalForRequest = timeout
         configuration.timeoutIntervalForResource = timeout
@@ -206,13 +201,5 @@ nonisolated enum WebAppFetcher {
         guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { return nil }
         CGImageDestinationAddImage(destination, output, nil)
         return CGImageDestinationFinalize(destination) ? data as Data : nil
-    }
-
-    /// A PNG's size, decoded (for checks and the card's preview).
-    static func pixelSize(of png: Data) -> Int? {
-        guard let source = CGImageSourceCreateWithData(png as CFData, nil),
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let width = properties[kCGImagePropertyPixelWidth] as? Int else { return nil }
-        return width
     }
 }

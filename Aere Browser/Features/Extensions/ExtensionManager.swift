@@ -163,12 +163,6 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate {
         }
     }
 
-    func checkForUpdatesAll() {
-        Task { [weak self] in
-            _ = await self?.updater.checkForUpdatesAll()
-        }
-    }
-
     // MARK: (M9) Private windows
 
     /// The incognito windows' controller, created (with every extension allowed in private windows) on first use.
@@ -954,7 +948,7 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate {
         if !browser.isIncognito,
            !(context.action(for: tab)?.presentsPopup ?? false),
            shimBridge.shouldOpenSidePanelOnActionClick(for: id) {
-            shimBridge.openSidePanelFromAction(for: id, context: context, tab: tab, in: browser)
+            shimBridge.openSidePanelFromAction(for: id, context: context, in: browser)
             postChange()
             return
         }
@@ -1253,7 +1247,6 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate {
         nativeMessagingBridge.handleSendMessage(
             message,
             applicationIdentifier: applicationIdentifier,
-            controller: controller,
             context: extensionContext,
             replyHandler: replyHandler
         )
@@ -1266,7 +1259,6 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate {
         if port.applicationIdentifier == ExtensionShimBridge.internalAppIdentifier {
             shimBridge.handleConnect(
                 port: port,
-                controller: controller,
                 context: extensionContext,
                 completionHandler: completionHandler
             )
@@ -1274,7 +1266,6 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate {
         }
         nativeMessagingBridge.handleConnect(
             port: port,
-            controller: controller,
             context: extensionContext,
             completionHandler: completionHandler
         )

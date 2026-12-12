@@ -102,4 +102,18 @@ extension AereE2ETestCase {
         guard total > 0, let dominant = counts.values.max() else { return (0, 0) }
         return (1 - Double(dominant) / Double(total), counts.count)
     }
+
+    /// Focuses `selector` with a real click (the web view first responder first, as a person's click would make it).
+    func focus(_ selector: String, in tab: BrowserTabHandle, window: NSWindow,
+               file: StaticString = #filePath, line: UInt = #line) async throws {
+        let web = try webView(of: tab)
+        window.makeFirstResponder(web)
+        let clicked = try await clickElement(selector, in: web)
+        XCTAssertTrue(clicked, "Clicked \(selector)", file: file, line: line)
+        let id = String(selector.dropFirst())
+        let focused = await waitUntilAsync(timeout: 3) {
+            ((try? await self.js("document.activeElement && document.activeElement.id", in: tab)) as? String) == id
+        }
+        XCTAssertTrue(focused, "\(selector) has focus", file: file, line: line)
+    }
 }

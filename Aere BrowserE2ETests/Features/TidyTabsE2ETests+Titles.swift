@@ -204,7 +204,7 @@ extension TidyTabsE2ETests {
             // The page's real title is untouched (history, saved title).
             XCTAssertEqual(birdhouse.state.title, "Birdhouse plans - Localhost")
             XCTAssertEqual(long.state.title, longTitle)
-            XCTAssertEqual(try ws.items[birdhouse.id]?.title, "Birdhouse plans - Localhost")
+            XCTAssertEqual(ws.items[birdhouse.id]?.title, "Birdhouse plans - Localhost")
             // One model call, only for the long title; temp ids, title and host only, no address.
             let requests = titleRequests()
             XCTAssertEqual(requests.count, 1)
@@ -225,7 +225,7 @@ extension TidyTabsE2ETests {
             XCTAssertEqual(controller.tidyTitlesUndoNotice?.message, "Shortened 3 titles")
         }
 
-        try await scenario("a second run with nothing to change leaves the first run's Undo alone") {
+        try scenario("a second run with nothing to change leaves the first run's Undo alone") {
             let before = titleRequests().count
             try runCommand("shorten titles", in: controller)
             XCTAssertEqual(controller.titles.lastResult, .nothingToChange)
@@ -509,7 +509,7 @@ extension TidyTabsE2ETests {
         let window = try self.window()
         func noticeValue() -> String? { driver.findView(identifier: "aere.aiNotice", in: window)?.accessibilityValue() as? String }
 
-        try await scenario("AI off: the command shows the notice, nothing changes, the menu hides Shorten Title") {
+        try scenario("AI off: the command shows the notice, nothing changes, the menu hides Shorten Title") {
             enableAI(false)
             XCTAssertFalse(menuIdentifiers(for: .item(items[0].id), in: controller).contains("aere.menu.tidyTitle"))
             try runCommand("shorten titles", in: controller)
@@ -518,7 +518,7 @@ extension TidyTabsE2ETests {
             XCTAssertNil(items[0].tab?.state.titleOverride)
             XCTAssertEqual(titleRequests().count, 0)
         }
-        try await scenario("feature off") {
+        try scenario("feature off") {
             enableAI(true, features: [.tidyTitles: false])
             XCTAssertFalse(menuIdentifiers(for: .item(items[0].id), in: controller).contains("aere.menu.tidyTitle"))
             try runCommand("shorten titles", in: controller)
@@ -536,7 +536,7 @@ extension TidyTabsE2ETests {
             controller.undoTidyTitles()
             fakeAI.availability = .available
         }
-        try await scenario("a private window: refused with the incognito notice, nothing stored, no menu item") {
+        try scenario("a private window: refused with the incognito notice, nothing stored, no menu item") {
             let incognito = AereAppController.shared.openIncognitoWindow()
             let tab = incognito.openTab(url: URL(string: "http://localhost:9/p")!)
             tab.state.title = "Private notes - Localhost"

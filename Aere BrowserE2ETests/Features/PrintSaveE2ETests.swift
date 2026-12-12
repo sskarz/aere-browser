@@ -131,14 +131,7 @@ final class PrintSaveE2ETests: AereE2ETestCase {
     }
 
     func menuItem(_ title: String) -> NSMenuItem? {
-        func walk(_ menu: NSMenu) -> NSMenuItem? {
-            for item in menu.items {
-                if item.title == title { return item }
-                if let sub = item.submenu, let found = walk(sub) { return found }
-            }
-            return nil
-        }
-        return NSApp.mainMenu.flatMap(walk)
+        NSApp.mainMenu.flatMap { menuItem(titled: title, in: $0) }
     }
 
     func runMenuItem(_ title: String, file: StaticString = #filePath, line: UInt = #line) throws {
@@ -744,12 +737,12 @@ final class PrintSaveE2ETests: AereE2ETestCase {
         // File ▸ Save Page As… (⇧⌘S) and the Command Bar.
         XCTAssertEqual(menuItem("Save Page As…")?.keyEquivalent.lowercased(), "s")
         XCTAssertEqual(menuItem("Save Page As…")?.keyEquivalentModifierMask, [.command, .shift])
-        try engine.savePanelResponder = { [folder = outputFolder!] _ in folder.appendingPathComponent("menu.webarchive") }
+        engine.savePanelResponder = { [folder = outputFolder!] _ in folder.appendingPathComponent("menu.webarchive") }
         var next = browser.pageOutputCount
         try runMenuItem("Save Page As…")
         var menuOutcome = await waitForOutcome(after: next, in: browser)
         XCTAssertEqual(menuOutcome, .saved(outputFolder.appendingPathComponent("menu.webarchive")))
-        try engine.savePanelResponder = { [folder = outputFolder!] _ in folder.appendingPathComponent("bar.webarchive") }
+        engine.savePanelResponder = { [folder = outputFolder!] _ in folder.appendingPathComponent("bar.webarchive") }
         next = browser.pageOutputCount
         try runCommand("save page as", in: browser)
         menuOutcome = await waitForOutcome(after: next, in: browser)

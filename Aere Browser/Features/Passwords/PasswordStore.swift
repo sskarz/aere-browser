@@ -330,7 +330,7 @@ nonisolated final class KeychainPasswordStore: PasswordStore, @unchecked Sendabl
     func removeAll(profileID: UUID) async {
         // One item at a time: how many items a SecItemDelete removes differs between keychain kinds.
         for login in await logins(profileID: profileID) {
-            await delete(profileID: profileID, origin: login.origin, username: login.username)
+            _ = await delete(profileID: profileID, origin: login.origin, username: login.username)
         }
     }
 }

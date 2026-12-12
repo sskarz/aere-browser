@@ -14,10 +14,9 @@ extension AereE2ETestCase {
         return url
     }
 
-    /// The MV3 manifest/scripts used by `writeTestExtension`: a content script that sets `data-<key>` on <html>
-    /// and an action popup that writes the active tab's title into `#tab-title`.
-    func testExtensionFiles(name: String, key: String, popupBody: String? = nil) -> [String: String] {
-        let manifest = """
+    /// The MV3 manifest of the test extensions: `tabs`, an action popup and a content script on the fixture hosts.
+    func testExtensionManifest(name: String) -> String {
+        """
         {
           "manifest_version": 3,
           "name": "\(name)",
@@ -31,6 +30,22 @@ extension AereE2ETestCase {
           }]
         }
         """
+    }
+
+    /// The test extensions' popup script: writes the active tab's title (from `tabs.query`) into `#tab-title`.
+    static let testExtensionPopupJS = """
+    const api = globalThis.browser || globalThis.chrome;
+    api.tabs.query({ active: true, currentWindow: true }).then((tabs) => {
+      document.getElementById('tab-title').textContent = tabs.length ? String(tabs[0].title) : 'none';
+    }).catch((error) => {
+      document.getElementById('tab-title').textContent = 'error: ' + error.message;
+    });
+    """
+
+    /// The MV3 manifest/scripts used by `writeTestExtension`: a content script that sets `data-<key>` on <html>
+    /// and an action popup that writes the active tab's title into `#tab-title`.
+    func testExtensionFiles(name: String, key: String, popupBody: String? = nil) -> [String: String] {
+        let manifest = testExtensionManifest(name: name)
         let content = """
         document.documentElement.dataset.\(key) = 'yes';
         """
@@ -39,14 +54,7 @@ extension AereE2ETestCase {
         <body style="font: 14px sans-serif; margin: 12px">\(popupBody ?? "<h3>\(name)</h3>")<div id="tab-title">pending</div>
         <script src="popup.js"></script></body></html>
         """
-        let popupJS = """
-        const api = globalThis.browser || globalThis.chrome;
-        api.tabs.query({ active: true, currentWindow: true }).then((tabs) => {
-          document.getElementById('tab-title').textContent = tabs.length ? String(tabs[0].title) : 'none';
-        }).catch((error) => {
-          document.getElementById('tab-title').textContent = 'error: ' + error.message;
-        });
-        """
+        let popupJS = Self.testExtensionPopupJS
         return ["manifest.json": manifest, "content.js": content, "popup.html": popup, "popup.js": popupJS]
     }
 

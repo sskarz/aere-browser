@@ -132,12 +132,15 @@ nonisolated enum BackupFiles {
 
     // MARK: Names
 
-    static func timestampName(_ date: Date) -> String {
+    /// The folder names' timestamp format (a new formatter each time: callers run on any thread).
+    private static func folderNameFormatter() -> DateFormatter {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd-HHmmss"
-        return formatter.string(from: date)
+        return formatter
     }
+
+    static func timestampName(_ date: Date) -> String { folderNameFormatter().string(from: date) }
 
     /// `2026-12-10-031500` or `2026-12-10-031500-2` (a second backup within the same second).
     static func isBackupFolderName(_ name: String) -> Bool {
@@ -146,10 +149,7 @@ nonisolated enum BackupFiles {
 
     static func date(fromFolderName name: String) -> Date? {
         guard isBackupFolderName(name) else { return nil }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd-HHmmss"
-        return formatter.date(from: String(name.prefix(17)))
+        return folderNameFormatter().date(from: String(name.prefix(17)))
     }
 
     /// A folder name for `date` that doesn't exist (nor as `.partial`) under `root`.

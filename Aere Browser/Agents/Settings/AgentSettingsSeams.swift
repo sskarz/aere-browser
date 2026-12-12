@@ -21,8 +21,6 @@ enum AgentSettingsHooks {
     static var detectorEnvironment: AgentDetector.Environment?
     /// Test: answers "Export…" with a destination (the data is written there) instead of a save panel.
     static var exportDestination: ((_ suggestedName: String) -> URL?)?
-    /// Test: runs instead of `AereAppController.shared.showSettings()` when onboarding opens Settings ▸ Agents.
-    static var openAgentsSettings: (() -> Void)?
     /// Test: answers "Add Upload Folder…" (Active sessions) instead of an open panel; nil from it = cancelled.
     static var chooseUploadFolder: ((AgentSessionID) -> URL?)?
     /// How long a guarded card ignores its buttons after it appeared.
@@ -41,7 +39,6 @@ enum AgentSettingsHooks {
     static func resetForTests() {
         detectorEnvironment = nil
         exportDestination = nil
-        openAgentsSettings = nil
         chooseUploadFolder = nil
         answerDelay = 0.5
         AgentsSettingsPageView.resetMeasuredHeight()

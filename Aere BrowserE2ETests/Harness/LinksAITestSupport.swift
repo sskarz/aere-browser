@@ -22,10 +22,6 @@ extension AereE2ETestCase {
         HistoryVectorIndex.dwellOverride = nil
     }
 
-    var linkPreviews: LinkPreviewController {
-        get throws { try browser.linkPreviews }
-    }
-
     /// The scripted answer of the fake model for a link preview.
     func scriptPreviewAnswer(gist: String = "A short page about community gardens and how to start one.",
                              points: [String] = ["Pick a sunny spot", "Ask the neighbours"]) {
@@ -83,15 +79,15 @@ extension AereE2ETestCase {
     func commandBarRows(for text: String, window: NSWindow, waitFor kind: String? = nil) async throws -> [(kind: String, title: String, id: String)] {
         XCTAssertTrue(driver.sendKeyEquivalent(characters: "t", modifierFlags: .command, in: window))
         _ = await waitUntil { self.commandBarPanel() != nil }
-        let panel = try XCTUnwrap(commandBarPanel())
+        _ = try XCTUnwrap(commandBarPanel())
         try typeInCommandBar(text)
-        if let kind { _ = await waitUntil { self.readRows(panel).contains { $0.kind == kind } } }
-        else { _ = await waitUntil { !self.readRows(panel).isEmpty } }
+        if let kind { _ = await waitUntil { self.readRows().contains { $0.kind == kind } } }
+        else { _ = await waitUntil { !self.readRows().isEmpty } }
         try? await Task.sleep(for: .milliseconds(150))
-        return readRows(panel)
+        return readRows()
     }
 
-    func readRows(_ panel: NSPanel) -> [(kind: String, title: String, id: String)] {
+    func readRows() -> [(kind: String, title: String, id: String)] {
         guard let browser = try? browser else { return [] }
         return browser.commandBar.suggestions.enumerated().map { index, suggestion in
             (suggestion.kind.rawValue, suggestion.title,
