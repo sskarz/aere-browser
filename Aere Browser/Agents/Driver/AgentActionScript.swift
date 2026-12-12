@@ -304,6 +304,8 @@ function caretPoint(el) {
     if (!(r.width >= 1 && r.height >= 1)) return null;
     const mid = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
     const clamp = (p) => ({ x: Math.max(r.left, Math.min(r.right, p.x)), y: Math.max(r.top, Math.min(r.bottom, p.y)) });
+    // (Review) A secret's text is never measured: its width would say something about what was typed.
+    if (String(el.type || '').toLowerCase() === 'password' || secretKind(el)) return mid;
     if (el.localName === 'input' && typeof el.value === 'string') {
       const cs = getComputedStyle(el);
       if (!measureCtx && typeof OffscreenCanvas === 'function') measureCtx = new OffscreenCanvas(1, 1).getContext('2d');
