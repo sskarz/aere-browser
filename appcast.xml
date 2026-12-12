@@ -5,6 +5,32 @@
         <link>https://raw.githubusercontent.com/sskarz/aere-browser/main/appcast.xml</link>
         <language>en</language>
         <item>
+            <title>Aere Browser 1.0.0 (v1.0.0-beta.23)</title>
+            <pubDate>Sat, 12 Dec 2026 23:05:34 +0000</pubDate>
+            <sparkle:version>815</sparkle:version>
+            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.23</link>
+            <description sparkle:format="markdown"><![CDATA[## Agents
+- **Agent pages are tabs in your sidebar.** A page an agent opens from the chat now shows up as a normal tab in your current Space, marked with the agent's ring and an "is browsing" chip. Click it to watch the agent work in the main view. Agent tabs keep the agent's own cookies and history, never yours.
+- **Chat as a full tab.** Open the agent chat as a full-width tab instead of the side pane. Aere remembers which you used last.
+- **Session history.** A new clock button lists your agent's earlier chats and reopens any of them.
+- **Picks up where you left off.** Opening the agent pane goes back to your last chat with the same agent.
+- **Less clutter.** "Send with the message", the "This page" chip and the screenshot attachment are gone. Agents can now look up your tabs, your current page and your history themselves, and they ask your permission first. Files and photos still attach.
+- **A new agent cursor.** A pen nib with the agent's name shows where it's clicking and typing.
+- The "Paused — you have control" label no longer appears next to the sidebar address bar.
+
+## Browsing
+- **Smarter screenshots.** As you move the pointer, Capture outlines the picture, card, code block or post under it. Click to capture it whole, even the part that runs past the screen. ↑ selects the larger part around it and ↓ goes back.
+- **Cleaner address bar suggestions.** Each page appears only once, redirects and link wrappers are hidden, and typing the start of a site you visit ("mess") puts that site first. Search suggestions are on and appear before History.
+- **Delete Folder deletes what's inside**, with Undo (and ⇧⌘T). Pinned tabs in it go to the Archive for 30 days. "Remove Folder, Keep Tabs" keeps the old behaviour.
+- **Reopen Closed Item puts a folder's tab back in its folder**, at the same spot.
+- **Closing a tab stops its sound immediately.**
+- **Miniplayer:** pinch-to-resize is gone. Moving it with two fingers, flicking it to a corner and resizing it from a corner still work.
+]]></description>
+            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.23/Aere-Browser-1.0.0-815.dmg" length="22707167" type="application/octet-stream" sparkle:edSignature="97W46aGE4wj3TJWSqP7pdryBdtypq89e7kOVpvyTC2z0JFenb+xfZ1pJv4lG6kpIP81YP1TJ52R2poDuAooXDQ=="/>
+        </item>
+        <item>
             <title>Aere Browser 1.0.0 (v1.0.0-beta.22)</title>
             <pubDate>Sat, 12 Dec 2026 07:05:38 +0000</pubDate>
             <sparkle:version>712</sparkle:version>
@@ -114,17 +140,6 @@
 - Fixes from a code review: focus kept when coming back to a desktop, ⌘H leaves the video alone, two-finger moves no longer resize.
 ]]></description>
             <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.14/Aere-Browser-1.0.0-610.dmg" length="15671498" type="application/octet-stream" sparkle:edSignature="zRKGWbCEHnt7W12SyL973219Sajuig2BPXXeT9K2Og0/8o0StWnRssS14hF7uDnAwDZ03WqFuOicgcONb4NtCw=="/>
-        </item>
-        <item>
-            <title>Aere Browser 1.0.0 (v1.0.0-beta.13)</title>
-            <pubDate>Fri, 11 Dec 2026 09:19:30 +0000</pubDate>
-            <sparkle:version>607</sparkle:version>
-            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.13</link>
-            <description sparkle:format="markdown"><![CDATA[- Pinch to resize the miniplayer (second fix).
-]]></description>
-            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.13/Aere-Browser-1.0.0-607.dmg" length="15666337" type="application/octet-stream" sparkle:edSignature="ag2tWhWqV2K0CNiY+hdMU+rYCVRgTNIPrzD72w4LbyNTqh7gEZq8xR7XLGDbvrQLLqnPxJB5qcLLCv/tHNRdCg=="/>
         </item>
     </channel>
 </rss>
