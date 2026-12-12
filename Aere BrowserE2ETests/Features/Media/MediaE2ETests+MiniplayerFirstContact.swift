@@ -96,8 +96,9 @@ extension MediaE2ETests {
 
     // MARK: - First contact: pinch
 
-    /// The first pinch over the panel resizes it; the page behind (the event's window) is never magnified.
-    func testMiniplayerFirstPinchOverThePanelResizesItNotThePage() async throws {
+    /// (2026-12-12) Pinch-to-resize was removed: a pinch over the panel is still taken by it (the page behind, the
+    /// event's window, is never magnified) and leaves its size alone.
+    func testMiniplayerFirstPinchOverThePanelNeitherResizesItNorZoomsThePage() async throws {
         let env = try await firstContactStart()
         defer { firstContactFinish() }
         let panel = env.auto.miniplayer.panel
@@ -120,7 +121,7 @@ extension MediaE2ETests {
         let after = try await routingPageState(env.pageWV)
         print("MINIPLAYER-ROUTING pinch: width \(widthBefore) → \(panel.frame.width) magnification=\(env.pageWV.magnification) " +
               "page before \(before) after \(after)")
-        XCTAssertGreaterThan(panel.frame.width, widthBefore + 20, "The first pinch over the panel resizes it (no hover first)")
+        XCTAssertEqual(panel.frame.width, widthBefore, accuracy: 0.5, "A pinch over the panel doesn't resize it")
         XCTAssertEqual(env.pageWV.magnification, 1, accuracy: 0.001, "The page behind the panel is never magnified")
         XCTAssertEqual(after.scale, 1, accuracy: 0.001, "The page's visual viewport is never zoomed")
         XCTAssertEqual(after.gestures, before.gestures, "The page got no gesture event")
