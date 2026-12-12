@@ -48,10 +48,16 @@ extension AgentPaneE2ETests {
         addTeardownBlock { MainActor.assumeIsolated { cli.cleanup() } }
         let entries = ["PATH=/custom/bin:/usr/bin", "HTTPS_PROXY=http://proxy.local:8080", "MY_TOOL_SETTING=on", "PWD=/elsewhere"]
         let shell = try fakeEnvShell(cli, entries: entries)
-        let env = try XCTUnwrap(await AgentDetector.readLoginEnvironment(cli.environment(shell: shell)))
+        let read = await AgentDetector.readLoginEnvironment(cli.environment(shell: shell))
+        let env = try XCTUnwrap(read)
         XCTAssertEqual(env, ["PATH": "/custom/bin:/usr/bin", "HTTPS_PROXY": "http://proxy.local:8080", "MY_TOOL_SETTING": "on"])
         XCTAssertEqual(shellArguments(cli).count, 1)
         XCTAssertTrue(shellArguments(cli).first?.hasPrefix("-l -i -c") ?? false, "\(shellArguments(cli))")
+        // The shell starts clean, as Terminal's does: nothing of Aere's own process (or the test runner's) leaks in.
+        let seed = AgentDetector.loginShellSeed(cli.environment(shell: shell))
+        XCTAssertFalse(seed.keys.contains { $0.hasPrefix("XCTest") || $0.hasPrefix("DYLD_") || $0.hasPrefix("XPC_") }, "\(seed.keys)")
+        XCTAssertTrue(Set(seed.keys).isSubset(of: AgentDetector.loginShellSeedNames), "\(seed.keys.sorted())")
+        XCTAssertEqual(seed["HOME"], cli.home.path)
 
         let cli2 = try AgentFakeCLIs()
         addTeardownBlock { MainActor.assumeIsolated { cli2.cleanup() } }

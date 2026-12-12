@@ -145,21 +145,33 @@ nonisolated enum AgentDetector {
     /// environment as their Terminal has it: `$SHELL -l -i -c` (login and interactive, so ~/.zprofile AND ~/.zshrc are
     /// read) prints it after a marker with `env -0`. An rc file that waits or fails falls back to a login shell without
     /// `-i`; both failing gives nil (the caller then uses the app's own environment). Each try is killed after
-    /// `shellTimeout`. The shell starts from the app's own environment (what launchd gave it, as Terminal's shells get),
-    /// minus the loader / XPC variables that belong to this process.
+    /// `shellTimeout`. The shell starts clean (`loginShellSeed`), as Terminal's login does.
     static func readLoginEnvironment(_ environment: Environment) async -> [String: String]? {
         let shell = environment.shell.flatMap { $0.isEmpty ? nil : $0 } ?? "/bin/zsh"
         let script = "printf '\\n%s\\n' \(environmentMarker); /usr/bin/env -0"
-        var seed = Self.appEnvironment()
-        for (key, value) in baseEnvironment(environment) where seed[key] == nil || environment.extra[key] != nil || key == "HOME" {
-            seed[key] = value
-        }
+        let seed = loginShellSeed(environment)
         for flags in [["-l", "-i", "-c"], ["-l", "-c"]] {
             let result = await run(shell, flags + [script], environment: seed, timeout: environment.shellTimeout, keepsTail: true)
             guard result.status == 0, !result.timedOut, let parsed = parseEnvironment(result.output) else { continue }
             return parsed
         }
         return nil
+    }
+
+    /// What the shell starts from: only what a Terminal tab's login gets from macOS (home, user, shell, temp folder,
+    /// language, the SSH agent and text encoding launchd hands every app), never Aere's own process environment (or the
+    /// test runner's): the person's rc files build the rest, exactly as in Terminal.
+    static let loginShellSeedNames: Set<String> = ["HOME", "PATH", "TERM", "USER", "LOGNAME", "LANG", "SHELL", "TMPDIR",
+                                                   "SSH_AUTH_SOCK", "__CF_USER_TEXT_ENCODING"]
+
+    static func loginShellSeed(_ environment: Environment) -> [String: String] {
+        var seed = baseEnvironment(environment).filter { loginShellSeedNames.contains($0.key) || environment.extra[$0.key] != nil }
+        let process = ProcessInfo.processInfo.environment
+        for name in ["SHELL", "TMPDIR", "SSH_AUTH_SOCK", "__CF_USER_TEXT_ENCODING"] where seed[name] == nil {
+            if let value = process[name] { seed[name] = value }
+        }
+        if let shell = environment.shell, !shell.isEmpty { seed["SHELL"] = shell }
+        return seed
     }
 
     /// This app's own environment without what only this process should have (dyld, XPC, Xcode's test runner).
