@@ -160,10 +160,13 @@ extension AgentSettingsE2ETests {
         _ = setupLauncher()
         AgentConnectFlow.autoConnect = false
         AereSettings.shared.defaults.set(true, forKey: "aere.agents.showMonitor")
+        // macOS keeps a hidden AutoFill panel for the life of the app once any text field or web form had the focus,
+        // which earlier tests in the same run do. So only panels made from here on count, plus any panel showing.
+        let before = Set(NSApp.windows.map(ObjectIdentifier.init))
         func autoFillPanels() -> [NSWindow] {
             NSApp.windows.filter { Bundle(for: type(of: $0)).bundlePath.hasSuffix("SafariPlatformSupport.framework") }
         }
-        let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+        func newAutoFillPanels() -> [NSWindow] { autoFillPanels().filter { !before.contains(ObjectIdentifier($0)) } }
         AereSettings.shared.setAgentsEnabled(true)
         let (window, tabs) = openAgentsSettings()
         XCTAssertFalse(window.firstResponder is NSText, "no text field focused on opening: \(String(describing: window.firstResponder))")
@@ -184,7 +187,7 @@ extension AgentSettingsE2ETests {
             await pause(0.05)
         }
         XCTAssertFalse(sawPanel, "no AutoFill panel shows")
-        XCTAssertTrue(autoFillPanels().isEmpty, "AutoFill never made its panel: \(autoFillPanels().map { "\($0.frame)" })")
+        XCTAssertTrue(newAutoFillPanels().isEmpty, "AutoFill never made its panel: \(newAutoFillPanels().map { "\($0.frame)" })")
         XCTAssertFalse(window.firstResponder is NSText, "still no text field focused after Connect")
         let stray = NSApp.windows.filter { $0.isVisible && !before.contains(ObjectIdentifier($0)) && $0 !== window }
         XCTAssertTrue(stray.isEmpty, "no window appears after Connect: \(stray.map { "\(type(of: $0)) \($0.frame) level \($0.level.rawValue)" })")
