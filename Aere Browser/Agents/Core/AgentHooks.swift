@@ -183,29 +183,6 @@ enum AgentMarkingHooks {
     }
 }
 
-/// (2026-12-12) One thing an agent did on a page, for whatever draws the agent's cursor (the cursor overlay sets
-/// `AgentActionHooks.onAction`). Points are in the tab's web view's own coordinates (points, y down, page zoom applied),
-/// the same space as `AgentMarkingHooks.showCursor`; nil when the action has no single point (a scroll of the page, a key).
-nonisolated struct AgentActionEvent: Sendable, Equatable {
-    enum Kind: String, Sendable { case click, type, key, scroll }
-    let tabID: UUID
-    let kind: Kind
-    let point: CGPoint?
-}
-
-@MainActor
-enum AgentActionHooks {
-    /// Called on the main actor for every agent click / type / key / scroll, right before the input is delivered.
-    static var onAction: (@MainActor (AgentActionEvent) -> Void)?
-    /// Events emitted (tests).
-    private(set) static var emitted = 0
-
-    static func emit(_ kind: AgentActionEvent.Kind, tabID: UUID, at point: CGPoint?) {
-        emitted += 1
-        onAction?(AgentActionEvent(tabID: tabID, kind: kind, point: point))
-    }
-}
-
 // MARK: - Navigation gate (WebKitTab)
 
 /// What an agent-controlled tab is about to do.
