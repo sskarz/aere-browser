@@ -124,14 +124,14 @@ nonisolated enum HistorySuggestions {
     struct TopSite: Equatable {
         /// The site's own front page, with the scheme and "www." the user actually visits it with.
         let url: URL
-        /// The front page's title when the user has visited it, else nil.
-        let title: String?
     }
 
     /// The visited site that `text` starts ("mess", "messenger.com", "https://www.mess"), or nil.
     ///
     /// Only a single word that could be the start of a host counts (no path, no spaces), only sites with a dot in their
-    /// name (not `localhost` or an IP), and the site most visited by frecency wins.
+    /// name (not `localhost` or an IP), and the site most visited by frecency wins. A site named exactly what was typed
+    /// always wins. Once the text has a dot, it only completes the label being typed: `messenger.com` or `messenger.c`
+    /// never offer a look-alike such as `messenger.com.evil.net` or `messenger.com-login.xyz`.
     static func topSite(for text: String, in hits: [HistoryHit]) -> TopSite? {
         var typed = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         for prefix in ["https://", "http://"] where typed.hasPrefix(prefix) { typed.removeFirst(prefix.count) }
@@ -139,17 +139,25 @@ nonisolated enum HistorySuggestions {
         if typed.hasSuffix("/") { typed.removeLast() }
         guard typed.count >= 2, typed.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "." }),
               !typed.hasPrefix("."), !typed.hasPrefix("-") else { return nil }
-        var best: (hit: HistoryHit, site: String)?
+        let typedHasDot = typed.contains(".")
+        var best: (hit: HistoryHit, exact: Bool)?
         for hit in hits where !isPassThrough(hit) {
             guard ["http", "https"].contains(hit.url.scheme?.lowercased() ?? ""), hit.url.port == nil else { continue }
             let name = Self.site(of: hit.url)
             guard name.hasPrefix(typed), name.contains("."), !name.allSatisfy({ $0.isNumber || $0 == "." }) else { continue }
-            if best.map({ hit.frecency > $0.hit.frecency }) ?? true { best = (hit, name) }
+            let exact = name == typed
+            // Text with a dot completes only the last label ("messenger.c" → "messenger.com"), never adds more labels.
+            if typedHasDot, !exact, name.dropFirst(typed.count).contains(".") { continue }
+            let better: Bool
+            if let best {
+                better = exact != best.exact ? exact : hit.frecency > best.hit.frecency
+            } else {
+                better = true
+            }
+            if better { best = (hit, exact) }
         }
         guard let best, let scheme = best.hit.url.scheme?.lowercased(), let host = best.hit.url.host()?.lowercased(),
               let url = URL(string: "\(scheme)://\(host)/") else { return nil }
-        let front = hits.first { pageKey($0.url) == best.site && !isPassThrough($0) }
-        let title = front.map(\.title).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
-        return TopSite(url: url, title: title)
+        return TopSite(url: url)
     }
 }

@@ -70,6 +70,29 @@ final class CommandBarHistoryE2ETests: AereE2ETestCase {
         XCTAssertEqual(rows("localhost", history: local).first?.action, .open(URL(string: "http://localhost")!))
     }
 
+    /// (Review) Typed text that names a site never opens a look-alike host the user also visited, even a more visited one.
+    func testLookAlikeHostsNeverBecomeTheTopSite() {
+        let lookAlikes = [
+            hit("https://messenger.com-login.xyz/", "Log in", visits: 20, frecency: 90),
+            hit("https://messenger.com.evil.net/", "Messenger", visits: 20, frecency: 80),
+            hit("https://www.messenger.com/", "Messenger", visits: 2, frecency: 5),
+        ]
+        for typed in ["messenger.com", "www.messenger.com", "https://messenger.com/", "messenger.c", "messenger.co"] {
+            XCTAssertEqual(HistorySuggestions.topSite(for: typed, in: lookAlikes)?.url,
+                           URL(string: "https://www.messenger.com/"), typed)
+        }
+        // Only look-alikes visited: text with a dot opens nothing from History (the typed address is the first row).
+        let onlyLookAlikes = Array(lookAlikes.prefix(2))
+        XCTAssertNil(HistorySuggestions.topSite(for: "messenger.com", in: onlyLookAlikes))
+        XCTAssertNil(HistorySuggestions.topSite(for: "messenger.c", in: onlyLookAlikes))
+        XCTAssertEqual(rows("messenger.com", history: onlyLookAlikes).first?.action, .open(URL(string: "https://messenger.com")!))
+        // A site named exactly what was typed beats a more visited longer one.
+        let exact = [hit("https://github.community/", "Forum", visits: 9, frecency: 50),
+                     hit("https://github.com/", "GitHub", frecency: 2)]
+        XCTAssertEqual(HistorySuggestions.topSite(for: "github.com", in: exact)?.url, URL(string: "https://github.com/"))
+        XCTAssertEqual(HistorySuggestions.topSite(for: "github.c", in: exact)?.url, URL(string: "https://github.community/"))
+    }
+
     func testDuplicatesCollapseAcrossSchemeWwwSlashFragmentAndTitle() {
         let history = [
             hit("https://www.example.com/docs/", "Docs", frecency: 9),
