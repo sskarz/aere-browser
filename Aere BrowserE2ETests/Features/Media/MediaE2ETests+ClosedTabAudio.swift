@@ -21,7 +21,9 @@ extension MediaE2ETests {
         let audioURL = fixtureURL("/closed-audio/audio")
         let selected = try await openTabAndWait(audioURL)
         weak var selectedWebView = try webView(of: selected)
-        try await startBeating(selected, beat: "/closed-audio/beat-audio")
+        // A real click, as a person starts it: the page becomes the window's first responder (AppKit may then hold
+        // on to the web view after it leaves the window).
+        try await startBeating(selected, beat: "/closed-audio/beat-audio", realClick: true)
         browser.closeTab(id: selected.id)
         try await assertSilent(beat: "/closed-audio/beat-audio", webView: { selectedWebView }, "Closing the selected tab")
 
@@ -32,9 +34,14 @@ extension MediaE2ETests {
         XCTAssertEqual(reopened.state.url, audioURL)
         let loaded = await waitForLoad(of: reopened, title: "Closed Audio")
         XCTAssertTrue(loaded, "The reopened page loads")
-        try await startBeating(reopened, beat: "/closed-audio/beat-audio")
+        try await startBeating(reopened, beat: "/closed-audio/beat-audio", realClick: true)
+        // Something outside the tab still holds the closed page's web view (as a picture-in-picture presentation, a
+        // fading tab-switch ghost or AppKit's responder chain can): it must be silent anyway. Without the fix the page
+        // plays on for as long as it is held.
+        var held: WKWebView? = try webView(of: reopened)
         browser.closeTab(id: reopened.id)
-        try await assertSilent(beat: "/closed-audio/beat-audio", webView: { nil }, "Closing the reopened tab")
+        try await assertSilent(beat: "/closed-audio/beat-audio", webView: { held }, "Closing a tab whose web view is still held")
+        held = nil
 
         // 2. A background tab closes while playing (from its row, as the sidebar's close button does).
         let background = try await openTabAndWait(audioURL)
@@ -85,9 +92,16 @@ extension MediaE2ETests {
     }
 
     /// Plays the page's media and waits for its first "still playing" report.
-    private func startBeating(_ tab: BrowserTabHandle, beat: String) async throws {
+    private func startBeating(_ tab: BrowserTabHandle, beat: String, realClick: Bool = false) async throws {
         let before = fixtureServer.requestCount(matchingPath: beat)
-        _ = try await evaluateJavaScript("document.getElementById('play').click(); 0", in: webView(of: tab))
+        if realClick {
+            let page = try webView(of: tab)
+            page.window?.makeFirstResponder(page)
+            let clicked = try await clickElement("#play", in: webView(of: tab))
+            XCTAssertTrue(clicked, "Play is clicked")
+        } else {
+            _ = try await evaluateJavaScript("document.getElementById('play').click(); 0", in: webView(of: tab))
+        }
         let playing = await waitUntil(timeout: 8) { self.fixtureServer.requestCount(matchingPath: beat) > before }
         XCTAssertTrue(playing, "The fixture plays")
     }
