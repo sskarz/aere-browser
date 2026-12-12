@@ -237,6 +237,22 @@ extension AgentBridgeE2ETests {
     }
 
     /// The first change saves one backup; later changes never overwrite it.
+    /// (Antigravity, beta 21) Antigravity leaves its shared MCP config as an empty file: Connect fills it instead of
+    /// refusing it as broken JSON.
+    func testConnectFillsAnEmptyAntigravityConfig() async throws {
+        let home = try connectTempHome()
+        for blank in ["", "  \n"] {
+            _ = try connectWrite(home, ".gemini/config/mcp_config.json", blank)
+            let connector = connectConnector(home)
+            let preview = try await connectApply(connector, .antigravity)
+            XCTAssertEqual(preview.filePath, home.appendingPathComponent(".gemini/config/mcp_config.json").path)
+            let text = try connectRead(home, ".gemini/config/mcp_config.json")
+            XCTAssertEqual(try connectEntry(text).command, Self.connectHelper, text)
+            let statuses = await connector.targets()
+            XCTAssertTrue(statuses.first { $0.target == .antigravity }?.isConnected ?? false, "blank: \(blank.debugDescription)")
+        }
+    }
+
     func testConnectBackupIsWrittenOnce() async throws {
         let home = try connectTempHome()
         let original = "{ \"keep\": true }\n"

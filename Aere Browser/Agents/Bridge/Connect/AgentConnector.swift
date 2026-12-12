@@ -371,7 +371,10 @@ final class AgentConnector: AgentConnecting {
                                              known: Set<String>) throws -> Plan {
         let entry = "\"aere\": { \"command\": \(AgentConnectJSON.quoted(helper)), \"args\": [\"mcp\"], "
             + "\"env\": { \"\(AgentClientTokens.environmentName)\": \(AgentConnectJSON.quoted(keyPlaceholder)) } }"
-        guard let data else {
+        // (Antigravity, beta 21) An empty file (Antigravity leaves ~/.gemini/config/mcp_config.json at 0 bytes) is no
+        // servers yet, not broken JSON: it gets the same content as a new file.
+        let isBlank = data.map { String(decoding: $0, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? true
+        guard let data, !isBlank else {
             return Plan(file: file, fingerprint: fingerprint, connected: false,
                         newData: AgentConnectJSON.newFile(helper: helper, token: token),
                         changeText: "\(file.path) (new file)\n+ \"mcpServers\": { \(entry) }")
