@@ -516,9 +516,9 @@ extension AgentDriver {
            let webView = try? webViewForInput(tab), let offset = try? await frameOffset(target.frame, in: tab) {
             let zoom = webView.pageZoom
             let end = CGPoint(x: (x + offset.x) * zoom + Self.nibRestGap, y: (y + offset.y) * zoom)
-            // (Review) The person may have taken over while the text went in: the nib then stays where it is.
-            try ctx.ensureStillDriving("type.rest")
-            if webView.bounds.contains(end) { AgentMarkingHooks.showCursor(at: end, tabID: tab.id, action: .rest) }
+            // (Review) The person may have taken over while the text went in: the nib then stays where it is. The
+            // text is already in, so this isn't an error for the reply.
+            if (try? ctx.ensureStillDriving("type.rest")) != nil, webView.bounds.contains(end) { AgentMarkingHooks.showCursor(at: end, tabID: tab.id, action: .rest) }
         }
         let isPassword = target.type.lowercased() == "password"
         var fragment = "type \(ref) " + (isPassword ? "(\(text.count) chars)" : Self.quoted(text, 40))

@@ -179,6 +179,9 @@ extension AgentDriverE2ETests {
         }
         let tab = try await openActTab("/agent/act-form", title: "Act Form")
         let name = try actRef("textbox \"Name\"", in: try await overview(tab))
+        // The nib draws into the page card's slot: wait for it so a slow slot can't drop the cursor.
+        let slotted = await waitUntil(timeout: 3) { AgentMarkingHooks.cardSlot(for: tab.id) != nil }
+        XCTAssertTrue(slotted, "the page card has its agent slot")
         _ = try await agentDriver.type(id(tab), ref: name, text: "Ada Lovelace", submit: false)
         let rect = try await pageString(
             "(r => [r.left, r.top, r.right, r.bottom].join(','))(document.getElementById('name').getBoundingClientRect())",

@@ -67,6 +67,21 @@ extension AgentSafetyE2ETests {
         await expectAgentError(.noSession) { _ = try await session.tabs() }
     }
 
+    /// (Review, pen nib) Near the right edge the name chip flips to the left of the tip and stays inside the view.
+    func testTheNibChipFlipsLeftAtTheRightEdge() {
+        let nib = AgentNibCursorView()
+        nib.frame = CGRect(x: 0, y: 0, width: 400, height: 300)
+        nib.agentName = "Claude Code"
+        nib.show(at: CGPoint(x: 390, y: 5), action: .click)
+        let chip = nib.chipFrame
+        XCTAssertFalse(chip.isEmpty, "the chip shows the agent's name")
+        XCTAssertTrue(nib.bounds.contains(chip), "\(chip) inside \(nib.bounds)")
+        XCTAssertLessThanOrEqual(chip.maxX, 390, "left of the tip: \(chip)")
+        // Away from the edge it stays to the right of the tip.
+        nib.show(at: CGPoint(x: 40, y: 100), action: .click)
+        XCTAssertGreaterThan(nib.chipFrame.minX, 40)
+    }
+
     /// A real press on the page pauses the agent; the driver's own work doesn't.
     func testRealClickPausesButDriverActionsDont() async throws {
         let rig = makeRig()

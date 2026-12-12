@@ -293,11 +293,11 @@ final class AgentNibCursorView: NSView {
         restyle()
     }
 
-    /// The chip's top-left corner for a tip at `tip`: right of the nib, or (review) left of the tip when it would run
-    /// past the right edge, and always inside the view, so it never draws over the browser's chrome.
     /// Where the name chip is now (tests).
     var chipFrame: CGRect { chip.isHidden ? .zero : CGRect(origin: chip.position, size: chip.bounds.size) }
 
+    /// The chip's top-left corner for a tip at `tip`: right of the nib, or (review) left of the tip when it would run
+    /// past the right edge, and always inside the view, so it never draws over the browser's chrome.
     func chipOrigin(for tip: CGPoint) -> CGPoint {
         let size = chip.bounds.size
         var x = tip.x + 24 * Self.nibScale
