@@ -47,8 +47,9 @@ final class FolderDeleteE2ETests: AereE2ETestCase {
         }
     }
 
+    /// The note's text as stored (`storedNote(_:)` leaves `plainText` empty; `storedNotes()` fills it).
     private func storedNoteText(_ id: UUID) async -> String? {
-        await app.store?.storedNote(id)?.plainText
+        await app.store?.storedNotes().first { $0.id == id }?.plainText
     }
 
     func testDeletingAFolderDeletesEverythingInsideAndUndoBringsItBack() async throws {
