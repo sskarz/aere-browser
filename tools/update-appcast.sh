@@ -26,16 +26,30 @@ if [[ ! "$name" =~ ^Aere-Browser-([0-9]+\.[0-9]+\.[0-9]+)-([0-9]+)\.dmg$ ]]; the
 fi
 version="${BASH_REMATCH[1]}"; build="${BASH_REMATCH[2]}"
 
-bin="$(ls -td "$HOME"/Library/Developer/Xcode/DerivedData/*/SourcePackages/artifacts/sparkle/Sparkle/bin \
-  /tmp/aere-release-dd/SourcePackages/artifacts/sparkle/Sparkle/bin 2>/dev/null | head -1 || true)"
-[[ -x "$bin/sign_update" ]] || { echo "Sparkle's sign_update not found (build the app once first)" >&2; exit 1; }
+# sign_update is handed the private EdDSA key, so only a copy this user owns is trusted: /tmp is shared, and a
+# /tmp/aere-release-dd planted by another account (or a symlink to one) must never run with the key.
+owned_by_me() { [[ -O "$1" && ! -L "$1" ]] && [[ -z "$(find "$1" -maxdepth 0 -perm -0002 2>/dev/null)" ]]; }
+bin=""
+while IFS= read -r candidate; do
+  dd="${candidate%/SourcePackages/artifacts/sparkle/Sparkle/bin}"
+  if owned_by_me "$dd" && owned_by_me "$candidate" && owned_by_me "$candidate/sign_update"; then bin="$candidate"; break; fi
+  echo "warning: skipping $candidate (not owned by $(id -un), or writable by others)" >&2
+done < <(ls -td "$HOME"/Library/Developer/Xcode/DerivedData/*/SourcePackages/artifacts/sparkle/Sparkle/bin \
+  /tmp/aere-release-dd/SourcePackages/artifacts/sparkle/Sparkle/bin 2>/dev/null || true)
+[[ -n "$bin" && -x "$bin/sign_update" ]] || { echo "Sparkle's sign_update not found (build the app once first)" >&2; exit 1; }
 
 key_file="${AERE_SPARKLE_KEY_FILE:-$HOME/aere-sparkle-private-key}"
 key_args=()
-[[ -f "$key_file" ]] && key_args=(--ed-key-file "$key_file")
-signature="$("$bin/sign_update" "${key_args[@]}" -p "$dmg")"
+if [[ -f "$key_file" ]]; then
+  # The key file must be this user's and private (mode 600 or stricter); never print its contents.
+  if ! owned_by_me "$key_file" || [[ -n "$(find "$key_file" -maxdepth 0 -perm +077 2>/dev/null)" ]]; then
+    echo "error: $key_file must be owned by $(id -un) and readable by nobody else (chmod 600)" >&2; exit 1
+  fi
+  key_args=(--ed-key-file "$key_file")
+fi
+signature="$("$bin/sign_update" ${key_args[@]+"${key_args[@]}"} -p "$dmg")"
 length="$(stat -f %z "$dmg")"
-"$bin/sign_update" "${key_args[@]}" --verify "$dmg" "$signature" >/dev/null
+"$bin/sign_update" ${key_args[@]+"${key_args[@]}"} --verify "$dmg" "$signature" >/dev/null
 
 mount="$(hdiutil attach -nobrowse -readonly -mountrandom /tmp "$dmg" 2>/dev/null | awk -F'\t' '/\/tmp\//{print $NF}')"
 plist="$mount/Aere Browser.app/Contents/Info.plist"

@@ -41,3 +41,13 @@ third_party/
 # Generated demo video (written by the opt-in OnboardingDemoVideoE2ETests)
 dist/
 __pycache__/
+
+# Signing material and secrets: never commit (Sparkle EdDSA key backups, Apple keys / certificates, notary or API keys)
+*sparkle-private-key*
+*.p8
+*.p12
+*.pem
+*.mobileprovision
+*.provisionprofile
+.env
+.env.*

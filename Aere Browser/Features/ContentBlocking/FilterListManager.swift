@@ -241,7 +241,7 @@ final class FilterListManager {
             guard states[key]?.fetchedAt != nil,
                   let data = try? Data(contentsOf: textURL(for: source, in: directory)),
                   let text = validatedText(data).text else { continue }
-            outputs[key] = FilterListConverter.convert(text)
+            outputs[key] = FilterListConverter.convert(text, trusted: !source.isCustom)
         }
         return outputs
     }
@@ -375,7 +375,7 @@ final class FilterListManager {
                         let validated = Self.validatedText(data)
                         guard let text = validated.text else { return (nil, validated.error, 0) }
                         let start = Date()
-                        let output = FilterListConverter.convert(text)
+                        let output = FilterListConverter.convert(text, trusted: !source.isCustom)
                         guard output.converted > 0 else { return (nil, "no filters", 0) }
                         do {
                             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -507,7 +507,7 @@ final class FilterListManager {
     }
 
     /// Bump when the converter, shard cutting or any rule type changes meaning.
-    nonisolated static let planCacheFormat = 3  // 3: top-level allowance in network shards (#1761)
+    nonisolated static let planCacheFormat = 4  // 3: top-level allowance in network shards (#1761); 4: custom lists untrusted
 
     nonisolated static func planCacheURL(in directory: URL) -> URL {
         directory.appendingPathComponent("plan-cache.json", isDirectory: false)

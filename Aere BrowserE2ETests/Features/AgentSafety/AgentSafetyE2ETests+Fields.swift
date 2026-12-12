@@ -405,4 +405,13 @@ extension AgentSafetyE2ETests {
         XCTAssertNil(AgentHardBlocks.reason(for: URL(string: "https://shop.example/checkouts-guide;a=1")!))
         XCTAssertEqual(AgentHardBlocks.matchablePath("/A;b=1/C;d"), "/a/c")
     }
+
+    /// (Security audit 2026-12-12) A fully qualified host (trailing dot) is the same site: its host rules still match.
+    func testHardBlocksSeeThroughATrailingDot() {
+        for text in ["https://checkout.stripe.com./c/pay", "https://appleid.apple.com./",
+                     "https://myaccount.google.com./security", "https://chromewebstore.google.com./detail/x"] {
+            XCTAssertNotNil(AgentHardBlocks.reason(for: URL(string: text)!), text)
+        }
+        XCTAssertNil(AgentHardBlocks.reason(for: URL(string: "https://example.com./docs")!))
+    }
 }

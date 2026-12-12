@@ -131,6 +131,10 @@ final class WebContentServices: WebContentConfigurator {
         extensions.extensionWebViewConfiguration(for: url, profile: profile)
     }
 
+    func extensionPageIsWebAccessible(_ url: URL, fromPage pageURL: URL?, profile: TabProfile) -> Bool {
+        extensions.extensionPageIsWebAccessible(url, fromPage: pageURL, profile: profile)
+    }
+
     func extensionMenuItems(for tab: WebKitTab) -> [NSMenuItem] {
         extensions.extensionMenuItems(for: tab)
     }

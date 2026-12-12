@@ -230,6 +230,14 @@ final class TabWebState {
     /// (M13a QA, #199) The URL of the page on screen: the current back/forward entry's. While a navigation is only
     /// requested, `url` is already the new one (WebKit's provisional URL) but this is still the old page's.
     var currentItemURL: URL?
+    /// (Security audit 2026-12-12, EN-3) True while `url` is a navigation the page itself started (link, script,
+    /// redirect, a new window's first load) that hasn't committed. The chrome then names the page on screen
+    /// (`shownURL`), so a page can't put another site's name and lock next to its own content by starting a load that
+    /// never answers. Addresses the user typed or chose show at once, as before.
+    var urlIsUncommittedPageNavigation = false
+    /// The address the chrome names (pill, title fallback, lock): `url`, or while a page-started navigation is pending,
+    /// the page on screen (nil for a new window that has shown nothing yet).
+    var shownURL: URL? { urlIsUncommittedPageNavigation ? currentItemURL : url }
     /// The page looks like an article (reader mode button enabled).
     var isReaderAvailable = false
     /// (M14) The page's RSS / Atom feed address (from its `<link rel="alternate">`), if it advertises a valid one.
@@ -283,9 +291,9 @@ final class TabWebState {
     /// What the address pill shows: the host in its ASCII (punycode) form, never Unicode, so a homograph
     /// like "аpple.com" (Cyrillic а) reads "xn--pple-43d.com" and can't pass for the real site. User name and
     /// password in the URL are never shown. URLs without a host (data:, blob:, about:) show a short excerpt.
-    var displayHost: String { URLDisplay.host(of: url) }
+    var displayHost: String { URLDisplay.host(of: shownURL) }
     var security: Security {
-        switch url?.scheme?.lowercased() {
+        switch shownURL?.scheme?.lowercased() {
         case "https": hasOnlySecureContent ? .secure : .notSecure
         case "http": .notSecure
         default: .none

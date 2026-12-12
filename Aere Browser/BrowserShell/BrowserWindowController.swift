@@ -897,7 +897,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
     /// Zoom and remembered permissions for the selected page's origin, with reset / revoke.
     func showSiteSettings() {
-        guard let tab = selectedTab, let origin = Workspace.origin(of: tab.state.url),
+        // (Security audit 2026-12-12, EN-3) The site the pill names (the page on screen), never a pending navigation's
+        // address the page started: the card must change the settings of the site it shows.
+        guard let tab = selectedTab, let pageURL = tab.state.shownURL, let origin = Workspace.origin(of: pageURL),
               let profileID = workspace.items[tab.id]?.profileID else { return AereSound.beep() }
         commandBar.dismiss()
         let card = SitePermissionsCard(host: tab.state.displayHost)
@@ -927,7 +929,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                                   secondaryIdentifier: decision == nil ? nil : "aere.sitePermissionRevoke.notifications"))
             }
             // (Round 2 2026-12-10) Pop-up Windows: Block and Notify / Block / Allow for this site.
-            if let row = PopupSitePolicy.siteSettingsRow(profile: tab.profile, url: tab.state.url) { rows.append(row) }
+            if let row = PopupSitePolicy.siteSettingsRow(profile: tab.profile, url: pageURL) { rows.append(row) }
             card.setRows(rows)
         }
         if !isIncognito {
@@ -939,7 +941,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                 AereAppController.shared.contentServices?.whenBlockingSettled { tab?.reload() }
             }
         }
-        if !isIncognito, let host = tab.state.url?.host(), !host.isEmpty {
+        if !isIncognito, let host = pageURL.host(), !host.isEmpty {
             card.setForgetAvailable(true)
             card.onForget = { [weak self] in
                 guard let self else { return }
@@ -954,9 +956,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         card.onAction = { [weak self, weak card] key in
             guard let self, let card else { return }
             // (Round 2 2026-12-10) The Pop-up Windows row's buttons.
-            if PopupSitePolicy.handleSiteSettingsAction(key, profile: tab.profile, url: tab.state.url) { refresh(card); return }
+            if PopupSitePolicy.handleSiteSettingsAction(key, profile: tab.profile, url: pageURL) { refresh(card); return }
             if key == "zoom" {
-                if let url = tab.state.url { self.workspace.setPageZoom(1, for: url, profileID: profileID) }
+                self.workspace.setPageZoom(1, for: pageURL, profileID: profileID)
             } else if key == SitePermission.notifications.rawValue {
                 // (M12e) Allow ↔ Block (from "Ask", Allow).
                 let decision = self.workspace.permissionDecision(.notifications, origin: origin, profileID: profileID)
@@ -1441,7 +1443,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             }
         case .currentTab:
             if let selectedTab {
-                commandBar.show(mode: .currentTab, prefill: selectedTab.state.url?.absoluteString, over: window,
+                commandBar.show(mode: .currentTab, prefill: selectedTab.state.shownURL?.absoluteString, over: window,
                                 anchor: anchor)
             } else {
                 commandBar.show(mode: .newTab, prefill: nil, over: window, anchor: anchor)
@@ -1829,10 +1831,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
     /// (M6) "Allow <extension>?" — `completion` gets true / false, or nil if the card went away unanswered.
     func showExtensionPermissions(name: String, permissions: [String], patterns: [String], offersPrivate: Bool = false,
-                                  completion: @escaping (Bool?, Bool) -> Void) {
+                                  guarded: Bool = false, completion: @escaping (Bool?, Bool) -> Void) {
         commandBar.dismiss()
         let card = ExtensionPermissionCard(name: name, permissions: permissions, patterns: patterns,
                                            offersPrivate: offersPrivate)
+        if guarded { card.guardsPresses(for: 0.5) }
         card.onAnswer = { [weak card] answer in completion(answer, card?.allowsPrivate ?? false) }
         presentCard(card, .centered)
     }

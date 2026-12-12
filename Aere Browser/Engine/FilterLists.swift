@@ -91,7 +91,10 @@ nonisolated enum FilterListConverter {
 
     // MARK: Converting a list
 
-    static func convert(_ text: String) -> Output {
+    /// `trusted` is false for a list the user subscribed to by address: scriptlets that rewrite responses or assign
+    /// arbitrary strings are then dropped (`ScriptletCatalog.isAllowedFromUntrustedList`, skipped as
+    /// "untrusted-scriptlet").
+    static func convert(_ text: String, trusted: Bool = true) -> Output {
         var output = Output()
         var blockingSeen = Set<String>()
         var exceptionSeen = Set<String>()
@@ -215,7 +218,10 @@ nonisolated enum FilterListConverter {
                                 return
                             }
                             if let scriptlet = ScriptletCatalog.parse(cosmetic) {
-                                if scriptletSeen.insert(scriptlet).inserted {
+                                if !trusted, !ScriptletCatalog.isAllowedFromUntrustedList(scriptlet) {
+                                    skip("untrusted-scriptlet")
+                                    rejectedAdvanced += 1
+                                } else if scriptletSeen.insert(scriptlet).inserted {
                                     output.scriptlets.append(scriptlet)
                                 }
                             } else {

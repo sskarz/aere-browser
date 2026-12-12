@@ -1,0 +1,132 @@
+@testable import Aere_Browser
+import AppKit
+import Foundation
+import WebKit
+import XCTest
+
+/// (Security audit 2026-12-12, engine) Findings EN-1, EN-3 and EN-4 of the engine / web-content audit.
+///
+/// - EN-1: a page's link to another app's scheme asks first ("Open “<App>”?"); nothing opens until Allow.
+/// - EN-3: while a navigation the page started to another site is pending, the pill keeps naming the page on screen.
+/// - EN-4: a finished download carries `com.apple.quarantine`; an incognito one names no addresses in it.
+@MainActor
+final class EngineSecurityAuditE2ETests: AereE2ETestCase {
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        registerRoutes()
+    }
+
+    override func tearDownWithError() throws {
+        TabNoticeView.answerDelay = 0.5
+        try super.tearDownWithError()
+    }
+
+    private func registerRoutes() {
+        fixtureServer.registerRoute("/en/links") { _ in
+            .html("""
+            <!doctype html><html><head><meta charset="utf-8"><title>Links</title></head><body>
+            <a id="ft" href="facetime:audit@example.com" style="display:block;width:200px;height:40px">Call</a>
+            </body></html>
+            """)
+        }
+    }
+
+    /// EN-1: a click on a page's `facetime:` link shows the permission card and hands nothing to FaceTime; Allow (after
+    /// the card's press guard) hands it over once; a page that changes its own location to the scheme gets nothing.
+    func testPageLinkToAnotherAppAsksFirst() async throws {
+        let probe = URL(string: "facetime:audit@example.com")!
+        try XCTSkipIf(NSWorkspace.shared.urlForApplication(toOpen: probe) == nil, "No app opens facetime: here")
+        let browser = try browser
+        let window = try XCTUnwrap(browser.window)
+        let engine = try XCTUnwrap(browser.engine as? WebKitTabEngine)
+        let tab = try await openTabAndWait(fixtureURL("/en/links"))
+        let web = try webView(of: tab)
+        let before = engine.externallyOpenedURLs.count
+
+        try await scenario("A gesture-less location change to the scheme does nothing") {
+            _ = try? await evaluateJavaScript("setTimeout(() => { location.href = 'facetime:audit@example.com'; }, 1500); 0", in: web)
+            try await Task.sleep(for: .seconds(2.5))
+            XCTAssertEqual(engine.externallyOpenedURLs.count, before)
+            XCTAssertNil(driver.findView(identifier: "aere.permissionPrompt", in: window))
+        }
+        try await scenario("A click asks first and opens nothing") {
+            let clicked = try await clickElement("#ft", in: web)
+            XCTAssertTrue(clicked)
+            let asked = await waitUntil(timeout: 5) { self.driver.findView(identifier: "aere.permissionPrompt", in: window) != nil }
+            XCTAssertTrue(asked, "The card asks")
+            XCTAssertEqual((tab as? WebKitTab)?.externalAppPromptCount, 1)
+            XCTAssertEqual(engine.externallyOpenedURLs.count, before, "Nothing handed over yet")
+        }
+        try await scenario("Allow hands it over once") {
+            try await Task.sleep(for: .seconds(TabNoticeView.answerDelay + 0.1))
+            XCTAssertTrue(driver.pressElement(identifier: "aere.permissionAllowButton", in: window))
+            let opened = await waitUntil(timeout: 3) { engine.externallyOpenedURLs.count == before + 1 }
+            XCTAssertTrue(opened)
+            XCTAssertEqual(engine.externallyOpenedURLs.last?.scheme, "facetime")
+        }
+    }
+
+    /// EN-3: the page on 127.0.0.1 sends itself to another site whose answer never comes (`/hang`): WebKit's URL is
+    /// already the other site, but the pill still names the page on screen. A typed address shows at once.
+    func testPendingPageNavigationDoesNotRenameThePill() async throws {
+        let tab = try await openTabAndWait(fixtureURL("/en/links"))
+        let web = try webView(of: tab)
+        let onScreenHost = URLDisplay.host(of: fixtureURL("/en/links"))
+        let target = fixtureURL("/hang", secondary: true)
+        _ = try? await evaluateJavaScript("location.href = \(String(reflecting: target.absoluteString)); 0", in: web)
+        let pending = await waitUntil(timeout: 5) { tab.state.url?.host() == target.host() }
+        XCTAssertTrue(pending, "WebKit reports the pending address")
+        XCTAssertTrue(tab.state.urlIsUncommittedPageNavigation)
+        XCTAssertEqual(tab.state.displayHost, onScreenHost, "The pill still names the page on screen")
+        tab.stopLoading()
+
+        let typed = fixtureURL("/hang?typed=1", secondary: true)
+        tab.load(typed)
+        let shown = await waitUntil(timeout: 5) { tab.state.url == typed }
+        XCTAssertTrue(shown)
+        XCTAssertFalse(tab.state.urlIsUncommittedPageNavigation, "An address the user asked for shows at once")
+        XCTAssertEqual(tab.state.displayHost, URLDisplay.host(of: typed))
+        tab.stopLoading()
+    }
+
+    /// EN-4: the quarantine mark is written once, with the addresses for a normal download and none for a private one.
+    func testDownloadsAreQuarantined() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("en4-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = URL(string: "https://user:secret@files.example/run.command")!
+        let page = URL(string: "https://files.example/page")!
+
+        let normal = folder.appendingPathComponent("run.command")
+        try Data("echo hi\n".utf8).write(to: normal)
+        DownloadCenter.applyQuarantine(to: normal, sourceURL: source, pageURL: page, isPrivate: false)
+        let marked = try XCTUnwrap(try normal.resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties)
+        XCTAssertEqual(marked[kLSQuarantineTypeKey as String] as? String, kLSQuarantineTypeWebDownload as String)
+        let dataURL = (marked[kLSQuarantineDataURLKey as String] as? URL)?.absoluteString
+            ?? marked[kLSQuarantineDataURLKey as String] as? String
+        XCTAssertEqual(dataURL, "https://files.example/run.command", "Credentials are dropped")
+
+        let secret = folder.appendingPathComponent("private.command")
+        try Data("echo hi\n".utf8).write(to: secret)
+        DownloadCenter.applyQuarantine(to: secret, sourceURL: source, pageURL: page, isPrivate: true)
+        let privateMark = try XCTUnwrap(try secret.resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties)
+        XCTAssertNotNil(privateMark[kLSQuarantineTypeKey as String])
+        XCTAssertNil(privateMark[kLSQuarantineDataURLKey as String], "A private download names no address")
+        XCTAssertNil(privateMark[kLSQuarantineOriginURLKey as String])
+    }
+
+    /// EX-3 / EN-6: a web page may only open an extension page the manifest lists as web-accessible for its site.
+    func testExtensionPageWebAccessibleMatching() {
+        XCTAssertTrue(ExtensionManager.resourceGlob("images/*", matches: "images/logo.png"))
+        XCTAssertTrue(ExtensionManager.resourceGlob("/blocked.html", matches: "blocked.html"))
+        XCTAssertFalse(ExtensionManager.resourceGlob("images/*", matches: "options.html"))
+        XCTAssertFalse(ExtensionManager.resourceGlob("a.html", matches: "aXhtml"), "a dot is literal")
+        let page = URL(string: "https://news.example.com/story")
+        XCTAssertTrue(ExtensionManager.matchPattern("<all_urls>", matches: page))
+        XCTAssertTrue(ExtensionManager.matchPattern("*://*.example.com/*", matches: page))
+        XCTAssertTrue(ExtensionManager.matchPattern("https://news.example.com/*", matches: page))
+        XCTAssertFalse(ExtensionManager.matchPattern("https://other.test/*", matches: page))
+        XCTAssertFalse(ExtensionManager.matchPattern("*://*.example.com/*", matches: URL(string: "https://evilexample.com/")))
+        XCTAssertFalse(ExtensionManager.matchPattern("*://*/*", matches: nil))
+    }
+}

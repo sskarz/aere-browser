@@ -69,6 +69,8 @@
 	<string>https://raw.githubusercontent.com/sskarz/aere-browser/main/appcast.xml</string>
 	<key>SUPublicEDKey</key>
 	<string>TYqi+JyRwLFfFjnX47fQVeNKpnU3wVFDST7m8pF/i/s=</string>
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
 	<key>SUScheduledCheckInterval</key>
 	<integer>86400</integer>
 </dict>

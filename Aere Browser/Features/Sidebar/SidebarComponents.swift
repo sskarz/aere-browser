@@ -118,7 +118,7 @@ final class AddressPillView: ScribbleDrawnView {
         }
         binding = ObservationLoop { [weak self] in
             let state = tab.state
-            self?.apply(host: state.displayHost, url: state.url, loading: state.isLoading,
+            self?.apply(host: state.displayHost, url: state.shownURL, loading: state.isLoading,
                         progress: state.estimatedProgress, security: state.security,
                         fellBack: state.httpsUpgradeStatus == .fellBack)
             // (M18) "<Agent> is browsing" is drawn by Agents/Sessions into this slot.

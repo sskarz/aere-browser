@@ -546,6 +546,8 @@ final class ScenariosE2ETests: AereE2ETestCase {
         micTab.handlePermissionRequest([.microphone], origin: origin, displayHost: "127.0.0.1") { answers.append($0) }
         let prompted = await waitUntil { self.driver.findView(identifier: "aere.permissionPrompt", in: privateWindow) != nil }
         XCTAssertTrue(prompted)
+        // (EN-2) A permission card ignores presses in its first moment.
+        try await Task.sleep(for: .seconds(TabNoticeView.answerDelay + 0.1))
         XCTAssertTrue(driver.pressElement(identifier: "aere.permissionDenyButton", in: privateWindow))
         XCTAssertEqual(answers, [false], "Denied")
         let stored = await app.store?.storedSiteSettings() ?? []

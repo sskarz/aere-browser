@@ -8,6 +8,7 @@
 //
 
 import AppKit
+import CoreServices
 import Foundation
 import Darwin
 import Observation
@@ -343,6 +344,35 @@ final class DownloadCenter: NSObject {
     }
 }
 
+extension DownloadCenter {
+    /// (Security audit 2026-12-12, EN-4) Aere isn't sandboxed and doesn't set `LSFileQuarantineEnabled`, so nothing
+    /// else is sure to put the `com.apple.quarantine` mark on what it downloads; without it Gatekeeper never checks a
+    /// downloaded app, and Open (or a double click in Finder) runs a downloaded `.command`, `.terminal` or script at once.
+    /// A file that already carries a mark (WebKit's, or the user's save into a folder that adds one) is left alone. An
+    /// incognito download names no addresses: the mark (and the system's quarantine event log) would keep them on disk.
+    nonisolated static func applyQuarantine(to file: URL, sourceURL: URL?, pageURL: URL?, isPrivate: Bool) {
+        var file = file
+        if let existing = try? file.resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties,
+           !existing.isEmpty { return }
+        func webAddress(_ url: URL?) -> URL? {
+            guard let url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
+            return URLDisplay.withoutCredentials(url)
+        }
+        var properties: [String: Any] = [
+            kLSQuarantineAgentNameKey as String: (Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String)
+                ?? "Aere Browser",
+            kLSQuarantineTypeKey as String: kLSQuarantineTypeWebDownload as String,
+        ]
+        if !isPrivate {
+            if let source = webAddress(sourceURL) { properties[kLSQuarantineDataURLKey as String] = source }
+            if let page = webAddress(pageURL) { properties[kLSQuarantineOriginURLKey as String] = page }
+        }
+        var values = URLResourceValues()
+        values.quarantineProperties = properties
+        try? file.setResourceValues(values)
+    }
+}
+
 extension DownloadCenter: WKDownloadDelegate {
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String,
                   completionHandler: @escaping @MainActor (URL?) -> Void) {
@@ -418,6 +448,11 @@ extension DownloadCenter: WKDownloadDelegate {
             // (M12b QA) Replaced for real now: drop the set-aside copy of the old file (#123).
             if let replaced = replacedFiles.removeValue(forKey: item.id) {
                 try? FileManager.default.removeItem(at: replaced.deletingLastPathComponent())
+            }
+            // (Security audit 2026-12-12, EN-4) Marked as downloaded from the web before anything can open it.
+            if let destination = item.destination {
+                Self.applyQuarantine(to: destination, sourceURL: item.sourceURL, pageURL: download.webView?.url,
+                                     isPrivate: item.isPrivate)
             }
             // (Tidy Downloads) The file is complete and closed: remember what it looks like, then maybe tidy its name.
             item.finishedSignature = item.destination.flatMap(FileSignature.init(of:))

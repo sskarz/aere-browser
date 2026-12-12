@@ -112,9 +112,13 @@ nonisolated enum AgentHardBlocks {
         guard scheme == "http" || scheme == "https" else {
             return scheme == "file" ? "local files are never opened by agents" : "\(scheme.isEmpty ? "this" : scheme + ":") address is never opened by agents (only http and https)"
         }
-        guard let host = url.host(percentEncoded: false)?.lowercased(), !host.isEmpty else {
+        guard var host = url.host(percentEncoded: false)?.lowercased(), !host.isEmpty else {
             return "this address has no host"
         }
+        // (Security audit 2026-12-12) A fully qualified name ends in a dot (`checkout.stripe.com.`, `appleid.apple.com.`):
+        // the same site, which DNS and WebKit load, but it matched no host rule. `AgentOrigin` already drops the dot.
+        while host.hasSuffix(".") { host.removeLast() }
+        guard !host.isEmpty else { return "this address has no host" }
         let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
         let path = Self.matchablePath(components?.path ?? url.path)
         let queryNames = Set((components?.queryItems ?? []).map { $0.name.lowercased() })

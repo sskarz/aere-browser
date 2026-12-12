@@ -12,6 +12,7 @@
 //
 
 import AppKit
+import CryptoKit
 import Foundation
 
 extension AereSettings {
@@ -58,7 +59,10 @@ final class BackupCenter {
     }
 
     static func options(storageRoot: URL, arguments: [String], isTesting: Bool) -> Options {
-        let root = value(of: "--backup-root=", in: arguments).flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0, isDirectory: true) : nil }
+        // Test-only: the shipped Release app never moves its backups (or reads a pending restore) elsewhere (SC-5).
+        let root = value(of: "--backup-root=", in: arguments).flatMap {
+            AereBuildIdentity.current.isDev && $0.hasPrefix("/") ? URL(fileURLWithPath: $0, isDirectory: true) : nil
+        }
         let interval = value(of: "--backup-interval-seconds=", in: arguments).flatMap(TimeInterval.init).flatMap { $0 > 0 ? $0 : nil }
         let maxBytes = value(of: "--backup-max-bytes=", in: arguments).flatMap(Int64.init).flatMap { $0 > 0 ? $0 : nil }
         let flagged = root != nil || interval != nil
@@ -330,7 +334,7 @@ final class BackupCenter {
         }
         do {
             let outcome = try BackupFiles.restore(backup: folder, storageRoot: storageRoot, backupsRoot: options.backupsRoot, now: Date())
-            applySettings(from: folder, replacedFolder: outcome.replacedFolder)
+            applySettings(from: folder, replacedFolder: outcome.replacedFolder, manifest: outcome.manifest)
             let when = outcome.manifest.created.formatted(date: .abbreviated, time: .shortened)
             center.queue(Notice(title: "Backup restored",
                                 message: "Aere is showing your data from \(when). What you had before is kept in “\(outcome.replacedFolder.lastPathComponent)” next to your backups."))
@@ -341,10 +345,15 @@ final class BackupCenter {
     }
 
     /// Puts the backup's `aere.*` settings back (the current ones are written to the Replaced folder first).
-    private static func applySettings(from backup: URL, replacedFolder: URL) {
+    /// (Security audit 2026-12-12, DA-3) Only a `settings.plist` the verified manifest lists, with its size and SHA-256:
+    /// a file dropped into the folder after the backup was made (not covered by the checksums) is never applied.
+    private static func applySettings(from backup: URL, replacedFolder: URL, manifest: BackupManifest) {
         let defaults = AereSettings.shared.defaults
         if let current = settingsPlist() { try? current.write(to: replacedFolder.appendingPathComponent(BackupFiles.settingsName)) }
-        guard let data = try? Data(contentsOf: backup.appendingPathComponent(BackupFiles.settingsName)),
+        guard let entry = manifest.files.first(where: { $0.path == BackupFiles.settingsName }),
+              let data = try? Data(contentsOf: backup.appendingPathComponent(BackupFiles.settingsName)),
+              Int64(data.count) == entry.size,
+              SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == entry.sha256,
               let stored = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any] else { return }
         for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("aere.") && !key.hasPrefix("aere.backups.") {
             defaults.removeObject(forKey: key)

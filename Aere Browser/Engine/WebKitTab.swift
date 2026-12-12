@@ -83,6 +83,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     private(set) var lastPopupKeptOpener: Bool?
     /// (#364) "Resend the form?" cards shown, and resends the user allowed (tests).
     private(set) var formResubmitPromptCount = 0
+    /// (Security audit 2026-12-12, EN-1) "Open in <app>?" cards shown for links a page handed to another app (tests).
+    private(set) var externalAppPromptCount = 0
     /// (M18) The last main-frame address the gate already answered in the policy callback (a server redirect to it is
     /// not asked twice).
     private var lastGatedRedirectURL: URL?
@@ -889,7 +891,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     }
 
     func clearFindSelection() {
-        webView?.evaluateJavaScript("window.getSelection().removeAllRanges(); 0", completionHandler: nil)
+        // In Aere's world: the page world's `getSelection` can be replaced by the page (and would see the call).
+        callInAereWorld("window.getSelection().removeAllRanges();")
     }
 
     // MARK: Reader (M5)
@@ -1026,6 +1029,16 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         assign(\.hasOnlySecureContent, webView.hasOnlySecureContent)
         assign(\.currentItemInitialURL, webView.backForwardList.currentItem?.initialURL)
         assign(\.currentItemURL, webView.backForwardList.currentItem?.url)
+        // (EN-3) WebKit's `url` is already a pending navigation's address while the old page is still on screen. Unless
+        // the user asked for that address, the chrome keeps naming the page on screen until the new one commits (only
+        // when the site would change: a same-site load shows its address at once, as before).
+        // A typed "example.com" comes back from WebKit as "https://example.com/", so the user's address is matched by site.
+        let pending = webView.url
+        let onScreen = state.currentItemURL
+        let pendingSite = Workspace.origin(of: pending)
+        let userAsked = pending == userInitiatedURL || (pendingSite != nil && pendingSite == Workspace.origin(of: userInitiatedURL))
+        assign(\.urlIsUncommittedPageNavigation, pending != nil && pending != onScreen && !userAsked
+               && (onScreen == nil || pendingSite == nil || pendingSite != Workspace.origin(of: onScreen)))
         if state.title != oldTitle, !state.isLoading, !state.title.isEmpty {
             host?.tabDidChangeTitle(self)
         }
@@ -1208,6 +1221,18 @@ extension WebKitTab: WKNavigationDelegate {
             }
             // Crossing into/out of a `webkit-extension://` origin requires swapping to the owning extension's
             // `WKWebExtensionContext.webViewConfiguration`.
+            // (Security audit 2026-12-12) A web page may only take the tab to an extension page that extension
+            // lists as web-accessible for that page's site: the reissued load below is browser-initiated, so
+            // WebKit's own check would not apply. Typed addresses, back/forward, reload and extension pages
+            // (an extension opening its own pages) are unchanged.
+            if isMainFrame, Self.extensionOrigin(of: url) != nil, Self.extensionOrigin(of: url) != boundExtensionOrigin,
+               boundExtensionOrigin == nil, url != userInitiatedURL,
+               navigationAction.navigationType != .backForward, navigationAction.navigationType != .reload,
+               engine?.contentConfigurator?.extensionPageIsWebAccessible(url, fromPage: webView.url, profile: profile) != true {
+                decisionHandler(.cancel)
+                blockedNavigationCount += 1
+                return
+            }
             if isMainFrame, swapWebViewIfExtensionOriginChanged(for: url) {
                 decisionHandler(.cancel)
                 self.webView?.load(URLRequest(url: url))
@@ -1249,11 +1274,45 @@ extension WebKitTab: WKNavigationDelegate {
         // page can't launch apps on its own.
         decisionHandler(.cancel)
         guard isMainFrame || navigationAction.navigationType == .linkActivated else { return }
-        let userAsked = navigationAction.navigationType == .linkActivated || url == userInitiatedURL
+        let typed = isMainFrame && url == userInitiatedURL
+        let userAsked = typed || navigationAction.navigationType == .linkActivated
         guard userAsked else { return }
-        if engine?.openExternally(url) != true {
+        guard let engine, let appName = engine.externalAppName(for: url) else {
             state.navigationFailure = .unsupportedScheme(url)
+            return
         }
+        // (Security audit 2026-12-12, EN-1) A link the page offers (any frame, a script's `a.click()` included) can
+        // start another app with arguments the page chose (`ssh:`, `smb:`, `vnc:`, `facetime:`, `itms-services:`, a
+        // custom scheme of an installed app). Like Safari, only an address the user typed (and plain `mailto:`) opens
+        // at once; a page's link needs a real gesture and then asks first, in the tab, with the app named.
+        if typed || scheme == "mailto" {
+            _ = engine.openExternally(url)
+            return
+        }
+        guard PopupBlocker.isUserInitiated(navigationAction, in: webView) else {
+            blockedNavigationCount += 1
+            return
+        }
+        confirmOpenExternally(url, appName: appName, from: navigationAction.sourceFrame)
+    }
+
+    /// (EN-1) "Open “<App>”?" for a link a page asked to hand to another app. Nothing is remembered; a new page, another
+    /// card or closing the tab answers it with Don't Allow.
+    private func confirmOpenExternally(_ url: URL, appName: String, from frame: WKFrameInfo?) {
+        let frameHost = frame?.securityOrigin.host ?? ""
+        let name = frameHost.isEmpty ? (state.displayHost.isEmpty ? "This page" : state.displayHost) : frameHost
+        let scheme = PageText.singleLine(url.scheme ?? "", limit: 40)
+        let app = PageText.singleLine(appName, limit: 80)
+        externalAppPromptCount += 1
+        var prompt: TabPrompt!
+        prompt = TabPrompt(kind: .permission, title: "Open “\(app)”?",
+                           message: "“\(name)” wants to open a “\(scheme):” link in \(app).") { [weak self] ok, _ in
+            guard let self else { return }
+            self.finishPrompt(prompt)
+            guard ok, prompt.wasAnswered, !self.isClosed else { return }
+            _ = self.engine?.openExternally(url)
+        }
+        present(prompt)
     }
 
     /// Private WKNavigationDelegate callback: a content rule list performed an action. Only blocked loads are

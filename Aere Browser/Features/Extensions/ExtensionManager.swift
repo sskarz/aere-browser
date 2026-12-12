@@ -81,6 +81,16 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate {
         return dirs
     }
 
+    /// (Security audit 2026-12-12) What `tabs.create` / `tabs.update` / `windows.create` may load: never a local file
+    /// (`WebKitTab.load` grants a file page read access to its whole folder, and an extension holding `<all_urls>` could
+    /// then read it, e.g. `~/.ssh`; Chrome refuses file URLs unless the user allows file access) and never a
+    /// `javascript:` address (script in a site the extension has no host access to). Nil (a blank tab) is fine.
+    nonisolated static func isOpenableByExtension(_ url: URL?) -> Bool {
+        guard let url else { return true }
+        guard let scheme = url.scheme?.lowercased() else { return !url.isFileURL }
+        return !url.isFileURL && scheme != "file" && scheme != "javascript"
+    }
+
     /// The base URL of an extension's contexts: stable per install (#934).
     nonisolated static func baseURL(for recordID: UUID) -> URL {
         URL(string: "webkit-extension://\(recordID.uuidString.lowercased())/")!
@@ -556,7 +566,8 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate {
         if !permissions.isEmpty || !patterns.isEmpty {
             let (answer, allowsPrivate) = await self.askPermissions(name: record.name, permissions: permissions,
                                                                     patterns: patterns, presenter: presenter,
-                                                                    profileID: profileID, offersPrivate: true)
+                                                                    profileID: profileID, offersPrivate: true,
+                                                                    guarded: false)
             record.allowsPrivate = answer == true && allowsPrivate
             guard let allowed = answer else {
                 // Dismissed without an answer: nothing is installed.
@@ -732,11 +743,13 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate {
     /// `offersPrivate` (installs) the card also has "Allow in Private Windows" (the second value).
     private func askPermissions(name: String, permissions: [String], patterns: [String],
                                 presenter: BrowserWindowController?, profileID: UUID,
-                                offersPrivate: Bool = false) async -> (Bool?, Bool) {
+                                offersPrivate: Bool = false, guarded: Bool = true) async -> (Bool?, Bool) {
         guard let browser = presenter ?? window(for: profileID) else { return (false, false) }
         return await withCheckedContinuation { continuation in
+            // (Security audit 2026-12-12) Every card but the install one appears when the extension chooses, so it
+            // ignores presses (and Return) for a moment, like the native-host card (#932).
             browser.showExtensionPermissions(name: name, permissions: permissions, patterns: patterns,
-                                             offersPrivate: offersPrivate) { answer, allowsPrivate in
+                                             offersPrivate: offersPrivate, guarded: guarded) { answer, allowsPrivate in
                 continuation.resume(returning: (answer, allowsPrivate))
             }
         }
@@ -1030,6 +1043,10 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate {
             completionHandler(nil, nil)
             return
         }
+        guard Self.isOpenableByExtension(configuration.url) else {
+            completionHandler(nil, extensionError(7, "Extensions can't open local files or javascript: addresses."))
+            return
+        }
         let tab = browser.openTab(url: configuration.url, inBackground: !configuration.shouldBeActive)
         if configuration.shouldBePinned {
             browser.workspace.pin(tab.id)
@@ -1049,6 +1066,10 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate {
                                 openNewWindowUsing configuration: WKWebExtension.WindowConfiguration,
                                 for extensionContext: WKWebExtensionContext,
                                 completionHandler: @escaping ((any WKWebExtensionWindow)?, (any Error)?) -> Void) {
+        guard configuration.tabURLs.allSatisfy({ Self.isOpenableByExtension($0) }) else {
+            completionHandler(nil, extensionError(7, "Extensions can't open local files or javascript: addresses."))
+            return
+        }
         let newBrowser: BrowserWindowController
         if configuration.shouldBePrivate {
             let record = UUID(uuidString: extensionContext.uniqueIdentifier).flatMap { workspace?.extensions.record($0) }
@@ -1559,6 +1580,56 @@ extension ExtensionManager: WebKitTabExtensionEvents {
 
 extension ExtensionManager {
     func extensionWebViewConfiguration(for url: URL, profile: TabProfile) -> WKWebViewConfiguration? {
+        loadedContext(for: url, profile: profile)?.webViewConfiguration
+    }
+
+    /// (Security audit 2026-12-12) Whether a web page (not the user, not the extension itself) may take a tab to
+    /// this extension page: only a resource the manifest lists in `web_accessible_resources` for the page's site,
+    /// like Chrome. Without this a page that learnt an extension's id could open its options or other internal
+    /// pages as a top-level load, which Aere reissues as browser-initiated after swapping configurations.
+    func extensionPageIsWebAccessible(_ url: URL, fromPage pageURL: URL?, profile: TabProfile) -> Bool {
+        guard let context = loadedContext(for: url, profile: profile) else { return false }
+        let path = url.path.hasPrefix("/") ? String(url.path.dropFirst()) : url.path
+        guard let entries = context.webExtension.manifest["web_accessible_resources"] as? [Any] else { return false }
+        for entry in entries {
+            if let glob = entry as? String {
+                // Manifest V2: a flat list, open to every site.
+                if Self.resourceGlob(glob, matches: path) { return true }
+            } else if let group = entry as? [String: Any], let resources = group["resources"] as? [String] {
+                // Manifest V3: each group names the sites it is open to.
+                let matches = group["matches"] as? [String] ?? []
+                guard matches.contains(where: { Self.matchPattern($0, matches: pageURL) }) else { continue }
+                if resources.contains(where: { Self.resourceGlob($0, matches: path) }) { return true }
+            }
+        }
+        return false
+    }
+
+    nonisolated static func resourceGlob(_ glob: String, matches path: String) -> Bool {
+        let trimmed = glob.hasPrefix("/") ? String(glob.dropFirst()) : glob
+        let pattern = "^" + NSRegularExpression.escapedPattern(for: trimmed).replacingOccurrences(of: "\\*", with: ".*") + "$"
+        return path.range(of: pattern, options: .regularExpression) != nil
+    }
+
+    /// A Chrome match pattern (`<all_urls>`, `*://*.example.com/*`) against the page asking; schemes other than
+    /// http(s) and `*` hosts are handled the way Chrome does for `web_accessible_resources`.
+    nonisolated static func matchPattern(_ pattern: String, matches pageURL: URL?) -> Bool {
+        if pattern == "<all_urls>" { return true }
+        guard let pageURL, let scheme = pageURL.scheme?.lowercased(), let host = pageURL.host?.lowercased(),
+              let schemeEnd = pattern.range(of: "://") else { return false }
+        let patternScheme = pattern[..<schemeEnd.lowerBound].lowercased()
+        guard patternScheme == scheme || (patternScheme == "*" && ["http", "https"].contains(scheme)) else { return false }
+        let rest = pattern[schemeEnd.upperBound...]
+        let patternHost = String(rest.prefix { $0 != "/" }).lowercased()
+        if patternHost == "*" { return true }
+        if patternHost.hasPrefix("*.") {
+            let base = String(patternHost.dropFirst(2))
+            return host == base || host.hasSuffix("." + base)
+        }
+        return host == patternHost
+    }
+
+    private func loadedContext(for url: URL, profile: TabProfile) -> WKWebExtensionContext? {
         guard url.scheme?.lowercased() == "webkit-extension",
               let host = url.host?.lowercased(), !host.isEmpty else {
             return nil
@@ -1583,7 +1654,7 @@ extension ExtensionManager {
         }
         for context in candidates where context.isLoaded {
             if context.baseURL.host?.lowercased() == host || context.uniqueIdentifier.lowercased() == host {
-                return context.webViewConfiguration
+                return context
             }
         }
         return nil
@@ -1844,6 +1915,10 @@ extension WebKitTab: WKWebExtensionTab {
     }
 
     func loadURL(_ url: URL, for context: WKWebExtensionContext, completionHandler: @escaping ((any Error)?) -> Void) {
+        guard ExtensionManager.isOpenableByExtension(url) else {
+            completionHandler(extensionError(7, "Extensions can't open local files or javascript: addresses."))
+            return
+        }
         load(url)
         completionHandler(nil)
     }

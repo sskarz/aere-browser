@@ -418,6 +418,15 @@ final class WebKitTabEngine: TabEngine {
     // MARK: Hand-offs
 
     /// Opens a non-web URL in the app registered for its scheme. Returns false if nothing handles it.
+    /// (EN-1) The name of the app that would open `url` ("Mail", "FaceTime"), nil when none would.
+    func externalAppName(for url: URL) -> String? {
+        guard let app = NSWorkspace.shared.urlForApplication(toOpen: url) else { return nil }
+        let bundle = Bundle(url: app)
+        let name = (bundle?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+            ?? (bundle?.object(forInfoDictionaryKey: "CFBundleName") as? String)
+        return name.flatMap { $0.isEmpty ? nil : $0 } ?? app.deletingPathExtension().lastPathComponent
+    }
+
     func openExternally(_ url: URL) -> Bool {
         guard NSWorkspace.shared.urlForApplication(toOpen: url) != nil else { return false }
         if isTesting {
@@ -462,6 +471,8 @@ protocol WebContentConfigurator: AnyObject {
     func tabDidCommitMainFrame(_ tab: WebKitTab)
     /// Returns the matching `WKWebExtensionContext.webViewConfiguration` when navigating to `webkit-extension://`.
     func extensionWebViewConfiguration(for url: URL, profile: TabProfile) -> WKWebViewConfiguration?
+    /// Whether a web page may open this extension page in a tab (its `web_accessible_resources`).
+    func extensionPageIsWebAccessible(_ url: URL, fromPage pageURL: URL?, profile: TabProfile) -> Bool
     /// Returns context-menu items provided by active web extensions for `tab`.
     func extensionMenuItems(for tab: WebKitTab) -> [NSMenuItem]
     /// Installs extension-owned script message handlers (e.g. store one-click installer) on `controller`.
