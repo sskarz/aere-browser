@@ -63,6 +63,9 @@ extension AgentPaneE2ETests {
         try await paneSend("[markdown]", controller: controller, window: window)
         _ = await paneWaitTurn(controller)
         window.layoutIfNeeded()
+        // The transcript takes streamed text in batches: wait for the last one to land (a lost tail still fails).
+        _ = await waitUntil(timeout: 3) { self.paneLastAgentRow(pane)?.text == FakePaneChatClient.sampleMarkdown }
+        window.layoutIfNeeded()
         let row = try XCTUnwrap(paneLastAgentRow(pane))
         XCTAssertEqual(row.text, FakePaneChatClient.sampleMarkdown, "the row keeps the answer as sent")
         let views = row.markdown.blockViews
