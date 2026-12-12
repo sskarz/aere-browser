@@ -23,10 +23,10 @@ messaging, certificate handling, private-window storage and the Sparkle wiring h
 | AG-1 | Medium | Pane page text, selection, tab and history titles went into the user's own message unfenced (prompt injection) | Patched (untrusted-nonce fence) |
 | AG-2 | Medium | A trailing-dot host (`checkout.stripe.com.`) slipped past agent hard blocks | Patched, test added |
 | SC-1 | Medium | `update-appcast.sh` could run a planted `sign_update` from shared `/tmp` and hand it the Sparkle key | Patched (owner / mode / symlink checks) |
-| SC-2 | Medium | Release and Dev builds reused fixed `/tmp` build folders another account could pre-seed | Patched for dmg and install-dev scripts |
+| SC-2 | Medium | Release and Dev builds reused fixed `/tmp` build folders another account could pre-seed | Patched (dmg, install-dev, e2e and bench scripts) |
 | SC-3 | Medium | The Sparkle private key sits as a plain file in the home folder | Partly patched (script refuses loose permissions); **owner action: keep it in the Keychain and delete the file** |
 | AG-6 | Medium | Agent adapters' npm dependencies aren't lock-pinned; Aere's `node_modules/.bin` is first on the agent's PATH | Flagged (needs per-agent lockfiles and a product call on PATH order) |
-| DA-1 | Medium | Backups (7 daily, 4 weekly, `Replaced-*`) keep history and notes after Clear History / profile deletion | Flagged (needs a product decision: delete, scrub or warn) |
+| DA-1 | Medium | Backups (7 daily, 4 weekly, `Replaced-*`) keep history and notes after Clear History / profile deletion | Partly patched: `Replaced-*` folders go after 30 days; scrubbing or deleting backups on Clear History needs a product decision |
 | SC-4 | Low | Sparkle's `SUVerifyUpdateBeforeExtraction` was off | Patched (`Info.plist`); signed feed left for later |
 | BR-2 | Low | The `aere` helper sent its key to whatever listened at the socket path | Patched (`getpeereid` owner check) |
 | EX-6 | Low | Extension-triggered permission cards could be answered by an instant Return | Patched (press guard; the install card unchanged) |
