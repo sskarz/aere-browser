@@ -21,36 +21,36 @@ extension CaptureE2ETests {
         let beeps = AereSound.silencedBeeps
         let offered = Set(browser.availableCommands)
         for command in [AppCommand.captureRegion, .captureWholePage, .captureToClipboard, .captureToEasel] {
-            XCTAssertFalse(offered.contains(command), "\(command.title) isn't offered with an Easel selected")
+            XCTAssertFalse(offered.contains(command), "\(command.title) isn't offered with a Sketchbook selected")
             let before = browser.ignoredPageRequests
             browser.run(command)
             XCTAssertEqual(browser.ignoredPageRequests, before + 1, "\(command.title) did nothing")
         }
         let before = browser.ignoredPageRequests
         XCTAssertTrue(pressCaptureShortcut(in: window))
-        XCTAssertEqual(browser.ignoredPageRequests, before + 1, "⇧⌘2 did nothing on an Easel")
+        XCTAssertEqual(browser.ignoredPageRequests, before + 1, "⇧⌘2 did nothing on a Sketchbook")
         XCTAssertNil(browser.capture.overlay)
         XCTAssertNil(browser.capture.card)
         XCTAssertFalse(browser.capture.isRunning)
         XCTAssertEqual(AereSound.silencedBeeps, beeps, "Quiet: no beep")
         XCTAssertEqual(PageMenuModel.shared.pageActionsEnabled, false)
         for title in captureTitles where menuItem(title) != nil || NSApp.mainMenu == nil {
-            XCTAssertEqual(PageMenuModel.shared.menuItemIsEnabled(title), false, "\"\(title)\" is disabled on an Easel")
+            XCTAssertEqual(PageMenuModel.shared.menuItemIsEnabled(title), false, "\"\(title)\" is disabled on a Sketchbook")
         }
 
         // A Peek on top of the Easel is a page again.
-        browser.showPeek(fixtureURL("/capture/blocks?t=Over+The+Easel"))
+        browser.showPeek(fixtureURL("/capture/blocks?t=Over+The+Sketchbook"))
         let opened = await waitUntil { browser.peek != nil }
         XCTAssertTrue(opened)
         let session = try XCTUnwrap(browser.peek)
-        let loaded = await waitForLoad(of: session.tab, title: "Over The Easel")
+        let loaded = await waitForLoad(of: session.tab, title: "Over The Sketchbook")
         XCTAssertTrue(loaded)
         XCTAssertEqual(browser.selectedEaselID, easelID)
         XCTAssertTrue(PageMenuModel.shared.pageActionsEnabled)
         XCTAssertTrue(Set(browser.availableCommands).contains(.captureRegion))
         pressCaptureShortcut(in: window)
         let up = await waitForPicker(in: browser)
-        XCTAssertTrue(up, "The picker opens over the Peek on an Easel")
+        XCTAssertTrue(up, "The picker opens over the Fold on a Sketchbook")
         XCTAssertNotNil(browser.cancelCapture() ? true : nil)
     }
 

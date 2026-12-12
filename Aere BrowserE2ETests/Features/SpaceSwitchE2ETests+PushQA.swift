@@ -616,7 +616,7 @@ extension SpaceSwitchE2ETests {
 
     /// Little Arc is its own panel: it is not a browser window, so it never takes the Space swipe path.
     func scenarioLittleArcIsNotAWindowThatSwipesBetweenSpaces() {
-        XCTAssertFalse(LittleArcPanel.isSubclass(of: BrowserWindow.self), "a Little Arc panel is not a BrowserWindow")
+        XCTAssertFalse(LittleArcPanel.isSubclass(of: BrowserWindow.self), "a Paper Plane panel is not a BrowserWindow")
     }
 
     /// A click-drag on the outer edge still drags the window and a double click still counts, with the swipe on the same edge.

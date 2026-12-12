@@ -128,7 +128,7 @@ final class LibraryCard: OverlayCardView {
         detailBox.setAccessibilityRole(.group)
         detailBox.isHidden = true
         copyButton = .make("Copy", identifier: "aere.libraryCaptureCopyButton", target: self, action: #selector(copyPressed))
-        easelButton = .make("Add to Easel", identifier: "aere.libraryCaptureEaselButton", target: self, action: #selector(easelPressed))
+        easelButton = .make("Add to Sketchbook", identifier: "aere.libraryCaptureEaselButton", target: self, action: #selector(easelPressed))
         revealButton = .make("Show in Finder", identifier: "aere.libraryCaptureRevealButton", target: self, action: #selector(revealPressed))
         pageButton = .make("Open Page", identifier: "aere.libraryCapturePageButton", target: self, action: #selector(pagePressed))
         deleteButton = .make("Delete", identifier: "aere.libraryCaptureDeleteButton", target: self, action: #selector(deletePressed))
@@ -364,7 +364,7 @@ final class LibraryCard: OverlayCardView {
         loadPreview(for: entry, into: thumb)
         let detail = armed ? "Delete “\(entry.title)”? Press × again." : "\(entry.spaceName.isEmpty ? "" : "\(entry.spaceName) · ")\(entry.place == .archived ? "Archived " : "Edited ")\(LibraryFormat.date(entry.updatedAt))"
         let delete = LibraryRowView.ButtonSpec(glyph: .close, identifier: "aere.libraryDeleteButton.easels.\(entry.id.uuidString)",
-                                               label: armed ? "Delete Easel — press again" : "Delete Easel") { [weak self] in
+                                               label: armed ? "Delete Sketchbook — press again" : "Delete Sketchbook") { [weak self] in
             self?.pressDelete(key: key) { self?.actions.deleteEasel(entry) }
         }
         let row = LibraryRowView(identifier: rowID(.easels, entry.id), title: entry.title, detail: detail, accessory: entry.place.title,

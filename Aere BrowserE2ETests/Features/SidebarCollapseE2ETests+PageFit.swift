@@ -113,7 +113,7 @@ extension SidebarCollapseE2ETests {
                 report = "canvas \(canvas.frame) host \(host.bounds)"
                 return canvas.frame == host.bounds && canvas.convert(canvas.bounds, to: nil) == self.expectedPageRect(in: window)
             }
-            XCTAssertTrue(ok, "Easel canvas fills its card: \(label) \(report)")
+            XCTAssertTrue(ok, "Sketchbook canvas fills its card: \(label) \(report)")
         }
         await canvasFits("initial")
         window.setContentSize(NSSize(width: 1500, height: 900))

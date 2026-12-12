@@ -566,8 +566,8 @@ final class SpacesSidebarE2ETests: AereE2ETestCase {
         XCTAssertFalse(workspace.canDrop(folder.id, on: .intoFolder(folder.id, index: nil), in: space), "Not into itself")
         XCTAssertFalse(workspace.canDrop(folder.id, on: .intoFolder(inner.id, index: nil), in: space),
                        "Not into its own subfolder")
-        XCTAssertTrue(workspace.canDrop(easel.id, on: .section(.today, index: nil), in: space), "Easels may be in Today")
-        XCTAssertFalse(workspace.canDrop(easel.id, on: .section(.favorite, index: nil), in: space), "Easels aren't favorites")
+        XCTAssertTrue(workspace.canDrop(easel.id, on: .section(.today, index: nil), in: space), "Sketchbooks may be in Today")
+        XCTAssertFalse(workspace.canDrop(easel.id, on: .section(.favorite, index: nil), in: space), "Sketchbooks aren't favorites")
         XCTAssertFalse(workspace.canDrop(easel.id, on: .space(work.id), in: space), "Only tabs move to other Spaces")
         XCTAssertFalse(workspace.canDrop(c.id, on: .space(space.id), in: space), "Not onto the current Space")
         XCTAssertFalse(workspace.canDrop(d.id, on: .section(.today, index: 0), in: space), "D isn't in this Space")
@@ -652,7 +652,7 @@ final class SpacesSidebarE2ETests: AereE2ETestCase {
             let inWindow = web.window === window
             XCTAssertEqual(inWindow, displayed.contains(tab.id), "Tab \(tab.state.title) hosted iff displayed")
         }
-        XCTAssertNil(browser.peek, "No Peek left behind")
+        XCTAssertNil(browser.peek, "No Fold left behind")
         XCTAssertTrue(workspace.splitGroups.allSatisfy { $0.itemIDs.count >= 2 })
         // Nothing reloaded.
         for tab in homeTabs + workTabs {
@@ -789,14 +789,14 @@ final class SpacesSidebarE2ETests: AereE2ETestCase {
         XCTAssertNotEqual(browser.currentSpaceID, space.id)
         XCTAssertEqual(browser.currentSpaceID, homeSpace.id)
         XCTAssertNil(browser.peek)
-        XCTAssertTrue(peekTab.isClosed, "The Peek's tab closed with its profile")
+        XCTAssertTrue(peekTab.isClosed, "The Fold's tab closed with its profile")
         XCTAssertNil(driver.findView(identifier: "aere.peekOverlay", in: window))
         XCTAssertTrue(doomedTabs.allSatisfy(\.isClosed))
         XCTAssertNil(workspace.splitGroup(groupID))
-        XCTAssertNil(workspace.easels[easelID], "The Easel record went with its Space")
+        XCTAssertNil(workspace.easels[easelID], "The Sketchbook record went with its Space")
         XCTAssertNil(workspace.items[easelID])
         let littleArcClosed = await waitUntil { littleArc.window == nil || littleArc.window?.isVisible == false }
-        XCTAssertTrue(littleArcClosed, "A Little Arc on the deleted profile closes")
+        XCTAssertTrue(littleArcClosed, "A Paper Plane on the deleted profile closes")
         XCTAssertTrue((littleArc.tab as? WebKitTab)?.isClosed == true)
 
         let finished = await waitUntil(timeout: 10) { removed }

@@ -383,15 +383,15 @@ enum AppCommand: String, CaseIterable, Equatable {
 
     var title: String {
         switch self {
-        case .airTraffic: "Air Traffic Control"
+        case .airTraffic: "Flight Paths"
         case .contentBlocking: "Content Blocking"
-        case .boosts: "Boost This Site"
+        case .boosts: "Touch Up This Site"
         case .extensions: "Extensions"
-        case .newEasel: "New Easel"
+        case .newEasel: "New Sketchbook"
         case .newNote: "New Note"
-        case .tidyTabs: "Tidy Today Tabs"
-        case .tidyTabTitles: "Tidy Tab Titles"
-        case .clipToEasel: "Clip to Easel"
+        case .tidyTabs: "Group Today Tabs"
+        case .tidyTabTitles: "Shorten Tab Titles"
+        case .clipToEasel: "Clip to Sketchbook"
         case .importBrowserData: "Import from Another Browser"
         case .replayOnboarding: "Replay Onboarding"
         case .spaceColor: "Edit Space Colour"
@@ -412,17 +412,17 @@ enum AppCommand: String, CaseIterable, Equatable {
         case .captureRegion: "Capture Region"
         case .captureWholePage: "Capture Whole Page"
         case .captureToClipboard: "Capture Region to Clipboard"
-        case .captureToEasel: "Capture Region to Easel"
+        case .captureToEasel: "Capture Region to Sketchbook"
         case .splitSideBySide: "Split Side by Side"
         case .splitStacked: "Split Stacked"
         case .splitGrid: "Split Grid"
         case .checkForUpdates: "Check for Updates"
         case .previewUpdateCard: "Preview Update Card"
-        case .newLiveFolder: "New Live Folder"
-        case .newGitHubLiveFolder: "New Live Folder from GitHub"
-        case .makeLiveFolder: "Make Live Folder from This Page"
-        case .refreshLiveFolders: "Refresh Live Folders"
-        case .markLiveFoldersRead: "Mark All Live Folder Items Read"
+        case .newLiveFolder: "New Feed Folder"
+        case .newGitHubLiveFolder: "New Feed Folder from GitHub"
+        case .makeLiveFolder: "Make Feed Folder from This Page"
+        case .refreshLiveFolders: "Refresh Feed Folders"
+        case .markLiveFoldersRead: "Mark All Feed Folder Items Read"
         case .showLibrary: "Library"
         case .newProfile: "New Profile"
         case .duplicateTab: "Duplicate Tab"
@@ -454,8 +454,8 @@ enum AppCommand: String, CaseIterable, Equatable {
         case .extensions: ["extensions", "add-ons", "addons", "plugins", "load extension"]
         case .newEasel: ["new easel", "easel", "canvas", "whiteboard"]
         case .newNote: ["new note", "note", "notes", "write", "notepad", "jot"]
-        case .tidyTabs: ["tidy today tabs", "tidy tabs", "tidy", "sort tabs", "group tabs", "organize tabs", "organise tabs", "clean up tabs", "declutter"]
-        case .tidyTabTitles: ["tidy tab titles", "tidy titles", "shorten titles", "clean tab titles", "shorten tab titles", "clean titles"]
+        case .tidyTabs: ["group today tabs", "group tabs", "tidy", "sort tabs", "group tabs", "organize tabs", "organise tabs", "clean up tabs", "declutter"]
+        case .tidyTabTitles: ["shorten tab titles", "shorten titles", "shorten titles", "clean tab titles", "shorten tab titles", "clean titles"]
         case .clipToEasel: ["clip to easel", "clip", "easel clip"]
         case .importBrowserData: ["import from another browser", "import bookmarks", "import history", "import"]
         case .replayOnboarding: ["replay onboarding", "onboarding", "getting started"]

@@ -488,6 +488,8 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     private func didDetect(_ browsers: [DetectedBrowser]) {
         guard !isShutDown else { return }
         detectedBrowsers = browsers
+        artState.importBrowsers = browsers.map(\.kind)
+        canvas.artState = artState
         var icons: [BrowserKind: NSImage] = [:]
         for browser in browsers {
             if let app = browser.appURL { icons[browser.kind] = NSWorkspace.shared.icon(forFile: app.path) }

@@ -30,7 +30,7 @@ final class LiveFolderCard: OverlayCardView {
 
     init(initialAddress: String = "") {
         urlBox = ScribbleFieldBox(identifier: "aere.liveFolderURLField", placeholder: "https://example.com/feed.xml")
-        super.init(identifier: "aere.liveFolderCard", title: "New Live Folder")
+        super.init(identifier: "aere.liveFolderCard", title: "New Feed Folder")
         urlBox.field.stringValue = initialAddress
         urlBox.field.delegate = self
         errorLabel.isHidden = true

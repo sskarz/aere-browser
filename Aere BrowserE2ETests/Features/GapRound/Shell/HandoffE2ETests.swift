@@ -100,15 +100,15 @@ final class HandoffE2ETests: AereE2ETestCase {
         // A Peek's page, then back to the tab.
         browser.showPeek(page(3), from: b.id)
         published = await waitForCurrent(page(3))
-        XCTAssertTrue(published, "While a Peek is open its page is the one shown")
+        XCTAssertTrue(published, "While a Fold is open its page is the one shown")
         browser.dismissOverlay()
         published = await waitForCurrent(page(2))
-        XCTAssertTrue(published, "The Peek closes: back to the tab")
+        XCTAssertTrue(published, "The Fold closes: back to the tab")
 
         // An Easel, a Note: nothing is shared.
         let easel = try XCTUnwrap(browser.newEasel())
         var cleared = await waitForCurrent(nil)
-        XCTAssertTrue(cleared, "An Easel shows no page")
+        XCTAssertTrue(cleared, "A Sketchbook shows no page")
         browser.selectTab(id: b.id)
         published = await waitForCurrent(page(2))
         XCTAssertTrue(published)

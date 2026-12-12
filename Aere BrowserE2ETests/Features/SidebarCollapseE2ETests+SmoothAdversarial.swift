@@ -510,7 +510,7 @@ extension SidebarCollapseE2ETests {
         await assertSettled(nil, browser, "easel selected mid-change", collapsed: true)
         let canvas = try XCTUnwrap(driver.findView(identifier: "aere.easelCanvas", in: window))
         XCTAssertEqual(canvas.frame, canvas.superview?.bounds)
-        XCTAssertEqual(canvas.convert(canvas.bounds, to: nil), cardRect(browser), "the Easel fills the card")
+        XCTAssertEqual(canvas.convert(canvas.bounds, to: nil), cardRect(browser), "the Sketchbook fills the card")
 
         // From the Easel back to the page, mid-change.
         browser.toggleSidebar()

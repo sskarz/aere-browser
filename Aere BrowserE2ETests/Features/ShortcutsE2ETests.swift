@@ -303,7 +303,7 @@ final class ShortcutsE2ETests: AereE2ETestCase {
         let peeked = await waitForLoad(of: peekTab, title: "Field 2")
         XCTAssertTrue(peeked)
         XCTAssertTrue(sm_pressCopyURL(in: window))
-        XCTAssertEqual(copiedString, peekTab.state.url?.absoluteString, "With a Peek open, ⇧⌘C copies the Peek's page")
+        XCTAssertEqual(copiedString, peekTab.state.url?.absoluteString, "With a Fold open, ⇧⌘C copies the Fold's page")
         browser.dismissOverlay()
         let closed = await waitUntil { browser.peek == nil }
         XCTAssertTrue(closed)
@@ -329,7 +329,7 @@ final class ShortcutsE2ETests: AereE2ETestCase {
         browser.run(.newEasel)
         XCTAssertNotNil(browser.selectedEaselID)
         XCTAssertTrue(sm_pressCopyURL(in: window))
-        XCTAssertEqual(URLCopier.copied.count, before, "Nothing copied from an Easel")
+        XCTAssertEqual(URLCopier.copied.count, before, "Nothing copied from a Sketchbook")
         XCTAssertEqual(copiedString, tab.state.url?.absoluteString, "The pasteboard keeps the last copy")
 
         // Incognito windows copy too (nothing is recorded).
@@ -348,7 +348,7 @@ final class ShortcutsE2ETests: AereE2ETestCase {
         let arcLoaded = await waitForLoad(of: littleArc.tab, title: "Field 5")
         XCTAssertTrue(arcLoaded)
         let panel = try XCTUnwrap(littleArc.window)
-        XCTAssertTrue(sm_pressCopyURL(in: panel), "⇧⌘C in Little Arc")
+        XCTAssertTrue(sm_pressCopyURL(in: panel), "⇧⌘C in Paper Plane")
         XCTAssertEqual(littleArc.pasteboard.string(forType: .string), littleArc.tab.state.url?.absoluteString)
         XCTAssertNotEqual(littleArc.pasteboard.name, NSPasteboard.general.name)
         let arcToast = try XCTUnwrap(panel.contentView?.subviews.compactMap { $0 as? CopiedToastView }.first)
@@ -1678,7 +1678,7 @@ final class ShortcutsE2ETests: AereE2ETestCase {
         let peekBefore = enters(auto, video.id)
         browser.showPeek(adv_fieldURL(62))
         _ = await waitUntil { browser.peek != nil }
-        XCTAssertEqual(enters(auto, video.id), peekBefore, "A Peek over the video isn't leaving it")
+        XCTAssertEqual(enters(auto, video.id), peekBefore, "A Fold over the video isn't leaving it")
         browser.dismissOverlay()
         _ = await waitUntil { browser.peek == nil }
 
@@ -1706,7 +1706,7 @@ final class ShortcutsE2ETests: AereE2ETestCase {
         let third = try await openTabAndWait(adv_fieldURL(63))
         browser.selectTab(id: other.id)
         browser.selectTab(id: third.id)
-        XCTAssertFalse(auto.events.contains { $0.itemID == littleArc.tab.id }, "Little Arc's video stays")
+        XCTAssertFalse(auto.events.contains { $0.itemID == littleArc.tab.id }, "Paper Plane's video stays")
         littleArc.window?.close()
 
         // Incognito windows pop out too (nothing is recorded anywhere but this window's controller).
@@ -1754,7 +1754,7 @@ final class ShortcutsE2ETests: AereE2ETestCase {
         littleArc.pasteboard.clearContents()
         driver.pressKey("c", keyCode: 8, modifiers: [.control, .option], in: panel)
         XCTAssertEqual(littleArc.pasteboard.string(forType: .string), littleArc.tab.state.url?.absoluteString,
-                       "⌃⌥C copies in Little Arc too")
+                       "⌃⌥C copies in Paper Plane too")
         panel.close()
 
         // ⌃A, unbound, reaches the page; bound to Toggle Sidebar it toggles the sidebar instead (documented: a ⌃
@@ -2117,7 +2117,7 @@ final class ShortcutsE2ETests: AereE2ETestCase {
         driver.window(identifier: "aere.incognitoWindow")?.performClose(nil)
         let arcsBefore = app.littleArcControllers.count
         key("n", [.command, .option], keyCode: 45, in: window)
-        XCTAssertEqual(app.littleArcControllers.count, arcsBefore + 1, "⌥⌘N opens Little Arc")
+        XCTAssertEqual(app.littleArcControllers.count, arcsBefore + 1, "⌥⌘N opens Paper Plane")
         app.littleArcControllers.last?.window?.close()
         XCTAssertFalse(NSApp.isActive)
     }
@@ -2152,7 +2152,7 @@ final class ShortcutsE2ETests: AereE2ETestCase {
             XCTAssertTrue(found.isEnabled, "\"\(title)\" is enabled", file: file, line: line)
             menu.performActionForItem(at: menu.index(of: found))
         }
-        let expected = ["New Tab", "New Window", "New Incognito Window", "New Little Arc Window", "Open Location…",
+        let expected = ["New Tab", "New Window", "New Incognito Window", "New Paper Plane Window", "Open Location…",
                         "Reopen Closed Item", "Close Tab", "Close Window", "Toggle Sidebar", "Reload Page", "Stop Loading",
                         "Back", "Forward", "Show All History", "Clear History…", "Next Tab", "Previous Tab",
                         "Save Page As…", "Export as PDF…", "Print…", "Translate Page", "Copy URL"]
@@ -2214,8 +2214,8 @@ final class ShortcutsE2ETests: AereE2ETestCase {
             browser.dismissOverlay()
         }
         let easelsBefore = try workspace.items.values.filter { $0.kind == .easel }.count
-        run("New Easel…")
-        XCTAssertEqual(try workspace.items.values.filter { $0.kind == .easel }.count, easelsBefore + 1, "Tools ▸ New Easel")
+        run("New Sketchbook…")
+        XCTAssertEqual(try workspace.items.values.filter { $0.kind == .easel }.count, easelsBefore + 1, "Tools ▸ New Sketchbook")
 
         // (M12a) History ▸ Show All History and Clear History….
         run("Show All History")

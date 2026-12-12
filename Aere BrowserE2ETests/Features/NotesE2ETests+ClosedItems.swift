@@ -146,7 +146,7 @@ extension NotesE2ETests {
         XCTAssertTrue(PageMenuModel.shared.pageActionsEnabled)
         let note = try newNote(typing: "x", in: browser, window: window)
         XCTAssertTrue(browser.hasNoPageSelected)
-        XCTAssertFalse(PageMenuModel.shared.pageActionsEnabled, "The same model as for an Easel")
+        XCTAssertFalse(PageMenuModel.shared.pageActionsEnabled, "The same model as for a Sketchbook")
         if let enabled = PageMenuModel.shared.menuItemIsEnabled("Reload Page") { XCTAssertFalse(enabled) }
 
         let beeps = AereSound.silencedBeeps

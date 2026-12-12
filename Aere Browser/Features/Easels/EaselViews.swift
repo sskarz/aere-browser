@@ -27,7 +27,7 @@ import SwiftUI
 /// The sidebar row of an Easel: board glyph + name; selected like a tab row (NoteRowView.swift).
 final class EaselRowView: GlyphItemRowView {
     init(itemID: UUID) {
-        super.init(itemID: itemID, glyph: .easel, kind: "easel", closeLabel: "Close Easel") { "aere.easelRow.\($0)" }
+        super.init(itemID: itemID, glyph: .easel, kind: "easel", closeLabel: "Close Sketchbook") { "aere.easelRow.\($0)" }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 }
@@ -1231,7 +1231,7 @@ final class EaselBoardView: FlippedDrawnView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        ScribbleLabels.identify(self, "aere.easelBoard", label: "Easel board")
+        ScribbleLabels.identify(self, "aere.easelBoard", label: "Sketchbook board")
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }

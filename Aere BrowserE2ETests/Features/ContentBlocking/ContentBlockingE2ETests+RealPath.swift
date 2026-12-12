@@ -310,7 +310,7 @@ extension ContentBlockingE2ETests {
         browser.showPeek(primaryPage)
         let peek = try XCTUnwrap(browser.peek)
         let peekReport = try await rpReport(peek.tab, thirdParty: .secondary, since: peekBefore, oldToken: nil)
-        assertRPBlocked(peekReport, "Peek")
+        assertRPBlocked(peekReport, "Fold")
         browser.dismissOverlay()
 
         // A second profile (its own Space; it shares the compiled shards through the shared list).

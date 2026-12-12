@@ -16,7 +16,7 @@ final class PeekCard: OverlayCardView {
     let backButton = ScribbleIconButton(glyph: .back, identifier: "aere.peekBackButton", label: "Back")
     let forwardButton = ScribbleIconButton(glyph: .forward, identifier: "aere.peekForwardButton", label: "Forward")
     let expandButton = ScribbleIconButton(glyph: .expand, identifier: "aere.peekExpandButton", label: "Expand to Tab")
-    let closeButton = ScribbleIconButton(glyph: .close, identifier: "aere.peekCloseButton", label: "Close Peek")
+    let closeButton = ScribbleIconButton(glyph: .close, identifier: "aere.peekCloseButton", label: "Close Fold")
     /// (Peek summary) Summarises the peeked page inside this card; offered only while AI and Summarise are on.
     let summaryButton = ScribbleIconButton(glyph: .sparkle, identifier: "aere.peekSummaryButton", label: "Summarise Page")
     let pane = TabPaneView()
@@ -38,7 +38,7 @@ final class PeekCard: OverlayCardView {
     static let summaryPanelHeight: CGFloat = 200
 
     init(tab: BrowserTabHandle) {
-        super.init(identifier: "aere.peekOverlay", title: "Peek")
+        super.init(identifier: "aere.peekOverlay", title: "Fold")
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.maximumNumberOfLines = 1
         for (button, action) in [(backButton, #selector(backAction)), (forwardButton, #selector(forwardAction)),
@@ -68,7 +68,7 @@ final class PeekCard: OverlayCardView {
                 self.favicon.image = state.favicon
                 self.needsLayout = true
             }
-            self.setAccessibilityLabel("Peek: \(state.displayTitle)")
+            self.setAccessibilityLabel("Fold: \(state.displayTitle)")
             self.backButton.isEnabled = state.canGoBack
             self.forwardButton.isEnabled = state.canGoForward
             self.needsDisplay = true

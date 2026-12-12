@@ -17,7 +17,7 @@
   </picture>
 </p>
 
-Aere is a native macOS browser that takes the workspace ideas people liked in Arc and Zen (Spaces, a vertical sidebar, a Command Bar, Split View, Peek) and builds them on Apple's own WebKit, so it stays light on memory and battery. Everything is drawn in Aere's **Scribble** style: ink outlines, hard checker shadows, dot-grid paper and one red accent used like a text cursor.
+Aere is a native macOS browser that takes the workspace ideas people liked in Arc and Zen (Spaces, a vertical sidebar, a Command Bar, Split View, link previews over the page) and builds them on Apple's own WebKit, so it stays light on memory and battery. Everything is drawn in Aere's **Scribble** style: ink outlines, hard checker shadows, dot-grid paper and one red accent used like a text cursor.
 
 > **Beta.** Aere is used every day by its author, but it is young. Expect rough edges, and please [report them](https://github.com/sskarz/aere-browser/issues).
 
@@ -47,11 +47,11 @@ Two to four live pages in one card: side by side, stacked or 2 × 2. Drag a tab 
 
 <p align="center"><img src="docs/media/split-view.gif" alt="Adding panes and switching Split View layouts" width="88%"></p>
 
-## ✎ Peek at a link
+## ✎ Fold a link over the page
 
-⇧-click a link to open it in a card over the page. Expand it into a tab without reloading.
+⇧-click a link to open it in a Fold, a card over the page. Unfold it into a tab without reloading.
 
-<p align="center"><img src="docs/media/peek.gif" alt="A Peek card opening over a page" width="88%"></p>
+<p align="center"><img src="docs/media/peek.gif" alt="A Fold opening over a page" width="88%"></p>
 
 ## ✎ A sidebar that gets out of the way
 
@@ -59,11 +59,11 @@ Two to four live pages in one card: side by side, stacked or 2 × 2. Drag a tab 
 
 <p align="center"><img src="docs/media/sidebar.gif" alt="Collapsing the sidebar and revealing it from the edge" width="88%"></p>
 
-## ✎ Easels
+## ✎ Sketchbooks
 
 A canvas for each project: clip a live page onto it, draw around it, leave yourself a note.
 
-<p align="center"><img src="docs/media/easel.gif" alt="Clipping a page to an Easel, circling it and adding a note" width="88%"></p>
+<p align="center"><img src="docs/media/easel.gif" alt="Clipping a page to a Sketchbook, circling it and adding a note" width="88%"></p>
 
 ---
 
@@ -72,13 +72,13 @@ A canvas for each project: clip a live page onto it, draw around it, leave yours
 | | |
 |---|---|
 | **Profiles** | Separate profiles that share nothing: cookies, history, extensions, passwords. Incognito windows with ⇧⌘N. |
-| **Little Arc** | Links from other apps open in a small floating window you can move into any Space. Air Traffic Control routes them by rule. |
+| **Paper Plane** | Links from other apps land in a small floating window you can move into any Space. Flight Paths send them to a Space by rule. |
 | **Content blocking** | A built-in blocker, opt-in EasyList / EasyPrivacy compiled to WebKit rules, per-site and per-Space switches, a blocked-request count. |
 | **Web Extensions** | WebKit extensions per profile, installed from the Chrome Web Store, Firefox Add-ons or a file. |
-| **Notes, Library, Capture, Live Folders** | Rich-text notes in the sidebar, one place for downloads, Easels, notes and captures, region / whole-page captures, RSS folders. |
+| **Notes, Library, Capture, Feed Folders** | Rich-text notes in the sidebar, one place for downloads, Sketchbooks, notes and captures, region / whole-page captures, RSS folders. |
 | **Daily basics** | History with Clear Browsing Data and Forget This Site, passwords in the Keychain, address autofill, translation, notifications, print and PDF. |
 | **Media** | A floating miniplayer with trackpad gestures, Picture in Picture that pops out on its own, tab mute, Now Playing and media keys. |
-| **On-device AI (off by default)** | Tidy Tabs, Summarise Page, Ask the page, link previews and meaning search in History, run only on Apple's on-device model. Nothing leaves your Mac. |
+| **On-device AI (off by default)** | Group Tabs, Summarise Page, Ask the page, link previews and meaning search in History, run only on Apple's on-device model. Nothing leaves your Mac. |
 | **Import** | Bookmarks, history and Spaces from Arc, Zen, Safari, Chrome, Brave, Edge, Firefox and more. Passwords and cookies are never imported. |
 | **Fast and light** | Hidden tabs sleep on a budget, pages render at 120 Hz on ProMotion, and the app starts in about half a second. Benchmarks against Safari, Chrome and Zen are in [`docs/features/m17-performance.md`](docs/features/m17-performance.md). |
 

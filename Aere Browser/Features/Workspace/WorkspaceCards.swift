@@ -541,7 +541,7 @@ final class ProfilesManagerCard: OverlayCardView {
 final class ArchiveDrawerCard: OverlayCardView {
     private let records: [ArchivedTabRecord]
     private let list = FlippedView()
-    private let emptyLabel = ScribbleLabels.body("Nothing archived yet. Today tabs you leave alone, and closed Easels and Notes, move here.", size: 12)
+    private let emptyLabel = ScribbleLabels.body("Nothing archived yet. Today tabs you leave alone, and closed Sketchbooks and Notes, move here.", size: 12)
     private(set) var clearButton: ScribbleNSButton!
     private var rowViews: [(title: NSTextField, detail: NSTextField, restore: ScribbleNSButton)] = []
     var onRestore: ((UUID) -> Void)?
@@ -577,7 +577,7 @@ final class ArchiveDrawerCard: OverlayCardView {
                                             swatch: .ink, weight: .medium)
             ScribbleLabels.identify(title, "aere.archivedRow.\(index)", label: title.stringValue)
             title.setAccessibilityElement(true)
-            let host = record.kind == "easel" ? "Easel" : record.kind == "note" ? "Note" : (record.url.flatMap(URL.init(string:))?.host() ?? "")
+            let host = record.kind == "easel" ? "Sketchbook" : record.kind == "note" ? "Note" : (record.url.flatMap(URL.init(string:))?.host() ?? "")
             var detailText = "\(host) · \(formatter.localizedString(for: min(record.archivedAt, now), relativeTo: now))"
             if let left = Self.expiryNote(archivedAt: record.archivedAt, retention: retention, now: now) {
                 detailText += " · \(left)"

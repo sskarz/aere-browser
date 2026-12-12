@@ -63,7 +63,7 @@ extension AereE2ETestCase {
         controller.tidyToday()
         if controller.tidy.isRunning {
             let done = await waitUntil(timeout: timeout) { !controller.tidy.isRunning }
-            XCTAssertTrue(done, "Tidy Tabs never finished")
+            XCTAssertTrue(done, "Group Tabs never finished")
         }
         return controller.tidy.lastResult
     }

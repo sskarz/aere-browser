@@ -359,7 +359,7 @@ extension SpaceSwitchE2ETests {
         browser.showPeek(fixtureURL("/qa/page?c=ffffff&t=Peeked"))
         XCTAssertNotNil(browser.peek)
         browser.switchToSpace(all[1].id, animated: true)
-        XCTAssertNil(browser.rootView.overlay, "the Peek card went")
+        XCTAssertNil(browser.rootView.overlay, "the Fold card went")
         XCTAssertTrue(browser.spaceSlide.isActive)
         XCTAssertTrue(isInPreview(tabs[1][0], browser))
         browser.spaceSlide.advance(toFraction: 0.6)
@@ -367,7 +367,7 @@ extension SpaceSwitchE2ETests {
         browser.spaceSlide.advance(toFraction: 1)
         browser.dismissOverlay()
         XCTAssertEqual(browser.currentSpaceID, all[1].id)
-        await assertNoPreviewLeft(browser, "Peek round a slide")
+        await assertNoPreviewLeft(browser, "Fold round a slide")
 
         // Little Arc is its own window: a slide in the main window is not touched by it.
         let little = AereAppController.shared.openLittleArc(url: fixtureURL("/qa/page?c=ffffff&t=Little"))
@@ -376,7 +376,7 @@ extension SpaceSwitchE2ETests {
         XCTAssertTrue(isInPreview(tabs[2][0], browser))
         browser.spaceSlide.advance(toFraction: 1)
         XCTAssertEqual(browser.currentSpaceID, all[2].id)
-        await assertNoPreviewLeft(browser, "Little Arc open")
+        await assertNoPreviewLeft(browser, "Paper Plane open")
         little?.close()
     }
 

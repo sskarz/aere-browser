@@ -233,7 +233,7 @@ extension LibraryE2ETests {
             let browser = try browser
             let workspace = try workspace
             let first = browser.currentSpace
-            let easel = try seedEasel("Far Easel", in: browser)
+            let easel = try seedEasel("Far Sketchbook", in: browser)
             let note = try seedNote("Kept Note\nthe body text", in: browser)
             let other = try workspace.createSpace(name: "Elsewhere", theme: .blue)
             browser.switchToSpace(other.id)
@@ -258,11 +258,11 @@ extension LibraryE2ETests {
 
             try await openLibrary(browser, in: window)
             choose(.easels, in: window)
-            XCTAssertNotNil(row(.easels, easel, in: window), "An archived Easel is listed")
+            XCTAssertNotNil(row(.easels, easel, in: window), "An archived Sketchbook is listed")
             try clickRow(.easels, easel, in: window)
             let easelBack = await waitUntil { workspace.items[easel] != nil }
             XCTAssertTrue(easelBack, "Restored")
-            XCTAssertEqual(workspace.items[easel]?.title, "Far Easel")
+            XCTAssertEqual(workspace.items[easel]?.title, "Far Sketchbook")
 
             try await openLibrary(browser, in: window)
             choose(.notes, in: window)
@@ -276,7 +276,7 @@ extension LibraryE2ETests {
             let window = relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
             let browser = try browser
             let workspace = try workspace
-            let easel = try seedEasel("Doomed Easel", in: browser)
+            let easel = try seedEasel("Doomed Sketchbook", in: browser)
             let note = try seedNote("Doomed Note\nbye", in: browser)
             let archivedNote = try seedNote("Archived Note\nold", in: browser)
             browser.closeTab(id: archivedNote)
@@ -346,7 +346,7 @@ extension LibraryE2ETests {
         XCTAssertTrue(driver.pressElement(identifier: "aere.libraryCaptureEaselButton", in: window))
         let added = await waitUntil(timeout: 10) { workspace.items.values.filter { $0.kind == .easel }.count > easelsBefore
             || workspace.easels.values.contains { !$0.document.clips.isEmpty } }
-        XCTAssertTrue(added, "Add to Easel makes or fills an Easel")
+        XCTAssertTrue(added, "Add to Sketchbook makes or fills a Sketchbook")
 
         // Delete: armed first, then gone with both files.
         try clickRow(.captures, second.id, in: window)
@@ -503,7 +503,7 @@ extension LibraryE2ETests {
         let window = relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
         let browser = try browser
         let started = CFAbsoluteTimeGetCurrent()
-        try seedLibraryCollection(count: 1_000, easelPrefix: "Easel", in: browser)
+        try seedLibraryCollection(count: 1_000, easelPrefix: "Sketchbook", in: browser)
         print("LIBRARY-METRIC seed 3000 items: \(Int((CFAbsoluteTimeGetCurrent() - started) * 1000)) ms")
 
         for section in [LibrarySection.easels, .notes, .captures] {

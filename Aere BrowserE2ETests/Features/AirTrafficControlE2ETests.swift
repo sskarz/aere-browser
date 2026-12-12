@@ -145,7 +145,7 @@ final class AirTrafficControlE2ETests: AereE2ETestCase {
 
         // localhost link → a Today tab in Work, on Work's profile, and the window switches there.
         driver.openExternalURL(fixtureURL("/atc/work", secondary: true))
-        XCTAssertTrue(app.littleArcControllers.isEmpty, "A matched Space rule doesn't open Little Arc")
+        XCTAssertTrue(app.littleArcControllers.isEmpty, "A matched Space rule doesn't open Paper Plane")
         XCTAssertEqual(browser.currentSpaceID, work.id)
         let workTab = try XCTUnwrap(browser.selectedTab)
         let workLoaded = await waitForLoad(of: workTab, title: "ATC Work")
@@ -167,7 +167,7 @@ final class AirTrafficControlE2ETests: AereE2ETestCase {
 
         // Unmatched → the fallback: Little Arc, then Home once picked.
         driver.openExternalURL(fixtureURL("/atc/unmatched"))
-        XCTAssertEqual(app.littleArcControllers.count, 1, "Unmatched links go to Little Arc by default")
+        XCTAssertEqual(app.littleArcControllers.count, 1, "Unmatched links go to Paper Plane by default")
         closeLittleArcs()
         _ = try openEditor(browser)
         try choose("aere.atcFallback.Home", inPicker: "aere.atcFallbackPicker", in: window)
@@ -257,10 +257,10 @@ final class AirTrafficControlE2ETests: AereE2ETestCase {
         XCTAssertEqual(workspace.airTraffic.route(fixtureURL("/atc/work", secondary: true)), .space(temp.id))
 
         try workspace.deleteSpace(temp.id)
-        XCTAssertNil(workspace.airTraffic.fallbackSpaceID, "A deleted fallback Space reverts to Little Arc")
+        XCTAssertNil(workspace.airTraffic.fallbackSpaceID, "A deleted fallback Space reverts to Paper Plane")
         XCTAssertEqual(workspace.airTraffic.route(fixtureURL("/atc/work", secondary: true)), .littleArc(spaceID: nil))
         driver.openExternalURL(fixtureURL("/atc/work", secondary: true))
-        XCTAssertEqual(app.littleArcControllers.count, 1, "The link still opens — in Little Arc")
+        XCTAssertEqual(app.littleArcControllers.count, 1, "The link still opens — in Paper Plane")
         closeLittleArcs()
 
         // The orphaned rule is shown as such and can be deleted.
@@ -349,7 +349,7 @@ final class AirTrafficControlE2ETests: AereE2ETestCase {
         browser.selectTab(id: source.id)
         try await click("#blank", in: source)
         let routed = await waitUntil(timeout: 5) { self.app.routedInAppLinks.count == 1 }
-        XCTAssertTrue(routed, "The link went through Air Traffic Control")
+        XCTAssertTrue(routed, "The link went through Flight Paths")
         XCTAssertEqual(app.routedInAppLinks.first?.path(), "/atc/work")
         XCTAssertEqual(browser.currentSpaceID, reading.id)
         let workTab = try XCTUnwrap(browser.selectedTab)

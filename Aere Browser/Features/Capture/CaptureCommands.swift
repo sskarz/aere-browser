@@ -256,7 +256,7 @@ extension BrowserWindowController {
         }
         if destination == .easel, isIncognito {
             AereSound.beep()
-            finishCapture(.refused(.failed("Incognito windows have no Easels.")))
+            finishCapture(.refused(.failed("Incognito windows have no Sketchbooks.")))
             return nil
         }
         // A result card of the last capture goes first; another card closes (the picker is not a card).
@@ -422,7 +422,7 @@ extension BrowserWindowController {
         reportCapture(text, problem: true, outcome: .refused(.failed(text)))
     }
 
-    private static let easelPictureFailed = "The picture couldn't be added to the Easel."
+    private static let easelPictureFailed = "The picture couldn't be added to the Sketchbook."
 
     // MARK: Destinations
 
@@ -478,7 +478,7 @@ extension BrowserWindowController {
         guard let picture = given ?? capture.picture else { return }
         guard !isIncognito else {
             AereSound.beep()
-            refuseCapture("Incognito windows have no Easels.")
+            refuseCapture("Incognito windows have no Sketchbooks.")
             return
         }
         let easelID: UUID
@@ -489,7 +489,7 @@ extension BrowserWindowController {
             easelID = workspace.newEasel(in: currentSpace).id
         case .easel(let id):
             guard workspace.items[id]?.kind == .easel, workspace.items[id]?.profileID == currentSpace.profileID else {
-                refuseCapture("That Easel is gone.")
+                refuseCapture("That Sketchbook is gone.")
                 return
             }
             easelID = id
@@ -540,7 +540,7 @@ extension BrowserWindowController {
         }
         workspace.noteActivity(easelID)
         capture.lastEaselID = easelID
-        let name = workspace.items[easelID]?.title ?? "Easel"
+        let name = workspace.items[easelID]?.title ?? "Sketchbook"
         reportCapture("Added to “\(name)”", outcome: .addedToEasel(easelID))
         if capture.card == nil { capture.picture = nil }
         reloadSidebar()

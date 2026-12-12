@@ -510,14 +510,14 @@ extension SpaceSwipeE2ETests {
                 let claimed = browser.spaceSwipe.claimedEvents
                 drag(window, at: point, step: -14, steps: 10)
                 end(window, at: point)
-                XCTAssertEqual(browser.spaceSwipe.claimedEvents, claimed, "Not with a Peek open")
+                XCTAssertEqual(browser.spaceSwipe.claimedEvents, claimed, "Not with a Fold open")
                 XCTAssertEqual(browser.currentSpaceID, spaces[0].id)
                 browser.dismissOverlay()
                 // A Peek opened while the fingers are down ends the swipe.
                 drag(window, at: point, step: -14, steps: 6)
                 XCTAssertNotNil(slide.preview)
                 browser.showPeek(fixtureURL("/page-b"))
-                assertClear(browser, "Peek opened mid-drag")
+                assertClear(browser, "Fold opened mid-drag")
                 browser.dismissOverlay()
             }
             drag(window, at: point, step: -14, steps: 10)

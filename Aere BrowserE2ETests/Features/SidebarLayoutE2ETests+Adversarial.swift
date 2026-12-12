@@ -545,7 +545,7 @@ extension SidebarLayoutE2ETests {
         let canvas = try XCTUnwrap(driver.findViews(identifier: "aere.easelCanvas", in: window).first { !$0.isHiddenOrHasHiddenAncestor })
         let canvasFrame = canvas.convert(canvas.bounds, to: root)
         XCTAssertTrue(root.container.frame.insetBy(dx: -1, dy: -1).contains(canvasFrame))
-        XCTAssertGreaterThan(canvasFrame.width, root.bounds.width - 120, "The Easel has the whole width")
+        XCTAssertGreaterThan(canvasFrame.width, root.bounds.width - 120, "The Sketchbook has the whole width")
         movePointer(to: NSPoint(x: 2, y: root.bounds.midY), in: browser)
         XCTAssertTrue(root.isSidebarRevealed)
         XCTAssertEqual(browser.selectedTabID, easel)
@@ -643,7 +643,7 @@ extension SidebarLayoutE2ETests {
         setCollapsedEverywhere(false)
         AereSettings.shared.setSidebarOnRight(false)
         let littleLeft = try await littleArcLayout()
-        XCTAssertEqual(littleRight, littleLeft, "Little Arc lays out the same")
+        XCTAssertEqual(littleRight, littleLeft, "Paper Plane lays out the same")
         AereSettings.shared.setSidebarOnRight(true)
 
         // Two windows, relaunch: both come back with the sidebar on the right.

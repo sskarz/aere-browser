@@ -572,7 +572,7 @@ final class PerfAndDeadCodeE2ETests: AereE2ETestCase {
         try addTodayTabs()
         let refused = try await runTidy()
         XCTAssertEqual(refused, .refused("unavailable.turnedOff"))
-        XCTAssertFalse(ai.isActive, "A refused Tidy Tabs doesn't build the model")
+        XCTAssertFalse(ai.isActive, "A refused Group Tabs doesn't build the model")
         enableAI(features: [.historySearch: false])
         let result = try await runTidy()
         guard case .applied = result else { return XCTFail("\(result)") }
@@ -1216,14 +1216,14 @@ final class PerfAndDeadCodeE2ETests: AereE2ETestCase {
             return "\(base) \(number)"
         }
         let sets: [Set<String>] = [
-            [], ["Easel"], ["easel"], ["EASEL", "easel 2"], ["Easel", "Easel 3"], ["Easel", "easel 02"], ["Easel", "Easel 2 copy"],
-            ["Easel", "Easel -1", "Easel 0", "Easel 1"], ["Easel", "Easel +2"], ["Easel", "Easel  2"], ["Easel", "Easel 2 "],
-            ["Easel", "Easel 9223372036854775807"], ["Easel", "Easel 99999999999999999999"], ["Easel", "Easel 2", "Easel 3", "Easel 4"],
-            ["Easel", "Easel ٢"], ["Easel", "Easel 2\u{0301}"], ["Easel", "ÉASEL", "Easel ２"], ["Easel 2"], ["Easel", "Easel2"],
-            Set((1...300).map { $0 == 1 ? "Easel" : "Easel \($0)" }),
+            [], ["Sketchbook"], ["easel"], ["EASEL", "easel 2"], ["Sketchbook", "Sketchbook 3"], ["Sketchbook", "easel 02"], ["Sketchbook", "Sketchbook 2 copy"],
+            ["Sketchbook", "Sketchbook -1", "Sketchbook 0", "Sketchbook 1"], ["Sketchbook", "Sketchbook +2"], ["Sketchbook", "Sketchbook  2"], ["Sketchbook", "Sketchbook 2 "],
+            ["Sketchbook", "Sketchbook 9223372036854775807"], ["Sketchbook", "Sketchbook 99999999999999999999"], ["Sketchbook", "Sketchbook 2", "Sketchbook 3", "Sketchbook 4"],
+            ["Sketchbook", "Sketchbook ٢"], ["Sketchbook", "Sketchbook 2\u{0301}"], ["Sketchbook", "ÉASEL", "Sketchbook ２"], ["Sketchbook 2"], ["Sketchbook", "Easel2"],
+            Set((1...300).map { $0 == 1 ? "Sketchbook" : "Sketchbook \($0)" }),
         ]
         for taken in sets {
-            for base in ["Easel", "easel", "Folder", "İ", "Easel 2"] {
+            for base in ["Sketchbook", "easel", "Folder", "İ", "Sketchbook 2"] {
                 XCTAssertEqual(Workspace.uniqueName(base, taken: taken), old(base, taken: taken), "\(base) in \(taken.sorted().prefix(6))")
             }
         }

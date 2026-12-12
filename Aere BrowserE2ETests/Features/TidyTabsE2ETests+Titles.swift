@@ -229,7 +229,7 @@ extension TidyTabsE2ETests {
             let before = titleRequests().count
             try runCommand("shorten titles", in: controller)
             XCTAssertEqual(controller.titles.lastResult, .nothingToChange)
-            XCTAssertEqual(titleRequests().count, before, "Already tidy tabs aren't sent again")
+            XCTAssertEqual(titleRequests().count, before, "Already group tabs aren't sent again")
             XCTAssertNotNil(controller.tidyTitlesUndoNotice, "The first run's notice stays")
             XCTAssertEqual(controller.titles.previous.count, 3)
         }
@@ -260,7 +260,7 @@ extension TidyTabsE2ETests {
             XCTAssertNil(controller.titleCenter.savedOverride(of: long.id))
         }
 
-        try await scenario("the tab's context menu: Tidy Title, then Restore Original Title") {
+        try await scenario("the tab's context menu: Shorten Title, then Restore Original Title") {
             for name in ["gallery", "other"] { tabs[name] = try await openTabAndWait(URL(string: "\(base)/tt/\(name)")!) }
             let gallery = try XCTUnwrap(tabs["gallery"])
             let ids = menuIdentifiers(for: .item(gallery.id), in: controller)
@@ -509,7 +509,7 @@ extension TidyTabsE2ETests {
         let window = try self.window()
         func noticeValue() -> String? { driver.findView(identifier: "aere.aiNotice", in: window)?.accessibilityValue() as? String }
 
-        try await scenario("AI off: the command shows the notice, nothing changes, the menu hides Tidy Title") {
+        try await scenario("AI off: the command shows the notice, nothing changes, the menu hides Shorten Title") {
             enableAI(false)
             XCTAssertFalse(menuIdentifiers(for: .item(items[0].id), in: controller).contains("aere.menu.tidyTitle"))
             try runCommand("shorten titles", in: controller)
@@ -855,8 +855,8 @@ extension TidyTabsE2ETests {
         let win = try window()
         let rows = try await commandBarRows(for: "tidy", window: win)
         let titles = rows.map(\.title)
-        XCTAssertEqual(titles.first, "Tidy Today Tabs", "Old behaviour: \(titles)")
-        XCTAssertTrue(titles.contains("Tidy Tab Titles"), "Reachable: \(titles)")
+        XCTAssertEqual(titles.first, "Group Today Tabs", "Old behaviour: \(titles)")
+        XCTAssertTrue(titles.contains("Shorten Tab Titles"), "Reachable: \(titles)")
         try browser.commandBar.dismiss()
         XCTAssertTrue(AppCommand.toolsMenuCommands.contains(.tidyTabTitles))
         XCTAssertEqual(Set(AppCommand.allCases.map(\.title)).count, AppCommand.allCases.count, "Command titles are unique")

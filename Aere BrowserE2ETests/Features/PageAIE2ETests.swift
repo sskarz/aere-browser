@@ -265,14 +265,14 @@ final class PageAIE2ETests: AereE2ETestCase {
             XCTAssertTrue(peeked)
             pressSummariseShortcut(in: window)
             let done = await waitForSummary(in: window)
-            XCTAssertTrue(done, "The card shows above the Peek")
+            XCTAssertTrue(done, "The card shows above the Fold")
             let request = try XCTUnwrap(fakeAI.requests.last)
-            XCTAssertTrue(request.untrusted.contains { $0.text.contains("lighthouse") }, "The Peek's page was read")
+            XCTAssertTrue(request.untrusted.contains { $0.text.contains("lighthouse") }, "The Fold's page was read")
             XCTAssertFalse(request.untrusted.contains { $0.text.contains("Alder Street") }, "…not the tab behind it")
-            XCTAssertNil(driver.findView(identifier: "aere.summaryAsk", in: window).flatMap { $0.isHidden ? nil : $0 }, "No Ask from a Peek")
+            XCTAssertNil(driver.findView(identifier: "aere.summaryAsk", in: window).flatMap { $0.isHidden ? nil : $0 }, "No Ask from a Fold")
             controller.dismissSummaryCard()
             XCTAssertNil(summaryCard(in: window), "Closing the card removes its overlay")
-            XCTAssertNotNil(controller.peek, "…and leaves the Peek open")
+            XCTAssertNotNil(controller.peek, "…and leaves the Fold open")
         }
         try await scenario("SummarisePageSmokeE2ETests.testEaselIsANoOp") {
             let window = startPageAI()
@@ -282,11 +282,11 @@ final class PageAIE2ETests: AereE2ETestCase {
             let before = controller.ignoredPageRequests
             pressSummariseShortcut(in: window)
             try await Task.sleep(for: .milliseconds(200))
-            XCTAssertNil(summaryCard(in: window), "No card on an Easel")
+            XCTAssertNil(summaryCard(in: window), "No card on a Sketchbook")
             XCTAssertGreaterThan(controller.ignoredPageRequests, before, "The key is a quiet no-op")
             XCTAssertTrue(fakeAI.requests.isEmpty)
             let glyph = driver.findView(identifier: "aere.aiButton", in: window)?.accessibilityValue() as? String
-            XCTAssertEqual(glyph, "hidden", "No glyph on an Easel")
+            XCTAssertEqual(glyph, "hidden", "No glyph on a Sketchbook")
         }
         try await scenario("SummarisePageSmokeE2ETests.testCopyWritesThePrivatePasteboard") {
             let window = startPageAI()
@@ -791,8 +791,8 @@ final class PageAIE2ETests: AereE2ETestCase {
         let hitsBefore = fixtureServer.requestCount(matchingPath: "/ai/other")
         XCTAssertTrue(driver.pressElement(identifier: "aere.peekSummaryButton", in: window))
         let started = await waitUntil(timeout: 5) { inPeek("aere.peekSummary") != nil }
-        XCTAssertTrue(started, "The panel is inside the Peek card")
-        XCTAssertNil(driver.findView(identifier: "aere.summaryBackdrop", in: window), "No second overlay above the Peek")
+        XCTAssertTrue(started, "The panel is inside the Fold card")
+        XCTAssertNil(driver.findView(identifier: "aere.summaryBackdrop", in: window), "No second overlay above the Fold")
         XCTAssertNotNil(inPeek("aere.summaryCard"))
         var seen = Set<Int>()
         let finished = await waitUntil(timeout: 10) {
@@ -805,14 +805,14 @@ final class PageAIE2ETests: AereE2ETestCase {
         XCTAssertTrue(finished)
         XCTAssertTrue(seen.contains { $0 > 0 } , "Bullets appeared while it was still working: \(seen)")
         XCTAssertEqual(summaryBullets(in: window).count, 3)
-        XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/ai/other"), hitsBefore, "The Peek page was not reloaded")
+        XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/ai/other"), hitsBefore, "The Fold page was not reloaded")
         XCTAssertTrue(try XCTUnwrap(fakeAI.requests.last).untrusted.contains { $0.text.contains("lighthouse") })
 
         // Close, then ⌥⌘S: the cached summary shows at once with no new request.
         let requests = fakeAI.requests.count
         XCTAssertTrue(driver.pressElement(identifier: "aere.peekSummaryClose", in: window))
         XCTAssertNil(inPeek("aere.peekSummary"))
-        XCTAssertNotNil(controller.peek, "Closing the summary leaves the Peek")
+        XCTAssertNotNil(controller.peek, "Closing the summary leaves the Fold")
         pressSummariseShortcut(in: window)
         let cached = await waitUntil(timeout: 5) { self.summaryCard(in: window)?.model.phase == .done }
         XCTAssertTrue(cached)
@@ -832,7 +832,7 @@ final class PageAIE2ETests: AereE2ETestCase {
         _ = await waitForRequest(requests + 1)
         controller.dismissOverlay()
         let cancelled = await waitUntil(timeout: 5) { self.fakeAI.cancelledCount > cancelledBefore }
-        XCTAssertTrue(cancelled, "Closing the Peek cancels the run")
+        XCTAssertTrue(cancelled, "Closing the Fold cancels the run")
         XCTAssertNil(summaryCard(in: window))
         XCTAssertNil(driver.findView(identifier: "aere.peekSummary", in: window))
         XCTAssertNil(controller.pageAI.summary)
@@ -846,7 +846,7 @@ final class PageAIE2ETests: AereE2ETestCase {
         _ = await waitForRequest(sent + 1)
         controller.peek?.tab.load(fixtureURL("/ai/article"))
         let navCancelled = await waitUntil(timeout: 10) { self.fakeAI.cancelledCount > before && self.summaryCard(in: window) == nil }
-        XCTAssertTrue(navCancelled, "Navigating the Peek page ends the summary")
+        XCTAssertTrue(navCancelled, "Navigating the Fold page ends the summary")
         controller.dismissOverlay()
 
         // Feature off: the button is hidden; back on: it returns.
@@ -863,7 +863,7 @@ final class PageAIE2ETests: AereE2ETestCase {
         _ = await waitUntil(timeout: 5) { self.summaryCard(in: window)?.model.phase == .working }
         enableAI(false)
         let refused = await waitUntil(timeout: 5) { inPeek("aere.aiNotice") != nil }
-        XCTAssertTrue(refused, "The notice shows inside the Peek card")
+        XCTAssertTrue(refused, "The notice shows inside the Fold card")
         controller.dismissOverlay()
 
         // The plain card on a tab with no Peek behaves as before.

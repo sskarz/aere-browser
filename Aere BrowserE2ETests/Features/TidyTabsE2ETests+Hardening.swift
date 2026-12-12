@@ -40,7 +40,7 @@ extension TidyTabsE2ETests {
             let manager = try XCTUnwrap(editor.undoManager)
             // The typing must be what the manager would undo.
             if manager === controller.tidy.undoManager {
-                XCTAssertNotEqual(controller.tidy.undoManager.undoActionName, "Tidy Tabs",
+                XCTAssertNotEqual(controller.tidy.undoManager.undoActionName, "Group Tabs",
                                   "Typing must not sit on top of the tidy in the tidy's own manager")
             }
             manager.undo()
@@ -295,7 +295,7 @@ extension TidyTabsE2ETests {
             XCTAssertNil(controller.tidyUndoNotice)
             // Nothing is left to undo: Edit > Undo is off, a second undo does nothing.
             controller.undoTidy()
-            XCTAssertEqual(try browser.rootView.pageNotice.message, "Tidy undone.")
+            XCTAssertEqual(try browser.rootView.pageNotice.message, "Grouping undone.")
             XCTAssertFalse(controller.tidy.undoManager.canUndo)
         }
         try await scenario("AdversarialTidyTabsQAE2ETests.testUndoAfterTheUserMovedClosedOrOpenedATabIsRefusedWithANotice") {
@@ -315,7 +315,7 @@ extension TidyTabsE2ETests {
                 let before = try todaySnapshot()
                 controller.undoTidy()
                 XCTAssertEqual(try todaySnapshot(), before, label)
-                XCTAssertEqual(try browser.rootView.pageNotice.message, "Your tabs changed since. Couldn't undo the tidy.", label)
+                XCTAssertEqual(try browser.rootView.pageNotice.message, "Your tabs changed since. Couldn't undo the grouping.", label)
                 XCTAssertFalse(controller.tidy.undoManager.canUndo, "\(label): the stale undo is dropped")
             }
         }
@@ -657,7 +657,7 @@ extension TidyTabsE2ETests {
             let before = try todaySnapshot()
             XCTAssertTrue(win.tryToPerform(Selector(("undo:")), with: nil))
             XCTAssertEqual(try todaySnapshot(), before)
-            XCTAssertEqual(try browser.rootView.pageNotice.message, "Your tabs changed since. Couldn't undo the tidy.")
+            XCTAssertEqual(try browser.rootView.pageNotice.message, "Your tabs changed since. Couldn't undo the grouping.")
             XCTAssertFalse(controller.tidy.undoManager.canUndo)
             XCTAssertFalse(controller.tidy.undoManager.canRedo)
             XCTAssertFalse(win.undoManager === controller.tidy.undoManager)

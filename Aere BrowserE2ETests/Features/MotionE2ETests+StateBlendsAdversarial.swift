@@ -236,7 +236,7 @@ extension MotionE2ETests {
         browser.selectTab(id: b.id)
         XCTAssertTrue(container.hasTabBlend)
         XCTAssertNotNil(browser.newEasel())
-        XCTAssertFalse(container.hasTabBlend, "an Easel takes the card at once")
+        XCTAssertFalse(container.hasTabBlend, "a Sketchbook takes the card at once")
         XCTAssertNil(webA.window)
         AereMotion.finishAll()
         // The window closing mid-blend.

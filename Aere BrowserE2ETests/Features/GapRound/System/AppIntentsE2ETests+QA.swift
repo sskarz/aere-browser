@@ -34,7 +34,7 @@ extension AppIntentsE2ETests {
             XCTAssertNotEqual(profile.id, home.profileID)
         }
 
-        try await scenario("Create Note with an Easel selected, then with a Note selected: always a new note, selected") {
+        try await scenario("Create Note with a Sketchbook selected, then with a Note selected: always a new note, selected") {
             let easel = try XCTUnwrap(browser.newEasel())
             XCTAssertEqual(browser.selectedEaselID, easel)
             _ = try await CreateNoteIntent(text: "from an easel").perform()

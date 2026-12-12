@@ -575,7 +575,7 @@ final class LocalHTTPFixtureServer: @unchecked Sendable {
             <body>
               <h1>Aere Fixture Home</h1>
               <a id="to-page-a" href="/page-a">Page A</a>
-              <a id="to-peek" href="/peek-target" target="_blank">Peek Target</a>
+              <a id="to-peek" href="/peek-target" target="_blank">Fold Target</a>
             </body>
             </html>
             """)
@@ -752,7 +752,7 @@ final class LocalHTTPFixtureServer: @unchecked Sendable {
         case "/peek-target":
             return .html("""
             <!doctype html>
-            <html><head><meta charset="utf-8"><title>Peek Target</title></head>
+            <html><head><meta charset="utf-8"><title>Fold Target</title></head>
             <body><h1>PEEK-TARGET-LOADED</h1><div id="load-token">\(token)</div>
               <input id="peek-input" type="text">
               <div id="peek-cookie"></div>
@@ -765,18 +765,18 @@ final class LocalHTTPFixtureServer: @unchecked Sendable {
         case "/peek-step2":
             return .html("""
             <!doctype html>
-            <html><head><meta charset="utf-8"><title>Peek Step 2</title></head>
+            <html><head><meta charset="utf-8"><title>Fold Step 2</title></head>
             <body><h1>PEEK-STEP-2</h1><div id="load-token">\(token)</div></body></html>
             """)
 
         case "/peek-source":
             return .html("""
             <!doctype html>
-            <html><head><meta charset="utf-8"><title>Peek Source</title></head>
+            <html><head><meta charset="utf-8"><title>Fold Source</title></head>
             <body>
               <h1>PEEK-SOURCE</h1>
               <div id="load-token">\(token)</div>
-              <p><a id="peek-link" href="/peek-target" target="_blank" style="display:inline-block;padding:20px;font-size:24px">Peek this link</a></p>
+              <p><a id="peek-link" href="/peek-target" target="_blank" style="display:inline-block;padding:20px;font-size:24px">Fold this link</a></p>
               <p><a id="peek-same" href="/peek-target" style="display:inline-block;padding:20px;font-size:24px">Same-window link</a></p>
               <p><a id="peek-cookie-link" href="/storage-test">Storage</a></p>
             </body></html>
@@ -818,8 +818,8 @@ final class LocalHTTPFixtureServer: @unchecked Sendable {
                 <p class="byline">By the Aere team</p>
                 <p>\(String(repeating: paragraph, count: 3))</p>
                 <h2>Reparenting</h2>
-                <p>\(String(repeating: "Panes, Peek and Little Arc all reuse the same web view. ", count: 8))</p>
-                <ul><li>Split View</li><li>Peek</li><li>Little Arc</li></ul>
+                <p>\(String(repeating: "Panes, Fold and Paper Plane all reuse the same web view. ", count: 8))</p>
+                <ul><li>Split View</li><li>Fold</li><li>Paper Plane</li></ul>
               </article>
               <footer>FOOTER-CLUTTER</footer>
             </body></html>

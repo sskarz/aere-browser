@@ -15,14 +15,14 @@ extension EaselsE2ETests {
         let today = browser.currentSpace
 
         let button = try XCTUnwrap(driver.findView(identifier: "aere.newEaselButton", in: window))
-        XCTAssertTrue(button.isDescendant(of: sidebar.todaySection), "The Easel glyph sits on the Today header")
+        XCTAssertTrue(button.isDescendant(of: sidebar.todaySection), "The Sketchbook glyph sits on the Today header")
         XCTAssertFalse(button.isDescendant(of: sidebar.pinnedSection))
         let folder = try XCTUnwrap(driver.findView(identifier: "aere.newFolderButton", in: window))
         XCTAssertTrue(folder.isDescendant(of: sidebar.pinnedSection), "Folders stay on Pinned")
 
         let tab = try await openTabAndWait(fixtureURL("/page-a"))
         XCTAssertTrue(driver.pressElement(identifier: "aere.newEaselButton", in: window))
-        let first = try XCTUnwrap(browser.selectedEaselID, "The new Easel is selected")
+        let first = try XCTUnwrap(browser.selectedEaselID, "The new Sketchbook is selected")
         XCTAssertEqual(workspace.items[first]?.section, .today)
         XCTAssertEqual(workspace.todayItems(in: today).first?.id, first, "At the top of Today, like a new tab")
         XCTAssertEqual(workspace.todayItems(in: today).map(\.id), [first, tab.id])
@@ -31,12 +31,12 @@ extension EaselsE2ETests {
         _ = try shownCanvas(in: window)
 
         // The Command Bar's New Easel lands in Today too.
-        try runCommand("New Easel", in: browser)
+        try runCommand("New Sketchbook", in: browser)
         let second = try XCTUnwrap(browser.selectedEaselID)
         XCTAssertNotEqual(second, first)
         XCTAssertEqual(workspace.items[second]?.section, .today)
         XCTAssertEqual(workspace.todayItems(in: today).first?.id, second)
-        XCTAssertEqual(workspace.items[second]?.title, "Easel 2")
+        XCTAssertEqual(workspace.items[second]?.title, "Sketchbook 2")
         await saveComposedSnapshot(window: window, "easel-sidebar-after-new-easel-in-today")
         saveSnapshot(of: sidebar, "easel-sidebar-after-new-easel-in-today-sidebar")
         XCTAssertFalse(NSApp.isActive)
@@ -87,23 +87,23 @@ extension EaselsE2ETests {
         XCTAssertEqual(workspace.easelDocument(id), drawn, "Saved with every stroke")
 
         // The × shows on the selected row and does what × does for a Today tab: the row leaves Today.
-        let close = try XCTUnwrap(closeButton(id, in: window), "A selected Easel row has a ×")
+        let close = try XCTUnwrap(closeButton(id, in: window), "A selected Sketchbook row has a ×")
         XCTAssertFalse(close.isHiddenOrHasHiddenAncestor)
         XCTAssertTrue(driver.pressElement(identifier: "aere.easelCloseButton.\(id.uuidString)", in: window))
-        XCTAssertNil(workspace.items[id], "A closed Today Easel leaves the sidebar")
-        XCTAssertNil(driver.findView(identifier: "aere.easelRow.Easel", in: window))
+        XCTAssertNil(workspace.items[id], "A closed Today Sketchbook leaves the sidebar")
+        XCTAssertNil(driver.findView(identifier: "aere.easelRow.Sketchbook", in: window))
         XCTAssertEqual(browser.selectedTabID, tab.id, "Selection moves to the neighbour, as for a tab")
         let archived = await waitUntilAsync { await workspace.archivedTabs(for: browser.currentSpace.profileID).contains { $0.id == id } }
         XCTAssertTrue(archived)
         let record = await workspace.archivedTabs(for: browser.currentSpace.profileID).first { $0.id == id }
         XCTAssertEqual(record?.kind, "easel")
-        XCTAssertEqual(record?.title, "Easel")
+        XCTAssertEqual(record?.title, "Sketchbook")
         XCTAssertNil(driver.findView(identifier: "aere.easelCanvas", in: window), "The canvas is gone")
 
         // Restore from the drawer in this session.
         let listed = await openArchive(in: window)
         XCTAssertTrue(listed)
-        XCTAssertEqual(driver.findView(identifier: "aere.archivedRow.0", in: window)?.accessibilityLabel(), "Easel")
+        XCTAssertEqual(driver.findView(identifier: "aere.archivedRow.0", in: window)?.accessibilityLabel(), "Sketchbook")
         saveSnapshot(of: try XCTUnwrap(driver.findView(identifier: "aere.archiveDrawer", in: window)), "easel-sidebar-archive-drawer")
         XCTAssertTrue(driver.pressElement(identifier: "aere.archivedRestoreButton.0", in: window))
         let back = await waitUntil { workspace.items[id] != nil && browser.selectedEaselID == id }
@@ -136,7 +136,7 @@ extension EaselsE2ETests {
         XCTAssertTrue(archivedThird)
         workspace.clearArchive(for: browser.currentSpace.profileID)
         let stored = await waitUntilAsync { await workspace.store?.storedEasels().contains { $0.id == id } == false }
-        XCTAssertTrue(stored, "Clear Archive drops an archived Easel's document")
+        XCTAssertTrue(stored, "Clear Archive drops an archived Sketchbook's document")
         XCTAssertFalse(NSApp.isActive)
     }
 
@@ -160,16 +160,16 @@ extension EaselsE2ETests {
         // 13 hours later: the idle Today Easel goes, the pinned one and the one on screen stay.
         workspace.archiveSweep(now: Date().addingTimeInterval(13 * 3600))
         let gone = await waitUntil { workspace.items[idle] == nil }
-        XCTAssertTrue(gone, "The idle Today Easel is archived")
-        XCTAssertNotNil(workspace.items[pinned], "A pinned Easel is never archived")
-        XCTAssertNotNil(workspace.items[selectedEasel], "The Easel on screen is never archived")
+        XCTAssertTrue(gone, "The idle Today Sketchbook is archived")
+        XCTAssertNotNil(workspace.items[pinned], "A pinned Sketchbook is never archived")
+        XCTAssertNotNil(workspace.items[selectedEasel], "The Sketchbook on screen is never archived")
         let tabGone = await waitUntil { workspace.items[tab.id] == nil }
         XCTAssertTrue(tabGone, "The idle Today tab went the same way")
         XCTAssertNil(browser.rootView.sidebar.todayRows.first { ($0 as? EaselRowView)?.itemID == idle })
         let archived = await waitUntilAsync {
             await workspace.archivedTabs(for: browser.currentSpace.profileID).contains { $0.id == idle && $0.kind == "easel" }
         }
-        XCTAssertTrue(archived, "It is in the archive as an Easel")
+        XCTAssertTrue(archived, "It is in the archive as a Sketchbook")
 
         // An hour after that, nothing else is old enough.
         workspace.archiveSweep(now: Date().addingTimeInterval(3600))
@@ -203,16 +203,16 @@ extension EaselsE2ETests {
         browser.selectTab(id: id)
         XCTAssertEqual(browser.selectedEaselID, id)
         XCTAssertTrue(driver.pressElement(identifier: "aere.easelCloseButton.\(id.uuidString)", in: window))
-        XCTAssertEqual(workspace.items[id]?.section, .pinned, "A pinned Easel stays pinned")
-        XCTAssertNotNil(driver.findView(identifier: "aere.easelRow.Easel", in: window))
+        XCTAssertEqual(workspace.items[id]?.section, .pinned, "A pinned Sketchbook stays pinned")
+        XCTAssertNotNil(driver.findView(identifier: "aere.easelRow.Sketchbook", in: window))
         XCTAssertNotEqual(browser.selectedItemID, id, "Deselected")
         XCTAssertNil(driver.findView(identifier: "aere.easelCanvas", in: window), "The canvas is closed")
         XCTAssertEqual(workspace.easelDocument(id), drawn, "The document is kept")
         let archived = await workspace.archivedTabs(for: browser.currentSpace.profileID)
-        XCTAssertFalse(archived.contains { $0.id == id }, "Pinned Easels aren't archived")
+        XCTAssertFalse(archived.contains { $0.id == id }, "Pinned Sketchbooks aren't archived")
 
         // Selecting it again shows the same drawing.
-        XCTAssertTrue(driver.pressElement(identifier: "aere.easelRow.Easel", in: window))
+        XCTAssertTrue(driver.pressElement(identifier: "aere.easelRow.Sketchbook", in: window))
         XCTAssertEqual(try shownCanvas(in: window).document, drawn)
         XCTAssertFalse(NSApp.isActive)
     }
@@ -230,7 +230,7 @@ extension EaselsE2ETests {
         XCTAssertTrue(driver.sendKeyEquivalent(characters: "w", modifierFlags: .command, keyCode: 13, in: window))
         XCTAssertNil(workspace.items[todayEasel])
         let archived = await waitUntilAsync { await workspace.archivedTabs(for: browser.currentSpace.profileID).contains { $0.id == todayEasel } }
-        XCTAssertTrue(archived, "⌘W on a Today Easel archives it")
+        XCTAssertTrue(archived, "⌘W on a Today Sketchbook archives it")
 
         // Pinned: ⌘W unloads, the row stays.
         let pinnedEasel = try XCTUnwrap(browser.newEasel())
@@ -289,7 +289,7 @@ extension EaselsE2ETests {
         saveSnapshot(window: settingsWindow, "easel-sidebar-settings-off")
 
         // New Easel is still there from the Command Bar.
-        try runCommand("New Easel", in: browser)
+        try runCommand("New Sketchbook", in: browser)
         XCTAssertNotNil(browser.selectedEaselID)
         let created = try XCTUnwrap(browser.selectedEaselID)
         XCTAssertEqual(try XCTUnwrap(app.workspace).items[created]?.section, .today)

@@ -439,10 +439,10 @@ final class SmoothnessDemoVideoE2ETests: AereE2ETestCase {
             try await still(0.3)
 
             // Peek.
-            clip("peek-\(slow)x", "Peek · the card grows in, then fades out", label)
+            clip("peek-\(slow)x", "Fold · the card grows in, then fades out", label)
             try await still()
             AereMotion.durationOverride = AereMotion.Kind.peekIn.duration
-            bwc.showPeek(demoURL("Peek target", 280))
+            bwc.showPeek(demoURL("Fold target", 280))
             try await Task.sleep(for: .milliseconds(900))
             recorder.forgetSnapshots()
             try await motion(.peekIn, slow: slow)

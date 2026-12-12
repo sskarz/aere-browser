@@ -22,7 +22,7 @@ extension BrowserWindowController {
         guard isIncognito || workspace.store == nil else { return false }
         refusedLiveFolderRequests += 1
         AereSound.beep()
-        rootView.pageNotice.show("Live Folders aren't available in private windows.", kind: .problem)
+        rootView.pageNotice.show("Feed Folders aren't available in private windows.", kind: .problem)
         return true
     }
 

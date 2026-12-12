@@ -319,7 +319,7 @@ final class PrivateLockE2ETests: AereE2ETestCase {
         for (name, web) in [("left", leftWeb), ("right", rightWeb), ("peek", peekWeb)] {
             XCTAssertNil(web.window, "\(name) left the window")
         }
-        XCTAssertFalse(littlePanel.isVisible, "The private Little Arc is hidden")
+        XCTAssertFalse(littlePanel.isVisible, "The private Paper Plane is hidden")
         let lockedPixels = await magentaPixels(window)
         XCTAssertEqual(lockedPixels, 0)
 
@@ -329,8 +329,8 @@ final class PrivateLockE2ETests: AereE2ETestCase {
         for (name, web) in [("left", leftWeb), ("right", rightWeb), ("peek", peekWeb)] {
             XCTAssertTrue(web.window === window, "\(name) is back")
         }
-        XCTAssertTrue(incognito.peek?.tab === peekTab, "The same Peek")
-        XCTAssertTrue(littlePanel.isVisible, "The Little Arc is back")
+        XCTAssertTrue(incognito.peek?.tab === peekTab, "The same Fold")
+        XCTAssertTrue(littlePanel.isVisible, "The Paper Plane is back")
 
         // Locked from its own Command Bar, then ⌘W: the window goes, its Little Arc too, nothing stays registered.
         try runCommand("lock private windows", in: incognito)
@@ -340,7 +340,7 @@ final class PrivateLockE2ETests: AereE2ETestCase {
         XCTAssertTrue(closed, "⌘W closes a locked window")
         XCTAssertEqual(PrivateLockController.lockedWindowCount, 0)
         XCTAssertFalse(lock.hasUnlockedPrivateWindows)
-        XCTAssertFalse(AereAppController.shared.littleArcControllers.contains { $0 === littleArc }, "Its Little Arc closed too")
+        XCTAssertFalse(AereAppController.shared.littleArcControllers.contains { $0 === littleArc }, "Its Paper Plane closed too")
         XCTAssertFalse(littlePanel.isVisible)
         XCTAssertFalse(AereAppController.shared.browserControllers.contains { $0 === incognito })
     }

@@ -255,7 +255,7 @@ extension MotionE2ETests {
         browser.showPeek(fixtureURL("/page-b"))
         XCTAssertNotNil(browser.peek)
         driver.pressKey("\u{1b}", keyCode: 53, in: window)
-        XCTAssertNil(browser.peek, "Esc in Peek's first frame closes it")
+        XCTAssertNil(browser.peek, "Esc in Fold's first frame closes it")
         AereMotion.finishAll()
         XCTAssertNil(driver.findView(identifier: "aere.peekOverlay", in: window))
         // The Command Bar.
@@ -567,12 +567,12 @@ extension MotionE2ETests {
         AereMotion.finishAll()
         let rested = await waitUntil(timeout: 5) { root.advanceTransition(toFraction: 1); return !root.isTransitioning }
         XCTAssertTrue(rested)
-        XCTAssertNotNil(browser.peek, "A collapse does not close Peek")
+        XCTAssertNotNil(browser.peek, "A collapse does not close Fold")
         XCTAssertTrue(root.isSidebarCollapsed)
         assertRest(root, "peek + collapse")
         root.layoutSubtreeIfNeeded()
         let overlay = try XCTUnwrap(driver.findView(identifier: "aere.peekOverlay", in: browser.window!))
-        XCTAssertEqual(overlay.layer?.presentation()?.opacity ?? 1, 1, accuracy: 0.01, "Peek is fully in")
+        XCTAssertEqual(overlay.layer?.presentation()?.opacity ?? 1, 1, accuracy: 0.01, "Fold is fully in")
         browser.dismissOverlay()
         AereMotion.finishAll()
     }

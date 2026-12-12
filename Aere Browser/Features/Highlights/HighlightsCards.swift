@@ -212,7 +212,7 @@ final class HighlightsCard: OverlayCardView {
     private let emptyLabel = ScribbleLabels.body("No highlights on this page yet. Select text, then right-click ▸ Highlight.", size: 12.5)
     private let noticeLabel = ScribbleLabels.body("", size: 11.5, swatch: .inkSecondary, weight: .medium)
     private(set) var sendAllButton: ScribbleNSButton!
-    let easelPicker = ScribbleMenuButton(identifier: "aere.highlightsAddAllToEasel", title: "Add All to Easel ▾")
+    let easelPicker = ScribbleMenuButton(identifier: "aere.highlightsAddAllToEasel", title: "Add All to Sketchbook ▾")
     var actions = HighlightsCardActions()
     /// Called once when the card leaves the window.
     var onDismissed: (() -> Void)?
@@ -308,7 +308,7 @@ final class HighlightsCard: OverlayCardView {
                 self?.disarm()
                 self?.actions.sendToNote([record])
             })
-            buttons.append(.init(glyph: .easel, identifier: "aere.highlightAddToEasel.\(id)", label: "Add to Easel") { [weak self] in
+            buttons.append(.init(glyph: .easel, identifier: "aere.highlightAddToEasel.\(id)", label: "Add to Sketchbook") { [weak self] in
                 self?.disarm()
                 self?.actions.addToEasel([record], .lastUsed)
             })
@@ -357,7 +357,7 @@ final class HighlightsCard: OverlayCardView {
     private func easelMenu() -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
-        menu.addItem(ClosureMenuItem(title: "New Easel", identifier: "aere.highlightsEasel.new") { [weak self] in
+        menu.addItem(ClosureMenuItem(title: "New Sketchbook", identifier: "aere.highlightsEasel.new") { [weak self] in
             guard let self else { return }
             self.actions.addToEasel(self.records, .newEasel)
         })

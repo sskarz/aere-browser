@@ -15,7 +15,7 @@ final class BoostsCard: OverlayCardView {
     let cssBox = ScribbleCodeBox(identifier: "aere.boostsCSSInput", placeholder: "CSS — e.g. body { font-size: 18px; }")
     let jsBox = ScribbleCodeBox(identifier: "aere.boostsJSInput", placeholder: "JavaScript — runs in its own world after load")
     let enabledToggle: ScribbleToggle
-    private let enabledLabel = ScribbleLabels.body("Boost on", size: 13, swatch: .ink, weight: .medium)
+    private let enabledLabel = ScribbleLabels.body("Touch-up on", size: 13, swatch: .ink, weight: .medium)
     private let originLabel: NSTextField
     private let cssCaption = ScribbleLabels.body("CSS", size: 11, weight: .semibold)
     private let jsCaption = ScribbleLabels.body("JavaScript", size: 11, weight: .semibold)
@@ -31,8 +31,8 @@ final class BoostsCard: OverlayCardView {
     init(origin: String, boost: BoostRecord?) {
         self.origin = origin
         originLabel = ScribbleLabels.body(origin, size: 12)
-        enabledToggle = ScribbleToggle(identifier: "aere.boostsToggle", label: "Boost on", isOn: boost?.isEnabled ?? true)
-        super.init(identifier: "aere.boostsEditor", title: "Boost")
+        enabledToggle = ScribbleToggle(identifier: "aere.boostsToggle", label: "Touch-up on", isOn: boost?.isEnabled ?? true)
+        super.init(identifier: "aere.boostsEditor", title: "Touch-up")
         originLabel.lineBreakMode = .byTruncatingMiddle
         cssBox.text = boost?.css ?? ""
         jsBox.text = boost?.js ?? ""

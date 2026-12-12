@@ -167,17 +167,17 @@ final class ScenariosE2ETests: AereE2ETestCase {
         let source = try await openTabAndWait(fixtureURL("/peek-source"))
         browser.showPeek(fixtureURL("/peek-target"), from: source.id)
         let first = try XCTUnwrap(browser.peek)
-        let firstLoaded = await waitForLoad(of: first.tab, title: "Peek Target")
+        let firstLoaded = await waitForLoad(of: first.tab, title: "Fold Target")
         XCTAssertTrue(firstLoaded)
         let peekCookie = try await text("#peek-cookie", in: first.tab) ?? ""
-        XCTAssertTrue(peekCookie.contains("aere_oauth=verified_user"), "Peek sees the sign-in: \(peekCookie)")
+        XCTAssertTrue(peekCookie.contains("aere_oauth=verified_user"), "Fold sees the sign-in: \(peekCookie)")
         driver.sendKeyEquivalent(characters: "\u{1b}", modifierFlags: [], keyCode: 53, in: window)
         XCTAssertNil(browser.peek, "The first link is dismissed")
         XCTAssertTrue((first.tab as? WebKitTab)?.isClosed ?? false)
 
         browser.showPeek(fixtureURL("/peek-step2"), from: source.id)
         let second = try XCTUnwrap(browser.peek)
-        let secondLoaded = await waitForLoad(of: second.tab, title: "Peek Step 2")
+        let secondLoaded = await waitForLoad(of: second.tab, title: "Fold Step 2")
         XCTAssertTrue(secondLoaded)
         let token = try await loadToken(of: second.tab)
         browser.expandPeek()
@@ -239,7 +239,7 @@ final class ScenariosE2ETests: AereE2ETestCase {
         driver.sendKeyEquivalent(characters: "\u{1b}", modifierFlags: [], keyCode: 53, in: window)
         XCTAssertNil(driver.findView(identifier: "aere.readerOverlay", in: window))
         let stillStyled = try await jsString("getComputedStyle(document.querySelector('article h1')).color", in: article)
-        XCTAssertEqual(stillStyled, "rgb(200, 0, 0)", "The Boost survives Reader")
+        XCTAssertEqual(stillStyled, "rgb(200, 0, 0)", "The Touch-up survives Reader")
 
         XCTAssertTrue(try clipSelectedPageToEasel(in: browser))
         var easelID: UUID?
@@ -250,11 +250,11 @@ final class ScenariosE2ETests: AereE2ETestCase {
         XCTAssertTrue(clipped)
         let id = try XCTUnwrap(easelID)
         XCTAssertEqual(workspace.easelDocument(id).clips.first?.title, "Aere Architecture Deep Dive")
-        XCTAssertTrue(driver.pressElement(identifier: "aere.easelRow.Easel", in: window))
+        XCTAssertTrue(driver.pressElement(identifier: "aere.easelRow.Sketchbook", in: window))
         XCTAssertTrue(driver.pressElement(identifier: "aere.easelAddTextButton", in: window))
         driver.typeText("Read the reparenting part again", into: try textField("aere.easelTextField.0", in: window))
         let annotated = await waitUntil { workspace.easelDocument(id).texts.first?.text == "Read the reparenting part again" }
-        XCTAssertTrue(annotated, "The note is on the Easel with the clip")
+        XCTAssertTrue(annotated, "The note is on the Sketchbook with the clip")
         XCTAssertEqual(count("/trackers/pixel.gif"), 0)
         XCTAssertEqual(count("/ads/banner.js"), 0)
     }
@@ -275,7 +275,7 @@ final class ScenariosE2ETests: AereE2ETestCase {
         XCTAssertEqual(browser.currentSpaceID, work.id)
 
         driver.openExternalURL(fixtureURL("/atc/little/quick"))
-        let littleArc = try XCTUnwrap(app.littleArcControllers.first, "The regex rule sends it to Little Arc")
+        let littleArc = try XCTUnwrap(app.littleArcControllers.first, "The regex rule sends it to Paper Plane")
         let loaded = await waitForLoad(of: littleArc.tab, title: "ATC Little")
         XCTAssertTrue(loaded)
         let panel = try XCTUnwrap(littleArc.window)
@@ -506,7 +506,7 @@ final class ScenariosE2ETests: AereE2ETestCase {
         key("s", in: window)
         XCTAssertFalse(browser.isSidebarCollapsed)
         key("n", [.command, .option], keyCode: 45, in: window)
-        XCTAssertEqual(app.littleArcControllers.count, 1, "⌥⌘N opens Little Arc")
+        XCTAssertEqual(app.littleArcControllers.count, 1, "⌥⌘N opens Paper Plane")
         app.littleArcControllers.first?.window?.close()
         browser.selectTab(id: findTab.id)
         key("w", in: window)
@@ -604,7 +604,7 @@ final class ScenariosE2ETests: AereE2ETestCase {
         let engine = try XCTUnwrap(browser.engine as? WebKitTabEngine)
         let docs = try await openTabAndWait(fixtureURL("/find/pane0"))
         let preview = browser.openTab(url: fixtureURL("/boost-target", secondary: true))
-        let previewLoaded = await waitForLoad(of: preview, title: "Boost Target")
+        let previewLoaded = await waitForLoad(of: preview, title: "Touch-up Target")
         XCTAssertTrue(previewLoaded)
         let notes = try await openTabAndWait(fixtureURL("/find/pane1"))
         browser.selectTab(id: docs.id)
@@ -616,11 +616,11 @@ final class ScenariosE2ETests: AereE2ETestCase {
         // A Boost saved for the preview's origin applies live, without a reload, and only there.
         let origin = try XCTUnwrap(Workspace.origin(of: fixtureURL("/", secondary: true)))
         workspace.boosts.save(origin: origin, profileID: browser.currentSpace.profileID, css: "",
-                              js: "document.getElementById('boost-marker').textContent = 'Live Preview Boost';")
+                              js: "document.getElementById('boost-marker').textContent = 'Live Preview Touch-up';")
         let live = await waitUntilAsync {
-            ((try? await self.text("#boost-marker", in: preview)) ?? nil) == "Live Preview Boost"
+            ((try? await self.text("#boost-marker", in: preview)) ?? nil) == "Live Preview Touch-up"
         }
-        XCTAssertTrue(live, "The Boost reaches the open preview")
+        XCTAssertTrue(live, "The Touch-up reaches the open preview")
         let previewToken = try await loadToken(of: preview)
         XCTAssertEqual(previewToken, tokens[1], "…without reloading it")
 
@@ -798,7 +798,7 @@ final class ScenariosE2ETests: AereE2ETestCase {
         try chooseMenuItem("aere.menu.pin", for: .item(spec.id), in: browser)
         let folder = browser.newFolder(containing: spec.id)
         workspace.boosts.save(origin: origin, profileID: work.profileID, css: "",
-                              js: "document.getElementById('boost-marker').textContent = 'Day Two Boost';")
+                              js: "document.getElementById('boost-marker').textContent = 'Day Two Touch-up';")
         _ = try workspace.airTraffic.addRule(kind: .host, pattern: "localhost", targetSpaceID: work.id)
 
         window = relaunchSession(storageID: storageID)
@@ -839,11 +839,11 @@ final class ScenariosE2ETests: AereE2ETestCase {
         driver.openExternalURL(fixtureURL("/boost-target", secondary: true))
         XCTAssertEqual(browser.currentSpaceID, projects.id, "The ATC rule still routes")
         let routed = try XCTUnwrap(browser.selectedTab)
-        let routedLoaded = await waitForLoad(of: routed, title: "Boost Target")
+        let routedLoaded = await waitForLoad(of: routed, title: "Touch-up Target")
         XCTAssertTrue(routedLoaded)
         let boosted = browser.openTab(url: fixtureURL("/boost-target"))
-        let marker = await waitUntilAsync { ((try? await self.text("#boost-marker", in: boosted)) ?? nil) == "Day Two Boost" }
-        XCTAssertTrue(marker, "The Boost still applies")
+        let marker = await waitUntilAsync { ((try? await self.text("#boost-marker", in: boosted)) ?? nil) == "Day Two Touch-up" }
+        XCTAssertTrue(marker, "The Touch-up still applies")
         let crashItem = workspace.items[crashing.id]
         XCTAssertNotNil(crashItem, "The recovered tab was kept")
     }

@@ -29,6 +29,19 @@ struct OnboardingArtState: Equatable {
     var searchEngine: SearchEngine = .google
     /// Short lines for the closing summary ("342 bookmarks from Chrome").
     var summary: [String] = []
+    /// The browsers found on this Mac (nil while Aere is still looking): the Import subtitle only mentions Spaces and
+    /// open tabs when a browser that has them is actually here.
+    var importBrowsers: [BrowserKind]?
+
+    /// The Import scene's subtitle for the browsers found.
+    var importSubtitle: String {
+        let base = "Bookmarks and history from the browsers on this Mac"
+        let withSpaces = (importBrowsers ?? []).filter { [.arc, .zen, .dia].contains($0) }.map(\.displayName)
+        guard !withSpaces.isEmpty else { return base + "." }
+        let names = withSpaces.count == 1 ? withSpaces[0]
+            : withSpaces.dropLast().joined(separator: ", ") + " and " + withSpaces[withSpaces.count - 1]
+        return base + ", plus Spaces and open tabs from \(names)."
+    }
 }
 
 @MainActor
@@ -47,8 +60,7 @@ enum OnboardingArt {
         case .peek: peek(p, t)
         case .littleArc: littleArc(p, t)
         case .importData:
-            header(p, t, title: "Bring your bookmarks along.",
-                   body: "Bookmarks and history from this Mac's browsers, plus Spaces and open tabs from Arc, Zen and Dia.")
+            header(p, t, title: "Bring your bookmarks along.", body: state.importSubtitle)
         case .customize:
             header(p, t, title: "Make it yours.", body: "All optional. You can change every choice later in Settings.")
         case .done: done(p, t, state: state)
@@ -457,9 +469,9 @@ enum OnboardingArt {
             p.ctx.endTransparencyLayer()
             p.ctx.restoreGState()
         }
-        caption(p, t, title: "Peek before you leap.",
-                body: ["Shift-click a link to read it in a card over your page.",
-                       "Expand it into a tab, or close it and carry on."], start: 0.5)
+        caption(p, t, title: "Fold a link over the page.",
+                body: ["Shift-click a link to read it in a Fold, a card over your page.",
+                       "Unfold it into a tab, or close it and carry on."], start: 0.5)
     }
 
     // MARK: Little Arc
@@ -535,8 +547,8 @@ enum OnboardingArt {
             }
             p.burst(at: CGPoint(x: window.maxX + 4, y: window.minY + 6), reach: 30, progress: E.lin(t, 2.85, 0.55))
         }
-        caption(p, t, title: "Little Arc catches stray links.",
-                body: ["Links from other apps open in a small, quick window.",
+        caption(p, t, title: "Paper Plane catches stray links.",
+                body: ["Links from other apps land in a small, quick window.",
                        "Read and close, or send the page to a Space."], start: 0.5)
     }
 
@@ -561,7 +573,7 @@ enum OnboardingArt {
 
         caption(p, t, title: "You're all set.",
                 body: ["Press ⌘T any time to open a site, search, or run a command.",
-                       "⌃Tab flips to recent tabs; ⇧⌘L opens the Library with your Notes, Easels and Reading List."],
+                       "⌃Tab flips to recent tabs; ⇧⌘L opens the Library with your Notes, Sketchbooks and Reading List."],
                 start: 1.0, titleTop: 352)
         // What was set up, as small inked tags.
         let tags = [state.spaceName.isEmpty ? nil : "Space: \(state.spaceName)", "Search: \(state.searchEngine.displayName)"]

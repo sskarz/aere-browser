@@ -199,7 +199,7 @@ extension EaselCanvasE2ETests {
         mouse_QA(.leftMouseDragged, corner, in: window, time: 0.01)
         XCTAssertTrue(canvas.isAutoScrolling, "A real display link is running for the held drag")
         browser.selectTab(id: tab.id)
-        XCTAssertFalse(canvas.isAutoScrolling, "Leaving the Easel stops the auto-scroll link")
+        XCTAssertFalse(canvas.isAutoScrolling, "Leaving the Sketchbook stops the auto-scroll link")
         mouse_QA(.leftMouseUp, corner, in: window, time: 0.02)
         browser.selectTab(id: easelID)
         window.layoutIfNeeded()
@@ -303,7 +303,7 @@ extension EaselCanvasE2ETests {
         // Rebound: ⌘J zooms in; the old ⌘= does nothing to the Easel.
         XCTAssertNil(bindings.bind(KeyCombo("j", [.command]), to: .zoomIn))
         key_QA("j", keyCode: 38, in: window)
-        XCTAssertEqual(canvas.zoom, 1.1, accuracy: 0.001, "The custom zoom-in key zooms the Easel")
+        XCTAssertEqual(canvas.zoom, 1.1, accuracy: 0.001, "The custom zoom-in key zooms the Sketchbook")
         _ = driver.sendKeyEquivalent(characters: "=", modifierFlags: .command, keyCode: 24, in: window)
         XCTAssertEqual(canvas.zoom, 1.1, accuracy: 0.001, "The old key is free now")
         bindings.reset(.zoomIn)
@@ -311,12 +311,12 @@ extension EaselCanvasE2ETests {
         // A Peek over the Easel: the zoom keys belong to the Peek's page.
         browser.showPeek(fixtureURL("/page-a"))
         XCTAssertNotNil(browser.peek)
-        XCTAssertTrue(PageMenuModel.shared.pageActionsEnabled, "With a Peek open the page items are enabled")
+        XCTAssertTrue(PageMenuModel.shared.pageActionsEnabled, "With a Fold open the page items are enabled")
         key_QA("=", keyCode: 24, in: window)
-        XCTAssertEqual(canvas.zoom, 1, "The Easel did not zoom under a Peek")
+        XCTAssertEqual(canvas.zoom, 1, "The Sketchbook did not zoom under a Fold")
         browser.dismissOverlay()
         XCTAssertNil(browser.peek)
-        XCTAssertFalse(PageMenuModel.shared.pageActionsEnabled, "Back on the Easel the page items are disabled again")
+        XCTAssertFalse(PageMenuModel.shared.pageActionsEnabled, "Back on the Sketchbook the page items are disabled again")
         key_QA("=", keyCode: 24, in: window)
         XCTAssertEqual(canvas.zoom, 1.1, accuracy: 0.001)
     }
@@ -575,7 +575,7 @@ extension EaselCanvasE2ETests {
                      loadMs, drawMs, commitMs, attached, after - before))
         XCTAssertLessThan(after - before, 400, "5,000 items stay within a fixed budget")
         XCTAssertLessThan(drawMs, 250, "A frame at 10 % with 5,000 items")
-        XCTAssertLessThan(commitMs, 1_500, "A single move of one card in a 5,000-item Easel")
+        XCTAssertLessThan(commitMs, 1_500, "A single move of one card in a 5,000-item Sketchbook")
         XCTAssertLessThanOrEqual(attached, 8, "Below 30 % notes are boxes the board draws: no views for them")
         XCTAssertLessThan(attached, canvas.document.texts.count, "Not every card is attached")
     }
@@ -606,16 +606,16 @@ extension EaselCanvasE2ETests {
         XCTAssertTrue(cleared)
         key_QA("t", [.command, .shift], in: window)
         await browser.waitForReopens()
-        XCTAssertEqual(browser.selectedEaselID, pinned, "The stale Easel was skipped and the pinned one before it came back")
+        XCTAssertEqual(browser.selectedEaselID, pinned, "The stale Sketchbook was skipped and the pinned one before it came back")
         XCTAssertNil(workspace.items[e2])
         XCTAssertEqual(browser.closedItems.count, 2)
         key_QA("t", [.command, .shift], in: window)
         await browser.waitForReopens()
-        XCTAssertTrue(browser.closedItems.isEmpty, "The second stale Easel was skipped too")
+        XCTAssertTrue(browser.closedItems.isEmpty, "The second stale Sketchbook was skipped too")
         let gotTab = await waitUntil(timeout: 5) { workspace.items.values.contains { $0.kind == .tab && ($0.url?.path == "/page-a" || $0.tab?.state.url?.path == "/page-a") } }
         XCTAssertTrue(gotTab, "…and the tab under it was reopened")
         XCTAssertNil(workspace.items[e1])
-        XCTAssertEqual(workspace.items.values.filter { $0.kind == .easel }.count, 1, "Only the pinned Easel exists: no duplicates")
+        XCTAssertEqual(workspace.items.values.filter { $0.kind == .easel }.count, 1, "Only the pinned Sketchbook exists: no duplicates")
         // Nothing left: quiet.
         key_QA("t", [.command, .shift], in: window)
         await browser.waitForReopens()
@@ -652,7 +652,7 @@ extension EaselCanvasE2ETests {
         _ = try newEasel(in: window, browser: browser)
         let incognito = app.openIncognitoWindow()
         XCTAssertTrue(incognito.isIncognito)
-        XCTAssertNil(incognito.newEasel(), "No Easels in incognito")
+        XCTAssertNil(incognito.newEasel(), "No Sketchbooks in incognito")
         let tab = incognito.openTab(url: fixtureURL("/page-a"))
         _ = await waitForLoad(of: tab)
         incognito.closeTab(id: tab.id)
@@ -678,7 +678,7 @@ extension EaselCanvasE2ETests {
         XCTAssertTrue(second.closedItems.isEmpty, "The other window's stack is its own")
         second.reopenClosedTab()
         await second.waitForReopens()
-        XCTAssertNil(workspace.items[easelID], "The other window's ⇧⌘T doesn't reopen this window's Easel")
+        XCTAssertNil(workspace.items[easelID], "The other window's ⇧⌘T doesn't reopen this window's Sketchbook")
         // The second window restores it from the drawer; the first window's entry is stale and does nothing.
         let restored = await workspace.restoreArchived(easelID, into: second.currentSpace)
         XCTAssertNotNil(restored)
@@ -704,7 +704,7 @@ extension EaselCanvasE2ETests {
         browser.switchToSpace(work.id)
         key_QA("t", [.command, .shift], in: window)
         await browser.waitForReopens()
-        XCTAssertNil(workspace.items[easelID], "An Easel's pictures are per profile: it isn't restored into another profile")
+        XCTAssertNil(workspace.items[easelID], "A Sketchbook's pictures are per profile: it isn't restored into another profile")
         let stillArchived = await workspace.archivedTabs(for: home.profileID).contains { $0.id == easelID }
         XCTAssertTrue(stillArchived, "It is still in its own profile's archive drawer")
         // (Separate profiles) ⇧⌘T in another profile doesn't even take the entry: it waits for its own profile.
@@ -754,8 +754,8 @@ extension EaselCanvasE2ETests {
                                                                   timestamp: 0, windowNumber: window.windowNumber, context: nil,
                                                                   eventNumber: 1, clickCount: 1, pressure: 1) ?? NSEvent()))
         let titles = menu.items.map(\.title)
-        for forbidden in ["Reload", "Copy Link", "Copy URL", "Mute", "Back to Pinned URL", "Open in Peek"] {
-            XCTAssertFalse(titles.contains { $0.localizedCaseInsensitiveContains(forbidden) }, "Easel row menu has \"\(forbidden)\": \(titles)")
+        for forbidden in ["Reload", "Copy Link", "Copy URL", "Mute", "Back to Pinned URL", "Open in a Fold"] {
+            XCTAssertFalse(titles.contains { $0.localizedCaseInsensitiveContains(forbidden) }, "Sketchbook row menu has \"\(forbidden)\": \(titles)")
         }
         // The Edit ▸ Find / Reader / Inspector style menu items: disabled with the rest, and the model agrees.
         XCTAssertFalse(PageMenuModel.shared.pageActionsEnabled)
@@ -770,7 +770,7 @@ extension EaselCanvasE2ETests {
             for (title, enabled) in items where enabled {
                 for page in ["Find", "Reader", "Inspector", "Add Split Pane", "Remove Split Pane", "Reload", "Print", "Translate"] {
                     XCTAssertFalse(title.localizedCaseInsensitiveContains(page) && !title.localizedCaseInsensitiveContains("Replace"),
-                                   "Enabled menu item \"\(title)\" acts on a page while an Easel is selected")
+                                   "Enabled menu item \"\(title)\" acts on a page while a Sketchbook is selected")
                 }
             }
         }
@@ -786,7 +786,7 @@ extension EaselCanvasE2ETests {
         let b = try await openTabAndWait(fixtureURL("/page-b"))
         try workspace.addToSplit(b.id, joining: a.id, in: browser.currentSpace)
         let (easelID, _) = try newEasel(in: window, browser: browser)
-        XCTAssertNotNil(workspace.splitGroup(containing: a.id), "The split stays while an Easel is selected")
+        XCTAssertNotNil(workspace.splitGroup(containing: a.id), "The split stays while a Sketchbook is selected")
         // A Peek over the Easel: ⌘W closes the Peek first (the Easel stays).
         browser.showPeek(fixtureURL("/page-c"))
         XCTAssertNotNil(browser.peek)
@@ -794,7 +794,7 @@ extension EaselCanvasE2ETests {
         let peekClosed = await waitUntil(timeout: 3) { browser.peek == nil || workspace.items[easelID] == nil }
         XCTAssertTrue(peekClosed)
         if browser.peek == nil {
-            XCTAssertNotNil(workspace.items[easelID], "⌘W with a Peek open closed the Peek, not the Easel")
+            XCTAssertNotNil(workspace.items[easelID], "⌘W with a Fold open closed the Fold, not the Sketchbook")
         }
         // Then ⌘W closes the Easel; the split pair is intact and selection goes to a tab.
         browser.dismissOverlay()

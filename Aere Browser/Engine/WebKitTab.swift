@@ -735,7 +735,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         }
         guard let url = contextLinkURL, ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
               menu.item(withIdentifier: "aere.menu.openLinkInPeek") == nil else { return }
-        let item = ClosureMenuItem(title: "Open Link in Peek", identifier: "aere.menu.openLinkInPeek") { [weak self] in
+        let item = ClosureMenuItem(title: "Open Link in a Fold", identifier: "aere.menu.openLinkInPeek") { [weak self] in
             self?.requestPeek(url)
         }
         let anchor = menu.items.firstIndex { $0.identifier?.rawValue == AereWebView.openLinkInNewWindowIdentifier }

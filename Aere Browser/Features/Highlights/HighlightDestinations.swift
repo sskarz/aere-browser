@@ -100,9 +100,9 @@ extension BrowserWindowController {
         card.actions.addToEasel = { [weak self, weak card] records, target in
             guard let self else { return }
             if let title = self.addHighlightsToEasel(records, into: target) {
-                card?.setNotice(records.count == 1 ? "Added to the Easel “\(title)”." : "Added \(records.count) highlights to the Easel “\(title)”.")
+                card?.setNotice(records.count == 1 ? "Added to the Sketchbook “\(title)”." : "Added \(records.count) highlights to the Sketchbook “\(title)”.")
             } else {
-                card?.setNotice("Easels aren't available in private windows.")
+                card?.setNotice("Sketchbooks aren't available in private windows.")
             }
         }
         card.actions.easels = { [weak self] in

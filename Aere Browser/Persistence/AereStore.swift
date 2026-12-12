@@ -196,7 +196,7 @@ nonisolated final class AereStore: @unchecked Sendable {
                 try Self.moveEaselImagesToFiles(connection, root: url.deletingLastPathComponent()
                     .appendingPathComponent(EaselImageStore.folderName, isDirectory: true))
             } catch {
-                Self.log.error("Moving Easel pictures to files failed: \(error.localizedDescription, privacy: .public)")
+                Self.log.error("Moving Sketchbook pictures to files failed: \(error.localizedDescription, privacy: .public)")
             }
             if seedDefaults { try Self.seedDefaultsIfEmpty(connection) }
             let snapshot = try Self.loadSnapshot(connection)

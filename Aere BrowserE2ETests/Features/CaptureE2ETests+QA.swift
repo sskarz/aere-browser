@@ -108,7 +108,7 @@ extension CaptureE2ETests {
         let opened = await waitUntil { browser.peek != nil }
         XCTAssertTrue(opened)
         window.layoutIfNeeded()
-        XCTAssertNil(browser.capture.overlay, "Opening a Peek ends a picker over the page under it")
+        XCTAssertNil(browser.capture.overlay, "Opening a Fold ends a picker over the page under it")
         XCTAssertEqual(overlays(in: window).count, 0)
         let session = try XCTUnwrap(browser.peek)
         let loaded = await waitForLoad(of: session.tab, title: "Peeked")
@@ -123,7 +123,7 @@ extension CaptureE2ETests {
         XCTAssertTrue(gone)
         window.layoutIfNeeded()
         let ended = await waitUntil(timeout: 3) { browser.capture.overlay == nil }
-        XCTAssertTrue(ended, "A picker over a Peek that closed must not linger over the page under it")
+        XCTAssertTrue(ended, "A picker over a Fold that closed must not linger over the page under it")
         if !ended { browser.cancelCapture() }
         XCTAssertEqual(overlays(in: window).count, 0)
         XCTAssertFalse(browser.capture.isRunning)
@@ -514,36 +514,36 @@ extension CaptureE2ETests {
         let deleted = workspace.newEasel(in: space).id
         let archived = workspace.newEasel(in: space).id
         let racing = workspace.newEasel(in: space).id
-        let gone = CaptureOutcome.refused(.failed("That Easel is gone."))
+        let gone = CaptureOutcome.refused(.failed("That Sketchbook is gone."))
 
         workspace.deleteEasel(deleted)
         var finished = browser.capture.finishedCount
         browser.addCaptureToEasel(nil, choice: .easel(deleted))
-        XCTAssertEqual(browser.capture.lastOutcome, gone, "A deleted Easel")
+        XCTAssertEqual(browser.capture.lastOutcome, gone, "A deleted Sketchbook")
         XCTAssertEqual(browser.capture.finishedCount, finished + 1)
         XCTAssertFalse(browser.capture.card?.isBusy ?? true)
 
         workspace.archive(archived)
         finished = browser.capture.finishedCount
         browser.addCaptureToEasel(nil, choice: .easel(archived))
-        XCTAssertEqual(browser.capture.lastOutcome, gone, "An archived Easel")
+        XCTAssertEqual(browser.capture.lastOutcome, gone, "An archived Sketchbook")
 
         // Deleted while the picture is being encoded.
         finished = browser.capture.finishedCount
         browser.addCaptureToEasel(nil, choice: .easel(racing))
         workspace.deleteEasel(racing)
         let outcome = await waitForCaptureOutcome(after: finished, in: browser)
-        XCTAssertEqual(outcome, .refused(.failed("The picture couldn't be added to the Easel.")))
+        XCTAssertEqual(outcome, .refused(.failed("The picture couldn't be added to the Sketchbook.")))
         workspace.easelImages?.drain()
         let folder = try XCTUnwrap(workspace.easelImages?.root)
         let leftovers = (try? FileManager.default.subpathsOfDirectory(atPath: folder.path))?.filter { $0.contains(racing.uuidString) && $0.hasSuffix(".png") } ?? []
-        XCTAssertEqual(leftovers, [], "No picture file for an Easel that is gone")
+        XCTAssertEqual(leftovers, [], "No picture file for a Sketchbook that is gone")
         XCTAssertFalse(browser.capture.card?.isBusy ?? true, "The card is usable again")
         // The card still works.
         finished = browser.capture.finishedCount
         browser.addCaptureToEasel(nil, choice: .new)
         let ok = await waitForCaptureOutcome(after: finished, in: browser)
-        guard case .addedToEasel? = ok else { return XCTFail("After the failures a new Easel works: \(String(describing: ok))") }
+        guard case .addedToEasel? = ok else { return XCTFail("After the failures a new Sketchbook works: \(String(describing: ok))") }
     }
 
     func partAnEaselOpenInAnotherWindowGetsTheClipAtAnExtremeZoomPlacedWhereItShows() async throws {
@@ -562,7 +562,7 @@ extension CaptureE2ETests {
             workspace.updateEasel(easel, document: document)
             second.selectTab(id: easel)
             second.window?.layoutIfNeeded()
-            let canvas = try XCTUnwrap(second.easelCanvases[easel], "The second window shows the Easel")
+            let canvas = try XCTUnwrap(second.easelCanvases[easel], "The second window shows the Sketchbook")
             XCTAssertEqual(Double(canvas.zoom), zoom, accuracy: 0.01)
             first.selectTab(id: tab.id)
             _ = try await captureCard(in: first, window: window, webView: webView)
@@ -598,10 +598,10 @@ extension CaptureE2ETests {
             dragOverPage(from: NSPoint(x: 20, y: 20), to: NSPoint(x: 120 + CGFloat(i * 11), y: 90 + CGFloat(i * 7)), in: webView, window: window, steps: 2)
             let outcome = await waitForCaptureOutcome(after: finished, in: browser, timeout: 20)
             guard case .addedToEasel(let id)? = outcome else { return XCTFail("capture \(i): \(String(describing: outcome))") }
-            if let easelID { XCTAssertEqual(id, easelID, "Always the last used Easel") } else { easelID = id }
+            if let easelID { XCTAssertEqual(id, easelID, "Always the last used Sketchbook") } else { easelID = id }
         }
         XCTAssertNil(browser.capture.picture, "A direct capture's bytes are let go once it is delivered")
-        print("CAPTURE-QA-METRIC 50 captures to an Easel: \(String(format: "%.1f", Date().timeIntervalSince(began))) s")
+        print("CAPTURE-QA-METRIC 50 captures to a Sketchbook: \(String(format: "%.1f", Date().timeIntervalSince(began))) s")
         let id = try XCTUnwrap(easelID)
         let document = workspace.easelDocument(id)
         XCTAssertEqual(document.clips.count, 50)
@@ -757,7 +757,7 @@ extension CaptureE2ETests {
         let text = try String(contentsOf: store.folder(profileID: profile).appendingPathComponent(sidecar), encoding: .utf8)
         XCTAssertFalse(text.contains("hunter2"))
         XCTAssertLessThan(size, 8_192, "A sidecar is small however long the page's address is")
-        XCTAssertLessThan(clip.url.count, 8_192, "…and so is the Easel clip's address")
+        XCTAssertLessThan(clip.url.count, 8_192, "…and so is the Sketchbook clip's address")
     }
 
     func partIncognitoWritesNothingAnywhereUnderTheStorageRootAndNormalFoldersArePrivate() async throws {
@@ -845,7 +845,7 @@ extension CaptureE2ETests {
         XCTAssertFalse(browser.capture.isRunning)
         XCTAssertEqual(AereSound.silencedBeeps, beeps, "Quiet")
         XCTAssertFalse(PageMenuModel.shared.pageActionsEnabled)
-        for title in ["Capture Region", "Capture Whole Page", "Capture Region to Clipboard", "Capture Region to Easel"] {
+        for title in ["Capture Region", "Capture Whole Page", "Capture Region to Clipboard", "Capture Region to Sketchbook"] {
             XCTAssertEqual(PageMenuModel.shared.menuItemIsEnabled(title), false, title)
         }
         // The Command Bar doesn't list them either.

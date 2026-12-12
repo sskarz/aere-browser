@@ -766,7 +766,7 @@ final class PrintSaveE2ETests: AereE2ETestCase {
         XCTAssertTrue(driver.sendKeyEquivalent(characters: "S", modifierFlags: [.command, .shift], keyCode: 1, in: window))
         menuOutcome = await waitForOutcome(after: next, in: browser)
         XCTAssertEqual(menuOutcome, .saved(outputFolder.appendingPathComponent("Peeked Page.webarchive")))
-        XCTAssertNotNil(browser.peek, "The Peek stays open")
+        XCTAssertNotNil(browser.peek, "The Fold stays open")
     }
 
     // MARK: 8. Web archives
@@ -1039,8 +1039,8 @@ final class PrintSaveE2ETests: AereE2ETestCase {
         let outputsBefore = browser.pageOutputCount
         XCTAssertTrue(driver.sendKeyEquivalent(characters: "p", modifierFlags: .command, keyCode: 35, in: window))
         XCTAssertTrue(driver.sendKeyEquivalent(characters: "S", modifierFlags: [.command, .shift], keyCode: 1, in: window))
-        XCTAssertEqual(browser.ignoredPageRequests, ignoredBefore + 2, "⌘P and ⇧⌘S are ignored on an Easel")
-        XCTAssertEqual(browser.pageOutputCount, outputsBefore, "Nothing is printed or saved from an Easel")
+        XCTAssertEqual(browser.ignoredPageRequests, ignoredBefore + 2, "⌘P and ⇧⌘S are ignored on a Sketchbook")
+        XCTAssertEqual(browser.pageOutputCount, outputsBefore, "Nothing is printed or saved from a Sketchbook")
 
         // A crashed tab (its WebContent process killed).
         let tab = try await openTabAndWait(articleURL("Crash Me"))

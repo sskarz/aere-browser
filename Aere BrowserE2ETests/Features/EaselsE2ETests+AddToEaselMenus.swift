@@ -26,7 +26,7 @@ extension EaselsE2ETests {
             easelID = workspace.items.values.first { $0.kind == .easel }?.id
             return easelID.map { workspace.easelDocument($0).clips.count == 1 } ?? false
         }
-        XCTAssertTrue(clipped, "Add Page to Easel ▸ New Easel clips the page")
+        XCTAssertTrue(clipped, "Add Page to Sketchbook ▸ New Sketchbook clips the page")
         XCTAssertEqual(browser.selectedTabID, tab.id, "The page stays selected")
         let id = try XCTUnwrap(easelID)
         let title = try XCTUnwrap(workspace.items[id]?.title)
@@ -36,15 +36,15 @@ extension EaselsE2ETests {
         let rowIDs = menuIdentifiers(for: .item(other.id), in: browser)
         XCTAssertTrue(rowIDs.contains("aere.menu.addToEasel"))
         XCTAssertTrue(rowIDs.contains("aere.menu.addToEasel.new"))
-        XCTAssertTrue(rowIDs.contains("aere.menu.addToEasel.\(title)"), "The row menu lists this Space's Easels: \(rowIDs)")
+        XCTAssertTrue(rowIDs.contains("aere.menu.addToEasel.\(title)"), "The row menu lists this Space's Sketchbooks: \(rowIDs)")
         try chooseMenuItem("aere.menu.addToEasel.\(title)", for: .item(other.id), in: browser)
         let second = await waitUntil(timeout: 5) { workspace.easelDocument(id).clips.count == 2 }
-        XCTAssertTrue(second, "The row menu adds to the chosen Easel")
+        XCTAssertTrue(second, "The row menu adds to the chosen Sketchbook")
         XCTAssertEqual(workspace.items.values.filter { $0.kind == .easel }.count, 1)
 
         // Boost This Site… from the page menu opens the Boosts editor for the page.
         try choosePageMenuItem("aere.menu.boostSite", for: other, in: browser)
         let boosts = await waitUntil(timeout: 3) { self.driver.findView(identifier: "aere.boostsCSSInput", in: window) != nil }
-        XCTAssertTrue(boosts, "Boost This Site… opens the Boosts card")
+        XCTAssertTrue(boosts, "Touch Up This Site… opens the Touch-ups card")
     }
 }

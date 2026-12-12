@@ -115,12 +115,12 @@ final class SidebarView: FlippedDrawnView {
     private let pinnedHeader = SectionHeaderView(title: "Pinned")
     let newFolderButton = ScribbleIconButton(glyph: .folder, identifier: "aere.newFolderButton", label: "New Folder")
     /// (M6) A new Easel in this Space.
-    let newEaselButton = ScribbleIconButton(glyph: .easel, identifier: "aere.newEaselButton", label: "New Easel")
+    let newEaselButton = ScribbleIconButton(glyph: .easel, identifier: "aere.newEaselButton", label: "New Sketchbook")
     /// (M16b) Tidy Tabs: a broom beside the Today header (shown when AI is on and enough tabs are there). While the model
     /// works it is replaced by a cancel button and the header says "Tidying…".
-    let tidyTabsButton = ScribbleIconButton(glyph: .broom, identifier: "aere.tidyTabsButton", label: "Tidy Today Tabs")
-    let tidyCancelButton = ScribbleIconButton(glyph: .close, identifier: "aere.tidyTabsCancel", label: "Stop Tidying")
-    let tidyStatusLabel = ScribbleLabels.body("Tidying…", size: 12, swatch: .inkSecondary)
+    let tidyTabsButton = ScribbleIconButton(glyph: .broom, identifier: "aere.tidyTabsButton", label: "Group Today Tabs")
+    let tidyCancelButton = ScribbleIconButton(glyph: .close, identifier: "aere.tidyTabsCancel", label: "Stop Grouping")
+    let tidyStatusLabel = ScribbleLabels.body("Grouping…", size: 12, swatch: .inkSecondary)
     let pinnedPlaceholder = ScribbleLabels.body("Pin tabs to keep them here.", size: 11.5)
     let todaySection = FlippedView()
     private let todayHeader = SectionHeaderView(title: "Today")
@@ -226,13 +226,13 @@ final class SidebarView: FlippedDrawnView {
         newEaselButton.action = #selector(newEaselClicked)
         tidyTabsButton.target = self
         tidyTabsButton.action = #selector(tidyClicked)
-        tidyTabsButton.toolTip = "Tidy Today Tabs into folders"
+        tidyTabsButton.toolTip = "Group Today Tabs into folders"
         tidyTabsButton.isHidden = true
         tidyCancelButton.target = self
         tidyCancelButton.action = #selector(tidyCancelClicked)
         tidyCancelButton.toolTip = "Stop tidying"
         tidyCancelButton.isHidden = true
-        ScribbleLabels.identify(tidyStatusLabel, "aere.tidyTabsStatus", label: "Tidy Tabs status")
+        ScribbleLabels.identify(tidyStatusLabel, "aere.tidyTabsStatus", label: "Group Tabs status")
         tidyStatusLabel.isHidden = true
         newSpaceButton.target = self
         newSpaceButton.action = #selector(newSpaceClicked)

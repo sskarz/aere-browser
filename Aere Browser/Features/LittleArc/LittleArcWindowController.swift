@@ -97,7 +97,7 @@ final class LittleArcWindowController: NSWindowController, NSWindowDelegate, Tab
                                    backing: .buffered, defer: false)
         panel.identifier = NSUserInterfaceItemIdentifier("aere.littleArcPanel")
         panel.setAccessibilityIdentifier("aere.littleArcPanel")
-        panel.title = workspace.isIncognito ? "Little Arc (Private)" : "Little Arc"
+        panel.title = workspace.isIncognito ? "Paper Plane (Private)" : "Paper Plane"
         if workspace.isIncognito { panel.setAccessibilityValue("private") }
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true

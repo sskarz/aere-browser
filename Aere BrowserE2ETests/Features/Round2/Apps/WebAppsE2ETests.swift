@@ -272,7 +272,7 @@ final class WebAppsE2ETests: AereE2ETestCase {
             XCTAssertEqual(appTab.state.url?.path, "/wa/app/index.html", "The app didn't navigate")
         }
 
-        try await scenario("another site goes where an Air Traffic Control rule sends it") {
+        try await scenario("another site goes where an Flight Paths rule sends it") {
             let routedSpace = try browser.workspace.createSpace(name: "Routed", theme: .blue, profileID: browser.currentSpace.profileID)
             try browser.workspace.airTraffic.addRule(kind: .host, pattern: "localhost", targetSpaceID: routedSpace.id)
             let clicked = try await clickElement("#out-site", in: appWebView)

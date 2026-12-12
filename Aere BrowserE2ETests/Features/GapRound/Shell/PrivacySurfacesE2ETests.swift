@@ -116,6 +116,6 @@ final class PrivacySurfacesE2ETests: AereE2ETestCase {
 
         _ = try XCTUnwrap(browser.newEasel())
         XCTAssertTrue(browser.hasNoPageSelected)
-        XCTAssertFalse(browser.availableCommands.contains(.darkAppearance), "Page-only: not offered on an Easel")
+        XCTAssertFalse(browser.availableCommands.contains(.darkAppearance), "Page-only: not offered on a Sketchbook")
     }
 }

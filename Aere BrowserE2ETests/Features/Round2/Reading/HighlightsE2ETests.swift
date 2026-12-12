@@ -640,7 +640,7 @@ final class HighlightsE2ETests: AereE2ETestCase {
             XCTAssertTrue(card.noticeText.contains("Sent to the note"))
         }
 
-        try await scenario("Add All to Easel ▸ New Easel: a text card per quote with its source") {
+        try await scenario("Add All to Sketchbook ▸ New Sketchbook: a text card per quote with its source") {
             let card = try XCTUnwrap(browser.highlightsCard)
             _ = card
             try choose("aere.highlightsEasel.new", inPicker: "aere.highlightsAddAllToEasel", in: window)
@@ -722,7 +722,7 @@ final class HighlightsE2ETests: AereE2ETestCase {
             expect(await waitUntilAsync(timeout: 6) { await self.found(privateTab) == [id.uuidString] }, "Kept for the session")
             incognito.showHighlights(for: privateTab)
             let card = try XCTUnwrap(incognito.highlightsCard)
-            XCTAssertFalse(card.sendAllButton.isEnabled, "Notes and Easels are refused in private windows")
+            XCTAssertFalse(card.sendAllButton.isEnabled, "Notes and Sketchbooks are refused in private windows")
             XCTAssertNil(incognito.sendHighlightsToNote(card.records))
             incognito.dismissOverlay()
             incognito.window?.close()
@@ -741,7 +741,7 @@ final class HighlightsE2ETests: AereE2ETestCase {
             expectEqual(await store?.highlightCount(profileID: made.profile.id), 0)
         }
 
-        try await scenario("With an Easel selected there is no page to act on") {
+        try await scenario("With a Sketchbook selected there is no page to act on") {
             _ = try XCTUnwrap(normal.newEasel())
             let refused = normal.highlightsTargetTab
             XCTAssertNil(refused)

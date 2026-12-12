@@ -455,7 +455,7 @@ final class SpaceSuggestE2ETests: AereE2ETestCase {
         let easel = try workspace.newEasel(in: cooking)
         try browser.selectTab(id: easel.id)
         try await Task.sleep(for: .milliseconds(300))
-        XCTAssertTrue(bannerViews(in: window).isEmpty, "not over an Easel")
+        XCTAssertTrue(bannerViews(in: window).isEmpty, "not over a Sketchbook")
 
         try browser.selectTab(id: tab.id)
         _ = try await expectBanner(in: window)

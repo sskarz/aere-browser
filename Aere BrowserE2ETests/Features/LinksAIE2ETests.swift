@@ -352,9 +352,9 @@ final class LinksAIE2ETests: AereE2ETestCase {
             _ = await waitForPreviewCard(controller, state: "ready")
             XCTAssertNotNil(controller.card?.peekButton)
             controller.card?.peekButton.performClick(nil)
-            XCTAssertNil(controller.card, "The card closes when Peek opens")
+            XCTAssertNil(controller.card, "The card closes when Fold opens")
             let peeked = await waitUntil { browser.peek != nil }
-            XCTAssertTrue(peeked, "Open in Peek opens a Peek")
+            XCTAssertTrue(peeked, "Open in a Fold opens a Fold")
             XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/page-a"), currentRequests, "The current tab was not reloaded")
             let sameToken = try await loadToken(of: current)
             XCTAssertEqual(token, sameToken)
@@ -450,7 +450,7 @@ final class LinksAIE2ETests: AereE2ETestCase {
             let shown = await waitForPreviewCard(controller, state: "needsPeek")
             XCTAssertTrue(shown)
             let status = (driver.findView(identifier: "aere.linkPreviewStatus", in: window) as? NSTextField)?.stringValue
-            XCTAssertEqual(status, "Open in Peek to see this page.")
+            XCTAssertEqual(status, "Open in a Fold to see this page.")
             XCTAssertTrue(fakeAI.requests.isEmpty, "No model request for a page with no text")
             XCTAssertTrue(driver.findView(identifier: "aere.aiLabel", in: window)?.isHidden ?? true)
         }
@@ -914,7 +914,7 @@ final class LinksAIE2ETests: AereE2ETestCase {
             let controller = try alStart()
             controller.previewFromMenu(fixtureURL("/pv/image"), tabID: nil)
             let shown = await waitForPreviewCard(controller, state: "needsPeek")
-            XCTAssertTrue(shown, "An image or download says: open it in Peek")
+            XCTAssertTrue(shown, "An image or download says: open it in Fold")
             XCTAssertTrue(fakeAI.requests.isEmpty)
         }
         try await scenario("AdversarialLinksAIE2ETests.testIncognitoFetchesNothingAndShowsNoCard") {

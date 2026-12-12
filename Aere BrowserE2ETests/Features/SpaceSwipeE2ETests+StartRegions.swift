@@ -336,9 +336,9 @@ extension SpaceSwipeE2ETests {
         XCTAssertNil(browser.swipeStartRegion(at: easelPoint))
         var claimed = browser.spaceSwipe.claimedEvents
         gesture(window, from: windowPoint(browser, easelPoint), step: -20, steps: 8)
-        XCTAssertEqual(browser.spaceSwipe.claimedEvents, claimed, "Easel: no events used")
+        XCTAssertEqual(browser.spaceSwipe.claimedEvents, claimed, "Sketchbook: no events used")
         XCTAssertEqual(browser.currentSpaceID, space.id)
-        XCTAssertNotEqual(canvas.scroll, panBefore, "the Easel panned with the gesture")
+        XCTAssertNotEqual(canvas.scroll, panBefore, "the Sketchbook panned with the gesture")
 
         // A Note.
         let noteID = try XCTUnwrap(browser.newNote())
@@ -365,7 +365,7 @@ extension SpaceSwipeE2ETests {
             gesture(window, from: windowPoint(browser, point), step: -20, steps: 8)
             XCTAssertEqual(browser.currentSpaceID, all[0].id)
         }
-        XCTAssertEqual(browser.spaceSwipe.claimedEvents, claimed, "Peek: no events used from the card, the edge or the sidebar")
+        XCTAssertEqual(browser.spaceSwipe.claimedEvents, claimed, "Fold: no events used from the card, the edge or the sidebar")
         browser.dismissOverlay()
         browser.showProfileSwitcher()
         gesture(window, from: windowPoint(browser, NSPoint(x: 3, y: browser.rootView.bounds.midY)), step: -20, steps: 8)

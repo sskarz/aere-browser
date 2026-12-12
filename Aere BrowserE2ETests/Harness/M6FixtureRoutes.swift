@@ -63,10 +63,10 @@ extension LocalHTTPFixtureServer {
         // that its own script ran; the marker, background probe and zap banner are what Boosts change.
         case "/boost-target":
             return .html("""
-            <!doctype html><html><head><meta charset="utf-8"><title>Boost Target</title>
+            <!doctype html><html><head><meta charset="utf-8"><title>Touch-up Target</title>
             <style>#zap-me { padding: 24px; margin: 12px 0; background: #eee; font: 20px sans-serif; }</style></head>
             <body>
-              <h1 id="boost-heading">Boost Target</h1>
+              <h1 id="boost-heading">Touch-up Target</h1>
               <div id="load-token">\(token)</div>
               <div id="boost-marker" data-boosted="no">Original Text</div>
               <div id="zap-me">ZAP-ME-BANNER</div>
@@ -88,7 +88,7 @@ extension LocalHTTPFixtureServer {
             """)
         // E22 — Easel clip targets: two pages with distinct titles and a big coloured block for the snapshot.
         case "/easel-clip-target", "/easel-clip-other":
-            let title = request.path == "/easel-clip-target" ? "Easel Clip Target" : "Easel Clip Other"
+            let title = request.path == "/easel-clip-target" ? "Sketchbook Clip Target" : "Sketchbook Clip Other"
             return .html("""
             <!doctype html><html><head><meta charset="utf-8"><title>\(title)</title></head>
             <body style="margin:0"><div style="height:220px;background:rgb(30,90,200);color:white;font:32px sans-serif;

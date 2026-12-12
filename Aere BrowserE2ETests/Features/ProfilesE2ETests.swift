@@ -647,7 +647,7 @@ final class ProfilesE2ETests: AereE2ETestCase {
         let deleted = expectation(description: "deleted")
         try workspace.deleteProfile(made.profile.id) { _ in deleted.fulfill() }
         await fulfillment(of: [deleted], timeout: 20)
-        XCTAssertNil(browser.peek, "The Peek went with its profile")
+        XCTAssertNil(browser.peek, "The Fold went with its profile")
         XCTAssertEqual(browser.currentSpaceID, personal.id)
         XCTAssertFalse(app.engine.downloads.items.contains { $0.profile?.id == made.profile.id })
         XCTAssertTrue((app.engine as? WebKitTabEngine)?.openTabs.allSatisfy { $0.profile.id != made.profile.id } ?? false,
@@ -703,7 +703,7 @@ final class ProfilesE2ETests: AereE2ETestCase {
         try workspace.updateSpace(space.id, name: "Drawings", theme: .blue, profileID: made.profile.id)
         images.drain()
         XCTAssertEqual(try item(easel.id).profileID, made.profile.id)
-        XCTAssertEqual(images.fileNames(profileID: made.profile.id, easelID: easel.id), [name], "The picture follows its Easel")
+        XCTAssertEqual(images.fileNames(profileID: made.profile.id, easelID: easel.id), [name], "The picture follows its Sketchbook")
         XCTAssertTrue(images.fileNames(profileID: oldProfile, easelID: easel.id).isEmpty)
         XCTAssertNotNil(images.url(profileID: made.profile.id, easelID: easel.id, fileName: name))
     }
@@ -941,45 +941,45 @@ final class ProfilesE2ETests: AereE2ETestCase {
 
         workspace.boosts.save(origin: origin, profileID: personal.profileID,
                               css: "#computed-bg { background-color: rgb(1, 2, 3); }",
-                              js: "document.getElementById('boost-marker').textContent = 'Personal Boost'; window.personalBoost = 1;")
+                              js: "document.getElementById('boost-marker').textContent = 'Personal Touch-up'; window.personalBoost = 1;")
         let personalTab = browser.openTab(url: fixtureURL("/boost-target"))
-        let personalLoaded = await waitForLoad(of: personalTab, title: "Boost Target")
+        let personalLoaded = await waitForLoad(of: personalTab, title: "Touch-up Target")
         XCTAssertTrue(personalLoaded)
         let personalBoosted = await waitUntilAsync {
-            ((try? await self.jsString(marker, in: personalTab)) ?? nil) == "Personal Boost"
+            ((try? await self.jsString(marker, in: personalTab)) ?? nil) == "Personal Touch-up"
         }
-        XCTAssertTrue(personalBoosted, "Personal's Boost runs in Personal")
+        XCTAssertTrue(personalBoosted, "Personal's Touch-up runs in Personal")
         let personalBackground = try await jsString(background, in: personalTab)
         XCTAssertEqual(personalBackground, "rgb(1, 2, 3)")
 
         browser.switchToSpace(work.id)
         let workTab = browser.openTab(url: fixtureURL("/boost-target"))
-        let workLoaded = await waitForLoad(of: workTab, title: "Boost Target")
+        let workLoaded = await waitForLoad(of: workTab, title: "Touch-up Target")
         XCTAssertTrue(workLoaded)
         try await Task.sleep(for: .milliseconds(300))
         let workMarker = try await jsString(marker, in: workTab)
-        XCTAssertEqual(workMarker, "Original Text", "Personal's Boost doesn't leak into Work")
+        XCTAssertEqual(workMarker, "Original Text", "Personal's Touch-up doesn't leak into Work")
         let workBackground = try await jsString(background, in: workTab)
         XCTAssertNotEqual(workBackground, "rgb(1, 2, 3)")
 
         // Work's own Boost for the same origin applies live to Work's open page and nowhere else.
         workspace.boosts.save(origin: origin, profileID: workProfile.id,
                               css: "#computed-bg { background-color: rgb(4, 5, 6); }",
-                              js: "document.getElementById('boost-marker').textContent = 'Work Boost';")
+                              js: "document.getElementById('boost-marker').textContent = 'Work Touch-up';")
         try await reloadPageAndWait(workTab)
-        let workBoosted = await waitUntilAsync { ((try? await self.jsString(marker, in: workTab)) ?? nil) == "Work Boost" }
+        let workBoosted = await waitUntilAsync { ((try? await self.jsString(marker, in: workTab)) ?? nil) == "Work Touch-up" }
         XCTAssertTrue(workBoosted)
         let workBackgroundAfter = try await jsString(background, in: workTab)
         XCTAssertEqual(workBackgroundAfter, "rgb(4, 5, 6)")
         let leaked = try await webView(of: workTab).evaluateJavaScript("typeof window.personalBoost", in: nil,
                                                                        contentWorld: BoostScripts.world) as? String
-        XCTAssertEqual(leaked, "undefined", "Work's Boost world never ran Personal's script")
+        XCTAssertEqual(leaked, "undefined", "Work's Touch-up world never ran Personal's script")
 
         try await reloadPageAndWait(personalTab)
         let personalStill = await waitUntilAsync {
-            ((try? await self.jsString(marker, in: personalTab)) ?? nil) == "Personal Boost"
+            ((try? await self.jsString(marker, in: personalTab)) ?? nil) == "Personal Touch-up"
         }
-        XCTAssertTrue(personalStill, "Personal keeps its own Boost")
+        XCTAssertTrue(personalStill, "Personal keeps its own Touch-up")
         XCTAssertEqual(workspace.boosts.boosts(for: workProfile.id).count, 1)
         XCTAssertEqual(workspace.boosts.boosts(for: personal.profileID).count, 1)
     }
@@ -1031,21 +1031,21 @@ final class ProfilesE2ETests: AereE2ETestCase {
         _ = try await openTabAndWait(fixtureURL("/cookie-set?name=sso&val=work99"))
         browser.showPeek(fixtureURL("/peek-target"))
         let workPeek = try XCTUnwrap(browser.peek)
-        let workLoaded = await waitForLoad(of: workPeek.tab, title: "Peek Target")
+        let workLoaded = await waitForLoad(of: workPeek.tab, title: "Fold Target")
         XCTAssertTrue(workLoaded)
         XCTAssertEqual(workPeek.tab.profile, workProfile.tabProfile)
         let workCookie = try await text("#peek-cookie", in: workPeek.tab)
-        XCTAssertTrue(workCookie?.contains("sso=work99") == true, "Work Peek cookie: \(workCookie ?? "nil")")
+        XCTAssertTrue(workCookie?.contains("sso=work99") == true, "Work Fold cookie: \(workCookie ?? "nil")")
         browser.dismissOverlay()
 
         browser.switchToSpace(personal.id)
         browser.showPeek(fixtureURL("/peek-target"))
         let personalPeek = try XCTUnwrap(browser.peek)
-        let personalLoaded = await waitForLoad(of: personalPeek.tab, title: "Peek Target")
+        let personalLoaded = await waitForLoad(of: personalPeek.tab, title: "Fold Target")
         XCTAssertTrue(personalLoaded)
         XCTAssertNotEqual(personalPeek.tab.profile.id, workProfile.id)
         let personalCookie = try await text("#peek-cookie", in: personalPeek.tab)
-        XCTAssertFalse(personalCookie?.contains("sso=") == true, "Personal Peek cookie: \(personalCookie ?? "nil")")
+        XCTAssertFalse(personalCookie?.contains("sso=") == true, "Personal Fold cookie: \(personalCookie ?? "nil")")
         browser.dismissOverlay()
     }
 

@@ -128,7 +128,7 @@ nonisolated enum BoostScripts {
         \(js)
             })();
           } catch (error) {
-            console.error('Aere Boost failed:', error);
+            console.error('Aere Touch-up failed:', error);
           }
         })();
         """

@@ -417,7 +417,7 @@ extension HighlightsE2ETests {
             expectEqual(try await stored(tabA).count, 0)
         }
 
-        try await scenario("A Peek of the same page: highlight in the Peek, the Highlights action targets it") {
+        try await scenario("A Fold of the same page: highlight in the Fold, the Highlights action targets it") {
             let browser = try browser
             browser.showPeek(url)
             expect(await waitUntil(timeout: 4) { browser.peek != nil })
@@ -430,7 +430,7 @@ extension HighlightsE2ETests {
             expect(await waitUntil(timeout: 4) { self.records(peekTab, url: url).count == 1 })
             let made = try XCTUnwrap(records(peekTab, url: url).first)
             expect(await waitUntilAsync { await self.found(peekTab) == [made.id.uuidString] }, "\(await status(peekTab))")
-            expect(await waitUntilAsync { await self.found(pageA) == [made.id.uuidString] }, "The tab under the Peek shows it too")
+            expect(await waitUntilAsync { await self.found(pageA) == [made.id.uuidString] }, "The tab under the Fold shows it too")
             let menu = try pageMenu(for: peekTab, in: browser)
             XCTAssertNotNil(menu.item(withIdentifier: "aere.menu.showHighlights"))
             BrowserWindowController.showHighlights(in: browser)
@@ -486,7 +486,7 @@ extension HighlightsE2ETests {
             XCTAssertNotNil(easelTitle)
         }
 
-        try await scenario("A private window: Note and Easel refused, and closing it drops its highlights from memory") {
+        try await scenario("A private window: Note and Sketchbook refused, and closing it drops its highlights from memory") {
             let incognito = AereAppController.shared.openIncognitoWindow()
             let privateTab = try XCTUnwrap(incognito.openTab(url: fixtureURL("/hl/qa/blocks")) as? WebKitTab)
             expect(await waitForLoad(of: privateTab))

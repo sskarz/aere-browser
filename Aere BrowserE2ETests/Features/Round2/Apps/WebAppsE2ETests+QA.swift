@@ -188,7 +188,7 @@ extension WebAppsE2ETests {
             XCTAssertEqual(center.windows.count, 1, "No stray window")
         }
 
-        scenario("an Easel in front: Add to Dock isn't offered and does nothing") {
+        scenario("a Sketchbook in front: Add to Dock isn't offered and does nothing") {
             XCTAssertTrue(driver.pressElement(identifier: "aere.newEaselButton", in: window))
             XCTAssertFalse(browser.availableCommands.contains(.addToDock))
             browser.run(.addToDock)

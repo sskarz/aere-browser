@@ -1009,7 +1009,7 @@ final class ContentBlockingE2ETests: AereE2ETestCase {
 
     private func openTarget(secondary: Bool = false) async throws -> BrowserTabHandle {
         let tab = try browser.openTab(url: fixtureURL("/boost-target", secondary: secondary))
-        let loaded = await waitForLoad(of: tab, title: "Boost Target")
+        let loaded = await waitForLoad(of: tab, title: "Touch-up Target")
         XCTAssertTrue(loaded)
         return tab
     }
@@ -1031,7 +1031,7 @@ final class ContentBlockingE2ETests: AereE2ETestCase {
         let browser = try browser
         let tab = try XCTUnwrap(browser.selectedTab)
         try choosePageMenuItem("aere.menu.boostSite", for: tab, in: browser)
-        XCTAssertNotNil(driver.findView(identifier: "aere.boostsEditor", in: window), "The Boost editor opens")
+        XCTAssertNotNil(driver.findView(identifier: "aere.boostsEditor", in: window), "The Touch-up editor opens")
     }
 
     private func saveBoost(css: String, js: String, in window: NSWindow) throws {
@@ -1069,13 +1069,13 @@ final class ContentBlockingE2ETests: AereE2ETestCase {
             let background = try? await self.background(of: tab)
             return marker == "yes" && background == "rgb(1, 2, 3)"
         }
-        XCTAssertTrue(live, "The Boost applies to the open page")
+        XCTAssertTrue(live, "The Touch-up applies to the open page")
         XCTAssertGreaterThan(services.userScriptRebuilds, rebuilds, "The user scripts were rebuilt")
 
         // World isolation, both ways.
-        assertEqual(try await text("#secret-out", in: tab), "undefined", "A Boost can't see page globals")
+        assertEqual(try await text("#secret-out", in: tab), "undefined", "A Touch-up can't see page globals")
         assertEqual(try await pageValue("typeof window.boostOnly", in: tab) as? String, "undefined",
-                       "The page can't see Boost globals")
+                       "The page can't see Touch-up globals")
         assertEqual(try await boostWorldValue("typeof window.boostOnly", in: tab) as? String, "number")
 
         // Reload: the user scripts do it again (CSS at document start, JS at document end).
@@ -1102,7 +1102,7 @@ final class ContentBlockingE2ETests: AereE2ETestCase {
         // Toggle off in the editor: the style goes away live, and a reload runs nothing.
         try openEditor(in: window)
         XCTAssertFalse(try XCTUnwrap(driver.findView(identifier: "aere.boostsDeleteButton", in: window)).isHidden)
-        XCTAssertEqual(try textField("aere.boostsCSSInput", in: window).stringValue, boostCSS, "The editor shows the Boost")
+        XCTAssertEqual(try textField("aere.boostsCSSInput", in: window).stringValue, boostCSS, "The editor shows the Touch-up")
         XCTAssertTrue(driver.pressElement(identifier: "aere.boostsToggle", in: window))
         XCTAssertFalse(try toggle("aere.boostsToggle", in: window).isOn)
         let styleGone = await waitUntilAsync { (try? await self.background(of: tab)) != "rgb(1, 2, 3)" }
@@ -1135,7 +1135,7 @@ final class ContentBlockingE2ETests: AereE2ETestCase {
 
         // localhost is a different origin from 127.0.0.1: nothing runs there.
         let secondary = try await openTarget(secondary: true)
-        assertEqual(try await marker(of: secondary), "no", "127.0.0.1's Boost doesn't run on localhost")
+        assertEqual(try await marker(of: secondary), "no", "127.0.0.1's Touch-up doesn't run on localhost")
         assertNotEqual(try await background(of: secondary), "rgb(1, 2, 3)")
 
         // A second Boost, for localhost: CSS only.
@@ -1158,7 +1158,7 @@ final class ContentBlockingE2ETests: AereE2ETestCase {
         XCTAssertEqual(workspace.boosts.boosts(for: profileID).map(\.origin),
                        [try XCTUnwrap(Workspace.origin(of: fixtureURL("/", secondary: true)))])
         try await reloadAndWait(secondary)
-        assertEqual(try await background(of: secondary), "rgb(4, 5, 6)", "The other Boost is untouched")
+        assertEqual(try await background(of: secondary), "rgb(4, 5, 6)", "The other Touch-up is untouched")
         let store = try XCTUnwrap(app.store)
         let storedOne = await waitUntilAsync { await store.storedBoosts().count == 1 }
         XCTAssertTrue(storedOne, "Deleted from the boosts table")
@@ -1167,7 +1167,7 @@ final class ContentBlockingE2ETests: AereE2ETestCase {
         browser.selectTab(id: primary.id)
         try saveBoost(css: boostCSS, js: "this is not javascript {{{", in: window)
         try await reloadAndWait(primary)
-        XCTAssertEqual(primary.state.title, "Boost Target")
+        XCTAssertEqual(primary.state.title, "Touch-up Target")
         assertEqual(try await text("#page-script-ran", in: primary), "yes")
         assertEqual(try await background(of: primary), "rgb(1, 2, 3)", "The CSS is a separate script")
         assertEqual(try await marker(of: primary), "no")
@@ -1220,7 +1220,7 @@ final class ContentBlockingE2ETests: AereE2ETestCase {
         try await reloadAndWait(tab)
         let display = try await pageValue("getComputedStyle(document.getElementById('zap-me')).display", in: tab) as? String
         XCTAssertEqual(display, "none", "Still hidden after a reload")
-        assertEqual(try await text("#boost-heading", in: tab), "Boost Target", "Only the clicked element went")
+        assertEqual(try await text("#boost-heading", in: tab), "Touch-up Target", "Only the clicked element went")
     }
 
     // MARK: - From AdversarialLimitsE2ETests
@@ -1251,7 +1251,7 @@ final class ContentBlockingE2ETests: AereE2ETestCase {
         browser.workspace.boosts.save(origin: origin, profileID: profileID, css: css, js: js)
         let saveTime = Date().timeIntervalSince(start)
         let tab = browser.openTab(url: fixtureURL("/boost-target"))
-        let loaded = await waitForLoad(of: tab, title: "Boost Target")
+        let loaded = await waitForLoad(of: tab, title: "Touch-up Target")
         XCTAssertTrue(loaded)
         let loadTime = Date().timeIntervalSince(start) - saveTime
         print("M7-METRIC boost1MB save=\(String(format: "%.3f", saveTime))s load=\(String(format: "%.3f", loadTime))s")

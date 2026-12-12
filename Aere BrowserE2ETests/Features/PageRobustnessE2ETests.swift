@@ -670,7 +670,7 @@ final class PageRobustnessE2ETests: AereE2ETestCase {
         XCTAssertEqual(refused.count, 8)
         app.handleExternalURLs(refused)
         XCTAssertEqual(app.refusedExternalURLs, refused)
-        XCTAssertTrue(app.littleArcControllers.isEmpty, "Nothing opened in Little Arc")
+        XCTAssertTrue(app.littleArcControllers.isEmpty, "Nothing opened in Paper Plane")
         XCTAssertEqual(browser.tabs.count, tabsBefore, "Nothing opened as a tab")
         XCTAssertTrue(try XCTUnwrap(browser.engine as? WebKitTabEngine).externallyOpenedURLs.isEmpty, "Nothing handed to other apps")
 
@@ -678,7 +678,7 @@ final class PageRobustnessE2ETests: AereE2ETestCase {
         let accepted = fixtureURL("/page-a?title=External&pad=\(String(repeating: "z", count: 64 * 1024))")
         app.handleExternalURLs([accepted])
         let opened = await waitUntil { app.littleArcControllers.first?.tab.state.title == "External" }
-        XCTAssertTrue(opened, "http(s) links open in Little Arc")
+        XCTAssertTrue(opened, "http(s) links open in Paper Plane")
         XCTAssertEqual(app.refusedExternalURLs.count, 8)
     }
 
@@ -715,7 +715,7 @@ final class PageRobustnessE2ETests: AereE2ETestCase {
         let opened = await waitUntil { browser.tabs.contains { $0.state.title == "Local Defense" } }
         XCTAssertTrue(opened, "The HTML file opened as a tab and loaded")
         XCTAssertEqual(browser.tabs.count, tabsBefore + 1)
-        XCTAssertTrue(app.littleArcControllers.isEmpty, "Never Little Arc")
+        XCTAssertTrue(app.littleArcControllers.isEmpty, "Never Paper Plane")
         let tab = try XCTUnwrap(browser.tabs.first { $0.state.title == "Local Defense" })
         XCTAssertEqual(tab.state.url?.isFileURL, true)
         let web = try webView(of: tab)
