@@ -8,7 +8,7 @@
 //    `aere.settings.agents.detectStatus`         value: idle | checking | done | shellFailed
 //    `aere.settings.agents.detected.<name>`      one per program; accessibility value "found:<path>" / "missing" /
 //                                                "checking" / "unknown" (not looked yet)
-//    `aere.settings.agents.detectNote`           why the login shell is asked, and the Gemini rule
+//    `aere.settings.agents.detectNote`           why the login shell is asked
 //  Detection runs only while the page is in a window and the master switch is on (the page calls `setAgentsOn`), once
 //  per show and again after 30 s or on the button; a result that arrives after the switch went off is dropped.
 //
@@ -22,7 +22,7 @@ final class AgentsInstalledSection: AgentsSectionView {
     enum Phase: String { case idle, checking, done, shellFailed }
 
     static let displayNames = [
-        "claude": "Claude Code", "codex": "Codex", "gemini": "Gemini CLI", "copilot": "GitHub Copilot CLI",
+        "claude": "Claude Code", "codex": "Codex", "agy": "Antigravity", "copilot": "GitHub Copilot CLI",
         "claude-agent-acp": "Claude (ACP adapter)", "codex-acp": "Codex (ACP adapter)",
     ]
     /// A result older than this is looked for again when the page is shown.
@@ -34,8 +34,8 @@ final class AgentsInstalledSection: AgentsSectionView {
     private var generation = 0
     let refreshButton: ScribbleNSButton
     let statusLabel = AgentsLayout.valueLabel()
-    let noteLabel = ScribbleLabels.body("Aere asks your login shell where these programs are, so what you installed in a terminal is found. "
-                                        + "Gemini CLI connects with an API key only: Aere never starts it with a personal Google sign-in.",
+    let noteLabel = ScribbleLabels.body("Aere asks your login shell where these programs are, and looks in the usual install folders too, "
+                                        + "so what you installed in a terminal is found.",
                                         size: 11.5, swatch: .inkSecondary)
     private var nameLabels: [String: NSTextField] = [:]
     private(set) var rowLabels: [String: AgentsValueLabel] = [:]
@@ -119,7 +119,6 @@ final class AgentsInstalledSection: AgentsSectionView {
         statusLabel.expose(value: phase.rawValue)
         for name in AgentDetector.programNames {
             guard let label = rowLabels[name] else { continue }
-            let suffix = name == "gemini" ? " · API key only" : ""
             var text: String
             var value: String
             if phase == .checking {
@@ -136,7 +135,7 @@ final class AgentsInstalledSection: AgentsSectionView {
             } else {
                 text = "—"; value = "unknown"
             }
-            label.stringValue = text + suffix
+            label.stringValue = text
             label.expose(value: value)
         }
         relayout()

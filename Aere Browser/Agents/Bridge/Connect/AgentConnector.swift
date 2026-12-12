@@ -3,7 +3,7 @@
 //  Aere Browser
 //
 //  (M18 Phase 3, connect-setup) The one-click setup behind Settings ▸ Agents ▸ Connect (`AgentConnecting`). It adds
-//  `aere mcp` to Claude Code (through its own `claude mcp add`), Codex (`~/.codex/config.toml`), Gemini CLI
+//  `aere mcp` to Claude Code (through its own `claude mcp add`), Codex (`~/.codex/config.toml`), Gemini CLI (no longer listed)
 //  (`~/.gemini/settings.json`), Antigravity (`~/.gemini/config/mcp_config.json`) and Cursor (`~/.cursor/mcp.json`),
 //  after a preview, keeping everything else in those files byte for byte.
 //
@@ -231,8 +231,9 @@ final class AgentConnector: AgentConnecting {
         switch target {
         case .claudeCode: ".claude/skills/aere"
         case .codex: ".agents/skills/aere"
-        case .geminiCLI: ".gemini/skills/aere"
-        case .antigravity, .cursor: nil
+        // Antigravity's CLI and app both read skills from ~/.gemini/skills (the folder Gemini CLI used).
+        case .geminiCLI, .antigravity: ".gemini/skills/aere"
+        case .cursor: nil
         }
     }
 
@@ -298,8 +299,12 @@ final class AgentConnector: AgentConnecting {
                 installed = AgentConnectFiles.exists(home.appendingPathComponent(".gemini"))
                 connected = fileConnected(target, home: home, helper: helper, known: known[target] ?? [])
             case .antigravity:
+                // The app (~/.gemini/antigravity), the CLI (~/.gemini/antigravity-cli, `agy` in ~/.local/bin), their
+                // shared config, or the copy Aere installed for the Agent pane.
                 installed = AgentConnectFiles.exists(home.appendingPathComponent(".gemini/config"))
                     || AgentConnectFiles.exists(home.appendingPathComponent(".gemini/antigravity"))
+                    || AgentConnectFiles.exists(home.appendingPathComponent(".gemini/antigravity-cli"))
+                    || AgentConnectFiles.exists(home.appendingPathComponent(".local/bin/agy"))
                 connected = fileConnected(target, home: home, helper: helper, known: known[target] ?? [])
             case .cursor:
                 installed = AgentConnectFiles.exists(home.appendingPathComponent(".cursor"))
@@ -350,7 +355,8 @@ final class AgentConnector: AgentConnecting {
         if target == .codex {
             return try planTOML(file: file, data: data, fingerprint: fingerprint, helper: helper, token: token, known: known)
         }
-        return try planJSON(file: file, data: data, fingerprint: fingerprint, helper: helper, token: token, known: known)
+        return try planJSON(file: file, data: data, fingerprint: fingerprint, helper: helper, token: token, known: known,
+                            blankIsNew: target == .antigravity)
     }
 
     private nonisolated static func refused(_ file: URL, _ reason: String) -> AgentError {
@@ -363,10 +369,15 @@ final class AgentConnector: AgentConnecting {
     }
 
     private nonisolated static func planJSON(file: URL, data: Data?, fingerprint: String, helper: String, token: String,
-                                             known: Set<String>) throws -> Plan {
+                                             known: Set<String>, blankIsNew: Bool = false) throws -> Plan {
         let entry = "\"aere\": { \"command\": \(AgentConnectJSON.quoted(helper)), \"args\": [\"mcp\"], "
             + "\"env\": { \"\(AgentClientTokens.environmentName)\": \(AgentConnectJSON.quoted(keyPlaceholder)) } }"
-        guard let data else {
+        // (Antigravity, beta 21) Antigravity itself leaves ~/.gemini/config/mcp_config.json at 0 bytes: for that file only,
+        // empty or whitespace means "no servers yet" and gets the content of a new file. Every other agent's blank file
+        // is still refused untouched (it may be a config cut short).
+        let isBlank = blankIsNew && (data.map { String(decoding: $0, as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? false)
+        guard let data, !isBlank else {
             return Plan(file: file, fingerprint: fingerprint, connected: false,
                         newData: AgentConnectJSON.newFile(helper: helper, token: token),
                         changeText: "\(file.path) (new file)\n+ \"mcpServers\": { \(entry) }")

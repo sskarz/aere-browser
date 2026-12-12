@@ -217,7 +217,7 @@ final class AgentPaneController {
         if !AereSettings.shared.agentsEnabled {
             pane.mode = .unavailable
             pane.offersTurnOn = true
-            pane.unavailableLabel.stringValue = "Agents are switched off. Turn them on to chat with a coding agent (Claude Code, Codex, Gemini CLI or Copilot) here. It's the same switch as Settings ▸ Agents ▸ Let coding agents use Aere."
+            pane.unavailableLabel.stringValue = "Agents are switched off. Turn them on to chat with a coding agent (Claude Code, Codex, Antigravity or Copilot) here. It's the same switch as Settings ▸ Agents ▸ Let coding agents use Aere."
             pane.titleLabel.stringValue = "Agent"
             pane.statusLabel.stringValue = "off"
             pane.setExternalRows([])
@@ -381,7 +381,7 @@ final class AgentPaneController {
             if let now, now.isAvailable {
                 self.startChat(now)
             } else if let now, !now.needsSetup, let reason = now.unavailableReason {
-                // Installed, but something only the person can give is still missing (Gemini's API key).
+                // Installed, but something only the person can give is still missing.
                 self.view?.setChoiceNote(choice.kind, "\(choice.displayName) is installed. \(reason).", buttonEnabled: false)
                 self.refreshPhase()
             } else {

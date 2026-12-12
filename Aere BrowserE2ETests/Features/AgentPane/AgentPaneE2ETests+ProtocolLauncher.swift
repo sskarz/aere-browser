@@ -27,8 +27,9 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(codex.arguments, ["app-server"])
         XCTAssertEqual(codex.protocolKind, .codexAppServer)
 
+        // A plan that delivers a key (none does today; the mechanism stays) puts it in the environment only.
         let secret = "AIzaSy-test-secret-value"
-        let gemini = try AgentPaneLauncher.launch(plan: plan(.gemini, "gemini", ["--acp"], key: "GEMINI_API_KEY"), credential: secret, workingDirectory: folder)
+        let gemini = try AgentPaneLauncher.launch(plan: plan(.antigravity, "keyed-agent", ["--acp"], key: "GEMINI_API_KEY"), credential: secret, workingDirectory: folder)
         XCTAssertEqual(gemini.arguments, ["--acp"])
         XCTAssertEqual(gemini.environment["GEMINI_API_KEY"], secret)
         XCTAssertFalse(gemini.arguments.joined().contains(secret), "never in the arguments")
@@ -43,6 +44,11 @@ extension AgentPaneE2ETests {
         XCTAssertNil(own.environment["ANTHROPIC_API_KEY"], "Claude uses its own login")
         let copilot = try AgentPaneLauncher.launch(plan: plan(.copilot, "copilot", ["--acp", "--stdio"]), credential: nil, workingDirectory: folder)
         XCTAssertEqual(copilot.arguments, ["--acp", "--stdio"])
+        // Antigravity: `agy acp`, its own Google sign-in, no key of any kind.
+        let agy = try AgentPaneLauncher.launch(plan: plan(.antigravity, "agy", AgentAntigravityRuntime.acpArguments), credential: nil, workingDirectory: folder)
+        XCTAssertEqual(agy.arguments, ["acp"])
+        XCTAssertEqual(agy.executable.path, "/usr/local/bin/agy")
+        XCTAssertNil(agy.environment["GEMINI_API_KEY"])
     }
 
     func testTemporaryWorkingFolderIsPrivateAndRemovedOnClose() async throws {
@@ -71,7 +77,7 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(chosen, project, "a picked folder is used as is and never removed")
     }
 
-    func testGeminiWithoutAKeyIsNotSignedInAndMakeClientThrowsWhenNotInstalled() async throws {
+    func testMakeClientThrowsWhenNotInstalledAndTheTestLaunchWins() async throws {
         AgentPaneLauncher.shared.resetForTests()
         addTeardownBlock { MainActor.assumeIsolated { AgentPaneLauncher.shared.resetForTests() } }
         XCTAssertThrowsError(try AgentPaneLauncher.shared.makeClient(for: .copilot, model: nil, projectFolder: nil)) { error in
@@ -81,7 +87,7 @@ extension AgentPaneE2ETests {
         let scratch = try makeScratch()
         let launch = try fakeLaunch(scratch: scratch)
         AgentPaneServices.testLaunchOverride = { _ in launch }
-        let client = try AgentPaneLauncher.shared.makeClient(for: .gemini, model: nil, projectFolder: nil)
+        let client = try AgentPaneLauncher.shared.makeClient(for: .antigravity, model: nil, projectFolder: nil)
         let info = try await client.start()
         XCTAssertEqual(info.name, "Fake ACP Agent")
         await client.close()

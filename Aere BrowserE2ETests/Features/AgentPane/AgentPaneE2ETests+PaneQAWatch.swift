@@ -193,7 +193,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(panePressShortcut(in: window))
         let provider = try XCTUnwrap(AgentServices.shared.sessions)
         var sessions: [AgentSession] = []
-        for name in ["Claude Code", "Codex", "Gemini CLI"] {
+        for name in ["Claude Code", "Codex", "Antigravity"] {
             let handle = try await provider.openSession(for: .test(name))
             let session = try XCTUnwrap(handle as? AgentSession)
             sessions.append(session)

@@ -120,42 +120,42 @@ extension AgentPaneE2ETests {
     /// own folder, keeps npm's cache there too, and says what it's doing in plain words. Nothing lands outside the folder.
     func testInstallWithoutNodeGetsAereOwnVerifiedNodeThenTheAgent() async throws {
         let root = try adapterRoot()
-        let (archive, hash) = try fakeNodeArchive(program: "gemini")
+        let (archive, hash) = try fakeNodeArchive(program: "copilot")
         AgentNodeRuntime.sourceOverride = .init(url: archive, sha256: hash)
         addTeardownBlock { AgentNodeRuntime.sourceOverride = nil }
         XCTAssertNil(AgentNodeRuntime.installedBin())
 
         let lines = Lines()
-        let path = try await AgentAdapterInstaller.install(.gemini, loginPath: "/nonexistent-folder", progress: { lines.add($0) })
-        XCTAssertEqual(path, root.appendingPathComponent("node_modules/.bin/gemini").path)
+        let path = try await AgentAdapterInstaller.install(.copilot, loginPath: "/nonexistent-folder", progress: { lines.add($0) })
+        XCTAssertEqual(path, root.appendingPathComponent("node_modules/.bin/copilot").path)
         let bin = try XCTUnwrap(AgentNodeRuntime.installedBin(), "Aere's own Node is in place")
         XCTAssertTrue(bin.hasPrefix(root.path + "/Node/node-v\(AgentNodeRuntime.version)-darwin-"), bin)
         let args = try String(contentsOf: root.appendingPathComponent("npm-args.txt"), encoding: .utf8)
         XCTAssertTrue(args.contains("--ignore-scripts"), args)
-        XCTAssertTrue(args.contains("@google/gemini-cli@0.73.0"), "pinned: \(args)")
+        XCTAssertTrue(args.contains("@github/copilot@1.0.125"), "pinned: \(args)")
         let npmPath = try String(contentsOf: root.appendingPathComponent("npm-path.txt"), encoding: .utf8)
         XCTAssertTrue(npmPath.hasPrefix(bin + ":"), "npm runs on Aere's Node: \(npmPath)")
         let cache = try String(contentsOf: root.appendingPathComponent("npm-cache.txt"), encoding: .utf8)
         XCTAssertTrue(cache.hasPrefix(root.path), "npm's cache stays in Aere's folder: \(cache)")
         XCTAssertTrue(lines.all.contains { $0.hasPrefix("Downloading Node.js") }, "\(lines.all)")
-        XCTAssertTrue(lines.all.contains { $0.hasPrefix("Installing Gemini CLI") }, "\(lines.all)")
+        XCTAssertTrue(lines.all.contains { $0.hasPrefix("Installing GitHub Copilot") }, "\(lines.all)")
         XCTAssertFalse(lines.all.joined().contains("npm"), "no tool names in the words people see: \(lines.all)")
         let leftovers = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("Node").path)
         XCTAssertFalse(leftovers.contains { $0.hasPrefix(".staging") }, "staging removed: \(leftovers)")
 
         // A program Aere installed runs with Aere's Node first on its PATH.
-        let plan = AgentPaneLauncher.Plan(kind: .gemini, protocolKind: .acp, executable: URL(fileURLWithPath: path),
-                                          arguments: ["--acp"], keyVariable: nil, loginPath: "/usr/bin:/bin")
+        let plan = AgentPaneLauncher.Plan(kind: .copilot, protocolKind: .acp, executable: URL(fileURLWithPath: path),
+                                          arguments: ["--acp", "--stdio"], keyVariable: nil, loginPath: "/usr/bin:/bin")
         let launch = try AgentPaneLauncher.launch(plan: plan, credential: nil, workingDirectory: root)
         XCTAssertTrue(launch.environment["PATH"]?.hasPrefix(bin + ":") ?? false, launch.environment["PATH"] ?? "")
         // The person's own program keeps their PATH as it is.
-        let own = AgentPaneLauncher.Plan(kind: .gemini, protocolKind: .acp, executable: URL(fileURLWithPath: "/opt/homebrew/bin/gemini"),
-                                         arguments: ["--acp"], keyVariable: nil, loginPath: "/usr/bin:/bin")
+        let own = AgentPaneLauncher.Plan(kind: .copilot, protocolKind: .acp, executable: URL(fileURLWithPath: "/opt/homebrew/bin/copilot"),
+                                         arguments: ["--acp", "--stdio"], keyVariable: nil, loginPath: "/usr/bin:/bin")
         XCTAssertEqual(try AgentPaneLauncher.launch(plan: own, credential: nil, workingDirectory: root).environment["PATH"], "/usr/bin:/bin")
 
-        // The choice is ready now (its key is the only thing left for Gemini).
+        // The choice is ready now.
         let found = detection([:])
-        XCTAssertEqual(AgentAdapterInstaller.programPath("gemini", found), path)
+        XCTAssertEqual(AgentAdapterInstaller.programPath("copilot", found), path)
     }
 
     /// A download that doesn't match the pinned hash is deleted and nothing is unpacked or run.
@@ -204,7 +204,7 @@ extension AgentPaneE2ETests {
     func testSignInCommandsPointAtAereOwnPrograms() throws {
         let root = try adapterRoot()
         XCTAssertNil(AgentAdapterInstaller.signInCommand(.codex), "nothing installed, nothing to open")
-        XCTAssertNil(AgentAdapterInstaller.signInCommand(.gemini), "Gemini signs in with a key in Settings")
+        XCTAssertNil(AgentAdapterInstaller.signInCommand(.antigravity), "no Antigravity anywhere, nothing to open")
         let bin = root.appendingPathComponent("node_modules/.bin", isDirectory: true)
         let sdk = root.appendingPathComponent("node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64", isDirectory: true)
         for folder in [bin, sdk] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
@@ -222,45 +222,45 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(opened.first?.1.last, "login")
     }
 
-    /// Gemini CLI isn't on this Mac: one press installs it with plain progress under the button; then the only thing
-    /// left (its API key) is said in one sentence.
+    /// Antigravity isn't on this Mac: one press installs it with plain progress under the button; then anything still
+    /// left is said in one sentence.
     func testPaneInstallsAMissingAgentWithProgressThenSaysWhatIsLeft() async throws {
         let rig = paneRig()
         rig.launcher.choiceList = [
             AgentPaneAgentChoice(kind: .claude, displayName: "Claude Code", isAvailable: true, unavailableReason: nil, models: []),
-            AgentPaneLauncher.installChoice(.gemini, "Gemini CLI"),
+            AgentPaneLauncher.installChoice(.antigravity, "Antigravity"),
         ]
-        rig.launcher.choiceAfterSetUp[.gemini] = AgentPaneAgentChoice(kind: .gemini, displayName: "Gemini CLI", isAvailable: false,
-                                                                     unavailableReason: "Add a Gemini API key in Settings ▸ AI Agents", models: [])
+        rig.launcher.choiceAfterSetUp[.antigravity] = AgentPaneAgentChoice(kind: .antigravity, displayName: "Antigravity", isAvailable: false,
+                                                                          unavailableReason: "Sign in to your Google account first", models: [])
         rig.launcher.setUpDelay = 0.9
-        rig.launcher.progressLines = ["Downloading Node.js, which it runs on… 40%", "Installing Gemini CLI… this can take a minute."]
+        rig.launcher.progressLines = ["Downloading Antigravity… 40%", "Unpacking Antigravity…"]
         let (controller, window) = try paneWindow()
         XCTAssertTrue(panePressShortcut(in: window))
         let pane = try paneView(controller)
         _ = await waitUntil(timeout: 3) { pane.chooserButtons.count == 2 }
-        let gemini = try XCTUnwrap(try paneFind("aere.agentPane.agent.gemini", in: window) as? ScribbleNSButton)
-        XCTAssertTrue(gemini.isEnabled, "a missing agent can be pressed to install it")
-        XCTAssertEqual(gemini.accessibilityValue() as? String, "needsSetup")
-        let reason = try XCTUnwrap(driver.findView(identifier: "aere.agentPane.agentReason.gemini", in: window) as? NSTextField)
+        let antigravity = try XCTUnwrap(try paneFind("aere.agentPane.agent.antigravity", in: window) as? ScribbleNSButton)
+        XCTAssertTrue(antigravity.isEnabled, "a missing agent can be pressed to install it")
+        XCTAssertEqual(antigravity.accessibilityValue() as? String, "needsSetup")
+        let reason = try XCTUnwrap(driver.findView(identifier: "aere.agentPane.agentReason.antigravity", in: window) as? NSTextField)
         XCTAssertTrue(reason.stringValue.contains("Press to install"), reason.stringValue)
         await paneSnapshot(window, "agent-pane-install-offer")
 
-        paneClick(gemini, in: window)
-        let downloading = await waitUntil(timeout: 3) { reason.stringValue.hasPrefix("Downloading Node.js") }
+        paneClick(antigravity, in: window)
+        let downloading = await waitUntil(timeout: 3) { reason.stringValue.hasPrefix("Downloading Antigravity") }
         XCTAssertTrue(downloading, reason.stringValue)
         await paneSnapshot(window, "agent-pane-install-progress")
-        let installing = await waitUntil(timeout: 3) { reason.stringValue.hasPrefix("Installing Gemini CLI") }
+        let installing = await waitUntil(timeout: 3) { reason.stringValue.hasPrefix("Unpacking Antigravity") }
         XCTAssertTrue(installing, reason.stringValue)
 
         // After setup the chooser rows are built again from the new list: look the note up afresh.
         func note() -> String {
-            (driver.findView(identifier: "aere.agentPane.agentReason.gemini", in: window) as? NSTextField)?.stringValue ?? ""
+            (driver.findView(identifier: "aere.agentPane.agentReason.antigravity", in: window) as? NSTextField)?.stringValue ?? ""
         }
         let left = await waitUntil(timeout: 5) { note().contains("is installed") }
         XCTAssertTrue(left, note())
-        XCTAssertTrue(note().contains("Gemini API key"), note())
-        XCTAssertNil(controller.agentPaneController.chat, "no chat without the key")
-        XCTAssertEqual(rig.launcher.setUps, [.gemini])
+        XCTAssertTrue(note().contains("Google account"), note())
+        XCTAssertNil(controller.agentPaneController.chat, "no chat while something is still missing")
+        XCTAssertEqual(rig.launcher.setUps, [.antigravity])
     }
 
     /// An agent Aere installed that isn't signed in: the pane opens its sign-in in Terminal and says so.

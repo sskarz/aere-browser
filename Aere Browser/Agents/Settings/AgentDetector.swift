@@ -3,12 +3,15 @@
 //  Aere Browser
 //
 //  (M18 Phase 4, settings-ui) Finds the coding-agent programs on this Mac for Settings ▸ Agents ▸ Installed agents:
-//  `claude`, `codex`, `gemini`, `copilot`, `claude-agent-acp`, `codex-acp`.
+//  `claude`, `codex`, `agy` (Antigravity), `copilot`, `claude-agent-acp`, `codex-acp`.
 //
 //  A Finder-launched app has launchd's short PATH, not the one the user's terminal has, so the search path is read from
 //  the user's LOGIN shell (`$SHELL -l -c 'printf "%s\n" "$PATH"'`, ≤ 5 s, killed after). Each program found is run once
 //  with `--version` (≤ 3 s, killed after; a program that hangs is still "found", just without a version). Everything
-//  runs off the main actor, the child processes write to a temp file (not a pipe: a grandchild that outlives its parent
+//  (Antigravity, beta 21) The folders installers put programs in (`~/.local/bin`, Homebrew's bin) are searched AFTER the
+//  login PATH too (`alsoSearched`): zsh's login shell (`-l -c`) never reads ~/.zshrc, so a PATH line an installer added
+//  only there was invisible, and Aere said a program the person had installed "isn't on this Mac".
+//  Everything runs off the main actor, the child processes write to a temp file (not a pipe: a grandchild that outlives its parent
 //  can't keep us waiting), and nothing here is called while the master switch is off (the page decides).
 //
 //  Tests inject the shell, HOME, extra environment and timeouts (`Environment`) and read `launchCount` to prove that no
@@ -43,7 +46,7 @@ nonisolated struct AgentDetection: Sendable, Equatable {
 }
 
 nonisolated enum AgentDetector {
-    static let programNames = ["claude", "codex", "gemini", "copilot", "claude-agent-acp", "codex-acp"]
+    static let programNames = ["claude", "codex", AgentAntigravityRuntime.programName, "copilot", "claude-agent-acp", "codex-acp"]
 
     struct Environment: Sendable {
         /// The login shell's path; nil → `$SHELL`, else /bin/zsh.
@@ -56,12 +59,17 @@ nonisolated enum AgentDetector {
         var checksVersions = true
         /// Searched when the login shell can't be read.
         var fallbackDirectories: [String]
+        /// Searched after the login PATH (or the fallback folders): where installers put programs even when the login
+        /// shell's PATH doesn't list them.
+        var alsoSearched: [String] = []
 
         /// The real environment (never used under the XCTest host: see `AgentSettingsHooks.detectorEnvironment`).
         static func current() -> Environment {
             let home = NSHomeDirectory()
             return Environment(shell: ProcessInfo.processInfo.environment["SHELL"], home: home,
-                               fallbackDirectories: ["/opt/homebrew/bin", "/usr/local/bin", home + "/.local/bin"])
+                               fallbackDirectories: ["/opt/homebrew/bin", "/usr/local/bin", home + "/.local/bin"],
+                               alsoSearched: AgentAntigravityRuntime.knownDirectories(home: home)
+                                   + [home + "/.npm-global/bin", home + "/.bun/bin", home + "/.volta/bin", home + "/bin"])
         }
     }
 
@@ -80,7 +88,7 @@ nonisolated enum AgentDetector {
 
     static func detect(_ environment: Environment) async -> AgentDetection {
         let (loginPath, problem) = await readLoginPath(environment)
-        let searchPath = loginPath ?? environment.fallbackDirectories.joined(separator: ":")
+        let searchPath = Self.searchPath(loginPath: loginPath, environment)
         let resolved = programNames.map { ($0, resolve($0, inPath: searchPath)) }
         var programs: [AgentDetectedProgram] = []
         await withTaskGroup(of: (Int, AgentDetectedProgram).self) { group in
@@ -105,6 +113,13 @@ nonisolated enum AgentDetector {
         return AgentDetection(programs: programs, loginPath: loginPath, shellProblem: problem)
     }
 
+    /// The login PATH (else the fallback folders), then `alsoSearched` folders it doesn't already list.
+    static func searchPath(loginPath: String?, _ environment: Environment) -> String {
+        var parts = (loginPath ?? environment.fallbackDirectories.joined(separator: ":")).split(separator: ":").map(String.init)
+        for directory in environment.alsoSearched where !parts.contains(directory) { parts.append(directory) }
+        return parts.joined(separator: ":")
+    }
+
     /// `$SHELL -l -c 'printf "%s\n" "$PATH"'`: the last non-empty line, or the reason it failed.
     static func readLoginPath(_ environment: Environment) async -> (String?, String?) {
         let shell = environment.shell.flatMap { $0.isEmpty ? nil : $0 } ?? "/bin/zsh"
@@ -117,6 +132,78 @@ nonisolated enum AgentDetector {
             .last { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
         guard let line else { return (nil, "Your shell didn't print a PATH.") }
         return (line.trimmingCharacters(in: .whitespaces), nil)
+    }
+
+    // MARK: The login environment (agents run with it, as in Terminal)
+
+    /// Printed before the environment so an rc file's banner never mixes into it.
+    static let environmentMarker = "__AERE_LOGIN_ENVIRONMENT__"
+    /// Shell-session bookkeeping that describes the shell that printed the list, not the person's setup.
+    static let sessionOnlyVariables: Set<String> = ["_", "SHLVL", "PWD", "OLDPWD"]
+
+    /// (Owner, 2026-12-12: "full for all agents … 1:1 parity" with the harness in a terminal.) The person's whole
+    /// environment as their Terminal has it: `$SHELL -l -i -c` (login and interactive, so ~/.zprofile AND ~/.zshrc are
+    /// read) prints it after a marker with `env -0`. An rc file that waits or fails falls back to a login shell without
+    /// `-i`; both failing gives nil (the caller then uses the app's own environment). Each try is killed after
+    /// `shellTimeout`. The shell starts clean (`loginShellSeed`), as Terminal's login does.
+    static func readLoginEnvironment(_ environment: Environment) async -> [String: String]? {
+        let shell = environment.shell.flatMap { $0.isEmpty ? nil : $0 } ?? "/bin/zsh"
+        let script = "printf '\\n%s\\n' \(environmentMarker); /usr/bin/env -0"
+        let seed = loginShellSeed(environment)
+        for flags in [["-l", "-i", "-c"], ["-l", "-c"]] {
+            let result = await run(shell, flags + [script], environment: seed, timeout: environment.shellTimeout, keepsTail: true)
+            guard result.status == 0, !result.timedOut, let parsed = parseEnvironment(result.output) else { continue }
+            return parsed
+        }
+        return nil
+    }
+
+    /// What the shell starts from: only what a Terminal tab's login gets from macOS (home, user, shell, temp folder,
+    /// language, the SSH agent and text encoding launchd hands every app), never Aere's own process environment (or the
+    /// test runner's): the person's rc files build the rest, exactly as in Terminal.
+    static let loginShellSeedNames: Set<String> = ["HOME", "PATH", "TERM", "USER", "LOGNAME", "LANG", "SHELL", "TMPDIR",
+                                                   "SSH_AUTH_SOCK", "__CF_USER_TEXT_ENCODING"]
+
+    static func loginShellSeed(_ environment: Environment) -> [String: String] {
+        var seed = baseEnvironment(environment).filter { loginShellSeedNames.contains($0.key) || environment.extra[$0.key] != nil }
+        let process = ProcessInfo.processInfo.environment
+        for name in ["SHELL", "TMPDIR", "SSH_AUTH_SOCK", "__CF_USER_TEXT_ENCODING"] where seed[name] == nil {
+            if let value = process[name] { seed[name] = value }
+        }
+        if let shell = environment.shell, !shell.isEmpty { seed["SHELL"] = shell }
+        return seed
+    }
+
+    /// This app's own environment without what only this process should have (dyld, XPC, Xcode's test runner).
+    static func appEnvironment() -> [String: String] {
+        ProcessInfo.processInfo.environment.filter { key, _ in
+            !(key.hasPrefix("DYLD_") || key.hasPrefix("__XPC_") || key.hasPrefix("XPC_") || key.hasPrefix("XCTest")
+              || key == "__CFBundleIdentifier" || key == "OS_ACTIVITY_DT_MODE" || key.hasPrefix("AERE_"))
+        }
+    }
+
+    /// The variables after the last marker line, from `env -0` output (`NAME=value\0` each; a fragment after the last
+    /// NUL is noise an rc file printed on exit). Nil when there is no marker or no PATH.
+    static func parseEnvironment(_ output: String) -> [String: String]? {
+        guard let marker = output.range(of: "\n" + environmentMarker + "\n", options: .backwards) else { return nil }
+        var entries = output[marker.upperBound...].split(separator: "\0", omittingEmptySubsequences: false)
+        guard entries.count > 1 else { return nil }
+        entries.removeLast()
+        var result: [String: String] = [:]
+        for entry in entries {
+            guard let equals = entry.firstIndex(of: "=") else { continue }
+            let name = String(entry[..<equals])
+            guard isVariableName(name), !sessionOnlyVariables.contains(name) else { continue }
+            result[name] = String(entry[entry.index(after: equals)...])
+        }
+        return result["PATH"] == nil ? nil : result
+    }
+
+    private static func isVariableName(_ name: String) -> Bool {
+        guard let first = name.unicodeScalars.first, first == "_" || (first.isASCII && CharacterSet.letters.contains(first)) else {
+            return false
+        }
+        return name.unicodeScalars.allSatisfy { $0 == "_" || ($0.isASCII && CharacterSet.alphanumerics.contains($0)) }
     }
 
     /// The first executable regular file called `name` in the colon-separated `path` (absolute entries only).

@@ -28,7 +28,7 @@ extension AgentPaneE2ETests {
         setenv("OPENAI_API_KEY", "leaked-from-the-app-environment", 1)
         setenv("ANTHROPIC_API_KEY", "leaked-from-the-app-environment", 1)
         addTeardownBlock { unsetenv("OPENAI_API_KEY"); unsetenv("ANTHROPIC_API_KEY") }
-        let plan = AgentPaneLauncher.Plan(kind: .gemini, protocolKind: .acp, executable: URL(fileURLWithPath: "/usr/bin/python3"),
+        let plan = AgentPaneLauncher.Plan(kind: .antigravity, protocolKind: .acp, executable: URL(fileURLWithPath: "/usr/bin/python3"),
                                           arguments: [try hostileScript.path, "--acp", "--pidfile", scratch.path("k.pid")],
                                           keyVariable: "GEMINI_API_KEY", loginPath: "/usr/bin:/bin")
         let launch = try AgentPaneLauncher.launch(plan: plan, credential: secret, workingDirectory: scratch.folder)

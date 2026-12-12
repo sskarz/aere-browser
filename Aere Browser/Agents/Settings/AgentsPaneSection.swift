@@ -29,7 +29,7 @@ final class AgentsPaneSection: AgentsSectionView {
         switch kind {
         case .claude: "Claude Code"
         case .codex: "Codex"
-        case .gemini: "Gemini CLI"
+        case .antigravity: "Antigravity"
         case .copilot: "GitHub Copilot"
         }
     }

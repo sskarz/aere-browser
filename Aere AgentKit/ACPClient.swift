@@ -3,7 +3,7 @@
 //  AereAgentKit
 //
 //  (M18 Phase 5, acp-client) An Agent Client Protocol client (agentclientprotocol.com, protocol version 1) over stdio:
-//  one child process per chat (`claude-agent-acp`, `codex-acp`, `gemini --acp`, `copilot --acp --stdio`).
+//  one child process per chat (`claude-agent-acp`, `codex-acp`, `agy acp`, `copilot --acp --stdio`).
 //
 //  Flow: `initialize` (capabilities below) → `session/new` {cwd, mcpServers:[Aere's, stdio form]} → `session/prompt`
 //  {sessionId, prompt:[text | resource blocks]} with `session/update` notifications streamed back as `AgentChatEvent`s
@@ -214,7 +214,8 @@ public actor ACPClient: AgentChatClient {
     }
 
     private func authenticateWithKey() async throws -> Bool {
-        let hasKey = launch.environment.keys.contains { AgentCredentialLaunch.isCredentialVariable($0) }
+        // Only a key Aere delivered: the person's own variables are left to the agent, as in Terminal.
+        let hasKey = launch.deliveredKeyVariable.map { launch.environment[$0]?.isEmpty == false } ?? false
         guard hasKey, let method = authMethods.first(where: {
             let id = (($0["id"] as? String) ?? "").lowercased()
             return id.contains("api") && id.contains("key")

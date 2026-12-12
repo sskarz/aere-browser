@@ -2,7 +2,7 @@
 //  AgentNodeRuntime.swift
 //  Aere Browser
 //
-//  (Agent setup, beta 20) Claude Code's chat adapter, Gemini CLI, GitHub Copilot CLI and Codex are installed with npm and
+//  (Agent setup, beta 20) Claude Code's chat adapter, GitHub Copilot CLI and Codex are installed with npm and
 //  run on Node.js. Beta 19 stopped with "needs Node.js 22 or newer, install it from nodejs.org" when a Mac had no Node (or
 //  an old one). The owner's rule: when an agent isn't fully set up, Aere sets it up itself, without harming the Mac. So
 //  when the user's own Node.js is missing or too old, Aere downloads its OWN private copy:
@@ -137,7 +137,7 @@ nonisolated enum AgentNodeRuntime {
 
         let source = source
         let archive = staging.appendingPathComponent("node.tar.gz")
-        try await download(source.url, to: archive, progress: progress)
+        try await download(source.url, to: archive, label: "Node.js, which it runs on", progress: progress)
 
         progress("Checking the Node.js download…")
         guard let digest = sha256Hex(of: archive), !source.sha256.isEmpty,
@@ -201,14 +201,17 @@ nonisolated enum AgentNodeRuntime {
 
     // MARK: Downloading
 
-    private static func download(_ url: URL, to destination: URL, progress: @escaping @Sendable (String) -> Void) async throws {
+    /// Downloads `url` to `destination` (a `file://` URL is copied: tests), reporting "Downloading <label>… 40%". Throws
+    /// `Failure.downloadFailed` with the reason. Also used for Antigravity (`AgentAntigravityRuntime`).
+    static func download(_ url: URL, to destination: URL, label: String,
+                         progress: @escaping @Sendable (String) -> Void) async throws {
         if url.isFileURL {
             do { try FileManager.default.copyItem(at: url, to: destination) } catch {
                 throw Failure.downloadFailed("the file couldn't be read")
             }
             return
         }
-        let delegate = DownloadProgress(progress: progress)
+        let delegate = DownloadProgress(label: label, progress: progress)
         let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
         var request = URLRequest(url: url, timeoutInterval: 60)
@@ -231,12 +234,16 @@ nonisolated enum AgentNodeRuntime {
         }
     }
 
-    /// Reports "Downloading Node.js… 40%" at most once per 10%.
+    /// Reports "Downloading <label>… 40%" at most once per 10%.
     private final class DownloadProgress: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+        private let label: String
         private let progress: @Sendable (String) -> Void
         private var lastTenth = -1
 
-        init(progress: @escaping @Sendable (String) -> Void) { self.progress = progress }
+        init(label: String, progress: @escaping @Sendable (String) -> Void) {
+            self.label = label
+            self.progress = progress
+        }
 
         func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
                         totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
@@ -244,7 +251,7 @@ nonisolated enum AgentNodeRuntime {
             let tenth = Int(totalBytesWritten * 10 / totalBytesExpectedToWrite)
             guard tenth != lastTenth else { return }
             lastTenth = tenth
-            progress("Downloading Node.js, which it runs on… \(tenth * 10)%")
+            progress("Downloading \(label)… \(tenth * 10)%")
         }
 
         func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {}

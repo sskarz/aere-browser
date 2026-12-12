@@ -11,7 +11,10 @@
 //                                                         login PATH, else the copy Aere installs on Set up
 //                                                         (`AgentAdapterInstaller`).
 //    codex    `codex-acp` if present, else `codex app-server`   ACP / codex app-server; the user's own Codex login
-//    gemini   `gemini --acp`                              ACP; ONLY with `GEMINI_API_KEY` from Settings ▸ Agents ▸ Accounts
+//    antigravity `agy acp`                                ACP; the user's own Google sign-in to Antigravity (`agy login`).
+//                                                         Google's Antigravity CLI replaced the deprecated Gemini CLI. On the
+//                                                         login PATH or in its installer's ~/.local/bin, else the official
+//                                                         build Aere downloads on Set up (`AgentAntigravityRuntime`).
 //    copilot  `copilot --acp --stdio`                     ACP; the sign-in of its own command line tool
 //
 //  (Agent setup, beta 20) Each program is looked up on the login PATH first, then in Aere's own folder
@@ -19,9 +22,12 @@
 //  (with Aere's own Node.js when the Mac has none new enough), then the chat starts. A program Aere installed runs with
 //  Aere's Node first on its PATH. When such an agent says it isn't signed in, the pane opens Terminal with its sign-in.
 //
-//  The child's environment is built from nothing (HOME, PATH, USER, LOGNAME, LANG, TMPDIR, SHELL, TERM): the user's
-//  other variables, and any API key they hold, never reach an agent. A key Aere delivers goes in the environment of the
-//  direct child only (`AgentCredentialLaunch.plan`), never in the arguments. The working directory is the chat's project
+//  (Owner, 2026-12-12: "full for all agents … 1:1 parity" with the harness in a terminal.) The child gets the person's
+//  whole login environment, as their Terminal has it (`AgentDetector.readLoginEnvironment`: `$SHELL -l -i -c`, read once
+//  with the detection), so proxies, tool settings and keys they keep there work as they do in Terminal; only the shell's
+//  own bookkeeping (PWD, OLDPWD, SHLVL, _) is left out. When the shell can't be read, the app's own environment with the
+//  login PATH is used. A key Aere delivers goes in the environment of the direct child only (`AgentCredentialLaunch.plan`),
+//  never in the arguments, and only that key may be used to sign the agent in. The working directory is the chat's project
 //  folder, else a fresh empty temporary folder removed when the chat closes.
 //
 
@@ -58,6 +64,8 @@ final class AgentPaneLauncher: AgentPaneLaunching {
     var trackedClientCount: Int { liveClients.filter { $0.client != nil }.count }
 
     private var detection: AgentDetection?
+    /// (Owner, 2026-12-12) The person's own login environment, read with the detection (nil: it couldn't be read).
+    private var loginEnvironment: [String: String]?
     /// How many times detection ran (tests: nothing runs before the picker opens, and only once).
     private(set) var detectionRuns = 0
 
@@ -65,19 +73,19 @@ final class AgentPaneLauncher: AgentPaneLaunching {
 
     func resetForTests() {
         detection = nil
+        loginEnvironment = nil
         detectionRuns = 0
     }
 
     // MARK: Choices
 
     static let displayNames: [AgentPaneAgentKind: String] = [
-        .claude: "Claude Code", .codex: "Codex", .gemini: "Gemini CLI", .copilot: "GitHub Copilot",
+        .claude: "Claude Code", .codex: "Codex", .antigravity: "Antigravity", .copilot: "GitHub Copilot",
     ]
 
     func choices() async -> [AgentPaneAgentChoice] {
         if let override = AgentPaneServices.testChoicesOverride { return override }
         let found = await cachedDetection()
-        let geminiKey = await hasGeminiKey()
         return AgentPaneAgentKind.allCases.map { kind in
             let name = Self.displayNames[kind] ?? kind.rawValue
             switch kind {
@@ -86,10 +94,8 @@ final class AgentPaneLauncher: AgentPaneLaunching {
             case .codex:
                 let ready = found.program("codex-acp")?.isFound == true || AgentAdapterInstaller.programPath("codex", found) != nil
                 return ready ? Self.ready(kind, name) : Self.installChoice(kind, name)
-            case .gemini:
-                guard AgentAdapterInstaller.programPath("gemini", found) != nil else { return Self.installChoice(kind, name) }
-                return AgentPaneAgentChoice(kind: kind, displayName: name, isAvailable: geminiKey,
-                                            unavailableReason: geminiKey ? nil : "Add a Gemini API key in Settings ▸ AI Agents", models: [])
+            case .antigravity:
+                return AgentAntigravityRuntime.programPath(found) != nil ? Self.ready(kind, name) : Self.installChoice(kind, name)
             case .copilot:
                 return AgentAdapterInstaller.programPath("copilot", found) != nil ? Self.ready(kind, name) : Self.installChoice(kind, name)
             }
@@ -178,26 +184,37 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         case .claude: detection.program("claude")?.path
         case .codex: detection.program("codex")?.path
         case .copilot: detection.program("copilot")?.path
-        case .gemini: nil
+        // Antigravity always signs in with `agy login` (a Google sign-in in the browser), whichever copy it is: people
+        // who installed it themselves may never have signed in, and the chat can't start until they do.
+        case .antigravity: nil
         }
         guard ownProgram == nil else { return false }
         return AgentAdapterInstaller.openSignIn(kind, displayName: Self.displayNames[kind] ?? kind.rawValue,
-                                                loginPath: detection.loginPath)
+                                                loginPath: detection.loginPath, detection: detection)
     }
 
     private func cachedDetection() async -> AgentDetection {
         if let detection { return detection }
         detectionRuns += 1
-        let result = await AgentDetector.detect(AgentSettingsHooks.resolvedDetectorEnvironment)
+        let environment = AgentSettingsHooks.resolvedDetectorEnvironment
+        // Both read the login shell; they run side by side, once per pane life (and again after a setup).
+        async let login = AgentDetector.readLoginEnvironment(environment)
+        let result = await AgentDetector.detect(environment)
+        loginEnvironment = await login
         detection = result
         return result
     }
 
-    /// Whether a Gemini key is stored for the front profile (the list never reads a secret).
-    private func hasGeminiKey() async -> Bool {
-        guard let target = AgentCredentials.shared.target() else { return false }
-        let accounts = await AgentCredentials.shared.accounts(profileID: target.id)
-        return accounts.contains { $0.provider == .gemini }
+    /// What an agent runs with: the person's own login environment (as their Terminal has it), else, when that
+    /// couldn't be read, this app's own environment with the login PATH. Never trimmed (owner: "1:1 parity" with the
+    /// harness in a terminal).
+    nonisolated static func agentEnvironment(login: [String: String]?, loginPath: String?) -> [String: String] {
+        if let login { return login }
+        var env = AgentDetector.appEnvironment()
+        for name in AgentDetector.sessionOnlyVariables { env[name] = nil }
+        if let loginPath { env["PATH"] = loginPath }
+        if env["HOME"] == nil { env["HOME"] = NSHomeDirectory() }
+        return env
     }
 
     // MARK: Clients
@@ -208,13 +225,22 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         var protocolKind: AgentChatProtocolKind
         var executable: URL
         var arguments: [String]
-        /// The environment variable a stored key is delivered in (Gemini), or nil.
+        /// The environment variable a stored key is delivered in, or nil (every agent today signs in on its own).
         var keyVariable: String?
         var loginPath: String?
+        /// The person's whole environment (`agentEnvironment`); nil only in tests that build a plan by hand, which then
+        /// get the minimal one (`baseEnvironment`).
+        var environment: [String: String]? = nil
     }
 
     func plan(for kind: AgentPaneAgentKind) -> Plan? {
         guard let detection else { return nil }
+        guard var plan = programPlan(for: kind, detection) else { return nil }
+        plan.environment = Self.agentEnvironment(login: loginEnvironment, loginPath: detection.loginPath)
+        return plan
+    }
+
+    private func programPlan(for kind: AgentPaneAgentKind, _ detection: AgentDetection) -> Plan? {
         func path(_ name: String) -> URL? { detection.program(name)?.path.map { URL(fileURLWithPath: $0) } }
         /// On the login PATH, else the copy Aere installed.
         func aere(_ name: String) -> URL? { AgentAdapterInstaller.programPath(name, detection).map { URL(fileURLWithPath: $0) } }
@@ -226,8 +252,8 @@ final class AgentPaneLauncher: AgentPaneLaunching {
                 return Plan(kind: kind, protocolKind: .acp, executable: adapter, arguments: [], keyVariable: nil, loginPath: detection.loginPath)
             }
             return aere("codex").map { Plan(kind: kind, protocolKind: .codexAppServer, executable: $0, arguments: ["app-server"], keyVariable: nil, loginPath: detection.loginPath) }
-        case .gemini:
-            return aere("gemini").map { Plan(kind: kind, protocolKind: .acp, executable: $0, arguments: ["--acp"], keyVariable: "GEMINI_API_KEY", loginPath: detection.loginPath) }
+        case .antigravity:
+            return AgentAntigravityRuntime.programPath(detection).map { Plan(kind: kind, protocolKind: .acp, executable: URL(fileURLWithPath: $0), arguments: AgentAntigravityRuntime.acpArguments, keyVariable: nil, loginPath: detection.loginPath) }
         case .copilot:
             return aere("copilot").map { Plan(kind: kind, protocolKind: .acp, executable: $0, arguments: ["--acp", "--stdio"], keyVariable: nil, loginPath: detection.loginPath) }
         }
@@ -243,13 +269,15 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         }
         return track(AgentPaneDeferredClient {
             var credential: String?
-            if plan.keyVariable != nil {
+            if let variable = plan.keyVariable {
+                // (No agent takes a key from Aere today: each signs in on its own. Kept for a plan that names one.)
+                let provider = AgentProvider.allCases.first { $0.apiKeyEnvironmentVariable == variable }
                 let (store, profile) = await MainActor.run { (AgentCredentials.shared.store, AgentCredentials.shared.target()?.id) }
-                if let profile {
-                    credential = await store.credential(provider: .gemini, account: AgentAccountCatalog.defaultAccount, profileID: profile)?.secret
+                if let provider, let profile {
+                    credential = await store.credential(provider: provider, account: AgentAccountCatalog.defaultAccount, profileID: profile)?.secret
                 }
                 guard let credential, !credential.isEmpty else {
-                    throw AgentChatError.notSignedIn("Add a Gemini API key in Settings ▸ Agents ▸ Accounts.")
+                    throw AgentChatError.notSignedIn("Add a \(provider?.displayName ?? "provider") API key in Settings ▸ AI Agents ▸ Accounts.")
                 }
             }
             let (folder, isTemporary) = try Self.workingFolder(projectFolder)
@@ -280,14 +308,17 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         return (folder, true)
     }
 
-    /// The launch of `plan` with its environment: built from nothing, plus the key (when the plan delivers one) through
-    /// `AgentCredentialLaunch` (the key goes in the environment of the direct child, the other credential-looking
-    /// variables are removed, the arguments never hold it).
+    /// The launch of `plan` with its environment: the person's own (`plan.environment`, as in Terminal), plus the key
+    /// (when the plan delivers one) through `AgentCredentialLaunch` (the key goes in the environment of the direct child,
+    /// the other credential-looking variables are removed, the arguments never hold it).
     nonisolated static func launch(plan: Plan, credential: String?, workingDirectory: URL) throws -> AgentChatLaunch {
-        var base = baseEnvironment(loginPath: plan.loginPath)
+        var base = plan.environment ?? baseEnvironment(loginPath: plan.loginPath)
+        // The agent works in its chat's folder, not the folder the login shell printed from.
+        for name in AgentDetector.sessionOnlyVariables { base[name] = nil }
+        if base["PATH"] == nil { base["PATH"] = AgentAdapterInstaller.searchPath(plan.loginPath) }
         // (Agent setup) A program Aere installed runs with Aere's Node first on PATH (its `#!/usr/bin/env node`).
         if AgentAdapterInstaller.isAereProgram(plan.executable.path) {
-            base["PATH"] = AgentAdapterInstaller.pathForAereProgram(loginPath: plan.loginPath)
+            base["PATH"] = AgentAdapterInstaller.pathForAereProgram(loginPath: base["PATH"])
         }
         let delivery: AgentCredentialDelivery = plan.keyVariable.map { .environment($0) } ?? .ownLogin
         let launchPlan: AgentLaunchPlan
@@ -298,7 +329,8 @@ final class AgentPaneLauncher: AgentPaneLaunching {
             throw AgentChatError.launchFailed("The credential couldn't be passed to the agent.")
         }
         return AgentChatLaunch(protocolKind: plan.protocolKind, executable: launchPlan.executable, arguments: launchPlan.arguments,
-                               environment: launchPlan.environment, workingDirectory: workingDirectory)
+                               environment: launchPlan.environment, workingDirectory: workingDirectory,
+                               deliveredKeyVariable: launchPlan.delivery == .ownLogin ? nil : plan.keyVariable)
     }
 
     nonisolated static func baseEnvironment(loginPath: String?) -> [String: String] {

@@ -196,7 +196,7 @@ extension AgentSettingsE2ETests {
         try FileManager.default.createDirectory(at: extra, withIntermediateDirectories: true)
         try cli.install("claude", version: "2.1.0")
         try cli.install("codex", version: "0.5.1")
-        try cli.installHanging("gemini")
+        try cli.installHanging("agy")
         try cli.installNotExecutable("copilot")
         try cli.install("claude-agent-acp", version: "0.9.0", in: extra)
         // codex-acp is nowhere. A relative PATH entry and a dead one are skipped.
@@ -221,11 +221,13 @@ extension AgentSettingsE2ETests {
         XCTAssertEqual(agentValue("aere.settings.agents.detected.claude-agent-acp", in: window), "found:\(extra.path)/claude-agent-acp")
         XCTAssertEqual(agentValue("aere.settings.agents.detected.codex-acp", in: window), "missing")
         XCTAssertEqual(agentValue("aere.settings.agents.detected.copilot", in: window), "missing", "A file that isn't executable isn't a program")
-        // A program whose --version hangs is found, without a version, and says so; Gemini says API key only.
-        XCTAssertEqual(agentValue("aere.settings.agents.detected.gemini", in: window), "found:\(cli.bin.path)/gemini")
-        let gemini = try XCTUnwrap(agentText("aere.settings.agents.detected.gemini", in: window))
-        XCTAssertTrue(gemini.contains("version didn't answer"), gemini)
-        XCTAssertTrue(gemini.contains("API key only"), gemini)
+        // A program whose --version hangs is found, without a version, and says so. (Antigravity's `agy`, which
+        // replaced Gemini CLI: no "API key only" any more, it signs in with Google itself.)
+        XCTAssertEqual(agentValue("aere.settings.agents.detected.agy", in: window), "found:\(cli.bin.path)/agy")
+        let agy = try XCTUnwrap(agentText("aere.settings.agents.detected.agy", in: window))
+        XCTAssertTrue(agy.contains("version didn't answer"), agy)
+        XCTAssertFalse(agy.contains("API key only"), agy)
+        XCTAssertNil(driver.findView(identifier: "aere.settings.agents.detected.gemini", in: window), "Gemini CLI is gone")
         // The shell was asked as a login shell for its PATH.
         let args = try XCTUnwrap(cli.recordedShellArguments)
         XCTAssertTrue(args.hasPrefix("-l -c"), args)
@@ -368,7 +370,7 @@ extension AgentSettingsE2ETests {
         XCTAssertNil(driver.findView(identifier: "aere.settings.agents.connectCard", in: window), "No preview card")
         // (Settings redesign) Agents not on this Mac are one quiet line; Codex's row carries its ChatGPT sign-in.
         XCTAssertFalse(isShown("aere.settings.agents.connectStatus.cursor", in: window), "No row for an agent that isn't here")
-        XCTAssertEqual(agentText("aere.settings.agents.connectMissing", in: window), "Not on this Mac: Gemini CLI, Antigravity, Cursor")
+        XCTAssertEqual(agentText("aere.settings.agents.connectMissing", in: window), "Not on this Mac: Antigravity, Cursor")
         XCTAssertTrue(isShown("aere.settings.agents.account.chatgpt.connect", in: window), "Sign in with ChatGPT is on the Codex row")
         let codexName = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.connectStatus.codex", in: window))
         let chatGPT = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.account.chatgpt.connect", in: window))
@@ -398,25 +400,25 @@ extension AgentSettingsE2ETests {
         // A failed apply is a message; no skill; the button stays for another try.
         closeUIWindows()
         connector.statuses = AgentConnectTarget.allCases.map {
-            AgentConnectTargetStatus(target: $0, isInstalled: $0 != .cursor, isConnected: false)
+            AgentConnectTargetStatus(target: $0, isInstalled: true, isConnected: false)
         }
         connector.skillsPresent = []
         let skillsBefore = connector.skills.count
         connector.applyError = FakeAgentConnector.Failure(errorDescription: "disk full")
         let (second, _) = openAgentsSettings()
-        _ = await waitUntil(timeout: 5) { self.isShown("aere.settings.agents.connect.geminiCLI", in: second) }
-        press("aere.settings.agents.connect.geminiCLI", in: second)
+        _ = await waitUntil(timeout: 5) { self.isShown("aere.settings.agents.connect.antigravity", in: second) }
+        press("aere.settings.agents.connect.antigravity", in: second)
         let failed = await waitUntil(timeout: 5) { (self.agentValue("aere.settings.agents.connectMessage", in: second) ?? "").contains("disk full") }
         XCTAssertTrue(failed)
         XCTAssertEqual(connector.skills.count, skillsBefore, "No skill for an agent that didn't connect")
-        XCTAssertEqual(agentValue("aere.settings.agents.connectStatus.geminiCLI", in: second), "notConnected")
-        XCTAssertTrue(isShown("aere.settings.agents.connect.geminiCLI", in: second))
+        XCTAssertEqual(agentValue("aere.settings.agents.connectStatus.antigravity", in: second), "notConnected")
+        XCTAssertTrue(isShown("aere.settings.agents.connect.antigravity", in: second))
         connector.applyError = nil
 
         // A failed preview is a message too, and nothing is applied.
         let appliedBefore = connector.applied.count
         connector.previewError = FakeAgentConnector.Failure(errorDescription: "no config folder")
-        press("aere.settings.agents.connect.geminiCLI", in: second)
+        press("aere.settings.agents.connect.antigravity", in: second)
         let message = await waitUntil(timeout: 5) { (self.agentValue("aere.settings.agents.connectMessage", in: second) ?? "").contains("no config folder") }
         XCTAssertTrue(message)
         XCTAssertEqual(connector.applied.count, appliedBefore)
@@ -424,10 +426,10 @@ extension AgentSettingsE2ETests {
 
         // Connected, but the skill can't be written: connected all the same, and the message says what failed.
         connector.skillError = FakeAgentConnector.Failure(errorDescription: "read-only folder")
-        press("aere.settings.agents.connect.geminiCLI", in: second)
+        press("aere.settings.agents.connect.antigravity", in: second)
         let skillFailed = await waitUntil(timeout: 5) { (self.agentValue("aere.settings.agents.connectMessage", in: second) ?? "").contains("read-only folder") }
         XCTAssertTrue(skillFailed)
-        XCTAssertEqual(agentValue("aere.settings.agents.connectStatus.geminiCLI", in: second), "connected")
+        XCTAssertEqual(agentValue("aere.settings.agents.connectStatus.antigravity", in: second), "connected")
         connector.skillError = nil
 
         // Already set up in the agent: no write, but the skill is still added.
@@ -441,9 +443,9 @@ extension AgentSettingsE2ETests {
         // An agent without a skills folder connects without a skill.
         connector.alreadyConnected = false
         let skillCount = connector.skills.count
-        press("aere.settings.agents.connect.antigravity", in: second)
-        let antigravity = await waitUntil(timeout: 5) { self.agentValue("aere.settings.agents.connectStatus.antigravity", in: second) == "connected" }
-        XCTAssertTrue(antigravity)
+        press("aere.settings.agents.connect.cursor", in: second)
+        let cursor = await waitUntil(timeout: 5) { self.agentValue("aere.settings.agents.connectStatus.cursor", in: second) == "connected" }
+        XCTAssertTrue(cursor)
         XCTAssertEqual(connector.skills.count, skillCount)
 
         // No connector in this build: a note, no buttons.

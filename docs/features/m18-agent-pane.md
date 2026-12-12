@@ -21,10 +21,10 @@ Code: `Aere AgentKit/` (`AgentChatProcess`, `AgentRPCChannel`, `ACPClient`, `Cod
 |---|---|---|
 | Claude Code | `claude-agent-acp` | the user's own Claude login; no key is passed |
 | Codex | `codex-acp`, else `codex app-server` | the user's own Codex login |
-| Gemini CLI | `gemini --acp` | `GEMINI_API_KEY` from Settings ▸ Agents ▸ Accounts only, in the child's environment (`AgentCredentialLaunch`), never in arguments; read at `start()` (Touch ID) |
+| Antigravity (replaced Gemini CLI, beta 21) | `agy acp` | its own Google sign-in (`agy login`); no key |
 | Copilot | `copilot --acp --stdio` | its own CLI sign-in |
 
-The environment is built from nothing (HOME, PATH, TERM, LANG, USER, LOGNAME, TMPDIR, SHELL). The working folder is the picked project folder, else an empty `aere-agent-chat-<uuid>` temp folder (0700) removed when the chat closes. Detection (`AgentDetector`) runs the first time `choices()` is asked and is cached; nothing runs before.
+(Beta 21, owner: "1:1 parity" with the harness in a terminal) Every agent gets the person's whole login environment, read once with the detection from `$SHELL -l -i -c` (falling back to `-l -c`, then to the app's own environment with the login PATH), minus the shell's PWD / OLDPWD / SHLVL / `_`. Before beta 21 it was built from nothing (HOME, PATH, TERM, LANG, USER, LOGNAME, TMPDIR, SHELL). Only a key Aere delivers (`AgentChatLaunch.deliveredKeyVariable`) may be used for an ACP `authenticate`; a key in the person's own environment is left to the agent. The working folder is the picked project folder, else an empty `aere-agent-chat-<uuid>` temp folder (0700) removed when the chat closes. Detection (`AgentDetector`) runs the first time `choices()` is asked and is cached; nothing runs before.
 
 ### Claude Code's chat adapter (one-press setup, beta 19)
 
@@ -250,3 +250,28 @@ Owner: "if it's not fully set up, just set it up for the user. If they are missi
 - **Onboarding**: finishing with "Use your coding agents in Aere" on also finishes, in the background, the setup of agents already on the Mac (`setUpAgentsAlreadyHere`); it never installs an agent the person doesn't have. A setup already running is joined, never started twice (the launcher keeps one task per agent).
 
 Tests: `AgentPaneE2ETests+Setup.swift` (fake Node tarball: download, hash check, unpack, npm on Aere's Node with its cache in Aere's folder; wrong hash refused and nothing left; user's own Node 22+ used; install offer, progress and "what's left" in the pane; sign-in opened for a signed-out agent; onboarding sets up only agents already here), `AgentSettingsE2ETests+ChatSetup.swift` (set up without a press, failure leaves Set up for a retry).
+
+## Antigravity replaces Gemini CLI (beta 21, 2026-12-12)
+
+Owner: "it says Gemini CLI but that's deprecated, should be Antigravity, also i already have antigravity cli installed so it
+didn't check properly." Google moved Gemini CLI users to the Antigravity CLI, `agy`.
+
+- **Pane row** `AgentPaneAgentKind.antigravity` (raw value `antigravity`; a stored `"gemini"` decodes to it), shown as
+  "Antigravity". It starts `agy acp` and nothing more (owner: Aere provides UI, skill and MCP, never harness behaviour), and
+  signs in with the person's own Google account; there is no API-key gate any more. When it says it isn't signed in, the
+  pane opens Terminal with `agy login`, for the person's own copy too.
+- **Finding it** (`AgentDetector`): `agy` replaces `gemini` in `programNames`, and `Environment.alsoSearched` adds the
+  folders installers use (`~/.local/bin` where Google's installer puts `agy`, `/opt/homebrew/bin` for the
+  `antigravity-cli` cask, `/usr/local/bin`, `~/.npm-global/bin`, `~/.bun/bin`, `~/.volta/bin`, `~/bin`) after the login
+  PATH, so a PATH line that only ~/.zshrc adds (a `zsh -l -c` never reads it) no longer hides a program.
+- **Setting it up** (`AgentAntigravityRuntime`): not an npm package. One press downloads Google's official build
+  (1.5.29, `storage.googleapis.com/antigravity-public/antigravity-cli/…/cli_mac_<arch>.tar.gz`, signed Developer ID
+  Google LLC EQHXZ8M8AV), checks the SHA-256 pinned in source, and moves the single `antigravity` file into
+  `<Agent Adapters>/Antigravity/`. No Node.js, no `~/.local/bin`, no shell profile edits (Aere never runs `agy install`).
+  The person's own `agy` always wins.
+- **Settings**: the Installed list shows "Antigravity" (`aere.settings.agents.detected.agy`, no "API key only");
+  "Your agents" no longer lists Gemini CLI (`AgentConnectTarget.allCases` leaves `geminiCLI` out; it still decodes). The
+  Antigravity row counts as installed with its app, its CLI folder (`~/.gemini/antigravity-cli`) or `~/.local/bin/agy`,
+  and now takes Aere's skill in `~/.gemini/skills/aere` (read by both the app and the CLI).
+- Full environment for every agent (see Launch commands), `AgentPaneE2ETests+LoginEnvironment.swift`.
+- Tests: `AgentPaneE2ETests+Antigravity.swift`; Settings and Connect tests moved from Gemini CLI to Antigravity.
