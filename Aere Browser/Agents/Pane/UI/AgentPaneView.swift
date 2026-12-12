@@ -186,7 +186,7 @@ final class AgentPaneView: ScribbleDrawnView {
     /// The Watch tab's page (the agent tab's live web view, borrowed).
     let watchPane = TabPaneView()
     /// The open pop-up menu (add, model, options), with the shield that closes it on a click outside.
-    private(set) var menu: AgentPaneMenuView?
+    private(set) var popUpMenu: AgentPaneMenuView?
     private weak var menuAnchor: NSView?
     private let menuShield = AgentPaneMenuShield()
     var onMenuClosed: (() -> Void)?
@@ -310,10 +310,10 @@ final class AgentPaneView: ScribbleDrawnView {
 
     // MARK: Menus
 
-    /// Opens `menu` above `anchor` (a button in the pane), closing any other.
+    /// Opens `newMenu` above `anchor` (a button in the pane), closing any other.
     func openMenu(_ newMenu: AgentPaneMenuView, from anchor: NSView) {
         closeMenu()
-        menu = newMenu
+        popUpMenu = newMenu
         menuAnchor = anchor
         menuShield.frame = bounds
         addSubview(menuShield)
@@ -335,17 +335,17 @@ final class AgentPaneView: ScribbleDrawnView {
     }
 
     func closeMenu() {
-        guard let open = menu else { return }
+        guard let open = popUpMenu else { return }
         (menuAnchor as? AgentPanePillButton)?.isOpen = false
         open.removeFromSuperview()
         menuShield.removeFromSuperview()
-        menu = nil
+        popUpMenu = nil
         menuAnchor = nil
         onMenuClosed?()
     }
 
     private func placeMenu() {
-        guard let menu, let anchor = menuAnchor else { return }
+        guard let menu = popUpMenu, let anchor = menuAnchor else { return }
         let a = convert(anchor.bounds, from: anchor)
         let width = min(menu.preferredWidth, bounds.width - 20)
         let height = min(menu.height(forWidth: width), max(80, a.minY - Self.headerHeight - 6))
@@ -488,7 +488,7 @@ final class AgentPaneView: ScribbleDrawnView {
                 }
             }
         }
-        if menu != nil {
+        if popUpMenu != nil {
             if composerCard.isHidden { closeMenu() } else { placeMenu() }
         }
         needsDisplay = true

@@ -147,7 +147,7 @@ extension AgentPaneE2ETests {
 
         try await ask(client, "commands")
         _ = await waitUntil { log.events.contains { if case .commands = $0 { true } else { false } } }
-        let commands = log.events.compactMap { if case .commands(let list) = $0 { list } else { nil } }.last ?? []
+        let commands: [AgentChatCommand] = log.events.compactMap { event -> [AgentChatCommand]? in if case .commands(let list) = event { list } else { nil } }.last ?? []
         XCTAssertEqual(commands.map(\.name), ["review", "web"])
         XCTAssertEqual(commands.last?.hint, "what to search")
         await client.close()
