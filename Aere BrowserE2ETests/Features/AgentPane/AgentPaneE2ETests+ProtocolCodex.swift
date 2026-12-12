@@ -141,9 +141,10 @@ extension AgentPaneE2ETests {
         }
 
         let without = try await config(folder: nil)
-        XCTAssertEqual(without["approvalPolicy"] as? String, "on-request")
-        XCTAssertEqual(without["sandbox"] as? String, "read-only", "no project folder = read-only")
-        XCTAssertEqual(without["ephemeral"] as? Bool, true)
+        // Aere doesn't set how Codex behaves: its own config decides approvals, sandbox and history.
+        for key in ["approvalPolicy", "sandbox", "ephemeral", "baseInstructions", "developerInstructions"] {
+            XCTAssertNil(without[key], "\(key) is left to the person's Codex config")
+        }
         XCTAssertEqual(without["model"] as? String, "gpt-6-luna")
         let server = try XCTUnwrap(((without["config"] as? [String: Any])?["mcp_servers"] as? [String: Any])?["aere"] as? [String: Any])
         XCTAssertEqual(server["command"] as? String, mcp.command)
@@ -153,7 +154,7 @@ extension AgentPaneE2ETests {
         let folder = scratch.folder.appendingPathComponent("proj", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let with = try await config(folder: folder)
-        XCTAssertEqual(with["sandbox"] as? String, "workspace-write")
+        XCTAssertNil(with["sandbox"])
         XCTAssertEqual(with["cwd"] as? String, folder.path)
     }
 

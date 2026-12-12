@@ -123,10 +123,9 @@ public actor CodexAppServerClient: AgentChatClient {
 
     public func newSession(_ options: AgentChatSessionOptions) async throws -> String {
         let server = options.mcpServer
+        // (2026-12-11, owner rule) Aere adds its MCP server and the folder, nothing else: no approval policy, sandbox or
+        // ephemeral flag, so Codex runs the way the person's own Codex config says (Aere provides the UI, not the rules).
         var params: [String: Any] = [
-            "approvalPolicy": "on-request",
-            "sandbox": (options.projectFolder != nil && hasProjectFolder) ? "workspace-write" : "read-only",
-            "ephemeral": true,
             "config": ["mcp_servers": [server.name: [
                 "command": server.command, "args": server.arguments, "env": server.environment,
             ] as [String: Any]]],

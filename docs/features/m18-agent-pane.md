@@ -9,7 +9,7 @@ Code: `Aere AgentKit/` (`AgentChatProcess`, `AgentRPCChannel`, `ACPClient`, `Cod
 ### Protocols
 
 - **ACP** (protocol 1, JSON-RPC 2.0 over stdio): `initialize` (client capabilities, no terminal), `session/new` (cwd + the MCP server), `session/prompt` (text blocks, `resource` blocks when the agent says `embeddedContext`, else a text block with a header), `session/update` (message / thought chunks, tool calls merged by id, plan), `session/request_permission` (answered `selected` / `cancelled`), `session/cancel`, `fs/read_text_file` / `fs/write_text_file`. `auth_required` (-32000) maps to `notSignedIn`; an agent that exits at once with a "not logged in" line on stderr does too.
-- **codex app-server** (JSONL, no `jsonrpc` member): `initialize` + `initialized`, `account/read` (no account = `notSignedIn`), `thread/start` (`approvalPolicy on-request`, `sandbox` read-only, or workspace-write only with a picked folder, `ephemeral`, `model`, and a per-thread `config.mcp_servers.aere`), `turn/start`, `turn/interrupt`, `item/*` notifications, command / file / elicitation approvals as permission requests (accept, accept for session, decline), unknown requests answered with a denial.
+- **codex app-server** (JSONL, no `jsonrpc` member): `initialize` + `initialized`, `account/read` (no account = `notSignedIn`), `thread/start` (`cwd`, a chosen `model`, and a per-thread `config.mcp_servers.aere`; since 2026-12-11 no approval policy, sandbox or ephemeral flag: Codex follows the person's own config), `turn/start`, `turn/interrupt`, `item/*` notifications, command / file / elicitation approvals as permission requests (accept, accept for session, decline), unknown requests answered with a denial.
 
 ### Process rules
 
@@ -289,3 +289,17 @@ The chat was rebuilt from the mockups (design A, "Notebook"). What changed and w
   models, pictures and their fallback, diffs, commands, model list and effort) and `AgentPaneE2ETests+ChatRedesign.swift`
   (Markdown, streaming, empty state, working mark, tool trail, files / screenshot / paste / drop / limits, tokens, and the
   model and options menus for every agent kind).
+
+### Aere doesn't steer the harness (owner rule, 2026-12-11)
+
+Aere provides the UI, the skill and the MCP server; it never changes how an agent works. Audit of the pane's launch
+and protocol code:
+- Removed: Codex `thread/start` used to force `approvalPolicy: on-request`, `sandbox: read-only` (or workspace-write
+  with a folder) and `ephemeral: true`. Now Codex follows the person's own `~/.codex` config.
+- Kept, because it's only what launching needs: each agent's own launch command (`claude-agent-acp`, `codex
+  app-server`, `agy acp`, `copilot --acp --stdio`), a small environment (HOME, PATH from the login shell, LANG, USER,
+  TMPDIR, SHELL, TERM=dumb) with Aere's keys kept out of arguments, the working folder, and Aere's MCP server in the
+  session. No system prompt, instructions, tool policy, mode or permission is injected; ACP `session/new` sends only
+  `cwd` and `mcpServers`.
+- Settings (model, mode, thinking) are only what the agent lists, changed only when the person picks one; the last
+  pick per agent is applied again only if the agent still offers it. Permission questions always go to the person.
