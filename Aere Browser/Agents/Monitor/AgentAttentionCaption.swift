@@ -46,6 +46,7 @@ nonisolated enum AgentAttentionCaption {
     /// One line without control, format (bidi, zero-width) or line-separator characters, runs of blanks collapsed;
     /// truncated to `limit` characters when given.
     static func singleLine(_ text: String, limit: Int? = nil) -> String {
+        if let limit, let head = singleLineHead(text, limit: limit) { return head }
         var out = ""
         for scalar in text.unicodeScalars {
             switch scalar.properties.generalCategory {
@@ -55,6 +56,43 @@ nonisolated enum AgentAttentionCaption {
         }
         let flat = out.split(whereSeparator: { $0 == " " }).joined(separator: " ")
         guard let limit, flat.count > limit else { return flat }
+        return String(flat.prefix(limit - 1)) + "…"
+    }
+
+    /// (Perf) `singleLine(text, limit:)` of a long text from its head only: the line is decided by its first `limit + 1`
+    /// characters, so a 4,000-character tool output or a 20,000-character thought isn't folded whole for a 600-character
+    /// line (the Agent pane's activity rows do this for every tool on every redraw while a turn runs). Looks at the first
+    /// `2 * limit + 64` scalars; nil when the text is shorter or that head doesn't decide the line (runs of blanks or
+    /// long grapheme clusters filled it): the caller then folds the whole text, as before.
+    private static func singleLineHead(_ text: String, limit: Int) -> String? {
+        guard limit > 0 else { return nil }
+        let scalars = text.unicodeScalars
+        guard let end = scalars.index(scalars.startIndex, offsetBy: 2 * limit + 64, limitedBy: scalars.endIndex),
+              end < scalars.endIndex else { return nil }
+        // The same scalar-for-scalar replacement as below, over the head only.
+        var folded = String.UnicodeScalarView()
+        for scalar in scalars[..<end] {
+            switch scalar.properties.generalCategory {
+            case .control, .format, .lineSeparator, .paragraphSeparator: folded.append(" ")
+            default: folded.append(scalar)
+            }
+        }
+        let head = String(folded)
+        // Every character of the head but its last is a character of the whole text's fold (the last may go on past
+        // the head). Blanks between words become one, none at the start (split + join, built as it goes).
+        guard let last = head.indices.last else { return nil }
+        var flat = ""
+        var blank = false
+        for character in head[..<last] {
+            if character == " " {
+                blank = true
+                continue
+            }
+            if blank, !flat.isEmpty { flat.append(" ") }
+            blank = false
+            flat.append(character)
+        }
+        guard flat.count > limit else { return nil }
         return String(flat.prefix(limit - 1)) + "…"
     }
 
