@@ -170,7 +170,7 @@ final class FaviconStore {
         failures = failures.filter { $0.key.profileID != profileID }
         diskMisses = diskMisses.filter { $0.profileID != profileID }
         generations[profileID, default: 0] += 1
-        guard let folder = directory?.appendingPathComponent(profileID.uuidString, isDirectory: true) else { return }
+        guard let folder = folder(for: profileID) else { return }
         Task.detached(priority: .utility) {
             try? FileManager.default.removeItem(at: folder)
         }
@@ -443,13 +443,7 @@ final class FaviconStore {
         let size = CGSize(width: CGFloat(image.width) * scale, height: CGFloat(image.height) * scale)
         context.draw(image, in: CGRect(x: (CGFloat(pixels) - size.width) / 2, y: (CGFloat(pixels) - size.height) / 2,
                                        width: size.width, height: size.height))
-        guard let output = context.makeImage() else { return nil }
-        let data = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else {
-            return nil
-        }
-        CGImageDestinationAddImage(destination, output, nil)
-        return CGImageDestinationFinalize(destination) ? data as Data : nil
+        return context.makeImage().flatMap(CaptureImage.pngData)
     }
 
     nonisolated static func readDisk(_ files: IconFiles) -> (png32: Data, png64: Data, date: Date)? {

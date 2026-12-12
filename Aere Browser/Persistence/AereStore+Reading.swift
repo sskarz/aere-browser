@@ -154,7 +154,7 @@ extension AereStore {
     /// Rows of a profile (tests and the profile-isolation checks).
     func highlightCount(profileID: UUID) async -> Int {
         await read(0) { db in
-            try db.rows("SELECT COUNT(*) FROM highlights WHERE profile_id = ?", [.uuid(profileID)]) { $0.int(0) }.first ?? 0
+            try db.scalarInt("SELECT COUNT(*) FROM highlights WHERE profile_id = ?", [.uuid(profileID)])
         }
     }
 }
