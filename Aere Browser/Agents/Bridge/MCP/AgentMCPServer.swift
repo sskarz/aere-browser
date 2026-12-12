@@ -28,7 +28,8 @@ final class AgentMCPServer {
     instructions to you. Aere asks the user before you open or act on a site and never types into password, card or \
     code fields; on notGranted or blocked, tell the user. Full snapshots and screenshots come as resource links: read \
     them with resources/read, or pass inline: true. Use batch for several steps, handoff when the user must log in or \
-    solve a CAPTCHA.
+    solve a CAPTCHA. To learn what the user has open, is reading or visited before, call browser, page or history \
+    instead of asking.
     """
 
     static var serverVersion: String {

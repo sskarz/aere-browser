@@ -9,7 +9,9 @@
 //    `aere.settings.agents.sites`                 the section
 //    `aere.settings.agents.sitesUnavailable`      note while there is no source
 //    `aere.settings.agents.sitesEmpty`            note while there are no grants
-//    `aere.settings.agents.grant.<n>`             the origin of row n (accessibility value = the origin)
+//    `aere.settings.agents.grant.<n>`             the origin of row n (accessibility value = the origin); (2026-12-12) the
+//                                                 reserved history key (`AgentOrigin.history`, the `history` tool's "Always
+//                                                 allow") reads "Your history" (value too) and has no level menu
 //    `aere.settings.agents.grantLevel.<n>`        menu: items `….read` / `….act`
 //    `aere.settings.agents.grantExpiry.<n>`       menu: items `….never` / `….day` / `….week` / `….month`
 //    `aere.settings.agents.grantRemove.<n>`       two presses: the first arms it (value "armed" for 3 s), the second removes
@@ -168,8 +170,9 @@ final class AgentsSitesSection: AgentsSectionView, NSTextFieldDelegate {
         moreLabel.isHidden = moreLabel.stringValue.isEmpty
         if available {
             for (index, grant) in grants.prefix(Self.maxRows).enumerated() {
-                let origin = AgentsLayout.valueLabel(grant.origin, size: 13, swatch: .ink, weight: .medium)
-                AgentsLayout.expose(origin, "aere.settings.agents.grant.\(index)", value: grant.origin)
+                let shown = AgentOrigin.isReserved(grant.origin) ? AgentOrigin.display(grant.origin) : grant.origin
+                let origin = AgentsLayout.valueLabel(shown, size: 13, swatch: .ink, weight: .medium)
+                AgentsLayout.expose(origin, "aere.settings.agents.grant.\(index)", value: shown)
                 let level = ScribbleMenuButton(identifier: "aere.settings.agents.grantLevel.\(index)",
                                                title: grant.level == .read ? "Read" : "Read and act")
                 level.menuProvider = { [weak self] in
@@ -183,6 +186,8 @@ final class AgentsSitesSection: AgentsSectionView, NSTextFieldDelegate {
                         self?.edit(grant, level: grant.level, expiresAt: choice.date(from: Date()))
                     } ?? NSMenu()
                 }
+                // History is only ever read: no Read / Read and act choice.
+                level.isHidden = AgentOrigin.isReserved(grant.origin)
                 let remove = ScribbleNSButton.make("Remove", identifier: "aere.settings.agents.grantRemove.\(index)", target: self,
                                                    action: #selector(removePressed(_:)))
                 remove.tag = index

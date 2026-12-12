@@ -29,8 +29,17 @@ nonisolated enum AgentOrigin {
         return string(of: url)
     }
 
-    /// "127.0.0.1:8080" / "example.com": what a card says.
+    /// (2026-12-12) The reserved grant key of the user's browsing history (the `history` tool). Not a web origin: it
+    /// never matches a page, normalizes to nil and is kept out of the origins strict mode lets through; it is stored
+    /// like a site's "Always allow" (`agent_grants`) and shown as "Your history".
+    static let history = "aere:history"
+
+    /// A reserved (non-web) grant key such as `history`.
+    static func isReserved(_ key: String) -> Bool { key == history }
+
+    /// "127.0.0.1:8080" / "example.com": what a card says ("Your history" for the history key).
     static func display(_ origin: String) -> String {
+        if origin == history { return "Your history" }
         guard let range = origin.range(of: "://") else { return origin }
         return String(origin[range.upperBound...])
     }

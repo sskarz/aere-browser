@@ -227,6 +227,22 @@ final class FakeSafetyChecker: AgentSafetyChecking {
         audits.append(AuditRow(tool: step.tool, decision: decision))
     }
 
+    /// (2026-12-12) The user-context gates: allowed (recorded like the others), audit rows recorded.
+    func authorizeUserPage(_ url: URL, on tab: WebKitTab, session: any AgentSessionContext) async throws -> AgentAuthorization {
+        navigations.append(url)
+        if let error = refuseNavigation(url) { throw error }
+        return AgentAuthorization(origin: PrivacyOrigin.string(url), level: .read, scope: .session)
+    }
+
+    func authorizeHistory(near tab: WebKitTab?, session: any AgentSessionContext) async throws -> AgentAuthorization {
+        AgentAuthorization(origin: AgentOrigin.history, level: .read, scope: .session)
+    }
+
+    func auditUserContext(_ tool: AgentTool, origin: String?, action: String, decision: String,
+                          authorization: AgentAuthorization?, session: any AgentSessionContext) {
+        audits.append(AuditRow(tool: tool, decision: decision))
+    }
+
     private(set) var pausedTabs: [UUID] = []
     func readableOrigins(on tab: WebKitTab, session: any AgentSessionContext, including authorization: AgentAuthorization?)
         -> Set<String> { [authorization?.origin].compactMap { $0 }.reduce(into: Set<String>()) { $0.insert($1) } }
