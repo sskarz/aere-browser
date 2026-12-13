@@ -1,0 +1,249 @@
+//
+//  AgentWorktrees.swift
+//  Aere Browser
+//
+//  (Project Spaces, step 1, 2026-12-13) A chat's own copy of a git project: `git worktree add -b aere/<name>` into
+//  Aere's copies folder (`~/.aere/copies/<project>-<hash>/<name>`, `~/.aere-dev/…` for Dev builds: outside the project
+//  and without spaces in the path, which some build tools trip on), and what happens to it when the chat closes:
+//    - nothing changed: the copy and its branch go;
+//    - only commits: the copy goes, the branch (with its commits) stays in the project;
+//    - changes not committed: the person is asked (from the pane), else the copy is kept.
+//  Git runs as `/usr/bin/git` (Apple's), or Homebrew's when there is one, with no prompts (`GIT_TERMINAL_PROMPT=0`).
+//  Without Apple's developer tools there is no git: `installDeveloperTools()` opens Apple's own installer (no
+//  password, nothing global changed by Aere).
+//
+
+import Foundation
+
+nonisolated enum AgentWorktrees {
+    enum Failure: Error, LocalizedError, Equatable {
+        case needsDeveloperTools
+        case notAProject
+        case noCommits
+        case git(String)
+
+        var errorDescription: String? {
+            switch self {
+            case .needsDeveloperTools: "Making a copy needs Apple's developer tools, which aren't on this Mac yet."
+            case .notAProject: "This folder isn't a git project, so chats work right in it."
+            case .noCommits: "This project has no commits yet, so there's nothing to copy. Work in the folder itself instead."
+            case .git(let why): "Git couldn't make the copy: \(why)"
+            }
+        }
+    }
+
+    /// What a folder is, for the "Work in" picker.
+    enum FolderKind: Equatable, Sendable {
+        /// A git project; `root` is its top folder.
+        case project(root: URL)
+        case plainFolder
+        /// No git on this Mac (Apple's developer tools aren't installed).
+        case noGit
+    }
+
+    /// What a closing copy holds.
+    struct CopyState: Equatable, Sendable {
+        var hasUncommittedChanges: Bool
+        var hasCommits: Bool
+        var exists: Bool
+    }
+
+    // MARK: Where
+
+    /// (Tests) Copies go here instead.
+    nonisolated(unsafe) static var rootOverride: URL?
+
+    static var root: URL {
+        if let rootOverride { return rootOverride }
+        let name = AereBuildIdentity.current.isDev ? ".aere-dev" : ".aere"
+        return URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+            .appendingPathComponent(name, isDirectory: true).appendingPathComponent("copies", isDirectory: true)
+    }
+
+    /// Whether `url` is one of Aere's copies (only those are ever removed).
+    static func isAereCopy(_ url: URL) -> Bool {
+        let path = url.standardizedFileURL.path
+        let base = root.standardizedFileURL.path + "/"
+        return path.hasPrefix(base) && path.count > base.count && !path.contains("/../")
+    }
+
+    // MARK: Git
+
+    /// (Tests) Pretends git is missing.
+    nonisolated(unsafe) static var pretendNoGit = false
+
+    /// Homebrew's git when there is one, else Apple's (which needs the developer tools: without them `/usr/bin/git` is
+    /// a stub that pops Apple's install dialog, so it's only used once `xcode-select -p` finds the tools).
+    static func gitPath() async -> String? {
+        if pretendNoGit { return nil }
+        for path in ["/opt/homebrew/bin/git", "/usr/local/bin/git"] where FileManager.default.isExecutableFile(atPath: path) {
+            return path
+        }
+        guard FileManager.default.isExecutableFile(atPath: "/usr/bin/git") else { return nil }
+        let tools = await AgentDetector.run("/usr/bin/xcode-select", ["-p"], environment: environment, timeout: 5)
+        return tools.status == 0 ? "/usr/bin/git" : nil
+    }
+
+    /// Opens Apple's installer for its developer tools (git comes with them). Returns false when it couldn't open.
+    @discardableResult
+    static func installDeveloperTools() async -> Bool {
+        let result = await AgentDetector.run("/usr/bin/xcode-select", ["--install"], environment: environment, timeout: 15,
+                                             includeErrors: true)
+        // Exit 1 with "already installed" counts too: there's nothing to install.
+        return result.status == 0 || result.output.lowercased().contains("already installed")
+    }
+
+    static var environment: [String: String] {
+        let process = ProcessInfo.processInfo.environment
+        var env: [String: String] = [
+            "HOME": NSHomeDirectory(),
+            "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+            "LANG": process["LANG"] ?? "en_US.UTF-8",
+            "GIT_TERMINAL_PROMPT": "0",
+        ]
+        for name in ["USER", "LOGNAME", "TMPDIR"] { if let value = process[name] { env[name] = value } }
+        return env
+    }
+
+    /// Runs git in `folder`; nil output when it failed (the first line of what it said goes in `error`).
+    private static func git(_ arguments: [String], in folder: URL, timeout: TimeInterval = 20) async throws -> String {
+        guard let git = await gitPath() else { throw Failure.needsDeveloperTools }
+        let result = await AgentDetector.run(git, ["-C", folder.path] + arguments, environment: environment, timeout: timeout,
+                                             includeErrors: true)
+        guard result.status == 0 else {
+            if result.timedOut { throw Failure.git("it took too long.") }
+            let line = result.output.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+                .first { !$0.isEmpty }.map(plainLine) ?? (result.launchError ?? "exit \(result.status ?? -1)")
+            throw Failure.git(String(line.prefix(200)))
+        }
+        return result.output.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// One line of git's output with control characters (colour codes, bidi marks) taken out.
+    static func plainLine(_ text: String) -> String {
+        let plain = text.replacingOccurrences(of: "\u{1B}\\[[0-9;?]*[ -/]*[@-~]", with: "", options: .regularExpression)
+        let scalars = plain.unicodeScalars.filter { scalar in
+            let category = scalar.properties.generalCategory
+            return !(category == .control || category == .format || category == .lineSeparator || category == .paragraphSeparator)
+        }
+        return String(String.UnicodeScalarView(scalars))
+    }
+
+    // MARK: Folders
+
+    static func kind(of folder: URL) async -> FolderKind {
+        guard await gitPath() != nil else {
+            // Without git a folder can still be worked in; a project just can't be copied.
+            return FileManager.default.fileExists(atPath: folder.appendingPathComponent(".git").path) ? .noGit : .plainFolder
+        }
+        guard let top = try? await git(["rev-parse", "--show-toplevel"], in: folder, timeout: 10), top.hasPrefix("/") else {
+            return .plainFolder
+        }
+        return .project(root: URL(fileURLWithPath: top, isDirectory: true).standardizedFileURL)
+    }
+
+    // MARK: Making a copy
+
+    /// Makes the copy of `project` (a git project's top folder) for a chat with `agent`: a new branch `aere/<agent>-<4
+    /// hex>` from the project's current commit, checked out in `root/<project>-<hash>/<agent>-<4 hex>`.
+    static func makeCopy(of project: URL, agent: String) async throws -> AgentChatWorkplace {
+        let head: String
+        do {
+            head = try await git(["rev-parse", "--verify", "HEAD"], in: project, timeout: 10)
+        } catch Failure.git(_) {
+            throw Failure.noCommits
+        }
+        let projectName = slug(project.lastPathComponent, fallback: "project")
+        let holder = root.appendingPathComponent("\(projectName)-\(shortHash(project.standardizedFileURL.path))", isDirectory: true)
+        try FileManager.default.createDirectory(at: holder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let base = slug(agent, fallback: "agent")
+        var name = ""
+        var branch = ""
+        for _ in 0..<8 {
+            name = "\(base)-\(String(format: "%04x", UInt16.random(in: 0...UInt16.max)))"
+            branch = "aere/\(name)"
+            let taken = (try? await git(["rev-parse", "--verify", "--quiet", "refs/heads/\(branch)"], in: project, timeout: 10)) != nil
+            if !taken, !FileManager.default.fileExists(atPath: holder.appendingPathComponent(name).path) { break }
+        }
+        let copy = holder.appendingPathComponent(name, isDirectory: true)
+        // A big project takes a while to check out (aere-browser: a few seconds).
+        _ = try await git(["worktree", "add", "-b", branch, copy.path, head], in: project, timeout: 180)
+        var workplace = AgentChatWorkplace.ownCopy(of: project)
+        workplace.copy = copy.standardizedFileURL
+        workplace.branch = branch
+        workplace.baseCommit = head
+        return workplace
+    }
+
+    /// Lowercase letters, digits and dashes (≤ 40), or `fallback`.
+    static func slug(_ text: String, fallback: String) -> String {
+        var out = ""
+        var dash = false
+        for scalar in text.lowercased().unicodeScalars {
+            if ("a"..."z").contains(scalar) || ("0"..."9").contains(scalar) {
+                out.unicodeScalars.append(scalar)
+                dash = false
+            } else if !dash, !out.isEmpty {
+                out.append("-")
+                dash = true
+            }
+            if out.count >= 40 { break }
+        }
+        while out.hasSuffix("-") { out.removeLast() }
+        return out.isEmpty ? fallback : out
+    }
+
+    /// A short, stable hash of `text` (FNV-1a, 6 hex digits), so two projects with the same name don't share a folder.
+    static func shortHash(_ text: String) -> String {
+        var hash: UInt32 = 2_166_136_261
+        for byte in text.utf8 {
+            hash ^= UInt32(byte)
+            hash = hash &* 16_777_619
+        }
+        return String(format: "%06x", hash & 0xFFFFFF)
+    }
+
+    // MARK: When the chat closes
+
+    static func state(of workplace: AgentChatWorkplace) async -> CopyState {
+        guard workplace.mode == .ownCopy, let copy = workplace.copy, FileManager.default.fileExists(atPath: copy.path) else {
+            return CopyState(hasUncommittedChanges: false, hasCommits: false, exists: false)
+        }
+        // Unknown means "keep it": a copy is only removed when git says it's clean.
+        let status = try? await git(["status", "--porcelain", "--untracked-files=normal"], in: copy)
+        var commits = true
+        if let base = workplace.baseCommit,
+           let count = try? await git(["rev-list", "--count", "\(base)..HEAD"], in: copy), let number = Int(count) {
+            commits = number > 0
+        }
+        return CopyState(hasUncommittedChanges: status.map { !$0.isEmpty } ?? true, hasCommits: commits, exists: true)
+    }
+
+    /// Removes the copy (with `discardChanges`, even with uncommitted changes) and, when it has no commits of its own,
+    /// its branch. Never touches a folder outside Aere's copies folder.
+    static func removeCopy(_ workplace: AgentChatWorkplace, discardChanges: Bool) async throws {
+        guard workplace.mode == .ownCopy, let copy = workplace.copy, let project = workplace.folder, isAereCopy(copy) else { return }
+        let state = await state(of: workplace)
+        if state.exists {
+            guard discardChanges || !state.hasUncommittedChanges else { return }
+            var arguments = ["worktree", "remove", copy.path]
+            if discardChanges { arguments.insert("--force", at: 2) }
+            do {
+                _ = try await git(arguments, in: project, timeout: 60)
+            } catch {
+                // The project moved or was deleted: the copy is ours, remove it directly.
+                guard !FileManager.default.fileExists(atPath: project.path) || discardChanges else { throw error }
+                try? FileManager.default.removeItem(at: copy)
+            }
+        }
+        _ = try? await git(["worktree", "prune"], in: project, timeout: 20)
+        if let branch = workplace.branch, branch.hasPrefix("aere/"), !state.hasCommits {
+            _ = try? await git(["branch", "-D", branch], in: project, timeout: 10)
+        }
+        // The project's holder folder goes once it is empty.
+        let holder = copy.deletingLastPathComponent()
+        if isAereCopy(holder), (try? FileManager.default.contentsOfDirectory(atPath: holder.path))?.isEmpty == true {
+            try? FileManager.default.removeItem(at: holder)
+        }
+    }
+}

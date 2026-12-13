@@ -139,8 +139,14 @@ final class AgentPaneChat {
         case starting
         /// Waiting for the person.
         case ready
+        /// (Project Spaces, step 1) A message waits for a free slot (`AgentRunSlots`): every slot is taken, or memory is
+        /// tight. It starts on its own; Stop takes it back.
+        case waiting
         /// A turn runs.
         case running
+        /// (Project Spaces, step 1) Idle for `restAfter`: the agent's program was closed, the transcript stays. Sending a
+        /// message (or opening the chat) reopens the session from the agent's own history (`wake`).
+        case resting
         /// The agent can't be used (couldn't start, exited, Agents off); the transcript stays.
         case failed(String)
         case closed
@@ -186,6 +192,28 @@ final class AgentPaneChat {
     /// (Session history) `resume` is the saved last chat, reopened on its own when the pane opened (not one the person
     /// picked from the history). If it can't be reopened, the chat quietly starts a new one and forgets it.
     let resumeIsLastChat: Bool
+    /// (Project Spaces, step 1) Where the agent works: no folder, the picked folder, or its own copy (made in `start`).
+    private(set) var workplace: AgentChatWorkplace
+    /// (Project Spaces, step 1) The chat's name in the pane's chat strip: its first message (or the reopened chat's
+    /// title), one line.
+    private(set) var title: String?
+    /// (Project Spaces, step 1) What `.starting` is doing, for the status line ("making its own copy…").
+    private(set) var startingNote: String?
+    /// (Project Spaces, step 1) The slot of the turn that runs or waits (`AgentRunSlots`).
+    private var ticket: AgentRunSlots.Ticket?
+    /// A message sent while the chat rested: it goes once the agent is back.
+    private var contentAfterWake: [AgentChatContent]?
+    /// (Project Spaces, step 1) How long a ready chat stays idle before it rests (10 minutes; tests shorten it).
+    static var restAfter: TimeInterval = 600
+    private var restTimer: Timer?
+    /// The agent has the session on disk (its first prompt went, or it was reopened): only then can it rest.
+    private var sessionOnDisk = false
+    /// The session's folder as last sent to the agent (where a wake reopens it).
+    private var sessionCwd: String?
+    /// While waking, the agent replays the transcript the chat already shows: those rows are dropped.
+    private var isWaking = false
+    /// Bumped for every client, so events of a closed one (a rested chat's old program) are never handled.
+    private var clientGeneration = 0
     /// (Session history) A new session, remembered as the last chat only once its first message is sent: Claude Code
     /// (and Codex) write a session to disk only with its first prompt, so an empty one could never be reopened.
     private var unsavedLastChat: AgentPaneLastChat?
@@ -240,11 +268,31 @@ final class AgentPaneChat {
     private(set) var cancelCount = 0
     private(set) var closeCount = 0
 
-    init(choice: AgentPaneAgentChoice, model: String? = nil, resume: AgentPaneResume? = nil, resumeIsLastChat: Bool = false) {
+    init(choice: AgentPaneAgentChoice, model: String? = nil, resume: AgentPaneResume? = nil, resumeIsLastChat: Bool = false,
+         workplace: AgentChatWorkplace = .none) {
         self.choice = choice
         self.model = model
         self.resume = resume
         self.resumeIsLastChat = resume != nil && resumeIsLastChat
+        self.workplace = workplace
+        self.title = resume?.title.map { AgentAttentionCaption.singleLine($0, limit: 80) }.flatMap { $0.isEmpty ? nil : $0 }
+        AgentRunSlots.shared.chatOpened()
+    }
+
+    /// (Project Spaces, step 1) Counters (tests).
+    private(set) var restCount = 0
+    private(set) var wakeCount = 0
+
+    /// A turn runs or waits for its slot (Stop shows).
+    var isBusy: Bool { phase == .running || phase == .waiting }
+
+    /// Where this chat's waiting message is in line (1 = next), nil when nothing waits.
+    var queuePosition: Int? { ticket.flatMap { AgentRunSlots.shared.position(of: $0) } }
+
+    /// (Project Spaces, step 1) The memory the agent's program (and what it runs) uses now, nil when it isn't running.
+    var memoryFootprint: UInt64? {
+        guard let pid = client?.processIdentifier, pid > 0 else { return nil }
+        return AgentProcessMemory.footprint(ofGroup: pid)
     }
 
     /// (Session history) The agent lists its own sessions (known once the chat has started).
@@ -284,15 +332,19 @@ final class AgentPaneChat {
             session = handle
             sessionID = handle.id
             guard phase == .starting else { return releaseSession() }
-            let client = try launcher.makeClient(for: choice.kind, model: model, projectFolder: nil)
-            self.client = client
-            let stream = client.events
-            eventsTask = Task { [weak self] in
-                for await event in stream {
-                    guard let self else { return }
-                    self.handle(event)
+            if workplace.needsCopy, let project = workplace.folder {
+                // (Project Spaces, step 1) Its own copy of the project, made before the agent starts in it.
+                setStartingNote("making its own copy…")
+                let made = try await AgentWorktrees.makeCopy(of: project, agent: choice.displayName)
+                guard phase == .starting else {
+                    Task { try? await AgentWorktrees.removeCopy(made, discardChanges: false) }
+                    return
                 }
+                workplace = made
+                setStartingNote(nil)
             }
+            let client = try launcher.makeClient(for: choice.kind, model: model, projectFolder: workplace.workingFolder)
+            attach(client)
             let info = try await client.start()
             guard phase == .starting else { return }
             agentInfo = info
@@ -340,6 +392,9 @@ final class AgentPaneChat {
             }
             guard phase == .starting else { return }
             agentSessionID = id
+            sessionOnDisk = reopened
+            sessionCwd = await client.sessionWorkingDirectory() ?? (reopened ? resume?.cwd : workplace.workingFolder?.path)
+            guard phase == .starting else { return }
             // Remembered only for an agent that can reopen it (else reopening the pane would just say it couldn't). A
             // reopened session exists on disk already; a new one is remembered with its first message (`send`).
             if info.canLoadSessions {
@@ -475,9 +530,11 @@ final class AgentPaneChat {
     // MARK: Turns
 
     /// Sends one message (the person's text, then the context blocks). Returns false when the chat can't send now.
+    /// (Project Spaces, step 1) The turn takes a slot first (`AgentRunSlots`): with every slot taken the message waits
+    /// (`.waiting`) and starts on its own. A resting chat wakes first.
     @discardableResult
     func send(_ text: String, context: [AgentChatContent], contextNames: String?) -> Bool {
-        guard phase == .ready, let client else { return false }
+        guard phase == .ready && client != nil || phase == .resting else { return false }
         let files = attachments.takePending()
         if var last = unsavedLastChat {
             // The agent writes the session with this first prompt: from now on it can be reopened.
@@ -487,13 +544,44 @@ final class AgentPaneChat {
             AgentPaneLastChat.save(last)
         }
         rememberTitle(text)
+        if title == nil {
+            let line = AgentAttentionCaption.singleLine(text, limit: 80)
+            if !line.isEmpty { title = line }
+        }
         appendEntry(.user(text: text, context: contextNames))
         entries[entries.count - 1].attachments = files
+        let content: [AgentChatContent] = [.text(text)] + files.map { $0.content() } + context
+        if phase == .resting {
+            contentAfterWake = content
+            wake()
+            return true
+        }
+        takeSlot(for: content)
+        return true
+    }
+
+    /// Waits for a slot (`.waiting`), then runs the turn. A free slot starts it right away.
+    private func takeSlot(for content: [AgentChatContent]) {
+        cancelRest()
+        setPhase(.waiting)
+        let ticket = AgentRunSlots.Ticket { [weak self] in self?.runTurn(content) }
+        self.ticket = ticket
+        AgentRunSlots.shared.enqueue(ticket)
+    }
+
+    /// The slot is ours: the turn runs.
+    private func runTurn(_ content: [AgentChatContent]) {
+        guard phase == .waiting, let client else {
+            // The chat closed, failed or was stopped while it waited: the slot goes back.
+            if let ticket { AgentRunSlots.shared.finish(ticket) }
+            ticket = nil
+            return
+        }
+        sessionOnDisk = true
         setPhase(.running)
         turnStartedAt = Date()
         plan = []
         onChange?(.plan)
-        let content: [AgentChatContent] = [.text(text)] + files.map { $0.content() } + context
         let turnEndsBefore = turnEndsSeen
         // A client that promises the marker is waited for from its first turn on. (Learning it only from a marker seen
         // earlier left the first turn to the quiet-hop guess: a busy main actor made one hop look quiet while hundreds
@@ -509,7 +597,13 @@ final class AgentPaneChat {
                 self?.turnFailed(error)
             }
         }
-        return true
+    }
+
+    /// Gives the slot back (a turn ended, failed or was taken back).
+    private func releaseSlot() {
+        guard let ticket else { return }
+        self.ticket = nil
+        AgentRunSlots.shared.finish(ticket)
     }
 
     /// (Session history) The last chat gets the first message as its title when it has none yet.
@@ -524,6 +618,14 @@ final class AgentPaneChat {
 
     /// Esc / Stop: cancels the turn (and answers a waiting permission question `.cancelled`).
     func cancel() {
+        if phase == .waiting {
+            // Not started yet: it leaves the line.
+            cancelCount += 1
+            releaseSlot()
+            appendEntry(.notice(text: "Stopped before it started.", isProblem: false))
+            setPhase(.ready)
+            return
+        }
         guard phase == .running, let client else { return }
         cancelCount += 1
         cancelAllPermissions(client)
@@ -575,6 +677,7 @@ final class AgentPaneChat {
 
     private func endTurn() {
         turnStartedAt = nil
+        releaseSlot()
         cancelAllPermissions(client)
         // (2026-12-13) The chooser's "2 h ago" counts from the last turn, not the chat's start.
         if let agentSessionID, let last = AgentPaneLastChat.load(), last.sessionID == agentSessionID { AgentPaneLastChat.save(last) }
@@ -719,6 +822,17 @@ final class AgentPaneChat {
     private func handle(_ event: AgentChatEvent) {
         eventsHandled += 1
         guard phase != .closed else { return }
+        if isWaking {
+            // (Project Spaces, step 1) The agent replays the transcript the chat already shows: only its settings,
+            // commands, the end of the replay and a failure count.
+            switch event {
+            case .messageChunk, .userMessageChunk, .thoughtChunk, .toolCall, .toolCallUpdate, .plan, .turnEnded: return
+            case .permissionRequest(let request):
+                if let client { Task { await client.respond(to: request.id, with: .cancelled) } }
+                return
+            default: break
+            }
+        }
         switch event {
         case .messageChunk(let raw):
             chunkCount += 1
@@ -1030,7 +1144,135 @@ final class AgentPaneChat {
     private func setPhase(_ phase: Phase) {
         guard phase != self.phase else { return }
         self.phase = phase
+        if phase == .ready { scheduleRest() } else { cancelRest() }
         onChange?(.phase)
+    }
+
+    private func setStartingNote(_ note: String?) {
+        guard note != startingNote else { return }
+        startingNote = note
+        onChange?(.phase)
+    }
+
+    /// Takes `client` as the chat's agent: its events are handled until another client replaces it.
+    private func attach(_ client: any AgentChatClient) {
+        eventsTask?.cancel()
+        clientGeneration += 1
+        let generation = clientGeneration
+        self.client = client
+        let stream = client.events
+        eventsTask = Task { [weak self] in
+            for await event in stream {
+                guard let self else { return }
+                guard self.clientGeneration == generation else { return }
+                self.handle(event)
+            }
+        }
+    }
+
+    // MARK: Resting (Project Spaces, step 1)
+
+    /// The agent can close and come back: it reopens sessions, and this one is on its disk (Claude Code and Codex write
+    /// a session only with its first prompt; until then the chat just stays running).
+    var canRest: Bool {
+        (agentInfo?.canLoadSessions ?? false) && agentSessionID != nil && sessionOnDisk && client != nil
+    }
+
+    private func scheduleRest() {
+        cancelRest()
+        guard canRest, permissionQueue.isEmpty, Self.restAfter > 0 else { return }
+        restTimer = Timer.scheduledTimer(withTimeInterval: Self.restAfter, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.rest() }
+        }
+    }
+
+    private func cancelRest() {
+        restTimer?.invalidate()
+        restTimer = nil
+    }
+
+    /// Idle long enough: the agent's program closes (its MCP key with it); the transcript, the browser session and its
+    /// tabs stay. Returns false when the chat can't rest now.
+    @discardableResult
+    func rest() -> Bool {
+        guard phase == .ready, canRest, permissionQueue.isEmpty, let client else { return false }
+        cancelRest()
+        restCount += 1
+        eventsTask?.cancel()
+        eventsTask = nil
+        clientGeneration += 1
+        self.client = nil
+        Task { await client.close() }
+        if let id = sessionID {
+            AgentPaneServices.keys?.revokeKey(for: id)
+            AgentSessionManager.shared.sessions[id]?.setIdle(true)
+        }
+        setPhase(.resting)
+        return true
+    }
+
+    /// Brings a resting chat back: starts the agent again and reopens its session from the agent's own history (the
+    /// replayed transcript is dropped: the chat shows it already), with the chat's settings as they were. A message
+    /// sent while it rested goes once it's back.
+    func wake() {
+        guard phase == .resting, let launcher = AgentPaneServices.launcher, let agentSessionID, let sessionID else {
+            if phase == .resting, contentAfterWake != nil { failWake("Aere can't start agents in this build yet.") }
+            return
+        }
+        wakeCount += 1
+        let settings = configOptions.map { (id: $0.id, value: $0.currentValue) }
+        setStartingNote("picking up where it left off…")
+        setPhase(.starting)
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                guard AereSettings.shared.agentsEnabled else {
+                    throw AgentChatError.launchFailed("Agents are switched off. Turn them on in Settings ▸ Agents.")
+                }
+                let client = try launcher.makeClient(for: self.choice.kind, model: self.model,
+                                                     projectFolder: self.workplace.workingFolder)
+                self.attach(client)
+                let info = try await client.start()
+                guard self.phase == .starting else { return }
+                self.agentInfo = info
+                let server = try launcher.mcpServer(for: sessionID)
+                let options = AgentChatSessionOptions(mcpServer: server, projectFolder: nil, model: self.model)
+                self.isWaking = true
+                self.historyLoadedSeen = false
+                _ = try await client.loadSession(agentSessionID, cwd: self.sessionCwd, options: options)
+                guard self.phase == .starting else { return }
+                await self.waitForHistory()
+                self.isWaking = false
+                // The chat's own picks (model, mode…) come back too; the agent may start a reopened session on its defaults.
+                for (id, value) in settings {
+                    guard let now = self.configOptions.first(where: { $0.id == id }), now.currentValue != value,
+                          now.isBoolean || now.choices.contains(where: { $0.value == value }) else { continue }
+                    if let updated = try? await client.setConfigOption(id, value: value), !updated.isEmpty {
+                        self.configOptions = updated
+                        self.onChange?(.options)
+                    }
+                    guard self.phase == .starting else { return }
+                }
+                self.setStartingNote(nil)
+                self.setPhase(.ready)
+                if let content = self.contentAfterWake {
+                    self.contentAfterWake = nil
+                    self.takeSlot(for: content)
+                }
+            } catch {
+                guard self.phase == .starting else { return }
+                self.isWaking = false
+                self.failWake("Couldn't pick this chat up again: \(Self.reopenReason(error)). Start a new chat to go on.")
+            }
+        }
+    }
+
+    private func failWake(_ text: String) {
+        contentAfterWake = nil
+        setStartingNote(nil)
+        appendEntry(.notice(text: text, isProblem: true))
+        fail(text)
+        shutDownAgent()
     }
 
     private func fail(_ reason: String) {
@@ -1045,13 +1287,19 @@ final class AgentPaneChat {
         closeCount += 1
         // The client's close answers every question it still holds `cancelled`.
         permissionQueue = []
+        contentAfterWake = nil
+        releaseSlot()
         setPhase(.closed)
         shutDownAgent()
+        AgentRunSlots.shared.chatClosed()
     }
 
     /// Stops the process, revokes the key, closes the session (the transcript and phase stay).
     private func shutDownAgent() {
         attachments.removeAll()
+        releaseSlot()
+        cancelRest()
+        clientGeneration += 1
         eventsTask?.cancel()
         eventsTask = nil
         if let client {

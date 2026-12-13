@@ -59,6 +59,9 @@ nonisolated final class AgentPaneDeferredClient: AgentChatClient, @unchecked Sen
     /// this the wrapper said false for every real agent and the first turn fell back to the quiet-hop guess.
     var sendsTurnEnded: Bool { current?.sendsTurnEnded ?? false }
 
+    /// (Project Spaces, step 1) The real client's program, once started.
+    var processIdentifier: Int32? { current?.processIdentifier }
+
     func start() async throws -> AgentChatAgentInfo {
         if lock.withLock({ closedBeforeStart }) { throw AgentChatError.closed }
         let resolved: Resolved

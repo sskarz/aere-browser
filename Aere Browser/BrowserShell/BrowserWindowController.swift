@@ -455,8 +455,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     /// Everything that can come back is pushed on `closedItems`.
     func closeTab(id: UUID) {
         // (2026-12-12) The agent chat's row: its × closes the chat (it reopens where it left off next time).
+        // (Project Spaces, step 1) Like the pane's ×: chats that were talked in go on (and rest when idle).
         if id == agentChatRowID {
-            agentPaneController.close(animated: false)
+            agentPaneController.putAway(animated: false)
             return
         }
         // (M16b QA) Closing a Today folder row deletes the folder, with everything in it (as Delete Folder does).
