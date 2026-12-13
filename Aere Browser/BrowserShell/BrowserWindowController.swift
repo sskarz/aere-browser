@@ -988,11 +988,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             downloadRunFinishedIDs.append(item.id)
         }
         let finishedInRun = downloadRunFinishedIDs
+        // (Play-test 2026-12-13) Downloads that were running at the last refresh and failed since.
+        let failedNow = listed.filter { runningDownloadIDs.contains($0.id) && $0.status.isFailure }.map(\.id)
         let landed = running.isEmpty && !finishedInRun.isEmpty
         if running.isEmpty { downloadRunFinishedIDs = [] }
         runningDownloadIDs = running
         rootView.sidebar.downloadsButton.show(activity, landed: landed)
-        noticeDownloads(listed: listed, started: started, landed: landed ? finishedInRun : [])
+        noticeDownloads(listed: listed, started: started, landed: landed ? finishedInRun : [], failed: failedNow)
     }
 
     /// Finished downloads listed in an open Downloads card count as seen.

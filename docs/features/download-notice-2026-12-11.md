@@ -22,6 +22,8 @@ A compact Scribble card that **springs out of the button** (scale 0.35 → 1.08 
 
 When the run lands (the last download stops and one of them finished in it, the same rule as the ring's landing) the tag springs out again, hops, a red **tick is drawn over the slip** and six red ink ticks burst; it says **Saved to Downloads** and the file's name (or "3 files"), and folds after 4.5 s, leaving the ring's red dot.
 
+(Play-test 2026-12-13) The title names the folder the files went to: **Saved to Downloads** for the Downloads folder, **Saved to <folder>** when "Ask where to save" put them somewhere else ("Saved" when they went to several folders). A download that was running and **fails** (the server hangs up, the disk is full) springs the tag out as `failed`: **Download failed** and the file's name, no tick, no ink line, folding after 4.5 s; a file finishing in the same run still wins and stamps `done`. A failed download's cut-off file is removed (only a regular file, never a folder), as a cancel's always was, so nothing incomplete is left under the real name. Tests: `PrintSaveE2ETests.testAFailedDownloadLeavesNoPartialFileAndSaysSo`, `testTheDownloadTagNamesTheFolderTheFileWentTo`.
+
 Clicking the tag (or VoiceOver's press) opens the Downloads card (`showDownloads()`), which folds the tag.
 
 With the sidebar collapsed and not slid in, the tag waits at the page card's **bottom corner on the sidebar's side** with its tail pointing at the window edge the sidebar comes from, and the slip flies there.

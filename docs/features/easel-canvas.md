@@ -114,3 +114,8 @@ Behaviour to know (not bugs, listed for the owner):
 - Cost of many items: was a full rebuild of every card view per commit; fixed in the performance round (above, #549).
 
 Not verified: real trackpad momentum / pinch delivery, on-screen animation feel, Release build, archive expiry by the retention clock (same path as clearing the archive: the stored Easel is gone, the stack entry is skipped).
+
+
+## Pageless clips (play-test 2026-12-13)
+
+A capture of the window (sidebar included) added to a Sketchbook has no page behind it and is stored with the address `about:blank`. Its card shows no address line or tooltip, and clicking it opens nothing (it used to open or focus a blank tab). Test: `EaselsE2ETests.testAPagelessCaptureClipOpensNoBlankTab`.

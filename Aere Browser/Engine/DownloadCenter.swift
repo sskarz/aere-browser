@@ -41,6 +41,8 @@ final class DownloadItem: Identifiable {
         case finished
         case cancelled
         case failed(String)
+
+        var isFailure: Bool { if case .failed = self { true } else { false } }
     }
 
     let id = UUID()
@@ -130,11 +132,19 @@ final class DownloadCenter: NSObject {
         let replaced = replacedFiles.removeValue(forKey: item.id)
         download.cancel { _ in
             MainActor.assumeIsolated {
-                if let destination { try? FileManager.default.removeItem(at: destination) }
+                if let destination { Self.removePartialFile(at: destination) }
                 // (M12b QA) The file this download was going to replace comes back (#123).
                 if let replaced, let destination { Self.restore(replaced, to: destination) }
             }
         }
+    }
+
+    /// Removes what an unfinished download left at `url`: a regular file only, never a folder chosen as the
+    /// destination (or anything else that isn't the download's own file).
+    nonisolated static func removePartialFile(at url: URL) {
+        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+              values.isRegularFile == true, values.isSymbolicLink != true else { return }
+        try? FileManager.default.removeItem(at: url)
     }
 
     /// Shows a finished file in Finder.
@@ -468,6 +478,9 @@ extension DownloadCenter: WKDownloadDelegate {
             // (M12b QA) WebKit leaves the partial file at the destination; the file it was replacing comes back.
             if let replaced = replacedFiles.removeValue(forKey: item.id), let destination = item.destination {
                 Self.restore(replaced, to: destination)
+            } else if let destination = item.destination {
+                // (Play-test 2026-12-13) Otherwise the cut-off file stayed under its real name, looking complete.
+                Self.removePartialFile(at: destination)
             }
         }
         itemsByDownload[ObjectIdentifier(download)] = nil
