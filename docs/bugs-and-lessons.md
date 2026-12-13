@@ -5119,3 +5119,14 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `Features/Workspace/TodayArchiveSetting.swift`, `Workspace.archiveSweep(now:)`, `Workspace.setArchiveClock(threshold:clockStart:)`, defaults `aere.tabs.archiveClockStart`.
 - **Fix / Mitigation:** When the time gets shorter, the moment is stored; the sweep measures from `max(lastActiveAt, clockStart)`. Lengthening never moves it.
 - **Verification:** `SpacesSidebarE2ETests/testArchiveTodayTabsAfterSettingDrivesTheSweepWithoutMassArchiving`.
+### Project Spaces: a "Needs you" pill with nothing behind it (2026-12-13, #1960)
+
+- **#1960 A new Project Space (with a Lead, no threads) showed a "Needs you" pill whose menu only said nothing needed
+  you.** The count was right (0: an idle Lead or one with no threads isn't in the inbox); the view was the bug.
+  `ProjectSectionView` always showed the inbox button and only changed its label and style with the count, so a zero
+  state read as "something needs you" and led to an empty menu. Fix: the pill shows only while the count is above 0
+  ("Needs you · N" in the red accent), fades in and out with `AereMotion` (`.sidebarRows`), and sits in the header row
+  so nothing below moves; Mute was already in the Space's menu, so hiding the pill hides nothing else. Lesson: a
+  status badge whose zero state still looks like a call to action is a false alarm; hide it at zero, and keep any
+  setting it carried reachable from somewhere that's always there. Tests:
+  `AgentPaneE2ETests+ProjectSpaces.swift` `testTheNeedsYouPillShowsOnlyWhileSomethingWaits`.
