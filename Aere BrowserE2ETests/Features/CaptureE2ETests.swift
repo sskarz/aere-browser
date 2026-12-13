@@ -29,6 +29,7 @@ final class CaptureE2ETests: AereE2ETestCase {
         registerCaptureFixtures()
         registerQAFixtures()
         registerSnapFixtures()
+        registerNearFixtures()
     }
 
     /// Every static test hook the merged scenarios set; run before each scenario and in tearDown (a knob left by one
@@ -262,6 +263,14 @@ final class CaptureE2ETests: AereE2ETestCase {
     func testSnappingOutlinesThePartUnderThePointerAndCapturesItFittedToItsEdges() async throws {
         try await scenario("CaptureSnap.hoverOutlinesNestedPartsAndAClickCapturesThem") { self.resetHooks(); try self.resetOutputFolder(); try await self.partHoverOutlinesNestedPartsAndAClickCapturesThemFittedToTheirEdges() }
         try await scenario("CaptureSnap.aTallPartOnAScrolledOrZoomedPageIsCapturedWhole") { self.resetHooks(); try self.resetOutputFolder(); try await self.partATallPartOnAScrolledOrZoomedPageIsCapturedWhole() }
+    }
+
+    /// Forgiving snapping and the whole window: a part a few points from the pointer is still found (in a card's
+    /// padding, beside a card on bare page), an outline holds steady in the gap between two buttons, and the window's
+    /// own parts (the sidebar, the page as shown, the whole window) are outlined and captured, pages included.
+    func testSnappingIsForgivingAndReachesTheWholeWindow() async throws {
+        try await scenario("CaptureSnap.aPartNearThePointerIsFoundAndHoldsSteady") { self.resetHooks(); try self.resetOutputFolder(); try await self.partAPartNearThePointerIsFoundAndHoldsSteady() }
+        try await scenario("CaptureSnap.theWindowsOwnPartsAreOutlinedAndCaptured") { self.resetHooks(); try self.resetOutputFolder(); try await self.partTheWindowsOwnPartsAreOutlinedAndCaptured() }
     }
 
     /// Whole-page capture: a tall page includes the bottom, a page over the cap is cut with a notice, a zoomed page / cross-origin frames / a PDF, fixed headers, wide and endlessly growing pages.

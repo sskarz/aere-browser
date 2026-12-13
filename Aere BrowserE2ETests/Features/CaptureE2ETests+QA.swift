@@ -27,11 +27,10 @@ extension CaptureE2ETests {
         let view = try XCTUnwrap(current.webView)
         _ = webView
 
-        // Esc, right click, outside click, ⇧⌘2 again, a command that moves the selection (new tab), Command Bar command.
+        // Esc, right click, ⇧⌘2 again, a command that moves the selection (new tab), Command Bar command.
         let ways: [(String, () -> Void)] = [
             ("Esc", { self.driver.pressKey("\u{1b}", keyCode: 53, in: window) }),
             ("right click", { self.rightClick(at: self.windowPoint(100, 100, in: view), in: window) }),
-            ("outside click", { self.driver.clickInWindow(at: NSPoint(x: 20, y: 300), in: window) }),
             ("second shortcut", { self.pressCaptureShortcut(in: window) }),
             ("run captureRegion again", { browser.run(.captureRegion) }),
         ]

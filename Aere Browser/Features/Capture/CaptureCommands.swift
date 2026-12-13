@@ -164,8 +164,25 @@ extension BrowserWindowController {
         overlay.target = { [weak self, weak tab] in tab.flatMap { self?.captureTargetRect(of: $0) } }
         overlay.onComplete = { [weak self] rect in self?.completeRegion(rect) }
         overlay.onSnapComplete = { [weak self] snap in self?.completeSnap(snap) }
+        overlay.onWindowComplete = { [weak self] rect in self?.completeWindowArea(rect) }
         overlay.findParts = { [weak tab] point in await tab?.captureSnapChain(at: point) ?? .empty }
-        overlay.scrollTarget = { [weak tab] in tab?.webView }
+        overlay.findWindowParts = { [weak self, weak overlay] point in
+            guard let self, let overlay else { return [] }
+            return CaptureWindowParts.parts(at: self.rootView.convert(point, from: overlay), in: self.rootView, skipping: [overlay])
+                .map { CaptureWindowPart(rect: overlay.convert($0.rect, from: self.rootView), label: $0.label) }
+        }
+        overlay.scrollTarget = { [weak self, weak tab, weak overlay] point in
+            guard let self, let overlay else { return nil }
+            if let tab, let page = self.captureTargetRect(of: tab), page.contains(self.rootView.convert(point, from: overlay)) {
+                return tab.webView
+            }
+            // Over the window's own parts: whatever scrolls there (the sidebar's list).
+            let rootPoint = self.rootView.convert(point, from: overlay)
+            for view in self.rootView.subviews.reversed() where view !== overlay && !view.isHidden {
+                if let hit = view.hitTest(rootPoint) { return hit }
+            }
+            return nil
+        }
         overlay.onCancel = { [weak self] in _ = self?.cancelCapture() }
         rootView.addSubview(overlay)
         capture.overlay = overlay
@@ -306,6 +323,24 @@ extension BrowserWindowController {
                 let token = await markTask?.value
                 let result = try await tab.captureSnap(snap, token: token)
                 self?.deliver(result.rendered, kind: .region, tab: tab, cutNote: result.cutNote)
+            } catch {
+                self?.finishCapture(.refused(Self.captureError(error)))
+            }
+        }
+    }
+
+    /// A part of the window (or a drag reaching past the page) was picked: the window as it is on screen, chrome and
+    /// pages together (`rect` in the root view's coordinates).
+    private func completeWindowArea(_ rect: CGRect) {
+        guard let overlay = capture.overlay, let tab = capture.tab else { return }
+        endCapturePicker(overlay)
+        // The picker is never in the picture (it would be fading out).
+        overlay.isHidden = true
+        let root = rootView
+        capture.renderTask = Task { @MainActor [weak self] in
+            do {
+                let rendered = try await CaptureWindowParts.render(rect, of: root)
+                self?.deliver(rendered, kind: .region, tab: tab, cutNote: nil)
             } catch {
                 self?.finishCapture(.refused(Self.captureError(error)))
             }

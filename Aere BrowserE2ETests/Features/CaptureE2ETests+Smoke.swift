@@ -119,14 +119,7 @@ extension CaptureE2ETests {
         XCTAssertEqual(captureFiles(profileID: profileID), [], "No file")
         XCTAssertFalse(browser.capture.isRunning)
 
-        // A press outside the page cancels.
-        pressCaptureShortcut(in: window)
-        up = await waitForPicker(in: browser)
-        XCTAssertTrue(up)
-        let sidebarPoint = NSPoint(x: 20, y: window.contentView!.bounds.midY)
-        driver.clickInWindow(at: sidebarPoint, in: window)
-        XCTAssertNil(browser.capture.overlay, "A press outside the page cancels")
-        XCTAssertEqual(browser.capture.lastOutcome, .cancelled)
+        // (A press on the window's own parts, outside the page, picks them: CaptureE2ETests+Snap.)
 
         // A right click cancels.
         pressCaptureShortcut(in: window)
