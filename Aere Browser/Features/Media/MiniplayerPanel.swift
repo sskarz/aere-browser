@@ -57,6 +57,10 @@ final class MiniplayerPanel: NSPanel {
     var onMute: (() -> Void)? {
         didSet { cardView.hudContainer.onMute = onMute }
     }
+    /// (Media controls 2026-12-13) Previous (false) / next (true) track.
+    var onChangeTrack: ((Bool) -> Void)? {
+        didSet { cardView.hudContainer.onChangeTrack = onChangeTrack }
+    }
     var onSeekFraction: ((Double) -> Void)? {
         didSet { cardView.hudContainer.onSeekFraction = onSeekFraction }
     }
@@ -76,7 +80,10 @@ final class MiniplayerPanel: NSPanel {
     private(set) var isDragging = false
     /// (2026-12-11, #1601) A corner drag in progress: the dragged corner, the opposite card corner that stays put (screen
     /// coordinates) and whether the panel was docked when it began.
-    private(set) var cornerResize: (corner: MiniplayerCorner, fixed: NSPoint, wasDocked: Bool)?
+    private(set) var cornerResize: (corner: MiniplayerCorner, fixed: NSPoint, wasDocked: Bool, axis: MiniplayerResizeAxis)?
+    /// (Media controls 2026-12-13) Where in the grab zone the press landed, from the dragged corner (screen points):
+    /// the card's corner keeps that distance from the pointer instead of jumping to it (the zones are wider now).
+    private var resizeGrabOffset = NSPoint.zero
     var isCornerResizing: Bool { cornerResize != nil }
 
     private var velocityBuffer = VelocityBuffer()
@@ -648,7 +655,20 @@ final class MiniplayerPanel: NSPanel {
 
     // MARK: Corner resize (#1601)
 
-    func beginCornerResize(_ corner: MiniplayerCorner) {
+    /// (Media controls 2026-12-13) An edge drag: the corner whose drag it acts as (the opposite edge stays put, and
+    /// so does the docked side) and the one axis the size follows.
+    func beginEdgeResize(_ edge: MiniplayerEdge, at pointer: NSPoint? = nil) {
+        let bottomStays = dockedCorner.map { $0 == .bottomLeft || $0 == .bottomRight } ?? true
+        let rightStays = dockedCorner.map { $0 == .topRight || $0 == .bottomRight } ?? true
+        switch edge {
+        case .left: beginCornerResize(bottomStays ? .topLeft : .bottomLeft, axis: .horizontal, at: pointer)
+        case .right: beginCornerResize(bottomStays ? .topRight : .bottomRight, axis: .horizontal, at: pointer)
+        case .top: beginCornerResize(rightStays ? .topLeft : .topRight, axis: .vertical, at: pointer)
+        case .bottom: beginCornerResize(rightStays ? .bottomLeft : .bottomRight, axis: .vertical, at: pointer)
+        }
+    }
+
+    func beginCornerResize(_ corner: MiniplayerCorner, axis: MiniplayerResizeAxis = .both, at pointer: NSPoint? = nil) {
         cancelSnapAnimation()
         if isDragging { abandonPanSession() }
         guard let card = cardRectOnScreen else { return }
@@ -659,7 +679,14 @@ final class MiniplayerPanel: NSPanel {
         case .bottomLeft: fixed = NSPoint(x: card.maxX, y: card.maxY)
         case .bottomRight: fixed = NSPoint(x: card.minX, y: card.maxY)
         }
-        cornerResize = (corner, fixed, dockedCorner != nil)
+        cornerResize = (corner, fixed, dockedCorner != nil, axis)
+        let dragged = NSPoint(x: corner == .topLeft || corner == .bottomLeft ? card.minX : card.maxX,
+                              y: corner == .topLeft || corner == .topRight ? card.maxY : card.minY)
+        if let pointer, pointer.x.isFinite, pointer.y.isFinite {
+            resizeGrabOffset = NSPoint(x: pointer.x - dragged.x, y: pointer.y - dragged.y)
+        } else {
+            resizeGrabOffset = .zero
+        }
         hasCustomFrame = true
         resizeLog.notice("miniplayer corner resize began (\(corner.rawValue, privacy: .public)), width \(Int(card.width))")
     }
@@ -667,8 +694,10 @@ final class MiniplayerPanel: NSPanel {
     /// The card's corner follows the pointer; the opposite corner stays put and the video keeps its aspect ratio.
     func updateCornerResize(to pointer: NSPoint) {
         guard let resize = cornerResize, pointer.x.isFinite, pointer.y.isFinite else { return }
-        let frame = Self.cornerResizedFrame(fixed: resize.fixed, dragged: resize.corner, pointer: pointer,
-                                            aspectRatio: videoAspectRatio, visibleFrame: activeScreenVisibleFrame())
+        let corner = NSPoint(x: pointer.x - resizeGrabOffset.x, y: pointer.y - resizeGrabOffset.y)
+        let frame = Self.cornerResizedFrame(fixed: resize.fixed, dragged: resize.corner, pointer: corner,
+                                            aspectRatio: videoAspectRatio, visibleFrame: activeScreenVisibleFrame(),
+                                            axis: resize.axis)
         // The docked corner stays docked when it is the one that doesn't move.
         if let docked = dockedCorner, docked != Self.opposite(of: resize.corner) { dockedCorner = nil }
         setFrame(frame, display: true)
@@ -695,10 +724,16 @@ final class MiniplayerPanel: NSPanel {
 
     /// The panel frame for a corner drag: the card is `fixed`-anchored, as wide as the pointer reaches (horizontally,
     /// or vertically × the aspect ratio, whichever is larger), within the usual size limits and the screen.
+    /// (Media controls 2026-12-13) `axis`: an edge drag follows only the pointer's distance across that edge.
     static func cornerResizedFrame(fixed: NSPoint, dragged: MiniplayerCorner, pointer: NSPoint, aspectRatio: CGFloat,
-                                   visibleFrame: NSRect) -> NSRect {
+                                   visibleFrame: NSRect, axis: MiniplayerResizeAxis = .both) -> NSRect {
         let aspect = MiniplayerResizeMath.clampedAspectRatio(aspectRatio)
-        let proposed = max(abs(pointer.x - fixed.x), abs(pointer.y - fixed.y) * aspect)
+        let proposed: CGFloat
+        switch axis {
+        case .both: proposed = max(abs(pointer.x - fixed.x), abs(pointer.y - fixed.y) * aspect)
+        case .horizontal: proposed = abs(pointer.x - fixed.x)
+        case .vertical: proposed = abs(pointer.y - fixed.y) * aspect
+        }
         let viewport = MiniplayerResizeMath.clampedViewportSize(
             proposedWidth: proposed, aspectRatio: aspect, visibleFrame: visibleFrame,
             padding: defaultMargin, panelExtra: MiniplayerCardView.panelExtra)
@@ -1021,6 +1056,10 @@ final class MiniplayerSkipButton: ScribbleIconButton {
     }
 
     let direction: Direction
+    /// (Media controls 2026-12-13) The number drawn inside the arrow: `MediaTransport.skipInterval`.
+    var seconds = Int(MediaTransport.skipInterval) { didSet { if seconds != oldValue { needsDisplay = true } } }
+    /// The digits' size (the sidebar card's smaller buttons draw them smaller).
+    var digitSize: CGFloat = 7.5
 
     init(direction: Direction, identifier: String, label: String) {
         self.direction = direction
@@ -1093,8 +1132,8 @@ final class MiniplayerSkipButton: ScribbleIconButton {
         ctx.setLineJoin(.round)
         ctx.strokePath()
 
-        let text = "15" as NSString
-        let font = AereTheme.nsBodyFont(size: 7.5, weight: .bold)
+        let text = "\(seconds)" as NSString
+        let font = AereTheme.nsBodyFont(size: digitSize, weight: .bold)
         let attrs: [NSAttributedString.Key: Any] = [
             .font: font,
             .foregroundColor: isEnabled ? glyphColor.resolved(dark: dark) : AereTheme.Swatch.inkFaint.resolved(dark: dark),
@@ -1122,10 +1161,16 @@ final class MiniplayerScrubBarView: FlippedView {
     private static let horizontalInset: CGFloat = 6
     private static let trackHeight: CGFloat = 6
 
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
+    override convenience init(frame frameRect: NSRect) {
+        self.init(identifier: "aere.miniplayerScrubBar", label: "Timeline")
+        frame = frameRect
+    }
+
+    /// (Media controls 2026-12-13) The sidebar media card uses the same timeline under its own identifier.
+    init(identifier: String, label: String) {
+        super.init(frame: .zero)
         wantsLayer = true
-        ScribbleLabels.identify(self, "aere.miniplayerScrubBar", label: "Timeline")
+        ScribbleLabels.identify(self, identifier, label: label)
         setAccessibilityElement(true)
         setAccessibilityRole(.slider)
         setAccessibilityValue("0.00")
@@ -1319,7 +1364,7 @@ final class MiniplayerHUDView: FlippedView {
     let skipBackButton = MiniplayerSkipButton(
         direction: .backward,
         identifier: "aere.miniplayerSkipBackButton",
-        label: "Skip Back 15 Seconds"
+        label: "Skip Back 10 Seconds"
     )
     let playPauseButton = ScribbleIconButton(
         glyph: .pause,
@@ -1329,14 +1374,31 @@ final class MiniplayerHUDView: FlippedView {
     let skipForwardButton = MiniplayerSkipButton(
         direction: .forward,
         identifier: "aere.miniplayerSkipForwardButton",
-        label: "Skip Forward 15 Seconds"
+        label: "Skip Forward 10 Seconds"
     )
     let muteButton = ScribbleIconButton(
         glyph: .speaker,
         identifier: "aere.miniplayerMuteButton",
         label: "Mute"
     )
+    /// (Media controls 2026-12-13) Shown only where the page offers track changes.
+    let previousTrackButton = ScribbleIconButton(
+        glyph: .previousTrack,
+        identifier: "aere.miniplayerPreviousTrackButton",
+        label: "Previous Track"
+    )
+    let nextTrackButton = ScribbleIconButton(
+        glyph: .nextTrack,
+        identifier: "aere.miniplayerNextTrackButton",
+        label: "Next Track"
+    )
     let scrubBar = MiniplayerScrubBarView()
+    /// (Media controls 2026-12-13) Elapsed / remaining time beside the timeline (roomy layout only), "Live" instead of
+    /// the timeline for a live stream.
+    let elapsedLabel = ScribbleLabels.body("0:00", size: 10, swatch: .ink, weight: .medium)
+    let remainingLabel = ScribbleLabels.body("-0:00", size: 10, swatch: .ink, weight: .medium)
+    let liveLabel = ScribbleLabels.body("Live", size: 10.5, swatch: .ink, weight: .semibold)
+    private(set) var mediaState = MiniplayerMediaState()
 
     var onBackToTab: (() -> Void)?
     var onClose: (() -> Void)?
@@ -1345,8 +1407,18 @@ final class MiniplayerHUDView: FlippedView {
     var onSkipBack: (() -> Void)?
     var onSkipForward: (() -> Void)?
     var onMute: (() -> Void)?
+    var onChangeTrack: ((Bool) -> Void)?
     var onSeekFraction: ((Double) -> Void)? {
-        didSet { scrubBar.onSeekFraction = onSeekFraction }
+        didSet {
+            scrubBar.onSeekFraction = { [weak self] fraction in
+                guard let self else { return }
+                if self.mediaState.duration > 0 {
+                    self.showTimes(elapsed: self.mediaState.duration * min(1, max(0, fraction)),
+                                   duration: self.mediaState.duration)
+                }
+                self.onSeekFraction?(fraction)
+            }
+        }
     }
     /// (PiP build, #965) Pointer events for the panel's Arc-style pointer hiding.
     var onPointerEntered: (() -> Void)?
@@ -1362,10 +1434,15 @@ final class MiniplayerHUDView: FlippedView {
     private var lastMouseScreen: NSPoint?
     private var didDragPastThreshold = false
     private var pendingDoubleClick = false
-    /// (2026-12-11, #1601) A press within this distance of a card corner resizes the panel from that corner. 14 pt
-    /// keeps clear of the top pill's close button (its right edge is 14 pt in).
-    static let cornerGrabSize: CGFloat = 14
-    /// The corner being dragged (a resize in progress), nil otherwise.
+    /// (2026-12-11, #1601) A press within this distance of a card corner resizes the panel from that corner.
+    /// (Media controls 2026-12-13) Widened from 14 pt: the controls under a grab zone win over it instead
+    /// (`resizeHandle(at:)`), so the zone no longer has to stay clear of the close button.
+    static let cornerGrabSize: CGFloat = 26
+    /// (Media controls 2026-12-13) A press within this distance of an edge (away from the corners) resizes along it.
+    static let edgeGrabSize: CGFloat = 12
+    /// Presses this far outside the card (the panel's margin around it) still grab its edge.
+    static let outsideGrab: CGFloat = 4
+    /// The corner being dragged (a resize in progress, an edge drag included), nil otherwise.
     private(set) var resizingCorner: MiniplayerCorner?
     /// The corner under the pointer (drawn in the accent by `gripsView`), nil otherwise.
     private(set) var hoveredCorner: MiniplayerCorner? {
@@ -1426,6 +1503,24 @@ final class MiniplayerHUDView: FlippedView {
         muteButton.target = self
         muteButton.action = #selector(muteAction)
 
+        for (button, action) in [(previousTrackButton, #selector(previousTrackAction)),
+                                 (nextTrackButton, #selector(nextTrackAction))] {
+            button.lineWidth = 1.4
+            button.target = self
+            button.action = action
+            button.isHidden = true
+        }
+        for (label, identifier) in [(elapsedLabel, "aere.miniplayerElapsedTime"),
+                                    (remainingLabel, "aere.miniplayerRemainingTime"),
+                                    (liveLabel, "aere.miniplayerLiveLabel")] {
+            ScribbleLabels.identify(label, identifier)
+            label.isHidden = true
+        }
+        elapsedLabel.alignment = .left
+        remainingLabel.alignment = .right
+        liveLabel.alignment = .center
+        liveLabel.setAccessibilityLabel("Live stream")
+
         scrubBar.onScrubStateChanged = { [weak self] scrubbing in
             guard let self else { return }
             if scrubbing {
@@ -1436,8 +1531,8 @@ final class MiniplayerHUDView: FlippedView {
             }
         }
 
-        [gripsView, minimizeButton, backToTabButton, closeButton, scrubBar, skipBackButton, playPauseButton,
-         skipForwardButton, muteButton]
+        [gripsView, minimizeButton, backToTabButton, closeButton, scrubBar, elapsedLabel, remainingLabel, liveLabel,
+         previousTrackButton, skipBackButton, playPauseButton, skipForwardButton, nextTrackButton, muteButton]
             .forEach(addSubview)
     }
 
@@ -1451,24 +1546,64 @@ final class MiniplayerHUDView: FlippedView {
     /// (#1601) The card corner whose grab square holds `local` (this view's flipped coordinates), nil elsewhere or on a
     /// card too small to tell corners from the controls.
     func resizeCorner(at local: NSPoint) -> MiniplayerCorner? {
-        let grab = Self.cornerGrabSize
-        guard bounds.width > grab * 4, bounds.height > grab * 4, bounds.contains(local) else { return nil }
+        resizeHandle(at: local)?.corner
+    }
+
+    /// (Media controls 2026-12-13) Where a press at `local` resizes from: a corner (`cornerGrabSize` square) or an edge
+    /// (`edgeGrabSize` band), up to `outsideGrab` outside the card too. Never over a control: a button or the timeline
+    /// under the point keeps its click. Nil on a card too small to tell the zones from the controls.
+    func resizeHandle(at local: NSPoint) -> MiniplayerResizeHandle? {
+        let grab = Self.cornerGrabSize, edge = Self.edgeGrabSize
+        guard bounds.width > grab * 4, bounds.height > grab * 4,
+              bounds.insetBy(dx: -Self.outsideGrab, dy: -Self.outsideGrab).contains(local) else { return nil }
+        if controlContains(local) { return nil }
         let left = local.x <= grab, right = local.x >= bounds.width - grab
         let top = local.y <= grab, bottom = local.y >= bounds.height - grab
         switch (left, right, top, bottom) {
-        case (true, _, true, _): return .topLeft
-        case (_, true, true, _): return .topRight
-        case (true, _, _, true): return .bottomLeft
-        case (_, true, _, true): return .bottomRight
-        default: return nil
+        case (true, _, true, _): return .corner(.topLeft)
+        case (_, true, true, _): return .corner(.topRight)
+        case (true, _, _, true): return .corner(.bottomLeft)
+        case (_, true, _, true): return .corner(.bottomRight)
+        default: break
         }
+        if local.x <= edge { return .edge(.left) }
+        if local.x >= bounds.width - edge { return .edge(.right) }
+        if local.y <= edge { return .edge(.top) }
+        if local.y >= bounds.height - edge { return .edge(.bottom) }
+        return nil
     }
 
+    /// A shown button or the timeline is under `local`.
+    private func controlContains(_ local: NSPoint) -> Bool {
+        let controls: [NSView] = [minimizeButton, backToTabButton, closeButton, scrubBar, previousTrackButton,
+                                  skipBackButton, playPauseButton, skipForwardButton, nextTrackButton, muteButton]
+        return controls.contains { !$0.isHidden && $0.frame.contains(local) }
+    }
+
+    /// The zone under the pointer (corner or edge), nil otherwise.
+    private(set) var hoveredHandle: MiniplayerResizeHandle?
+
     private func updateResizeCursor(at local: NSPoint) {
-        let corner = resizeCorner(at: local)
-        guard corner != hoveredCorner || corner != nil else { return }
-        hoveredCorner = corner
-        if let corner { Self.resizeCursor(for: corner).set() } else { NSCursor.arrow.set() }
+        let handle = resizeHandle(at: local)
+        guard handle != hoveredHandle || handle != nil else { return }
+        hoveredHandle = handle
+        hoveredCorner = handle?.corner
+        if let handle { Self.resizeCursor(for: handle).set() } else if resizingCorner == nil { NSCursor.arrow.set() }
+    }
+
+    static func resizeCursor(for handle: MiniplayerResizeHandle) -> NSCursor {
+        switch handle {
+        case let .corner(corner): return resizeCursor(for: corner)
+        case let .edge(edge):
+            let position: NSCursor.FrameResizePosition
+            switch edge {
+            case .left: position = .left
+            case .right: position = .right
+            case .top: position = .top
+            case .bottom: position = .bottom
+            }
+            return NSCursor.frameResize(position: position, directions: .all)
+        }
     }
 
     static func resizeCursor(for corner: MiniplayerCorner) -> NSCursor {
@@ -1491,9 +1626,31 @@ final class MiniplayerHUDView: FlippedView {
         muteButton.setAccessibilityLabel(state.isMuted ? "Unmute" : "Mute")
         muteButton.setAccessibilityValue(state.isMuted ? "muted" : "unmuted")
 
+        // (Media controls 2026-12-13) Only the buttons that apply; a live stream has no timeline.
+        let layoutChanged = state.offersTrackChange != mediaState.offersTrackChange || state.canSeek != mediaState.canSeek
+            || state.isLive != mediaState.isLive || (state.duration > 0) != (mediaState.duration > 0)
+        mediaState = state
+        previousTrackButton.isHidden = !state.offersTrackChange
+        nextTrackButton.isHidden = !state.offersTrackChange
+        skipBackButton.isHidden = !state.canSeek
+        skipForwardButton.isHidden = !state.canSeek
+        scrubBar.isHidden = state.isLive
+        liveLabel.isHidden = !state.isLive
         if !scrubBar.isScrubbing {
             scrubBar.update(currentTime: state.currentTime, duration: state.duration)
+            showTimes(elapsed: state.currentTime, duration: state.duration)
         }
+        if layoutChanged { needsLayout = true }
+    }
+
+    /// The elapsed / remaining labels (shown in the roomy layout when there is a timeline).
+    private func showTimes(elapsed: Double, duration: Double) {
+        guard duration > 0 else { return }
+        let clamped = min(max(0, elapsed), duration)
+        elapsedLabel.stringValue = MediaTransport.clock(clamped)
+        remainingLabel.stringValue = MediaTransport.remaining(clamped, of: duration)
+        elapsedLabel.setAccessibilityValue(elapsedLabel.stringValue)
+        remainingLabel.setAccessibilityValue(remainingLabel.stringValue)
     }
 
     func resetHoverState() {
@@ -1506,6 +1663,7 @@ final class MiniplayerHUDView: FlippedView {
         if resizingCorner != nil { (window as? MiniplayerPanel)?.endCornerResize() }
         resizingCorner = nil
         hoveredCorner = nil
+        hoveredHandle = nil
         scrubBar.resetScrubState()
         setHUDVisible(false, immediate: true)
     }
@@ -1558,7 +1716,7 @@ final class MiniplayerHUDView: FlippedView {
 
     override func mouseExited(with event: NSEvent) {
         isPointerInside = false
-        if hoveredCorner != nil, resizingCorner == nil { hoveredCorner = nil; NSCursor.arrow.set() }
+        if resizingCorner == nil, hoveredHandle != nil { hoveredHandle = nil; hoveredCorner = nil; NSCursor.arrow.set() }
         onPointerExited?()
         guard !scrubBar.isScrubbing else { return }
         scheduleHide()
@@ -1576,13 +1734,19 @@ final class MiniplayerHUDView: FlippedView {
         guard let panel = window as? MiniplayerPanel else { return }
         panel.cancelSnapAnimation()
         let screenPoint = panel.convertPoint(toScreen: event.locationInWindow)
-        if let corner = resizeCorner(at: convert(event.locationInWindow, from: nil)) {
-            // (#1601) A press on a corner resizes from it; the opposite corner stays where it is.
-            resizingCorner = corner
-            hoveredCorner = corner
+        if let handle = resizeHandle(at: convert(event.locationInWindow, from: nil)) {
+            // (#1601) A press on a corner resizes from it; the opposite corner stays where it is. (Media controls
+            // 2026-12-13) A press on an edge resizes along it; the opposite edge stays.
             cancelHideTimer()
             setHUDVisible(true)
-            panel.beginCornerResize(corner)
+            switch handle {
+            case let .corner(corner):
+                hoveredCorner = corner
+                panel.beginCornerResize(corner, at: screenPoint)
+            case let .edge(edge):
+                panel.beginEdgeResize(edge, at: screenPoint)
+            }
+            resizingCorner = panel.cornerResize?.corner
             return
         }
         mouseStartScreen = screenPoint
@@ -1833,8 +1997,9 @@ final class MiniplayerHUDView: FlippedView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
         guard bounds.contains(local) else { return nil }
-        // (#1601) The corners win over the controls under them: a press there resizes.
-        if resizeCorner(at: local) != nil { return self }
+        // (#1601) A press in a corner or (2026-12-13) edge zone resizes; a control under it keeps its click
+        // (`resizeHandle(at:)` leaves the controls out).
+        if resizeHandle(at: local) != nil { return self }
         let hit = super.hitTest(point)
         return hit == nil || hit === gripsView ? self : hit
     }
@@ -1866,14 +2031,36 @@ final class MiniplayerHUDView: FlippedView {
         )
 
         let bar = layout.bottomBarRect
-        scrubBar.frame = layout.scrubBarRect
+        // (Media controls 2026-12-13) Elapsed | timeline | remaining when the bar is roomy enough; "Live" in the
+        // timeline's place for a live stream.
+        var scrubRect = layout.scrubBarRect
+        let showsTimes = !mediaState.isLive && mediaState.duration > 0 && scrubRect.width >= 200 && scrubRect.height >= 14
+        elapsedLabel.isHidden = !showsTimes
+        remainingLabel.isHidden = !showsTimes
+        if showsTimes {
+            let labelWidth: CGFloat = 40
+            let labelHeight = elapsedLabel.fittingSize.height
+            let labelY = scrubRect.midY - labelHeight / 2
+            elapsedLabel.frame = NSRect(x: scrubRect.minX + 2, y: labelY, width: labelWidth, height: labelHeight)
+            remainingLabel.frame = NSRect(x: scrubRect.maxX - 2 - labelWidth, y: labelY, width: labelWidth,
+                                          height: labelHeight)
+            scrubRect = NSRect(x: elapsedLabel.frame.maxX, y: scrubRect.minY,
+                               width: remainingLabel.frame.minX - elapsedLabel.frame.maxX, height: scrubRect.height)
+        }
+        scrubBar.frame = scrubRect
+        let liveHeight = liveLabel.fittingSize.height
+        liveLabel.frame = NSRect(x: layout.scrubBarRect.minX, y: layout.scrubBarRect.midY - liveHeight / 2,
+                                 width: layout.scrubBarRect.width, height: liveHeight)
 
-        let buttons = [skipBackButton, playPauseButton, skipForwardButton, muteButton]
-        let spacing = layout.barButtonSpacing
-        let barBtn = layout.barButtonSize
-        let totalButtonsWidth = CGFloat(buttons.count) * barBtn + CGFloat(buttons.count - 1) * spacing
+        let buttons = [previousTrackButton, skipBackButton, playPauseButton, skipForwardButton, nextTrackButton,
+                       muteButton].filter { !$0.isHidden }
+        let count = CGFloat(buttons.count)
+        let usable = max(1, bar.width - 12)
+        let barBtn = max(4, min(layout.barButtonSize, floor((usable - (count - 1) * 2) / count)))
+        let spacing = count > 1 ? max(1, min(layout.barButtonSpacing, floor((usable - count * barBtn) / (count - 1)))) : 0
+        let totalButtonsWidth = count * barBtn + (count - 1) * spacing
         var x = bar.minX + max(0, (bar.width - totalButtonsWidth) / 2)
-        let y = layout.barButtonsY
+        let y = layout.barButtonsY + (layout.barButtonSize - barBtn) / 2
         for button in buttons {
             button.frame = NSRect(x: x, y: y, width: barBtn, height: barBtn)
             x += barBtn + spacing
@@ -1924,6 +2111,8 @@ final class MiniplayerHUDView: FlippedView {
     @objc private func playPauseAction() { onPlayPause?() }
     @objc private func skipForwardAction() { onSkipForward?() }
     @objc private func muteAction() { onMute?() }
+    @objc private func previousTrackAction() { onChangeTrack?(false) }
+    @objc private func nextTrackAction() { onChangeTrack?(true) }
 }
 
 

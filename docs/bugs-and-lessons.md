@@ -5036,3 +5036,34 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
   project's settings and are still compiled with `-profile-generate` without it. Both scripts now run
   `tools/check-no-coverage.sh`, which fails the build if any Mach-O file in the app has a profile counters section.
   Lesson: check the shipped binary, not the build settings; a build setting in the project doesn't reach package targets.
+
+### Media controls: skip, scrub, tracks, system PiP, miniplayer grab zone (2026-12-13, #1900–#1903)
+
+- **#1900 The page's Media Session track handlers can't be seen from Aere's isolated world.** WebKit's `MediaSession`
+  has no getter for registered handlers, and `navigator.mediaSession.callActionHandler({ action: 'nexttrack' })`
+  returns a promise that resolves whether or not a handler ran (probed on this WebKit from a named content world, with
+  and without a page handler). So "offer next / previous only where the page has them" can't be exact without a
+  page-world script, which needs the owner's approval. Fix: they show for a page that set Media Session metadata
+  (`MediaState.offersTrackChange`), in the media card, the miniplayer and Now Playing alike. Lesson: before designing
+  UI around page state, check the engine exposes it to the world you run in; a call that "succeeds" isn't a probe.
+- **#1901 The media card's Picture in Picture button closed the miniplayer.** The miniplayer shows a video through
+  WebKit's picture-in-picture presentation (routed into Aere's panel), so the page reports picture in picture while the
+  miniplayer is up. The card read that flag as "in PiP" and swapped its PiP button for "Exit Picture in Picture", whose
+  action ends every presentation of the tab: the miniplayer closed and nothing opened. With no miniplayer the button
+  opened the miniplayer, never Apple's window. Fix: the card asks `MiniplayerController.ownsPictureInPicture` and keeps
+  offering Picture in Picture over the miniplayer's own presentation; the button goes through
+  `AutoPictureInPicture.enterSystemPictureInPicture`, which hands the video over (the panel closes as Minimize does,
+  then `enterPiP()` once WebKit has put the video back inline, since a request during the old presentation's exit is
+  dropped). Lesson: a state flag shared by two features ("the page is in picture in picture") needs an owner check
+  wherever a button reads it.
+- **#1902 The miniplayer's resize zones were 14 pt corner squares that also beat the controls.** The size was chosen
+  to keep clear of the close button because the corners won hit testing over any control under them. Fix: edges resize
+  too (12 pt bands), corners are 26 pt, and the rule is inverted: a shown button or the timeline under a zone keeps its
+  click (`resizeHandle(at:)`). The card keeps the grab point's offset from the dragged corner, so a wide zone doesn't
+  make the card jump to the pointer on the first drag event. Lesson: make a grab zone wide and let precise targets win,
+  rather than make the zone small so it never overlaps them.
+- **#1903 Now Playing republished a stale elapsed time.** The page reports `currentTime` only with state changes, and
+  `NowPlayingController.publish()` runs for any media change in any tab, so a later publish sent the old position with
+  rate 1 and Control Center jumped back. Fix: `MediaState.reportedAt` and `elapsed()` (current time moved on by the time
+  since the report × the playback rate); `seeked`, `ratechange`, `waiting` and `playing` force a fresh report. Lesson: a
+  time value that keeps moving must travel with the moment it was read.

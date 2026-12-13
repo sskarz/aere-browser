@@ -332,6 +332,40 @@ final class AutoPictureInPicture {
         }
     }
 
+    /// (Media controls 2026-12-13, #1901) Apple's own picture-in-picture window for `itemID`'s video (the media card's
+    /// Picture in Picture button), whatever `useNativePiP` says. If the miniplayer is showing that video it hands it
+    /// over first: its presentation (WebKit's picture-in-picture mode, routed into our panel) ends keeping the video
+    /// playing, and the request goes out once WebKit has put the video back inline (a request made while the old
+    /// presentation is still ending is dropped). The answer is the page's ("ok", "no-video", "error:<name>"). Under
+    /// the test host the request is the dry run (#241).
+    func enterSystemPictureInPicture(itemID: UUID, workspace: Workspace, completion: ((String) -> Void)? = nil) {
+        guard let tab = workspace.items[itemID]?.tab as? WebKitTab, tab.webView != nil else {
+            completion?("error:none")
+            return
+        }
+        let request = { [weak tab] in
+            guard let tab, !tab.isClosed else {
+                completion?("error:none")
+                return
+            }
+            let script = Self.recordsInsteadOfPresenting ? "return await window.__aereMedia.enterPiP(true);"
+                : "return await window.__aereMedia.enterPiP();"
+            tab.callInAereWorld(script) { result in
+                completion?(result as? String ?? "error:none")
+            }
+        }
+        guard miniplayer.activeOrPendingItemID == itemID || miniplayer.ownsPictureInPicture(of: tab) else {
+            request()
+            return
+        }
+        // The person chose Apple's window: the miniplayer lets go, and a later switch doesn't count as ours to close.
+        poppedOut.remove(itemID)
+        closeWhenAnswered.remove(itemID)
+        retryAfterOwnClose.remove(itemID)
+        stopWatchingPagePictureInPicture(itemID)
+        miniplayer.handOff(tab: tab) { request() }
+    }
+
     func exitManual(itemID: UUID, workspace: Workspace) {
         guard let tab = workspace.items[itemID]?.tab as? WebKitTab else { return }
         if miniplayer.activeOrPendingItemID == itemID {

@@ -271,8 +271,31 @@ nonisolated enum AerePageScript {
           sessionTitle: meta && meta.title ? String(meta.title).slice(0, 200) : '',
           sessionArtist: meta && meta.artist ? String(meta.artist).slice(0, 200) : '',
           sessionAlbum: meta && meta.album ? String(meta.album).slice(0, 200) : '',
-          sessionActions: !!(s && typeof s.callActionHandler === 'function')
+          sessionActions: !!(s && typeof s.callActionHandler === 'function'),
+          // (Media controls 2026-12-13) This world can't see which action handlers the page registered (WebKit has no
+          // getter and the page world is off limits), so previous / next track are offered for a page that keeps a
+          // Media Session of its own: it set metadata (YouTube, Spotify, SoundCloud…). See lesson #1900.
+          sessionTracks: !!(s && typeof s.callActionHandler === 'function' && meta && meta.title)
         };
+      };
+      // (Media controls 2026-12-13) The seekable window of `el` in seconds ([start, end]), or null. A live stream
+      // (duration Infinity, or NaN once its metadata is in) can still be sought inside it (DVR window).
+      const seekableRange = (el) => {
+        try {
+          const r = el && el.seekable;
+          if (!r || r.length === 0) { return null; }
+          const start = r.start(0), end = r.end(r.length - 1);
+          return isFinite(start) && isFinite(end) && end > start ? [start, end] : null;
+        } catch (e) { return null; }
+      };
+      const isLive = (el) => !!el && (el.duration === Infinity || (isNaN(el.duration) && el.readyState >= 1));
+      // Where a seek to `seconds` lands: inside [0, duration] for a finite one, inside the seekable window (never past
+      // the live edge) for a live stream; null when the element can't seek.
+      const seekTarget = (el, seconds) => {
+        if (!el || !isFinite(seconds)) { return null; }
+        if (isFinite(el.duration) && el.duration > 0) { return Math.min(el.duration, Math.max(0, seconds)); }
+        const range = seekableRange(el);
+        return range ? Math.min(range[1], Math.max(range[0], seconds)) : null;
       };
       const report = (force) => {
         const el = target();
@@ -291,17 +314,25 @@ nonisolated enum AerePageScript {
         // (M9) Duration is part of the state; the elapsed time rides along without making a report on its own
         // (a seek forces one).
         state.duration = el && isFinite(el.duration) ? el.duration : -1;
+        // (Media controls 2026-12-13) Live streams get no timeline; skips stay inside the seekable window.
+        state.live = isLive(el);
+        state.canSeek = !!el && ((isFinite(el.duration) && el.duration > 0) || !!seekableRange(el));
+        state.rate = el && isFinite(el.playbackRate) ? el.playbackRate : 1;
         const key = JSON.stringify(state);
         state.currentTime = el && isFinite(el.currentTime) ? el.currentTime : -1;
         if (key === lastReport && !force) { return; }
         lastReport = key;
         post(state);
       };
+      // (Media controls 2026-12-13) A seek, a rate change, a stall and the restart after it re-anchor the elapsed time
+      // the app extrapolates (forced reports); `loadedmetadata` tells a live stream from one still loading.
+      const anchors = new Set(['seeked', 'ratechange', 'waiting', 'playing']);
       for (const type of ['play', 'playing', 'pause', 'ended', 'volumechange', 'emptied', 'durationchange', 'seeked',
+                          'ratechange', 'waiting', 'loadedmetadata',
                           'enterpictureinpicture', 'leavepictureinpicture', 'webkitpresentationmodechanged']) {
         document.addEventListener(type, (event) => {
           if (event.target instanceof HTMLMediaElement) { current = event.target; }
-          report(type === 'seeked');
+          report(anchors.has(type));
         }, true);
       }
 
@@ -372,6 +403,25 @@ nonisolated enum AerePageScript {
           if (el.paused) { playElement(el); return 'play'; }
           pauseElements(picked);
           return 'pause';
+        },
+        // (Media controls 2026-12-13) Skip by `delta` seconds / seek to `seconds` on the element the controls act on
+        // (`only` as in play / pause). Clamped to the media (a live stream: its seekable window, never past the live
+        // edge). Answers the new time, 'none' (no media) or 'unseekable'.
+        skip(delta, only) {
+          const el = pick(only) || target();
+          if (!el) { return 'none'; }
+          const next = seekTarget(el, (isFinite(el.currentTime) ? el.currentTime : 0) + Number(delta));
+          if (next === null) { return 'unseekable'; }
+          el.currentTime = next;
+          return next;
+        },
+        seekTo(seconds, only) {
+          const el = pick(only) || target();
+          if (!el) { return 'none'; }
+          const next = seekTarget(el, Number(seconds));
+          if (next === null) { return 'unseekable'; }
+          el.currentTime = next;
+          return next;
         },
         setMuted(muted) {
           for (const el of media()) { el.muted = muted; }

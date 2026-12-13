@@ -69,7 +69,10 @@ Status legend:
 | Row | Status | Note |
 |---|---|---|
 | D1, D4 | COVERED | |
-| D2 real PiP, D3 smoothness, D5 media keys | NEEDS-REAL-INPUT | Now Playing has no scrub or skip (GAP) |
+| D2 real PiP, D3 smoothness, D5 media keys | NEEDS-REAL-INPUT | |
+| GAP: Now Playing has no scrub or skip | BUILT (this PR) | Skip ±10 s, timeline with times, previous / next where offered, live streams: media card, miniplayer, Now Playing (D6) |
+| Media card PiP closed the miniplayer | BUILT (this PR) | Opens Apple's PiP, handing over from the miniplayer (#1901, D7) |
+| Miniplayer grab zone too small | BUILT (this PR) | Edges + 26 pt corners, controls keep clicks (#1902, D8) |
 
 ### E. Downloads
 
