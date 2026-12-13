@@ -21,14 +21,42 @@ nonisolated enum AgentWorktrees {
         case needsDeveloperTools
         case noCommits
         case git(String)
+        /// (Beta 26 review) A reopened chat's copy whose old place isn't one Aere can make it again in.
+        case cannotRemakeHere
+        /// (Beta 26 review) Another chat is making the same copy again right now.
+        case remakeInProgress
 
         var errorDescription: String? {
             switch self {
             case .needsDeveloperTools: "Making a copy needs Apple's developer tools, which aren't on this Mac yet."
             case .noCommits: "This project has no commits yet, so there's nothing to copy. Work in the folder itself instead."
             case .git(let why): "Git couldn't make the copy: \(why)"
+            case .cannotRemakeHere: "This chat's own copy can't go back where it was."
+            case .remakeInProgress: "Another chat is making this chat's own copy again right now."
             }
         }
+    }
+
+    private static let log = Logger(subsystem: "com.sanskarthapa.Aere-Browser", category: "agent-copies")
+
+    /// (Beta 26 review) The pane's one plain sentence when a reopened chat's own copy can't be made again (the chat
+    /// then starts without it). Never git's own words: what git said goes to the log only.
+    static func remakeFailureMessage(_ error: Error) -> String {
+        let message: String
+        switch error as? Failure {
+        case .needsDeveloperTools?:
+            message = "This chat's own copy needs Apple's developer tools to be made again, so the chat starts without it."
+        case .noCommits?:
+            message = "This chat's project folder is gone or has nothing to copy yet, so the chat starts without its own copy."
+        case .cannotRemakeHere?:
+            message = "This chat's own copy can't go back where it was, so the chat starts without it."
+        case .remakeInProgress?:
+            message = "Another chat is making this chat's own copy again right now, so this one starts without it."
+        case .git?, nil:
+            message = "Aere couldn't make this chat's own copy again, so the chat starts without it."
+        }
+        log.error("Remaking a chat's copy failed: \(String(describing: error), privacy: .private)")
+        return message
     }
 
     /// What a folder is, for the "Work in" picker.
@@ -195,10 +223,10 @@ nonisolated enum AgentWorktrees {
         if let remake {
             let copy = remake.standardizedFileURL
             guard isAereCopy(copy), isAereCopy(copy.deletingLastPathComponent()), !FileManager.default.fileExists(atPath: copy.path)
-            else { throw Failure.git("the chat's copy can't be made again there.") }
+            else { throw Failure.cannotRemakeHere }
             // (Review) One remake per folder at a time: a second reopen of the same chat never cleans up the first's copy.
             guard remaking.withLock({ $0.insert(copy.path).inserted }) else {
-                throw Failure.git("that chat's copy is being made again in another chat.")
+                throw Failure.remakeInProgress
             }
         }
         defer { if let remake { _ = remaking.withLock { $0.remove(remake.standardizedFileURL.path) } } }
