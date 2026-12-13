@@ -343,6 +343,50 @@ final class PasswordManager {
         }
     }
 
+    // MARK: HTTP logins (Pages 2026-12-13)
+
+    /// The site's HTTP sign-in sheet (Basic / Digest) may offer "Remember in Passwords" for `origin` in `tab`: not in a
+    /// private window or an agent's tab, not on plain http other than this Mac, not for a "never save" site.
+    func canRememberHTTPLogin(origin: String, in tab: WebKitTab) -> Bool {
+        !tab.profile.isIncognito && !tab.isAgentControlled && PasswordPolicy.allowsPasswords(origin: origin)
+            && !isException(profileID: tab.profile.id, origin: origin)
+    }
+
+    /// The saved login to type into the sign-in sheet for `origin`: the one used most recently (same rules as filling a
+    /// form: never in a private window or an agent's tab, never on plain http other than this Mac).
+    func httpLogin(origin: String, in tab: WebKitTab) async -> (username: String, password: String)? {
+        guard !tab.profile.isIncognito, !tab.isAgentControlled, PasswordPolicy.allowsPasswords(origin: origin) else {
+            return nil
+        }
+        let profileID = tab.profile.id
+        let logins = await backend.logins(profileID: profileID).filter { $0.origin == origin }
+        guard let login = logins.max(by: { ($0.lastUsed ?? $0.modified) < ($1.lastUsed ?? $1.modified) }),
+              let password = await backend.password(profileID: profileID, origin: origin, username: login.username) else {
+            return nil
+        }
+        record("offered http login \(origin)")
+        return (login.username, password)
+    }
+
+    /// The site accepted a login typed into the sign-in sheet with "Remember in Passwords" ticked: save it (or mark it
+    /// used when it is already saved as is).
+    func rememberHTTPLogin(origin: String, username: String, password: String, profileID: UUID) {
+        guard PasswordPolicy.allowsPasswords(origin: origin), !isException(profileID: profileID, origin: origin),
+              let username = PasswordPolicy.cleanUsername(username), password.count <= PasswordPolicy.maxPasswordLength
+        else { return record("http login refused \(origin)") }
+        let backend = backend
+        Task { [weak self] in
+            if await backend.password(profileID: profileID, origin: origin, username: username) == password {
+                await backend.markUsed(profileID: profileID, origin: origin, username: username)
+                self?.record("http login used \(origin)")
+                return
+            }
+            let ok = await backend.save(profileID: profileID, origin: origin, username: username, password: password)
+            self?.record(ok ? "saved http login \(origin)" : "save failed \(origin)")
+            self?.notifyChange()
+        }
+    }
+
     // MARK: Filling
 
     /// A user name or password field got focus in `tab`'s main frame. Shows suggestions if the exact origin has

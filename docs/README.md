@@ -92,7 +92,8 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [M18 sessions and safety: Agent profile, grants, hard blocks, audit](features/m18-agent-safety.md) ·
 [M18 Settings ▸ Agents, onboarding, credentials](features/m18-agent-settings.md) ·
 [M18 bridge: socket, `aere` helper, MCP, CLI, one-click setup, real agents](features/m18-agent-bridge.md) ·
-[M18b agent monitor: live picture-in-picture of agent tabs, attention signals, real-site tests](features/m18-agent-monitor.md)
+[M18b agent monitor: live picture-in-picture of agent tabs, attention signals, real-site tests](features/m18-agent-monitor.md) ·
+[pages: sign-in sheet, leave page, certificate details, connection lost](features/pages-2026-12-13.md)
 
 **Performance**
 [benchmarks vs Safari / Chrome / Zen](features/m17-performance.md) ·

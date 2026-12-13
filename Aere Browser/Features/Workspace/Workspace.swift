@@ -2647,7 +2647,7 @@ final class Workspace {
     /// A tab with an open JS dialog or permission prompt (notifications included), a password or address save
     /// banner waiting for an answer, playing audio, playing media or in picture in picture stays loaded.
     static func mayUnloadUnderPressure(_ state: TabWebState) -> Bool {
-        state.pendingPrompt == nil && state.passwordOffer == nil && state.addressOffer == nil && !state.isPlayingAudio
+        state.pendingPrompt == nil && state.httpAuthPrompt == nil && state.passwordOffer == nil && state.addressOffer == nil && !state.isPlayingAudio
             && state.media?.isPlaying != true && state.media?.isInPictureInPicture != true
             && state.agentAllowsSleep()  // (M18, #1696) not while an agent session holds it (a call, its current tab)
     }

@@ -18,12 +18,27 @@ nonisolated struct NavigationFailure: Equatable, Sendable {
     var failingURL: URL?
     var domain: String
     var code: Int
+    /// (Pages 2026-12-13) For a certificate failure: what was wrong with it, filled in a moment after the failure (the
+    /// certificate is checked off the main thread). Nil for every other failure, and until the check is done.
+    var certificate: CertificateProblem?
+
+    /// (Pages 2026-12-13) The failure is about the site's certificate (the card offers "Show details").
+    var isCertificateFailure: Bool {
+        domain == NSURLErrorDomain && NavigationFailure.certificateCodes.contains(code)
+    }
+
+    static let certificateCodes: Set<Int> = [NSURLErrorSecureConnectionFailed, NSURLErrorServerCertificateUntrusted,
+                                             NSURLErrorServerCertificateHasBadDate,
+                                             NSURLErrorServerCertificateHasUnknownRoot,
+                                             NSURLErrorServerCertificateNotYetValid]
 
     /// Builds a friendly failure for a WebKit/URL loading error, or nil when the error isn't worth showing
     /// (user cancelled, or a load interrupted because it turned into a download).
     static func from(_ error: Error, url: URL?) -> NavigationFailure? {
         let nsError = error as NSError
         if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled { return nil }
+        // (Pages 2026-12-13) The person left a sign-in sheet (Stop, Back, another address): nothing to report.
+        if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorUserCancelledAuthentication { return nil }
         // WebKitErrorFrameLoadInterruptedByPolicyChange (102) = the response became a download;
         // 204 = plug-in handled the load.
         if nsError.domain == "WebKitErrorDomain" && (nsError.code == 102 || nsError.code == 204) { return nil }
@@ -39,9 +54,13 @@ nonisolated struct NavigationFailure: Equatable, Sendable {
         case (NSURLErrorDomain, NSURLErrorCannotFindHost), (NSURLErrorDomain, NSURLErrorDNSLookupFailed):
             title = "Can't find \(host)"
             message = "Check the address for typos."
-        case (NSURLErrorDomain, NSURLErrorNotConnectedToInternet), (NSURLErrorDomain, NSURLErrorNetworkConnectionLost):
+        case (NSURLErrorDomain, NSURLErrorNotConnectedToInternet):
             title = "You're offline"
-            message = "Aere couldn't connect to the internet."
+            message = "Aere couldn't connect to the internet. Check your Wi-Fi or network cable, then try again."
+        case (NSURLErrorDomain, NSURLErrorNetworkConnectionLost):
+            // (Pages 2026-12-13) Not "offline": the network is there, but this connection dropped part-way.
+            title = "The connection was lost"
+            message = "The connection to \(host) dropped before the page finished loading. Try again."
         case (NSURLErrorDomain, NSURLErrorTimedOut):
             title = "\(host) took too long"
             message = "The page didn't respond in time."
@@ -81,6 +100,8 @@ final class TabPrompt: Identifiable {
         case notificationPermission
         /// (M15 follow-up, #364) Back / Reload onto a form's result would send the form again (Resend / Cancel).
         case formResubmission
+        /// (Pages 2026-12-13) The page's `beforeunload` handler asks before it goes (Leave / Stay).
+        case beforeUnload
     }
 
     let id = UUID()
@@ -237,6 +258,11 @@ final class TabWebState {
     var isCrashed = false
     var navigationFailure: NavigationFailure?
     var pendingPrompt: TabPrompt?
+    /// (Pages 2026-12-13) The site asks for a user name and password (HTTP Basic / Digest / NTLM): one sheet per tab.
+    var httpAuthPrompt: HTTPAuthPrompt?
+    /// (Pages 2026-12-13) The page on screen is from a host whose certificate the user chose to accept anyway ("Visit
+    /// anyway"): the address bar says it isn't secure, whatever WebKit reports.
+    var usesCertificateException = false
     /// No live web content: restored at launch and not selected yet, or hibernated to save memory.
     var isHibernated = false
     /// Media on the page (nil when it has none). Cleared when a new document commits.
@@ -318,7 +344,7 @@ final class TabWebState {
     var displayHost: String { URLDisplay.host(of: shownURL) }
     var security: Security {
         switch shownURL?.scheme?.lowercased() {
-        case "https": hasOnlySecureContent ? .secure : .notSecure
+        case "https": hasOnlySecureContent && !usesCertificateException ? .secure : .notSecure
         case "http": .notSecure
         default: .none
         }

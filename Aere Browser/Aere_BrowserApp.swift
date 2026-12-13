@@ -970,6 +970,33 @@ final class AereAppController {
         }
     }
 
+    /// (Pages 2026-12-13) Quitting: every live page with a `beforeunload` handler may ask, one after the other, its tab
+    /// shown first; the first Stay cancels the quit. `.terminateNow` when no page can ask, else `.terminateLater` and
+    /// `reply` gets the answer.
+    func askPagesBeforeQuitting(reply: @escaping @MainActor (Bool) -> Void) -> NSApplication.TerminateReply {
+        // A second ⌘Q (or Dock Quit) while the pages are being asked: the first one answers.
+        guard !isAskingPagesBeforeQuitting else { return .terminateCancel }
+        var seen = Set<UUID>()
+        var entries: [(tab: WebKitTab, reveal: () -> Void)] = []
+        for browser in browserControllers {
+            let tabs = LeavePageGate.tabsThatMayAsk(browser.workspace.items.values.compactMap { $0.tab as? WebKitTab })
+            for tab in tabs where seen.insert(tab.id).inserted {
+                entries.append((tab, { [weak browser] in
+                    browser?.window?.makeKeyAndOrderFront(nil)
+                    _ = browser?.reveal(itemID: tab.id)
+                }))
+            }
+        }
+        guard !entries.isEmpty else { return .terminateNow }
+        isAskingPagesBeforeQuitting = true
+        LeavePageGate.ask(entries) { [weak self] allowed in
+            self?.isAskingPagesBeforeQuitting = false
+            reply(allowed)
+        }
+        return .terminateLater
+    }
+    private(set) var isAskingPagesBeforeQuitting = false
+
     func noteActiveBrowser(_ controller: BrowserWindowController) {
         lastActiveBrowser = controller
         if !launchOptions.isXCTestHost, !controller.isIncognito { activeMainWindow = controller.window }
@@ -1401,6 +1428,13 @@ final class AereAppDelegate: NSObject, NSApplicationDelegate {
             controller.launch()
         }
         controller.enforceNonIntrusiveWindowState()
+    }
+
+    /// (Pages 2026-12-13) Pages with a `beforeunload` handler may ask before Aere quits ("Leave this page?").
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let controller = AereAppController.shared
+        guard !controller.launchOptions.isXCTestHost else { return .terminateNow }
+        return controller.askPagesBeforeQuitting { allowed in sender.reply(toApplicationShouldTerminate: allowed) }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
