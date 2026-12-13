@@ -464,11 +464,12 @@ final class AgentPaneController {
     private func refreshPhase() {
         guard let pane = view else { return }
         let running = chat?.isRunning ?? false
-        if wasRunning, !running, let id = chat?.openSessionID {
+        if wasRunning, !running, wasRunningChat === chat, let id = chat?.openSessionID {
             // The turn ended: the agent's tab stops saying it is browsing until the next call.
             AgentSessionManager.shared.sessions[id]?.setIdle(true)
         }
         wasRunning = running
+        wasRunningChat = chat
         pane.isTurnRunning = chat?.isBusy ?? false
         pane.workplaceLine = chat?.workplace.line
         let name = chat?.choice.displayName ?? "the agent"
@@ -516,6 +517,9 @@ final class AgentPaneController {
     }
 
     private var wasRunning = false
+    private weak var wasRunningChat: AgentPaneChat?
+    /// The chats the open "Chats in this window" menu lists, in its order (a chat closing meanwhile doesn't shift a pick).
+    private var chatsMenuChats: [AgentPaneChat] = []
 
     /// The chat's turn is held on the person: a site permission or download card (or a hand-off) waits for an answer.
     var isWaitingForYou: Bool {
@@ -568,6 +572,11 @@ final class AgentPaneController {
         guard let pane = view, let last = AgentPaneLastChat.load(),
               let choice = pane.chooserButtons.first(where: { $0.choice.kind == last.kind })?.choice, choice.isAvailable,
               !Self.sessionInUse(last.sessionID, besides: self) else { return }
+        // Already open in this window: go to it rather than start a second agent on the same session.
+        if let open = chatHolding(last.sessionID) {
+            select(open)
+            return
+        }
         startChat(choice, resume: last.resume)
     }
 
@@ -579,7 +588,7 @@ final class AgentPaneController {
         guard let lastChat, lastChat.kind == kind else {
             return AgentPaneChooserLast(kind: kind, detail: "You used it last time.", canResume: false)
         }
-        let canResume = !Self.sessionInUse(lastChat.sessionID, besides: self)
+        let canResume = !Self.sessionInUse(lastChat.sessionID, besides: self)  // open here: "Keep going" goes to it
         return AgentPaneChooserLast(kind: kind, detail: Self.lastChatLine(lastChat), canResume: canResume)
     }
 
@@ -665,10 +674,20 @@ final class AgentPaneController {
             browser?.rootView.pageNotice.show("A window holds \(Self.maxChats) chats at most. Close one to start another.", kind: .problem)
             return
         }
-        let place = workplace ?? (resume != nil ? Self.workplace(forResumedFolder: resume?.cwd) : nextWorkplace)
-        if place.mode != .none, workplace == nil, resume == nil {
-            AgentWorkplaceMemory.remember(folder: place.folder, mode: place.mode)
+        // (Review) Picked while "Work in" is still looking at its folder: wait for the answer, so a chat meant to have
+        // its own copy never starts in the project itself. (The mode is remembered only when the person presses it.)
+        if workplace == nil, resume == nil, workplacePickerIsChecking, let folder = nextWorkplace.folder {
+            let wanted = AgentWorkplaceMemory.mode
+            Task { [weak self] in
+                let kind = await AgentWorktrees.kind(of: folder)
+                guard let self else { return }
+                var place = AgentChatWorkplace.sameFolder(folder)
+                if case .project(let root) = kind, wanted == .ownCopy { place = .ownCopy(of: root) }
+                self.startChat(choice, model: model, workplace: place)
+            }
+            return
         }
+        let place = workplace ?? (resume != nil ? Self.workplace(forResumedFolder: resume?.cwd) : nextWorkplace)
         let chat = AgentPaneChat(choice: choice, model: model ?? choice.models.first, resume: resume,
                                  resumeIsLastChat: resumeIsLastChat, workplace: place)
         chat.homeWindow = browser
@@ -763,6 +782,8 @@ final class AgentPaneController {
     /// Ends every chat of this window (the window closes, the pane closes, Agents are switched off).
     func endAllChats() {
         for chat in chats.reversed() { closeChat(chat, ask: false, reselect: false) }
+        statusTimer?.invalidate()
+        statusTimer = nil
     }
 
     /// The chat strip's × (the chat on screen).
@@ -814,6 +835,10 @@ final class AgentPaneController {
         case .phase, .permission:
             refreshStrip()
             if chat.isRunning, statusTimer == nil, view != nil { refreshPhase() }
+            // (Review) A turn in the background ended: its tabs stop saying the agent is browsing.
+            if case .phase = change, !chat.isRunning, let id = chat.openSessionID {
+                AgentSessionManager.shared.sessions[id]?.setIdle(true)
+            }
         case .entries, .reloaded, .plan, .options: break
         }
     }
@@ -821,6 +846,7 @@ final class AgentPaneController {
     /// "+N more": every chat of this window with its state; picking one shows it.
     private func chatsMenuItems() -> [AgentPaneMenuItem] {
         var items: [AgentPaneMenuItem] = [.heading("Chats in this window")]
+        chatsMenuChats = chats
         for (index, chat) in chats.enumerated() {
             var item = AgentPaneMenuItem(kind: .choice, id: "aere.agentPane.chats.item.\(index)", title: stripTitle(of: chat),
                                          detail: status(of: chat).line)
@@ -866,6 +892,8 @@ final class AgentPaneController {
         let workplace = chat.workplace
         guard workplace.mode == .ownCopy, let copy = workplace.copy else { return }
         let name = workplace.folderName ?? "the project"
+        // (Review) The copy is cleaned up even when this window is gone by the time git answers (window close);
+        // only the notices and the test lists need the window.
         Task { [weak self] in
             let state = await AgentWorktrees.state(of: workplace)
             guard state.exists else { return }
@@ -873,21 +901,26 @@ final class AgentPaneController {
             if state.hasUncommittedChanges, ask {
                 delete = await self?.askToDeleteCopy(workplace) ?? false
             }
-            guard let self else { return }
+            var removed = false
+            var failed = false
             if delete {
                 do {
-                    try await AgentWorktrees.removeCopy(workplace, discardChanges: state.hasUncommittedChanges)
-                    self.removedCopies.append(copy)
-                    if state.hasCommits, let branch = workplace.branch {
-                        self.browser?.rootView.pageNotice.show("The chat's commits are kept on the branch \(branch) in \(name).", kind: .saved)
-                    }
+                    removed = try await AgentWorktrees.removeCopy(workplace, discardChanges: state.hasUncommittedChanges)
                 } catch {
-                    self.keptCopies.append(copy)
-                    self.browser?.rootView.pageNotice.show("The chat's copy couldn't be removed, so it's kept in \(copy.path).", kind: .problem)
+                    failed = true
+                }
+            }
+            guard let self else { return }
+            if removed {
+                self.removedCopies.append(copy)
+                if state.hasCommits, let branch = workplace.branch {
+                    self.browser?.rootView.pageNotice.show("The chat's commits are kept on the branch \(branch) in \(name).", kind: .saved)
                 }
             } else {
                 self.keptCopies.append(copy)
-                if !ask {
+                if failed {
+                    self.browser?.rootView.pageNotice.show("The chat's copy couldn't be removed, so it's kept in \(copy.path).", kind: .problem)
+                } else if !ask || delete {
                     self.browser?.rootView.pageNotice.show("The chat's copy has changes, so it's kept in \(copy.path).", kind: .saved)
                 }
             }
@@ -1453,7 +1486,10 @@ final class AgentPaneController {
             }
             if item.id.hasPrefix("aere.agentPane.chats.item."), let index = Int(item.id.dropFirst("aere.agentPane.chats.item.".count)) {
                 pane.closeMenu()
-                selectChat(at: index)
+                if chatsMenuChats.indices.contains(index), let picked = chats.firstIndex(where: { $0 === chatsMenuChats[index] }) {
+                    selectChat(at: picked)
+                }
+                chatsMenuChats = []
                 return
             }
             if let picked = historyRows[item.id] {

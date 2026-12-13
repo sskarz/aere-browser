@@ -131,7 +131,7 @@ final class AgentPaneChatChip: ScribbleNSButton {
     }
 
     override var intrinsicContentSize: NSSize { NSSize(width: preferredWidth(maxTitle: 140), height: Self.height) }
-    override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
+    override func hitTest(_ point: NSPoint) -> NSView? { !isHidden && frame.contains(point) ? self : nil }
     override func mouseEntered(with event: NSEvent) { hovering = true }
     override func mouseExited(with event: NSEvent) { hovering = false }
 

@@ -156,6 +156,16 @@ nonisolated final class AgentPaneDeferredClient: AgentChatClient, @unchecked Sen
         await current?.sessionWorkingDirectory()
     }
 
+    /// (Review, resting) Hands over what `close()` would clean up (the temporary folder), so a resting chat keeps its
+    /// files and removes them only when it really ends.
+    func takeCleanup() -> (@Sendable () -> Void)? {
+        lock.withLock {
+            let value = cleanup
+            cleanup = nil
+            return value
+        }
+    }
+
     func close() async {
         lock.withLock { closedBeforeStart = true }
         if let client = current { await client.close() }

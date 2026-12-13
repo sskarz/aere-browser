@@ -116,7 +116,7 @@ final class AgentRunSlots {
     /// Why a waiting message waits, in one line.
     var waitingReason: String {
         if isUnderPressure { return "Waiting for memory to free up. This Mac is low on memory." }
-        return "Waiting for a free slot. \(limit) can work at once on this Mac."
+        return "Waiting for a free slot. \(limit) can work at once on this Mac, and a chat waiting for your answer keeps its slot."
     }
 
     // MARK: Memory pressure

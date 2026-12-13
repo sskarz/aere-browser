@@ -167,7 +167,22 @@ nonisolated enum AgentWorktrees {
         }
         let copy = holder.appendingPathComponent(name, isDirectory: true)
         // A big project takes a while to check out (aere-browser: a few seconds).
-        _ = try await git(["worktree", "add", "-b", branch, copy.path, head], in: project, timeout: 180)
+        do {
+            _ = try await git(["worktree", "add", "-b", branch, copy.path, head], in: project, timeout: 180)
+        } catch {
+            // (Review) A failed or timed-out checkout leaves nothing behind: its folder, its worktree entry, and the
+            // branch (which can't have commits of its own yet).
+            if isAereCopy(copy) {
+                _ = try? await git(["worktree", "remove", "--force", copy.path], in: project, timeout: 30)
+                try? FileManager.default.removeItem(at: copy)
+                _ = try? await git(["worktree", "prune"], in: project, timeout: 20)
+            }
+            if let tip = try? await git(["rev-parse", "--verify", "--quiet", "refs/heads/\(branch)"], in: project, timeout: 10),
+               tip == head {
+                _ = try? await git(["branch", "-D", branch], in: project, timeout: 10)
+            }
+            throw error
+        }
         var workplace = AgentChatWorkplace.ownCopy(of: project)
         workplace.copy = copy.standardizedFileURL
         workplace.branch = branch
@@ -211,21 +226,37 @@ nonisolated enum AgentWorktrees {
         }
         // Unknown means "keep it": a copy is only removed when git says it's clean.
         let status = try? await git(["status", "--porcelain", "--untracked-files=normal"], in: copy)
+        // Commits on the copy's own branch or wherever the copy is now (the agent may have switched branches).
         var commits = true
-        if let base = workplace.baseCommit,
-           let count = try? await git(["rev-list", "--count", "\(base)..HEAD"], in: copy), let number = Int(count) {
-            commits = number > 0
+        if let base = workplace.baseCommit {
+            let onHead = await commitCount(base: base, tip: "HEAD", in: copy)
+            var onOwnBranch: Int? = 0
+            if let branch = workplace.branch {
+                onOwnBranch = await commitCount(base: base, tip: "refs/heads/\(branch)", in: copy)
+            }
+            commits = (onHead ?? 1) > 0 || (onOwnBranch ?? 1) > 0
         }
         return CopyState(hasUncommittedChanges: status.map { !$0.isEmpty } ?? true, hasCommits: commits, exists: true)
     }
 
+    /// Commits in `base..tip` (nil: git couldn't say).
+    private static func commitCount(base: String, tip: String, in folder: URL) async -> Int? {
+        guard let count = try? await git(["rev-list", "--count", "\(base)..\(tip)"], in: folder) else { return nil }
+        return Int(count)
+    }
+
     /// Removes the copy (with `discardChanges`, even with uncommitted changes) and, when it has no commits of its own,
-    /// its branch. Never touches a folder outside Aere's copies folder.
-    static func removeCopy(_ workplace: AgentChatWorkplace, discardChanges: Bool) async throws {
-        guard workplace.mode == .ownCopy, let copy = workplace.copy, let project = workplace.folder, isAereCopy(copy) else { return }
+    /// its branch. Never touches a folder outside Aere's copies folder. Returns false when the copy was kept (it has
+    /// changes now and `discardChanges` is off).
+    @discardableResult
+    static func removeCopy(_ workplace: AgentChatWorkplace, discardChanges: Bool) async throws -> Bool {
+        guard workplace.mode == .ownCopy, let copy = workplace.copy, let project = workplace.folder, isAereCopy(copy) else { return false }
         let state = await state(of: workplace)
+        // `git worktree prune` drops every missing worktree's entry (the person's own too, e.g. on a volume that isn't
+        // mounted), so it runs only when this copy's folder is gone and git can't remove the entry itself.
+        var prune = !state.exists
         if state.exists {
-            guard discardChanges || !state.hasUncommittedChanges else { return }
+            guard discardChanges || !state.hasUncommittedChanges else { return false }
             var arguments = ["worktree", "remove", copy.path]
             if discardChanges { arguments.insert("--force", at: 2) }
             do {
@@ -234,9 +265,10 @@ nonisolated enum AgentWorktrees {
                 // The project moved or was deleted: the copy is ours, remove it directly.
                 guard !FileManager.default.fileExists(atPath: project.path) || discardChanges else { throw error }
                 try? FileManager.default.removeItem(at: copy)
+                prune = true
             }
         }
-        _ = try? await git(["worktree", "prune"], in: project, timeout: 20)
+        if prune { _ = try? await git(["worktree", "prune"], in: project, timeout: 20) }
         if let branch = workplace.branch, branch.hasPrefix("aere/"), !state.hasCommits {
             _ = try? await git(["branch", "-D", branch], in: project, timeout: 10)
         }
@@ -245,5 +277,6 @@ nonisolated enum AgentWorktrees {
         if isAereCopy(holder), (try? FileManager.default.contentsOfDirectory(atPath: holder.path))?.isEmpty == true {
             try? FileManager.default.removeItem(at: holder)
         }
+        return true
     }
 }

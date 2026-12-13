@@ -210,6 +210,10 @@ final class AgentPaneChat {
     private var sessionOnDisk = false
     /// The session's folder as last sent to the agent (where a wake reopens it).
     private var sessionCwd: String?
+    /// (Review) A chat with no folder works in a temporary one. Resting must not delete it (the agent's files are
+    /// there), so its removal is taken from the client when the chat rests and run only when the chat really ends.
+    private var keptFolder: URL?
+    private var keptFolderCleanup: (@Sendable () -> Void)?
     /// While waking, the agent replays the transcript the chat already shows: those rows are dropped.
     private var isWaking = false
     /// Bumped for every client, so events of a closed one (a rested chat's old program) are never handled.
@@ -356,7 +360,13 @@ final class AgentPaneChat {
             if let resume, info.canLoadSessions {
                 do {
                     isReplayingHistory = true
-                    id = try await client.loadSession(resume.id, cwd: resume.cwd, options: options)
+                    // (Review) A saved folder that is gone (e.g. its own copy was removed) isn't sent: the chat's
+                    // working folder is (nil = where the agent was started). Aere's own temporary folders are made again.
+                    let cwd = resume.cwd.flatMap { path -> String? in
+                        let folder = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
+                        return AgentWorkplaceMemory.isFolder(path) || AgentChatResumeFolder.isAereChatFolder(folder) ? path : nil
+                    } ?? workplace.workingFolder?.path
+                    id = try await client.loadSession(resume.id, cwd: cwd, options: options)
                     guard phase == .starting else { return }
                     await waitForHistory()
                     reopened = true
@@ -564,7 +574,12 @@ final class AgentPaneChat {
     private func takeSlot(for content: [AgentChatContent]) {
         cancelRest()
         setPhase(.waiting)
-        let ticket = AgentRunSlots.Ticket { [weak self] in self?.runTurn(content) }
+        // (Review) If the chat is gone by the time the slot comes, the slot goes straight back.
+        weak var made: AgentRunSlots.Ticket?
+        let ticket = AgentRunSlots.Ticket { [weak self] in
+            if let self { self.runTurn(content) } else if let made { AgentRunSlots.shared.finish(made) }
+        }
+        made = ticket
         self.ticket = ticket
         AgentRunSlots.shared.enqueue(ticket)
     }
@@ -1202,6 +1217,13 @@ final class AgentPaneChat {
         eventsTask = nil
         clientGeneration += 1
         self.client = nil
+        if workplace.workingFolder == nil, let cwd = sessionCwd {
+            keptFolder = keptFolder ?? URL(fileURLWithPath: cwd, isDirectory: true)
+            if let removal = (client as? AgentPaneDeferredClient)?.takeCleanup() {
+                let earlier = keptFolderCleanup
+                keptFolderCleanup = { earlier?(); removal() }
+            }
+        }
         Task { await client.close() }
         if let id = sessionID {
             AgentPaneServices.keys?.revokeKey(for: id)
@@ -1230,7 +1252,7 @@ final class AgentPaneChat {
                     throw AgentChatError.launchFailed("Agents are switched off. Turn them on in Settings ▸ Agents.")
                 }
                 let client = try launcher.makeClient(for: self.choice.kind, model: self.model,
-                                                     projectFolder: self.workplace.workingFolder)
+                                                     projectFolder: self.workplace.workingFolder ?? self.keptFolder)
                 self.attach(client)
                 let info = try await client.start()
                 guard self.phase == .starting else { return }
@@ -1302,9 +1324,16 @@ final class AgentPaneChat {
         clientGeneration += 1
         eventsTask?.cancel()
         eventsTask = nil
+        let removal = keptFolderCleanup
+        keptFolderCleanup = nil
         if let client {
             self.client = nil
-            Task { await client.close() }
+            Task {
+                await client.close()
+                removal?()
+            }
+        } else {
+            removal?()
         }
         releaseSession()
     }
