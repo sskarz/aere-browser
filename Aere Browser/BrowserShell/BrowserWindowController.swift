@@ -1771,6 +1771,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             askAI(destination)
         case .startThread(let kind, let task):
             startAgentThread(kind, task: task)  // (Project Spaces, step 2) "@codex fix the tests"
+        case .agentCantChat(let text):
+            rootView.pageNotice.show(text, kind: .problem)  // (Agent lists) "@cursor": said plainly, nothing starts
         case .open(let url):
             if mode == .currentTab, let selectedTab {
                 // (M18) The user chose this address for an agent-controlled tab: Agents/Sessions grants read on it.

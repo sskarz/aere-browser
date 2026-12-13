@@ -5073,6 +5073,24 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
   list of what hosts can be, not a character test; when a real TLD collides with a common file type, decide by what the
   person most likely meant and keep the other reading one key away. Tests: `CommandBarCommandsE2ETests+AddressBar.swift`.
 
+### Agent lists: Settings and the Agent pane listed different agents (2026-12-13, #1940–#1941)
+
+- **#1940 Settings ▸ AI Agents ▸ "Your agents" showed Cursor but not GitHub Copilot; the Agent pane's chooser showed GitHub
+  Copilot but not Cursor.** Each list drew its own enum: Settings `AgentConnectTarget.allCases` (agents Aere can connect
+  for browsing by writing its MCP entry: Claude Code, Codex, Antigravity, Cursor), the pane `AgentPaneAgentKind.allCases`
+  (agents whose chats Aere can host over ACP / codex app-server: Claude Code, Codex, Antigravity, Copilot). Names were
+  kept in four places too ("GitHub Copilot CLI" in one). Fix: one roster, `AereAgent` / `AereAgentRoster`
+  (`Agents/Core/AereAgentRoster.swift`), with the order, names, logos, "@" words and what each agent can't do; every
+  list (Settings, the pane, onboarding, @agent, Hand to, Add a Lead, "Agent programs on this Mac") reads it. An agent
+  that can't do something in one place keeps its row there and says so ("Cursor can browse with Aere, but Aere can't
+  run its chats yet."). Lesson: when two screens list "the agents", they must read one list; a capability is a property
+  of a row, never a reason to drop it.
+- **#1941 The two lists could also disagree about the same agent's state**, because each read a different detection
+  (Settings the connector's config folders, the pane the programs on the login PATH). `AereAgentRoster.merge` decides
+  once for both: here or not from the chat detection (for agents Aere can chat with), connected from the connector, and
+  the same status words (`AereAgentState.line`). Lesson: merge two detections in one function both screens call, and
+  test the two screens against each other, not each against its own fixture.
+
 ### Polish round: feeds, Privacy Report, ChatGPT plan line, Dock launchers, plain labels (2026-12-13, #1920–#1923)
 
 - **#1920 A feed over 5 MB was refused, though the docs said it was cut.** The size cap was written as a refusal
