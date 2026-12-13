@@ -6,7 +6,8 @@
 //  never offers "Visit anyway" for them (§12.1: no click-through past a certificate error on such a host). WebKit keeps
 //  its own HSTS list (it upgrades http loads) but doesn't let apps read it, so Aere keeps this one:
 //  • `StrictTransportHeader`: parses a `Strict-Transport-Security` value (§6.1: max-age required, includeSubDomains,
-//    directives case-insensitive, quoted values allowed, a repeated directive makes the header invalid).
+//    directives case-insensitive, quoted values allowed, a repeated directive makes the header invalid; of a header
+//    sent twice, only the first counts).
 //  • `StrictTransportPreload`: the top-level domains the whole of which is on the browsers' HSTS preload list.
 //  • `StrictTransportHosts`: what pages and frames said, per profile, with the expiry; a host matches itself and, with
 //    includeSubDomains, its subdomains. Recorded from https page and frame responses (`WebKitTab`'s navigation-response
@@ -25,6 +26,14 @@ nonisolated struct StrictTransportHeader: Equatable, Sendable {
 
     /// Nil for an invalid header (no or bad max-age, a directive given twice).
     static func parse(_ value: String) -> StrictTransportHeader? {
+        // A header sent twice arrives joined with ", " (`HTTPURLResponse`): only the first counts (§8.1).
+        var inQuotes = false
+        var cut = value.endIndex
+        for index in value.indices {
+            if value[index] == "\"" { inQuotes.toggle() }
+            if value[index] == ",", !inQuotes { cut = index; break }
+        }
+        let value = String(value[..<cut])
         var maxAge: TimeInterval?
         var includeSubdomains = false
         var seen: Set<String> = []

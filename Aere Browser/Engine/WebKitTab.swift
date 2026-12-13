@@ -128,8 +128,9 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     var pendingHTTPLoginSave: HTTPLoginSave?
     /// (Bundle fixes 2026-12-13) The last page and frame load addresses (and which of them were server redirects): a
     /// challenge for one of them may offer "Remember in Passwords" (its answer reaches the navigation delegate).
-    var recentLoadURLs: [URL] = []
-    var redirectedLoadURLs: [URL] = []
+    var recentLoads: [(url: URL, at: Date)] = []
+    /// The main frame's current load: its address and the server redirects it followed, in order.
+    var mainFrameLoadChain: [URL] = []
     var lastHTTPAuthUsername: [String: String] = [:]
     /// Protection spaces the person cancelled: answered like Cancel until they load something themselves.
     var cancelledHTTPAuthSpaces: Set<String> = []
@@ -1185,8 +1186,8 @@ extension WebKitTab: WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         // (Bundle fixes 2026-12-13) A page or frame load (HTTP sign-in: `noteLoadForHTTPAuth`).
-        noteLoadForHTTPAuth(navigationAction.request.url)
-        if AgentNavigationHooks.isRedirect(navigationAction) { noteRedirectForHTTPAuth(navigationAction.request.url) }
+        noteLoadForHTTPAuth(navigationAction.request.url, mainFrame: navigationAction.targetFrame?.isMainFrame == true,
+                            redirect: AgentNavigationHooks.isRedirect(navigationAction))
         // (M18) An agent-controlled tab asks Agents/Sessions' gate first (every frame, every redirect); other tabs
         // go straight on.
         if AgentNavigationHooks.applies(to: self) {
@@ -1492,8 +1493,7 @@ extension WebKitTab: WKNavigationDelegate {
     /// callback (`_isRedirect`) is asked here; a refusal stops the load.
     func webView(_ webView: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!) {
         // (Bundle fixes 2026-12-13) The main frame's redirect target is part of the same load (HTTP sign-in).
-        noteLoadForHTTPAuth(webView.url)
-        noteRedirectForHTTPAuth(webView.url)
+        noteLoadForHTTPAuth(webView.url, mainFrame: true, redirect: true)
         guard AgentNavigationHooks.applies(to: self) else { return }
         let url = webView.url
         if let url, url == lastGatedRedirectURL { return }
@@ -1509,11 +1509,12 @@ extension WebKitTab: WKNavigationDelegate {
 
     private func decideNavigationResponsePolicy(_ navigationResponse: WKNavigationResponse,
                                                 _ decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
-        if !navigationResponse.canShowMIMEType { return decisionHandler(.download) }
-        // (Pages 2026-12-13) A "Remember in Passwords" sign-in is saved once the site answers with anything but 401.
-        noteResponseForHTTPLogin(navigationResponse.response)
+        // (Pages 2026-12-13) A "Remember in Passwords" sign-in is saved once the site answers its load below 400.
+        // (Bundle fixes 2026-12-13) Before the download return: a download's 403 drops the save too.
+        noteResponseForHTTPLogin(navigationResponse.response, isForMainFrame: navigationResponse.isForMainFrame)
         // (Bundle fixes 2026-12-13) A page or frame that asks to always be visited securely (HSTS).
         noteStrictTransport(navigationResponse.response)
+        if !navigationResponse.canShowMIMEType { return decisionHandler(.download) }
         if navigationResponse.isForMainFrame {
             // (M12e) The next document's Notification.permission, before it starts.
             prepareNotificationShim(for: navigationResponse.response.url)

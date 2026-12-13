@@ -27,6 +27,8 @@ struct HTTPLoginSave {
     var origin: String
     /// The challenged address (no fragment).
     var url: URL
+    /// The challenged address was the main frame's load (its server redirects may answer for it).
+    var isMainFrameLoad: Bool
     var username: String
     var password: String
     var createdAt: Date
@@ -42,13 +44,28 @@ extension WebKitTab {
         return parts.url ?? url
     }
 
-    /// Remembers the address of a page or frame load (main frame, frames, redirects) until its answer arrives: a
-    /// challenge for one of these came from a load whose answer the navigation delegate sees.
-    func noteLoadForHTTPAuth(_ url: URL?) {
+    /// Remembers the address of a page or frame load (main frame, frames, redirects) until its answer arrives (or for
+    /// `HTTPLoginSave.lifetime` at most: a load that failed or was refused never answers): a challenge for one of these
+    /// came from a load whose answer the navigation delegate sees. The main frame's load and its redirects are kept as
+    /// one chain, so only a redirect of the challenged load can confirm its login.
+    func noteLoadForHTTPAuth(_ url: URL?, mainFrame: Bool, redirect: Bool) {
         guard let url = Self.challengeComparable(url) else { return }
-        recentLoadURLs.removeAll { $0 == url }
-        recentLoadURLs.append(url)
-        if recentLoadURLs.count > 16 { recentLoadURLs.removeFirst() }
+        let now = Date()
+        recentLoads.removeAll { $0.url == url || now.timeIntervalSince($0.at) > HTTPLoginSave.lifetime }
+        recentLoads.append((url, now))
+        if recentLoads.count > 16 { recentLoads.removeFirst() }
+        guard mainFrame else { return }
+        if redirect {
+            if mainFrameLoadChain.last != url { mainFrameLoadChain.append(url) }
+            if mainFrameLoadChain.count > 20 { mainFrameLoadChain.removeFirst() }
+        } else {
+            mainFrameLoadChain = [url]
+        }
+    }
+
+    /// A page or frame load is waiting for its answer at `url`.
+    private func isLoadInFlight(_ url: URL) -> Bool {
+        recentLoads.contains { $0.url == url && Date().timeIntervalSince($0.at) <= HTTPLoginSave.lifetime }
     }
 
     @objc(webView:didReceiveAuthenticationChallenge:completionHandler:)
@@ -80,13 +97,6 @@ extension WebKitTab {
         }
     }
 
-    /// A load address that came from a server redirect (`isRedirectOfChallengedLoad`).
-    func noteRedirectForHTTPAuth(_ url: URL?) {
-        guard let url = Self.challengeComparable(url) else { return }
-        redirectedLoadURLs.removeAll { $0 == url }
-        redirectedLoadURLs.append(url)
-        if redirectedLoadURLs.count > 16 { redirectedLoadURLs.removeFirst() }
-    }
 
     /// Asks for a user name and password (one sheet per tab) and calls `answer` once.
     private func handleHTTPAuth(_ challenge: URLAuthenticationChallenge,
@@ -125,7 +135,8 @@ extension WebKitTab {
         let typedBefore = failedBefore ? lastHTTPAuthUsername[key] : nil
         let isSecure = (space.protocol ?? "").lowercased() == "https"
         let challengedURL = Self.challengeComparable(challenge.failureResponse?.url)
-        let fromLoad = challengedURL.map { recentLoadURLs.contains($0) } ?? false
+        let fromLoad = challengedURL.map { isLoadInFlight($0) } ?? false
+        let mainFrameLoad = challengedURL.map { mainFrameLoadChain.contains($0) } ?? false
         let displayHost = PasswordPolicy.displayHost(ofOrigin: origin)
         let passwords = passwordManager
         Task { [weak self] in
@@ -145,8 +156,10 @@ extension WebKitTab {
                 if let self, case .logIn(let username, let password, let remember) = reply {
                     self.lastHTTPAuthUsername[key] = username
                     if remember, canRemember, let challengedURL {
-                        self.pendingHTTPLoginSave = HTTPLoginSave(key: key, origin: origin, url: challengedURL,
-                                                                  username: username, password: password, createdAt: Date())
+                        let save = HTTPLoginSave(key: key, origin: origin, url: challengedURL, isMainFrameLoad: mainFrameLoad,
+                                                 username: username, password: password, createdAt: Date())
+                        self.pendingHTTPLoginSave = save
+                        self.expireHTTPLoginSave(save)
                     } else {
                         self.pendingHTTPLoginSave = nil
                     }
@@ -180,14 +193,11 @@ extension WebKitTab {
     /// A page or frame response arrived for the site a "Remember in Passwords" login was typed for. Saved only when it
     /// is the answer to the challenged address (or where that load was redirected) and below 400, within
     /// `HTTPLoginSave.lifetime`; any 400 or more from the site drops it (a wrong password is never kept).
-    func noteResponseForHTTPLogin(_ response: URLResponse) {
+    func noteResponseForHTTPLogin(_ response: URLResponse, isForMainFrame: Bool) {
         // The load got its answer: a later challenge for the same address (a page's fetch of it) is a background
         // request, not this load.
         defer {
-            if let url = Self.challengeComparable(response.url) {
-                recentLoadURLs.removeAll { $0 == url }
-                redirectedLoadURLs.removeAll { $0 == url }
-            }
+            if let url = Self.challengeComparable(response.url) { recentLoads.removeAll { $0.url == url } }
         }
         guard let pending = pendingHTTPLoginSave else { return }
         if pending.isExpired {
@@ -200,21 +210,25 @@ extension WebKitTab {
             pendingHTTPLoginSave = nil
             return
         }
-        // Another address of the site: the challenged load's answer is still to come (a redirect of it went through
-        // the load list too).
-        guard let url = Self.challengeComparable(http.url), url == pending.url || isRedirectOfChallengedLoad(url, pending) else {
-            return
-        }
+        // Another address of the site: the challenged load's answer is still to come. Only the challenged address, or
+        // (a main-frame load) the main frame's answer at the end of that load's own redirects, confirms it.
+        guard let url = Self.challengeComparable(http.url) else { return }
+        let redirectOfChallenged = pending.isMainFrameLoad && isForMainFrame
+            && mainFrameLoadChain.contains(pending.url) && mainFrameLoadChain.last == url
+        guard url == pending.url || redirectOfChallenged else { return }
         pendingHTTPLoginSave = nil
         passwordManager?.rememberHTTPLogin(origin: pending.origin, username: pending.username, password: pending.password,
                                            profileID: profile.id)
     }
 
-    /// `url` was loaded after the challenged address as part of the same load (a server redirect recorded after it).
-    private func isRedirectOfChallengedLoad(_ url: URL, _ pending: HTTPLoginSave) -> Bool {
-        guard let challenged = recentLoadURLs.lastIndex(of: pending.url), let redirected = recentLoadURLs.lastIndex(of: url) else {
-            return false
+    /// Forgets a waiting login after `HTTPLoginSave.lifetime` if the site never answered (the password doesn't stay in
+    /// memory).
+    private func expireHTTPLoginSave(_ save: HTTPLoginSave) {
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(HTTPLoginSave.lifetime))
+            guard let self, let pending = self.pendingHTTPLoginSave, pending.createdAt == save.createdAt,
+                  pending.key == save.key else { return }
+            self.pendingHTTPLoginSave = nil
         }
-        return redirected > challenged && redirectedLoadURLs.contains(url)
     }
 }

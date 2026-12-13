@@ -31,6 +31,8 @@ extension PageSafetyE2ETests {
         XCTAssertNil(StrictTransportHeader.parse("max-age=abc"))
         XCTAssertNil(StrictTransportHeader.parse("max-age=-1"))
         XCTAssertNil(StrictTransportHeader.parse("max-age=1; max-age=2"), "A directive twice makes it invalid")
+        XCTAssertEqual(StrictTransportHeader.parse("max-age=600; includeSubDomains, max-age=31536000"),
+                       StrictTransportHeader(maxAge: 600, includeSubdomains: true), "A header sent twice: the first counts")
 
         for host in ["my.app", "WWW.Example.DEV", "bank.bank", "x.page.", "notes.zip", "a.b.foo"] {
             XCTAssertTrue(StrictTransportPreload.covers(host), host)
