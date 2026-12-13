@@ -136,12 +136,11 @@ extension MediaE2ETests {
             XCTAssertTrue(moved, "The elapsed time keeps moving while playing (\(before))")
         }
 
-        try await scenario("Media card: previous / next on a page with a Media Session; live streams (#1900)") {
+        try await scenario("Media card: previous / next on a page with a Media Session (#1900)") {
             let window = self.relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
             self.mc_registerRoutes()
             let browser = try self.browser
             let video = try await self.openTabAndWait(self.fixtureURL("/media/controls/session"))
-            let wv = try self.webView(of: video)
             try await self.startLongVideoPlayback(of: video)
             _ = try await self.openTabAndWait(self.fixtureURL("/page-a"))
             let card = try self.mc_card(in: window)
@@ -161,7 +160,19 @@ extension MediaE2ETests {
             }
             XCTAssertTrue(previous, "Previous runs the page's previoustrack handler")
             self.saveSnapshot(window: window, "media-controls-card-tracks")
+        }
 
+        try await scenario("Media card: a live stream shows Live, no timeline, skips stop at the live edge (#1900)") {
+            let window = self.relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+            self.mc_registerRoutes()
+            let browser = try self.browser
+            let video = try await self.openTabAndWait(self.fixtureURL("/media/long-video"))
+            let wv = try self.webView(of: video)
+            try await self.startLongVideoPlayback(of: video)
+            _ = try await self.openTabAndWait(self.fixtureURL("/page-a"))
+            let card = try self.mc_card(in: window)
+            let shown = await self.waitUntil { !card.isHidden && browser.mediaItemID == video.id }
+            XCTAssertTrue(shown)
             // A live stream (duration Infinity, as the aere world reads it): no timeline, "Live", skips clamp to
             // the seekable window's end (the live edge).
             let tab = try XCTUnwrap(video as? WebKitTab)
@@ -231,9 +242,12 @@ extension MediaE2ETests {
             XCTAssertTrue(playing)
             try await Task.sleep(for: .milliseconds(1200))
             let tab = try XCTUnwrap(video as? WebKitTab)
-            let reported = try XCTUnwrap(video.state.media?.currentTime)
+            let state = try XCTUnwrap(video.state.media)
+            let reported = try XCTUnwrap(state.currentTime)
             let now = try XCTUnwrap(NowPlayingController.info(for: tab)?[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? Double)
-            XCTAssertGreaterThan(now, reported + 0.8, "Elapsed is extrapolated from the report (\(reported) → \(now))")
+            let expected = min(state.duration ?? .infinity,
+                               reported + (ProcessInfo.processInfo.systemUptime - state.reportedAt) * state.playbackRate)
+            XCTAssertEqual(now, expected, accuracy: 0.1, "Elapsed is extrapolated from the report (\(reported) → \(now))")
             let actual = await self.mc_time(wv)
             XCTAssertEqual(now, actual, accuracy: 0.6, "…and matches the page's own clock")
 
@@ -334,8 +348,6 @@ extension MediaE2ETests {
             // right edge and (docked bottom-right) the bottom stay put.
             let leftEdge = NSPoint(x: card0.minX + MiniplayerHUDView.edgeGrabSize / 2, y: card0.midY)
             XCTAssertEqual(handle(leftEdge), .edge(.left))
-            XCTAssertEqual(handle(NSPoint(x: card0.minX - 2, y: card0.midY)), .edge(.left),
-                           "A press just outside the card still grabs its edge")
             self.screenDrag(from: leftEdge, to: NSPoint(x: leftEdge.x - 90, y: leftEdge.y + 30), in: panel)
             try await Task.sleep(for: .milliseconds(300))
             let card1 = try XCTUnwrap(panel.cardRectOnScreen)

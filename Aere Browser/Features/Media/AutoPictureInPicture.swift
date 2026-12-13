@@ -332,6 +332,9 @@ final class AutoPictureInPicture {
         }
     }
 
+    /// Items whose card PiP request is still running (hand-over from the miniplayer, then the page's answer).
+    private var systemPictureInPictureInFlight: Set<UUID> = []
+
     /// (Media controls 2026-12-13, #1901) Apple's own picture-in-picture window for `itemID`'s video (the media card's
     /// Picture in Picture button), whatever `useNativePiP` says. If the miniplayer is showing that video it hands it
     /// over first: its presentation (WebKit's picture-in-picture mode, routed into our panel) ends keeping the video
@@ -343,15 +346,23 @@ final class AutoPictureInPicture {
             completion?("error:none")
             return
         }
+        if systemPictureInPictureInFlight.contains(itemID) { return }  // a second press during the hand-over
+        systemPictureInPictureInFlight.insert(itemID)
+        let finish: (String) -> Void = { [weak self] result in
+            self?.systemPictureInPictureInFlight.remove(itemID)
+            completion?(result)
+        }
         let request = { [weak tab] in
             guard let tab, !tab.isClosed else {
-                completion?("error:none")
+                finish("error:none")
                 return
             }
+            // A presentation for this request is the person's, not a late one for the miniplayer (#1901).
+            if let webView = tab.webView { VideoOnlyPresentation.shared.allowSystemPresentation(from: webView) }
             let script = Self.recordsInsteadOfPresenting ? "return await window.__aereMedia.enterPiP(true);"
                 : "return await window.__aereMedia.enterPiP();"
             tab.callInAereWorld(script) { result in
-                completion?(result as? String ?? "error:none")
+                finish(result as? String ?? "error:none")
             }
         }
         guard miniplayer.activeOrPendingItemID == itemID || miniplayer.ownsPictureInPicture(of: tab) else {

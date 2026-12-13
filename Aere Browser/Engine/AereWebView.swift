@@ -289,13 +289,14 @@ nonisolated enum AerePageScript {
         } catch (e) { return null; }
       };
       const isLive = (el) => !!el && (el.duration === Infinity || (isNaN(el.duration) && el.readyState >= 1));
-      // Where a seek to `seconds` lands: inside [0, duration] for a finite one, inside the seekable window (never past
-      // the live edge) for a live stream; null when the element can't seek.
+      // Where a seek to `seconds` lands: inside the seekable window when there is one (never past a live edge, also
+      // for a live player that reports a large finite duration), else inside [0, duration]; null when it can't seek.
       const seekTarget = (el, seconds) => {
         if (!el || !isFinite(seconds)) { return null; }
-        if (isFinite(el.duration) && el.duration > 0) { return Math.min(el.duration, Math.max(0, seconds)); }
         const range = seekableRange(el);
-        return range ? Math.min(range[1], Math.max(range[0], seconds)) : null;
+        if (range) { return Math.min(range[1], Math.max(range[0], seconds)); }
+        if (isFinite(el.duration) && el.duration > 0) { return Math.min(el.duration, Math.max(0, seconds)); }
+        return null;
       };
       const report = (force) => {
         const el = target();
@@ -317,7 +318,9 @@ nonisolated enum AerePageScript {
         // (Media controls 2026-12-13) Live streams get no timeline; skips stay inside the seekable window.
         state.live = isLive(el);
         state.canSeek = !!el && ((isFinite(el.duration) && el.duration > 0) || !!seekableRange(el));
-        state.rate = el && isFinite(el.playbackRate) ? el.playbackRate : 1;
+        // A playing element that is buffering (no data for the next frame) isn't moving: rate 0 until 'playing'.
+        const stalled = !!el && !el.paused && el.readyState < 3;
+        state.rate = stalled ? 0 : (el && isFinite(el.playbackRate) ? el.playbackRate : 1);
         const key = JSON.stringify(state);
         state.currentTime = el && isFinite(el.currentTime) ? el.currentTime : -1;
         if (key === lastReport && !force) { return; }

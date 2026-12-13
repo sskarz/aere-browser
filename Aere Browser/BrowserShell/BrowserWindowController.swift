@@ -1329,7 +1329,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         let heightBefore = controls.preferredHeight
         controls.apply(title: tab.state.displayTitle, media: shown,
                        pictureInPictureIsOurs: (tab as? WebKitTab).map {
+                           // Also just after ours ended, while the page's flag hasn't caught up (#965).
                            autoPictureInPicture.miniplayer.ownsPictureInPicture(of: $0)
+                               || autoPictureInPicture.miniplayer.pictureInPictureIsOurs(of: $0)
                        } ?? false)
         if controls.isHidden {
             controls.isHidden = false

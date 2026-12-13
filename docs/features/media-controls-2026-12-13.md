@@ -77,12 +77,28 @@ built" below.
   while the old presentation is still ending is dropped). The tab leaves `poppedOut`, so returning to it doesn't close
   the person's PiP window. `useNativePiP` still only decides what the automatic pop-out uses.
 - **Grab zones** (#1902): `MiniplayerHUDView.resizeHandle(at:)` → `.corner(_)` (26 pt squares, `cornerGrabSize`) or
-  `.edge(_)` (12 pt bands, `edgeGrabSize`), up to 4 pt outside the card (`outsideGrab`), never over a shown button or
-  the timeline. `resizeCorner(at:)` is kept for the corner case. An edge drag is a corner drag on one axis
+  `.edge(_)` (12 pt bands, `edgeGrabSize`), both narrower on a small card (a quarter / a sixth of its short side),
+  never over a shown button or the timeline. `resizeCorner(at:)` is kept for the corner case. An edge drag is a corner drag on one axis
   (`MiniplayerResizeAxis`): left / right keep the docked side's bottom (or top), top / bottom keep its right (or left);
   `cornerResizedFrame(…, axis:)` reads only that axis. `resizeGrabOffset` keeps the grab point's distance from the
   dragged corner. Cursor: `NSCursor.frameResize(position:)` for the corner or edge; the cursor is set only when the
   zone under the pointer changes.
+
+## Review fixes (independent review before the PR)
+
+- The hand-over asks `VideoOnlyPresentation.allowSystemPresentation(from:)` before the request: withdrawing a pending
+  miniplayer claim opens a 4 s window in which a presentation is swallowed as a late one, which would have taken the
+  person's PiP window too while the page still answered "ok". A second press during a hand-over is ignored
+  (`systemPictureInPictureInFlight`).
+- Grab zones scale down on a small or very wide card (corner a quarter, edge a sixth of the short side), so a 240 pt
+  wide 2.39:1 video can still be resized.
+- The card counts the moment right after the miniplayer's presentation ended as ours too (`pictureInPictureIsOurs`,
+  #965), so it never flashes "Exit Picture in Picture".
+- Seeks clamp to the seekable window whenever there is one, so a live player reporting a large finite duration
+  can't be skipped past its live edge.
+- A timeline seek is shown until the page reports after it (no jump back); a buffering element reports rate 0 (the
+  elapsed time and Now Playing stop moving); the card's clock skips work while the sidebar is hidden and stops when
+  the card goes away.
 
 ## Accessibility identifiers
 

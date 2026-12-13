@@ -968,10 +968,11 @@ final class MiniplayerController {
       if (!v) { return null; }
       const dur = isFinite(v.duration) && v.duration > 0 ? v.duration : 0;
       const cur = isFinite(v.currentTime) && v.currentTime >= 0 ? v.currentTime : 0;
-      // (Media controls 2026-12-13) A live stream moves only inside its seekable window: never past the live edge.
-      const range = dur > 0 ? null : seekRange(v);
+      // (Media controls 2026-12-13) Moves only inside the seekable window when there is one: never past a live edge
+      // (also a live player's that reports a large finite duration).
+      const range = seekRange(v);
       if (dur <= 0 && !range) { return snapshot(v); }
-      const next = dur > 0 ? Math.min(dur, Math.max(0, cur + delta)) : Math.min(range[1], Math.max(range[0], cur + delta));
+      const next = range ? Math.min(range[1], Math.max(range[0], cur + delta)) : Math.min(dur, Math.max(0, cur + delta));
       v.currentTime = next;
       if (window.__aereMedia && typeof window.__aereMedia.report === 'function') {
         window.__aereMedia.report();

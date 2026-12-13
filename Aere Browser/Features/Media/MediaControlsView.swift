@@ -53,6 +53,9 @@ final class MediaControlsView: NSView {
 
     /// The media last applied (its time is extrapolated between reports).
     private(set) var media: MediaState?
+    /// A seek the timeline asked for, and when: shown until the page reports after it, so the thumb doesn't jump back
+    /// to the position before the seek in between.
+    private var pendingSeek: (seconds: Double, at: TimeInterval)?
     private var clockTimer: Timer?
     /// How often the elapsed time and the timeline move while playing.
     static let clockTick: TimeInterval = 0.5
@@ -99,6 +102,7 @@ final class MediaControlsView: NSView {
             guard let self, let media = self.media, media.hasTimeline, let duration = media.duration else { return }
             let seconds = duration * min(1, max(0, fraction))
             self.showTime(seconds, of: duration)
+            self.pendingSeek = (seconds, ProcessInfo.processInfo.systemUptime)
             self.onSeek?(seconds)
         }
         timeline.onScrubStateChanged = { [weak self] _ in self?.updateClockTimer() }
@@ -149,8 +153,9 @@ final class MediaControlsView: NSView {
         elapsedLabel.isHidden = !timed
         remainingLabel.isHidden = !timed
         liveLabel.isHidden = !media.isLive || timed
+        if let seek = pendingSeek, media.reportedAt > seek.at { pendingSeek = nil }
         if timed, let duration = media.duration, !timeline.isScrubbing {
-            showTime(media.elapsed() ?? 0, of: duration)
+            showTime(shownElapsed(media) ?? 0, of: duration)
         }
         setAccessibilityValue(media.isPlaying ? "playing" : "paused")
         updateClockTimer()
@@ -174,8 +179,11 @@ final class MediaControlsView: NSView {
         let wanted = window != nil && !isHidden && media?.isPlaying == true && media?.hasTimeline == true
             && !timeline.isScrubbing
         if wanted, clockTimer == nil {
-            let timer = Timer(timeInterval: Self.clockTick, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.tick() }
+            let timer = Timer(timeInterval: Self.clockTick, repeats: true) { [weak self] timer in
+                MainActor.assumeIsolated {
+                    guard let self else { return timer.invalidate() }  // the card went away
+                    self.tick()
+                }
             }
             RunLoop.main.add(timer, forMode: .common)
             clockTimer = timer
@@ -186,8 +194,16 @@ final class MediaControlsView: NSView {
     }
 
     private func tick() {
-        guard let media, media.hasTimeline, let duration = media.duration, !timeline.isScrubbing else { return }
-        showTime(media.elapsed() ?? 0, of: duration)
+        guard let media, media.hasTimeline, let duration = media.duration, !timeline.isScrubbing,
+              !isHiddenOrHasHiddenAncestor else { return }
+        showTime(shownElapsed(media) ?? 0, of: duration)
+    }
+
+    /// The elapsed time to show: the page's, moved on since its report, or a timeline seek it hasn't reported yet.
+    private func shownElapsed(_ media: MediaState) -> Double? {
+        guard let seek = pendingSeek else { return media.elapsed() }
+        let rate = media.isPlaying ? media.playbackRate : 0
+        return seek.seconds + max(0, ProcessInfo.processInfo.systemUptime - seek.at) * rate
     }
 
     override func viewDidMoveToWindow() {

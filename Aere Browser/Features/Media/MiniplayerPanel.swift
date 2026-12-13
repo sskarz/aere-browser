@@ -1440,8 +1440,6 @@ final class MiniplayerHUDView: FlippedView {
     static let cornerGrabSize: CGFloat = 26
     /// (Media controls 2026-12-13) A press within this distance of an edge (away from the corners) resizes along it.
     static let edgeGrabSize: CGFloat = 12
-    /// Presses this far outside the card (the panel's margin around it) still grab its edge.
-    static let outsideGrab: CGFloat = 4
     /// The corner being dragged (a resize in progress, an edge drag included), nil otherwise.
     private(set) var resizingCorner: MiniplayerCorner?
     /// The corner under the pointer (drawn in the accent by `gripsView`), nil otherwise.
@@ -1550,12 +1548,13 @@ final class MiniplayerHUDView: FlippedView {
     }
 
     /// (Media controls 2026-12-13) Where a press at `local` resizes from: a corner (`cornerGrabSize` square) or an edge
-    /// (`edgeGrabSize` band), up to `outsideGrab` outside the card too. Never over a control: a button or the timeline
+    /// (`edgeGrabSize` band), both narrower on a small card. Never over a control: a button or the timeline
     /// under the point keeps its click. Nil on a card too small to tell the zones from the controls.
     func resizeHandle(at local: NSPoint) -> MiniplayerResizeHandle? {
-        let grab = Self.cornerGrabSize, edge = Self.edgeGrabSize
-        guard bounds.width > grab * 4, bounds.height > grab * 4,
-              bounds.insetBy(dx: -Self.outsideGrab, dy: -Self.outsideGrab).contains(local) else { return nil }
+        // A small or very wide card keeps its zones, narrower (a 240 pt wide 2.39:1 video is 100 pt tall).
+        let shortSide = min(bounds.width, bounds.height)
+        let grab = min(Self.cornerGrabSize, shortSide / 4), edge = min(Self.edgeGrabSize, shortSide / 6)
+        guard shortSide >= 40, bounds.contains(local) else { return nil }
         if controlContains(local) { return nil }
         let left = local.x <= grab, right = local.x >= bounds.width - grab
         let top = local.y <= grab, bottom = local.y >= bounds.height - grab
