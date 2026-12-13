@@ -17,6 +17,7 @@
 //
 
 import AppKit
+import SwiftUI
 
 /// The agent used last, as the chooser's big card shows it.
 struct AgentPaneChooserLast: Equatable {
