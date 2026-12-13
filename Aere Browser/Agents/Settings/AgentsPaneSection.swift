@@ -32,14 +32,7 @@ final class AgentsPaneSection: AgentsSectionView {
     let runLimitPicker = ScribbleMenuButton(identifier: "aere.settings.agents.runLimit", title: "Automatic")
     let runLimitNote = ScribbleLabels.body("", size: 12, swatch: .inkSecondary)
 
-    static func name(of kind: AgentPaneAgentKind) -> String {
-        switch kind {
-        case .claude: "Claude Code"
-        case .codex: "Codex"
-        case .antigravity: "Antigravity"
-        case .copilot: "GitHub Copilot"
-        }
-    }
+    static func name(of kind: AgentPaneAgentKind) -> String { AereAgent(kind: kind).displayName }
 
     init() {
         super.init(title: "Agent chat pane", identifier: "aere.settings.agents.pane")

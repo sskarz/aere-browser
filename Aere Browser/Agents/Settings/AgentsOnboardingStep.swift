@@ -67,8 +67,19 @@ final class AgentsOnboardingStep: NSObject, OnboardingAgentsStep {
             if self.connectAll { self.picked = Set(self.found.map(\.target)) }
             self.panel.setStatus("")
             self.render()
+            // (2026-12-13, agent lists) The roster's states too (the chat detection), for the line about the agents that
+            // aren't here, or that Aere can't connect: the same agents, names and order as Settings and the Agent pane.
+            let launcher = AgentPaneServices.launcher
+            let choices = await launcher?.choices()
+            guard generation == self.loadGeneration else { return }
+            self.listings = AereAgentRoster.merge(choices: choices, statuses: list,
+                                                  trustsChoices: AereAgentRoster.trustsChoices(from: launcher))
+            AereAgentRoster.lastSeen = self.listings
+            self.render()
         }
     }
+
+    private var listings: [AereAgentListing]?
 
     private var found: [AgentConnectTargetStatus] { statuses.filter(\.isInstalled) }
 
@@ -96,8 +107,12 @@ final class AgentsOnboardingStep: NSObject, OnboardingAgentsStep {
         panel.allButton.setAccessibilityValue(connectAll ? "selected" : "")
         panel.pickButton.setAccessibilityValue(connectAll ? "" : "selected")
         panel.setAgents(found, picked: picked, editable: !connectAll, target: self, action: #selector(usePressed(_:)))
-        let missing = statuses.filter { !$0.isInstalled }.map(\.target.displayName)
-        panel.setMissing(statuses.isEmpty ? nil : missing, nothingFound: !statuses.isEmpty && found.isEmpty)
+        let missing = listings.map { $0.filter { $0.state.presence == .notOnMac }.map(\.agent.displayName) }
+            ?? statuses.filter { !$0.isInstalled }.map(\.target.displayName)
+        // Here, but not something this step can connect (GitHub Copilot): say what it does instead.
+        let notes = (listings ?? []).filter { $0.state.isHere && $0.agent.connectTarget == nil }.compactMap(\.agent.browseLimitation)
+        let nothingHere = listings.map { !$0.contains { $0.state.isHere } } ?? found.isEmpty
+        panel.setMissing(statuses.isEmpty ? nil : missing, nothingFound: !statuses.isEmpty && found.isEmpty && nothingHere, notes: notes)
     }
 
     // MARK: Next
@@ -213,14 +228,19 @@ final class AgentsOnboardingStepView: NSView {
         needsLayout = true
     }
 
-    func setMissing(_ names: [String]?, nothingFound: Bool) {
+    func setMissing(_ names: [String]?, nothingFound: Bool, notes: [String] = []) {
         if nothingFound {
-            missingLabel.stringValue = "Aere didn't find a coding agent on this Mac. You can install Claude Code, Codex or "
-                + "Antigravity with one click from the Agent pane (⇧⌘A) whenever you like."
+            let installable = AereAgent.allCases.filter { $0.paneKind != nil }.map(\.displayName)
+            let list = installable.dropLast().joined(separator: ", ") + " or " + (installable.last ?? "")
+            missingLabel.stringValue = "Aere didn't find a coding agent on this Mac. You can install \(list) with one click from "
+                + "the Agent pane (⇧⌘A) whenever you like."
         } else if let names, !names.isEmpty {
             missingLabel.stringValue = "Not on this Mac: \(names.joined(separator: ", ")). You can add them later from the Agent pane."
         } else {
             missingLabel.stringValue = ""
+        }
+        if !notes.isEmpty {
+            missingLabel.stringValue = ([missingLabel.stringValue] + notes).filter { !$0.isEmpty }.joined(separator: " ")
         }
         allButton.isHidden = nothingFound
         pickButton.isHidden = nothingFound
