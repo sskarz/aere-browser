@@ -73,8 +73,10 @@ final class AgentPaneUserRow: AgentPaneRowView {
     private func apply() {
         guard case .user(let message, let names) = entry.kind else { return }
         text.stringValue = message
-        context.stringValue = names.map { "with \($0)" } ?? ""
-        context.isHidden = names == nil
+        // (Project Spaces, step 3) A message the Lead sent says so under the bubble ("From the Lead").
+        context.stringValue = [entry.from.map { "From \($0)" }, names.map { "with \($0)" }].compactMap { $0 }.joined(separator: " · ")
+        context.isHidden = context.stringValue.isEmpty
+        context.setAccessibilityIdentifier(entry.from == nil ? nil : "aere.agentPane.messageFrom.\(entry.id)")
         if files.map(\.attachment) != entry.attachments {
             files.forEach { $0.removeFromSuperview() }
             files = entry.attachments.enumerated().map { index, file in

@@ -3,7 +3,8 @@
 2026-12-13. Step 2 of direction B (see `agent-chats-and-folders.md` for step 1). A Space can be given a folder and
 becomes a **project**: its sidebar shows the agents working on it ("threads"), what each is doing, and the tabs they
 opened; "Needs you" collects what's waiting on the person; `@agent` in the Command Bar starts a thread. Step 3 adds the
-optional Lead (an ordinary agent session with Aere's project MCP tools and skill) and "Hand to…".
+optional Lead (an ordinary agent session with Aere's project MCP tools and skill) and "Hand to…" (see
+`project-lead.md`).
 
 Rules this follows (owner): Aere provides only UI, skill and MCP and never changes how a harness behaves; no model
 names in code; plain-language UI in the Notebook style, light and dark.

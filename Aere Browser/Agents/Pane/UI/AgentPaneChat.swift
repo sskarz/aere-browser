@@ -279,6 +279,9 @@ final class AgentPaneChat {
     var startedByLead = false
     /// (Review) A stable id for the project's records (reports) that outlive the chat object.
     let projectKey = UUID()
+    /// (Project Spaces, step 3) The thread's number in its project ("t3" to the Lead's tools); nil for the Lead and
+    /// chats outside a project.
+    var projectThreadNumber: Int?
     /// (Project Spaces, step 2) A turn ended while the person wasn't looking at this chat ("Ready to review" in the
     /// inbox) until they open it.
     private(set) var hasUnseenFinish = false

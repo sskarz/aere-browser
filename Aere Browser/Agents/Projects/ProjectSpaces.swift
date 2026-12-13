@@ -98,6 +98,36 @@ enum ProjectSpaces {
         allChats.first { $0.projectSpaceID == spaceID && $0.isLead && $0.phase != .closed }
     }
 
+    private static var threadCounters: [UUID: Int] = [:]
+
+    /// The next thread number of a project (1, 2, 3…; never reused while Aere runs).
+    static func nextThreadNumber(in spaceID: UUID) -> Int {
+        let next = (threadCounters[spaceID] ?? 0) + 1
+        threadCounters[spaceID] = next
+        return next
+    }
+
+    /// "t3": how the Lead's tools name a thread.
+    static func threadID(of chat: AgentPaneChat) -> String? { chat.projectThreadNumber.map { "t\($0)" } }
+
+    /// The project's thread named `id` ("t3", "3" or "T3").
+    static func thread(_ id: String, in spaceID: UUID) -> AgentPaneChat? {
+        let digits = id.trimmingCharacters(in: .whitespaces).lowercased().drop { $0 == "t" }
+        guard let number = Int(digits) else { return nil }
+        return threads(in: spaceID).first { $0.projectThreadNumber == number }
+    }
+
+    /// The agent `kind` when it is set up on this Mac (nil: not available).
+    static func availableChoice(_ kind: AgentPaneAgentKind) async -> AgentPaneAgentChoice? {
+        let list: [AgentPaneAgentChoice]
+        if let override = AgentPaneServices.testChoicesOverride {
+            list = override
+        } else {
+            list = await AgentPaneServices.launcher?.choices() ?? []
+        }
+        return list.first { $0.kind == kind && $0.isAvailable }
+    }
+
     static func status(of chat: AgentPaneChat) -> AgentPaneChatStatus {
         controller(of: chat)?.status(of: chat) ?? AgentPaneChatStatus.of(chat, needsYou: chat.pendingPermission != nil)
     }
@@ -248,7 +278,8 @@ enum ProjectSpaces {
 
     /// What one window's sidebar shows for a project Space (nil: an ordinary Space).
     static func sectionModel(for space: Space, in browser: BrowserWindowController) -> ProjectSectionModel? {
-        guard let folder = space.projectFolder, !browser.isIncognito else { return nil }
+        // (Play-test) With Agents switched off the project shows nothing agent-related (its Space stays as it is).
+        guard let folder = space.projectFolder, !browser.isIncognito, AereSettings.shared.agentsEnabled else { return nil }
         let exists = AgentWorkplaceMemory.isFolder(folder.path)
         var model = ProjectSectionModel(spaceID: space.id, name: name(of: folder),
                                         folderLine: shortPath(folder),
@@ -315,6 +346,7 @@ enum ProjectSpaces {
     static func resetForTests() {
         reports = [:]
         kinds = [:]
+        threadCounters = [:]
         maxThreadsForLead = 6
         for key in [mutedKey, handOffToldKey] { AereSettings.shared.defaults.removeObject(forKey: key) }
     }

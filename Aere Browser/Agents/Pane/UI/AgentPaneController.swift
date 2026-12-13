@@ -719,7 +719,7 @@ final class AgentPaneController {
                 guard let self else { return }
                 var place = AgentChatWorkplace.sameFolder(folder)
                 if case .project(let root) = kind, wanted == .ownCopy { place = .ownCopy(of: root) }
-                self.startChat(choice, model: model, workplace: place)
+                self.startChat(choice, model: model, workplace: place, project: project, shows: shows)
             }
             return nil
         }
@@ -731,6 +731,7 @@ final class AgentPaneController {
             chat.projectSpaceID = project.spaceID
             chat.isLead = project.isLead
             chat.startedByLead = project.startedByLead
+            if !project.isLead { chat.projectThreadNumber = ProjectSpaces.nextThreadNumber(in: project.spaceID) }
             if let first = project.firstMessage { chat.deliver(first.text, from: first.from) }
         }
         chat.isOnScreen = { [weak self, weak chat] in
@@ -962,6 +963,11 @@ final class AgentPaneController {
     private func finishWorkplace(of chat: AgentPaneChat, ask: Bool) {
         let workplace = chat.workplace
         guard workplace.mode == .ownCopy, let copy = workplace.copy else { return }
+        // (Project Spaces, step 3) A chat it was handed to works on in the copy: it stays.
+        if AgentPaneController.all.contains(where: { $0.chats.contains { $0 !== chat && $0.workplace.workingFolder?.standardizedFileURL == copy.standardizedFileURL } }) {
+            keptCopies.append(copy)
+            return
+        }
         let name = workplace.folderName ?? "the project"
         // (Review) The copy is cleaned up even when this window is gone by the time git answers (window close);
         // only the notices and the test lists need the window.
