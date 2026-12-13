@@ -119,7 +119,36 @@ final class SuggestionsLayer<Kind: SuggestionCardKind>: NSView {
             card.show(suggestions)
             highlighted = nil
         }
+        placeCardNow()
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        let resized = newSize != frame.size
+        super.setFrameSize(newSize)
+        if resized { needsLayout = true }
+    }
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        placeCardNow()
+    }
+
+    /// The layer can be added while the page's container is out of the window (between tabs, for one) and come
+    /// into it later with no display pass of its own.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        placeCardNow()
+    }
+
+    /// Puts the card next to the field at once instead of on the next display pass. Until then its frame is stale
+    /// (zero for a new card), and a window that isn't drawing (in the background, occluded) may not get a pass for a
+    /// while: hit testing, the click guard and anyone reading the frame would see the card in the wrong place.
+    /// Always marks the layer for layout first: a new view isn't marked, so without it the call would do nothing and
+    /// the card would wait for the display pass after all (and when the guard fails, that pass still places it).
+    private func placeCardNow() {
         needsLayout = true
+        guard superview != nil, let window, webView?.window === window else { return }
+        layoutSubtreeIfNeeded()
     }
 
     func moveHighlight(_ delta: Int) {
