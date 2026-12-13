@@ -141,6 +141,7 @@ tab hibernation, auto-archive and a Command Bar that searches history.
   - It loads asynchronously from the store and lists rows `aere.archivedRow.<i>` (title, host and relative time) with `aere.archivedRestoreButton.<i>`.
   - Restore puts the tab at the top of the current Space's Today and selects it. It keeps its back/forward list if the profile matches.
   - `aere.archiveClearButton` empties the profile's archive.
+  - Empty, it says so in one sentence (`aere.archiveEmptyLabel`), wrapped onto as many lines as it needs; the card grows to fit (the math holds at any width; tested at 240 pt) (Polish 2026-12-13, #1925; it was capped at two lines and cut). Opened from + ▸ Archived Tabs or the Command Bar. Test: `SpacesSidebarE2ETests.testEmptyArchivedTabsCardShowsItsWholeSentence` (Light, Dark, narrow).
   - Archived rows expire 30 days after `archived_at` (`ArchivePolicy.retention`, `--archive-retention-seconds=N`): `AereStore.expireArchive(before:)` runs at launch and every 3 hours; archived Easels lose their document and picture folder too (see `docs/features/ui-fixes-easels-sidebar.md`).
 - **Not done:** drag-and-drop reordering. `Workspace.move(_:to:parentID:index:in:)` supports any reorder or reparent, but only menu commands call it so far.
 - **Playtest fixes (2026-12-12, area A).** Tests: `SpacesSidebarE2ETests+Playtest.swift`.

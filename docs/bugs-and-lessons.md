@@ -5082,6 +5082,13 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
   card grows, buttons below it. Lesson: a label that can carry a sentence wraps; middle truncation is for paths and
   names, never for a sentence whose point is at the end. Test: `partAPageOverTheCapIsCutAndTheNoticeSaysSo` (Light and
   Dark: wrapped text fits its frame, inside the card, no overlap with the buttons).
+- **#1925 The empty Archived Tabs card cut its sentence after two lines.** "Nothing archived yet. Today tabs you leave
+  alone, and closed Sketchbooks and Notes, move here." needs three lines at the card's 320 pt width, but the label had
+  `maximumNumberOfLines = 2` in a fixed 34 pt frame and `preferredSize` reserved a fixed 40 pt; the sentence grew when
+  "Easels" was renamed "Sketchbooks" (fefbd34), the box didn't. Fix: no line cap; the card measures the wrapped sentence at
+  its content width (`ArchiveDrawerCard.emptyTextHeight`) for both its size and the label's frame, so it holds at any
+  width. Lesson: same as #1924, a fixed-height box for a sentence breaks the day the sentence is edited;
+  measure it. Test: `SpacesSidebarE2ETests.testEmptyArchivedTabsCardShowsItsWholeSentence` (Light, Dark, 240 pt).
 
 ### Media controls: skip, scrub, tracks, system PiP, miniplayer grab zone (2026-12-13, #1900–#1903)
 
