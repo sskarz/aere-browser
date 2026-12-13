@@ -49,7 +49,7 @@ The picker covers the whole window, so any part of the browser can be captured, 
 
 1. The document is marked in Aere's content world (`window.__aereCaptureMark`) and its height is read there (`max(documentElement.scrollHeight, body.scrollHeight)` × page zoom).
 2. WebKit renders the page as PDF slices (`createPDF` with a rect, ≤ 4,096 pt each), the PDFs are rasterised off the main actor into one bitmap with a 40 MP budget (the scale drops from the screen's to as low as 1× before the page is cut), a 16,384 px side cap, white behind the page, each PDF page clipped to its own box (#581).
-3. Cap: 16,384 pt tall. A taller page (or one the budget can't hold) is cut and the card's notice says so ("The page is taller than 16,384 pt: the top 16,384 pt were captured.").
+3. Cap: 16,384 pt tall. A taller page (or one the budget can't hold) is cut and the card's notice says so in plain words, counted in screens of the window ("The page is too long for one picture, so only the top 19 screens of about 24 were captured."; a cut region: "That part is too long…"). Before 2026-12-13 it said "the top 16,384 pt", jargon (Polish round).
 4. The mark is checked between slices and after the last one (`WebKitTab.captureStageHook("rendered")` lets a test navigate exactly there); a navigation gives `.pageChanged`, a crash `.crashed`, a closed tab `.noPage`. Refusals are `aere.pageNotice`, never an alert. No scrolling of the page, so `window.scrollY` is untouched.
 
 Measured (test host, 2× display): a 3,000 pt page 830 pt wide gives 1660 × 6000 px; a 20,000 pt page is cut at 16,384 pt and comes out 830 × 16,384 px (scale 1).
@@ -81,7 +81,7 @@ Clipboard and file only: the card has no Easel button or picker, `captureToEasel
 
 - Real trackpad / mouse feel of the picker on screen, real clipboard and save panel, a real Retina vs non-Retina display, and a real page's lazy-loaded images (a page that loads content on scroll shows only what has loaded) are untested.
 - `takeSnapshot` and `createPDF` render what WebKit paints.
-- Pages taller than 16,384 pt are cut; wider-than-window pages are captured at the window's width.
+- Pages taller than 16,384 pt are cut (the notice counts screens, never points); wider-than-window pages are captured at the window's width.
 - No Library UI yet: the store is only an API. Capture does not use ⇧⌘3/4/5.
 
 ## QA findings

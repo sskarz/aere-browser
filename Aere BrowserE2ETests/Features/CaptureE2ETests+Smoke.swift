@@ -199,7 +199,10 @@ extension CaptureE2ETests {
         XCTAssertTrue(shown, "The card opens: \(String(describing: browser.capture.lastOutcome))")
         let picture = try XCTUnwrap(browser.capture.picture)
         let note = try XCTUnwrap(picture.cutNote)
-        XCTAssertTrue(note.contains("16,384"), note)
+        // (Polish 2026-12-13) Plain words: counted in screens, never "pt".
+        XCTAssertTrue(note.hasPrefix("The page is too long for one picture, so only the top "), note)
+        XCTAssertTrue(note.contains("screens of about"), note)
+        XCTAssertFalse(note.contains(" pt"), note)
         XCTAssertEqual(browser.capture.card?.notice, note)
         let notice = try XCTUnwrap(driver.findView(identifier: "aere.captureNotice", in: try XCTUnwrap(browser.window)))
         XCTAssertEqual(notice.accessibilityValue() as? String, note)

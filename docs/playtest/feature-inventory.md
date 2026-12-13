@@ -105,7 +105,7 @@ Rules for every tester
 | # | Do | Expect |
 |---|---|---|
 | F1 | ⇧⌘2 Capture Region, snap to element | Element snapping is forgiving; saves to Library |
-| F2 | Capture Whole Page | Full scroll height image, no repeated sticky headers glitch beyond what doc allows |
+| F2 | Capture Whole Page | Full scroll height image, no repeated sticky headers glitch beyond what doc allows; a very long page's notice counts screens, never "pt" |
 | F3 | Capture to Clipboard / to Sketchbook | Lands in clipboard / a Sketchbook |
 | F4 | Capture any part of the window (sidebar included) | Works per PR 50 |
 | Edge | Escape mid-capture; capture on a blank tab; capture with no key window; ultrawide screen | Cancels cleanly; no stuck overlay |
@@ -117,7 +117,7 @@ Rules for every tester
 | G1 | New Sketchbook, draw, type text, add image, clip from page, zoom/pan, rename, undo/redo, relaunch | All kept |
 | G2 | ⌃⌘N New Note, type, close, find it in Library | Saved |
 | G3 | ⇧⌘L Library: every section (Downloads, Captures, Sketchbooks, Notes, Highlights, Reading List) | Opens, search works, delete works |
-| G4 | New Feed Folder (RSS URL), from GitHub, from this page; refresh; mark all read | Items appear; unread counts update |
+| G4 | New Feed Folder (RSS URL), from GitHub, from this page; refresh; mark all read; a feed over 5 MB | Items appear; unread counts update; a huge feed shows its 25 newest and the folder's status says only the newest were read |
 | Edge | Bad feed URL, feed with 5,000 items, huge image in Sketchbook, undo after relaunch | Clear error / stays responsive |
 
 ## H. AI on device, Ask, agents, Project Spaces
@@ -142,7 +142,7 @@ Rules for every tester
 |---|---|---|
 | I1 | Content Blocking on/off, EasyList toggle, per-site off | Ads/trackers blocked; per-site exception works |
 | I2 | Privacy Report | Shows trackers for last 30 days |
-| I3 | Clear Browsing Data (each range/type) | Actually removes (check History, signed-in sites) |
+| I3 | Clear Browsing Data (each range/type); Forget This Site | Actually removes (check History, signed-in sites); the Privacy Report loses only the range's days / only that site's rows |
 | I4 | Passwords: save on sign-in, autofill, Passwords card, Import CSV, Check Passwords | Saved in Keychain; check flags weak/reused |
 | I5 | Addresses autofill | Fills form |
 | I6 | Site permissions: camera/mic/location/notifications/pop-ups/autoplay | Prompts appear; per-site choice remembered |
@@ -155,7 +155,7 @@ Rules for every tester
 | # | Do | Expect |
 |---|---|---|
 | J1 | Install an extension from Chrome Web Store ("Add to Aere"), use it, toolbar pill, remove | Works end to end |
-| J2 | Add to Dock (web app), open from Dock, Manage Web Apps, remove | Own window, slim strip |
+| J2 | Add to Dock (web app), open from Dock, Manage Web Apps, remove | Own window, slim strip; the Dock launcher opens the installed Aere (/Applications first), never a build in DerivedData or /tmp |
 | J3 | Flight Paths: route links from another app by rule | Opens in chosen Space/Little window |
 | J4 | Default browser setting, open a link from Mail/Notes | Opens in Aere per Flight Paths |
 | J5 | Handoff / Share menu / Services | Works or not offered |

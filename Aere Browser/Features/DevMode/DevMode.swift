@@ -114,7 +114,7 @@ extension AereSettings {
     /// The most answers kept per profile (a page can't grow the list by visiting).
     static let devModeMaxAnswers = 500
 
-    /// Settings ▸ Browsing "Developer mode for local pages" (default on).
+    /// Settings ▸ Browsing "Show a developer bar on sites running on this Mac" (default on).
     var devModeEnabled: Bool {
         defaults.object(forKey: Self.devModeEnabledKey) as? Bool ?? true
     }

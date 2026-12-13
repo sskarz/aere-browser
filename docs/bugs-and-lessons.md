@@ -5048,3 +5048,31 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
   and anything that says "address" (a scheme, `www.`, a path, a port) opens as before. Lesson: "looks like a host" needs a
   list of what hosts can be, not a character test; when a real TLD collides with a common file type, decide by what the
   person most likely meant and keep the other reading one key away. Tests: `CommandBarCommandsE2ETests+AddressBar.swift`.
+
+### Polish round: feeds, Privacy Report, ChatGPT plan line, Dock launchers, plain labels (2026-12-13, #1920–#1923)
+
+- **#1920 A feed over 5 MB was refused, though the docs said it was cut.** The size cap was written as a refusal
+  (`FeedFetcher` failed with "larger than 5 MB" on the `Content-Length` or the 5 MB + 1st byte) because a cut XML
+  document can't be parsed whole. Fix: the download stops at the cap and keeps exactly those bytes, they are cut back to
+  the last `</item>` / `</entry>`, and `FeedParser.parse(_:base:truncated:)` accepts the early end of the document; the
+  folder's status says only part of the feed was read. A body with no whole item, a UTF-16 feed and token (JSON)
+  requests are still refused. Lesson: a limit that protects memory should bound what is read, not decide whether the
+  answer is used; when the format allows a clean cut (whole records), cut there and say so.
+- **#1921 Clear Browsing Data for "Last Hour" emptied the whole 30-day Privacy Report.** The privacy hook carried no
+  time range, so `PrivacyReportRecorder.clear` deleted every row of the profile. Fix: the range's `since` reaches the
+  recorder and the store deletes `day >= <first day>` (rows are per day, so the first day goes whole, never less than
+  asked); a history-only range clears the same days. Forget This Site already removed only the site's rows; a real-click
+  test now proves it. Lesson: a cleanup hook must carry the scope of the action that triggered it, or it can only do
+  "everything".
+- **#1922 Settings showed "ChatGPT plan · Checking…" forever.** The line asked Codex with no time limit (finding Codex
+  reads the login shell, and `codex app-server` can stall), only on a window becoming key (a line first shown in a window
+  that was already key never asked), and never while Agents were off, so "Checking…" was all it could ever say in those
+  cases. Fix: each ask races a 10 s timeout and ends in "Couldn't check your plan" with Try Again; the line asks when it
+  moves into a window or is unhidden; with Agents off it says "Turn on Agents to check". Lesson: every "Checking…" needs
+  a deadline and a way out, and must be started by the view appearing, not by an event that may already have happened.
+- **#1923 A Dock launcher could open a stray build instead of the installed Aere.** The launcher ran
+  `open -b <bundle id>`, and LaunchServices picks among every registered copy with that id, including a Release build
+  left in DerivedData or a /tmp build folder. Fix: launcher v2 finds the maker by bundle id in /Applications, then
+  ~/Applications (preferred name first, then any `Aere*.app`), and opens that path; `open -b` is only the fallback.
+  Launchers from before v2 are rewritten when the apps load. Lesson: don't hand the choice of app to LaunchServices
+  when several copies may share an id; resolve the installed copy yourself and keep the system's choice as a fallback.

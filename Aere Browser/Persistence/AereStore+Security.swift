@@ -113,13 +113,15 @@ extension AereStore {
         }
     }
 
-    /// Clear Browsing Data: a profile's whole report (nil: every profile's).
-    func clearPrivacyReport(profileID: UUID?) {
+    /// Clear Browsing Data: a profile's report (nil: every profile's), from `sinceDay` ('yyyy-MM-dd', inclusive) on;
+    /// nil `sinceDay` is the whole report. (Polish 2026-12-13) A range used to empty the whole 30 days.
+    func clearPrivacyReport(profileID: UUID?, sinceDay: String? = nil) {
         write("clearPrivacyReport") { db in
+            let day = sinceDay ?? ""
             if let profileID {
-                try db.run("DELETE FROM privacy_report WHERE profile_id = ?", [.uuid(profileID)])
+                try db.run("DELETE FROM privacy_report WHERE profile_id = ? AND day >= ?", [.uuid(profileID), .text(day)])
             } else {
-                try db.run("DELETE FROM privacy_report")
+                try db.run("DELETE FROM privacy_report WHERE day >= ?", [.text(day)])
             }
         }
     }

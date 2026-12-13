@@ -301,7 +301,7 @@ final class OnboardingCustomizePanel: NSView, NSTextFieldDelegate {
     var onProfileName: ((String) -> Void)?
     var onSearchEngine: ((SearchEngine) -> Void)?
     var onContentBlocking: ((Bool) -> Void)?
-    /// (M9) "Also use EasyList & EasyPrivacy" (only while blocking is on).
+    /// (M9) "Also use extra ad and tracker lists" (EasyList and EasyPrivacy; only while blocking is on).
     var onFilterLists: ((Bool) -> Void)?
     /// "Show search suggestions as you type" (off unless chosen here or in Settings ▸ Privacy). "Always reduce
     /// motion" left onboarding (Aere follows the macOS setting; the switch stays in Settings ▸ Appearance).
@@ -326,7 +326,7 @@ final class OnboardingCustomizePanel: NSView, NSTextFieldDelegate {
     private let profileLabel = OnboardingCustomizePanel.label("Profile")
     private let engineLabel = OnboardingCustomizePanel.label("Search with")
     private let blockingLabel = ScribbleLabels.body("Block ads and trackers", size: 13, swatch: .ink, weight: .medium)
-    private let filterListsLabel = ScribbleLabels.body("Also download EasyList & EasyPrivacy",
+    private let filterListsLabel = ScribbleLabels.body("Also use extra ad and tracker lists",
                                                        size: 12, swatch: .inkSecondary, weight: .medium)
     /// What is already on without asking (Settings ▸ Privacy has each switch).
     let privacyDefaultsNote = ScribbleLabels.body(
@@ -373,7 +373,7 @@ final class OnboardingCustomizePanel: NSView, NSTextFieldDelegate {
         ScribbleLabels.identify(aiNote, "aere.onboarding.aiNote")
         aiNote.lineBreakMode = .byWordWrapping
         aiNote.maximumNumberOfLines = 2
-        filterListsToggle = ScribbleToggle(identifier: "aere.onboarding.filterListsToggle", label: "Also use EasyList & EasyPrivacy",
+        filterListsToggle = ScribbleToggle(identifier: "aere.onboarding.filterListsToggle", label: "Also use extra ad and tracker lists",
                                            target: self, action: #selector(filterListsToggled))
         defaultBrowserButton = OnboardingButton.labelled("Make \(AereBuildIdentity.current.shortName) your default browser",
                                                      identifier: "aere.onboarding.defaultBrowserButton", target: self,

@@ -1,6 +1,7 @@
 @testable import Aere_Browser
 import AppKit
 import Foundation
+import os
 import XCTest
 
 /// (M14) Live Folders against hostile feeds: oversized, slow, redirecting, entity bombs, deep nesting, thousands of
@@ -179,7 +180,93 @@ extension LiveFoldersE2ETests {
 
     // MARK: Network
 
-    /// [testOversizedFeedsAreRefusedAndTheAppStaysResponsive] 
+    /// (Polish 2026-12-13, G4) A real feed over 5 MB: items padded with XML comments (they don't count as text), one
+    /// item out of date order every ten so the date sort is what orders the rows. `count` items, newest = "Huge 1".
+    private func hugeFeed(items count: Int, padding: Int = 12_000) -> Data {
+        let pad = "<!--" + String(repeating: "p", count: padding) + "-->"
+        var body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><rss version=\"2.0\"><channel><title>Huge Feed</title>\n"
+        body.reserveCapacity(count * (padding + 300))
+        for block in stride(from: 1, through: count, by: 10) {
+            for index in (block..<min(block + 10, count + 1)).reversed() {
+                body += "<item><title>Huge \(index)</title><link>/huge/\(index)</link><guid>huge-\(index)</guid>"
+                    + "<pubDate>\(FixtureFeed.rfc822(index * 60))</pubDate>\(pad)</item>\n"
+            }
+        }
+        body += "</channel></rss>"
+        return Data(body.utf8)
+    }
+
+    /// Story: I subscribe to a feed that is bigger than 5 MB. Before, the folder said "larger than 5 MB, not read" and
+    /// stayed empty. Now it shows the 25 newest items of the part that was read (date order), says in the folder's
+    /// status that only part of the feed was read, and the app never stalls. Both a declared Content-Length and a
+    /// streamed body are cut while downloading (the client hangs up near 5 MB).
+    func testAFeedOverTheSizeCapKeepsItsNewestItemsAndSaysSo() async throws {
+        try scenario("the cut keeps whole items only, and a cut document parses") {
+            let feed = String(decoding: hugeFeed(items: 3, padding: 10), as: UTF8.self)
+            let cutInsideThird = Data(feed.utf8).prefix(feed.utf8.count - 40)  // inside the last item
+            let whole = try XCTUnwrap(FeedCut.toLastItem(cutInsideThird))
+            XCTAssertTrue(String(decoding: whole, as: UTF8.self).hasSuffix("</item>"))
+            let parsed = try FeedParser.parse(whole, base: URL(string: "http://feeds.test/"), truncated: true).get()
+            XCTAssertEqual(parsed.items.count, 2, "only the whole items")
+            XCTAssertTrue(parsed.truncated)
+            XCTAssertNil(FeedCut.toLastItem(Data("<rss><channel><item><title>x".utf8)), "no whole item: nothing to keep")
+            // The same cut bytes without the flag are a damaged feed, as before.
+            XCTAssertEqual(FeedParser.parse(whole, base: nil), .failure(.malformed))
+        }
+
+        try await scenario("over 5 MB, declared and streamed: the newest 25, a plain note, no stall") {
+            _ = relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
+            let big = hugeFeed(items: 700)
+            XCTAssertGreaterThan(big.count, LiveFeedLimits.maxBytes + 1_048_576, "the fixture is over the cap")
+            fixtureServer.registerRoute("/huge.xml") { _ in .init(contentType: "application/rss+xml", body: big) }
+            fixtureServer.registerRoute("/huge-stream.xml") { _ in
+                .init(contentType: "application/rss+xml", body: big, omitsContentLength: true)
+            }
+            var results: [(id: UUID, status: LiveFolderStatus)] = []
+            let stall = try await longestMainThreadStall {
+                results.append(try await create("/huge.xml"))
+                results.append(try await create("/huge-stream.xml"))
+            }
+            for (id, status) in results {
+                XCTAssertNil(status.lastError, "a large feed is read, not refused")
+                XCTAssertTrue(status.partial)
+                XCTAssertTrue(status.summary.contains(LiveFolderStatus.partialNote), status.summary)
+                XCTAssertFalse(status.summary.contains("MB"), "plain words: \(status.summary)")
+                let rows = try liveRows(id)
+                XCTAssertEqual(rows.count, LiveFolderPolicy.maxRows)
+                XCTAssertEqual(rows.map(\.title), (1...25).map { "Huge \($0)" }, "newest first by date")
+                XCTAssertEqual(status.unread, 25)
+                // The folder row says it too (tooltip and accessibility value carry the summary).
+                let workspace = try workspace
+                XCTAssertEqual(workspace.liveFolders.status(for: id)?.summary, status.summary)
+            }
+            XCTAssertLessThan(stall, 0.5, "Reading a large feed never blocks the main thread")
+        }
+
+        try await scenario("a later small answer clears the note") {
+            _ = relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
+            let feed = FixtureFeed()
+            feed.set([FixtureFeedItem("Small 1", age: 60)])
+            let big = hugeFeed(items: 700)
+            let serveBig = OSAllocatedUnfairLock(initialState: true)
+            fixtureServer.registerRoute("/switching.xml") { request in
+                serveBig.withLock { $0 } ? .init(contentType: "application/rss+xml", body: big) : feed.response(for: request)
+            }
+            let (id, status) = try await create("/switching.xml")
+            XCTAssertTrue(status.partial)
+            serveBig.withLock { $0 = false }
+            let workspace = try workspace
+            let before = workspace.liveFolders.completedRefreshes
+            workspace.liveFolders.refreshAll()
+            let done = await waitForRefresh(after: before, timeout: 20)
+            XCTAssertTrue(done)
+            let after = try XCTUnwrap(workspace.liveFolders.status(for: id))
+            XCTAssertFalse(after.partial)
+            XCTAssertFalse(after.summary.contains(LiveFolderStatus.partialNote), after.summary)
+        }
+    }
+
+    /// [testOversizedFeedsAreRefusedAndTheAppStaysResponsive] (since 2026-12-13 only a body with no whole item in its first 5 MB is refused) 
     /// [testASlowFeedTimesOutWithAStatus] 
     func testOversizedAndSlowFeedsEndWithAStatus() async throws {
         try await scenario("AdversarialLiveFoldersE2ETests.testOversizedFeedsAreRefusedAndTheAppStaysResponsive") {
