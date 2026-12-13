@@ -48,7 +48,8 @@ extension AereE2ETestCase {
     ///   206 with the rest (also slow);
     /// - `/dl/norange.bin` the same bytes and validators, but every request gets the whole file (200, no ranges);
     /// - `/dl/drop.bin?name=<n>` the first request announces 1.5 MB and hangs up after 256 KB; later ones honour ranges
-    ///   and finish quickly.
+    ///   and finish quickly;
+    /// - `/dl/gone.bin` the first request hangs up after 256 KB like `drop.bin`; later ones answer 404 (an expired link).
     @discardableResult
     func registerResumableDownloadRoutes() -> DownloadRangeLog {
         let log = DownloadRangeLog()
@@ -70,6 +71,15 @@ extension AereE2ETestCase {
                              body: body.prefix(256 * 1024), trickle: 0.8, chunks: 8, declaredLength: body.count)
             }
             return ResumableRoute.slice(request, name: file, trickle: 0.6, chunks: 6, body: body)
+        }
+        fixtureServer.registerRoute("/dl/gone.bin") { request in
+            let n = log.record(request.path, range: request.headers["range"])
+            if n == 1 {
+                return .init(contentType: "application/octet-stream", headers: ResumableRoute.headers("gone.bin", ranges: true),
+                             body: body.prefix(256 * 1024), trickle: 0.8, chunks: 8, declaredLength: body.count)
+            }
+            return .init(statusCode: 404, statusText: "Not Found", contentType: "text/html",
+                         body: Data("<h1>This link has expired</h1>".utf8))
         }
         return log
     }

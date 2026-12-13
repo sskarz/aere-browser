@@ -83,6 +83,7 @@ extension BrowserShellE2ETests {
         let footerKept = await waitUntil { footerButton.accessibilityValue() as? String == "paused" }
         XCTAssertTrue(footerKept, "Downloads stays in the footer while paused: \(String(describing: footerButton.accessibilityValue()))")
         XCTAssertFalse(footerButton.isHidden)
+        let firstKeptSize = try XCTUnwrap(DownloadCenter.fileSize(try XCTUnwrap(item.partialFile)))
         // The Downloads card: "Paused — N %", Resume and Cancel.
         XCTAssertTrue(driver.pressElement(identifier: "aere.downloadsButton", in: window))
         let row = try XCTUnwrap(driver.findView(identifier: "aere.downloadRow.slow.bin", in: window))
@@ -94,7 +95,8 @@ extension BrowserShellE2ETests {
         XCTAssertTrue(resumed)
         let rangeAsked = await waitUntil(timeout: 5) { !log.ranges(for: "/dl/slow.bin").isEmpty }
         XCTAssertTrue(rangeAsked, "Resume asks only for the rest")
-        XCTAssertTrue(hiddenPartials(in: folder).isEmpty, "The kept bytes went back under the real name")
+        XCTAssertEqual(log.ranges(for: "/dl/slow.bin").first, "bytes=\(firstKeptSize)-", "The rest after the bytes on disk")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path), "Nothing incomplete under the real name while it runs")
 
         // Pause again from the card, then Resume, to the end.
         let further = await waitUntil(timeout: 8) { item.progress > kept + 0.05 }
@@ -231,6 +233,43 @@ extension BrowserShellE2ETests {
 
     /// Try Again on a download the server cut off: from the tag (the failure notice) and from the Library. It carries on
     /// from the bytes the failure kept (hidden meanwhile, never under the real name) and the file is whole.
+    /// (Review 2026-12-13) Try Again on a link that has since expired: the 404 page is not saved as the file, the bytes
+    /// already received stay for another Try Again, and the row says why.
+    func testTryAgainOnAnExpiredLinkKeepsTheBytesAndSaysWhy() async throws {
+        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        let log = registerResumableDownloadRoutes()
+        let browser = try browser
+        let downloads = browser.engine.downloads
+        let folder = AereAppController.shared.launchOptions.downloadsDirectory
+        let tag = try XCTUnwrap(driver.findView(identifier: "aere.downloadTag", in: window) as? DownloadTagView)
+        DownloadTagView.doneHold = 60
+        defer { DownloadTagView.doneHold = 4.5 }
+
+        browser.openTab(url: fixtureURL("/dl/gone.bin"))
+        let failed = await waitUntil(timeout: 15) { downloads.items.last?.status.isFailure == true }
+        XCTAssertTrue(failed, "The cut-off download fails")
+        let item = try XCTUnwrap(downloads.items.last)
+        let destination = try XCTUnwrap(item.destination)
+        let kept = await waitUntil(timeout: 4) { item.partialFile != nil && !FileManager.default.fileExists(atPath: destination.path) }
+        XCTAssertTrue(kept, "The bytes so far wait under a hidden name")
+        let offers = await waitUntil { tag.content?.action == .retry && !tag.actionButton.isHidden }
+        XCTAssertTrue(offers, "The failure notice offers Try Again: \(String(describing: tag.content))")
+        pressWithMouse(tag.actionButton)
+
+        let asked = await waitUntil(timeout: 8) { log.count(for: "/dl/gone.bin") >= 2 }
+        XCTAssertTrue(asked, "Try Again asked the site again")
+        let failedAgain = await waitUntil(timeout: 8) {
+            if case .failed(let reason) = item.status { return reason.contains("404") }
+            return false
+        }
+        XCTAssertTrue(failedAgain, "Fails again and says why (\(item.status))")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path), "The error page is not saved as the file")
+        XCTAssertEqual(hiddenPartials(in: folder).count, 1, "The bytes received before stay for another Try Again")
+        XCTAssertTrue(item.canRetry)
+        let row = await waitUntil { tag.content?.action == .retry }
+        XCTAssertTrue(row, "The notice offers Try Again again: \(String(describing: tag.content))")
+    }
+
     func testTryAgainAfterADroppedConnection() async throws {
         let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
         registerResumableDownloadRoutes()

@@ -5120,7 +5120,7 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** When the time gets shorter, the moment is stored; the sweep measures from `max(lastActiveAt, clockStart)`. Lengthening never moves it.
 - **Verification:** `SpacesSidebarE2ETests/testArchiveTodayTabsAfterSettingDrivesTheSweepWithoutMassArchiving`.
 
-### Download Pause / Resume / Try Again (2026-12-13, #1800–#1802)
+### Download Pause / Resume / Try Again (2026-12-13, #1800–#1804)
 
 - **#1800 `WKWebView.resumeDownload(fromResumeData:)` raises an Objective-C exception (`NSInvalidArgumentException`,
   "Invalid resume data") on data it can't read, and writes to the file the data names.** WebKit unarchives the data with
@@ -5147,4 +5147,23 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
   ignores ranges or the file changed: the kept bytes go and the whole file is saved). The bytes on disk are also only
   moved once their size has stopped changing after the cancel returns. Lesson: check a resumed download byte for byte,
   through more than one pause; a size or "finished" check passes a file with a hole.
+- **#1803 A Try Again on an expired link saved the error page as the file.** Resume / Try Again only checked for a 206;
+  anything else counted as "the whole file again", so a 404 or 403 (an expired signed link, common for retries and after a
+  relaunch) deleted the kept bytes and saved the error page under the real name as a finished download. Fix: a restart
+  whose answer isn't 2xx writes nothing (`completionHandler(nil)`), keeps the bytes and fails with "The site didn’t send
+  the file (error N)"; a 416 for kept bytes that are already the whole file just finishes. The new E2E test then showed
+  the same through WebKit's own `resumeDownload(fromResumeData:)`, which never calls `decideDestination`, so Aere never
+  sees the answer and WebKit "finished" with the 404 page. Resume data is now used only when the server gave no ETag or
+  Last-Modified; otherwise Aere always asks for the rest itself. Lesson: a resumed request has three answers (206, 200,
+  error), not two, and a path that hides the answer can't tell them apart.
+- **#1804 Edges of joining the parts of a carried-on download (found in review).** (a) The finished parts were thrown
+  away when anything sat at the real name; with "replace" in the save panel the replaced file is always put back there
+  while paused, so pause → Resume over a range always failed. The joined file now takes the name the same way a restart
+  does (`placeAssembled`): the replaced file is set aside again, another file gets a numbered name. (b) A Pause landing
+  just as the rest finished deleted the joined bytes; an assembling download now ignores the late pause. (c) Pausing
+  a Resume before the server answered deleted the kept bytes; nothing was written yet, so they now stay as they were.
+  (d) Quitting within a moment of a pause, before the bytes were moved, left them under the real name; quitting now
+  settles at once. (e) The paused list was briefly 0644 after each save; it is now written 0600 and renamed over.
+  (f) Failed downloads' kept bytes stayed on disk when a private window closed or the row was removed mid-settle.
+  Lesson: list every callback that can arrive between "stop" and "stopped", and say who owns the item in each.
 

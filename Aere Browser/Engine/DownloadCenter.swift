@@ -146,6 +146,9 @@ final class DownloadCenter: NSObject {
     /// Pauses WebKit hasn't settled yet, and the Resume presses that came meanwhile.
     /// Pauses and failures whose bytes are still being put aside, and the Resume / Try Again presses that came meanwhile.
     @ObservationIgnored private var settling: Set<UUID> = []
+    /// (Review 2026-12-13) Carried-on downloads whose rest is being added to the kept bytes: a Pause that lands meanwhile
+    /// leaves them alone (the file is complete).
+    @ObservationIgnored private var assembling: Set<UUID> = []
     @ObservationIgnored private var restartAfterSettling: Set<UUID> = []
 
     init(directory: URL) {
@@ -249,6 +252,8 @@ final class DownloadCenter: NSObject {
     /// After a download stopped (Pause, or a failure): what it wrote goes where a later Resume / Try Again can use it,
     /// never under the real name; then any Resume / Try Again pressed meanwhile runs.
     private func settle(_ item: DownloadItem, resumeData: Data?) async {
+        // It finished just as it was paused and its parts are being joined: that finish owns the item.
+        if assembling.contains(item.id) { return }
         if item.status != .finished {
             let keep = item.status == .paused || item.status.isFailure
             await keepStoppedBytes(item, resumeData: resumeData, keep: keep && item.restartURL != nil)
@@ -260,7 +265,8 @@ final class DownloadCenter: NSObject {
             if item.status != .paused, let destination = item.destination {
                 reservedPaths.remove(destination.standardizedFileURL.path)
             }
-            if !keep { forgetPausedBytes(item) }
+            // Taken off the list while it settled (Remove / Clear / a private window closing): nothing can use the bytes.
+            if !keep || !items.contains(where: { $0 === item }) { forgetPausedBytes(item) }
         }
         settling.remove(item.id)
         savePausedDownloads()
@@ -284,6 +290,14 @@ final class DownloadCenter: NSObject {
                 if !added { forgetPausedBytes(item) }
             }
             Self.removePartialFile(at: rest)
+            return
+        }
+        if item.restartTarget != nil {
+            // (Review 2026-12-13) Stopped before the server answered the Resume / Try Again: nothing was written yet, so
+            // the kept bytes (and their validator) stay as they were.
+            item.restartTarget = nil
+            item.continuesFrom = nil
+            if !keep { forgetPausedBytes(item) }
             return
         }
         guard let destination = item.destination else { return }
@@ -356,7 +370,8 @@ final class DownloadCenter: NSObject {
         restart(item)
     }
 
-    /// The shared path of Resume and Try Again: WebKit's resume data when it is trustworthy; else the rest of the file
+    /// The shared path of Resume and Try Again: WebKit's resume data when it is trustworthy and the server gave no
+    /// validator; else the rest of the file
     /// asked for with a byte range that only applies if the file is unchanged (`If-Range`); else the whole file again.
     private func restart(_ item: DownloadItem) {
         guard let url = item.restartURL, let webView = webViewProvider?(item.profile) else {
@@ -369,7 +384,10 @@ final class DownloadCenter: NSObject {
         // This item's own hold on its name (kept while paused) must not block putting its bytes back.
         if let destination = item.destination { reservedPaths.remove(destination.standardizedFileURL.path) }
         if wasFailure { item.finishedSignature = nil }
-        if let data = item.resumeData, let partial = item.partialFile, let destination = item.destination,
+        // (Review 2026-12-13, #1803) WebKit's own resume is used only when the server gave no ETag / Last-Modified: it never
+        // shows Aere the server's answer, so an expired link's 404 page would be saved as the finished file. With a
+        // validator Aere asks for the rest itself (below) and sees every answer.
+        if item.validator == nil, let data = item.resumeData, let partial = item.partialFile, let destination = item.destination,
            Self.resumeData(data, names: destination), Self.isRegularFile(partial), placeBack(partial, at: destination, for: item) {
             item.resumeData = nil
             item.partialFile = nil
@@ -433,6 +451,33 @@ final class DownloadCenter: NSObject {
         } catch {
             if let aside = replacedFiles.removeValue(forKey: item.id) { Self.restore(aside, to: destination) }
             return false
+        }
+    }
+
+    /// (Review 2026-12-13) Gives the complete kept bytes the download's name: a file the save panel's "replace" chose is
+    /// set aside again (deleted when it finishes); any other file that took the name meanwhile keeps it and the download
+    /// gets a numbered name. Nil only if the move itself fails.
+    private func placeAssembled(_ partial: URL, at target: URL, for item: DownloadItem) -> URL? {
+        let held = target.standardizedFileURL.path
+        reservedPaths.remove(held)
+        var destination = target.standardizedFileURL
+        if FileManager.default.fileExists(atPath: destination.path) {
+            if item.replacesExisting, replacedFiles[item.id] == nil, Self.isRegularFile(destination),
+               let aside = Self.setAside(destination) {
+                replacedFiles[item.id] = aside
+            } else {
+                destination = Self.uniqueDestination(for: target.lastPathComponent, in: target.deletingLastPathComponent(),
+                                                     reserved: reservedPaths)
+            }
+        }
+        do {
+            try FileManager.default.moveItem(at: partial, to: destination)
+            reservedPaths.insert(destination.standardizedFileURL.path)
+            return destination
+        } catch {
+            if let aside = replacedFiles.removeValue(forKey: item.id) { Self.restore(aside, to: target) }
+            reservedPaths.insert(held)
+            return nil
         }
     }
 
@@ -540,9 +585,12 @@ final class DownloadCenter: NSObject {
         }
         guard let data = try? JSONEncoder().encode(records) else { return }
         try? FileManager.default.createDirectory(at: pausedStoreURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if (try? data.write(to: pausedStoreURL, options: [.atomic])) != nil {
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: pausedStoreURL.path)
-        }
+        // (Review 2026-12-13) Written owner-only from the start (resume data can hold the request), then renamed over.
+        let temporary = pausedStoreURL.deletingLastPathComponent()
+            .appendingPathComponent(".\(pausedStoreURL.lastPathComponent).\(UUID().uuidString).tmp")
+        guard FileManager.default.createFile(atPath: temporary.path, contents: data, attributes: [.posixPermissions: 0o600])
+        else { return }
+        if rename(temporary.path, pausedStoreURL.path) != 0 { try? FileManager.default.removeItem(at: temporary) }
     }
 
     /// At launch: the paused downloads of the last session come back as paused rows. A record whose profile is gone is
@@ -592,6 +640,29 @@ final class DownloadCenter: NSObject {
     /// At quit: kept bytes of failed downloads (only Try Again in this session could use them) and of private paused
     /// ones are deleted; normal paused ones stay for the next launch.
     func prepareForTermination() {
+        // (Review 2026-12-13) A pause or failure still settling (waiting for the file's size to stop changing) is
+        // settled now, without waiting: nothing incomplete stays under the real name. A paused one with a validator
+        // keeps its bytes (Resume asks for the rest); anything else goes.
+        for item in items where settling.contains(item.id) && !assembling.contains(item.id) {
+            if let rest = item.restFile {
+                Self.removePartialFile(at: rest)
+                item.restFile = nil
+                item.continuesFrom = nil
+            } else if item.partialFile == nil, item.restartTarget == nil, let destination = item.destination {
+                if item.status == .paused, !item.isPrivate, item.validator != nil,
+                   let kept = Self.movePartialAside(destination, id: item.id, createdSince: item.startedAt) {
+                    item.partialFile = kept
+                } else {
+                    Self.removePartialFile(at: destination, createdSince: item.startedAt)
+                }
+            }
+            item.resumeData = nil
+            item.restartTarget = nil
+            if let replaced = replacedFiles.removeValue(forKey: item.id), let destination = item.destination {
+                Self.restore(replaced, to: destination)
+                item.replacesExisting = true
+            }
+        }
         for item in items where item.status.isFailure || (item.status == .paused && item.isPrivate) {
             forgetPausedBytes(item)
         }
@@ -650,6 +721,8 @@ final class DownloadCenter: NSObject {
         let leaving = items.filter { $0.profile.map { profileIDs.contains($0.id) } ?? false }
         guard !leaving.isEmpty else { return }
         leaving.forEach(cancel)
+        // (Review 2026-12-13) A failed one's kept bytes go too (cancel only stops running and paused ones).
+        for item in leaving where !item.status.isActive { forgetPausedBytes(item) }
         let ids = Set(leaving.map(\.id))
         items.removeAll { ids.contains($0.id) }
     }
@@ -873,6 +946,27 @@ extension DownloadCenter: WKDownloadDelegate {
         if let item = itemsByDownload[ObjectIdentifier(download)], let target = item.restartTarget {
             item.restartTarget = nil
             reservedPaths.remove(target.standardizedFileURL.path)
+            // (Review 2026-12-13) The server sent no file (an expired link, a 404, an error page, nothing left to send):
+            // nothing is written and the kept bytes stay for another Try Again. Kept bytes that already are the whole
+            // file (paused at the very end: 416 "nothing left") simply finish.
+            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                itemsByDownload[ObjectIdentifier(download)] = nil
+                completionHandler(nil)
+                if http.statusCode == 416, let partial = item.partialFile, let size = Self.fileSize(partial), size > 0,
+                   Self.totalLength(of: response) == size, let destination = placeAssembled(partial, at: target, for: item) {
+                    item.destination = destination
+                    item.filename = destination.lastPathComponent
+                    item.partialFile = nil
+                    item.continuesFrom = nil
+                    markFinished(item, pageURL: download.webView?.url)
+                } else {
+                    item.continuesFrom = nil
+                    item.status = .failed("The site didn’t send the file (error \(http.statusCode)).")
+                    detach(item)
+                }
+                savePausedDownloads()
+                return
+            }
             // (Decisions 2026-12-13) The rest of a kept file: written to a hidden file next to it, added on at the end.
             if let offset = item.continuesFrom, let partial = item.partialFile,
                Self.isRangeAnswer(response, from: offset) {
@@ -1014,14 +1108,23 @@ extension DownloadCenter: WKDownloadDelegate {
             detach(item)
             item.restFile = nil
             item.continuesFrom = nil
+            // A Pause pressed just now loses to the finish (`settle` leaves an assembling item alone).
+            item.status = .inProgress
+            assembling.insert(item.id)
             settling.insert(item.id)
             Task { @MainActor [weak self] in
                 let added = await Task.detached { Self.append(rest, to: partial) }.value
                 guard let self else { return }
+                self.assembling.remove(item.id)
                 self.settling.remove(item.id)
-                guard item.status == .inProgress || item.status == .paused else { return }
-                if added, !FileManager.default.fileExists(atPath: destination.path),
-                   (try? FileManager.default.moveItem(at: partial, to: destination)) != nil {
+                self.restartAfterSettling.remove(item.id)
+                guard item.status == .inProgress else {
+                    Self.removePartialFile(at: rest)
+                    return
+                }
+                if added, let placed = self.placeAssembled(partial, at: destination, for: item) {
+                    item.destination = placed
+                    item.filename = placed.lastPathComponent
                     item.partialFile = nil
                     self.markFinished(item, pageURL: pageURL)
                 } else {

@@ -33,31 +33,37 @@ Those keep only Cancel, as before.
   lands; they move to a hidden file next to it, `.<name>.<8 hex>.partial` (`partialURL(for:id:)`), and the resume data
   is kept on the item. **Nothing incomplete is ever left under the real name.** The name stays reserved while paused, so
   another download doesn't take it.
-- **Resume** (`resume(_:)`), the first time: the hidden file is moved back under the real name and `WKWebView.resumeDownload(fromResumeData:)`
-  carries on writing there (WebKit takes the path from the resume data's `NSURLSessionResumeInfoLocalPath`; Aere checks it
-  names that same file first, because `resumeDownload` raises on data it can't read: `resumeLocalPath(_:)`). The web view
-  is a hidden one per profile in that profile's data store (`WebKitTabEngine.downloadWebView(for:)`; dropped with the
-  profile), so cookies and a private window's session are the same as the first time.
-- **Resume after that (#1802):** WebKit's resume data from a download that was itself resumed counts the first part
-  twice (the next request asks for bytes past the end of the file and the result has a hole), so it is never used.
-  Instead Aere asks for the rest itself in the same profile's web view: `Range: bytes=<bytes on disk>-` with
-  `If-Range: <ETag, or Last-Modified>` (`DownloadItem.validator`, noted from the first response). A `206` starting at
-  exactly that byte is written to a hidden `.<name>.<id>.rest.partial` and added to the kept bytes when it ends
-  (`append(_:to:)`, off the main thread), which then take the real name; the row's progress counts the kept bytes too
-  (`progressBase`). Any other answer (a `200`) means the server ignores ranges or the file changed: the kept bytes go
-  and the whole file is saved under the same name. A failure or Pause while carrying on adds what arrived to the kept
-  bytes. The same path serves a Try Again or a Resume after a relaunch whenever there is no usable resume data but the
-  bytes and a validator are there.
+- **Resume** (`resume(_:)`): Aere asks for the rest itself, in the same profile's data store (a hidden web view per
+  profile, `WebKitTabEngine.downloadWebView(for:)`, dropped with the profile, so cookies and a private window's session
+  are the same as the first time): `Range: bytes=<bytes on disk>-` with `If-Range: <ETag, or Last-Modified>`
+  (`DownloadItem.validator`, noted from the first response). A `206` starting at exactly that byte is written to a
+  hidden `.<name>.<id>.rest.partial` and added to the kept bytes when it ends (`append(_:to:)`, off the main thread),
+  which then take the real name; the row's progress counts the kept bytes too (`progressBase`). A `200` means the server
+  ignores ranges or the file changed: the kept bytes go and the whole file is saved under the same name. A failure or
+  Pause while carrying on adds what arrived to the kept bytes. The same path serves Try Again and a Resume after a
+  relaunch.
+- **WebKit's resume data** (`WKWebView.resumeDownload(fromResumeData:)`) is kept but used only when the server gave no
+  validator. (#1803) `resumeDownload` never shows Aere the server's answer, so an expired link's 404 page was saved as the
+  finished file. (#1802) The resume data of a download that was itself resumed counts the first part twice, which leaves
+  a hole in the file, so it is never used. When it is used, the hidden file goes back under the real name and WebKit
+  carries on writing there. WebKit takes that path from the resume data's `NSURLSessionResumeInfoLocalPath`, and Aere
+  first checks that it names that same file, because `resumeDownload` raises on data it can't read
+  (`resumeLocalPath(_:)`, #1800).
 - **Settling:** after a cancel or failure returns, the file is moved aside only once its size has stopped changing
   (`waitForStableSize`, at most about 3 s), because the network process may still be writing; a Resume or Try Again
   pressed meanwhile waits for it (`settling`, `restartAfterSettling`).
-- **A server without range support:** WebKit still gives resume data when the response had an ETag / Last-Modified; on
-  Resume the server answers 200 with the whole file and WebKit starts writing from 0. The row just goes from "Paused" back
+- **A server without range support:** on Resume the server answers 200 with the whole file and it is saved from 0. The row just goes from "Paused" back
   to a running percentage; no error is shown. A server with no validators gives no resume data: the partial file is
   removed at Pause and Resume starts the address again from the beginning (same name and folder). Either way nothing
   says "failed".
-- **Try Again** (`retry(_:)`): when the failure came with resume data (a connection dropped half-way after an ETag /
-  Last-Modified), the bytes so far were moved to the hidden name at the failure and Try Again carries on from them;
+- **An answer that isn't a file** (#1803): when the server answers a Resume / Try Again with an error (404 / 403 from an
+  expired link, 5xx, 416), nothing is written, the kept bytes stay and the row fails with "The site didn’t send the
+  file (error N)", so Try Again can be pressed again later. A 416 for kept bytes that already are the whole file finishes.
+- **Joining the parts** (#1804): the joined file takes its name the way a restart does (a file the save panel's
+  "replace" chose is set aside again; any other file that took the name keeps it, the download gets a numbered name). A
+  Pause that lands while the parts are being joined is ignored; quitting settles a pause still in progress at once.
+- **Try Again** (`retry(_:)`): when the failure came with a validator or resume data (a connection dropped half-way
+  after an ETag / Last-Modified), the bytes so far were moved to the hidden name at the failure and Try Again carries on from them;
   otherwise the cut-off file is removed (as in #59) and Try Again starts the original address again in the same profile.
   A restart from the beginning never shows the save panel again: `restartTarget` makes `decideDestination` use the same
   folder and name (a name taken meanwhile gets " (2)"; a folder that is gone falls back to Downloads; a file the person
@@ -101,19 +107,22 @@ failure people notice. The file is owner-only and deleted as soon as nothing is 
 
 `BrowserShellE2ETests+DownloadPauseRetry.swift` (fixtures: `Harness/DownloadResumeFixtures.swift` — a 1.5 MB slow file
 with ETag / Last-Modified that honours `Range`, the same file from a server that ignores ranges, a file whose first answer
-hangs up after 256 KB):
+hangs up after 256 KB, and one whose later answers are 404):
 
 - `testPauseAndResumeCarryOnFromTheBytesSoFar`: Pause from the tag (hit testing at the button's centre reaches the
   button; buttons are pressed with `performClick`, like the rest of the suite), hidden partial and nothing under the real
-  name, tag "Paused" + Resume, progress stays, card row "Paused — N %", Resume from the card sends a Range request and
-  moves the bytes back, Pause / Resume again from the card (the second Resume asks for exactly the bytes after those on
+  name, tag "Paused" + Resume, progress stays, card row "Paused — N %", Resume from the card asks for exactly the bytes
+  after those kept, with nothing under the real name while it runs, Pause / Resume again from the card (the second Resume asks for exactly the bytes after those on
   disk, #1802), the finished file is byte-identical; Cancel while paused leaves nothing.
 - `testResumeOnAServerWithoutRangesStartsAgainQuietly`: Resume on a server that ignores ranges finishes the whole file,
   never shows a failure, same name.
 - `testAPausedDownloadSurvivesARelaunch`: two paused downloads, the saved list is 0600, both come back paused after a
   relaunch with their progress; Library Cancel on one removes its bytes, Library Resume on the other finishes it from the
   kept bytes; the saved list is gone once nothing is paused.
-- `testTryAgainAfterADroppedConnection`: the cut-off file is not under its real name, the failure tag offers Try Again,
+- `testTryAgainOnAnExpiredLinkKeepsTheBytesAndSaysWhy` (#1803): the first answer hangs up, Try Again gets a 404: no
+  error page under the real name, the hidden bytes stay, the row says "error 404" and still offers Try Again.
+- `testTryAgainAfterADroppedConnection`: (also checks the Downloads card, as the + menu and Command Bar open it, offers
+  Try Again) the cut-off file is not under its real name, the failure tag offers Try Again,
   pressing it turns the tag back to running and finishes the same file; the Library's Try Again does the same.
 - `PrintSaveE2ETests.testTryAgainKeepsTheChosenFolderAndName`: "Ask where to save" into another folder, the download
   fails, Try Again finishes it in that folder under the chosen name without a second save panel.
