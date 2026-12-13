@@ -30,13 +30,8 @@ Rules for every tester
 | A11 | Toggle sidebar (⌘S), move it to the right, drag its width, Reset Sidebar Width | All work; width persists across relaunch |
 | A12 | Quit and relaunch | Windows, Spaces, tabs, split views restored |
 | A13 | Today auto-archive: Settings ▸ Browsing ▸ "Archive Today tabs after" (12 hours, 1 day, 1 week, 1 month, Never) | Old Today tabs archive after the chosen time; pinned tabs and Favorites never; Never never; making it shorter archives nothing at once (open tabs get the new time from the change); archived tabs findable in Library/History |
-<<<<<<< HEAD
-| A14 | Peek: in a Pinned tab or Favorite, plain-click a link to another site; then a same-site link, ⌘-click, ⇧-click, a target=_blank link | Another site opens in a Peek card and the pinned tab stays; expand turns it into a Today tab; same-site links stay in the tab; ⌘-click / target=_blank still open tabs; ⇧-click is Peek as before; Today tabs follow links as before |
-| A15 | ⇧⌘C / link from another app | ⇧⌘C copies the page address (decided 2026-12-13); a link from another app opens as a tab in the front window |
-=======
 | A14 | Peek: in a Pinned tab or Favorite, plain-click a link to another site; then a same-site link, ⌘-click, ⇧-click, a target=_blank link | Another site opens in a Peek card and the pinned tab stays; expand turns it into a Today tab; same-site links stay in the tab; ⌘-click / target=_blank still open tabs; ⇧-click is Peek as before; Today tabs follow links as before. A "Sign in with …" link from a pinned tab: when the provider sends you back to the pinned site, the Peek closes and the pinned tab is signed in |
-| A15 | Little Arc equivalent (⇧⌘C / link from another app) | Small floating window; promote it into the main window |
->>>>>>> origin/main
+| A15 | ⇧⌘C / link from another app | ⇧⌘C copies the page address (decided 2026-12-13); a link from another app opens as a tab in the front window |
 | A16 | Split View: side by side, stacked, grid; drag a tab onto the page edge | Panes resize, focus moves, remove pane (shortcut) works |
 | A17 | Share Space / Open Shared Space | Exported file reopens as the same tabs |
 | Edge | 200 tabs in one Space | Sidebar scrolls smoothly; memory stays sane (background tabs sleep) |

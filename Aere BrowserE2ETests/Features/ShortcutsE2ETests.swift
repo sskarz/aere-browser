@@ -9,10 +9,6 @@ import XCTest
 final class ShortcutsE2ETests: AereE2ETestCase {
     // MARK: Tests
 
-    /// Copy URL (shift-command-C): focused field, Peek, Command Bar, menu, incognito, Little Arc, odd pages, splits, rapid presses.
-    ///
-    /// Merged from: ShortcutsSearchPiPSmokeE2ETests.testCopyURLFromAFocusedFieldPeekCommandBarMenuIncognitoAndLittleArc, AdversarialShortcutsSearchPiPE2ETests.testCopyURLFromOddPagesSplitsAndRapidPresses.
-    /// Guards lessons: #220, #236.
     /// (Beta 26) No two shortcuts share a default key, and no default is a key macOS keeps for itself: a new
     /// shortcut (⌘J "Show Tabs or Agents", #75) can't quietly take another's key.
     func testDefaultShortcutsNeverShareAKeyOrUseAReservedOne() {
@@ -29,6 +25,10 @@ final class ShortcutsE2ETests: AereE2ETestCase {
         }
     }
 
+    /// Copy URL (shift-command-C): focused field, Peek, Command Bar, menu, incognito, Little Arc, odd pages, splits, rapid presses.
+    ///
+    /// Merged from: ShortcutsSearchPiPSmokeE2ETests.testCopyURLFromAFocusedFieldPeekCommandBarMenuIncognitoAndLittleArc, AdversarialShortcutsSearchPiPE2ETests.testCopyURLFromOddPagesSplitsAndRapidPresses.
+    /// Guards lessons: #220, #236.
     func testCopyURLFromFieldsPeekMenuIncognitoOddPagesSplitsAndRapidPresses() async throws {
         try await scenario("ShortcutsSearchPiPSmokeE2ETests.testCopyURLFromAFocusedFieldPeekCommandBarMenuIncognitoAndLittleArc") {
             try await self.sm_CopyURLFromAFocusedFieldPeekCommandBarMenuIncognitoAndLittleArc()
