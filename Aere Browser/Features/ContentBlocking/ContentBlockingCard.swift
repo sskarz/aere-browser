@@ -45,8 +45,8 @@ final class ContentBlockingCard: OverlayCardView {
     let filterStatus = ScribbleLabels.body("", size: 11.5)
     let runtimeStatus = ScribbleLabels.body("", size: 11.5, swatch: .ink, weight: .medium)
     private let filterNote = ScribbleLabels.body(
-        "Downloaded from the lists' own websites only when switched on, and kept up to date automatically. "
-            + "Never bundled with Aere.", size: 10.5)
+        "Downloaded only when switched on, from the lists' publishers (uAssetsCDN, easylist.to, AdGuard, Peter Lowe), "
+            + "and kept up to date automatically. Never bundled with Aere.", size: 10.5)
     let filterBanner = ScribbleBanner(identifier: "aere.contentBlockerFilterListsBanner")
     // (2026-12-09) Generic element hiding (off by default: it slows every page; see ContentBlockingSettings.genericHidingKey).
     let genericToggle: ScribbleToggle
