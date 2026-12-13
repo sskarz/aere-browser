@@ -28,7 +28,6 @@ final class AgentRunSlots {
         /// (Project Spaces, step 1 follow-up) The turn waits for the person's answer to a permission question: its slot
         /// counts as free meanwhile (an agent waiting for the person costs nothing).
         fileprivate(set) var isWaitingForPerson = false
-        let queuedAt = Date()
         init(start: @escaping () -> Void) { self.start = start }
     }
 
@@ -129,12 +128,6 @@ final class AgentRunSlots {
         NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
     }
 
-    /// Why a waiting message waits, in one line.
-    var waitingReason: String {
-        if isUnderPressure { return "Waiting for memory to free up. This Mac is low on memory." }
-        return "Waiting for a free slot. \(limit) can work at once on this Mac. A chat waiting for your answer doesn't count."
-    }
-
     // MARK: Memory pressure
 
     /// A chat opened / closed somewhere: the pressure watcher runs only while there is one.
@@ -165,8 +158,6 @@ final class AgentRunSlots {
         pump()
         changed()
     }
-
-    var watchesPressure: Bool { pressureSource != nil }
 
     func resetForTests() {
         running = []

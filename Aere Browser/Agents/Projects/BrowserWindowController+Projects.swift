@@ -154,13 +154,31 @@ extension BrowserWindowController {
         if !chat.isLead {
             let handTo = NSMenu()
             handTo.autoenablesItems = false
-            for agent in AgentThreadCommand.aliases {
-                handTo.addAction(agent.name, "aere.menu.handTo.\(agent.kind.rawValue)") { [weak self, weak chat] in
-                    guard let self, let chat else { return }
-                    self.handOff(chat, to: agent.kind)
+            // (Play-test, beta 25) Only agents that are set up: what was last seen at once, then checked again while the
+            // menu is open (the list changes in place).
+            let fill: (Set<AgentPaneAgentKind>?) -> Void = { [weak self, weak chat, weak handTo] kinds in
+                guard let handTo else { return }
+                handTo.removeAllItems()
+                for agent in AgentThreadCommand.aliases where kinds?.contains(agent.kind) ?? true {
+                    handTo.addAction(agent.name, "aere.menu.handTo.\(agent.kind.rawValue)") { [weak self, weak chat] in
+                        guard let self, let chat else { return }
+                        self.handOff(chat, to: agent.kind)
+                    }
+                }
+                if handTo.items.isEmpty {
+                    let none = NSMenuItem(title: "No agent is set up yet. Open the Agent pane to set one up.", action: nil, keyEquivalent: "")
+                    none.isEnabled = false
+                    none.identifier = NSUserInterfaceItemIdentifier("aere.menu.handTo.none")
+                    handTo.addItem(none)
                 }
             }
+            fill(ProjectSpaces.availableKinds)
             menu.addSubmenu("Hand to", "aere.menu.handTo", handTo)
+            let seen = ProjectSpaces.availableKinds
+            Task { @MainActor in
+                _ = await ProjectSpaces.availableChoice(AgentThreadCommand.aliases.first?.kind ?? .claude)
+                if let now = ProjectSpaces.availableKinds, now != seen { fill(now) }
+            }
         }
         menu.addItem(.separator())
         menu.addAction(chat.isLead ? "End the Lead" : "End Thread", "aere.menu.endThread") { [weak owner, weak chat] in
@@ -327,7 +345,7 @@ extension BrowserWindowController {
     /// its first message. The first hand-off in a project says once that the note goes to that agent's provider.
     func handOff(_ chat: AgentPaneChat, to kind: AgentPaneAgentKind) {
         guard !isIncognito, AereSettings.shared.agentsEnabled else { return }
-        guard let spaceID = chat.projectSpaceID, let owner = ProjectSpaces.controller(of: chat) else { return }
+        guard let spaceID = chat.projectSpaceID, ProjectSpaces.controller(of: chat) != nil else { return }
         let title = ProjectSpaces.title(of: chat)
         let source = chat.workplace
         Task { [weak self] in
@@ -354,6 +372,11 @@ extension BrowserWindowController {
             }
             if source.mode == .ownCopy, place.mode == .sameFolder { place.branch = source.branch }
             let start = AgentProjectStart(spaceID: spaceID, firstMessage: (note, "\(title) (hand-off)"))
+            // (Nightly review) Resolved after the note sheet: the source's window may have closed meanwhile, and a chat
+            // must never start in a pane that's gone. This window's pane takes it then.
+            guard !self.isClosingWindow else { return }
+            let owner = ProjectSpaces.controller(of: chat).flatMap { $0.browser.map { !$0.isClosingWindow } == true ? $0 : nil }
+                ?? self.agentPaneController
             owner.startChat(choice, workplace: place, project: start, shows: true)
         }
     }

@@ -24,8 +24,6 @@ final class HistorySwipeE2ETests: AereE2ETestCase {
 
     override func tearDownWithError() throws {
         HistorySwipeController.trackingEnabledOverride = nil
-        HistorySwipeController.pageAnswerOverride = nil
-        HistorySwipeController.pinnedOverride = nil
         HistorySwipeController.wheelVerdictOverride = nil
         AereMotion.durationOverride = nil
         AereMotion.holdsClock = false

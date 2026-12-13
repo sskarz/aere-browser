@@ -125,8 +125,13 @@ enum ProjectSpaces {
         } else {
             list = await AgentPaneServices.launcher?.choices() ?? []
         }
+        availableKinds = Set(list.filter(\.isAvailable).map(\.kind))
         return list.first { $0.kind == kind && $0.isAvailable }
     }
+
+    /// (Play-test, beta 25) The agents set up on this Mac as last seen (nil: not looked yet). Menus built at once
+    /// (a right-click) list only these; they look again while the menu is open.
+    static var availableKinds: Set<AgentPaneAgentKind>?
 
     static func status(of chat: AgentPaneChat) -> AgentPaneChatStatus {
         controller(of: chat)?.status(of: chat) ?? AgentPaneChatStatus.of(chat, needsYou: chat.pendingPermission != nil)
@@ -139,9 +144,6 @@ enum ProjectSpaces {
 
     // MARK: Projects
 
-    /// The project folder of `space`, when it is a project.
-    static func folder(of space: Space?) -> URL? { space?.projectFolder }
-
     /// "aere-browser".
     static func name(of folder: URL) -> String { FileManager.default.displayName(atPath: folder.path) }
 
@@ -151,8 +153,12 @@ enum ProjectSpaces {
     static func kind(of folder: URL) async -> AgentWorktrees.FolderKind {
         if let known = kinds[folder.path] { return known }
         let found = await AgentWorktrees.kind(of: folder)
-        kinds[folder.path] = found
-        changed()
+        // (Nightly review) Only a git project is remembered: a plain folder can get `git init`, and the developer tools
+        // can be installed, while Aere runs; the next thread then gets its own copy without a relaunch.
+        if case .project = found {
+            kinds[folder.path] = found
+            changed()
+        }
         return found
     }
 
@@ -348,6 +354,7 @@ enum ProjectSpaces {
     static func resetForTests() {
         reports = [:]
         kinds = [:]
+        availableKinds = nil
         threadCounters = [:]
         maxThreadsForLead = 6
         for key in [mutedKey, handOffToldKey] { AereSettings.shared.defaults.removeObject(forKey: key) }

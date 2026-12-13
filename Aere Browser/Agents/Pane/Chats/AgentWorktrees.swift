@@ -14,18 +14,17 @@
 //
 
 import Foundation
+import os
 
 nonisolated enum AgentWorktrees {
     enum Failure: Error, LocalizedError, Equatable {
         case needsDeveloperTools
-        case notAProject
         case noCommits
         case git(String)
 
         var errorDescription: String? {
             switch self {
             case .needsDeveloperTools: "Making a copy needs Apple's developer tools, which aren't on this Mac yet."
-            case .notAProject: "This folder isn't a git project, so chats work right in it."
             case .noCommits: "This project has no commits yet, so there's nothing to copy. Work in the folder itself instead."
             case .git(let why): "Git couldn't make the copy: \(why)"
             }
@@ -80,9 +79,16 @@ nonisolated enum AgentWorktrees {
             return path
         }
         guard FileManager.default.isExecutableFile(atPath: "/usr/bin/git") else { return nil }
+        // (Nightly review) Once the developer tools are found, don't ask `xcode-select` again before every git call. Not
+        // remembered while they're missing, so installing them is noticed.
+        if appleGitReady.withLock({ $0 }) { return "/usr/bin/git" }
         let tools = await AgentDetector.run("/usr/bin/xcode-select", ["-p"], environment: environment, timeout: 5)
-        return tools.status == 0 ? "/usr/bin/git" : nil
+        guard tools.status == 0 else { return nil }
+        appleGitReady.withLock { $0 = true }
+        return "/usr/bin/git"
     }
+
+    private static let appleGitReady = OSAllocatedUnfairLock(initialState: false)
 
     /// Opens Apple's installer for its developer tools (git comes with them). Returns false when it couldn't open.
     @discardableResult
@@ -93,7 +99,23 @@ nonisolated enum AgentWorktrees {
         return result.status == 0 || result.output.lowercased().contains("already installed")
     }
 
+    /// (Nightly review) The person's login environment, as the agent launcher read it (nil until then). Git runs the
+    /// repo's own hooks and filters (husky, lefthook, git-lfs) when it makes a copy; they need the person's PATH and
+    /// settings, as in their Terminal.
+    static var loginEnvironment: [String: String]? {
+        get { login.withLock { $0 } }
+        set { login.withLock { $0 = newValue } }
+    }
+    private static let login = OSAllocatedUnfairLock<[String: String]?>(initialState: nil)
+
     static var environment: [String: String] {
+        if var env = loginEnvironment {
+            // Never inherit a git repo/index override, and never wait for a password prompt nobody sees.
+            for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"] { env[name] = nil }
+            env["GIT_TERMINAL_PROMPT"] = "0"
+            if env["HOME"] == nil { env["HOME"] = NSHomeDirectory() }
+            return env
+        }
         let process = ProcessInfo.processInfo.environment
         var env: [String: String] = [
             "HOME": NSHomeDirectory(),
@@ -175,7 +197,7 @@ nonisolated enum AgentWorktrees {
             if isAereCopy(copy) {
                 _ = try? await git(["worktree", "remove", "--force", copy.path], in: project, timeout: 30)
                 try? FileManager.default.removeItem(at: copy)
-                _ = try? await git(["worktree", "prune"], in: project, timeout: 20)
+                await forgetEntry(of: copy, in: project)
             }
             if let tip = try? await git(["rev-parse", "--verify", "--quiet", "refs/heads/\(branch)"], in: project, timeout: 10),
                tip == head {
@@ -252,8 +274,8 @@ nonisolated enum AgentWorktrees {
     static func removeCopy(_ workplace: AgentChatWorkplace, discardChanges: Bool) async throws -> Bool {
         guard workplace.mode == .ownCopy, let copy = workplace.copy, let project = workplace.folder, isAereCopy(copy) else { return false }
         let state = await state(of: workplace)
-        // `git worktree prune` drops every missing worktree's entry (the person's own too, e.g. on a volume that isn't
-        // mounted), so it runs only when this copy's folder is gone and git can't remove the entry itself.
+        // `git worktree prune` would drop every missing worktree's entry (the person's own too, e.g. on a volume that
+        // isn't mounted), so only this copy's own entry goes, and only when its folder is gone.
         var prune = !state.exists
         if state.exists {
             guard discardChanges || !state.hasUncommittedChanges else { return false }
@@ -268,7 +290,7 @@ nonisolated enum AgentWorktrees {
                 prune = true
             }
         }
-        if prune { _ = try? await git(["worktree", "prune"], in: project, timeout: 20) }
+        if prune { await forgetEntry(of: copy, in: project) }
         if let branch = workplace.branch, branch.hasPrefix("aere/"), !state.hasCommits {
             _ = try? await git(["branch", "-D", branch], in: project, timeout: 10)
         }
@@ -278,6 +300,25 @@ nonisolated enum AgentWorktrees {
             try? FileManager.default.removeItem(at: holder)
         }
         return true
+    }
+
+    /// Removes git's record of the copy at `copy` (its folder is already gone): the one `<common dir>/worktrees/<id>`
+    /// whose `gitdir` file points into it. Never any other worktree's entry. (Nightly review)
+    private static func forgetEntry(of copy: URL, in project: URL) async {
+        guard let common = try? await git(["rev-parse", "--path-format=absolute", "--git-common-dir"], in: project, timeout: 10),
+              !common.isEmpty else { return }
+        let entries = URL(fileURLWithPath: common, isDirectory: true).appendingPathComponent("worktrees", isDirectory: true)
+        let fm = FileManager.default
+        let target = copy.standardizedFileURL.resolvingSymlinksInPath().path
+        guard let ids = try? fm.contentsOfDirectory(at: entries, includingPropertiesForKeys: nil) else { return }
+        for entry in ids {
+            guard let pointer = try? String(contentsOf: entry.appendingPathComponent("gitdir"), encoding: .utf8) else { continue }
+            let gitFile = URL(fileURLWithPath: pointer.trimmingCharacters(in: .whitespacesAndNewlines))
+            let folder = gitFile.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath().path
+            if folder == target, !fm.fileExists(atPath: gitFile.path) {
+                try? fm.removeItem(at: entry)
+            }
+        }
     }
 
     // MARK: Leftovers (Project Spaces, step 1 follow-up)
@@ -292,7 +333,8 @@ nonisolated enum AgentWorktrees {
     /// copy with nothing uncommitted is removed, and its branch too unless it holds commits that aren't in the project
     /// (`git branch -d` refuses those, so work is never lost). A copy with uncommitted changes is kept, and so is any
     /// copy under `keeping` (the saved last chat works there). Only folders inside the copies folder are touched.
-    static func sweepLeftoverCopies(keeping: Set<String> = [], madeBefore: Date? = nil) async -> SweepResult {
+    static func sweepLeftoverCopies(keeping: Set<String> = [], madeBefore: Date? = nil,
+                                    inUse: @escaping @Sendable (String) async -> Bool = { _ in false }) async -> SweepResult {
         var result = SweepResult()
         let fm = FileManager.default
         guard await gitPath() != nil,
@@ -335,6 +377,11 @@ nonisolated enum AgentWorktrees {
                       !["rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD"].contains(where: {
                           fm.fileExists(atPath: URL(fileURLWithPath: gitDir).appendingPathComponent($0).path)
                       }) else {
+                    result.kept.append(copy)
+                    continue
+                }
+                // (Nightly review) A chat may have been reopened in this copy while git answered: look again just before.
+                if await inUse(path) {
                     result.kept.append(copy)
                     continue
                 }

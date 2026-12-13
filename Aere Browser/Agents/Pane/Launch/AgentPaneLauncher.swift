@@ -74,6 +74,7 @@ final class AgentPaneLauncher: AgentPaneLaunching {
     func resetForTests() {
         detection = nil
         loginEnvironment = nil
+        AgentWorktrees.loginEnvironment = nil
         detectionRuns = 0
     }
 
@@ -211,6 +212,7 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         async let login = AgentDetector.readLoginEnvironment(environment)
         let result = await AgentDetector.detect(environment)
         loginEnvironment = await login
+        AgentWorktrees.loginEnvironment = loginEnvironment
         detection = result
         return result
     }

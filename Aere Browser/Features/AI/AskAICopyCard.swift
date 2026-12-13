@@ -59,7 +59,6 @@ final class AskAICopyCardView: NSView {
     private(set) var copyButton: ScribbleNSButton!
     private(set) var closeButton: ScribbleNSButton!
     var onClose: (() -> Void)?
-    private(set) var copyCount = 0
 
     init(providerName: String, question: String, shortened: Bool = false, hint: String? = nil) {
         self.question = question
@@ -136,7 +135,6 @@ final class AskAICopyCardView: NSView {
 
     @objc private func copyPressed() {
         AskAIPasteboard.copy(question)
-        copyCount += 1
         copyButton.title = "Copied"
     }
 
@@ -150,8 +148,9 @@ extension BrowserWindowController {
     func askAI(_ destination: AskAIDestination) {
         let tab = openTab(url: destination.url)
         focusSelectedContent()
-        askSubmitter?.cancel()
-        askSubmitter = nil
+        let previous = askSubmitter
+        askSubmitter = nil  // first, so the old run's onFinish sees it's no longer current
+        previous?.cancel()
         dismissAskCopyCard()
         guard let plan = destination.submit, let webTab = tab as? WebKitTab else {
             if destination.needsPaste { showAskCopyCard(destination) }

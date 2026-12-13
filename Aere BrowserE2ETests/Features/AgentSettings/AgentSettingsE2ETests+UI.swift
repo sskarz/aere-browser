@@ -342,6 +342,24 @@ extension AgentSettingsE2ETests {
 
     // MARK: Connect
 
+    /// (Play-test, beta 25) Codex's settings say "connected" but Codex itself isn't on this Mac: its row says "Not set
+    /// up yet", never "✓ Connected" above the sign-in's "Set up Codex first".
+    func testCodexConnectedButNotInstalledIsNotShownAsConnected() async throws {
+        relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        AgentServices.shared.connectors = FakeAgentConnector()   // Codex: installed folder + connected config
+        AgentConnectFlow.autoConnect = false
+        AgentsConnectSection.checksProgramInTests = true
+        AgentPaneServices.testChoicesOverride = [AgentPaneLauncher.installChoice(.codex, "Codex")]
+        defer {
+            AgentsConnectSection.checksProgramInTests = false
+            AgentPaneServices.testChoicesOverride = nil
+        }
+        AereSettings.shared.setAgentsEnabled(true)
+        let (window, _) = openAgentsSettings()
+        let shown = await waitUntil(timeout: 5) { self.agentValue("aere.settings.agents.connectStatus.codex", in: window) == "notInstalled" }
+        XCTAssertTrue(shown, agentValue("aere.settings.agents.connectStatus.codex", in: window) ?? "nil")
+    }
+
     /// (Settings redesign 2026-12-11) One press of Connect previews and applies, then installs Aere's skill where the agent
     /// takes one. A connected agent shows no Connect button and gets a missing skill by itself; an agent that isn't on this
     /// Mac has no button. Errors show as the message; no connector → a note.

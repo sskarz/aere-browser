@@ -264,8 +264,13 @@ final class CaptureOverlayView: ScribbleDrawnView {
             levelChosen = false
         }
         snapPoint = snapped == nil || scrolled ? nil : point
+        let moved = chainOrigin != targetRect.origin
         chainOrigin = targetRect.origin
         outlineChanged()
+        if moved {
+            needsLayout = true
+            needsDisplay = true
+        }
     }
 
     /// Whether the outlined part `previous` should stay with `chain` newly found at `point` (page points).
@@ -481,6 +486,10 @@ final class CaptureOverlayView: ScribbleDrawnView {
             needsDisplay = true
             return
         }
+        // (Nightly review) Hovering inside the same part: nothing to redraw, and a glide already on its way there goes on
+        // (starting it again each mouse move made it lag behind).
+        if let glide, Self.sameBox(glide.to, goal) { return }
+        if glide == nil, !selectionView.isHidden, let shownRect, Self.sameBox(shownRect, goal) { return }
         selectionView.setAccessibilityValue(Self.value(of: goal))
         selectionView.isHidden = false
         if let from = shownRect, !Self.sameBox(from, goal), let plan = AereMotion.plan(.captureSnap, window: window), !plan.reduced {

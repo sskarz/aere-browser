@@ -184,7 +184,11 @@ while ! mkdir "$lock" 2>/dev/null; do
   rm -rf "$lock"
 done
 echo $$ > "$lock/pid"
-trap 'rm -rf "$lock"' EXIT INT TERM
+# INT/TERM must end the script: a zsh trap without `exit` runs and then carries on, which would start the next
+# xcodebuild pass after the lock was already released.
+trap 'rm -rf "$lock"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 busy=0
 for other in /tmp/aere-e2e-slot-*.lock(N); do

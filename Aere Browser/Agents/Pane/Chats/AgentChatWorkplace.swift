@@ -114,13 +114,6 @@ enum AgentWorkplaceMemory {
         return list.prefix(maxRecent).filter(isFolder).map { URL(fileURLWithPath: $0, isDirectory: true) }
     }
 
-    static func forget(_ folder: URL) {
-        let path = folder.standardizedFileURL.path
-        let list = (AereSettings.shared.defaults.stringArray(forKey: recentKey) ?? []).filter { $0 != path }
-        AereSettings.shared.defaults.set(list, forKey: recentKey)
-        if AereSettings.shared.defaults.string(forKey: folderKey) == path { AereSettings.shared.defaults.removeObject(forKey: folderKey) }
-    }
-
     static func resetForTests() {
         for key in [folderKey, modeKey, recentKey] { AereSettings.shared.defaults.removeObject(forKey: key) }
     }

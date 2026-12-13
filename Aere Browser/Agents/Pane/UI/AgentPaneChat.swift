@@ -347,14 +347,27 @@ final class AgentPaneChat {
     /// A turn runs or waits for its slot (Stop shows).
     var isBusy: Bool { phase == .running || phase == .waiting }
 
+    /// (Nightly review) An empty chat the pane may end by itself (×, New Chat): nothing said, nothing running, nothing
+    /// waiting to be sent, not a Lead and not a thread the Lead started (it is still starting, its task queued).
+    var isDisposableWhenEmpty: Bool {
+        entries.isEmpty && !isBusy && queuedMessages.isEmpty && !isLead && !startedByLead
+    }
+
     /// Where this chat's waiting message is in line (1 = next), nil when nothing waits.
     var queuePosition: Int? { ticket.flatMap { AgentRunSlots.shared.position(of: $0) } }
 
     /// (Project Spaces, step 1) The memory the agent's program (and what it runs) uses now, nil when it isn't running.
+    /// (Nightly review) Read at most every 10 s: the strip refreshes every second while a chat works, and each read walks
+    /// the process list (and a changing number redrew every chip each second).
     var memoryFootprint: UInt64? {
         guard let pid = client?.processIdentifier, pid > 0 else { return nil }
-        return AgentProcessMemory.footprint(ofGroup: pid)
+        let now = ProcessInfo.processInfo.systemUptime
+        if let cached = memorySample, cached.pid == pid, now - cached.at < 10 { return cached.bytes }
+        let bytes = AgentProcessMemory.footprint(ofGroup: pid)
+        memorySample = (pid, now, bytes)
+        return bytes
     }
+    private var memorySample: (pid: pid_t, at: TimeInterval, bytes: UInt64?)?
 
     /// (Session history) The agent lists its own sessions (known once the chat has started).
     var canListSessions: Bool { agentInfo?.canListSessions ?? false }
@@ -1318,7 +1331,9 @@ final class AgentPaneChat {
         setStartingNote("picking up where it left off…")
         setPhase(.starting)
         Task { [weak self] in
-            guard let self else { return }
+            // (Nightly review) Closed before this ran (the window or the Agents switch, same run-loop turn): never start
+            // an agent for a chat that's gone; nothing would ever stop it.
+            guard let self, self.phase == .starting else { return }
             do {
                 guard AereSettings.shared.agentsEnabled else {
                     throw AgentChatError.launchFailed("Agents are switched off. Turn them on in Settings ▸ Agents.")

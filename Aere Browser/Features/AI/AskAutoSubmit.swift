@@ -60,8 +60,6 @@ nonisolated struct AskSubmitPlan: Equatable, Sendable {
     /// Aere may type the question itself (after a sign-in, or when the box stays empty). False for a custom address:
     /// Aere never types into an arbitrary site.
     var mayType = true
-    /// Sign-in hosts this provider sends the user to (OAuth), on top of the generic auth./login./accounts. hosts.
-    var signInHosts: [String] = []
 
     func allows(host: String?) -> Bool {
         guard let host = host?.lowercased(), !host.isEmpty else { return false }
@@ -77,7 +75,7 @@ nonisolated struct AskSubmitPlan: Equatable, Sendable {
     func isSignInPage(_ url: URL?) -> Bool {
         guard let url, let host = url.host(percentEncoded: false)?.lowercased() else { return false }
         if allows(host: host) { return false }
-        let known = Self.commonSignInHosts + signInHosts
+        let known = Self.commonSignInHosts
         if host == "github.com" { return url.path.hasPrefix("/login") || url.path.hasPrefix("/session") }
         if known.contains(where: { host == $0 || host.hasSuffix("." + $0) }) { return true }
         if let first = host.split(separator: ".").first,
@@ -145,6 +143,10 @@ final class AskAutoSubmitter {
     var onWaitingForUser: ((String) -> Void)?
     var onFinish: ((AskSubmitOutcome) -> Void)?
 
+    /// Names this run's steps in the page, so a step that ran late (after `call` gave up on it) is still seen by the
+    /// next one and the question is never sent twice.
+    private let job = UUID().uuidString
+
     init(destination: AskAIDestination, plan: AskSubmitPlan, tab: WebKitTab) {
         self.destination = destination
         self.plan = plan
@@ -179,7 +181,8 @@ final class AskAutoSubmitter {
     private func addressCarriesQuestion(_ url: URL?) -> Bool {
         guard let url, let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return false }
         let question = destination.question
-        return items.contains { ($0.value ?? "") == question || ($0.value.map { !$0.isEmpty && question.hasPrefix($0) } ?? false) }
+        // A cut-short copy counts only when it is long enough to be the question, not a stray `?hl=en` or `?ref=w`.
+        return items.contains { ($0.value ?? "") == question || ($0.value.map { $0.count >= 16 && question.hasPrefix($0) } ?? false) }
     }
 
     private func run() async {
@@ -209,6 +212,9 @@ final class AskAutoSubmitter {
         var initialCount: Int?
         let openedPath = destination.url.path.isEmpty ? "/" : destination.url.path
 
+        // A wait for the person (sign-in, check, dialog) starts a new round: a send from before it is not replayed.
+        var waitRounds = 0
+
         func startWaiting(_ hint: String, signIn: Bool) {
             phase = .start
             sendAttempt = nil
@@ -217,6 +223,7 @@ final class AskAutoSubmitter {
             weFilled = false
             if signIn { cameBack = true }
             guard !isWaitingForUser else { return }
+            waitRounds += 1
             isWaitingForUser = true
             deadline = Date().addingTimeInterval(timing.signInWait)
             onWaitingForUser?(hint)
@@ -273,6 +280,8 @@ final class AskAutoSubmitter {
             let stuck = noSendSince.map { now.timeIntervalSince($0) >= timing.verifyWindow / 2 } == true
             let arguments: [String: Any] = [
                 "question": destination.question,
+                // A refill after "lost", or a wait for the person, is a new round: it may send again.
+                "mark": "\(job):\(refills):\(waitRounds)",
                 "phase": phase == .start ? "start" : "verify",
                 "allowFill": allowFill,
                 "allowSend": allowSend,
@@ -393,6 +402,10 @@ final class AskAutoSubmitter {
         const here = location.pathname;
         const host = location.hostname.toLowerCase();
         if (!hosts.some(h => host === h || host.endsWith("." + h))) return {s: "offsite", path: here};
+        // A send from an earlier step of this round that Aere never heard about (the call timed out but still ran):
+        // report it again instead of filling and sending a second time.
+        const sentBefore = globalThis.__aereAskSent;
+        if (phase === "start" && sentBefore && sentBefore.mark === mark) return {s: sentBefore.s, path: sentBefore.path, count: 0, composer: false};
         const norm = (s) => (s || "").replace(/[\\u00a0\\s]+/g, " ").trim();
         const q = norm(question);
         const needle = q.slice(0, 80);
@@ -478,7 +491,11 @@ final class AskAutoSubmitter {
             const r = el.getBoundingClientRect();
             return r.width >= 4 && r.height >= 4 && editable(el) && !!el.closest('[aria-hidden="true"],[inert]');
         });
-        const out = (s) => ({s, path: here, count: shown, composer: !!composer});
+        const out = (s) => {
+            // Remember a send in this document: a step that answered too late for Aere still sent it.
+            if (s === "clicked" || s === "entered") globalThis.__aereAskSent = {mark, s, path: here};
+            return {s, path: here, count: shown, composer: !!composer};
+        };
         const strip = (p) => p.replace(/\\/+$/, "") || "/";
         const movedFrom = (p) => p !== "" && strip(here) !== strip(p);
 
