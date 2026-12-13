@@ -224,6 +224,13 @@ final class ContentBlockingSettings {
         spaceID.map { !disabledSpaceIDs.contains($0) } ?? true
     }
 
+    /// (Play-test review) Blocking switched off everywhere before the new-Spaces flag existed: set it once.
+    func adoptEverywhereOff(spaces: [UUID]) {
+        guard !newSpacesStartOff, !spaces.isEmpty, spaces.allSatisfy({ disabledSpaceIDs.contains($0) }) else { return }
+        newSpacesStartOff = true
+        store?.setMeta(Self.newSpacesOffKey, "1")
+    }
+
     /// (Play-test 2026-12-13) The everywhere switch (Settings, Onboarding): every given Space, and Spaces made later.
     func setEnabledEverywhere(_ enabled: Bool, spaces: [UUID]) {
         if newSpacesStartOff == enabled {
@@ -236,6 +243,11 @@ final class ContentBlockingSettings {
     func setEnabled(_ enabled: Bool, inSpace spaceID: UUID) {
         guard isEnabled(inSpace: spaceID) != enabled else { return }
         if enabled { disabledSpaceIDs.remove(spaceID) } else { disabledSpaceIDs.insert(spaceID) }
+        // (Play-test review) Back on in every Space one by one: new Spaces block again, as the Settings switch says.
+        if enabled, disabledSpaceIDs.isEmpty, newSpacesStartOff {
+            newSpacesStartOff = false
+            store?.setMeta(Self.newSpacesOffKey, nil)
+        }
         persistDisabledSpaces()
         onChange?()
     }

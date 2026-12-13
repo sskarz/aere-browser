@@ -946,15 +946,16 @@ final class AereAppController {
         if !launchOptions.isXCTestHost, !controller.isIncognito { activeMainWindow = controller.window }
     }
 
-    /// (Play-test 2026-12-13) File ▸ Close Tab (⌘W). With Settings, the replayed Onboarding or another window of
-    /// Aere's own in front, it closes that window; before, it closed a tab in the browser window behind it (and
-    /// Settings stayed open). Browser windows, and windows that handle ⌘W themselves, are unchanged.
+    /// (Play-test 2026-12-13) File ▸ Close Tab (⌘W). With Settings in front it closes Settings; with Onboarding in
+    /// front it does nothing. Before, both closed a tab in the browser window behind them (and stayed open). Only
+    /// these two are singled out: other windows (browser, web app, Little Arc, WebKit's full-screen video) keep
+    /// their own ⌘W.
     func closeTabOrFrontWindow(keyWindow: NSWindow?) {
-        if let keyWindow, keyWindow.isVisible, keyWindow.styleMask.contains(.closable),
-           !browserControllers.contains(where: { $0.window === keyWindow }), !(keyWindow is NSPanel) {
-            keyWindow.performClose(nil)
+        if let keyWindow, let settings = settingsController?.window, keyWindow === settings {
+            settings.performClose(nil)
             return
         }
+        if let keyWindow, let onboarding = onboarding?.window, keyWindow === onboarding { return }
         perform(.closeTab)
     }
 

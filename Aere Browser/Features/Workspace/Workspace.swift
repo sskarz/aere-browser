@@ -459,6 +459,7 @@ final class Workspace {
                                        routesInAppLinks: snapshot.meta[AirTrafficControl.inAppLinksKey] == "1",
                                        store: store) { [weak self] id in self?.space(id) != nil }
         contentBlocking = ContentBlockingSettings(meta: snapshot.meta, store: store)
+        contentBlocking.adoptEverywhereOff(spaces: spaces.map(\.id))
         boosts = BoostLibrary(boosts: snapshot.boosts.filter { profileIDs.contains($0.profileID) }, store: store)
         extensions = ExtensionRegistry(records: snapshot.extensions.filter { profileIDs.contains($0.profileID) },
                                        store: store)
