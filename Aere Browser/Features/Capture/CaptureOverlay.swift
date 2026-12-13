@@ -15,9 +15,10 @@
 //    back. A click (or Return / Space) captures the outlined part, fitted to its edges, whole even where a page part
 //    runs past the screen. A click on bare page keeps picking.
 //  - Drag: a rectangle of any size anywhere in the window, drawn with the Scribble pen with its size beside it.
-//    Mouse-up on a drag of at least `CaptureImage.minimumRegion` points in each direction finishes: inside the page,
-//    `onComplete` gets the rectangle in the page's own coordinates (web view points, top-left origin); reaching past
-//    the page, `onWindowComplete` gets it in this view's coordinates (the window's chrome is in the picture).
+//    Mouse-up on a drag of at least `CaptureImage.minimumRegion` points in each direction finishes: a drag that
+//    started in the page gets `onComplete` with the rectangle clamped to the page, in its own coordinates (web view
+//    points, top-left origin); one that started outside it gets `onWindowComplete` in this view's coordinates (the
+//    window's chrome is in the picture).
 //
 //  Scrolling scrolls what is under the pointer (the page, the sidebar; the outline follows). Esc (the window's escape
 //  handler asks `cancel()`) and a right click cancel. The page below is never reloaded or
@@ -81,6 +82,9 @@ final class CaptureOverlayView: ScribbleDrawnView {
     private var levelChosen = false
     /// How far (points) the pointer may stray from the outlined part before something nearby replaces it.
     static let stickiness: CGFloat = 12
+    /// Where the page was (this view's coordinates) when `snapChain` was measured: the window's parts are kept
+    /// relative to it, so a page that moves (the sidebar collapsing, the window resizing) makes them stale.
+    private var chainOrigin: CGPoint?
     /// A click is waiting for the parts under it before it captures.
     private(set) var isResolvingClick = false
     /// Queries asked of the page (tests).
@@ -256,12 +260,14 @@ final class CaptureOverlayView: ScribbleDrawnView {
             levelChosen = false
         }
         snapPoint = snapped == nil || scrolled ? nil : point
+        chainOrigin = targetRect.origin
         outlineChanged()
     }
 
     /// Whether the outlined part `previous` should stay with `chain` newly found at `point` (page points).
     private static func sticks(_ previous: CaptureSnap, to chain: CaptureSnapChain, base: Int, at point: CGPoint) -> Bool {
-        guard previous.frame.insetBy(dx: -stickiness, dy: -stickiness).contains(point) else { return false }
+        // The window's parts (the page as shown, the whole window) are big boxes: they never hold over the page.
+        guard !previous.isWindow, previous.visible.insetBy(dx: -stickiness, dy: -stickiness).contains(point) else { return false }
         guard chain.parts.indices.contains(base) else { return true }
         let next = chain.parts[base]
         if sameBox(next.frame, previous.frame) { return false }
@@ -346,7 +352,9 @@ final class CaptureOverlayView: ScribbleDrawnView {
         }
         let page = CGRect(origin: .zero, size: targetRect.size)
         let picked = selection.integral
-        if page.insetBy(dx: -0.5, dy: -0.5).contains(picked) {
+        // A drag that starts in the page stays the page's (overshooting its edge is clamped to it, as always); one that
+        // starts on the window's own parts is the window's.
+        if let anchor, page.contains(anchor) {
             onComplete?(picked.intersection(page))
         } else {
             // Past the page: the window as it is, chrome and all.
@@ -378,7 +386,8 @@ final class CaptureOverlayView: ScribbleDrawnView {
             // The window's own parts: measured now.
             dropQueries()
             setChain(windowChain(at: point, page: .empty), at: point)
-            if let snap = snapped { complete(snap) }
+            // Nothing but the window itself under it (the gutter, the edge): keep picking; ↑ reaches the window.
+            if let snap = snapped, snapChain.parts.count > 1 || snap.label != "window" { complete(snap) }
             return
         }
         guard findParts != nil else { return }
@@ -420,7 +429,7 @@ final class CaptureOverlayView: ScribbleDrawnView {
 
     override func cancelOperation(_ sender: Any?) { cancel() }
 
-    /// Esc, a right click, a press outside the page, a command: the picker goes and nothing is captured.
+    /// Esc, a right click, a command: the picker goes and nothing is captured.
     func cancel() {
         guard !isFinished else { return }
         onCancel?()
@@ -511,6 +520,16 @@ final class CaptureOverlayView: ScribbleDrawnView {
         super.layout()
         if target() == nil, !isFinished {
             DispatchQueue.main.async { [weak self] in self?.cancel() }
+        }
+        // The page moved under the window's parts: they are measured again where the pointer is.
+        if let chainOrigin, chainOrigin != targetRect.origin, snapChain.parts.contains(where: \.isWindow), !isDragging {
+            self.chainOrigin = nil
+            snapChain = .empty
+            snapLevel = 0
+            levelChosen = false
+            snapPoint = nil
+            pointer = nil
+            outlineChanged()
         }
         let clip = outlineClip
         clipView.frame = clip

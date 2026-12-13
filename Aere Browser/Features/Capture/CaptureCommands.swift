@@ -179,7 +179,8 @@ extension BrowserWindowController {
             // Over the window's own parts: whatever scrolls there (the sidebar's list).
             let rootPoint = self.rootView.convert(point, from: overlay)
             for view in self.rootView.subviews.reversed() where view !== overlay && !view.isHidden {
-                if let hit = view.hitTest(rootPoint) { return hit }
+                // Only a list that scrolls (never the window's own swipe between Spaces).
+                if let hit = view.hitTest(rootPoint) { return hit as? NSScrollView ?? hit.enclosingScrollView }
             }
             return nil
         }
@@ -340,7 +341,7 @@ extension BrowserWindowController {
         capture.renderTask = Task { @MainActor [weak self] in
             do {
                 let rendered = try await CaptureWindowParts.render(rect, of: root)
-                self?.deliver(rendered, kind: .region, tab: tab, cutNote: nil)
+                self?.deliver(rendered, kind: .region, tab: tab, cutNote: nil, ofWindow: true)
             } catch {
                 self?.finishCapture(.refused(Self.captureError(error)))
             }
@@ -392,9 +393,10 @@ extension BrowserWindowController {
     }
 
     /// A picture was made: kept for the Library, then shown on the card or sent where the command said.
-    private func deliver(_ rendered: RenderedCapture, kind: CaptureKind, tab: WebKitTab, cutNote: String?) {
-        let source = tab.state.url.map(URLCopier.shareable).map(CaptureStore.bounded)
-        let title = PageText.singleLine(tab.state.displayTitle)
+    /// `ofWindow`: a picture of the window (its chrome, maybe several pages), kept without the page's address.
+    private func deliver(_ rendered: RenderedCapture, kind: CaptureKind, tab: WebKitTab, cutNote: String?, ofWindow: Bool = false) {
+        let source = ofWindow ? nil : tab.state.url.map(URLCopier.shareable).map(CaptureStore.bounded)
+        let title = ofWindow ? "Aere window" : PageText.singleLine(tab.state.displayTitle)
         var picture = CapturedPicture(rendered: rendered, kind: kind, sourceURL: source, title: title, cutNote: cutNote)
         // Normal windows keep it for the Library; incognito keeps nothing.
         if !isIncognito, let store = workspace.captures {

@@ -246,7 +246,7 @@ final class CaptureE2ETests: AereE2ETestCase {
 
     // MARK: Tests
 
-    /// Region capture: the shortcut and the Command Bar give the real pixels of the dragged area; Esc mid-drag and outside clicks cancel; the shortcut is rebindable and the menu follows.
+    /// Region capture: the shortcut and the Command Bar give the real pixels of the dragged area; Esc mid-drag and right clicks cancel; the shortcut is rebindable and the menu follows.
     ///
     /// Merged from: CaptureSmokeE2ETests.testRegionCaptureByShortcutHasTheRealPixelsOfTheDraggedArea, CaptureSmokeE2ETests.testRegionCaptureFromTheCommandBar, CaptureSmokeE2ETests.testEscapeMidDragAndOutsideClicksCancelWithNoCardAndNoFile, CaptureRulesE2ETests.testTheShortcutIsRebindableAndTheMenuFollowsIt.
     /// Guards lessons: #580.

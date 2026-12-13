@@ -77,8 +77,6 @@ nonisolated enum CaptureSnapRules {
     /// The longest the picker waits for the page to say what is under the pointer (then: nothing).
     static let answerTimeout: TimeInterval = 0.5
 
-    /// Finds the parts at (x, y) CSS px. Returns `{ s: [scrollX, scrollY], p: [[fx, fy, fw, fh, vx, vy, vw, vh,
-    /// pinned, label], …] }` in CSS px.
     /// How far (CSS px) from the pointer a part may be and still be outlined: the pointer needn't be pixel-perfect.
     static let tolerance = 14
     /// A "meaningful" part (media, a control, a heading or text block, a card) covers less than this share of the
@@ -220,7 +218,9 @@ nonisolated enum CaptureSnapRules {
       return Math.hypot(dx, dy);
     };
     const exact = chainFrom(hitAt(x, y), \(maximumLevels));
-    const inner = exact.found.length ? exact.found[0] : null;
+    const inner = exact.found.length ? exact.found[0] : exact.fallback;
+    // Whether `el` is inside `box` (through shadow roots).
+    const within = (el, box) => { for (let e = el; e; e = parentOf(e)) { if (e === box) return true; } return false; };
     // Forgiving: a meaningful part near the pointer (within `tolerance`) inside what is under it (or anywhere, over
     // bare page) is outlined instead, so a pointer just past an image, a button or a paragraph (in a card's padding,
     // a gap between list items, the margin beside a picture) still finds it. Exactly on a part picked as a whole (a
@@ -237,7 +237,7 @@ nonisolated enum CaptureSnapRules {
           seen.add(h);
           const c = chainFrom(h, 4).found.find((p) => p.meant);
           if (!c || c.el === (inner && inner.el)) continue;
-          if (inner && !(inner.el.contains(c.el) || (inner.el.shadowRoot && inner.el.shadowRoot.contains(c.el)))) continue;
+          if (inner && !within(c.el, inner.el)) continue;
           const d = distance(c.box);
           if (d > T) continue;
           const area = c.box[6] * c.box[7];
