@@ -129,7 +129,9 @@ enum ProjectMCPTools {
             }
             lines.append(line)
         }
-        return lines.joined(separator: "\n")
+        // (Nightly review) Titles and reports are written by threads that read web pages: data, never instructions.
+        let head = lines.removeFirst()
+        return head + "\n" + AgentBridgeFormat.untrusted(lines.joined(separator: "\n"))
     }
 
     private static func place(of chat: AgentPaneChat) -> String? {
@@ -229,7 +231,8 @@ enum ProjectMCPTools {
             used += line.count
             lines.insert(line, at: 0)
         }
-        if lines.isEmpty { lines = ["(nothing in this thread yet)"] }
-        return text(header + "\n\n" + lines.joined(separator: "\n\n"))
+        if lines.isEmpty { return text(header + "\n\n(nothing in this thread yet)") }
+        // (Nightly review) What the thread and its agent said can quote web pages: data, never instructions.
+        return text(header + "\n\n" + AgentBridgeFormat.untrusted(lines.joined(separator: "\n\n")))
     }
 }

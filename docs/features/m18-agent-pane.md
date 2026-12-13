@@ -106,9 +106,9 @@ Not tested: real claude-agent-acp / codex-acp / gemini / copilot; a child that c
 | `Agents/Pane/UI/AgentPaneDivider.swift` | `AgentPaneWidth` (default 360, 280–720 pt), `aere.agentPane.width`, the divider. |
 | `Agents/Settings/AgentsPaneSection.swift` | Settings ▸ Agents ▸ "Agent pane". |
 | `BrowserShell/BrowserRootView.swift` | Room for the pane beside the card, its display-link motion. |
-| `BrowserShell/WebViewHostContainerView.swift` | `TabPaneView` lending (Watch borrows a tab's live web view). |
+| `BrowserShell/WebViewHostContainerView.swift` | `TabPaneView` (Watch-mode lending removed 2026-12-13). |
 | `BrowserShell/BrowserWindowController.swift`, `BrowserWindow.swift` | `toggleAgentPane()`, `openAgentPane(animated:)`, `agentPaneAvailability`, Esc, window close; interim ⇧⌘A. |
-| `Agents/Monitor/AgentMonitorController.swift` | Expand opens the pane; `releaseLens(tabID:)`. |
+| `Agents/Monitor/AgentMonitorController.swift` | Expand opens the pane. |
 
 ### Layout
 
@@ -150,6 +150,8 @@ Private windows are never context (the pane is refused there). Passwords, addres
 `aere.agentPane.permissionCard`, one button per option `aere.agentPane.permission.<kind>` (e.g. `allow_once`, `reject_once`). Guarded like `AgentGrantCardView`: never first responder, no Return / Esc default, presses in the first 0.5 s after it appears or moves are ignored (`answerGuardDelay`, `ignoredEarlyPresses`). Esc cancels the turn and answers the question `.cancelled`.
 
 ### Watch mode
+
+> **Removed (2026-12-13):** Watch mode was replaced by agent tabs in the sidebar (PR 39). The lending code below (`TabPaneView.borrow`, `returnBorrowed`, `releaseLens`) was deleted as unused; this section is history.
 
 - The Watch tab (`aere.agentPane.watchTab`, titled with the agent tab's page title, kept current by an observation) shows the chat's agent tab, or the tab an Expand / Take over asked for. The pane's `watchPane` borrows the tab's LIVE `WKWebView` (`TabPaneView.borrow`): no reload, no resize from a snapshot, no transform. While lent, the source pane skips it in `syncContent`, so the agent window showing the tab again doesn't pull it back, and its marking slot moves to the pane (ring, chip, Take over / Stop draw on the Watch tab).
 - Watching counts as "in front" for watch-mode sites (`AgentWatchMode.isInFront`: the pane's window is a user window on screen). `AgentInputHosting` only moves a web view that has no window, so it leaves the watched one alone.

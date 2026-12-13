@@ -2879,8 +2879,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         isClosingWindow = true
         // (M18 Phase 5) The Agent pane's chat ends with its window (process, key, session; a watched page goes back).
         if hasAgentPaneController { agentPaneController.windowWillClose() }
-        askSubmitter?.cancel()
-        askSubmitter = nil
+        let submitter = askSubmitter
+        askSubmitter = nil  // first, so its onFinish doesn't show a card in a closing window
+        submitter?.cancel()
         if let projectObserver { NotificationCenter.default.removeObserver(projectObserver) }
         projectObserver = nil
         downloadActivityBinding?.cancel()

@@ -604,19 +604,6 @@ final class AgentMonitorController {
         Self.bringAgentTabInFront(AgentMonitorExpandRequest(sessionID: session, tabID: tabID, fromTakeOver: false))
     }
 
-    /// (M18 Phase 5) The Agent pane is about to watch `tabID`: the lens gives the web view back to its pane first, so
-    /// the lens and the pane never both hold it.
-    func releaseLens(tabID: UUID) {
-        guard lender?.tabID == tabID else { return }
-        lender?.giveBack()
-    }
-
-    /// (M18 Phase 5) The Agent pane started / stopped watching a tab: the lens re-checks where its web view is.
-    func refreshFromPane() {
-        guard panel != nil else { return }
-        refresh()
-    }
-
     /// Tests: the expanded window stopped being looked at (what `didResignMain` does in the real app).
     func endExpansionForTests() {
         expandedTabs = []

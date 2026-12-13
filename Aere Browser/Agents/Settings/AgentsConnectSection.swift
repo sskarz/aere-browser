@@ -61,6 +61,9 @@ final class AgentsConnectSection: AgentsSectionView {
     private var working: AgentConnectTarget?
     /// Connected agents whose Agent pane chat still needs its one-time setup (Claude Code without its adapter).
     private(set) var chatSetupNeeded: Set<AgentConnectTarget> = []
+    /// (Play-test, beta 25) Agents whose settings say "connected" but whose program isn't on this Mac (Codex's config
+    /// folder kept after it was removed): they aren't shown as Connected, which would contradict "Set up Codex first".
+    private(set) var programMissing: Set<AgentConnectTarget> = []
     /// The pane agent a connect target chats as, when it has a setup step.
     private static func paneKind(_ target: AgentConnectTarget) -> AgentPaneAgentKind? { target == .claudeCode ? .claude : nil }
     private var loadedAt: Date?
@@ -172,6 +175,12 @@ final class AgentsConnectSection: AgentsSectionView {
         let choices = await launcher.choices()
         guard agentsOn else { return }
         var needed: Set<AgentConnectTarget> = []
+        var missing: Set<AgentConnectTarget> = []
+        if statuses[.codex]?.isConnected == true, let codex = choices.first(where: { $0.kind == .codex }),
+           !codex.isAvailable, codex.setupInstallsAgent {
+            missing.insert(.codex)
+        }
+        programMissing = missing
         for target in AgentConnectTarget.allCases where statuses[target]?.isConnected == true {
             guard let kind = Self.paneKind(target), let choice = choices.first(where: { $0.kind == kind }) else { continue }
             // Only a missing part of an agent that is here; installing a new agent is the Agent pane's one press.
@@ -328,6 +337,9 @@ final class AgentsConnectSection: AgentsSectionView {
             return ("Connecting…", "connecting", false)
         }
         guard agentsOn, let status = statuses[target] else { return (agentsOn ? "Checking…" : "—", "unknown", false) }
+        if status.isConnected, programMissing.contains(target) {
+            return ("Not set up yet", "notInstalled", false)
+        }
         if status.isConnected {
             if chatSetupNeeded.contains(target) { return ("✓ Connected · chat needs setup", "connectedNeedsSetup", true) }
             return ("✓ Connected", "connected", false)

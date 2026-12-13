@@ -211,6 +211,7 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         async let login = AgentDetector.readLoginEnvironment(environment)
         let result = await AgentDetector.detect(environment)
         loginEnvironment = await login
+        AgentWorktrees.loginEnvironment = loginEnvironment
         detection = result
         return result
     }

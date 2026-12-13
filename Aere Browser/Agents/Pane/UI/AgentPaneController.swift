@@ -192,7 +192,7 @@ final class AgentPaneController {
     /// (Project Spaces, step 1) The pane's × and ⇧⌘A: chats that were talked in stay (they keep working, and rest when
     /// idle); empty ones end. With none left this is `close`.
     func putAway(animated: Bool) {
-        for chat in chats where chat.entries.isEmpty && !chat.isBusy { closeChat(chat, ask: false, reselect: false) }
+        for chat in chats where chat.isDisposableWhenEmpty { closeChat(chat, ask: false, reselect: false) }
         guard !chats.isEmpty else { return close(animated: animated) }
         if chat == nil || !chats.contains(where: { $0 === chat }) { chat = chats.last }
         dismissView(animated: animated)
@@ -336,7 +336,7 @@ final class AgentPaneController {
     /// empty one that isn't doing anything ends, as before).
     @objc private func newChatPressed() {
         offeredLastChat = true
-        if let chat, chat.entries.isEmpty, !chat.isBusy { closeChat(chat, ask: false, reselect: false) }
+        if let chat, chat.isDisposableWhenEmpty { closeChat(chat, ask: false, reselect: false) }
         select(nil)
     }
 
@@ -684,8 +684,7 @@ final class AgentPaneController {
                    resumeIsLastChat: Bool = false, workplace: AgentChatWorkplace? = nil,
                    project: AgentProjectStart? = nil, shows: Bool = true) -> AgentPaneChat? {
         // (Review) Never a Lead or a project's thread, or a chat with messages waiting to go.
-        if shows, let current = chat, current.entries.isEmpty, !current.isBusy, current.queuedMessages.isEmpty,
-           !current.isLead, current.projectSpaceID == nil {
+        if shows, let current = chat, current.isDisposableWhenEmpty, current.projectSpaceID == nil {
             closeChat(current, ask: false, reselect: false)
         }
         offeredLastChat = true
@@ -956,9 +955,10 @@ final class AgentPaneController {
 
     /// Tests: the answer to "Keep this chat's copy?" (true = delete), instead of the sheet.
     static var testCopyAnswer: Bool?
-    /// Copies kept / removed when chats ended (tests).
-    private(set) var keptCopies: [URL] = []
-    private(set) var removedCopies: [URL] = []
+    /// Copies kept when chats ended (tests; the last few only, so it never grows for a window's life).
+    private(set) var keptCopies: [URL] = [] {
+        didSet { if keptCopies.count > 20 { keptCopies.removeFirst(keptCopies.count - 20) } }
+    }
 
     /// After a chat with its own copy ends: a copy with nothing in it goes (its branch too unless it has commits); one
     /// with uncommitted changes is kept, unless the person (asked, when `ask`) deletes it.
@@ -991,7 +991,6 @@ final class AgentPaneController {
             }
             guard let self else { return }
             if removed {
-                self.removedCopies.append(copy)
                 if state.hasCommits, let branch = workplace.branch {
                     self.browser?.rootView.pageNotice.show("The chat's commits are kept on the branch \(branch) in \(name).", kind: .saved)
                 }
@@ -1357,13 +1356,6 @@ final class AgentPaneController {
         if !isOpen { _ = open(animated: true) }
         refreshChips()
         view.map { browserWindowFocus($0.composer) }
-    }
-
-    /// Turns one kind of page context on or off (the add menu's toggles).
-    func toggleChip(_ kind: AgentPaneChipKind) {
-        guard visibleChips.contains(kind) else { return }
-        if chipsOn.contains(kind) { chipsOn.remove(kind) } else { chipsOn.insert(kind) }
-        refreshChips()
     }
 
     /// The composer: files waiting, context tokens, the hint, the model and options pills.
@@ -1916,12 +1908,11 @@ enum AgentPaneFeature {
         }
     }
 
-    /// (Project Spaces, step 1 follow-up) Removes copies no chat uses (the saved last chat's folder is kept).
-    @discardableResult
-    static func sweepLeftoverCopies(madeBefore: Date? = nil) async -> AgentWorktrees.SweepResult {
+    /// The saved last chat's folder and every folder a chat works in (a chat reopened from history works in its old
+    /// copy as "same folder"), standardized.
+    private static func foldersInUse() -> Set<String> {
         var keeping = Set<String>()
         if let cwd = AgentPaneLastChat.load()?.cwd { keeping.insert(cwd) }
-        // (Review) Every folder a chat works in: a chat reopened from history works in its old copy as "same folder".
         for controller in AgentPaneController.all {
             for chat in controller.chats {
                 for folder in [chat.workplace.copy, chat.workplace.workingFolder, chat.workplace.folder].compactMap({ $0 }) {
@@ -1929,8 +1920,20 @@ enum AgentPaneFeature {
                 }
             }
         }
-        // (Review) Copies made after launch belong to chats still starting: `madeBefore` leaves them alone.
-        let result = await AgentWorktrees.sweepLeftoverCopies(keeping: keeping, madeBefore: madeBefore)
+        return Set(keeping.map { URL(fileURLWithPath: $0, isDirectory: true).standardizedFileURL.path })
+    }
+
+    /// (Project Spaces, step 1 follow-up) Removes copies no chat uses (the saved last chat's folder is kept).
+    @discardableResult
+    static func sweepLeftoverCopies(madeBefore: Date? = nil) async -> AgentWorktrees.SweepResult {
+        // (Review) Copies made after launch belong to chats still starting: `madeBefore` leaves them alone. Folders in
+        // use are read again before each removal (a chat reopened from history meanwhile works in its old copy).
+        let result = await AgentWorktrees.sweepLeftoverCopies(keeping: foldersInUse(), madeBefore: madeBefore,
+                                                              inUse: { path in
+            await MainActor.run {
+                AgentPaneController.foldersInUse().contains { $0 == path || $0.hasPrefix(path + "/") }
+            }
+        })
         if !result.removed.isEmpty {
             AgentPaneLog.notice("Removed \(result.removed.count) leftover copies; kept \(result.kept.count)")
         }

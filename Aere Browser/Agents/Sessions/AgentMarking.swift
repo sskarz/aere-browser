@@ -27,7 +27,6 @@ enum AgentMarking {
     static let takeOverID = "aere.agentTakeOver"
     static let giveBackID = "aere.agentGiveBack"
     static let stopID = "aere.agentStop"
-    static let pillCaptionID = "aere.agentPillCaption"
     static let cursorID = "aere.agentCursor"
     /// How long the monitor's cursor stays after the driver last showed it (the page's nib: `AgentNibCursorView.linger`).
     static let cursorLifetime: TimeInterval = 0.6
@@ -276,37 +275,6 @@ final class AgentChipView: NSView {
         ctx.setStrokeColor(AgentMarking.color(state?.colorHex ?? "#2F6FDE").cgColor)
         ctx.setLineWidth(2)
         ctx.strokePath()
-    }
-}
-
-// MARK: - Pill caption
-
-final class AgentCaptionField: NSTextField {
-    init() {
-        super.init(frame: .zero)
-        isEditable = false
-        isSelectable = false
-        isBordered = false
-        drawsBackground = true
-        font = AereTheme.nsBodyFont(size: 11, weight: .semibold)
-        lineBreakMode = .byTruncatingTail
-        alignment = .center
-        autoresizingMask = [.minXMargin, .height]
-        wantsLayer = true
-        layer?.cornerRadius = 6
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    func apply(_ state: AgentControlState, slotBounds: NSRect) {
-        stringValue = AgentMarking.caption(for: state)
-        setAccessibilityLabel(stringValue)
-        textColor = AereTheme.Swatch.ink.nsColor
-        backgroundColor = AgentMarking.color(state.colorHex).withAlphaComponent(0.22)
-        let width = min(slotBounds.width, ceil(attributedStringValue.size().width) + 20)
-        frame = NSRect(x: slotBounds.width - width - 4, y: 3, width: width, height: max(slotBounds.height - 6, 14))
     }
 }
 

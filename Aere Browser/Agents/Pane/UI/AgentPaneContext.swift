@@ -19,9 +19,6 @@ enum AgentPaneChipKind: String, CaseIterable {
 
     var title: String { "Selection" }
 
-    /// Switches itself off after one message.
-    var isOneShot: Bool { true }
-
     var identifier: String { "aere.agentPane.chip.\(rawValue)" }
 }
 

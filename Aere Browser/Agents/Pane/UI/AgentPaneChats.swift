@@ -249,11 +249,15 @@ final class AgentPaneChatStrip: FlippedView {
         let gap: CGFloat = 4
         let width = bounds.width
         // The selected chip always shows: it goes first among the visible ones when it would fall behind "+N more".
-        let titleCap: CGFloat = chips.count > 2 ? 110 : 160
-        var widths = chips.map { $0.preferredWidth(maxTitle: titleCap) }
+        // (Play-test, beta 25) Shorter titles before "+N more": two chats in a narrow pane both show, cut short.
+        let caps: [CGFloat] = chips.count > 2 ? [110, 80] : [160, 110, 80, 56, 40]
+        var widths = chips.map { $0.preferredWidth(maxTitle: caps[0]) }
         let moreWidth: CGFloat = 78
         var count = chips.count
         func total(_ n: Int) -> CGFloat { widths.prefix(n).reduce(0, +) + CGFloat(max(0, n - 1)) * gap }
+        for cap in caps.dropFirst() where total(chips.count) > width {
+            widths = chips.map { $0.preferredWidth(maxTitle: cap) }
+        }
         if total(count) > width {
             count = 0
             while count < chips.count, total(count + 1) + gap + moreWidth <= width { count += 1 }

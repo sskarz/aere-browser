@@ -60,10 +60,6 @@ final class HistorySwipeController {
 
     /// Tests: the system's "Swipe between pages" setting (nil = `NSEvent.isSwipeTrackingFromScrollEventsEnabled`).
     static var trackingEnabledOverride: Bool?
-    /// Tests: the page's answer, instead of the script (nil = ask the page).
-    static var pageAnswerOverride: ((WKWebView) -> PageAnswer?)?
-    /// Tests: the pinned state instead of WebKit's (nil = ask WebKit).
-    static var pinnedOverride: ((WKWebView) -> (left: Bool, right: Bool)?)?
 
     static var isTrackingEnabled: Bool { trackingEnabledOverride ?? NSEvent.isSwipeTrackingFromScrollEventsEnabled }
     /// Longest the snapshot waits for the new page before fading anyway.
@@ -74,16 +70,12 @@ final class HistorySwipeController {
     private(set) var claims = 0
     private(set) var commits = 0
     private(set) var cancels = 0
-    private(set) var aborts = 0
-    private(set) var swallowedEvents = 0
     private(set) var replayedEvents = 0
     private(set) var refusedGestures = 0
     private(set) var pageQuestions = 0
-    private(set) var pageAnswersLate = 0
     private(set) var armHaptics = 0
     private(set) var coverFades = 0
     private(set) var lastOutcome: HistorySwipeModel.Outcome?
-    private(set) var lastNavigation: HistorySwipeDirection?
 
     // MARK: State
 
@@ -109,7 +101,6 @@ final class HistorySwipeController {
     }
     private(set) var wheelReports = 0
     private(set) var pageKeptGestures = 0
-    private(set) var forwardedWhileWaiting = 0
     private(set) var endsSentToPage = 0
     private var gesture = Target()
     private var gestureID = 0
@@ -292,7 +283,6 @@ final class HistorySwipeController {
             wheelVerdict = .kept
         }
         if let finish = model.abandon() { lastOutcome = finish.outcome }
-        if session != nil { aborts += 1 }
         teardown()
         return had
     }
@@ -315,12 +305,9 @@ final class HistorySwipeController {
                 if wheelVerdict == .unknown || (forwardingMomentum && isMomentum) {
                     // The page hasn't said whether it handles this gesture: it still gets the event (and, once it has
                     // some of the momentum, the rest of it, so WebKit's momentum ends cleanly).
-                    forwardedWhileWaiting += 1
                     if isMomentum { forwardingMomentum = true }
                     if event.phase.contains(.ended) || event.phase.contains(.cancelled) { endSentToPage = true }
                     replayed(event)
-                } else {
-                    swallowedEvents += 1
                 }
             }
             used = event != nil
@@ -399,7 +386,6 @@ final class HistorySwipeController {
         DispatchQueue.main.asyncAfter(deadline: .now() + min(HistorySwipeModel.probeTimeout, max(0, left))) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.gestureID == id, self.model.isAwaitingPage else { return }
-                self.pageAnswersLate += 1
                 _ = self.apply(self.model.resolve(timedOut: true), event: nil)
             }
         }
@@ -414,11 +400,6 @@ final class HistorySwipeController {
         probe = Probe(id: id, webView: webView, startedAt: ProcessInfo.processInfo.systemUptime, point: windowPoint,
                       awaitsGesture: forMayBegin)
         pageQuestions += 1
-        if let override = Self.pageAnswerOverride {
-            probe?.done = true
-            probe?.answer = override(webView)
-            return
-        }
         var point = webView.convert(windowPoint, from: nil)
         if !webView.isFlipped { point.y = webView.bounds.height - point.y }
         let zoom = max(0.1, webView.pageZoom)
@@ -456,7 +437,6 @@ final class HistorySwipeController {
     /// WebKit's private `_pinnedState` (`_WKRectEdge`: left = 1 << CGRectMinXEdge, right = 1 << CGRectMaxXEdge):
     /// whether the main frame is scrolled to its left / right edge. Nil without the API.
     static func pinnedEdges(of webView: WKWebView) -> (left: Bool, right: Bool)? {
-        if let override = pinnedOverride { return override(webView) }
         guard webView.responds(to: pinnedStateSelector),
               let raw = (webView.value(forKey: "_pinnedState") as? NSNumber)?.uintValue else { return nil }
         return (raw & 1 != 0, raw & 4 != 0)
@@ -600,7 +580,6 @@ final class HistorySwipeController {
 
     private func commit(_ direction: HistorySwipeDirection) {
         commits += 1
-        lastNavigation = direction
         let tab = session?.tab ?? gesture.tab
         guard let session, let webView = session.webView else {
             navigate(tab, direction)
