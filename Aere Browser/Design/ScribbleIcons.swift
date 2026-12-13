@@ -57,6 +57,56 @@ nonisolated enum ScribbleGlyph: String {
         return path
     }
 
+    /// The seed the sidebar's Agent button draws its nib with (`ScribbleIconButton` seeds from its identifier).
+    static var agentMarkSeed: Int { AereTheme.seed(for: "aere.agentPaneButton") }
+
+    /// The box the sidebar's Agent button draws its glyph in: its 28 pt frame inset by `ScribbleIconButton.glyphInset`.
+    static var agentMarkBox: CGRect {
+        let side = ScribbleIconButton.defaultSide - 2 * ScribbleIconButton.glyphInset
+        return CGRect(x: 0, y: 0, width: side, height: side)
+    }
+
+    /// (2026-12-13, owner: "the ask button doesn't match the branding of the AI button ... they should share the same
+    /// asset") Aere's agent mark as inline SVG markup for page UI (the selection popup's Ask button). It is built from
+    /// the very paths the sidebar's Agent button draws (`.agent` + `agentTip(in:)`, same seed, same stroke weight for
+    /// its size), so there is one nib to change. The ink part strokes `currentColor`; the tip has class `tip` so the
+    /// page CSS can fill it with the accent for light and dark. Double quotes only (it sits in a single-quoted JS string).
+    static func agentMarkSVG() -> String {
+        // Drawn in the very box and stroke the sidebar uses (the scribble's step and wobble are in absolute points, so
+        // generating at another size would give a slightly different nib); the viewBox does the scaling.
+        let box = agentMarkBox
+        let stroke = ScribbleIconButton.defaultLineWidth
+        let ink = svgPathData(ScribbleGlyph.agent.path(in: box, seed: agentMarkSeed))
+        let tip = svgPathData(agentTip(in: box))
+        // Cropped to the nib (about 9 × 15 pt of the 24 pt box) so it reads at text size.
+        return "<svg class=\"nib\" viewBox=\"4 4 16 16\" aria-hidden=\"true\" width=\"15\" height=\"15\">"
+            + "<path d=\"\(ink)\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"\(stroke)\" "
+            + "stroke-linecap=\"round\" stroke-linejoin=\"round\"/>"
+            + "<path class=\"tip\" d=\"\(tip)\"/></svg>"
+    }
+
+    /// A `CGPath` as SVG path data (`d`), two decimals, locale-independent.
+    static func svgPathData(_ path: CGPath) -> String {
+        func n(_ v: CGFloat) -> String {
+            let s = String(format: "%.2f", Double(v))
+            return s == "-0.00" ? "0.00" : s
+        }
+        func pt(_ p: CGPoint) -> String { "\(n(p.x)) \(n(p.y))" }
+        var parts: [String] = []
+        path.applyWithBlock { element in
+            let e = element.pointee
+            switch e.type {
+            case .moveToPoint: parts.append("M\(pt(e.points[0]))")
+            case .addLineToPoint: parts.append("L\(pt(e.points[0]))")
+            case .addQuadCurveToPoint: parts.append("Q\(pt(e.points[0])) \(pt(e.points[1]))")
+            case .addCurveToPoint: parts.append("C\(pt(e.points[0])) \(pt(e.points[1])) \(pt(e.points[2]))")
+            case .closeSubpath: parts.append("Z")
+            @unknown default: break
+            }
+        }
+        return parts.joined(separator: " ")
+    }
+
     /// The glyph's path inside `rect` (y-down).
     func path(in rect: CGRect, seed: Int) -> CGPath {
         let path = CGMutablePath()
@@ -551,7 +601,11 @@ class ScribbleIconButton: ScribbleDrawnButton {
     var glyph: ScribbleGlyph { didSet { if glyph != oldValue { needsDisplay = true } } }
     var seed = 1 { didSet { if seed != oldValue { needsDisplay = true } } }
     var glyphColor: AereTheme.Swatch = .ink { didSet { if glyphColor != oldValue { needsDisplay = true } } }
-    var lineWidth: CGFloat = 1.6
+    /// Shared with `ScribbleGlyph.agentMarkSVG()` so the page's agent mark matches the button's.
+    nonisolated static let defaultSide: CGFloat = 28
+    nonisolated static let glyphInset: CGFloat = 2
+    nonisolated static let defaultLineWidth: CGFloat = 1.6
+    var lineWidth: CGFloat = ScribbleIconButton.defaultLineWidth
     /// (M7) A picture drawn instead of the glyph (an extension's own icon).
     var iconImage: NSImage? { didSet { if iconImage !== oldValue { needsDisplay = true } } }
     private var isHovering = false { didSet { if isHovering != oldValue { needsDisplay = true } } }
@@ -559,7 +613,7 @@ class ScribbleIconButton: ScribbleDrawnButton {
 
     init(glyph: ScribbleGlyph, identifier: String, label: String) {
         self.glyph = glyph
-        super.init(frame: NSRect(x: 0, y: 0, width: 28, height: 28))
+        super.init(frame: NSRect(x: 0, y: 0, width: Self.defaultSide, height: Self.defaultSide))
         isBordered = false
         title = ""
         setButtonType(.momentaryChange)
@@ -608,7 +662,7 @@ class ScribbleIconButton: ScribbleDrawnButton {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         let sink: CGFloat = isHighlighted ? 1 : 0
-        let box = bounds.insetBy(dx: 2, dy: 2).offsetBy(dx: sink, dy: sink)
+        let box = bounds.insetBy(dx: Self.glyphInset, dy: Self.glyphInset).offsetBy(dx: sink, dy: sink)
         if (isHovering || isHighlighted) && isEnabled {
             let face = ScribblePen.roughRoundedRect(box, radius: 7, seed: seed, wobble: 0.5, outline: false).cgPath
             ctx.addPath(face)

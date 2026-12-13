@@ -471,8 +471,13 @@ extension AgentPaneE2ETests {
                 BrowserRootView.sidebarAnimationOverride = nil
                 AgentWatchMode.resetForTests()
                 AereSettings.shared.defaults.removeObject(forKey: AereSettings.agentPaneWidthKey)
+                AereSettings.shared.defaults.removeObject(forKey: AgentPaneLastAgent.defaultsKey)
+                AereSettings.shared.defaults.removeObject(forKey: AgentPaneSignInMemory.defaultsKey)
             }
         }
+        // (2026-12-13) The chooser's big card and "Signed out" lines start from nothing in every test.
+        AereSettings.shared.defaults.removeObject(forKey: AgentPaneLastAgent.defaultsKey)
+        AereSettings.shared.defaults.removeObject(forKey: AgentPaneSignInMemory.defaultsKey)
         AereSettings.shared.setAgentsEnabled(agentsOn)
         return PaneRig(launcher: launcher, keys: keys, agentRig: agentRig)
     }

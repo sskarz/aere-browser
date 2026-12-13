@@ -95,6 +95,8 @@ nonisolated struct AgentPaneLastChat: Codable, Equatable, Sendable {
     var sessionID: String
     var cwd: String?
     var title: String?
+    /// (2026-12-13) When it was last saved (the chooser's "2 h ago"); nil in records from before.
+    var savedAt: Date?
 
     init(kind: AgentPaneAgentKind, sessionID: String, cwd: String?, title: String?) {
         self.kind = kind
@@ -116,6 +118,8 @@ nonisolated struct AgentPaneLastChat: Codable, Equatable, Sendable {
 
     @MainActor
     static func save(_ chat: AgentPaneLastChat) {
+        var chat = chat
+        chat.savedAt = Date()
         guard let data = try? JSONEncoder().encode(chat) else { return }
         AereSettings.shared.defaults.set(data, forKey: defaultsKey)
     }
@@ -348,9 +352,13 @@ final class AgentPaneChat {
                 AgentPaneLastChat.clear()
             }
             guard phase == .starting else { return }
+            // (2026-12-13) The chooser's big card and its "Signed out" line.
+            AgentPaneLastAgent.save(choice.kind)
+            AgentPaneSignInMemory.set(choice.kind, needsSignIn: false)
             setPhase(.ready)
         } catch {
             guard phase == .starting else { return }
+            if case .notSignedIn = error as? AgentChatError { AgentPaneSignInMemory.set(choice.kind, needsSignIn: true) }
             // (Agent setup) An agent Aere installed isn't signed in yet: open its sign-in in Terminal and say so.
             if case .notSignedIn = error as? AgentChatError, let launcher = AgentPaneServices.launcher,
                launcher.openSignIn(choice.kind) {
@@ -568,6 +576,8 @@ final class AgentPaneChat {
     private func endTurn() {
         turnStartedAt = nil
         cancelAllPermissions(client)
+        // (2026-12-13) The chooser's "2 h ago" counts from the last turn, not the chat's start.
+        if let agentSessionID, let last = AgentPaneLastChat.load(), last.sessionID == agentSessionID { AgentPaneLastChat.save(last) }
         if phase == .running { setPhase(.ready) }
     }
 

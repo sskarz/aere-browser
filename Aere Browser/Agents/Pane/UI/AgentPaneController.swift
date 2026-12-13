@@ -397,7 +397,8 @@ final class AgentPaneController {
                 return
             }
         }
-        pane.setChoices(list, target: self, action: #selector(agentPicked(_:)))
+        pane.setChoices(list, last: chooserLast(in: list), signedOut: AgentPaneSignInMemory.load(), target: self,
+                        action: #selector(agentPicked(_:)), resumeAction: #selector(resumeLastPicked(_:)))
         if let settingUp, let name = list.first(where: { $0.kind == settingUp })?.displayName {
             pane.setChoiceNote(settingUp, settingUpNote ?? "Setting up \(name)… this can take a minute.", buttonEnabled: false)
         }
@@ -492,7 +493,44 @@ final class AgentPaneController {
             return
         }
         guard match.choice.isAvailable else { return }
+        // (2026-12-13) "Signed out" is only what the row says: pressing it starts the chat, and if the agent still isn't
+        // signed in, the chat's own failure opens its sign-in and says so.
         startChat(match.choice)
+    }
+
+    /// "Keep going": reopens the last chat with the agent on the chooser's big card.
+    @objc private func resumeLastPicked(_ sender: ScribbleNSButton) {
+        guard let pane = view, let last = AgentPaneLastChat.load(),
+              let choice = pane.chooserButtons.first(where: { $0.choice.kind == last.kind })?.choice, choice.isAvailable,
+              !Self.sessionInUse(last.sessionID, besides: self) else { return }
+        startChat(choice, resume: last.resume)
+    }
+
+    /// The chooser's big card: the agent whose chat started last, when it's still here.
+    private func chooserLast(in list: [AgentPaneAgentChoice]) -> AgentPaneChooserLast? {
+        let lastChat = AgentPaneLastChat.load()
+        guard let kind = AgentPaneLastAgent.load() ?? lastChat?.kind, list.contains(where: { $0.kind == kind && $0.isAvailable })
+        else { return nil }
+        guard let lastChat, lastChat.kind == kind else {
+            return AgentPaneChooserLast(kind: kind, detail: "You used it last time.", canResume: false)
+        }
+        let canResume = !Self.sessionInUse(lastChat.sessionID, besides: self)
+        return AgentPaneChooserLast(kind: kind, detail: Self.lastChatLine(lastChat), canResume: canResume)
+    }
+
+    /// "Last chat: “Fix the login form” · 2 h ago" (the parts it knows).
+    static func lastChatLine(_ last: AgentPaneLastChat, now: Date = Date()) -> String {
+        var line = "Your last chat"
+        if let title = last.title.map({ AgentAttentionCaption.singleLine($0, limit: 60) }), !title.isEmpty {
+            line = "Last chat: \u{201C}\(title)\u{201D}"
+        }
+        if let saved = last.savedAt {
+            let formatter = RelativeDateTimeFormatter()
+            formatter.unitsStyle = .short
+            let seconds = now.timeIntervalSince(saved)
+            line += " · " + (seconds < 60 ? "just now" : formatter.localizedString(for: saved, relativeTo: now))
+        }
+        return line
     }
 
     /// The agent being set up right now (tests).
