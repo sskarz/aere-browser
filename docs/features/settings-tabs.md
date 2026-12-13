@@ -22,6 +22,7 @@ Approved by the owner on 2026-12-05 as listed below, including refresh rate unde
 | Browsing (`browsing`) | `aere.settings.page.browsing` | Match display refresh rate | `aere.settings.refreshRateToggle` | `aere.rendering.matchDisplayRefreshRate` |
 | | | Picture in picture when leaving a video | `aere.settings.autoPiPToggle` | `aere.media.autoPictureInPicture` |
 | | | Ask where to save each download | `aere.settings.askDownloadLocationToggle` | `aere.downloads.askWhereToSave` |
+| | | (2026-12-13) Archive Today tabs after (12 hours / 1 day / 1 week / 1 month / Never) | `aere.settings.archiveTodayAfter` (extra picker row) | `aere.tabs.archiveTodayAfter`, `aere.tabs.archiveClockStart` |
 | Privacy (`privacy`, page title "Privacy & Security") | `aere.settings.page.privacy` | Block ads and trackers | `aere.settings.contentBlockingToggle` | per-Space, `Workspace.contentBlocking` |
 | | | EasyList & EasyPrivacy | `aere.settings.filterListsToggle` | `ContentBlockingSettings` |
 | | | Websites may ask for notifications | `aere.settings.notificationRequestsToggle` | `aere.notifications.allowRequests` |

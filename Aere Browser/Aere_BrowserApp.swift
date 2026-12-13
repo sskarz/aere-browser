@@ -320,8 +320,19 @@ final class AereAppController {
         // (M17 pass 2) Settings changes that open web views follow at once (the refresh rate).
         settingsObserver = NotificationCenter.default.addObserver(forName: AereSettings.didChangeNotification, object: nil,
                                                                   queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.engine.refreshRatePreferenceDidChange() }
+            MainActor.assumeIsolated {
+                self?.engine.refreshRatePreferenceDidChange()
+                self?.applyTodayArchiveSetting()  // (2026-12-13) Settings ▸ Browsing ▸ Archive Today tabs after
+            }
         }
+    }
+
+    /// (2026-12-13) Gives the workspace the chosen "Archive Today tabs after" (`TodayArchiveSetting.swift`).
+    func applyTodayArchiveSetting(to target: Workspace? = nil) {
+        guard let workspace = target ?? workspace else { return }
+        let settings = AereSettings.shared
+        workspace.setArchiveClock(threshold: settings.todayArchiveAfter.threshold(launchDefault: launchOptions.archiveThreshold),
+                                  clockStart: settings.todayArchiveClockStart)
     }
 
     /// The persistent workspace and every incognito window's (memory pressure looks at all of them).
@@ -433,6 +444,7 @@ final class AereAppController {
                                   archiveRetention: launchOptions.archiveRetention,
                                   liveFolderRefreshInterval: launchOptions.liveFolderRefreshInterval,
                                   liveFolderFetchTimeout: launchOptions.liveFolderFetchTimeout)
+        applyTodayArchiveSetting(to: workspace)
         // (M15b) Easel clip pictures as files under the storage root.
         workspace.easelImages = EaselImageStore(storageRoot: launchOptions.isolatedStorageRoot)
         // (M14 Capture) Captures as files (+ a sidecar each) under the storage root.
@@ -1508,6 +1520,14 @@ struct BrowserCommands: Commands {
         CommandGroup(replacing: .sidebar) {
             Button("Toggle Sidebar") { perform(.toggleSidebar) }
                 .keyboardShortcut(key(.toggleSidebar))
+            // (2026-12-13) ⌃1–⌃9 (rebindable): the Nth Space of the window, the last one for 9. A number past the
+            // last Space does nothing.
+            Menu("Switch to Space") {
+                ForEach(1...9, id: \.self) { number in
+                    Button(BrowserShortcut.selectSpace(number).menuTitle ?? "") { perform(.selectSpace(number)) }
+                        .keyboardShortcut(key(.selectSpace(number)))
+                }
+            }
             Button("Reload Page") { perform(.reload) }
                 .keyboardShortcut(key(.reload))
                 .disabled(!PageMenuModel.shared.pageActionsEnabled)
