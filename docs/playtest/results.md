@@ -9,20 +9,20 @@ The rows are from [feature-inventory.md](feature-inventory.md). Tested on the Ma
 
 Status legend:
 - **COVERED**: an existing E2E test exercises the row with real events, and it passes on main.
-- **FIXED**: a bug found tonight, fixed in the PR named, with a regression E2E test.
+- **FIXED**: a bug found in this sweep, fixed in the PR named, with a regression test (E2E; property tests for #58).
 - **CODE-READ**: checked only by reading code. Not a PASS.
 - **GAP**: works as built, but the inventory expects something not built, or the docs disagree. Needs a product decision.
 - **NEEDS-REAL-INPUT**: can only be judged by a person or by computer use. These rows are listed at the bottom for the morning.
 
 ## Fixes merged
 
-| PR | Area | What was wrong (each confirmed by a probe that failed on main) |
+| PR | Area | What was wrong (#59–#63: each confirmed by an E2E probe that failed on main; #58: found by property tests) |
 |---|---|---|
-| #58 | tear | `tools/props` property and model tests (tear 0.3.1). They found 3 bugs, all fixed: `AgentRPCChannel` took `"id": true` as response 1; `AgentChatText.line` left a trailing space after cutting at 300; `SpaceColor` gave hue −0.0 and 1.0 as different stops |
+| #58 | tear | `tools/props` property and model tests (tear 0.3.1). They found 3 bugs, all fixed: `AgentRPCChannel` took `"id": true` as response 1; `AgentChatText.line` left a trailing space after cutting at 300; `SpaceColor` hue normalisation drifted by one ulp on a second pass for hues in (−1, 0), and −0.0 wasn't folded to 0 |
 | #59 | E (downloads), F/G (capture) | A failed download left the cut-off file under its real name and showed no notice. The tag said "Saved to Downloads" for files saved elsewhere. Capturing a window into a Sketchbook made an `about:blank` clip with a dead link |
 | #60 | A (tabs, Spaces) | ⇧⌘T lost back history. Delete Space didn't ask first (pinned tabs, notes and Sketchbooks were gone for good). Move to Space un-pinned pinned tabs. An empty Today folder was left behind. The tab menu had no Copy URL. Folder rename skipped name cleaning. Archiving a tab didn't select the neighbour |
-| #62 | I/K (settings, menus) | ⌘W with Settings in front closed a browser tab behind it, and Settings stayed open. "Block ads" switched off in Settings didn't cover Spaces made later. Page and Notes menu items stayed enabled and did nothing with no browser window |
 | #61 | B (Command Bar) | Exact command titles ran the wrong command ("Import Passwords" → Import from Another Browser, "Capture Whole Page" → Capture Region). Short text matching many commands pushed the web search and open tabs off the card. `@github` with Agents off started nothing instead of searching |
+| #62 | I/K (settings, menus) | ⌘W with Settings in front closed a browser tab behind it, and Settings stayed open. "Block ads" switched off in Settings didn't cover Spaces made later. Page and Notes menu items stayed enabled and did nothing with no browser window |
 | #63 | H (agents) | Reopening a chat whose own copy was removed said "Resource not found". ⌘Q left agent process groups running. Timeouts read "The agent answered something Aere doesn't understand". Closing a chat removed its copy while the agent was still writing. A failed chat kept the Lead's queued messages forever |
 
 ## Per area
@@ -109,7 +109,8 @@ Status legend:
 
 | Row | Status | Note |
 |---|---|---|
-| J1, J3, J5 | COVERED / CODE-READ | |
+| J3 | COVERED | |
+| J1, J5 | CODE-READ | |
 | J2 open from Dock, J4 default browser and links from Mail | NEEDS-REAL-INPUT | |
 
 ### K. Settings, onboarding, import, updates
@@ -120,7 +121,6 @@ Status legend:
 | K6 | FIXED (#62) | Menus with no window |
 | K4 | GAP | Re-import duplicates Spaces and bookmarks; documented as the owner's call |
 | Edge VoiceOver, ultrawide | NEEDS-REAL-INPUT | |
-| ⌘W with Little Arc in front | GAP | Still closes a browser tab |
 
 ## NEEDS-REAL-INPUT (for a person or computer use)
 
