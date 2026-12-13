@@ -45,6 +45,12 @@ final class AgentPaneController {
     private(set) var pickedSelection: AgentPanePickedSelection?
     /// (2026-12-12) The chat is a tab of the window (full width) instead of beside the page.
     private(set) var isInTab = false
+    /// (Project Spaces "Flip side") The chat fills the window because a project's Agents side asked for it (the "desk"),
+    /// not because the person placed it as a tab: where the pane opens next time is unchanged, and leaving the Agents
+    /// side puts it away.
+    private(set) var isDesk = false
+    /// The desk took the chat from beside the page: leaving the Agents side puts it back there (not away).
+    private var deskWasBeside = false
     /// The last chat was offered for reopening once since the pane opened (New Chat then shows the picker).
     private var offeredLastChat = false
     /// The agent's earlier chats listed in the history menu (menu row id → the chat).
@@ -128,7 +134,7 @@ final class AgentPaneController {
 
     /// Opens the pane (refused in a private window). Returns false when refused.
     @discardableResult
-    func open(animated: Bool) -> Bool {
+    func open(animated: Bool, asDesk: Bool = false) -> Bool {
         guard let browser else { return false }
         guard !browser.isIncognito else {
             refusedOpens += 1
@@ -143,8 +149,11 @@ final class AgentPaneController {
         view = pane
         AgentPaneButton.noteOpened()
         startObserving()
-        if AereSettings.shared.defaults.string(forKey: Self.placementKey) == "tab" {
+        let placedAsTab = AereSettings.shared.defaults.string(forKey: Self.placementKey) == "tab"
+        if placedAsTab || asDesk {
             isInTab = true
+            isDesk = asDesk && !placedAsTab
+            deskWasBeside = false
             pane.isInTab = true
             browser.rootView.sidebar.agentButton.isPaneOpen = true
             browser.showAgentChatTab()
@@ -160,7 +169,7 @@ final class AgentPaneController {
 
     /// (2026-12-12) The chat becomes a tab of this window (its row at the top of Today, full width in the page card).
     /// The chat goes on; nothing restarts.
-    func openAsTab() {
+    func openAsTab(remember: Bool = true) {
         guard let browser, let pane = view, !isInTab else { return }
         if pane.window.map({ $0.firstResponder.map { ($0 as? NSView)?.isDescendant(of: pane) ?? false } ?? false }) == true {
             browser.window?.makeFirstResponder(nil)
@@ -169,14 +178,53 @@ final class AgentPaneController {
         browser.rootView.setAgentPane(nil, animated: false)
         isInTab = true
         pane.isInTab = true
-        AereSettings.shared.defaults.set("tab", forKey: Self.placementKey)
+        if remember {
+            AereSettings.shared.defaults.set("tab", forKey: Self.placementKey)
+        } else {
+            isDesk = true
+            deskWasBeside = true
+        }
         browser.showAgentChatTab()
+    }
+
+    /// (Flip side) A project's Agents side shows a thread: the chat fills the page card (as a tab does), wherever the
+    /// pane is placed otherwise. Opens the pane if it is closed; a chat already in a tab just comes to the front.
+    func openAsDesk() {
+        guard let browser else { return }
+        if !isOpen {
+            open(animated: false, asDesk: true)
+        } else if !isInTab {
+            openAsTab(remember: false)
+        } else if !browser.isShowingAgentChat {
+            browser.showAgentChatTab()
+        }
+    }
+
+    /// (Flip side) The Agents side was left (the Tabs side, another Space): a chat shown there goes away (it keeps
+    /// working; its thread's row brings it back). A chat the person placed as a tab stays.
+    func leaveDesk() {
+        guard isDesk else { return }
+        guard deskWasBeside, let browser, let pane = view else { return dismissView(animated: false) }
+        // (Review) The pane was open beside the page before the desk took it: it goes back there.
+        isInTab = false
+        isDesk = false
+        deskWasBeside = false
+        pane.isInTab = false
+        if browser.window?.firstResponder.map({ ($0 as? NSView)?.isDescendant(of: pane) ?? false }) == true {
+            browser.window?.makeFirstResponder(nil)
+        }
+        browser.removeAgentChatTab()
+        let root = browser.rootView
+        root.agentPaneWidth = AereSettings.shared.agentPaneWidth
+        root.setAgentPane(pane, animated: false)
     }
 
     /// (2026-12-12) The chat goes back beside the page; its tab row goes away. The chat goes on.
     func moveToSide() {
         guard let browser, let pane = view, isInTab else { return }
         isInTab = false
+        isDesk = false
+        deskWasBeside = false
         pane.isInTab = false
         AereSettings.shared.defaults.removeObject(forKey: Self.placementKey)
         browser.removeAgentChatTab()
@@ -228,6 +276,8 @@ final class AgentPaneController {
         }
         if isInTab {
             isInTab = false
+            isDesk = false
+            deskWasBeside = false
             view?.isInTab = false
             view?.removeFromSuperview()
             browser.removeAgentChatTab()
@@ -419,6 +469,9 @@ final class AgentPaneController {
             pane.transcript.reload(chat.entries, chat: ObjectIdentifier(chat))
             pane.plan.show(chat.plan)
             refreshEmpty()
+            // (Play-test) A pane made again (put away, then reopened by a thread's row or the answer card) shows the
+            // question its chat is waiting on: without this the chat said "waiting for you" with nothing to answer.
+            showPermissionCard()
         } else {
             pane.mode = .chooser
             pane.titleLabel.stringValue = "Agent"
@@ -446,12 +499,16 @@ final class AgentPaneController {
         }
         Task { [weak self] in
             let list = await launcher.choices()
+            // (2026-12-13, agent lists) The roster's states (the connector's too), so the rows say what Settings says.
+            let listings = await AereAgentRoster.load(choices: list)
             guard let self, self.choicesGeneration == generation else { return }
-            self.applyChoices(list)
+            AereAgentRoster.lastSeen = listings
+            self.applyChoices(list, listings: listings)
         }
     }
 
-    private func applyChoices(_ list: [AgentPaneAgentChoice]) {
+    /// `listings`: the roster with its states; nil merges `list` alone (no connector state).
+    private func applyChoices(_ list: [AgentPaneAgentChoice], listings: [AereAgentListing]? = nil) {
         guard let pane = view else { return }
         // (2026-12-12) Opening the pane goes back to the last chat where it left off (once per opening; New Chat then
         // shows the picker), when its agent is still here.
@@ -464,7 +521,8 @@ final class AgentPaneController {
                 return
             }
         }
-        pane.setChoices(list, last: chooserLast(in: list), signedOut: AgentPaneSignInMemory.load(), target: self,
+        let listings = listings ?? AereAgentRoster.mergeWithLastStatuses(list)
+        pane.setChoices(list, listings: listings, last: chooserLast(in: list), signedOut: AgentPaneSignInMemory.load(), target: self,
                         action: #selector(agentPicked(_:)), resumeAction: #selector(resumeLastPicked(_:)))
         if let settingUp, let name = list.first(where: { $0.kind == settingUp })?.displayName {
             pane.setChoiceNote(settingUp, settingUpNote ?? "Setting up \(name)… this can take a minute.", buttonEnabled: false)
@@ -654,9 +712,13 @@ final class AgentPaneController {
                 self.refreshPhase()
                 return
             }
+            self.choicesGeneration += 1
+            let generation = self.choicesGeneration
             let list = await launcher.choices()
-            guard self.chat == nil else { return }
-            self.applyChoices(list)
+            let listings = await AereAgentRoster.load(choices: list)
+            guard self.chat == nil, self.choicesGeneration == generation else { return }
+            AereAgentRoster.lastSeen = listings
+            self.applyChoices(list, listings: listings)
             let now = list.first { $0.kind == choice.kind }
             if let now, now.isAvailable {
                 self.startChat(now)
@@ -700,11 +762,14 @@ final class AgentPaneController {
             let picked = workplacePickerIsChecking || pickerProjectSpaceID != space.id ? nil : nextWorkplace
             let start = AgentProjectStart(spaceID: space.id)
             Task { [weak self] in
-                var place = await ProjectSpaces.workplace(for: folder, ownCopy: picked?.mode != .sameFolder)
+                var (place, notice) = await ProjectSpaces.workplaceSaying(for: folder, ownCopy: picked?.mode != .sameFolder)
                 if let picked, picked.mode == .sameFolder, let pickedFolder = picked.folder {
                     place = .sameFolder(pickedFolder)
+                    notice = nil
                 }
-                self?.startChat(choice, model: model, workplace: place, project: start, shows: shows)
+                if self?.startChat(choice, model: model, workplace: place, project: start, shows: shows) != nil, let notice {
+                    self?.browser?.rootView.pageNotice.show(notice, kind: .info)
+                }
             }
             return nil
         }

@@ -9,11 +9,16 @@
 //    • `AgentPaneChooserRow`: every other agent as a slim card row (the whole row is the button), with its logo, name,
 //      one plain status line and its next step on the right: an arrow (ready), "Sign in" (signed out) or "Set it up"
 //      (not on this Mac yet; the row is dashed and the logo faded).
+//    • (2026-12-13, agent lists) `AgentPaneChooserNoChatRow`: an agent Aere knows but can't run chats for (Cursor), in
+//      its place in the roster's order, with its state and why it can't be picked ("Cursor can browse with Aere, but
+//      Aere can't run its chats yet."). Row status lines are the roster's (`AereAgentState.line`), the same words
+//      Settings ▸ AI Agents ▸ "Your agents" shows; only "Signed out" and setup progress are the pane's own.
 //
 //  Nothing here names a model or changes how an agent runs: the rows only show what detection found.
 //
 //  Identifiers (tests): every agent's start button stays `aere.agentPane.agent.<kind>` (the hero's "New chat", or the
 //  row), its status line under trouble `aere.agentPane.agentReason.<kind>`; "Keep going" is `aere.agentPane.resumeLast`.
+//  An agent without chats: `aere.agentPane.agent.<roster raw>` (value "noChat"), its line `aere.agentPane.agentReason.<raw>`.
 //
 
 import AppKit
@@ -206,38 +211,40 @@ final class AgentPaneChooserHero: FlippedView {
 
 // MARK: - A row
 
-/// One agent as a slim card row. The whole row is the button; its status line is a label inside it.
-final class AgentPaneChooserRow: ScribbleNSButton {
-    let choice: AgentPaneAgentChoice
-    private(set) var step: AgentPaneChooserStep
+/// (2026-12-13, agent lists) One agent as a slim card: logo, name, one status line and its next step on the right. The
+/// chat rows (`AgentPaneChooserRow`) and the rows of agents Aere can't run chats for (`AgentPaneChooserNoChatRow`) are
+/// drawn alike, in the roster's order, so the chooser lists every agent Settings lists.
+class AgentPaneChooserCard: ScribbleNSButton {
+    let agent: AereAgent
+    /// The roster's state (the same words Settings shows); nil when it isn't known.
+    let agentState: AereAgentState?
+    fileprivate(set) var step: AgentPaneChooserStep
     let statusLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 11.5), swatch: .inkSecondary, selectable: false)
     private var hovering = false { didSet { if hovering != oldValue { needsDisplay = true } } }
 
     static let minHeight: CGFloat = 56
     private static let logoSize: CGFloat = 30
 
-    init(choice: AgentPaneAgentChoice, signedOut: Bool) {
-        self.choice = choice
-        self.step = AgentPaneChooserStep.of(choice, signedOut: signedOut)
+    fileprivate init(agent: AereAgent, state: AereAgentState?, step: AgentPaneChooserStep, seedKey: String) {
+        self.agent = agent
+        self.agentState = state
+        self.step = step
         super.init(frame: .zero)
         title = ""
-        seed = AereTheme.seed(for: "aere.agentPane.agent.\(choice.kind.rawValue)")
+        seed = AereTheme.seed(for: "aere.agentPane.agent.\(seedKey)")
         statusLabel.setAccessibilityElement(false)
         addSubview(statusLabel)
-        applyStep()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    var displayName: String { agent.displayName }
+
     /// Whether the status line explains trouble (it is then the choice's "reason" for tests and VoiceOver).
     var showsReason: Bool { step != .start }
 
-    private func applyStep() {
-        switch step {
-        case .start: statusLabel.stringValue = "Ready"
-        case .signIn: statusLabel.stringValue = "Signed out"
-        case .setUp, .unavailable: statusLabel.stringValue = choice.unavailableReason ?? "Not available"
-        }
+    fileprivate func applyStep(line: String) {
+        statusLabel.stringValue = line
         statusLabel.textColor = (step == .signIn ? AereTheme.Swatch.warningText : AereTheme.Swatch.inkSecondary).nsColor
         statusLabel.font = AereTheme.nsBodyFont(size: 11.5, weight: step == .signIn ? .bold : .regular)
         isEnabled = step != .unavailable
@@ -247,7 +254,7 @@ final class AgentPaneChooserRow: ScribbleNSButton {
         case .setUp: "Set up"
         case .unavailable: "Unavailable:"
         }
-        setAccessibilityHelp("\(statusLabel.stringValue). \(action) \(choice.displayName)")
+        setAccessibilityHelp("\(statusLabel.stringValue). \(action) \(displayName)")
         needsLayout = true
         needsDisplay = true
     }
@@ -337,7 +344,7 @@ final class AgentPaneChooserRow: ScribbleNSButton {
 
         // Logo (faded when it isn't on this Mac yet).
         let logoRect = CGRect(x: 14, y: (bounds.height - Self.logoSize) / 2, width: Self.logoSize, height: Self.logoSize)
-        if let mark = AgentBrandLogo.forAgent(choice.kind.rawValue) {
+        if let mark = agent.logo {
             ctx.saveGState()
             if missing { ctx.setAlpha(0.45) }
             mark.draw(in: logoRect, ctx: ctx, dark: dark)
@@ -350,7 +357,7 @@ final class AgentPaneChooserRow: ScribbleNSButton {
         let statusHeight = AgentPaneRowView.textHeight(statusLabel, width: textWidth(in: bounds.width))
         let top = (bounds.height - (18 + statusHeight)) / 2
         let nameRect = CGRect(x: textX, y: top, width: textWidth(in: bounds.width), height: 18)
-        (choice.displayName as NSString).draw(with: nameRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+        (displayName as NSString).draw(with: nameRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
                                              attributes: nameAttributes)
 
         // The next step on the right.
@@ -388,4 +395,50 @@ final class AgentPaneChooserRow: ScribbleNSButton {
             ctx.strokePath()
         }
     }
+}
+
+/// One agent Aere can chat with. The whole row is the button.
+final class AgentPaneChooserRow: AgentPaneChooserCard {
+    let choice: AgentPaneAgentChoice
+
+    init(choice: AgentPaneAgentChoice, signedOut: Bool, state: AereAgentState? = nil) {
+        self.choice = choice
+        let step = AgentPaneChooserStep.of(choice, signedOut: signedOut)
+        super.init(agent: AereAgent(kind: choice.kind), state: state, step: step, seedKey: choice.kind.rawValue)
+        applyStep(line: Self.line(choice, step: step, state: state))
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var displayName: String { choice.displayName }
+
+    /// The roster's status line (the words Settings shows for this agent), "Signed out" when its last start said so, and
+    /// what the pane alone knows when the agent is here but something only the person can give is missing.
+    static func line(_ choice: AgentPaneAgentChoice, step: AgentPaneChooserStep, state: AereAgentState?) -> String {
+        if step == .signIn { return "Signed out" }
+        guard let state, state.presence != .unknown else {
+            return step == .start ? "Ready" : choice.unavailableReason ?? "Not available"
+        }
+        if step == .unavailable, state.isHere, let reason = choice.unavailableReason, !reason.isEmpty {
+            return "\(state.line) · \(reason)"
+        }
+        return state.line
+    }
+}
+
+/// (2026-12-13, agent lists) An agent Aere knows but whose chats it can't run (Cursor): listed all the same, with its
+/// state and, in plain words, why it can't be picked. Not a button anyone can press.
+final class AgentPaneChooserNoChatRow: AgentPaneChooserCard {
+    init(agent: AereAgent, state: AereAgentState?) {
+        super.init(agent: agent, state: state, step: .unavailable, seedKey: agent.rawValue)
+        let limitation = agent.chatLimitation ?? "Aere can't run its chats yet."
+        if let state, state.presence != .unknown {
+            applyStep(line: "\(state.line) · \(limitation)")
+        } else {
+            applyStep(line: limitation)
+        }
+        statusLabel.setAccessibilityLabel(statusLabel.stringValue)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 }

@@ -27,6 +27,7 @@ extension AgentPaneE2ETests {
         let make = try XCTUnwrap(menu.item(withIdentifier: "aere.menu.makeProject"))
         menu.performActionForItem(at: menu.index(of: make))
         XCTAssertEqual(space.projectFolder, folder)
+        ProjectSides.set(.agents, for: space.id)  // (a Space with tabs keeps its Tabs side when it becomes a project)
         window.layoutIfNeeded()
         let section = controller.rootView.sidebar.projectSection
         XCTAssertFalse(section.isHidden, "a project Space shows its project section")
@@ -93,6 +94,7 @@ extension AgentPaneE2ETests {
         _ = try paneView(controller)
 
         controller.makeProject(projectSpace.id, folder: first)
+        ProjectSides.set(.agents, for: projectSpace.id)  // (a Space with tabs keeps its Tabs side when it becomes a project)
         _ = await waitUntil(timeout: 3) { panes.nextWorkplace.folder == first }
         XCTAssertEqual(panes.nextWorkplace.folder, first, "the open picker shows the new project's folder")
 
@@ -105,6 +107,7 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(panes.nextWorkplace.folder, first, "back in the project Space")
 
         controller.makeProject(projectSpace.id, folder: second)
+        ProjectSides.set(.agents, for: projectSpace.id)  // (a Space with tabs keeps its Tabs side when it becomes a project)
         _ = await waitUntil(timeout: 3) { panes.nextWorkplace.folder == second }
         XCTAssertEqual(panes.nextWorkplace.folder, second, "a changed project folder shows at once")
     }
@@ -122,6 +125,7 @@ extension AgentPaneE2ETests {
         let (controller, window) = try paneWindow()
         let space = controller.currentSpace
         controller.makeProject(space.id, folder: project)
+        ProjectSides.set(.agents, for: space.id)  // (a Space with tabs keeps its Tabs side when it becomes a project)
         addTeardownBlock { MainActor.assumeIsolated { controller.workspace.setProjectFolder(space.id, folder: nil) } }
         XCTAssertTrue(panePressShortcut(in: window))
         let panes = controller.agentPaneController
@@ -156,6 +160,7 @@ extension AgentPaneE2ETests {
         let (controller, window) = try paneWindow()
         let space = controller.currentSpace
         controller.makeProject(space.id, folder: folder)
+        ProjectSides.set(.agents, for: space.id)  // (a Space with tabs keeps its Tabs side when it becomes a project)
         addTeardownBlock { MainActor.assumeIsolated { controller.workspace.setProjectFolder(space.id, folder: nil) } }
         let panes = controller.agentPaneController
         _ = try await paneOpenChat(rig, in: controller, window: window)
@@ -374,7 +379,9 @@ extension AgentPaneE2ETests {
         XCTAssertNil(AgentThreadCommand.rows(for: "github.com", inProject: true))
         XCTAssertNil(AgentThreadCommand.rows(for: "@media queries", inProject: true), "no agent is called that")
         let all = AgentThreadCommand.rows(for: "@", inProject: true) ?? []
-        XCTAssertEqual(all.count, 4)
+        XCTAssertEqual(all.count, 5, "the four agents Aere chats with, then Cursor saying it can't")
+        XCTAssertEqual(all.last?.title, "Cursor: Aere can't run its chats yet")
+        XCTAssertEqual(all.last?.action, .agentCantChat("Cursor can browse with Aere, but Aere can't run its chats yet."))
         XCTAssertEqual(all.first?.title, "New thread with Claude Code")
         let codex = AgentThreadCommand.rows(for: "@codex fix the flaky test", inProject: true) ?? []
         XCTAssertEqual(codex.count, 1)
@@ -386,7 +393,9 @@ extension AgentPaneE2ETests {
         // The Command Bar's own list returns only these rows for "@…".
         let rows = CommandBarSuggestion.suggestions(for: "@agy research ACP", entries: [], spaces: [], history: [],
                                                     searchTemplate: "https://duckduckgo.com/?q=%s")
-        XCTAssertEqual(rows.map(\.kind), [.agentThread])
+        // (Front door) Outside a project, the second row starts a project for the task.
+        XCTAssertEqual(rows.map(\.kind), [.agentThread, .agentThread])
+        XCTAssertEqual(rows.last?.action, .startThreadInNewProject(.antigravity, task: "research ACP"))
     }
 
     func testAtAgentStartsAThreadWithItsTask() async throws {
@@ -396,6 +405,7 @@ extension AgentPaneE2ETests {
         let (controller, _) = try paneWindow()
         let space = controller.currentSpace
         controller.makeProject(space.id, folder: folder)
+        ProjectSides.set(.agents, for: space.id)  // (a Space with tabs keeps its Tabs side when it becomes a project)
         addTeardownBlock { MainActor.assumeIsolated { controller.workspace.setProjectFolder(space.id, folder: nil) } }
         controller.startAgentThread(.claude, task: "add a --version flag")
         let panes = controller.agentPaneController
@@ -406,6 +416,28 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(panes.isOpen)
         _ = await waitUntil(timeout: 5) { chat.phase == .ready }
         XCTAssertTrue(chat.entries.contains { if case .user(let text, _) = $0.kind { text == "add a --version flag" } else { false } })
+    }
+
+    /// (Beta 26 review) A thread started in a git folder with no commits works right in it, and a plain notice (not a
+    /// "saved" tick) says so in its window.
+    func testAThreadInAFolderWithNoCommitsSaysItWorksRightThere() async throws {
+        let rig = paneRig()
+        addTeardownBlock { MainActor.assumeIsolated { ProjectSpaces.resetForTests() } }
+        let folder = try makePlainFolder("fresh-tool")
+        try git(["init", "-q", "-b", "main"], in: folder)
+        let (controller, _) = try paneWindow()
+        let space = controller.currentSpace
+        controller.makeProject(space.id, folder: folder)
+        ProjectSides.set(.agents, for: space.id)
+        addTeardownBlock { MainActor.assumeIsolated { controller.workspace.setProjectFolder(space.id, folder: nil) } }
+        controller.startAgentThread(.claude, task: "add a readme")
+        let started = await waitUntil(timeout: 8) { rig.launcher.clients.last?.prompts.count == 1 }
+        XCTAssertTrue(started)
+        let chat = try XCTUnwrap(controller.agentPaneController.chats.last)
+        XCTAssertEqual(chat.workplace.mode, .sameFolder, "nothing to copy: it works right in the folder")
+        let notice = controller.rootView.pageNotice
+        XCTAssertEqual(notice.message, ProjectSpaces.worksInPlaceNotice)
+        XCTAssertEqual(notice.kind, .info)
     }
 
     // MARK: Step 1 follow-ups

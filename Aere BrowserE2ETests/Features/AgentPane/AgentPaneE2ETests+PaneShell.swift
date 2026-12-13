@@ -50,7 +50,7 @@ extension AgentPaneE2ETests {
         let codex = try paneFind("aere.agentPane.agent.codex", in: window)
         XCTAssertEqual(codex.accessibilityValue() as? String, "unavailable")
         let reason = try XCTUnwrap(driver.findView(identifier: "aere.agentPane.agentReason.codex", in: window) as? NSTextField)
-        XCTAssertTrue(reason.stringValue.contains("isn't installed"), "an unavailable agent says why")
+        XCTAssertTrue(reason.stringValue.contains("Not on this Mac"), "an unavailable agent says why: \(reason.stringValue)")
         await paneSnapshot(window, "agent-pane-chooser")
 
         // A real drag on the divider widens it; the setting follows.

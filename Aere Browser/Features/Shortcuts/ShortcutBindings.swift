@@ -34,7 +34,7 @@ extension BrowserShortcut {
         .selectSpace(7), .selectSpace(8), .selectSpace(9),
         .back, .forward, .reload, .stop, .copyURL, .captureRegion, .summarisePage, .showHistory, .print, .savePageAs, .reader, .toggleInspector,
         .find, .findNext, .findPrevious, .zoomIn, .zoomOut, .zoomReset,
-        .toggleSidebar, .addSplitPane, .removeSplitPane, .toggleAgentPane,
+        .toggleSidebar, .addSplitPane, .removeSplitPane, .toggleAgentPane, .flipProjectSide,
     ]
 
     enum Section: String, CaseIterable {
@@ -54,7 +54,7 @@ extension BrowserShortcut {
         case .selectSpace: .selectSpace
         case .back, .forward, .reload, .stop, .copyURL, .captureRegion, .summarisePage, .showHistory, .print, .savePageAs, .reader, .toggleInspector: .page
         case .find, .findNext, .findPrevious, .zoomIn, .zoomOut, .zoomReset: .findAndZoom
-        case .toggleSidebar, .addSplitPane, .removeSplitPane, .toggleAgentPane: .layout
+        case .toggleSidebar, .addSplitPane, .removeSplitPane, .toggleAgentPane, .flipProjectSide: .layout
         }
     }
 
@@ -101,6 +101,7 @@ extension BrowserShortcut {
         case .recentTabsBackward: "recentTabsBackward"
         case .duplicateTab: "duplicateTab"
         case .toggleAgentPane: "toggleAgentPane"
+        case .flipProjectSide: "flipProjectSide"
         }
     }
 
@@ -147,6 +148,7 @@ extension BrowserShortcut {
         case .recentTabsBackward: "Recent Tabs (Backward)"
         case .duplicateTab: "Duplicate Tab"
         case .toggleAgentPane: "Agent Pane"
+        case .flipProjectSide: "Show Tabs or Agents"
         }
     }
 
@@ -179,6 +181,7 @@ extension BrowserShortcut {
         case .summarisePage: "Summarise Page"
         case .duplicateTab: "Duplicate Tab"
         case .toggleAgentPane: "Agent Pane"
+        case .flipProjectSide: "Show Tabs or Agents"
         // View ▸ Switch to Space ▸ Space 1 … Last Space.
         case .selectSpace(let n): n == 9 ? "Last Space" : "Space \(n)"
         default: nil
@@ -227,6 +230,7 @@ extension BrowserShortcut {
         case .recentTabsBackward: return [KeyCombo("tab", [.control, .shift])]
         case .duplicateTab: return []
         case .toggleAgentPane: return [KeyCombo("a", shiftCmd)]
+        case .flipProjectSide: return [KeyCombo("j", cmd)]
         case .addSplitPane: return [KeyCombo("=", [.control, .shift])]
         case .removeSplitPane: return [KeyCombo("-", [.control, .shift])]
         case .selectTab(let n): return [KeyCombo("\(n)", cmd)]

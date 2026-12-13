@@ -148,7 +148,8 @@ extension BrowserWindowController {
 /// A short note at the bottom of the page card: a saved file's name, or why a page couldn't be printed or saved.
 /// Hides itself after a few seconds; its message is also its accessibility value.
 final class PageNoticeView: TransientCardView {
-    enum Kind { case saved, problem }
+    /// `info`: a plain fact (nothing went wrong, nothing was saved), marked with a quiet dot.
+    enum Kind { case saved, problem, info }
 
     private let label = ScribbleLabels.body("", size: 13, swatch: .ink, weight: .semibold)
     private(set) var message: String?
@@ -193,7 +194,12 @@ final class PageNoticeView: TransientCardView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let (ctx, face, dark) = drawCardFace(seed: "pageNotice") else { return }
-        // A hand-drawn mark at the left: a tick for a saved file, an amber stroke for a problem.
+        // A hand-drawn mark at the left: a tick for a saved file, an amber stroke for a problem, a dot for a plain fact.
+        if kind == .info {
+            ctx.setFillColor(AereTheme.Swatch.inkSecondary.cgColor(dark: dark))
+            ctx.fillEllipse(in: CGRect(x: face.minX + 12, y: face.midY - 3, width: 6, height: 6))
+            return
+        }
         ScribbleCardPainter.drawStatusMark(ctx, success: kind == .saved, in: face, tickX: (10, 14, 20), problemX: 14,
                                            seed: AereTheme.seed(for: kind == .saved ? "pageNotice.saved" : "pageNotice.problem"),
                                            color: (kind == .saved ? AereTheme.Swatch.ink : AereTheme.Swatch.warningText).cgColor(dark: dark))

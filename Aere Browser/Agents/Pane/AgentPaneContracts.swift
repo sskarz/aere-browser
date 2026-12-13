@@ -125,6 +125,7 @@ enum AgentPaneServices {
         testLaunchOverride = nil
         testChoicesOverride = nil
         testSetUpOverride = nil
+        AereAgentRoster.lastSeen = nil
         // (Session history) No test reopens another test's chat.
         AgentPaneLastChat.clear()
     }

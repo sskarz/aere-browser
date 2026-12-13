@@ -1504,6 +1504,9 @@ struct BrowserCommands: Commands {
                 .keyboardShortcut(key(.newLittleArc))
             Button("Open Location…") { perform(.openLocation) }
                 .keyboardShortcut(key(.openLocation))
+            // (Project Spaces, Front door) Pick a folder: a new Space where agents work on it. Not in private windows.
+            Button("New Project from a Folder…") { AereAppController.shared.currentBrowser?.run(.newProject) }
+                .disabled(NotesMenuModel.shared.isIncognito)
             Divider()
             Button("Reopen Closed Item") { perform(.reopenClosedTab) }
                 .keyboardShortcut(key(.reopenClosedTab))
@@ -1581,6 +1584,9 @@ struct BrowserCommands: Commands {
             // windows refuse it with a notice.
             Button("Agent Pane") { perform(.toggleAgentPane) }
                 .keyboardShortcut(key(.toggleAgentPane))
+            // (Project Spaces "Flip side") ⌘J (rebindable): a project Space's sidebar flips between Tabs and Agents.
+            Button("Show Tabs or Agents") { perform(.flipProjectSide) }
+                .keyboardShortcut(key(.flipProjectSide))
             // (Round 2 2026-12-10) Listen to Page (pauses / resumes the page being read) and Highlights.
             Button("Listen to Page") { AereAppController.shared.currentBrowser?.run(.listenToPage) }
                 .disabled(!PageMenuModel.shared.pageActionsEnabled)

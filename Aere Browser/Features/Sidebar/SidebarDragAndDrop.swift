@@ -364,7 +364,19 @@ extension SidebarView: NSDraggingSource {
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        draggingUpdated(sender)
+        projectDragFolder = nil
+        projectDragNames = [:]
+        projectDragFolderName = nil
+        return draggingUpdated(sender)
+    }
+
+    /// The folder this drag carries that could become a project here (read from the pasteboard once per drag).
+    private func projectFolderOfDrag(_ sender: NSDraggingInfo) -> URL? {
+        guard !(sender.draggingSource is SidebarView), onDropProjectFolder != nil, acceptsProjectFolders() else { return nil }
+        if let cached = projectDragFolder { return cached }
+        let folder = Self.projectFolder(in: sender.draggingPasteboard)
+        projectDragFolder = .some(folder)
+        return folder
     }
 
     /// (2026-12-10) The one .html / .htm file a drag from Finder carries (a shared Space), if any.
@@ -374,9 +386,66 @@ extension SidebarView: NSDraggingSource {
         return url
     }
 
+    /// (Project Spaces, Front door) The one folder a drag from Finder carries (not an app or other package), if any.
+    static func projectFolder(in pasteboard: NSPasteboard) -> URL? {
+        let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        guard urls.count == 1, let url = urls.first else { return nil }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue,
+              !NSWorkspace.shared.isFilePackage(atPath: url.path) else { return nil }
+        return url
+    }
+
+    /// The Space dot under `point` (window coordinates), if any.
+    func spaceDot(atWindowPoint point: NSPoint) -> SpaceDotButton? {
+        let p = convert(point, from: nil)
+        return spaceDots.first { dot in dot.convert(dot.bounds, to: self).insetBy(dx: -2, dy: -4).contains(p) }
+    }
+
+    /// (Front door) Shows where a dragged folder would go: a ring on a Space's dot, else the hint over the list.
+    private func showProjectFolderDrop(_ folder: URL, at point: NSPoint) {
+        // (Beta 26 review) The folder's shown name, once per drag (it asks the file system).
+        if projectDragFolderName == nil { projectDragFolderName = FileManager.default.displayName(atPath: folder.path) }
+        let name = projectDragFolderName ?? folder.lastPathComponent
+        // (Beta 26 review) Looked up once per drag and dot: it resolves every project's folder.
+        let hovered = spaceDot(atWindowPoint: point)
+        let dotID = hovered?.entry.id
+        if projectDragNames[dotID] == nil { projectDragNames[dotID] = projectSpaceName(folder, dotID) ?? "" }
+        let existing = projectDragNames[dotID].flatMap { $0.isEmpty ? nil : $0 }
+        if let existing {
+            // (Play-test) That folder already has its project: the drop shows it (it never makes a second one).
+            dropIndicator.show(nil, target: nil)
+            projectDropHint.show(title: "Drop to go to \(existing)", note: "\(name) is already the folder of the \(existing) project.")
+        } else if let dot = hovered {
+            let frame = dot.convert(dot.bounds, to: self)
+            dropIndicator.show(.ring(frame.insetBy(dx: 1, dy: 1)), target: nil)
+            // (Play-test) Short titles: the folder's name goes in the note, which wraps.
+            projectDropHint.show(title: dot.entry.isProject ? "Drop for a new project" : "Drop to make it a project",
+                                 note: dot.entry.isProject ? "\(dot.entry.name) is already a project. A new Space for \(name)."
+                                     : "Agents in \(dot.entry.name) will work in \(name).")
+        } else {
+            dropIndicator.show(nil, target: nil)
+            projectDropHint.show(title: "Drop to make a project", note: "A new Space for \(name). Your tabs stay where they are.")
+        }
+        let width = scrollView.frame.width - 8
+        let height = ProjectDropHint.height
+        // (Play-test) At the bottom of the list: the switch and the project's header stay in sight.
+        projectDropHint.frame = NSRect(x: scrollView.frame.minX + 4, y: max(scrollView.frame.minY + 8, scrollView.frame.maxY - height - 8),
+                                       width: width, height: height)
+        projectDropHint.isHidden = false
+    }
+
+    func hideProjectFolderDrop() {
+        projectDropHint.isHidden = true
+    }
+
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
         if !(sender.draggingSource is SidebarView), Self.sharedSpaceFile(in: sender.draggingPasteboard) != nil {
             return onDropSharedSpaceFile == nil ? [] : .copy
+        }
+        if let folder = projectFolderOfDrag(sender) {
+            showProjectFolderDrop(folder, at: sender.draggingLocation)
+            return .copy
         }
         guard let id = Self.draggedItemID(sender) else { return [] }
         // A drag that started in another window's sidebar: track it here while it is over this one. (M15a) As a
@@ -390,17 +459,28 @@ extension SidebarView: NSDraggingSource {
 
     override func draggingExited(_ sender: NSDraggingInfo?) {
         dropIndicator.show(nil, target: nil)
+        hideProjectFolderDrop()
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         if !(sender.draggingSource is SidebarView), let file = Self.sharedSpaceFile(in: sender.draggingPasteboard) {
             return onDropSharedSpaceFile?(file) ?? false
         }
+        if let drop = onDropProjectFolder, let folder = projectFolderOfDrag(sender) {
+            let dot = spaceDot(atWindowPoint: sender.draggingLocation)
+            dropIndicator.show(nil, target: nil)
+            hideProjectFolderDrop()
+            return drop(folder, dot?.entry.id)
+        }
         guard Self.draggedItemID(sender) != nil else { return false }
         return finishDrop(atWindowPoint: sender.draggingLocation)
     }
 
     override func draggingEnded(_ sender: NSDraggingInfo) {
+        hideProjectFolderDrop()
+        projectDragFolder = nil
+        projectDragNames = [:]
+        projectDragFolderName = nil
         if dragState?.sourceView == nil { endDrag() }
     }
 
@@ -425,8 +505,8 @@ extension SidebarView: NSDraggingSource {
             return favoritesTarget(at: favoritesGrid.convert(p, from: self))
         }
 
-        // The tab list.
-        guard scrollView.frame.contains(p) else { return nil }
+        // The tab list. (Flip side) Not while a project shows its Agents side (no tab rows there).
+        guard scrollView.frame.contains(p), !hidesTabSections else { return nil }
         let local = listView.convert(point, from: nil)
         let width = listView.bounds.width
         func line(_ y: CGFloat, depth: Int, in container: NSView) -> SidebarDropIndicatorView.Mark {
@@ -482,7 +562,19 @@ extension SidebarView: NSDraggingSource {
         if t.y < firstToday.frame.minY {
             return (.section(.today, index: 0), line(firstToday.frame.minY - 2, depth: 0, in: todaySection))
         }
+        // (Flip side, review) The Tabs side's "Agent tabs" folder (and the agent tabs in it) at the top of Today isn't
+        // a workspace folder: nothing drops into or among it; a drop there goes to the top of the person's own tabs.
+        var virtualEnd = 0
+        if content.today.first?.isVirtual == true {
+            virtualEnd = 1
+            while virtualEnd < content.today.count, content.today[virtualEnd].depth > 0 { virtualEnd += 1 }
+            virtualEnd = min(virtualEnd, todayRows.count)
+        }
         for (index, row) in todayRows.enumerated() where t.y < row.frame.maxY + 2 {
+            if index < virtualEnd {
+                let y = virtualEnd < todayRows.count ? todayRows[virtualEnd].frame.minY - 2 : todayRows[virtualEnd - 1].frame.maxY + 2
+                return (.section(.today, index: 0), line(y, depth: 0, in: todaySection))
+            }
             let depth = index < content.today.count ? content.today[index].depth : 0
             // (Tidy Tabs) A Today folder takes drops like a pinned one: the middle puts the item inside, the edges
             // put it before / after (an open folder's lower edge is the first place inside it).

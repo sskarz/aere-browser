@@ -168,7 +168,7 @@ enum ProjectMCPTools {
             return error("\(raw) isn't set up on this Mac. Pick another agent, or ask the person to set it up in Aere.")
         }
         let ownCopy = (arguments["workplace"] as? String) != "project_folder"
-        let place = await ProjectSpaces.workplace(for: folder, ownCopy: ownCopy)
+        let (place, notice) = await ProjectSpaces.workplaceSaying(for: folder, ownCopy: ownCopy)
         // The checks again: the person may have started threads while the folder was looked at.
         guard ProjectSpaces.threads(in: space).count < ProjectSpaces.maxThreadsForLead else {
             return error("This project already has \(ProjectSpaces.maxThreadsForLead) threads, the most at once.")
@@ -184,7 +184,10 @@ enum ProjectMCPTools {
             return error("Aere couldn't start another chat in that window (it holds \(AgentPaneController.maxChats) at most).")
         }
         AgentPaneLog.notice("lead started thread \(id) (\(kind.rawValue))")
-        let where_ = place.mode == .ownCopy ? "its own copy of the project" : "the project folder"
+        let where_ = place.mode == .ownCopy ? "its own copy of the project"
+            : notice != nil ? "the project folder itself (the project has no commits yet, so there's nothing to copy)"
+            : "the project folder"
+        if let notice { browser.rootView.pageNotice.show(notice, kind: .info) }
         return text("Started thread \(id) with \(choice.displayName). It works in \(where_); its task is its first message. "
                     + "Check on it with read_thread or list_threads.")
     }

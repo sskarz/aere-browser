@@ -44,6 +44,8 @@ enum AgentSettingsHooks {
         AgentsSettingsPageView.resetMeasuredHeight()
         AgentsConnectSection.resetAutoChatSetupForTests()
         AgentConnectFlow.resetForTests()
+        AereAgentRoster.lastSeen = nil
+        AereAgentRoster.trustsRealLauncherInTests = false
     }
 }
 

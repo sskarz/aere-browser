@@ -242,7 +242,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(antigravity.isEnabled, "a missing agent can be pressed to install it")
         XCTAssertEqual(antigravity.accessibilityValue() as? String, "needsSetup")
         let reason = try XCTUnwrap(driver.findView(identifier: "aere.agentPane.agentReason.antigravity", in: window) as? NSTextField)
-        XCTAssertTrue(reason.stringValue.contains("Press to install"), reason.stringValue)
+        XCTAssertTrue(reason.stringValue.contains("Not on this Mac yet"), reason.stringValue)
         await paneSnapshot(window, "agent-pane-install-offer")
 
         paneClick(antigravity, in: window)

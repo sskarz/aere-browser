@@ -53,6 +53,12 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     private(set) var savedInteractionState: Data?
     /// The page that was restored from `savedInteractionState` doesn't count as a new history visit.
     private var isRestoringSession = false
+    /// (2026-12-13, sites that stopped loading) The restored page has committed. From then on the restore is over for
+    /// everything but the history check at its finish: a later main-frame navigation (a sign-in form, a Cloudflare
+    /// check's POST, a link) is the page's or the user's own and is never treated as the restore.
+    private var restoreDidCommit = false
+    /// The restore's own navigation is still on its way (not committed yet).
+    private var isRestoreLoadPending: Bool { isRestoringSession && !restoreDidCommit }
     /// (#518) The last addresses this tab's navigations handed to a download (newest last, at most 8).
     private(set) var downloadedNavigationURLs: [URL] = []
     /// Downloads started from WebKit's right-click menu (Download Image / Linked File / Video) in this tab.
@@ -264,6 +270,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         if let saved = savedInteractionState {
             savedInteractionState = nil
             isRestoringSession = true
+            restoreDidCommit = false
             webView?.interactionState = saved
         } else if let url = state.url {
             load(url)
@@ -360,6 +367,9 @@ final class WebKitTab: NSObject, BrowserTabHandle {
 
     func hibernate() {
         guard let webView, !isClosed else { return }
+        // A restore that hadn't finished ends with the web view: a later wake sets it again, a load doesn't.
+        isRestoringSession = false
+        restoreDidCommit = false
         pendingScrollRestore = scrollBeforeHibernation.flatMap { $0.url == state.url ? $0 : nil }
         scrollBeforeHibernation = nil
         savedInteractionState = webView.interactionState as? Data
@@ -1160,7 +1170,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
 
     /// True for the navigation that restored a saved session (not a new visit).
     func consumeSessionRestoreFlag() -> Bool {
-        defer { isRestoringSession = false }
+        defer { isRestoringSession = false; restoreDidCommit = false }
         return isRestoringSession
     }
 }
@@ -1236,7 +1246,7 @@ extension WebKitTab: WKNavigationDelegate {
         }
         if navigationAction.shouldPerformDownload { return decisionHandler(.download) }
         // (#518) A restored session's pending URL that became a download in the old tab: show the committed page.
-        if isRestoringSession, !restoreSkipsURLs.isEmpty, navigationAction.targetFrame?.isMainFrame ?? true,
+        if isRestoreLoadPending, !restoreSkipsURLs.isEmpty, navigationAction.targetFrame?.isMainFrame ?? true,
            let url = navigationAction.request.url, restoreSkipsURLs.contains(url) {
             restoreSkipsURLs = []
             decisionHandler(.cancel)
@@ -1251,7 +1261,7 @@ extension WebKitTab: WKNavigationDelegate {
         // with no page at all, so the request's method counts too.
         let resendsForm = navigationAction.navigationType == .formResubmitted
             || navigationAction.request.httpMethod?.uppercased() == "POST"
-        if isRestoringSession, resendsForm,
+        if isRestoreLoadPending, resendsForm,
            navigationAction.targetFrame?.isMainFrame ?? true, let url = navigationAction.request.url {
             decisionHandler(.cancel)
             isRestoringSession = false
@@ -1354,7 +1364,7 @@ extension WebKitTab: WKNavigationDelegate {
             // Not a new-window action (no target frame yet): WebKit asks the opener first, and cancelling here would
             // load the page in the opener; the new tab's own first decision cleans / upgrades it.
             if isMainFrame, navigationAction.targetFrame != nil, ["http", "https"].contains(scheme) {
-                switch privacyNavigation.decide(navigationAction, url: url, tab: self, restoring: isRestoringSession,
+                switch privacyNavigation.decide(navigationAction, url: url, tab: self, restoring: isRestoreLoadPending,
                                                 removeParam: { [weak self] in
                                                     guard let self else { return nil }
                                                     return self.engine?.contentConfigurator?.cleanedNavigationURL(for: $0, in: self)
@@ -1527,6 +1537,14 @@ extension WebKitTab: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        // (2026-12-13) A new main-frame load after the restored page committed replaces it: the restore is over (it used to
+        // stay set until a finish that might never come, so the next pages were left out of History). Only a load that
+        // really started counts: not a new window, a fragment move, a download or a cancelled decision, which leave the
+        // restored page on screen and still to be skipped by History at its finish.
+        if restoreDidCommit {
+            isRestoringSession = false
+            restoreDidCommit = false
+        }
         state.navigationFailure = nil
         state.isCrashed = false
         syncState()
@@ -1534,6 +1552,7 @@ extension WebKitTab: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         state.navigationFailure = nil
+        if isRestoringSession { restoreDidCommit = true }
         // (Pages 2026-12-13) A sign-in sheet still up belongs to a load that is over; a host whose certificate the
         // person accepted anyway is "Not secure" in the address bar.
         abandonHTTPAuth()
@@ -1609,6 +1628,7 @@ extension WebKitTab: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         isRestoringSession = false
+        restoreDidCommit = false
         restoreSkipsURLs = []
         ForceDark.navigationEndedWithoutCommit(self)
         // (Privacy) An upgraded https load that failed falls back to http instead of showing the error.
@@ -1618,6 +1638,9 @@ extension WebKitTab: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        // The restored page failed after it committed: no finish will consume the restore flag.
+        isRestoringSession = false
+        restoreDidCommit = false
         handleFailure(error)
     }
 
