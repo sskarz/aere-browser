@@ -109,8 +109,37 @@ final class CaptureOverlayView: ScribbleDrawnView {
     /// The outline of the selection (an accessibility element of its own, so tests read its value).
     let selectionView = CaptureSelectionView()
 
+    /// Pickers that exist (weakly held), so the window's own views can tell one is up.
+    private static let pickers = NSHashTable<CaptureOverlayView>.weakObjects()
+
+    /// Whether a picker is up in `window`: the window's own views (tab rows, the address pill) don't light up on hover
+    /// under the veil, so the outline isn't fighting their redraws and a captured row looks as it does at rest.
+    static func isPicking(in window: NSWindow?) -> Bool {
+        guard let window else { return false }
+        return pickers.allObjects.contains { $0.window === window && !$0.isFinished }
+    }
+
+    /// Takes the hover highlight off the window's own views under the veil (the row the pointer was on when the picker
+    /// came up).
+    static func quietHover(in view: NSView) {
+        for subview in view.subviews {
+            switch subview {
+            case let row as TabRowView: row.quietHoverForCapture()
+            case let row as PressableRowView: row.quietHoverForCapture()
+            case let pill as AddressPillView: pill.quietHoverForCapture()
+            case let header as SectionHeaderView: header.quietHoverForCapture()
+            default: break
+            }
+            quietHover(in: subview)
+        }
+    }
+
+    /// Whether the outline on screen is of a part of the window (it then moves to another window part at once).
+    private var shownIsWindow = false
+
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        Self.pickers.add(self)
         ScribbleLabels.identify(self, Self.identifier)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
@@ -506,7 +535,13 @@ final class CaptureOverlayView: ScribbleDrawnView {
         if glide == nil, !selectionView.isHidden, let shownRect, Self.sameBox(shownRect, goal) { return redrawOutline() }
         selectionView.setAccessibilityValue(Self.value(of: goal))
         selectionView.isHidden = false
-        if let from = shownRect, !Self.sameBox(from, goal), let plan = AereMotion.plan(.captureSnap, window: window), !plan.reduced {
+        // From one part of the window to another (row to row, row to its section) the outline moves at once: the
+        // window's parts sit edge to edge, so a sweep across the sidebar crosses a new one every frame or two, and a
+        // glide each time kept the outline behind the pointer (and redrawing) all the way.
+        let windowToWindow = shownIsWindow && snapped?.isWindow == true
+        shownIsWindow = snapped?.isWindow == true
+        if let from = shownRect, !Self.sameBox(from, goal), !windowToWindow,
+           let plan = AereMotion.plan(.captureSnap, window: window), !plan.reduced {
             glide = (from, goal, CACurrentMediaTime(), plan.duration)
             if glideLink == nil {
                 let link = displayLink(target: self, selector: #selector(glideTick(_:)))

@@ -188,6 +188,7 @@ extension BrowserWindowController {
         overlay.onCancel = { [weak self] in _ = self?.cancelCapture() }
         rootView.addSubview(overlay)
         capture.overlay = overlay
+        CaptureOverlayView.quietHover(in: rootView)
         overlay.needsLayout = true
         overlay.layoutSubtreeIfNeeded()
         window?.invalidateCursorRects(for: overlay)

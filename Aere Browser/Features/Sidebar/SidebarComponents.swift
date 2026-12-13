@@ -271,7 +271,9 @@ final class AddressPillView: ScribbleDrawnView {
         refreshHoverArea(&hoverArea, active: .activeInActiveApp)
     }
 
-    override func mouseEntered(with event: NSEvent) { isHovering = true }
+    override func mouseEntered(with event: NSEvent) { if !CaptureOverlayView.isPicking(in: window) { isHovering = true } }
+    /// A capture picker came up: no hover highlight under its veil.
+    func quietHoverForCapture() { isHovering = false }
     override func mouseExited(with event: NSEvent) { isHovering = false }
 
     /// What the label was last fitted to (host, developer path, developer face, label width): the same inputs give
@@ -447,7 +449,9 @@ final class NewTabRowButton: NSButton {
         refreshHoverArea(&trackingArea)
     }
 
-    override func mouseEntered(with event: NSEvent) { isHovering = true }
+    override func mouseEntered(with event: NSEvent) { if !CaptureOverlayView.isPicking(in: window) { isHovering = true } }
+    /// A capture picker came up: no hover highlight under its veil.
+    func quietHoverForCapture() { isHovering = false }
     override func mouseExited(with event: NSEvent) { isHovering = false }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -799,7 +803,9 @@ final class TabRowView: ScribbleDrawnView, SidebarDraggable {
         refreshHoverArea(&trackingArea)
     }
 
-    override func mouseEntered(with event: NSEvent) { isHovering = true }
+    override func mouseEntered(with event: NSEvent) { if !CaptureOverlayView.isPicking(in: window) { isHovering = true } }
+    /// A capture picker came up: no hover highlight under its veil.
+    func quietHoverForCapture() { isHovering = false }
     override func mouseExited(with event: NSEvent) { isHovering = false }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }

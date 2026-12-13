@@ -177,7 +177,9 @@ class PressableRowView: ScribbleDrawnView {
         refreshHoverArea(&trackingArea)
     }
 
-    override func mouseEntered(with event: NSEvent) { isHovering = true }
+    override func mouseEntered(with event: NSEvent) { if !CaptureOverlayView.isPicking(in: window) { isHovering = true } }
+    /// A capture picker came up: no hover highlight under its veil.
+    func quietHoverForCapture() { isHovering = false }
     override func mouseExited(with event: NSEvent) { isHovering = false }
 }
 
