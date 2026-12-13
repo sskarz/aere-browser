@@ -40,7 +40,7 @@ harness runs; it only organizes chats.
 - **Tabs side**: the person's own tabs. Tabs agents opened sit in one virtual **"Agent tabs"** folder ("3 tabs"), collapsed unless an agent tab is selected. Opening an own tab (new tab, ⌘1-9, next/previous, Command Bar
   jump) flips to Tabs.
 - **A thread fills the window** on the Agents side (`ProjectDeskView`, `aere.project.desk`): the chat in the middle
-  and an **"Pages it opened"** column on the right. This reuses chat-as-tab without saving that placement; leaving the Agents
+  and a **"Pages it opened"** column on the right. This reuses chat-as-tab without saving that placement; leaving the Agents
   side or the Space puts the view away (chats keep running).
 - **When something needs you** while on Tabs: a red count on the Agents half of the switch and an answer card
   (`aere.project.answerCard`) naming the first item, with a button that opens that thread.

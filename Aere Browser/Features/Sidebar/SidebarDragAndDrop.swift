@@ -366,6 +366,7 @@ extension SidebarView: NSDraggingSource {
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         projectDragFolder = nil
         projectDragNames = [:]
+        projectDragFolderName = nil
         return draggingUpdated(sender)
     }
 
@@ -403,16 +404,19 @@ extension SidebarView: NSDraggingSource {
 
     /// (Front door) Shows where a dragged folder would go: a ring on a Space's dot, else the hint over the list.
     private func showProjectFolderDrop(_ folder: URL, at point: NSPoint) {
-        let name = FileManager.default.displayName(atPath: folder.path)
+        // (Beta 26 review) The folder's shown name, once per drag (it asks the file system).
+        if projectDragFolderName == nil { projectDragFolderName = FileManager.default.displayName(atPath: folder.path) }
+        let name = projectDragFolderName ?? folder.lastPathComponent
         // (Beta 26 review) Looked up once per drag and dot: it resolves every project's folder.
-        let dotID = spaceDot(atWindowPoint: point)?.entry.id
+        let hovered = spaceDot(atWindowPoint: point)
+        let dotID = hovered?.entry.id
         if projectDragNames[dotID] == nil { projectDragNames[dotID] = projectSpaceName(folder, dotID) ?? "" }
         let existing = projectDragNames[dotID].flatMap { $0.isEmpty ? nil : $0 }
         if let existing {
             // (Play-test) That folder already has its project: the drop shows it (it never makes a second one).
             dropIndicator.show(nil, target: nil)
             projectDropHint.show(title: "Drop to go to \(existing)", note: "\(name) is already the folder of the \(existing) project.")
-        } else if let dot = spaceDot(atWindowPoint: point) {
+        } else if let dot = hovered {
             let frame = dot.convert(dot.bounds, to: self)
             dropIndicator.show(.ring(frame.insetBy(dx: 1, dy: 1)), target: nil)
             // (Play-test) Short titles: the folder's name goes in the note, which wraps.
@@ -476,6 +480,7 @@ extension SidebarView: NSDraggingSource {
         hideProjectFolderDrop()
         projectDragFolder = nil
         projectDragNames = [:]
+        projectDragFolderName = nil
         if dragState?.sourceView == nil { endDrag() }
     }
 

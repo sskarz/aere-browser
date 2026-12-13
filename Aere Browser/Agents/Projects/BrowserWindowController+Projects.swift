@@ -401,7 +401,7 @@ extension BrowserWindowController {
                 let (place, notice) = await ProjectSpaces.workplaceSaying(for: folder)
                 if pane.startChat(choice, workplace: place, project: AgentProjectStart(spaceID: space.id, firstMessage: first)) != nil,
                    let notice {
-                    self.rootView.pageNotice.show(notice, kind: .saved)
+                    self.rootView.pageNotice.show(notice, kind: .info)
                 }
             } else {
                 if !pane.isOpen { pane.open(animated: true) }
@@ -544,7 +544,7 @@ extension BrowserWindowController {
             let owner = ProjectSpaces.controller(of: chat).flatMap { $0.browser.map { !$0.isClosingWindow } == true ? $0 : nil }
                 ?? self.agentPaneController
             if owner.startChat(choice, workplace: place, project: start, shows: true) != nil, let notice {
-                owner.browser?.rootView.pageNotice.show(notice, kind: .saved)  // in the window the thread starts in
+                owner.browser?.rootView.pageNotice.show(notice, kind: .info)  // in the window the thread starts in
             }
         }
     }

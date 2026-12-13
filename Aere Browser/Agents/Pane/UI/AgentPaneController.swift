@@ -768,7 +768,7 @@ final class AgentPaneController {
                     notice = nil
                 }
                 if self?.startChat(choice, model: model, workplace: place, project: start, shows: shows) != nil, let notice {
-                    self?.browser?.rootView.pageNotice.show(notice, kind: .saved)
+                    self?.browser?.rootView.pageNotice.show(notice, kind: .info)
                 }
             }
             return nil
