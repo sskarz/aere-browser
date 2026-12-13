@@ -1024,10 +1024,11 @@ final class FolderRowView: ScribbleDrawnView, SidebarDraggable {
     func configure(name: String, isExpanded: Bool, depth: Int, live: LiveFolderStatus? = nil, detail: String? = nil) {
         detailLabel.stringValue = detail ?? ""
         detailLabel.isHidden = detail == nil
-        if let detail { setAccessibilityHelp(detail) }
+        setAccessibilityHelp(detail)
         if name != self.name {
             self.name = name
-            ScribbleLabels.identify(self, "aere.folderRow.\(name)", label: name)
+            // (Review) The virtual "Agent tabs" folder has its own id (a real folder may be called that too).
+            ScribbleLabels.identify(self, isVirtual ? "aere.project.agentTabsFolder" : "aere.folderRow.\(name)", label: name)
             titleLabel.stringValue = name
         }
         self.isExpanded = isExpanded

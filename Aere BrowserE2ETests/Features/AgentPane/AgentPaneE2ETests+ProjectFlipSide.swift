@@ -15,6 +15,7 @@ extension AgentPaneE2ETests {
         let before = Set(controller.workspace.spaces.map(\.id))
         addTeardownBlock {
             MainActor.assumeIsolated {
+                controller.spaceSlide.finishNow()
                 ProjectSpaces.resetForTests()
                 BrowserWindowController.testProjectFolderPanelResult = nil
                 controller.workspace.setProjectFolder(original, folder: nil)
@@ -214,7 +215,7 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(panes.isOpen)
         XCTAssertTrue(panes.chats.contains { $0 === chat }, "the thread goes on")
         window.layoutIfNeeded()
-        let folderRow = try XCTUnwrap(driver.findView(identifier: "aere.folderRow.Agent tabs", in: window))
+        let folderRow = try XCTUnwrap(driver.findView(identifier: "aere.project.agentTabsFolder", in: window))
         XCTAssertEqual(folderRow.accessibilityHelp(), "1 from 1 thread")
         XCTAssertEqual(controller.selectedItemID, tab.id, "the agent's page that was in front stays in front")
         XCTAssertTrue(controller.rootView.sidebar.rows.contains { $0.tab.id == tab.id }, "so the folder opened to show it")
@@ -222,7 +223,7 @@ extension AgentPaneE2ETests {
         paneClick(folderRow, in: window)
         window.layoutIfNeeded()
         XCTAssertFalse(controller.rootView.sidebar.rows.contains { $0.tab.id == tab.id }, "closed, its tabs are tucked away")
-        XCTAssertFalse(driver.findView(identifier: "aere.folderRow.Agent tabs", in: window) == nil)
+        XCTAssertFalse(driver.findView(identifier: "aere.project.agentTabsFolder", in: window) == nil)
     }
 
     func testTheTabsSideCountsWhatWaitsAndAnswersIt() async throws {

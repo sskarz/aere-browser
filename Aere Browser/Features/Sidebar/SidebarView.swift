@@ -197,6 +197,10 @@ final class SidebarView: FlippedDrawnView {
     var onDropSharedSpaceFile: ((URL) -> Bool)?
     /// (Project Spaces, Front door) A folder dropped from Finder: on a Space's dot (its id) or anywhere else (nil).
     var onDropProjectFolder: ((URL, UUID?) -> Bool)?
+    /// (Review) Whether a dropped folder can become a project here (not in a private window, Agents on).
+    var acceptsProjectFolders: () -> Bool = { true }
+    /// The folder the drag in progress carries, looked up once per drag (nil inside: none).
+    var projectDragFolder: URL??
     /// (Front door) "Drop to make <folder> a project", shown while a folder is dragged over the sidebar.
     let projectDropHint = ProjectDropHint()
     let dropIndicator = SidebarDropIndicatorView()
@@ -623,7 +627,8 @@ final class SidebarView: FlippedDrawnView {
     private func makeFolderRow(_ id: UUID) -> FolderRowView {
         let row = FolderRowView(itemID: id)
         row.onToggle = { [weak self] in self?.onToggleFolder?(id) }
-        row.menuProvider = { [weak self] in self?.menuProvider?(.item(id)) }
+        // (Review) The Tabs side's "Agent tabs" folder isn't a workspace folder: no rename / delete menu.
+        row.menuProvider = { [weak self, weak row] in row?.isVirtual == true ? nil : self?.menuProvider?(.item(id)) }
         return row
     }
 

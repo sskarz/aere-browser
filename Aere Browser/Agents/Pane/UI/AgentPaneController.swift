@@ -49,6 +49,8 @@ final class AgentPaneController {
     /// not because the person placed it as a tab: where the pane opens next time is unchanged, and leaving the Agents
     /// side puts it away.
     private(set) var isDesk = false
+    /// The desk took the chat from beside the page: leaving the Agents side puts it back there (not away).
+    private var deskWasBeside = false
     /// The last chat was offered for reopening once since the pane opened (New Chat then shows the picker).
     private var offeredLastChat = false
     /// The agent's earlier chats listed in the history menu (menu row id → the chat).
@@ -151,6 +153,7 @@ final class AgentPaneController {
         if placedAsTab || asDesk {
             isInTab = true
             isDesk = asDesk && !placedAsTab
+            deskWasBeside = false
             pane.isInTab = true
             browser.rootView.sidebar.agentButton.isPaneOpen = true
             browser.showAgentChatTab()
@@ -179,6 +182,7 @@ final class AgentPaneController {
             AereSettings.shared.defaults.set("tab", forKey: Self.placementKey)
         } else {
             isDesk = true
+            deskWasBeside = true
         }
         browser.showAgentChatTab()
     }
@@ -200,7 +204,19 @@ final class AgentPaneController {
     /// working; its thread's row brings it back). A chat the person placed as a tab stays.
     func leaveDesk() {
         guard isDesk else { return }
-        dismissView(animated: false)
+        guard deskWasBeside, let browser, let pane = view else { return dismissView(animated: false) }
+        // (Review) The pane was open beside the page before the desk took it: it goes back there.
+        isInTab = false
+        isDesk = false
+        deskWasBeside = false
+        pane.isInTab = false
+        if browser.window?.firstResponder.map({ ($0 as? NSView)?.isDescendant(of: pane) ?? false }) == true {
+            browser.window?.makeFirstResponder(nil)
+        }
+        browser.removeAgentChatTab()
+        let root = browser.rootView
+        root.agentPaneWidth = AereSettings.shared.agentPaneWidth
+        root.setAgentPane(pane, animated: false)
     }
 
     /// (2026-12-12) The chat goes back beside the page; its tab row goes away. The chat goes on.
@@ -208,6 +224,7 @@ final class AgentPaneController {
         guard let browser, let pane = view, isInTab else { return }
         isInTab = false
         isDesk = false
+        deskWasBeside = false
         pane.isInTab = false
         AereSettings.shared.defaults.removeObject(forKey: Self.placementKey)
         browser.removeAgentChatTab()
@@ -260,6 +277,7 @@ final class AgentPaneController {
         if isInTab {
             isInTab = false
             isDesk = false
+            deskWasBeside = false
             view?.isInTab = false
             view?.removeFromSuperview()
             browser.removeAgentChatTab()

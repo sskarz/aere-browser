@@ -29,14 +29,13 @@ enum ProjectSide: String {
 
 @MainActor
 enum ProjectSides {
-    /// [Space id: "tabs" / "agents"]. A project with no entry opens on Agents.
+    /// [Space id: "tabs" / "agents"]. A Space becoming a project is set to Agents; one with no entry (a project made
+    /// before the switch existed) shows Tabs, so an update never hides the person's tabs. (Review)
     static let key = "aere.projects.side"
-    /// Posted (object: the Space id) when a Space's side changed.
-    static let didChangeNotification = Notification.Name("aere.projectSides.didChange")
 
     static func side(of spaceID: UUID) -> ProjectSide {
         let map = AereSettings.shared.defaults.dictionary(forKey: key) as? [String: String] ?? [:]
-        return map[spaceID.uuidString].flatMap(ProjectSide.init(rawValue:)) ?? .agents
+        return map[spaceID.uuidString].flatMap(ProjectSide.init(rawValue:)) ?? .tabs
     }
 
     static func set(_ side: ProjectSide, for spaceID: UUID) {
@@ -44,11 +43,18 @@ enum ProjectSides {
         guard map[spaceID.uuidString] != side.rawValue else { return }
         map[spaceID.uuidString] = side.rawValue
         AereSettings.shared.defaults.set(map, forKey: key)
-        NotificationCenter.default.post(name: didChangeNotification, object: spaceID)
         ProjectSpaces.changed()  // other windows showing this project follow
     }
 
-    /// A Space stopped being a project (or became one again): it starts over on Agents.
+    /// A Space just became a project: it opens on Agents. Entries of Spaces that are gone are dropped here.
+    static func startOnAgents(_ spaceID: UUID, keeping spaceIDs: Set<UUID>) {
+        var map = AereSettings.shared.defaults.dictionary(forKey: key) as? [String: String] ?? [:]
+        map = map.filter { key, _ in UUID(uuidString: key).map(spaceIDs.contains) ?? false }
+        map[spaceID.uuidString] = ProjectSide.agents.rawValue
+        AereSettings.shared.defaults.set(map, forKey: key)
+    }
+
+    /// A Space stopped being a project.
     static func forget(_ spaceID: UUID) {
         var map = AereSettings.shared.defaults.dictionary(forKey: key) as? [String: String] ?? [:]
         guard map.removeValue(forKey: spaceID.uuidString) != nil else { return }
@@ -263,6 +269,13 @@ final class ProjectFirstRunCard: FlippedDrawnView {
             return button
         }
         setUpButton.isHidden = !(kinds?.isEmpty ?? false)
+        // (Review) The hint names an agent that is set up here (none: no hint).
+        if let first = AgentThreadCommand.aliases.first(where: { shown.contains($0.kind) }) {
+            hint.stringValue = "Or type @\(first.words[0]) and a task in the Command Bar."
+            hint.isHidden = false
+        } else {
+            hint.isHidden = true
+        }
         needsLayout = true
     }
 

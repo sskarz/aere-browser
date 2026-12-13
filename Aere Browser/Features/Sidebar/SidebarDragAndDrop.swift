@@ -364,7 +364,17 @@ extension SidebarView: NSDraggingSource {
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        draggingUpdated(sender)
+        projectDragFolder = nil
+        return draggingUpdated(sender)
+    }
+
+    /// The folder this drag carries that could become a project here (read from the pasteboard once per drag).
+    private func projectFolderOfDrag(_ sender: NSDraggingInfo) -> URL? {
+        guard !(sender.draggingSource is SidebarView), onDropProjectFolder != nil, acceptsProjectFolders() else { return nil }
+        if let cached = projectDragFolder { return cached }
+        let folder = Self.projectFolder(in: sender.draggingPasteboard)
+        projectDragFolder = .some(folder)
+        return folder
     }
 
     /// (2026-12-10) The one .html / .htm file a drag from Finder carries (a shared Space), if any.
@@ -416,8 +426,7 @@ extension SidebarView: NSDraggingSource {
         if !(sender.draggingSource is SidebarView), Self.sharedSpaceFile(in: sender.draggingPasteboard) != nil {
             return onDropSharedSpaceFile == nil ? [] : .copy
         }
-        if !(sender.draggingSource is SidebarView), onDropProjectFolder != nil,
-           let folder = Self.projectFolder(in: sender.draggingPasteboard) {
+        if let folder = projectFolderOfDrag(sender) {
             showProjectFolderDrop(folder, at: sender.draggingLocation)
             return .copy
         }
@@ -440,8 +449,7 @@ extension SidebarView: NSDraggingSource {
         if !(sender.draggingSource is SidebarView), let file = Self.sharedSpaceFile(in: sender.draggingPasteboard) {
             return onDropSharedSpaceFile?(file) ?? false
         }
-        if !(sender.draggingSource is SidebarView), let drop = onDropProjectFolder,
-           let folder = Self.projectFolder(in: sender.draggingPasteboard) {
+        if let drop = onDropProjectFolder, let folder = projectFolderOfDrag(sender) {
             let dot = spaceDot(atWindowPoint: sender.draggingLocation)
             dropIndicator.show(nil, target: nil)
             hideProjectFolderDrop()
@@ -453,6 +461,7 @@ extension SidebarView: NSDraggingSource {
 
     override func draggingEnded(_ sender: NSDraggingInfo) {
         hideProjectFolderDrop()
+        projectDragFolder = nil
         if dragState?.sourceView == nil { endDrag() }
     }
 
@@ -534,7 +543,19 @@ extension SidebarView: NSDraggingSource {
         if t.y < firstToday.frame.minY {
             return (.section(.today, index: 0), line(firstToday.frame.minY - 2, depth: 0, in: todaySection))
         }
+        // (Flip side, review) The Tabs side's "Agent tabs" folder (and the agent tabs in it) at the top of Today isn't
+        // a workspace folder: nothing drops into or among it; a drop there goes to the top of the person's own tabs.
+        var virtualEnd = 0
+        if content.today.first?.isVirtual == true {
+            virtualEnd = 1
+            while virtualEnd < content.today.count, content.today[virtualEnd].depth > 0 { virtualEnd += 1 }
+            virtualEnd = min(virtualEnd, todayRows.count)
+        }
         for (index, row) in todayRows.enumerated() where t.y < row.frame.maxY + 2 {
+            if index < virtualEnd {
+                let y = virtualEnd < todayRows.count ? todayRows[virtualEnd].frame.minY - 2 : todayRows[virtualEnd - 1].frame.maxY + 2
+                return (.section(.today, index: 0), line(y, depth: 0, in: todaySection))
+            }
             let depth = index < content.today.count ? content.today[index].depth : 0
             // (Tidy Tabs) A Today folder takes drops like a pinned one: the middle puts the item inside, the edges
             // put it before / after (an open folder's lower edge is the first place inside it).

@@ -368,6 +368,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         // (Project Spaces, Front door) A folder dragged in from Finder: a new project, or (on a Space's dot) that Space
         // becomes one.
         sidebar.onDropProjectFolder = { [weak self] url, spaceID in self?.dropProjectFolder(url, on: spaceID) ?? false }
+        sidebar.acceptsProjectFolders = { [weak self] in
+            guard let self else { return false }
+            return !self.isIncognito && AereSettings.shared.agentsEnabled
+        }
         setUpSplitDragAndDrop()
         findSession.bar.onClose = { [weak self] in self?.closeFind() }
         setUpPageAI()
@@ -3100,6 +3104,8 @@ extension BrowserWindowController: BrowserShortcutHandling {
             closeTab(id: agentChatRowID)
             return true
         }
+        // (Review) ⌘J means something only in a project Space; elsewhere the key goes on to the page or the field.
+        if case .flipProjectSide = shortcut, projectSide == nil { return false }
         if hasNoPageSelected, shortcut.actsOnSelectedPage {
             ignoredPageRequests += 1
             return true

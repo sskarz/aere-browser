@@ -52,6 +52,10 @@ extension BrowserWindowController {
                 guard let self, !self.isClosingWindow else { return }
                 // Only a project Space (or one that just stopped being one) shows any of it.
                 if self.currentSpace.projectFolder != nil || !self.rootView.sidebar.projectSection.isHidden {
+                    // (Review) Another window flipped this Space to Tabs: the chat filling this one goes too.
+                    if self.hasAgentPaneController, self.agentPaneController.isDesk, !self.showsProjectDesk {
+                        self.agentPaneController.leaveDesk()
+                    }
                     self.reloadSidebar()
                     self.refreshProjectDesk()
                     // (Front door) The first-run card lists the agents set up here: look once if nobody has yet.
@@ -123,8 +127,16 @@ extension BrowserWindowController {
             rootView.pageNotice.show("That folder isn't there any more.", kind: .problem)
             return
         }
+        // (Review) One project per folder in a profile: another Space that already is it says so and changes nothing.
+        if let existing = existingProject(for: folder, profileID: workspace.space(spaceID)?.profileID ?? currentSpace.profileID),
+           existing.id != spaceID {
+            rootView.pageNotice.show("\(existing.name) is already the project for \(ProjectSpaces.name(of: folder)).", kind: .problem)
+            return
+        }
         // (Flip side) A new project opens on its Agents side.
-        if workspace.space(spaceID)?.projectFolder == nil { ProjectSides.forget(spaceID) }
+        if workspace.space(spaceID)?.projectFolder == nil {
+            ProjectSides.startOnAgents(spaceID, keeping: Set(workspace.spaces.map(\.id)))
+        }
         workspace.setProjectFolder(spaceID, folder: folder)
         let name = ProjectSpaces.name(of: folder)
         rootView.pageNotice.show("Agents in this Space now work in \(name).", kind: .saved)
@@ -173,10 +185,9 @@ extension BrowserWindowController {
             return nil
         }
         let name = ProjectSpaces.name(of: folder)
-        if let existing = workspace.spaces.first(where: {
-            $0.profileID == currentSpace.profileID && $0.projectFolder?.standardizedFileURL.path == folder.path
-        }) {
-            if existing.id != currentSpaceID { switchToSpace(existing.id, animated: true) }
+        if let existing = existingProject(for: folder, profileID: currentSpace.profileID) {
+            // (Review) No slide: a caller's next step (a thread for its task) acts on the Space shown.
+            if existing.id != currentSpaceID { switchToSpace(existing.id, animated: false) }
             rootView.pageNotice.show("\(existing.name) is already the project for \(name).", kind: .saved)
             return existing.id
         }
@@ -188,13 +199,21 @@ extension BrowserWindowController {
             rootView.pageNotice.show(error.localizedDescription, kind: .problem)
             return nil
         }
-        ProjectSides.forget(space.id)
+        ProjectSides.startOnAgents(space.id, keeping: Set(workspace.spaces.map(\.id)))
         workspace.setProjectFolder(space.id, folder: folder)
         switchToSpace(space.id)
         rootView.pageNotice.show("\(name) is a project now. Start a thread to put an agent to work.", kind: .saved)
         Task { _ = await ProjectSpaces.kind(of: folder) }
         if ProjectSpaces.availableKinds == nil { lookForAvailableAgents() }
         return space.id
+    }
+
+    /// The Space of `profileID` whose project folder is `folder` (symlinks resolved, so /tmp and /private/tmp match).
+    func existingProject(for folder: URL, profileID: UUID) -> Space? {
+        let path = folder.standardizedFileURL.resolvingSymlinksInPath().path
+        return workspace.spaces.first {
+            $0.profileID == profileID && $0.projectFolder?.standardizedFileURL.resolvingSymlinksInPath().path == path
+        }
     }
 
     /// A folder dropped on the sidebar: on an ordinary Space's dot that Space becomes its project; anywhere else (or on
@@ -367,8 +386,11 @@ extension BrowserWindowController {
             let first: (text: String, from: String?)? = task.isEmpty ? nil : (task, nil)
             if let folder = space.projectFolder, AgentWorkplaceMemory.isFolder(folder.path) {
                 // (Flip side) A thread lives on the Agents side: there its chat fills the window.
-                if self.currentSpace.id == space.id, self.projectSide == .tabs { self.setProjectSide(.agents) }
-                self.openAgentPaneForProject()
+                // (Review) Only while that project is still on screen (the person may have moved on during the wait).
+                if self.currentSpace.id == space.id {
+                    if self.projectSide == .tabs { self.setProjectSide(.agents) }
+                    self.openAgentPaneForProject()
+                }
                 let place = await ProjectSpaces.workplace(for: folder)
                 pane.startChat(choice, workplace: place, project: AgentProjectStart(spaceID: space.id, firstMessage: first))
             } else {

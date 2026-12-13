@@ -31,11 +31,12 @@ extension BrowserWindowController {
         refreshSelection()
     }
 
-    /// ⌘J (and View ▸ Tabs or Agents): the other side of a project Space. Elsewhere it says what it's for.
+    /// ⌘J (and View ▸ Project Tabs or Agents): the other side of a project Space. Elsewhere the menu item says what
+    /// it's for (the key itself goes on to the page: see `perform(_:)`).
     func flipProjectSide() {
         guard let side = projectSide else {
             if !isIncognito {
-                rootView.pageNotice.show("⌘J flips a project Space between your tabs and its agents.", kind: .saved)
+                rootView.pageNotice.show("This flips a project Space between your tabs and its agents.", kind: .saved)
             }
             return
         }
