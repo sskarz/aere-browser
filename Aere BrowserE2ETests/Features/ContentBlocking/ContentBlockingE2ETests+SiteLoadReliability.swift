@@ -162,7 +162,9 @@ extension ContentBlockingE2ETests {
         XCTAssertEqual(posts().first.map { String(decoding: $0.body, as: UTF8.self) }, "user=direct")
         XCTAssertEqual(tab.refusedRestoredFormResubmissions, 0)
 
-        // Again, and this time the person sends the page's form with a real click.
+        // The whole path once more as a person would: after a cancelled restore they open the page themselves (the
+        // typed address ends any restore still on its way) and send its form with a real click: a POST with its body.
+        // (A woken tab shows no page before its restore commits, so a click can't happen while one is pending.)
         tab.load(fixtureURL("/reliability/form2"))
         let again = await waitUntil(timeout: 10) { tab.state.title == "Form Two" && !tab.state.isLoading }
         XCTAssertTrue(again)

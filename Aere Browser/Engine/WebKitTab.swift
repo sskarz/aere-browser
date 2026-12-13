@@ -459,6 +459,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
             swapWebViewIfExtensionOriginChanged(for: url)
         }
         guard let webView else { return }
+        endPendingRestoreForUsersNavigation()
         stopRequestedAt = nil
         // (#364) A new address answers a waiting "Resend the form?" with Cancel.
         if state.pendingPrompt?.kind == .formResubmission { cancelPendingPrompt() }
@@ -527,7 +528,17 @@ final class WebKitTab: NSObject, BrowserTabHandle {
 
     func cancelCommitNotice(_ token: UUID) { commitWaiters[token] = nil }
 
+    /// (Bundle fixes 2026-12-13) An address the person typed, or their Back / Forward, while a restore hasn't committed
+    /// yet replaces it: never treated as the restore (privacy decision, form resend, History). After the commit the
+    /// next real load ends it anyway (`didStartProvisionalNavigation`).
+    private func endPendingRestoreForUsersNavigation() {
+        guard isRestoreLoadPending else { return }
+        isRestoringSession = false
+        restoreDidCommit = false
+    }
+
     func goBack() {
+        endPendingRestoreForUsersNavigation()
         stopRequestedAt = nil
         abandonHTTPAuth()
         cancelledHTTPAuthSpaces.removeAll()
@@ -535,6 +546,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     }
 
     func goForward() {
+        endPendingRestoreForUsersNavigation()
         stopRequestedAt = nil
         abandonHTTPAuth()
         cancelledHTTPAuthSpaces.removeAll()
@@ -1229,7 +1241,8 @@ extension WebKitTab: WKNavigationDelegate {
                                              _ handler: @escaping @MainActor (WKNavigationActionPolicy) -> Void)
         -> @MainActor (WKNavigationActionPolicy) -> Void {
         guard isRestoreLoadPending, action.targetFrame?.isMainFrame ?? true else { return handler }
-        if Self.isUsersOwnNavigation(action) {
+        // (A link opening a new window, no target frame yet, leaves this tab's restore alone.)
+        if Self.isUsersOwnNavigation(action), action.targetFrame != nil {
             isRestoringSession = false
             restoreDidCommit = false
             return handler
