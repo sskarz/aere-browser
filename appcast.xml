@@ -5,6 +5,37 @@
         <link>https://raw.githubusercontent.com/sskarz/aere-browser/main/appcast.xml</link>
         <language>en</language>
         <item>
+            <title>Aere Browser 1.0.0 (v1.0.0-beta.25)</title>
+            <pubDate>Sun, 13 Dec 2026 05:19:00 +0000</pubDate>
+            <sparkle:version>830</sparkle:version>
+            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.25</link>
+            <description sparkle:format="markdown"><![CDATA[## Projects
+- **Project Spaces.** Turn any Space into a project with Space menu ▸ Make This a Project…, and pick its folder. The sidebar then shows the project's agent threads, each with its agent, name and status ("Working · 3 min", "Needs you", "Ready to review").
+- **Needs you.** One pill gathers everything waiting on you: permission questions, stopped threads, and finished work you haven't looked at.
+- **@agent in the Command Bar.** Type `@claude fix the login test` to start a thread with that task.
+- **The Lead.** Add a Lead agent to a project. It can start threads, message them, read them and report back, up to 6 threads per project.
+- **Hand to.** Pass a thread to another agent with an editable note about where it got to. The other agent carries on in the same folder.
+
+## Agents
+- **Several chats at once.** The Agent pane runs up to 8 chats, shown as chips across the top. Each one can work in a folder you pick, or on its own copy of a git project.
+- **Agents take turns.** Settings ▸ Agents ▸ "Agents working at once" sets how many agents work together. Extra messages wait for a free spot.
+- **Idle chats rest.** A chat that's been idle for 10 minutes rests, and it picks up where it left off when you come back.
+- **Pick up where you left off.** The agent picker leads with the agent you used last. Keep going reopens your last chat, and New chat starts fresh. Agents that need you to sign in or set them up say so on their row.
+- **Fixed:** "Couldn't reopen that chat: Resource not found" no longer appears when you open the Agent pane.
+- **ChatGPT sign-in for Codex works.** Settings ▸ AI Agents ▸ Codex ▸ ChatGPT plan ▸ Sign In now uses Codex's own sign-in, so Settings, the chat and Codex in Terminal all agree on your account.
+- **The Ask button** in the text-selection popup now shows Aere's pen nib.
+- **Ask ChatGPT, Gemini, Perplexity and others send your question for you.** It goes into the provider's own box and is sent. If the provider needs you to sign in first, Aere sends it once you're back.
+
+## Browsing
+- **Forgiving screenshots.** Capture (⇧⌘2) finds the part you mean even when the pointer is just beside it, and holds steady between nearby buttons.
+- **Capture any part of the window.** Capture can now pick the sidebar, the toolbar, a button, or the whole window, page included.
+- **A new back/forward swipe.** Swiping between pages shows an ink badge at the edge, and the page changes the moment you let go.
+]]></description>
+            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.25/Aere-Browser-1.0.0-830.dmg" length="23740232" type="application/octet-stream" sparkle:edSignature="lboBVKGmBjT7kT8xWNHrdQaq/SXR22qpNS++rxBQSxDRh0Kk8y6GY6E8Z4xNqnvVUQEhURRw4NUM2MeQ0BlGDg=="/>
+        </item>
+        <item>
             <title>Aere Browser 1.0.0 (v1.0.0-beta.24)</title>
             <pubDate>Sun, 13 Dec 2026 00:56:56 +0000</pubDate>
             <sparkle:version>818</sparkle:version>
@@ -131,18 +162,6 @@
             <description sparkle:format="markdown"><![CDATA[- Open local HTML files from Finder (Open With ▸ Aere Browser) as tabs.
 ]]></description>
             <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.16/Aere-Browser-1.0.0-616.dmg" length="19240644" type="application/octet-stream" sparkle:edSignature="FX0yaAXW+WzfVHiJhH2UESzKuU8b1UewFjA7qHOqpHF14aEfhYQCnGaU/lU02lqp0Tj7BoBDl+XVw8lYPKdBBA=="/>
-        </item>
-        <item>
-            <title>Aere Browser 1.0.0 (v1.0.0-beta.15)</title>
-            <pubDate>Fri, 11 Dec 2026 12:33:46 +0000</pubDate>
-            <sparkle:version>612</sparkle:version>
-            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.15</link>
-            <description sparkle:format="markdown"><![CDATA[- Let your coding agent (Claude Code, Codex, Gemini CLI, Cursor) use Aere: Settings ▸ Agents, off by default. Sites ask first, password and card fields stay off-limits, everything is logged.
-- Agent monitor: a live view of the agent's tab with Take over / Pause / Stop, and a red "needs you" when it needs you.
-]]></description>
-            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.15/Aere-Browser-1.0.0-612.dmg" length="19230348" type="application/octet-stream" sparkle:edSignature="4jH4BUo+qlhXC7oluok0mm/SnNCupgiLGM1PRFIfbWk89nDXPjfi7iBcLlyNWNEgoIjMNpv+ftrsbMyWuQdqBg=="/>
         </item>
     </channel>
 </rss>
