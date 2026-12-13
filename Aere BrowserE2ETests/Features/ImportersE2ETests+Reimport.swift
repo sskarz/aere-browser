@@ -108,5 +108,15 @@ extension ImportersE2ETests {
         let third = await importOnce(controller, in: window)
         XCTAssertEqual(third, "Imported 1 Space with 1 pinned tab from Arc. Already here: 1 Space, 3 pinned tabs and 2 history entries.")
         XCTAssertEqual(workspace.spaces.count, spaceCount)
+
+        // Two same-named Spaces in one import stay two; the same address twice in one folder is added once and is
+        // not "already here".
+        let link = ImportedBookmark(title: "Twice", url: URL(string: "https://twice.example/"))
+        let twins = workspace.mergeImportedSpaces([ImportedSpace(name: "Twin", pinned: [link, link]),
+                                                   ImportedSpace(name: "Twin", pinned: [link])],
+                                                  profileID: controller.targetSpace.profileID, source: "test/Default")
+        XCTAssertEqual(twins.made.map(\.name), ["Twin", "Twin 2"])
+        XCTAssertEqual(twins.pinned, Workspace.ImportCounts(added: 2, existing: 0))
+        XCTAssertEqual(twins.pinnedInNew, 2)
     }
 }

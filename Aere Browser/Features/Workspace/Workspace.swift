@@ -2105,7 +2105,7 @@ final class Workspace {
         spaces.removeAll { $0 === space }
         store?.deleteSpace(id)
         airTraffic.spaceWasDeleted(id)
-        if importedSpaceOrigins[id] != nil { rememberImportOrigin(nil, for: id) }
+        forgetImportOrigins(of: [id])
         contentBlocking.spaceWasDeleted(id)
         if lastSpaceID == id, let first = spaces.first { setLastSpace(first.id) }
         notify()
@@ -2218,6 +2218,7 @@ final class Workspace {
         }
         spaces.removeAll { $0.profileID == id }
         for space in doomedSpaces { airTraffic.spaceWasDeleted(space.id) }
+        forgetImportOrigins(of: doomedSpaces.map(\.id))
         boosts.profileWasDeleted(id)
         extensions.profileWasDeleted(id)
         passwords?.profileWasDeleted(id)
@@ -2727,11 +2728,12 @@ final class Workspace {
         }
     }
 
-    /// The Spaces an import made or reused, and its pinned tabs.
+    /// The Spaces an import made or reused, and its pinned tabs (`pinnedInNew`: those that went into new Spaces).
     struct SpaceImportResult {
         var made: [Space] = []
         var reused: [Space] = []
         var pinned = ImportCounts()
+        var pinnedInNew = 0
     }
 
     /// Imported bookmarks in one pinned folder ("From Chrome") at the end of `space`'s pinned items. Links become
@@ -2758,7 +2760,8 @@ final class Workspace {
             created.append(folder)
         }
         var counts = ImportCounts()
-        mergeImported(bookmarks, parentID: folder.id, in: space, created: &created, counts: &counts)
+        var createdIDs = Set(created.map(\.id))
+        mergeImported(bookmarks, parentID: folder.id, in: space, created: &created, createdIDs: &createdIDs, counts: &counts)
         save(created)
         if !created.isEmpty { notify() }
         return (folder, counts)
@@ -2793,8 +2796,10 @@ final class Workspace {
         var newIndex = 0
         for entry in imported {
             let space: Space
+            // A Space made earlier in this same import is never reused: two same-named Spaces stay two.
             if let source, let found = spaces.first(where: { candidate in
-                candidate.profileID == targetProfile && importedSpaceOrigins[candidate.id] == ImportOrigin(source: source, name: entry.name)
+                candidate.profileID == targetProfile && !result.made.contains { $0 === candidate }
+                    && importedSpaceOrigins[candidate.id] == ImportOrigin(source: source, name: entry.name)
             }) {
                 space = found
                 if !result.reused.contains(where: { $0 === found }) { result.reused.append(found) }
@@ -2810,7 +2815,11 @@ final class Workspace {
             }
             guard !entry.pinned.isEmpty else { continue }
             var created: [SidebarItem] = []
-            mergeImported(entry.pinned, parentID: nil, in: space, created: &created, counts: &result.pinned)
+            var createdIDs = Set<UUID>()
+            let before = result.pinned.added
+            mergeImported(entry.pinned, parentID: nil, in: space, created: &created, createdIDs: &createdIDs,
+                          counts: &result.pinned)
+            if result.made.contains(where: { $0 === space }) { result.pinnedInNew += result.pinned.added - before }
             save(created)
         }
         if !imported.isEmpty { notify() }
@@ -2835,8 +2844,20 @@ final class Workspace {
     }
 
     private func rememberImportOrigin(_ origin: ImportOrigin?, for spaceID: UUID) {
-        guard !isIncognito else { return }
         importedSpaceOrigins[spaceID] = origin
+        saveImportOrigins()
+    }
+
+    /// Deleted Spaces (or a deleted profile's) are forgotten, so nothing points at a Space that is gone.
+    private func forgetImportOrigins(of spaceIDs: [UUID]) {
+        let known = spaceIDs.filter { importedSpaceOrigins[$0] != nil }
+        guard !known.isEmpty else { return }
+        for id in known { importedSpaceOrigins[id] = nil }
+        saveImportOrigins()
+    }
+
+    private func saveImportOrigins() {
+        guard !isIncognito else { return }
         let raw = Dictionary(uniqueKeysWithValues: importedSpaceOrigins.map { ($0.key.uuidString, $0.value) })
         let json = raw.isEmpty ? nil : (try? JSONEncoder().encode(raw)).flatMap { String(data: $0, encoding: .utf8) }
         store?.setMeta(Self.importedSpacesMetaKey, json)
@@ -2856,18 +2877,22 @@ final class Workspace {
 
     /// (K4) Adds `bookmarks` under `parentID` (nil = the top of the pinned section) skipping what is already there:
     /// a folder of the same name is reused (and merged into), a link whose `importKey` is already a pinned tab of
-    /// that folder is counted as existing. New rows go after the folder's last row.
+    /// that folder is counted as existing. The same address twice in the import itself is added once and not
+    /// counted as "already here" (`createdIDs`: rows this import made). New rows go after the folder's last row.
     private func mergeImported(_ bookmarks: [ImportedBookmark], parentID: UUID?, in space: Space,
-                               created: inout [SidebarItem], counts: inout ImportCounts) {
+                               created: inout [SidebarItem], createdIDs: inout Set<UUID>, counts: inout ImportCounts) {
         let siblings = children(section: .pinned, parentID: parentID, spaceID: space.id, profileID: space.profileID)
         var folders: [String: SidebarItem] = [:]
+        var existingKeys = Set<String>()
         var keys = Set<String>()
         for item in siblings {
             if item.kind == .folder {
                 let key = item.title.lowercased()
                 if folders[key] == nil { folders[key] = item }
             } else if item.kind == .tab, let url = item.url {
-                keys.insert(Self.importKey(url))
+                let key = Self.importKey(url)
+                keys.insert(key)
+                if !createdIDs.contains(item.id) { existingKeys.insert(key) }
             }
         }
         var order = (siblings.map(\.sortOrder).max() ?? -1) + 1
@@ -2885,12 +2910,15 @@ final class Workspace {
                     folder.isExpanded = false
                     items[folder.id] = folder
                     created.append(folder)
+                    createdIDs.insert(folder.id)
                     folders[title.lowercased()] = folder
                 }
-                mergeImported(bookmark.children, parentID: folder.id, in: space, created: &created, counts: &counts)
+                mergeImported(bookmark.children, parentID: folder.id, in: space, created: &created, createdIDs: &createdIDs,
+                              counts: &counts)
             } else if let url = bookmark.url {
-                guard keys.insert(Self.importKey(url)).inserted else {
-                    counts.existing += 1
+                let key = Self.importKey(url)
+                guard keys.insert(key).inserted else {
+                    if existingKeys.contains(key) { counts.existing += 1 }
                     continue
                 }
                 let item = SidebarItem(profileID: space.profileID, spaceID: space.id, section: .pinned, kind: .tab,
@@ -2899,6 +2927,7 @@ final class Workspace {
                 order += 1
                 items[item.id] = item
                 created.append(item)
+                createdIDs.insert(item.id)
                 counts.added += 1
             }
         }

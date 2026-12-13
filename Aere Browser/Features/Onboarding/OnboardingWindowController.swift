@@ -563,8 +563,14 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func importBrowser(_ browser: DetectedBrowser, profileID: String?) {
-        runImport(source: browser.kind.displayName, folderName: "From \(browser.kind.displayName)",
-                  sourceKey: browser.kind.rawValue) {
+        // (K4) One "From Chrome" folder and one set of Spaces per browser profile: the first profile keeps the plain
+        // name, another gets its name added ("From Chrome (Work)"), so two profiles never merge into each other.
+        let profile = profileID.flatMap { id in browser.profiles.first { $0.id == id } } ?? browser.profiles.first
+        let isFirst = profile == nil || profile?.id == browser.profiles.first?.id
+        let folderName = isFirst ? "From \(browser.kind.displayName)"
+            : "From \(browser.kind.displayName) (\(String(Workspace.cleanedName(profile?.name ?? "").prefix(30))))"
+        runImport(source: browser.kind.displayName, folderName: folderName,
+                  sourceKey: "\(browser.kind.rawValue)/\(profile?.id ?? "")") {
             try BrowserImporter.load(browser, profileID: profileID)
         }
     }
@@ -650,7 +656,8 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         }
         if let engine = payload.searchEngine { AereSettings.shared.setSearchEngine(engine) }
         let summary = Self.summary(source: payload.source, newSpaces: spaces.made.count, keptSpaces: spaces.reused.count,
-                                   pinned: spaces.pinned, bookmarks: bookmarks, history: history)
+                                   pinnedInNew: spaces.pinnedInNew, pinned: spaces.pinned, bookmarks: bookmarks,
+                                   history: history)
         importSummaries.append(summary)
         artState.summary.append("\(payload.source) imported")
         canvas.artState = artState
@@ -659,7 +666,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
 
     /// (K4) "Imported 1 bookmark from Chrome. Already here: 2 bookmarks and 4 history entries." — what was added,
     /// then what was skipped because Aere had it; "Nothing new to import from Chrome." when nothing was added.
-    static func summary(source: String, newSpaces: Int, keptSpaces: Int, pinned: Workspace.ImportCounts,
+    static func summary(source: String, newSpaces: Int, keptSpaces: Int, pinnedInNew: Int, pinned: Workspace.ImportCounts,
                         bookmarks: Workspace.ImportCounts, history: Workspace.ImportCounts) -> String {
         func count(_ n: Int, _ one: String, _ many: String) -> String {
             "\(n.formatted(.number.grouping(.automatic))) \(n == 1 ? one : many)"
@@ -670,10 +677,12 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         }
         var added: [String] = []
         if newSpaces > 0 {
-            added.append("\(count(newSpaces, "Space", "Spaces")) with \(count(pinned.added, "pinned tab", "pinned tabs"))")
-        } else if pinned.added > 0 {
-            added.append(count(pinned.added, "pinned tab", "pinned tabs"))
+            added.append(count(newSpaces, "Space", "Spaces")
+                + (pinnedInNew > 0 ? " with \(count(pinnedInNew, "pinned tab", "pinned tabs"))" : ""))
         }
+        // Pinned tabs put back into Spaces an earlier import made.
+        let restored = pinned.added - pinnedInNew
+        if restored > 0 { added.append(count(restored, "pinned tab", "pinned tabs")) }
         if bookmarks.added > 0 { added.append(count(bookmarks.added, "bookmark", "bookmarks")) }
         if history.added > 0 { added.append(count(history.added, "history entry", "history entries")) }
         var kept: [String] = []
