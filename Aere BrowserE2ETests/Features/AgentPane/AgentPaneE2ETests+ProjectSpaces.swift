@@ -72,7 +72,7 @@ extension AgentPaneE2ETests {
     }
 
     func testAThreadOfAGitProjectGetsItsOwnCopy() async throws {
-        let rig = paneRig()
+        _ = paneRig()
         addTeardownBlock { MainActor.assumeIsolated { ProjectSpaces.resetForTests() } }
         let project = try makeGitProject("shop")
         let copies = FileManager.default.temporaryDirectory.appendingPathComponent("aere-test-copies-\(UUID().uuidString)", isDirectory: true)
@@ -259,8 +259,13 @@ extension AgentPaneE2ETests {
         _ = try git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "Work"], in: committedCopy)
 
         let result = await AgentWorktrees.sweepLeftoverCopies(keeping: [try XCTUnwrap(kept.copy).path])
-        XCTAssertEqual(Set(result.removed.map(\.standardizedFileURL)),
-                       Set([clean.copy, committed.copy].compactMap { $0?.standardizedFileURL }))
+        // The sweep may report /private/var/... for a copy made under /var/... (a symlink); the removed ones no longer
+        // exist, so resolving can't help: drop the prefix instead.
+        func plain(_ url: URL) -> String {
+            let path = url.standardizedFileURL.path
+            return path.hasPrefix("/private/") ? String(path.dropFirst("/private".count)) : path
+        }
+        XCTAssertEqual(Set(result.removed.map(plain)), Set([clean.copy, committed.copy].compactMap { $0.map(plain) }))
         XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(clean.copy).path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(dirty.copy).path), "uncommitted changes: kept")
         XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(kept.copy).path), "the last chat's folder: kept")

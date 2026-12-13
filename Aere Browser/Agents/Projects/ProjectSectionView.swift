@@ -23,6 +23,7 @@
 
 import AppKit
 import Foundation
+import SwiftUI
 
 final class ProjectSectionView: FlippedView {
     private(set) var model: ProjectSectionModel?
@@ -69,7 +70,7 @@ final class ProjectSectionView: FlippedView {
         folderButton.identifier = NSUserInterfaceItemIdentifier("aere.project.folder")
         folderButton.toolTip = "Show the project's folder in Finder"
         inboxButton.title = "Needs you"
-        inboxButton.font = AereTheme.nsBodyFont(size: 11.5, weight: .semibold)
+        inboxButton.titleSize = 11.5
         inboxButton.target = self
         inboxButton.action = #selector(inboxPressed)
         ScribbleLabels.identify(inboxButton, "aere.project.inbox", label: "What needs you")
@@ -179,8 +180,12 @@ final class ProjectSectionView: FlippedView {
         var y: CGFloat = 0
         let buttonsRight = width - 2
         newThreadButton.frame = NSRect(x: buttonsRight - 26, y: -2, width: 26, height: 26)
-        let inboxWidth = min(120, ceil(inboxButton.intrinsicContentSize.width) + 16)
-        inboxButton.frame = NSRect(x: newThreadButton.frame.minX - 4 - inboxWidth, y: 0, width: inboxWidth, height: 22)
+        // The pill's own size (label + padding + shadow), a little shorter than a full button so the header stays one
+        // line; tall enough that the label clears the outline.
+        let inboxWidth = min(130, ceil(inboxButton.intrinsicContentSize.width) - 8)
+        let inboxHeight = 21 + AereTheme.shadowOffset
+        inboxButton.frame = NSRect(x: newThreadButton.frame.minX - 4 - inboxWidth, y: 12 - inboxHeight / 2,
+                                   width: inboxWidth, height: inboxHeight)
         headerView?.frame = NSRect(x: 2, y: 0, width: max(40, inboxButton.frame.minX - 8), height: 24)
         y = 26
         folderButton.frame = NSRect(x: 2, y: y, width: width - 4, height: 16)

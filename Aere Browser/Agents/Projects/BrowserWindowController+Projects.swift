@@ -97,7 +97,7 @@ extension BrowserWindowController {
         }
         workspace.setProjectFolder(spaceID, folder: folder)
         let name = ProjectSpaces.name(of: folder)
-        rootView.pageNotice.show("This Space is now the \(name) project. Agents you start here work in it.", kind: .saved)
+        rootView.pageNotice.show("Agents in this Space now work in \(name).", kind: .saved)
         Task { _ = await ProjectSpaces.kind(of: folder) }
     }
 

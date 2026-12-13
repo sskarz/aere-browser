@@ -707,7 +707,7 @@ final class AgentPaneController {
                 if case .project(let root) = kind, wanted == .ownCopy { place = .ownCopy(of: root) }
                 self.startChat(choice, model: model, workplace: place)
             }
-            return
+            return nil
         }
         let place = workplace ?? (resume != nil ? Self.workplace(forResumedFolder: resume?.cwd) : nextWorkplace)
         let chat = AgentPaneChat(choice: choice, model: model ?? choice.models.first, resume: resume,
