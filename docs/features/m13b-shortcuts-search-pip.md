@@ -197,6 +197,8 @@ Only overrides are stored. A shortcut set back to its defaults removes its entry
 - **Auto-PiP only counts switching inside the window.** The window losing key (another app, Settings, the Command Bar) doesn't count: the page is still on screen. Only a PiP this window started is closed on return, so one the person opened from the mini-player stays.
 - **Site search uses Tab only**, not Space as in Chrome. Space after "w" would hijack ordinary searches that start with a keyword ("w hotels").
 - **Copy URL lives in Edit**, after the pasteboard group, like Safari's "Copy Link" placement.
+- (2026-12-13, owner decision) **⇧⌘C stays Copy URL.** It is not a small floating window for links from other apps. A link opened from another app opens as a tab in the front window, and a link from a pinned tab to another site opens in Peek.
+- (2026-12-13, owner decision) **⌃Tab goes in most-recently-used order**, like the macOS app switcher: one press goes back to the tab you were just on; hold ⌃ and press Tab again to go further back. ⌃⇧Tab goes the other way. ⌘1–⌘8 pick a tab by its place in the sidebar, and ⌘9 picks the last tab.
 - **Swapping is explicit.** A taken key never silently steals. The banner says what both shortcuts would end up with.
 - **The recorder takes ⌘ keys before the menu bar**, so recording ⌘R doesn't reload the page behind Settings.
 - (QA) **Muted videos don't auto-PiP** (#232). A muted autoplay loop is decoration, not something being watched. A muted video can still go into PiP from the mini-player's button.

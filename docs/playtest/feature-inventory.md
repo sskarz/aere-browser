@@ -19,7 +19,7 @@ Rules for every tester
 |---|---|---|
 | A1 | ⌘T, type a URL, Return | New tab opens in Today, page loads, title + favicon in the row |
 | A2 | ⌘W, then ⇧⌘T three times | Tab closes; reopen brings tabs back in reverse order, same URL and back history |
-| A3 | ⌃Tab / ⌃⇧Tab, ⌘1…⌘9 | Cycles tabs; ⌘9 = last tab |
+| A3 | ⌃Tab / ⌃⇧Tab, ⌘1…⌘9 | ⌃Tab goes in most-recently-used order (decided 2026-12-13); ⌘1–⌘8 by sidebar place, ⌘9 = last tab |
 | A4 | Drag a tab into Pinned, then into Favorites, then back to Today | Moves each time; Pinned tab keeps its home URL; "Back to Pinned URL" returns there after navigating away |
 | A5 | Right-click a tab row: Duplicate, Mute, Close, Copy URL | Each does what it says; duplicate keeps back history |
 | A6 | Create a folder in Pinned, drag tabs in, rename, collapse, delete folder | Tabs move with the folder; delete asks what to do with tabs (see folder-delete.md) |
@@ -31,7 +31,7 @@ Rules for every tester
 | A12 | Quit and relaunch | Windows, Spaces, tabs, split views restored |
 | A13 | Today auto-archive: Settings ▸ Browsing ▸ "Archive Today tabs after" (12 hours, 1 day, 1 week, 1 month, Never) | Old Today tabs archive after the chosen time; pinned tabs and Favorites never; Never never; making it shorter archives nothing at once (open tabs get the new time from the change); archived tabs findable in Library/History |
 | A14 | Peek: in a Pinned tab or Favorite, plain-click a link to another site; then a same-site link, ⌘-click, ⇧-click, a target=_blank link | Another site opens in a Peek card and the pinned tab stays; expand turns it into a Today tab; same-site links stay in the tab; ⌘-click / target=_blank still open tabs; ⇧-click is Peek as before; Today tabs follow links as before |
-| A15 | Little Arc equivalent (⇧⌘C / link from another app) | Small floating window; promote it into the main window |
+| A15 | ⇧⌘C / link from another app | ⇧⌘C copies the page address (decided 2026-12-13); a link from another app opens as a tab in the front window |
 | A16 | Split View: side by side, stacked, grid; drag a tab onto the page edge | Panes resize, focus moves, remove pane (shortcut) works |
 | A17 | Share Space / Open Shared Space | Exported file reopens as the same tabs |
 | Edge | 200 tabs in one Space | Sidebar scrolls smoothly; memory stays sane (background tabs sleep) |
@@ -52,7 +52,7 @@ Rules for every tester
 | B5 | Site search keyword (e.g. `yt cats`) | First row "Search YouTube for cats"; Return searches that site (no Tab). `yt` alone still offers Press Tab |
 | B6 | Command Bar answers about your tabs / History (AI on) | Lists matching tabs/history, never invents |
 | B7 | ⇧⌘C copy URL; ⌘L then Escape | Copies; Escape restores the old URL |
-| B8 | Search suggestions setting off/on | Off by default sends nothing; on shows engine suggestions |
+| B8 | Search suggestions setting off/on | On by default (decided 2026-12-13); off sends nothing; on shows engine suggestions |
 | Edge | `javascript:alert(1)`, `data:` URL, `about:blank`, `chrome://`, 5,000-char paste, only spaces, Unicode IDN (`xn--`), `http://` site | Safe: no JS runs from the bar; long input doesn't freeze |
 | Edge | Type fast then Return before suggestions arrive | Goes where you typed, not a stale suggestion |
 | Edge | `node.js`, `readme.md`, `setup.py`, `foo.unknownword`; then `example.com`, `x.ai`, `localhost:3000`, `www.readme.md`, `readme.md/` | The first four search, with "Open https://…" one ↓ away; the rest open. A visited `readme.md` opens first |
