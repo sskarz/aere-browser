@@ -136,6 +136,47 @@ extension AgentSettingsE2ETests {
         AgentConnectFlow.autoConnect = true
     }
 
+    /// (2026-12-13, play-test) Codex's config folder is here but its program isn't: the agents step lists Codex once, in
+    /// the "Not on this Mac" line, never also as a "Found on this Mac" row above it. Rows and that line both come from the
+    /// roster's merged state, as in Settings and the Agent pane; an agent on this Mac with no config folder yet still gets
+    /// its row.
+    func testOnboardingAgentsStepListsEachAgentOnce() async throws {
+        let connector = FakeAgentConnector()
+        connector.statuses = AgentConnectTarget.allCases.map {
+            AgentConnectTargetStatus(target: $0, isInstalled: $0 == .codex, isConnected: false)
+        }
+        AgentServices.shared.connectors = connector
+        AgentPaneServices.testChoicesOverride = [
+            AgentPaneAgentChoice(kind: .claude, displayName: "Claude Code", isAvailable: true, unavailableReason: nil, models: []),
+            AgentPaneLauncher.installChoice(.codex, "Codex"),
+            AgentPaneLauncher.installChoice(.antigravity, "Antigravity"),
+            AgentPaneLauncher.installChoice(.copilot, "GitHub Copilot"),
+        ]
+        defer { AgentPaneServices.testChoicesOverride = nil }
+        let controller = try launchOnboarding(scene: "customize")
+        settle(controller)
+        let window = try onboardingWindow(controller)
+        press("aere.onboarding.agentsToggle", in: window)
+        press("aere.onboarding.nextButton", in: window)
+        XCTAssertEqual(controller.timeline.scene, .agents)
+        let loaded = await waitUntil(timeout: 5) { !(self.agentText("aere.onboarding.agents.missing", in: window) ?? "").isEmpty }
+        XCTAssertTrue(loaded)
+        settle(controller)
+        let missing = try XCTUnwrap(agentText("aere.onboarding.agents.missing", in: window))
+        XCTAssertEqual(missing, "Not on this Mac: Codex, Antigravity, GitHub Copilot, Cursor. You can add them later from the Agent pane.")
+        XCTAssertNil(driver.findView(identifier: "aere.onboarding.agents.row.codex", in: window), "Codex isn't both missing and found")
+        XCTAssertNotNil(driver.findView(identifier: "aere.onboarding.agents.row.claudeCode", in: window),
+                        "Claude Code is on this Mac (no config folder yet): it still gets its row")
+        for agent in AereAgent.allCases {
+            let inRow = agent.connectTarget.map { driver.findView(identifier: "aere.onboarding.agents.row.\($0.rawValue)", in: window) != nil } ?? false
+            let inLine = missing.contains(agent.displayName)
+            XCTAssertFalse(inRow && inLine, "\(agent.displayName) is shown once")
+        }
+        XCTAssertEqual(AereAgentRoster.lastSeenState(.codex)?.presence, .notOnMac, "the same state the other lists read")
+        controller.skip()
+        _ = try await completeExit(controller)
+    }
+
     /// Deleting a real profile removes its agent accounts and leaves another profile's alone.
     ///
     /// Guards: #1512.

@@ -61,27 +61,42 @@ final class AgentsOnboardingStep: NSObject, OnboardingAgentsStep {
         let generation = loadGeneration
         panel.setStatus("Looking for agents on this Mac…")
         Task { [weak self] in
+            // (2026-12-13) Both detections first, then one merge (`AereAgentRoster.merge`), and the rows and the "Not on this
+            // Mac" line both come from it. Before, the rows came from the connector alone (Codex's config folder) and the
+            // line from the roster (no `codex` program), so a Mac with ~/.codex but no Codex said "Codex: Found on this
+            // Mac" right above "Not on this Mac: Codex". Same agents, names, order and states as Settings and the pane.
             let list = await connectors.targets()
+            let launcher = AgentPaneServices.launcher
+            let choices: [AgentPaneAgentChoice]?
+            if let override = AgentPaneServices.testChoicesOverride {
+                choices = override
+            } else {
+                choices = await launcher?.choices()
+            }
             guard let self, generation == self.loadGeneration else { return }
             self.statuses = list.filter { AgentConnectTarget.allCases.contains($0.target) }
-            if self.connectAll { self.picked = Set(self.found.map(\.target)) }
-            self.panel.setStatus("")
-            self.render()
-            // (2026-12-13, agent lists) The roster's states too (the chat detection), for the line about the agents that
-            // aren't here, or that Aere can't connect: the same agents, names and order as Settings and the Agent pane.
-            let launcher = AgentPaneServices.launcher
-            let choices = await launcher?.choices()
-            guard generation == self.loadGeneration else { return }
             self.listings = AereAgentRoster.merge(choices: choices, statuses: list,
                                                   trustsChoices: AereAgentRoster.trustsChoices(from: launcher))
             AereAgentRoster.lastSeen = self.listings
+            AereAgentRoster.lastStatuses = list
+            if self.connectAll { self.picked = Set(self.found.map(\.target)) }
+            self.panel.setStatus("")
             self.render()
         }
     }
 
     private var listings: [AereAgentListing]?
 
-    private var found: [AgentConnectTargetStatus] { statuses.filter(\.isInstalled) }
+    /// The agents that get a row: here by the roster (`isHere`) and connectable by this step. Their connector status
+    /// says whether they're connected already.
+    private var found: [AgentConnectTargetStatus] {
+        guard let listings else { return [] }
+        return listings.filter(\.state.isHere).compactMap { listing in
+            guard let target = listing.agent.connectTarget else { return nil }
+            return statuses.first { $0.target == target }
+                ?? AgentConnectTargetStatus(target: target, isInstalled: true, isConnected: listing.state.connected ?? false)
+        }
+    }
 
     @objc private func allPressed() {
         connectAll = true
@@ -107,12 +122,14 @@ final class AgentsOnboardingStep: NSObject, OnboardingAgentsStep {
         panel.allButton.setAccessibilityValue(connectAll ? "selected" : "")
         panel.pickButton.setAccessibilityValue(connectAll ? "" : "selected")
         panel.setAgents(found, picked: picked, editable: !connectAll, target: self, action: #selector(usePressed(_:)))
-        let missing = listings.map { $0.filter { $0.state.presence == .notOnMac }.map(\.agent.displayName) }
-            ?? statuses.filter { !$0.isInstalled }.map(\.target.displayName)
+        // Every agent once: a row (here), the "Not on this Mac" line, or a note (here but not connectable). Nothing until
+        // both detections are in.
+        guard let listings else { return panel.setMissing(nil, nothingFound: false) }
+        let missing = listings.filter { $0.state.presence == .notOnMac }.map(\.agent.displayName)
         // Here, but not something this step can connect (GitHub Copilot): say what it does instead.
-        let notes = (listings ?? []).filter { $0.state.isHere && $0.agent.connectTarget == nil }.compactMap(\.agent.browseLimitation)
-        let nothingHere = listings.map { !$0.contains { $0.state.isHere } } ?? found.isEmpty
-        panel.setMissing(statuses.isEmpty ? nil : missing, nothingFound: !statuses.isEmpty && found.isEmpty && nothingHere, notes: notes)
+        let notes = listings.filter { $0.state.isHere && $0.agent.connectTarget == nil }.compactMap(\.agent.browseLimitation)
+        let nothingHere = !listings.contains { $0.state.isHere }
+        panel.setMissing(missing, nothingFound: nothingHere, notes: notes)
     }
 
     // MARK: Next
