@@ -58,10 +58,13 @@ nonisolated enum ProjectSkill {
         let home = given ?? homeOverride ?? FileManager.default.homeDirectoryForCurrentUser
         guard let relative = relativeFolder(for: kind) else { return nil }
         let file = home.appendingPathComponent(relative, isDirectory: true).appendingPathComponent("SKILL.md")
-        if let existing = try? String(contentsOf: file, encoding: .utf8), existing == text { return file.path }
+        let existing = try? String(contentsOf: file, encoding: .utf8)
+        if existing == text { return file.path }
+        // (Review) Only Aere's own skill is replaced; a file someone else wrote there is kept (with a backup).
+        let ours = existing?.hasPrefix("---\nname: aere-projects\n") ?? true
         do {
-            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try AgentConnectFiles.write(Data(text.utf8), to: file, home: home, backup: false, insideHome: true)
+            // (Review) `write` makes the folders itself, below home only (a symlinked skills folder can't lead out).
+            try AgentConnectFiles.write(Data(text.utf8), to: file, home: home, backup: !ours, insideHome: true)
             return file.path
         } catch {
             AgentPaneLog.notice("couldn't write the Aere projects skill for \(kind.rawValue): \(error.localizedDescription)")

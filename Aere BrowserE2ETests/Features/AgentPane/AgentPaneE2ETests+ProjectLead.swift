@@ -59,6 +59,7 @@ extension AgentPaneE2ETests {
     private func leadProject(_ name: String) throws -> (BrowserWindowController, NSWindow, Space, URL) {
         addTeardownBlock { MainActor.assumeIsolated { ProjectSpaces.resetForTests() } }
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("aere-skill-home-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         ProjectSkill.homeOverride = home
         addTeardownBlock {
             ProjectSkill.homeOverride = nil
@@ -173,9 +174,10 @@ extension AgentPaneE2ETests {
         let panes = controller.agentPaneController
 
         // An ordinary chat (outside any project) has no project tools, and they refuse it.
-        let other = try await paneOpenChat(rig, in: controller, window: window)
-        _ = other
+        _ = try await paneOpenChat(rig, in: controller, window: window)
         let plain = try XCTUnwrap(panes.chat)
+        try await paneSend("hello", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
         plain.projectSpaceID = nil
         let plainMCP = try projectMCP(plain)
         let plainNames = await projectToolNames(plainMCP)
@@ -183,7 +185,8 @@ extension AgentPaneE2ETests {
         let outside = await projectCall(plainMCP, "list_threads")
         XCTAssertTrue(outside.isError)
 
-        let choice = try XCTUnwrap(await ProjectSpaces.availableChoice(.claude))
+        let found = await ProjectSpaces.availableChoice(.claude)
+        let choice = try XCTUnwrap(found)
         let lead = try XCTUnwrap(controller.addLead(choice, to: space.id))
         _ = await waitUntil(timeout: 8) { lead.phase == .ready }
         XCTAssertTrue(controller.addLead(choice, to: space.id) === lead, "a second Lead isn't started")
@@ -270,7 +273,9 @@ extension AgentPaneE2ETests {
         let handTo = try XCTUnwrap(menu.item(withIdentifier: "aere.menu.handTo")?.submenu)
         let claude = try XCTUnwrap(handTo.item(withIdentifier: "aere.menu.handTo.claude"))
         handTo.performActionForItem(at: handTo.index(of: claude))
-        _ = await waitUntil(timeout: 8) { panes.chats.count == 2 && panes.chats.last?.phase == .ready }
+        _ = await waitUntil(timeout: 8) {
+            panes.chats.count == 2 && panes.chats.last?.queuedMessages.isEmpty == true && (panes.chats.last?.entries.count ?? 0) >= 2
+        }
         let next = try XCTUnwrap(panes.chats.last)
         XCTAssertFalse(next === source)
         XCTAssertEqual(next.projectSpaceID, space.id)
