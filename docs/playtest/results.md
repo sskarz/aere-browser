@@ -49,11 +49,11 @@ Status legend:
 |---|---|---|
 | B1–B3, B6, B7 | COVERED | |
 | B4 | FIXED (#61) | Every title and every keyword runs its own command (tested for all AppCommands) |
-| B5 | GAP | `yt cats` needs Tab after `yt`; the inventory expects it directly |
+| B5 | BUILT (this PR) | `yt cats` makes "Search YouTube for cats" the first row, so Return searches the site; exact command titles/aliases still win, loose command matches come after (`CommandBarCommandsE2ETests+AddressBar`) |
 | B8 | GAP | Search suggestions are ON by default; the doc says off |
 | Edge `@claude` with Agents off | FIXED (#61) | Searches |
 | Edge `javascript:`, `data:`, long paste, IDN | COVERED | |
-| Edge | GAP | Words like "node.js" open as hosts rather than search |
+| Edge | BUILT (this PR) | `node.js`, `notes.txt` (not a real TLD per the public suffix list) and bare `readme.md` / `setup.py` (file-type TLDs) search; the address is one ↓ away and a visited site of that name opens first |
 | Edge | GAP | Loose "keyword + words" runs the command first (deliberate, per the code comment), and the exact keyword "github" beats a visited github.com |
 
 ### C. Pages
@@ -62,7 +62,8 @@ Status legend:
 |---|---|---|
 | C2–C13 | COVERED | |
 | C1 swipe feel | NEEDS-REAL-INPUT | |
-| Edge | GAP | HTTP Basic auth prompt missing; `beforeunload` prompt missing; the certificate card has only "Try Again"; the offline message is shown for connection-lost; zoom is allowed on `file://` and agent tabs; Reader, Inspector, Find and Zoom aren't Command Bar commands |
+| Edge | GAP | HTTP Basic auth prompt missing; `beforeunload` prompt missing; the certificate card has only "Try Again"; the offline message is shown for connection-lost; zoom is allowed on `file://` and agent tabs |
+| Edge (commands) | BUILT (this PR) | Reader, Find on Page, Zoom In, Zoom Out, Actual Size and Web Inspector are Command Bar commands, offered only with a web page in front (Reader only on an article) |
 
 ### D. Media
 

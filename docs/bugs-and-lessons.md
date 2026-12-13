@@ -5036,3 +5036,15 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
   project's settings and are still compiled with `-profile-generate` without it. Both scripts now run
   `tools/check-no-coverage.sh`, which fails the build if any Mach-O file in the app has a profile counters section.
   Lesson: check the shipped binary, not the build settings; a build setting in the project doesn't reach package targets.
+
+### Command Bar: file names opened as web addresses (2026-12-13, #1860)
+
+- **#1860 Typing `node.js`, `notes.txt` or `readme.md` in the Command Bar tried to open `https://node.js`.** `AddressResolver`
+  took any bare `name.word` whose last word was 2+ letters as a host, so file names and dotted words never reached the
+  search engine and failed as "server not found". Fix: the last word must be a real top-level domain on the public suffix
+  list's ICANN section (or a local-network name such as `.local` / `.corp` / `.test`), and a short list of TLDs that are
+  mostly file types (`.md`, `.py`, `.rs`, `.sh`, `.zip`, `.mov`, `.java`) is searched too when the word is bare. The
+  address stays one ↓ away ("Open https://readme.md"), a visited site of that name is History's top site and opens first,
+  and anything that says "address" (a scheme, `www.`, a path, a port) opens as before. Lesson: "looks like a host" needs a
+  list of what hosts can be, not a character test; when a real TLD collides with a common file type, decide by what the
+  person most likely meant and keep the other reading one key away. Tests: `CommandBarCommandsE2ETests+AddressBar.swift`.

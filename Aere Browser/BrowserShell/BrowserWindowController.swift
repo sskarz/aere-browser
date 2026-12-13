@@ -1691,18 +1691,34 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     var availableCommands: [AppCommand] {
         // (M12b) Incognito windows offer only the page commands (they save files but record nothing). (M13a) And
         // the window commands (mute, pinned URL, layout), which record no browsing.
-        let all = isIncognito ? AppCommand.pageCommands + AppCommand.windowCommands + [.checkForUpdates, .showLibrary]
+        let all = isIncognito ? AppCommand.pageCommands + AppCommand.windowCommands + AppCommand.pageToolCommands
+            + [.checkForUpdates, .showLibrary]
             : AppCommand.allCases.filter { $0 != .makeLiveFolder || discoveredFeedURL != nil }
         // (Easel canvas round) An Easel or a Note has no page: the commands about the page in front aren't offered.
         let offered = (hasNoPageSelected ? all.filter { !AppCommand.selectedPageCommands.contains($0) } : all)
             .filter { $0 != .lockPrivateWindows && ($0 != .previewUpdateCard || AereBuildIdentity.current.isDev) }
+            .filter { !AppCommand.pageToolCommands.contains($0) || pageToolIsAvailable($0) }
         // (Apps 2026-12-10) "Lock Private Windows" only while a private window is open and unlocked.
         return PrivateLockController.shared.hasUnlockedPrivateWindows ? offered + [.lockPrivateWindows] : offered
+    }
+
+    /// (2026-12-13) Reader, Find, Zoom and Web Inspector need a web page in front (not the start page, an Easel, a note or
+    /// the agent chat); Reader also needs the page to have an article. Web Inspector has no setting of its own: every page
+    /// is inspectable (`WebKitTab` sets `isInspectable`), so it follows the page.
+    func pageToolIsAvailable(_ command: AppCommand) -> Bool {
+        guard !hasNoPageSelected, let tab = selectedTab as? WebKitTab, !tab.isClosed else { return false }
+        return command != .reader || tab.state.isReaderAvailable
     }
 
     func run(_ command: AppCommand) {
         // (Apps 2026-12-10) A locked private window runs nothing but the lock itself.
         if privateLock.isLocked, command != .lockPrivateWindows { return }
+        // (2026-12-13) The page tools run exactly what their keys run.
+        if let shortcut = command.pageToolShortcut {
+            commandBar.dismiss()
+            if pageToolIsAvailable(command) { _ = perform(shortcut) } else { ignoredPageRequests += 1 }
+            return
+        }
         if hasNoPageSelected, AppCommand.selectedPageCommands.contains(command) {
             commandBar.dismiss()
             ignoredPageRequests += 1
@@ -1775,6 +1791,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         case .previewUpdateCard: if AereBuildIdentity.current.isDev { AereUpdateCenter.shared.startPreview() }
         case .newLiveFolder, .makeLiveFolder, .refreshLiveFolders, .markLiveFoldersRead: runLiveFolderCommand(command)
         case .newGitHubLiveFolder: Self.showNewGitHubLiveFolder(in: self)
+        case .reader, .findOnPage, .zoomIn, .zoomOut, .actualSize, .webInspector: break  // run above
         }
     }
 
