@@ -36,6 +36,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     private var agentChatShownTitle: String?
     /// (Review) Set as the window starts closing: an ended chat's agent tabs are not closed through it.
     private(set) var isClosingWindow = false
+    /// (Ask auto-submit) The running "Ask <provider>" send, if any (`AskAutoSubmit.swift`); one per window.
+    var askSubmitter: AskAutoSubmitter?
     /// True while the page card shows the agent chat (selecting anything else, by any path, ends it).
     var isShowingAgentChat: Bool { agentChatTabOpen && agentChatIsFront && agentChatFrontOver == selectedItemID }
     let commandBar = CommandBarController()
@@ -858,7 +860,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         if hasAgentPaneController, agentPaneController.handleEscape() { return true }
         // (M16d) A link preview card closes first.
         if linkPreviews.dismissOnEscape() { return true }
-        if dismissAskCopyCard() { return true }
+        if askCopyCardTakesEscape, dismissAskCopyCard() { return true }
         // (M16b) Esc stops a Tidy Tabs run.
         if tidy.isRunning {
             cancelTidy()
@@ -2861,6 +2863,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         isClosingWindow = true
         // (M18 Phase 5) The Agent pane's chat ends with its window (process, key, session; a watched page goes back).
         if hasAgentPaneController { agentPaneController.windowWillClose() }
+        askSubmitter?.cancel()
+        askSubmitter = nil
         downloadActivityBinding?.cancel()
         downloadActivityBinding = nil
         // (M15b) Extensions hear windows.onRemoved.

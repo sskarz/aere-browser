@@ -12,6 +12,9 @@
 #   tools/e2e.sh --slot 1 --real-import -only-testing:"Aere BrowserE2ETests/RealBrowserImportE2ETests"
 #                                                  opt-in import check against THIS Mac's real browser data (sets
 #                                                  TEST_RUNNER_AERE_REAL_IMPORT=1): read-only copies into /tmp, Dev build only
+#   tools/e2e.sh --slot 4 --real-ask -only-testing:"Aere BrowserE2ETests/RealAskProviderE2ETests"
+#                                                  opt-in "Ask <provider>" check against the providers' LIVE sites (sets
+#                                                  TEST_RUNNER_AERE_REAL_ASK=1): signed out, one harmless question each
 #   tools/e2e.sh --slot 5 --real-ai -only-testing:"Aere BrowserE2ETests/RealAIE2ETests"
 #                                                  opt-in check of Apple's REAL on-device model on this Mac (sets
 #                                                  TEST_RUNNER_AERE_REAL_AI=1): no download, no prompt, invented text only
@@ -49,6 +52,7 @@ cd "$ROOT"
 slot=""
 verbose=0
 real_sites=0
+real_ask=0
 real_import=0
 real_ai=0
 wait_minutes=0
@@ -66,6 +70,7 @@ while (( $# )); do
     --wait) wait_minutes=90; shift ;;
     --wait=*) wait_minutes="${1#--wait=}"; shift ;;
     --real-sites) real_sites=1; shift ;;
+    --real-ask) real_ask=1; shift ;;
     --real-import) real_import=1; shift ;;
     --real-ai) real_ai=1; shift ;;
     --build-only) build_only=1; shift ;;
@@ -304,6 +309,11 @@ base=(-skipPackagePluginValidation
 # --real-sites: the opt-in real-website tests (RealSitesE2ETests, RealSiteRenderingE2ETests) load public pages.
 # xcodebuild passes TEST_RUNNER_* variables to the test host as the same name without the prefix.
 (( real_sites )) && export TEST_RUNNER_AERE_REAL_SITES=1 && echo "    real sites: ON (TEST_RUNNER_AERE_REAL_SITES=1; read-only public websites)"
+
+# --real-ask: RealAskProviderE2ETests opens each "Ask <provider>" site (ChatGPT, Gemini, Claude, Perplexity, Copilot,
+# Mistral) in the throwaway signed-out test session and lets Aere send ONE short invented question to each; providers
+# that need an account must end in the sign-in wait. ASK-REAL lines; snapshots ask-<provider>.png.
+(( real_ask )) && export TEST_RUNNER_AERE_REAL_ASK=1 && echo "    real Ask providers: ON (TEST_RUNNER_AERE_REAL_ASK=1; one invented question to each provider's live site)"
 
 # --real-import: RealBrowserImportE2ETests copies (read-only) the real browsers' bookmark / history / session files
 # to /tmp/aere-real-import-<uuid>/ and imports from the copies into the test session's throwaway storage. It
