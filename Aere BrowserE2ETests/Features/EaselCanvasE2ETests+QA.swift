@@ -300,9 +300,9 @@ extension EaselCanvasE2ETests {
         let (browser, window, canvas) = try openEasel_QA()
         canvas.addText("z")
         window.layoutIfNeeded()
-        // Rebound: ⌘J zooms in; the old ⌘= does nothing to the Easel.
-        XCTAssertNil(bindings.bind(KeyCombo("j", [.command]), to: .zoomIn))
-        key_QA("j", keyCode: 38, in: window)
+        // Rebound: ⌘K zooms in; the old ⌘= does nothing to the Easel. (⌘K is free; ⌘J became "Show Tabs or Agents".)
+        XCTAssertNil(bindings.bind(KeyCombo("k", [.command]), to: .zoomIn))
+        key_QA("k", keyCode: 40, in: window)
         XCTAssertEqual(canvas.zoom, 1.1, accuracy: 0.001, "The custom zoom-in key zooms the Sketchbook")
         _ = driver.sendKeyEquivalent(characters: "=", modifierFlags: .command, keyCode: 24, in: window)
         XCTAssertEqual(canvas.zoom, 1.1, accuracy: 0.001, "The old key is free now")

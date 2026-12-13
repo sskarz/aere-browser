@@ -5238,6 +5238,85 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
   setting it carried reachable from somewhere that's always there. Tests:
   `AgentPaneE2ETests+ProjectSpaces.swift` `testTheNeedsYouPillShowsOnlyWhileSomethingWaits`.
 
+### Beta 26 review: imports, pinned-tab sign-in, agent-copy errors (2026-12-13, #1980–#1983)
+
+- **#1980 An import silently dropped real bookmarks.** `Workspace.importKey` was `PinnedHome.normalized`, which drops
+  the `#fragment` (right for a pinned tab's home, wrong for a bookmark), and `mergeImported` deduped against every row
+  in the folder, including rows the same import had just made. So `mail/u/0/#inbox` and `#sent`, or an app's `#/a` and
+  `#/b`, collided and the second vanished on a first import, uncounted. Fix: `importKey` keeps the fragment; a link is
+  skipped only against rows that were in the folder before the import started, once per such row (a multiset), and
+  each skip is counted. Lesson: a "same thing?" key borrowed from another feature carries that feature's idea of
+  sameness; dedupe only against what existed before the operation, or two real inputs become one.
+- **#1981 Imports merged folders by title.** Folders were reused with `folders[title.lowercased()]` and the top folder
+  with `pinnedFolder(named:)`, so two sibling source folders named "Work" became one (then the second's links were
+  "already there"), and a person's own "From Chrome" folder or a second bookmarks file's "Imported Bookmarks" was
+  merged into. Fix: `importedFolderOrigins` (meta `imported_folder_origins`) records which source made each folder and
+  where in that source (`work#0` / `work#1` path steps); only those are reused, and a new top folder takes a free name.
+  Each bookmarks file is its own source (`file/<path>`). `mergeImportedSpaces` also no longer reuses one Space for two
+  same-named entries. Lesson: reuse what you made by the id you recorded, never by a name anybody can also choose.
+- **#1982 A sign-in from a pinned tab finished inside Peek.** The pinned-tab rule sends a plain cross-site click to
+  Peek; a "Sign in with …" flow then redirected back to the pinned site inside the Peek, so the pinned tab stayed
+  signed out. Fix: a Peek opened by that rule for a sign-in start (the link names the pinned site as where to come back, e.g.
+  `redirect_uri`; `PeekSession.signInReturnSites`, so a Peek of an unrelated page whose own "Sign in with Google" goes
+  to the pinned Gmail tab's site is never taken) remembers the pinned tab's sites; a main-frame
+  GET back to one of them is cancelled before it is sent and loaded in the pinned tab
+  (`TabHost.tab(_:takesMainFrameNavigationTo:method:)`), a POST answered with a page makes the pinned tab load its
+  page again (a GET, not a reload) after the commit; the Peek closes and the tab is selected. Handing over at the policy decision, not after commit, keeps a
+  one-time code from being sent twice. Lesson: when you divert where a navigation starts, follow it to where it ends.
+- **#1983 A copy-remake failure blamed git and said "couldn't" twice.** Remake-only failures were thrown as
+  `Failure.git(...)`, whose description is "Git couldn't make the copy: …", and the pane prefixed "Couldn't make this
+  chat's own copy again: ", also carrying git's raw first line. Fix: `Failure.cannotRemakeHere` / `.remakeInProgress`
+  and `AgentWorktrees.remakeFailureMessage` (one plain sentence per cause; git's words to the log only). Lesson: an
+  error type's description is written for one context; a caller that adds its own lead-in must map causes, not concatenate.
+
+### Beta 26 review: safety fixes on page cards, suggestions and launchers (2026-12-13, #1990–#1994)
+
+- **#1990 A wrong HTTP sign-in password could be saved.** "Remember in Passwords" waited for "the next response for that
+  origin" through the navigation-response callback, which only sees page and frame loads. When the challenge came from
+  a page's `fetch` / XHR and the site answered the wrong password with 403 (not another 401, so no new challenge), the
+  waiting save stayed and the site's next 200 page saved the wrong login. Fix: the waiting save (`HTTPLoginSave`) holds
+  the challenged address; only the answer to that load (or its server redirect) below 400 saves it; any 400+ from the
+  site, a new challenge, or 60 s drops it; and "Remember" is offered only when the challenged address is a page or frame
+  load in flight (`recentLoadURLs`), never for a background request. Lesson: a deferred "save once it worked" must be
+  confirmed by the answer to the same request, through a channel that can see that answer; otherwise any later success
+  of the site confirms it. Tests: `PageSafetyE2ETests+BundleFixes.swift` `testWrongHTTPPasswordIsNeverSaved`.
+- **#1991 "Visit anyway" was offered for HSTS sites, and an exception covered every port of the host.** RFC 6797 §12.1
+  forbids clicking through a certificate error on a host that asked to always be visited securely, but WebKit doesn't
+  let apps read its HSTS list, so the card couldn't tell. Fix: Aere keeps its own (`StrictTransportHosts`): headers of
+  https page and frame responses, per profile, saved with the expiry (never for private windows), forgotten with the
+  site's data; the fully preloaded TLDs (.app .dev .page …) count too. Such a host's card shows the problem with a line
+  saying why and no button, `visitDespiteCertificate` refuses, and the trust callback won't answer an older exception.
+  `CertificateExceptions` is keyed by host and port. Lesson: when the engine hides a security fact you need, record it
+  yourself from what you can observe, and make every path that acts on it (button, method, challenge answer) check it,
+  not only the UI. Tests: `testStrictTransportHostsGetNoVisitAnyway`.
+- **#1992 Agent tasks typed in the Command Bar went to the search engine's suggestion address.** `SearchSuggestionPolicy`
+  judged "@claude fix the auth bug in login" a plain phrase and sent it while typing. Fix: a verdict `agentTask` for any
+  text starting with "@", whatever the Agents setting. Lesson: every new Command Bar mode that isn't a web search must
+  be excluded in the policy that decides what leaves the Mac, not only in the rows it draws. Tests:
+  `SearchSuggestionsE2ETests+AgentTasks.swift` `testAgentTasksAreNeverSentToTheSuggestionProvider`.
+- **#1993 Release web-app launchers carried test switches.** The v2 launcher script honoured `AERE_LAUNCHER_DIRS`,
+  `AERE_LAUNCHER_DRY_RUN` and `AERE_LAUNCHER_ASSUME_RUNNING` in every build. Fix: only Dev builds write them
+  (`WebAppLauncherWriter.writesTestHooks`); a Release build rewrites, once, a launcher that still names one. Lesson:
+  test hooks in a generated artefact ship with it; gate them on the build that writes it, and give old artefacts an
+  upgrade path. Tests: `WebAppsE2ETests+Launcher.swift`.
+- The content-blocking card's list note named servers and publishers ("uAssetsCDN, easylist.to, AdGuard, Peter Lowe");
+  it now says "from the public lists' publishers" (plain-language rule; `ContentBlockingE2ETests`).
+- **#1994 A woken tab whose restore was cancelled at its first decision turned the next form into a GET** (review of
+  #78). #78 ends a restore when the restored page commits, fails or finishes, or when the next real load starts after
+  the commit. A restore whose first main-frame decision isn't "allow" (⌘. right away, the agent gate, a Peek, a
+  download, an extension-page refusal) never reaches any of those, so `isRestoreLoadPending` stayed true: the person's
+  next main-frame POST was cancelled and loaded again as a GET (form data lost) and link cleaning / HTTPS-First ran with
+  `restoring: true`. Fix: while a restore is on its way, `WebKitTab` wraps the main-frame decision handler
+  (`restoreAwareDecisionHandler`): anything but `.allow` ends the restore, except the two cancels that carry it on
+  themselves (the #518 skip to the committed page, a privacy rewrite of the address); the person's own link or form
+  (`.linkActivated`, `.formSubmitted`) ends it at once and is never treated as the restore by `resendsForm`, the #518
+  skip or the privacy decision; an address the person types, or their Back / Forward, ends it too
+  (`endPendingRestoreForUsersNavigation`). Only before the restored page commits, so History still skips that page (#78). Lesson:
+  a state that "ends when the load starts / commits / fails / finishes" also needs an end for the load that never
+  starts; wrap the decision, not each cancel path. Tests: `ContentBlockingE2ETests+SiteLoadReliability.swift`
+  `testACancelledRestoreNeverTurnsTheNextFormIntoAGet` (a POST with its body right after the cancelled restore, then a
+  real click on a form's Send), with #78's two tests still passing.
+
 ## Decisions bundle: quit while asking, Private naming, intranet names (2026-12-13, #2000–#2009)
 
 ### 2000. ⌘Q during a "Leave this page?" was cancelled silently (2026-12-13, decision)

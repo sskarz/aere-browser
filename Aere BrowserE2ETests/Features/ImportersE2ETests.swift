@@ -212,4 +212,13 @@ final class ImportersE2ETests: AereE2ETestCase {
         try await scenario("Arc twice") { try await self.partArcTwiceReusesItsSpacesEvenRenamed() }
     }
 
+    /// (Beta 26 review) Imports never drop a real bookmark or merge folders they didn't make: fragments count
+    /// (`#inbox` / `#sent`), two sibling "Work" folders stay two, identical links in one folder are both kept, a
+    /// second bookmarks file gets its own folder, a person's own "From Chrome" folder is left alone, and importing
+    /// the same source again (also after a relaunch, or with its folder renamed) still adds nothing.
+    func testImportKeepsFragmentsSiblingFoldersAndOtherPeoplesFolders() async throws {
+        try await scenario("Fragments, sibling folders, two files") { try await self.partFragmentsSiblingFoldersAndTwoFiles() }
+        try await scenario("A person's own From Chrome") { try await self.partPersonsOwnFromChromeFolderIsLeftAlone() }
+    }
+
 }

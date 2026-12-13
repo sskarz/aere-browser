@@ -11,6 +11,8 @@
 //  • (2026-12-10 round 2) Pop-up answers: Forget This Site and a gone profile drop them. Privacy Report: Clear Browsing
 //    Data drops the profile's report for its range (whole days, 2026-12-13), Forget This Site the site's rows only, a
 //    gone profile its pending counts.
+//  • (Bundle fixes 2026-12-13) HSTS hosts (`StrictTransportHosts`): Forget This Site drops the site's, Clear Browsing
+//    Data the range's, a gone profile all of its own.
 //
 
 import Foundation
@@ -24,6 +26,8 @@ enum PrivacyHousekeeping {
         // (2026-12-10 round 2) The site's pop-up answers and its Privacy Report rows (as the page or the tracker).
         PopupSiteSettings.current.forgetSite(host, profileID: profileID)
         PrivacyReportRecorder.shared.forgetSite(host, profileID: profileID)
+        // (Bundle fixes 2026-12-13) What the site said about always being visited securely (HSTS).
+        StrictTransportHosts.current.forgetSite(host, profileID: profileID)
         OpenedNameAddresses.forgetSite(host, profileID: profileID)  // (Decisions 2026-12-13)
     }
 
@@ -35,6 +39,8 @@ enum PrivacyHousekeeping {
         // data. Pop-up answers stay, like Safari's per-website settings.
         // (Polish 2026-12-13) Only the range's days go; before, any range emptied the whole 30-day report.
         PrivacyReportRecorder.shared.clear(profileID: profileID, since: since)
+        // (Bundle fixes 2026-12-13) The HSTS hosts recorded in the range (a record of sites visited, like Chrome's).
+        StrictTransportHosts.current.clear(profileID: profileID, since: since)
     }
 
     /// A profile was deleted, or an incognito window's profile ended.
@@ -43,6 +49,7 @@ enum PrivacyHousekeeping {
         PrivacySiteSettings.current?.forgetProfile(profileID)
         PopupSiteSettings.current.forgetProfile(profileID)
         PrivacyReportRecorder.shared.forgetProfile(profileID)
+        StrictTransportHosts.current.forgetProfile(profileID)  // (Bundle fixes 2026-12-13)
         OpenedNameAddresses.forgetProfile(profileID)  // (Decisions 2026-12-13)
     }
 

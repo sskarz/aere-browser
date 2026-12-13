@@ -67,6 +67,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     private var titleBinding: ObservationLoop?
     /// The open Peek card, if any.
     private(set) var peek: PeekSession? { didSet { HandoffController.shared.selectionChanged(in: self) } }
+    /// (Beta 26 review) Times a Peek from a pinned tab handed a sign-in back to that tab (tests).
+    private(set) var pinnedTabSignInReturns = 0
     /// Find in page (⌘F); its bar is shown in the root view while open.
     let findSession = FindSession()
     /// (M16c) Summarise Page and Ask on Page: the open cards, the summary cache and the counters tests read
@@ -1371,7 +1373,29 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     }
 
     func workspace(_ workspace: Workspace, peekPinnedLink url: URL, from itemID: UUID) -> Bool {
-        showPeek(url, from: itemID)
+        guard showPeek(url, from: itemID), let session = peek else { return false }
+        // (Beta 26 review) A sign-in that ends back on the pinned tab's site finishes in the pinned tab.
+        let item = workspace.items[itemID]
+        session.returnSites = PeekSession.signInReturnSites(link: url, pinnedPages: [item?.url, item?.tab?.state.url])
+        session.onReturnToSource = { [weak self, weak session] url in
+            guard let self, let session, self.peek === session else { return false }
+            return self.returnPeekToPinnedTab(session, url: url)
+        }
+        return true
+    }
+
+    /// (Beta 26 review) The Peek closes, its pinned tab is selected and loads `url` (nil: its own page again, as a GET:
+    /// a reload could ask to resend a form). False when the pinned tab is gone (the Peek stays).
+    @discardableResult
+    func returnPeekToPinnedTab(_ session: PeekSession, url: URL?) -> Bool {
+        guard let id = session.sourceItemID, let item = workspace.items[id], item.kind == .tab,
+              let target = url ?? item.tab?.state.url ?? item.url else { return false }
+        dismissOverlay()
+        selectTab(id: id)
+        guard let tab = workspace.items[id]?.tab else { return false }
+        tab.load(target)
+        pinnedTabSignInReturns += 1
+        return true
     }
 
     func workspace(_ workspace: Workspace, linkHover url: URL?, modifiers: NSEvent.ModifierFlags, from itemID: UUID) {

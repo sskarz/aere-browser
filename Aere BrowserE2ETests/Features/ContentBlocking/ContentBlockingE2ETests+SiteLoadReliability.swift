@@ -115,4 +115,76 @@ extension ContentBlockingE2ETests {
         XCTAssertEqual(tab.state.title, "Signed In POST")
         XCTAssertEqual(tab.refusedRestoredFormResubmissions, 0)
     }
+
+    /// (Bundle fixes 2026-12-13, review of #78) A woken tab whose restore is cancelled at its first decision (⌘. right
+    /// away) never starts, commits, fails or finishes, so before the fix nothing ended the restore: the tab's next
+    /// main-frame POST was cancelled and sent again as a GET (the form data lost). Now the cancelled decision ends it, a
+    /// POST goes out as a POST with its body, and a form sent with a real click does too.
+    func testACancelledRestoreNeverTurnsTheNextFormIntoAGet() async throws {
+        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        let browser = try browser
+        fixtureServer.registerRoute("/reliability/form2") { _ in
+            .html("""
+            <!doctype html><html><head><meta charset="utf-8"><title>Form Two</title></head><body>
+            <form id="f" method="post" action="/reliability/posted2"><input name="user" value="someone">
+            <button id="go" type="submit" style="width:200px;height:60px">Send</button></form>
+            </body></html>
+            """)
+        }
+        fixtureServer.registerRoute("/reliability/posted2") { request in
+            .html("<!doctype html><html><head><title>Posted \(request.method)</title></head><body>ok</body></html>")
+        }
+        func posts() -> [LocalHTTPFixtureServer.RecordedRequest] {
+            fixtureServer.recordedRequests.filter { $0.path == "/reliability/posted2" }
+        }
+
+        let tab = try XCTUnwrap(browser.openTab(url: fixtureURL("/reliability/form2")) as? WebKitTab)
+        let shown = await waitUntil(timeout: 10) { tab.state.title == "Form Two" && !tab.state.isLoading }
+        XCTAssertTrue(shown)
+
+        // Sleep, wake, and stop at once: the restore's first decision is cancelled (no start, commit, fail or finish).
+        tab.hibernate()
+        tab.wake()
+        tab.stopLoading()
+        let ended = await waitUntil(timeout: 5) { tab.restoresEndedByDecision == 1 }
+        XCTAssertTrue(ended, "The cancelled first decision ended the restore (ended \(tab.restoresEndedByDecision))")
+        XCTAssertFalse(tab.restoreLoadIsPending)
+
+        // The tab's next main-frame POST goes out as a POST, with its body.
+        var request = URLRequest(url: fixtureURL("/reliability/posted2"))
+        request.httpMethod = "POST"
+        request.httpBody = Data("user=direct".utf8)
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        try webView(of: tab).load(request)
+        let direct = await waitUntil(timeout: 10) { tab.state.title.hasPrefix("Posted") && !tab.state.isLoading }
+        XCTAssertTrue(direct)
+        XCTAssertEqual(posts().map(\.method), ["POST"], "Not cancelled and sent again as a GET")
+        XCTAssertEqual(posts().first.map { String(decoding: $0.body, as: UTF8.self) }, "user=direct")
+        XCTAssertEqual(tab.refusedRestoredFormResubmissions, 0)
+
+        // The whole path once more as a person would: after a cancelled restore they open the page themselves (the
+        // typed address ends any restore still on its way) and send its form with a real click: a POST with its body.
+        // (A woken tab shows no page before its restore commits, so a click can't happen while one is pending.)
+        tab.load(fixtureURL("/reliability/form2"))
+        let again = await waitUntil(timeout: 10) { tab.state.title == "Form Two" && !tab.state.isLoading }
+        XCTAssertTrue(again)
+        tab.hibernate()
+        tab.wake()
+        tab.stopLoading()
+        let endedAgain = await waitUntil(timeout: 5) { tab.restoresEndedByDecision == 2 }
+        XCTAssertTrue(endedAgain)
+        tab.load(fixtureURL("/reliability/form2"))
+        let page = await waitUntil(timeout: 10) { tab.state.title == "Form Two" && !tab.state.isLoading }
+        XCTAssertTrue(page)
+        let web = try webView(of: tab)
+        window.makeFirstResponder(web)
+        let clicked = try await clickElement("#go", in: web)
+        XCTAssertTrue(clicked, "A real click on Send")
+        let sent = await waitUntil(timeout: 10) { posts().count == 2 && tab.state.title.hasPrefix("Posted") }
+        XCTAssertTrue(sent, "The click sent the form (\(posts().map(\.method)), '\(tab.state.title)')")
+        XCTAssertEqual(posts().map(\.method), ["POST", "POST"])
+        XCTAssertEqual(posts().last.map { String(decoding: $0.body, as: UTF8.self) }, "user=someone")
+        XCTAssertEqual(tab.state.title, "Posted POST")
+        XCTAssertEqual(tab.refusedRestoredFormResubmissions, 0)
+    }
 }

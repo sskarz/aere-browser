@@ -447,7 +447,7 @@ final class PageSafetyE2ETests: AereE2ETestCase {
 
     // MARK: Helpers
 
-    private var passwordManager: PasswordManager {
+    var passwordManager: PasswordManager {
         get throws { try XCTUnwrap(AereAppController.shared.passwords, "Expected the password manager") }
     }
 
@@ -468,7 +468,7 @@ final class PageSafetyE2ETests: AereE2ETestCase {
     }
 
     /// Clicks the field with `identifier`, selects what it holds and types `text` key by key (empty: clears it).
-    private func typeInto(_ identifier: String, _ text: String, in window: NSWindow) throws {
+    func typeInto(_ identifier: String, _ text: String, in window: NSWindow) throws {
         try realPress(identifier, in: window)
         let field = try XCTUnwrap(driver.findView(identifier: identifier, in: window) as? NSTextField)
         if window.firstResponder !== field.currentEditor() { window.makeFirstResponder(field) }
@@ -497,7 +497,7 @@ final class PageSafetyE2ETests: AereE2ETestCase {
         XCTAssertTrue(typed)
     }
 
-    private func registerAuthRoutes() {
+    func registerAuthRoutes() {
         let expected = "Basic " + Data("alice:Fake-pass-1".utf8).base64EncodedString()
         fixtureServer.registerRoute("/auth") { request in
             if request.headers["authorization"] == expected {

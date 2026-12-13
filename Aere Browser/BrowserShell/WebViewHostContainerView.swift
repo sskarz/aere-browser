@@ -871,8 +871,10 @@ final class TabPaneView: FlippedView {
                 TabNoticeView.DisclosureSpec(
                     show: .init(title: "Show details", identifier: "aere.certificateDetailsButton"),
                     hideTitle: "Hide details", text: problem.detailText, textIdentifier: "aere.certificateDetails",
-                    // A withdrawn (revoked) certificate has no way past it.
-                    action: isAgentTab || problem.reason == .revoked ? nil : .init(title: "Visit anyway (not safe)",
+                    // A withdrawn (revoked) certificate has no way past it, nor (Bundle fixes 2026-12-13) a site that
+                    // asks to always be visited securely (HSTS; its details end with the line saying why).
+                    action: isAgentTab || problem.reason == .revoked || problem.isStrictTransport
+                        ? nil : .init(title: "Visit anyway (not safe)",
                                                      identifier: "aere.certificateVisitAnywayButton"))
             }
             view = TabNoticeView(content: .init(
