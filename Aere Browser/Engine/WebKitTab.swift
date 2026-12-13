@@ -125,7 +125,11 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     /// (Pages 2026-12-13) HTTP sign-in (WebKitTab+Challenges): challenges waiting while a saved login is looked up, a
     /// "Remember in Passwords" login waiting for the site's answer, the user name typed per protection space.
     var httpAuthLookup: (key: String, waiting: [(HTTPAuthPrompt.Answer) -> Void])?
-    var pendingHTTPLoginSave: (key: String, origin: String, username: String, password: String)?
+    var pendingHTTPLoginSave: HTTPLoginSave?
+    /// (Bundle fixes 2026-12-13) The last page and frame load addresses (and which of them were server redirects): a
+    /// challenge for one of them may offer "Remember in Passwords" (its answer reaches the navigation delegate).
+    var recentLoadURLs: [URL] = []
+    var redirectedLoadURLs: [URL] = []
     var lastHTTPAuthUsername: [String: String] = [:]
     /// Protection spaces the person cancelled: answered like Cancel until they load something themselves.
     var cancelledHTTPAuthSpaces: Set<String> = []
@@ -1180,6 +1184,9 @@ final class WebKitTab: NSObject, BrowserTabHandle {
 extension WebKitTab: WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+        // (Bundle fixes 2026-12-13) A page or frame load (HTTP sign-in: `noteLoadForHTTPAuth`).
+        noteLoadForHTTPAuth(navigationAction.request.url)
+        if AgentNavigationHooks.isRedirect(navigationAction) { noteRedirectForHTTPAuth(navigationAction.request.url) }
         // (M18) An agent-controlled tab asks Agents/Sessions' gate first (every frame, every redirect); other tabs
         // go straight on.
         if AgentNavigationHooks.applies(to: self) {
@@ -1484,6 +1491,9 @@ extension WebKitTab: WKNavigationDelegate {
     /// (M18) A server redirect of an agent-controlled tab's main frame that WebKit didn't put through the policy
     /// callback (`_isRedirect`) is asked here; a refusal stops the load.
     func webView(_ webView: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!) {
+        // (Bundle fixes 2026-12-13) The main frame's redirect target is part of the same load (HTTP sign-in).
+        noteLoadForHTTPAuth(webView.url)
+        noteRedirectForHTTPAuth(webView.url)
         guard AgentNavigationHooks.applies(to: self) else { return }
         let url = webView.url
         if let url, url == lastGatedRedirectURL { return }
@@ -1502,6 +1512,8 @@ extension WebKitTab: WKNavigationDelegate {
         if !navigationResponse.canShowMIMEType { return decisionHandler(.download) }
         // (Pages 2026-12-13) A "Remember in Passwords" sign-in is saved once the site answers with anything but 401.
         noteResponseForHTTPLogin(navigationResponse.response)
+        // (Bundle fixes 2026-12-13) A page or frame that asks to always be visited securely (HSTS).
+        noteStrictTransport(navigationResponse.response)
         if navigationResponse.isForMainFrame {
             // (M12e) The next document's Notification.permission, before it starts.
             prepareNotificationShim(for: navigationResponse.response.url)
@@ -1567,7 +1579,7 @@ extension WebKitTab: WKNavigationDelegate {
         abandonHTTPAuth()
         let committed = webView.url
         state.usesCertificateException = committed?.scheme?.lowercased() == "https"
-            && CertificateExceptions.hasException(profileID: profile.id, host: committed?.host())
+            && CertificateExceptions.hasException(profileID: profile.id, host: committed?.host(), port: committed?.port)
         // (Ink Nudge) A back / forward swipe's snapshot waits for this page.
         let commitWaiters = self.commitWaiters
         self.commitWaiters.removeAll()
@@ -1669,22 +1681,41 @@ extension WebKitTab: WKNavigationDelegate {
               let host = failure.failingURL?.host(), !host.isEmpty else { return }
         certificateChecks += 1
         let box = SendableTrust(trust: trust)
+        let port = failure.failingURL?.port ?? 443
         Task { [weak self] in
-            guard let problem = await CertificateInspector.inspect(box, host: host) else { return }
+            guard var problem = await CertificateInspector.inspect(box, host: host) else { return }
             guard let self, !self.isClosed, var shown = self.state.navigationFailure,
                   shown.failingURL == failure.failingURL, shown.code == failure.code else { return }
+            // (Bundle fixes 2026-12-13) Exceptions are per port; an HSTS host gets no "Visit anyway".
+            problem.port = port
+            problem.isStrictTransport = StrictTransportHosts.current.isStrict(host: host, profileID: self.profile.id)
             shown.certificate = problem
             self.state.navigationFailure = shown
         }
     }
 
     /// (Pages 2026-12-13) "Visit anyway (not safe)": this host's certificate (exactly the one shown) is accepted in this
-    /// profile until Aere quits, and the page loads again. Never for an agent's tab.
-    func visitDespiteCertificate() {
+    /// profile on this port until Aere quits, and the page loads again. Never for an agent's tab, a withdrawn certificate
+    /// or (Bundle fixes 2026-12-13) a host that must always be visited securely (HSTS, checked again here). Returns
+    /// whether it went ahead.
+    @discardableResult
+    func visitDespiteCertificate() -> Bool {
         guard !isAgentControlled, let failure = state.navigationFailure, let problem = failure.certificate,
-              let url = failure.failingURL else { return }
-        CertificateExceptions.allow(profileID: profile.id, host: problem.host, leafSHA256: problem.leafSHA256)
+              let url = failure.failingURL, problem.reason != .revoked, !problem.isStrictTransport,
+              !StrictTransportHosts.current.isStrict(host: problem.host, profileID: profile.id) else { return false }
+        CertificateExceptions.allow(profileID: profile.id, host: problem.host, port: url.port ?? problem.port,
+                                    leafSHA256: problem.leafSHA256)
         load(url)
+        return true
+    }
+
+    /// (Bundle fixes 2026-12-13) Records an https response's `Strict-Transport-Security` header, unless the connection
+    /// was one the person accepted despite its certificate (RFC 6797 §8.1: a header over a bad connection is ignored).
+    private func noteStrictTransport(_ response: URLResponse) {
+        guard let http = response as? HTTPURLResponse, let url = http.url, url.scheme?.lowercased() == "https",
+              let header = http.value(forHTTPHeaderField: "Strict-Transport-Security"),
+              !CertificateExceptions.hasException(profileID: profile.id, host: url.host(), port: url.port) else { return }
+        StrictTransportHosts.current.record(header: header, for: url, profileID: profile.id, persistent: !profile.isIncognito)
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

@@ -52,7 +52,7 @@ Rules for every tester
 | B5 | Site search keyword (e.g. `yt cats`) | First row "Search YouTube for cats"; Return searches that site (no Tab). `yt` alone still offers Press Tab |
 | B6 | Command Bar answers about your tabs / History (AI on) | Lists matching tabs/history, never invents |
 | B7 | ⇧⌘C copy URL; ⌘L then Escape | Copies; Escape restores the old URL |
-| B8 | Search suggestions setting off/on | On by default (decided 2026-12-13); off sends nothing; on shows engine suggestions |
+| B8 | Search suggestions setting off/on; type `@claude fix the auth bug` | On by default (decided 2026-12-13); off sends nothing; on shows engine suggestions; an `@` agent task is never sent to the engine |
 | Edge | `javascript:alert(1)`, `data:` URL, `about:blank`, `chrome://`, 5,000-char paste, only spaces, Unicode IDN (`xn--`), `http://` site | Safe: no JS runs from the bar; long input doesn't freeze |
 | Edge | Type fast then Return before suggestions arrive | Goes where you typed, not a stale suggestion |
 | Edge | `node.js`, `readme.md`, `setup.py`, `foo.unknownword`; then `example.com`, `x.ai`, `localhost:3000`, `www.readme.md`, `readme.md/` | The first four search, with "Open https://…" one ↓ away; the rest open. A visited `readme.md` opens first |
@@ -77,9 +77,9 @@ Rules for every tester
 | C13 | Link preview (⇧-hover) | Preview card; Escape closes |
 | C14 | ⌘T and type Reader, Find on Page, Zoom In, Zoom Out, Actual Size, Web Inspector | Each runs like its key; none is offered on the start page, a Sketchbook or a note; Reader only on an article |
 | Edge | Pages with pop-ups (block & notify), downloads triggered by JS, `beforeunload` prompt, auth dialog (HTTP basic), self-signed cert, 404, DNS failure, offline | Each shows a clear Aere notice, no hang |
-| C14 | Site asking for a login (HTTP Basic, e.g. a router page): wrong password, right password with "Remember in Passwords", Cancel; come back later | Sheet on the tab names the host (warning on http); "That didn't work" after a wrong one, stops after 3; Cancel shows the site's 401 page; the saved login is typed in next time |
+| C14 | Site asking for a login (HTTP Basic, e.g. a router page): wrong password, right password with "Remember in Passwords", Cancel; come back later | Sheet on the tab names the host (warning on http); "That didn't work" after a wrong one, stops after 3; Cancel shows the site's 401 page; the saved login is typed in next time; a wrong password answered with 403 is never saved, and a page's background request's sheet has no Remember |
 | C15 | Type in a form on a page that warns before leaving, then ⌘W / ⌘R / type another address / close the window / quit | "Leave this page?" on that tab; Stay keeps everything, Leave goes on; an untouched page never asks |
-| C16 | Self-signed or expired https site: Show details, Visit anyway (not safe); quit and come back | Details say the problem in plain words, the issuer and the expiry; the page opens with "Not secure" in the address bar, until quit |
+| C16 | Self-signed or expired https site: Show details, Visit anyway (not safe); quit and come back | Details say the problem in plain words, the issuer and the expiry; the page opens with "Not secure" in the address bar, until quit, for that host and port only. A site that sent HSTS (or under .app / .dev / .page …) shows the problem but no Visit anyway, with a line saying why |
 | C17 | Wi-Fi off, then a server that drops the connection | "You're offline" vs "The connection was lost", both with Try Again |
 | Edge | Swipe back on a page with no history; swipe mid-load; swipe in split view | No blank page, no crash |
 
@@ -163,7 +163,7 @@ Rules for every tester
 | # | Do | Expect |
 |---|---|---|
 | J1 | Install an extension from Chrome Web Store ("Add to Aere"), use it, toolbar pill, remove | Works end to end |
-| J2 | Add to Dock (web app), open from Dock, Manage Web Apps, remove | Own window, slim strip; the Dock launcher opens the installed Aere (/Applications first), never a build in DerivedData or /tmp |
+| J2 | Add to Dock (web app), open from Dock, Manage Web Apps, remove | Own window, slim strip; the Dock launcher opens the installed Aere (/Applications first), never a build in DerivedData or /tmp; a Release launcher's script has no test switches |
 | J3 | Flight Paths: route links from another app by rule | Opens in chosen Space/Little window |
 | J4 | Default browser setting, open a link from Mail/Notes | Opens in Aere per Flight Paths |
 | J5 | Handoff / Share menu / Services | Works or not offered |

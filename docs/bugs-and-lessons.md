@@ -5268,3 +5268,36 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
   chat's own copy again: ", also carrying git's raw first line. Fix: `Failure.cannotRemakeHere` / `.remakeInProgress`
   and `AgentWorktrees.remakeFailureMessage` (one plain sentence per cause; git's words to the log only). Lesson: an
   error type's description is written for one context; a caller that adds its own lead-in must map causes, not concatenate.
+
+### Beta 26 review: safety fixes on page cards, suggestions and launchers (2026-12-13, #1990–#1993)
+
+- **#1990 A wrong HTTP sign-in password could be saved.** "Remember in Passwords" waited for "the next response for that
+  origin" through the navigation-response callback, which only sees page and frame loads. When the challenge came from
+  a page's `fetch` / XHR and the site answered the wrong password with 403 (not another 401, so no new challenge), the
+  waiting save stayed and the site's next 200 page saved the wrong login. Fix: the waiting save (`HTTPLoginSave`) holds
+  the challenged address; only the answer to that load (or its server redirect) below 400 saves it; any 400+ from the
+  site, a new challenge, or 60 s drops it; and "Remember" is offered only when the challenged address is a page or frame
+  load in flight (`recentLoadURLs`), never for a background request. Lesson: a deferred "save once it worked" must be
+  confirmed by the answer to the same request, through a channel that can see that answer; otherwise any later success
+  of the site confirms it. Tests: `PageSafetyE2ETests+BundleFixes.swift` `testWrongHTTPPasswordIsNeverSaved`.
+- **#1991 "Visit anyway" was offered for HSTS sites, and an exception covered every port of the host.** RFC 6797 §12.1
+  forbids clicking through a certificate error on a host that asked to always be visited securely, but WebKit doesn't
+  let apps read its HSTS list, so the card couldn't tell. Fix: Aere keeps its own (`StrictTransportHosts`): headers of
+  https page and frame responses, per profile, saved with the expiry (never for private windows), forgotten with the
+  site's data; the fully preloaded TLDs (.app .dev .page …) count too. Such a host's card shows the problem with a line
+  saying why and no button, `visitDespiteCertificate` refuses, and the trust callback won't answer an older exception.
+  `CertificateExceptions` is keyed by host and port. Lesson: when the engine hides a security fact you need, record it
+  yourself from what you can observe, and make every path that acts on it (button, method, challenge answer) check it,
+  not only the UI. Tests: `testStrictTransportHostsGetNoVisitAnyway`.
+- **#1992 Agent tasks typed in the Command Bar went to the search engine's suggestion address.** `SearchSuggestionPolicy`
+  judged "@claude fix the auth bug in login" a plain phrase and sent it while typing. Fix: a verdict `agentTask` for any
+  text starting with "@", whatever the Agents setting. Lesson: every new Command Bar mode that isn't a web search must
+  be excluded in the policy that decides what leaves the Mac, not only in the rows it draws. Tests:
+  `SearchSuggestionsE2ETests+AgentTasks.swift` `testAgentTasksAreNeverSentToTheSuggestionProvider`.
+- **#1993 Release web-app launchers carried test switches.** The v2 launcher script honoured `AERE_LAUNCHER_DIRS`,
+  `AERE_LAUNCHER_DRY_RUN` and `AERE_LAUNCHER_ASSUME_RUNNING` in every build. Fix: only Dev builds write them
+  (`WebAppLauncherWriter.writesTestHooks`); a Release build rewrites, once, a launcher that still names one. Lesson:
+  test hooks in a generated artefact ship with it; gate them on the build that writes it, and give old artefacts an
+  upgrade path. Tests: `WebAppsE2ETests+Launcher.swift`.
+- The content-blocking card's list note named servers and publishers ("uAssetsCDN, easylist.to, AdGuard, Peter Lowe");
+  it now says "from the public lists' publishers" (plain-language rule; `ContentBlockingE2ETests`).

@@ -10,6 +10,10 @@
 //  • `CertificateExceptions`: the hosts the user chose to visit anyway, per profile, in memory only (gone at quit),
 //    each tied to the exact certificate they saw: a different certificate for the same host asks again. Never for an
 //    agent-controlled tab. `WebKitTab`'s server-trust challenge answers `URLCredential(trust:)` only for these.
+//  • (Bundle fixes 2026-12-13) Exceptions are per host AND port (another port is another server). A host that must
+//    always be visited securely (HSTS: it said so, or its top-level domain is preloaded; `StrictTransportHosts`) gets
+//    no "Visit anyway" (RFC 6797 §12.1): the card says why, `visitDespiteCertificate` refuses, and an exception made
+//    before the host said so is no longer answered.
 //
 
 import CryptoKit
@@ -37,12 +41,19 @@ nonisolated struct CertificateProblem: Equatable, Sendable {
 
     var host: String
     var reason: Reason
+    /// (Bundle fixes 2026-12-13) The port of the failed address (443 when it names none): exceptions are per port.
+    var port: Int = 443
+    /// (Bundle fixes 2026-12-13) The host must always be visited securely (HSTS): no way past the warning.
+    var isStrictTransport = false
     /// Who issued it ("Let's Encrypt", or the site's own name for a self-signed one).
     var issuer: String
     var validFrom: Date?
     var validUntil: Date?
     /// SHA-256 of the leaf certificate (DER), hex: "Visit anyway" holds for this certificate only.
     var leafSHA256: String
+
+    /// (Bundle fixes 2026-12-13) Why an HSTS host's card has no "Visit anyway".
+    static let strictTransportNote = "This site asks to always be visited securely, so Aere can't let you continue."
 
     /// The details block of the card, one fact per line.
     var detailText: String {
@@ -54,6 +65,7 @@ nonisolated struct CertificateProblem: Equatable, Sendable {
         if reason == .notYetValid, let validFrom {
             lines.append("Valid from: \(validFrom.formatted(date: .abbreviated, time: .omitted))")
         }
+        if isStrictTransport { lines.append("\n" + Self.strictTransportNote) }
         return lines.joined(separator: "\n")
     }
 }
@@ -138,24 +150,30 @@ nonisolated enum CertificateInspector {
     }
 }
 
-/// Hosts whose bad certificate the user accepted ("Visit anyway"), per profile, for this run of Aere only.
+/// Hosts (and ports) whose bad certificate the user accepted ("Visit anyway"), per profile, for this run of Aere only.
 @MainActor
 enum CertificateExceptions {
-    /// profile → host (lower-case) → leaf certificate hashes accepted for it.
+    /// profile → "host:port" (lower-case host) → leaf certificate hashes accepted for it.
     private static var allowed: [UUID: [String: Set<String>]] = [:]
 
-    static func allow(profileID: UUID, host: String, leafSHA256: String) {
-        allowed[profileID, default: [:]][host.lowercased(), default: []].insert(leafSHA256)
+    /// The key of a host and port (no port, or 0: https's 443).
+    static func key(host: String, port: Int?) -> String {
+        let port = port.flatMap { $0 > 0 ? $0 : nil } ?? 443
+        return "\(host.lowercased()):\(port)"
     }
 
-    static func isAllowed(profileID: UUID, host: String, leafSHA256: String) -> Bool {
-        allowed[profileID]?[host.lowercased()]?.contains(leafSHA256) == true
+    static func allow(profileID: UUID, host: String, port: Int?, leafSHA256: String) {
+        allowed[profileID, default: [:]][key(host: host, port: port), default: []].insert(leafSHA256)
     }
 
-    /// The host has an accepted certificate in this profile (the address bar's "Not secure").
-    static func hasException(profileID: UUID, host: String?) -> Bool {
+    static func isAllowed(profileID: UUID, host: String, port: Int?, leafSHA256: String) -> Bool {
+        allowed[profileID]?[key(host: host, port: port)]?.contains(leafSHA256) == true
+    }
+
+    /// The host and port have an accepted certificate in this profile (the address bar's "Not secure").
+    static func hasException(profileID: UUID, host: String?, port: Int?) -> Bool {
         guard let host, !host.isEmpty else { return false }
-        return !(allowed[profileID]?[host.lowercased()]?.isEmpty ?? true)
+        return !(allowed[profileID]?[key(host: host, port: port)]?.isEmpty ?? true)
     }
 
     /// A profile (a private window's) went away.
@@ -164,12 +182,15 @@ enum CertificateExceptions {
     /// Tests: every exception goes, as at quit.
     static func removeAll() { allowed.removeAll() }
 
-    /// The credential for a server-trust challenge: only for an accepted host whose certificate is the one accepted.
+    /// The credential for a server-trust challenge: only for an accepted host and port whose certificate is the one
+    /// accepted, and never for a host that must always be visited securely (it may have said so after the click).
     static func credential(for challenge: URLAuthenticationChallenge, profileID: UUID) -> URLCredential? {
-        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
-              let trust = challenge.protectionSpace.serverTrust,
+        let space = challenge.protectionSpace
+        guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+              let trust = space.serverTrust,
               let hash = CertificateInspector.leafHash(of: trust),
-              isAllowed(profileID: profileID, host: challenge.protectionSpace.host, leafSHA256: hash) else { return nil }
+              isAllowed(profileID: profileID, host: space.host, port: space.port, leafSHA256: hash),
+              !StrictTransportHosts.current.isStrict(host: space.host, profileID: profileID) else { return nil }
         return URLCredential(trust: trust)
     }
 }
