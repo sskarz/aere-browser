@@ -245,6 +245,7 @@ final class SitePermissionsCard: OverlayCardView {
                              action: #selector(forgetClicked))
         forgetButton.setAccessibilityValue("")
         forgetButton.isHidden = true
+        blockerLabel.identifier = NSUserInterfaceItemIdentifier("aere.contentBlockerLabel")
         [emptyLabel, blockerToggle, blockerLabel, forgetButton].forEach(addSubview)
         setBlocking(isOn: nil)
     }
@@ -267,11 +268,18 @@ final class SitePermissionsCard: OverlayCardView {
         needsLayout = true
     }
 
-    /// Shows the content-blocking switch (nil hides it).
-    func setBlocking(isOn: Bool?) {
+    /// Shows the content-blocking switch (nil hides it). (Play-test 2026-12-13) `offInSpace`: blocking is off for the
+    /// whole Space, so nothing is blocked on this site whatever its answer: the switch shows off, can't be changed
+    /// here and says why (before, it showed the site's answer, ticked, while ads loaded).
+    func setBlocking(isOn: Bool?, offInSpace: Bool = false) {
         blockerToggle.isHidden = isOn == nil
         blockerLabel.isHidden = isOn == nil
-        if let isOn { blockerToggle.isOn = isOn }
+        if let isOn { blockerToggle.isOn = isOn && !offInSpace }
+        blockerToggle.isEnabled = !offInSpace
+        blockerToggle.alphaValue = offInSpace ? 0.45 : 1
+        blockerLabel.stringValue = offInSpace ? "Ad blocking is off in this Space" : "Block ads and trackers"
+        blockerLabel.textColor = (offInSpace ? AereTheme.Swatch.inkSecondary : AereTheme.Swatch.ink).nsColor
+        blockerToggle.setAccessibilityHelp(offInSpace ? "Ad blocking is off in this Space. Turn it on in Settings." : nil)
         needsLayout = true
     }
 
