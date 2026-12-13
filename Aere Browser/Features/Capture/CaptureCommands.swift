@@ -281,7 +281,7 @@ extension BrowserWindowController {
         }
         if destination == .easel, isIncognito {
             AereSound.beep()
-            finishCapture(.refused(.failed("Incognito windows have no Sketchbooks.")))
+            finishCapture(.refused(.failed("Private windows have no Sketchbooks.")))
             return nil
         }
         // A result card of the last capture goes first; another card closes (the picker is not a card).
@@ -545,7 +545,7 @@ extension BrowserWindowController {
         guard let picture = given ?? capture.picture else { return }
         guard !isIncognito else {
             AereSound.beep()
-            refuseCapture("Incognito windows have no Sketchbooks.")
+            refuseCapture("Private windows have no Sketchbooks.")
             return
         }
         let easelID: UUID

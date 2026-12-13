@@ -1422,9 +1422,22 @@ final class AereAppDelegate: NSObject, NSApplicationDelegate {
     /// (Pages 2026-12-13) Pages with a `beforeunload` handler may ask before Aere quits ("Leave this page?").
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let controller = AereAppController.shared
-        guard !controller.launchOptions.isXCTestHost else { return .terminateNow }
+        guard !controller.launchOptions.isXCTestHost else {
+            // (Decisions 2026-12-13) A test pressing ⌘Q gets the answer AppKit would have; the test host never quits.
+            guard let hook = Self.quitAnswersForTests else { return .terminateNow }
+            switch controller.askPagesBeforeQuitting(reply: hook) {
+            case .terminateNow: hook(true)
+            case .terminateLater: break
+            default: hook(false)
+            }
+            return .terminateCancel
+        }
         return controller.askPagesBeforeQuitting { allowed in sender.reply(toApplicationShouldTerminate: allowed) }
     }
+
+    /// (Decisions 2026-12-13) Tests only: set, a real ⌘Q under the test host asks the pages as a quit does and hands the
+    /// answer here (true: Aere would quit) instead of quitting.
+    static var quitAnswersForTests: (@MainActor (Bool) -> Void)?
 
     func applicationWillTerminate(_ notification: Notification) {
         AereAppController.shared.prepareForTermination()
@@ -1498,7 +1511,7 @@ struct BrowserCommands: Commands {
                 .disabled(NotesMenuModel.shared.isIncognito)
             Button("New Window") { AereAppController.shared.openBrowserWindow() }
                 .keyboardShortcut(key(.newWindow))
-            Button("New Incognito Window") { perform(.newIncognitoWindow) }
+            Button("New Private Window") { perform(.newIncognitoWindow) }
                 .keyboardShortcut(key(.newIncognitoWindow))
             Button("New Paper Plane Window") { perform(.newLittleArc) }
                 .keyboardShortcut(key(.newLittleArc))

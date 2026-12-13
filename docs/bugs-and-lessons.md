@@ -5189,3 +5189,21 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
   status badge whose zero state still looks like a call to action is a false alarm; hide it at zero, and keep any
   setting it carried reachable from somewhere that's always there. Tests:
   `AgentPaneE2ETests+ProjectSpaces.swift` `testTheNeedsYouPillShowsOnlyWhileSomethingWaits`.
+
+## Decisions bundle: quit while asking, Private naming, intranet names (2026-12-13, #2000–#2009)
+
+### 2000. ⌘Q during a "Leave this page?" was cancelled silently (2026-12-13, decision)
+- **Area:** Pages / app lifecycle
+- **Symptom:** With a tab's "Leave this page?" already on screen (from ⌘W, a window close or ⌘R), ⌘Q did nothing: the quit was cancelled at once and nobody was told why. Worse, after ⌘R the quit's own `_tryClose` request could time out after 3 s and let Aere quit with the question still showing.
+- **Root Cause:** `LeavePageGate.ask` treated "this tab already has a close request" as Stay (`requestClose` returned false → `completion(false)`), and didn't know about a question that came from reload / navigation (no close request behind it), so it asked the page again through `_tryClose`, which the blocked page couldn't answer before the timeout.
+- **Files / Symbols:** `Engine/WebKitTab+BeforeUnload.swift` (`TabCloseRequest.join`, `revealAll`, `WebKitTab.joinPendingLeaveQuestion`, `LeavePageGate.ask`), `WebKitTab.leaveAnswerWaiters`, `AereAppDelegate.quitAnswersForTests`.
+- **Fix / Mitigation:** A quit (or window close) that reaches a tab already asking joins that question: the tab and its window come forward, and the person's answer answers both (Leave: the ⌘W still closes the tab and the quit asks the next page; Stay: both stop). A question that goes without an answer (tab closed, page crashed) lets the quit go on; a hung page still times out. Lesson: a second caller of a one-at-a-time question should wait for the answer, not read "busy" as "no".
+- **Verification:** `PageSafetyE2ETests/testQuitWhileLeavePageQuestionIsShowing` (real ⌘Q through the menu bar, real clicks on Leave / Stay); `testLeavePagePrompt` unchanged.
+
+### 2001. A visited intranet name only opened first if History answered before Return (2026-12-13, decision)
+- **Area:** Command Bar
+- **Symptom (avoided):** `jira.acme` is searched first (#70); a visited one becomes the first row only through History's top site, which arrives off the main thread a few milliseconds after the keystroke, so a quick Return searched instead, and a name whose Open row was chosen but never finished loading was never offered.
+- **Root Cause:** "Opened before" was only knowable from the asynchronous History search.
+- **Files / Symbols:** `Features/CommandBar/OpenedNameAddresses.swift`, `CommandBarSuggestion.suggestions(…, openedName:)`, `CommandBarController.openedNameProvider`, `BrowserWindowController.commit`, `Workspace.tabDidFinishNavigation` / `clearBrowsingData`, `PrivacyHousekeeping`.
+- **Fix / Mitigation:** A small synchronous per-profile list of opened names (origins, in the app's defaults), consulted when the rows are built; never written or read in private windows; cleared with History, Forget This Site and a deleted profile. Lesson: when Return must act on "seen before", keep that fact where the first render can read it.
+- **Verification:** `CommandBarCommandsE2ETests/testOpenedIntranetNameOpensFirstPerProfileAndIsForgotten`, `testIntranetNamesSearchFirstUntilOpenedThenOpenFirst`.

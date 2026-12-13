@@ -299,6 +299,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         commandBar.agentsAvailableProvider = { [weak self] in self?.isIncognito == false && AereSettings.shared.agentsEnabled }
         // (Apps 2026-12-10) Search suggestions never leave an incognito window.
         commandBar.webSuggestionsAllowed = { [weak self] in self?.isIncognito == false }
+        // (Decisions 2026-12-13) Names like `jira.acme` this profile opened before open first (never in a private window).
+        if !workspace.isIncognito {
+            commandBar.openedNameProvider = { [weak self] text in
+                guard let self else { return nil }
+                return OpenedNameAddresses.address(for: text, profileID: self.currentSpace.profileID)
+            }
+        }
         // (Apps 2026-12-10) Private windows lock when the Mac locks or sleeps.
         if workspace.isIncognito { PrivateLockController.shared.register(self) }
         commandBar.onCommit = { [weak self] suggestion, mode in self?.commit(suggestion, mode: mode) }
@@ -1724,7 +1731,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             }
         } else {
             titleBinding = nil
-            if !privateLock.isLocked { window?.title = isIncognito ? "Aere — Incognito" : "Aere" }
+            if !privateLock.isLocked { window?.title = isIncognito ? "Aere — Private" : "Aere" }
         }
     }
 
@@ -1800,6 +1807,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     }
 
     private func commit(_ suggestion: CommandBarSuggestion, mode: CommandBarController.Mode) {
+        // (Decisions 2026-12-13) Choosing "Open jira.acme" remembers the name for this profile (never in a private window).
+        if suggestion.kind == .address, case .open(let url) = suggestion.action, !isIncognito {
+            OpenedNameAddresses.noteOpened(url, profileID: currentSpace.profileID)
+        }
         switch suggestion.action {
         case .switchTab(let id) where mode == .splitPane:
             addToSplit(id)
@@ -1919,6 +1930,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         case .lockPrivateWindows:  // (Apps 2026-12-10)
             commandBar.dismiss()
             PrivateLockController.shared.lockAll(trigger: .command)
+        case .newPrivateWindow:  // (Decisions 2026-12-13)
+            commandBar.dismiss()
+            AereAppController.shared.openIncognitoWindow()
         case .darkAppearance:
             commandBar.dismiss()
             _ = ForceDark.toggle(in: self)

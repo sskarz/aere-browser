@@ -40,6 +40,8 @@ Status legend:
 | A13 | BUILT (this PR) | Settings ▸ Browsing ▸ "Archive Today tabs after": 12 hours (default), 1 day, 1 week, 1 month, Never. Shortening never archives open tabs at once (their clock restarts at the change) |
 | A14 | BUILT (this PR) | A plain click in a pinned tab or Favorite on a link to another site (registrable domain) opens Peek; same-site links, modifier clicks, target=_blank, scripts, redirects and forms unchanged |
 | A15 | GAP | ⇧⌘C is Copy URL, not a Little Arc window |
+| A10 naming | BUILT (this PR) | "Incognito" is "Private" in every visible string (File ▸ New Private Window ⇧⌘N, switcher, manager, sidebar footer, start page, window title, Command Bar "New Private Window" also found by "incognito") |
+| B intranet names | BUILT (this PR) | `jira.acme`: Return searches, "Open" one row down (#70, verified); once opened, the name opens first for that profile (not private windows; forgotten by Clear Browsing Data / Forget This Site) |
 | Edge 200 tabs, drag to Dock/desktop | NEEDS-REAL-INPUT | |
 | Edge long/RTL/emoji titles, ⌘W spam, last tab, delete only Space | CODE-READ | |
 
@@ -64,6 +66,7 @@ Status legend:
 | C1 swipe feel | NEEDS-REAL-INPUT | |
 | Edge | BUILT (this PR) | HTTP Basic / Digest sign-in sheet (Passwords prefill + Remember), "Leave this page?" for `beforeunload` (⌘W, reload, navigation, window close, quit), certificate card "Show details" + "Visit anyway (not safe)", "The connection was lost" distinct from "You're offline" (`docs/features/pages-2026-12-13.md`, `PageSafetyE2ETests`) |
 | Edge | GAP | zoom is allowed on `file://` and agent tabs |
+| C15 ⌘Q while asking | BUILT (this PR) | ⌘Q while "Leave this page?" (from ⌘W / ⌘R / a window close) is showing brings it forward; Leave goes on with the quit, Stay cancels it (was: quit cancelled silently). `PageSafetyE2ETests/testQuitWhileLeavePageQuestionIsShowing` |
 | Edge (commands) | BUILT (#70) | Reader, Find on Page, Zoom In, Zoom Out, Actual Size and Web Inspector are Command Bar commands, offered only with a web page in front (Reader only on an article) |
 
 ### D. Media

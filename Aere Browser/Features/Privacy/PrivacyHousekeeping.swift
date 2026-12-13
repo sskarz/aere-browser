@@ -24,6 +24,7 @@ enum PrivacyHousekeeping {
         // (2026-12-10 round 2) The site's pop-up answers and its Privacy Report rows (as the page or the tracker).
         PopupSiteSettings.current.forgetSite(host, profileID: profileID)
         PrivacyReportRecorder.shared.forgetSite(host, profileID: profileID)
+        OpenedNameAddresses.forgetSite(host, profileID: profileID)  // (Decisions 2026-12-13)
     }
 
     /// After Clear Browsing Data in `profileID` (nil: every profile), for the range from `since` (nil: everything).
@@ -42,6 +43,7 @@ enum PrivacyHousekeeping {
         PrivacySiteSettings.current?.forgetProfile(profileID)
         PopupSiteSettings.current.forgetProfile(profileID)
         PrivacyReportRecorder.shared.forgetProfile(profileID)
+        OpenedNameAddresses.forgetProfile(profileID)  // (Decisions 2026-12-13)
     }
 
     private static func reloadAnswers() {

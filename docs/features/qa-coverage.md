@@ -134,7 +134,7 @@ Snapshots (`/tmp/aere-e2e-snapshots/`):
 | Controls referenced but never pressed before | 3 (`newTabButton`, `addressDisplay`, `navForwardButton`) | — | 3 pressed in `ControlsAudit` | 0 |
 | `BrowserShortcut`s (incl. ⌃⇥ / ⌃⇧⇥ / ⌃⇧= / ⌃⇧− and Esc) | 27 | 20 by real key events | 7 (⌘., ⇧⌘G, ⌃⇥, ⌃⇧⇥, ⌘⌥↑, ⌃⇧−, ⌘2–⌘9) | 0 |
 | Command Bar app commands | 8 | 8: Air Traffic, Content Blocking, Extensions, Import and Replay typed into the Command Bar; Boosts, New Easel and Clip to Easel through their buttons | all 8 again through the Tools menu | 0 |
-| Menu bar items (File, View, History, Tools, Window) | 23 | 0 (no test ran a menu item) | 19 run, 23 checked present with their key equivalents | 4 only checked present: New Incognito Window, New Little Arc Window and Stop Loading (their shortcuts are covered), and Close Window (acts on `NSApp.keyWindow`, which the inactive test host never has) |
+| Menu bar items (File, View, History, Tools, Window) | 23 | 0 (no test ran a menu item) | 19 run, 23 checked present with their key equivalents | 4 only checked present: New Private Window, New Little Arc Window and Stop Loading (their shortcuts are covered), and Close Window (acts on `NSApp.keyWindow`, which the inactive test host never has) |
 | Settings controls | 8 | 4 (search engine kagi, blocking current Space, default browser, replay) | 8 with visible result and relaunch | 0 |
 | Onboarding Customize controls | every control id in the Customize panel | all (M8, M9) | — | 0 (only the panel containers and two status labels are unreferenced) |
 

@@ -354,7 +354,7 @@ extension BrowserWindowController {
             if isTesting { panel.orderBack(nil) } else { panel.orderFront(nil) }
         }
         state.hiddenLittleArcs.removeAll()
-        window.title = selectedTab?.state.displayTitle ?? "Aere — Incognito"
+        window.title = selectedTab?.state.displayTitle ?? "Aere — Private"
         updatePageMenu()
         focusSelectedContent()
     }

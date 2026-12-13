@@ -246,8 +246,11 @@ final class ProfilesE2ETests: AereE2ETestCase {
         XCTAssertTrue(incognito.isIncognito)
         XCTAssertEqual(driver.mainWindow()?.windowNumber, window.windowNumber, "aere.mainWindow stays the normal window")
         XCTAssertFalse(NSApp.isActive)
-        // (2026-12-13) The footer says "Incognito" where the profile pill used to.
+        // (2026-12-13) The footer says "Private" where the profile pill used to (decisions 2026-12-13: was "Incognito").
         XCTAssertEqual(driver.findView(identifier: "aere.incognitoTag", in: incognitoWindow)?.isHidden, false)
+        XCTAssertEqual((driver.findView(identifier: "aere.incognitoTag", in: incognitoWindow) as? NSTextField)?.stringValue, "Private")
+        XCTAssertEqual(driver.findView(identifier: "aere.incognitoTag", in: incognitoWindow)?.accessibilityLabel(), "Private window")
+        XCTAssertEqual(incognitoWindow.title, "Aere — Private")
         XCTAssertEqual(driver.findView(identifier: "aere.spaceBezel", in: incognitoWindow)?.accessibilityValue() as? String,
                        SpaceTheme.ink.rawValue)
 
@@ -474,7 +477,7 @@ final class ProfilesE2ETests: AereE2ETestCase {
         XCTAssertThrowsError(try workspace.createProfile(name: String(repeating: "🏠", count: 61)))
         // Case and Unicode normalization duplicates.
         try workspace.createProfile(name: "Caf\u{E9}")
-        for twin in ["CAF\u{C9}", "cafe\u{301}", "Cafe\u{301}", "  Caf\u{E9}  ", "Caf\u{E9}\u{200B}", "INCOGNITO", "personal"] {
+        for twin in ["CAF\u{C9}", "cafe\u{301}", "Cafe\u{301}", "  Caf\u{E9}  ", "Caf\u{E9}\u{200B}", "INCOGNITO", "private", "personal"] {
             XCTAssertThrowsError(try workspace.createProfile(name: twin), "\(twin) is taken") {
                 guard case .duplicateName = $0 as? WorkspaceError else { return XCTFail("\($0)") }
             }

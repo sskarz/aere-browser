@@ -83,7 +83,8 @@ struct CommandBarSuggestion: Equatable {
                             commands: [AppCommand] = [], siteSearches: [SiteSearchEngine] = [],
                             notes: [NoteHit] = [], askDestination: AskAIDestination? = nil,
                             meaning: [HistoryHit] = [], answers: TabsHistoryAnswers? = nil,
-                            webSuggestions: [String] = [], agentsAvailable: Bool = true) -> [CommandBarSuggestion] {
+                            webSuggestions: [String] = [], agentsAvailable: Bool = true,
+                            openedName: URL? = nil) -> [CommandBarSuggestion] {
         let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
         // (Project Spaces, step 2) "@agent …" starts an agent thread: only those rows. (Play-test 2026-12-12) Not while
         // agents are off or in a private window, where those rows can only say so: "@github" + Return searches, and the
@@ -170,7 +171,8 @@ struct CommandBarSuggestion: Equatable {
             results.append(CommandBarSuggestion(kind: .address, title: address, subtitle: "Open",
                                                 action: .open(top.url), pageURL: top.url))
             offered.insert(HistorySuggestions.pageKey(top.url))
-        } else if let url = AddressResolver.url(from: query) {
+        } else if let url = AddressResolver.url(from: query) ?? openedName {
+            // (Decisions 2026-12-13) `openedName`: a name searched first that this profile opened before opens first.
             results.append(CommandBarSuggestion(kind: .address, title: url.absoluteString, subtitle: "Open",
                                                 action: .open(url)))
         }
@@ -181,7 +183,7 @@ struct CommandBarSuggestion: Equatable {
         }
         // (2026-12-13) A word like `readme.md` or `node.js` is searched first; the address it could also be is one row
         // down. A visited site of that exact name is the top site instead (above), so it opens.
-        if top == nil, let address = searchFirst {
+        if top == nil, openedName == nil, let address = searchFirst {
             results.append(CommandBarSuggestion(kind: .address, title: address.absoluteString, subtitle: "Open",
                                                 action: .open(address)))
         }
@@ -457,6 +459,8 @@ enum AppCommand: String, CaseIterable, Equatable {
     case manageWebApps
     // (Apps 2026-12-10) Private window lock: covers every incognito window until Touch ID or the password unlocks it.
     case lockPrivateWindows
+    /// (Decisions 2026-12-13) File ▸ New Private Window (⇧⌘N); "incognito" still finds it.
+    case newPrivateWindow
     // (Round 2 2026-12-10) security: the 30-day tracker report; passwords from a CSV file; breach / reuse / weak check.
     case privacyReport
     // (M18 Phase 5) Show / hide the Agent pane (⇧⌘A).
@@ -518,7 +522,7 @@ enum AppCommand: String, CaseIterable, Equatable {
     static var toolsMenuCommands: [AppCommand] {
         allCases.filter {
             ![.showHistory, .clearBrowsingData, .checkForUpdates, .previewUpdateCard, .showLibrary, .tidyTabs, .addToDock, .lockPrivateWindows,
-              .addToReadingList, .newProject, .makeProject].contains($0) && !pageCommands.contains($0) && !windowCommands.contains($0)
+              .addToReadingList, .newProject, .makeProject, .newPrivateWindow].contains($0) && !pageCommands.contains($0) && !windowCommands.contains($0)
                 && !captureMenuCommands.contains($0) && !pageToolCommands.contains($0)
         }
     }
@@ -600,6 +604,7 @@ enum AppCommand: String, CaseIterable, Equatable {
         case .addToDock: "Add to Dock"
         case .manageWebApps: "Manage Web Apps"
         case .lockPrivateWindows: "Lock Private Windows"  // (Apps 2026-12-10)
+        case .newPrivateWindow: "New Private Window"
         case .privacyReport: "Privacy Report"
         case .agentPane: "Agent Pane"
         case .newProject: "New Project from a Folder"
@@ -688,6 +693,8 @@ enum AppCommand: String, CaseIterable, Equatable {
         case .darkAppearance: ["dark appearance for this site", "dark", "dark mode", "night", "invert", "appearance"]
         case .lockPrivateWindows: ["lock private windows", "lock private", "lock incognito", "lock incognito windows",
                                    "lock private browsing", "touch id"]  // (Apps 2026-12-10)
+        case .newPrivateWindow: ["new private window", "private window", "private browsing", "new incognito window",
+                                 "incognito window", "incognito", "private mode"]
         case .openSharedSpace: ["open shared space", "import shared space", "add shared space", "import space", "open space file"]
         case .splitGrid: ["split grid", "grid split", "grid layout", "split layout", "split in four", "four panes"]
         // (Apps 2026-12-10) web apps
@@ -848,6 +855,8 @@ final class CommandBarController: NSObject {
     /// ask for them (false for incognito windows).
     let webSuggestions = SearchSuggestionsController()
     var webSuggestionsAllowed: () -> Bool = { true }
+    /// (Decisions 2026-12-13) The remembered address of a name searched first (`jira.acme`) this profile opened before.
+    var openedNameProvider: (String) -> URL? = { _ in nil }
 
     /// (#486) The bar is up and not on its way out (a dismissed bar fades for 0.1 s, takes no clicks and counts as gone).
     var isVisible: Bool { panel.isVisible && !isDismissing }
@@ -1127,7 +1136,8 @@ final class CommandBarController: NSObject {
                                                            siteSearches: siteSearchProvider(), notes: noteHits,
                                                            askDestination: askProvider(text), meaning: meaningHits,
                                                            answers: answers, webSuggestions: webSuggestions.results,
-                                                           agentsAvailable: agentsAvailableProvider())
+                                                           agentsAvailable: agentsAvailableProvider(),
+                                                           openedName: openedNameProvider(text))
         }
         // Late history rows append below; keep the cursor on the row the user had. New text starts at the top.
         if keepingSelection, let previous, let index = suggestions.firstIndex(of: previous) {

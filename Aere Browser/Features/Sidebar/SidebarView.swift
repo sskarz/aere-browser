@@ -164,8 +164,8 @@ final class SidebarView: FlippedDrawnView {
     let aiButton = ScribbleIconButton(glyph: .sparkle, identifier: "aere.aiButton", label: "Summarise Page")
     private var translateOffered = false
     private var aiOffered = false
-    /// (2026-12-13) In a private window the footer says so, where the profile pill used to (it read "Incognito").
-    let incognitoTag = ScribbleLabels.body("Incognito", size: 12, swatch: .inkSecondary)
+    /// (2026-12-13) In a private window the footer says so, where the profile pill used to (it read "Incognito", now "Private").
+    let incognitoTag = ScribbleLabels.body("Private", size: 12, swatch: .inkSecondary)
     /// The mini-player (M5); hidden unless a tab you aren't looking at has media.
     let mediaControls = MediaControlsView()
     /// (2026-12-10) Aere's update card above the footer (and below the mini-player); hidden unless an update is on its way.
@@ -293,7 +293,7 @@ final class SidebarView: FlippedDrawnView {
         aiButton.setAccessibilityValue("hidden")
         addressPill.trailingInset = 25
         addressPill.onToolsVisibilityChange = { [weak self] mode in self?.setPageToolsVisible(mode) }
-        ScribbleLabels.identify(incognitoTag, "aere.incognitoTag", label: "Incognito window")
+        ScribbleLabels.identify(incognitoTag, "aere.incognitoTag", label: "Private window")
         incognitoTag.isHidden = true
         favoritesGrid.onSelect = { [weak self] id in self?.onSelectTab?(id) }
         favoritesGrid.onHover = { [weak self] tile in self?.onFavoriteHover?(tile) }

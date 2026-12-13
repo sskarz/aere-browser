@@ -20,7 +20,7 @@ struct StartPageView: View {
                 AereBrowserMark(mode: .hero, identifier: "aere.heroMark")
                     .frame(maxWidth: 340, maxHeight: 200)
 
-                Text(isIncognito ? "Incognito." : "Untangle the web.")
+                Text(isIncognito ? "Private." : "Untangle the web.")
                     .aereTitleFont(.largeTitle)
                     .foregroundStyle(AereTheme.ink)
 

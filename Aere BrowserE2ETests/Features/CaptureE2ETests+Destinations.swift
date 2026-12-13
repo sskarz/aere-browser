@@ -284,7 +284,7 @@ extension CaptureE2ETests {
             XCTAssertTrue(incognito.availableCommands.contains(command), "\(command.title) is offered in incognito")
         }
         incognito.run(.captureToEasel)
-        XCTAssertEqual(incognito.capture.lastOutcome, .refused(.failed("Incognito windows have no Sketchbooks.")))
+        XCTAssertEqual(incognito.capture.lastOutcome, .refused(.failed("Private windows have no Sketchbooks.")))
         XCTAssertNil(incognito.capture.overlay)
 
         // A region capture works, with no Easel buttons on the card.
@@ -302,7 +302,7 @@ extension CaptureE2ETests {
         XCTAssertNotNil(driver.findView(identifier: "aere.captureSaveButton", in: window))
         XCTAssertNil(incognito.capture.picture?.record, "Nothing remembered for the Library")
         incognito.addCaptureToEasel(nil, choice: .new)
-        XCTAssertEqual(incognito.capture.lastOutcome, .refused(.failed("Incognito windows have no Sketchbooks.")), "Even asked directly")
+        XCTAssertEqual(incognito.capture.lastOutcome, .refused(.failed("Private windows have no Sketchbooks.")), "Even asked directly")
         XCTAssertEqual(incognito.workspace.items.values.filter { $0.kind == .easel }.count, 0)
 
         // The clipboard and a file still work.
