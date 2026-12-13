@@ -682,23 +682,42 @@ final class RenameCard: OverlayCardView {
 /// (Separate profiles) What the sidebar's + offers: a new Space, or a new Profile. `aere.newMenuCard`; the items are
 /// `aere.menu.newSpace` and `aere.menu.newProfile`. An in-window card rather than an `NSMenu`, so tests press the same
 /// buttons a person does.
+/// (2026-12-13) It also holds what left the sidebar footer: Archived Tabs, Downloads and Switch Profile….
 final class NewMenuCard: OverlayCardView {
     private(set) var spaceButton: ScribbleNSButton!
     private(set) var profileButton: ScribbleNSButton!
     private(set) var sharedButton: ScribbleNSButton!
+    /// (2026-12-13 footer redesign) What left the footer: Archived Tabs, Downloads (shown in the footer only while
+    /// something downloads) and the profile switcher (the profile pill).
+    private(set) var archiveButton: ScribbleNSButton!
+    private(set) var downloadsButton: ScribbleNSButton!
+    private(set) var switchProfileButton: ScribbleNSButton!
     var onNewSpace: (() -> Void)?
     var onNewProfile: (() -> Void)?
     /// (2026-12-10) "Open Shared Space…": add a Space from a file shared by Aere.
     var onOpenShared: (() -> Void)?
+    var onShowArchive: (() -> Void)?
+    var onShowDownloads: (() -> Void)?
+    var onSwitchProfile: (() -> Void)?
+    /// The buttons top to bottom, with the gap above each (a wider one starts the second group).
+    private var stack: [(button: ScribbleNSButton, gapAbove: CGFloat)] = []
 
     init() {
-        super.init(identifier: "aere.newMenuCard", title: "New")
+        super.init(identifier: "aere.newMenuCard", title: "Spaces & More")
         spaceButton = .make("New Space", identifier: "aere.menu.newSpace", target: self, action: #selector(spaceClicked))
         profileButton = .make("New Profile…", identifier: "aere.menu.newProfile", target: self,
                               action: #selector(profileClicked))
         sharedButton = .make("Open Shared Space…", identifier: "aere.menu.openSharedSpace", target: self,
                              action: #selector(sharedClicked))
-        [spaceButton, profileButton, sharedButton].forEach(addSubview)
+        archiveButton = .make("Archived Tabs", identifier: "aere.menu.archivedTabs", target: self,
+                              action: #selector(archiveClicked))
+        downloadsButton = .make("Downloads", identifier: "aere.menu.downloads", target: self,
+                                action: #selector(downloadsClicked))
+        switchProfileButton = .make("Switch Profile…", identifier: "aere.menu.switchProfile", target: self,
+                                    action: #selector(switchProfileClicked))
+        stack = [(spaceButton, 0), (profileButton, 8), (sharedButton, 8), (archiveButton, 16), (downloadsButton, 8),
+                 (switchProfileButton, 8)]
+        stack.forEach { addSubview($0.button) }
         focus(self)
     }
 
@@ -715,12 +734,14 @@ final class NewMenuCard: OverlayCardView {
     @objc private func spaceClicked() { onNewSpace?() }
     @objc private func profileClicked() { onNewProfile?() }
     @objc private func sharedClicked() { onOpenShared?() }
+    @objc private func archiveClicked() { onShowArchive?() }
+    @objc private func downloadsClicked() { onShowDownloads?() }
+    @objc private func switchProfileClicked() { onSwitchProfile?() }
 
     private let width: CGFloat = 230
 
     override func preferredSize(maxWidth: CGFloat) -> NSSize {
-        let buttons = spaceButton.intrinsicContentSize.height + 8 + profileButton.intrinsicContentSize.height + 8
-            + sharedButton.intrinsicContentSize.height
+        let buttons = stack.reduce(CGFloat(0)) { $0 + $1.gapAbove + $1.button.intrinsicContentSize.height }
         let h = 16 + titleLabel.fittingSize.height + 14 + buttons + Self.padding + AereTheme.shadowOffset + 2
         return NSSize(width: min(width, maxWidth), height: h)
     }
@@ -729,10 +750,11 @@ final class NewMenuCard: OverlayCardView {
         super.layout()
         let r = contentRect
         var y = r.minY
-        for button in [spaceButton!, profileButton!, sharedButton!] {
+        for (button, gap) in stack {
+            y += gap
             let size = button.intrinsicContentSize
             button.frame = NSRect(x: r.minX, y: y, width: r.width, height: size.height)
-            y += size.height + 8
+            y += size.height
         }
     }
 }

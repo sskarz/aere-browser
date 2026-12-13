@@ -705,7 +705,8 @@ final class ScenariosE2ETests: AereE2ETestCase {
         addTeardownBlock { @MainActor in NSApp.appearance = nil }
         var window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
         var browser = try browser
-        for identifier in ["aere.logoMark", "aere.sidebar", "aere.spaceBezel", "aere.addressDisplay"] {
+        // (2026-12-13) The sidebar's logo is gone (it did nothing); the start page's mark is the logo now.
+        for identifier in ["aere.heroMark", "aere.sidebar", "aere.spaceBezel", "aere.addressDisplay"] {
             XCTAssertNotNil(driver.findView(identifier: identifier, in: window), identifier)
         }
         let workspace = try workspace

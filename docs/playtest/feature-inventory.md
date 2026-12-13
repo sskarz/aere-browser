@@ -88,6 +88,9 @@ Rules for every tester
 | D3 | Miniplayer: drag, corner resize, pinch, Minimize | Smooth; stays on screen |
 | D4 | Mute tab from sidebar speaker icon | Mutes only that tab |
 | D5 | Now Playing (media keys / Control Center) | Shows the video, keys control it |
+| D6 | Media card / miniplayer / Control Center: skip ±10 s, drag the timeline, previous / next on YouTube or Spotify | Moves 10 s; seeks; times follow; track buttons only where the page has tracks; a live stream shows "Live" |
+| D7 | Media card's PiP button with the miniplayer showing the video | Apple's PiP window opens with the video still playing; audio has no PiP button |
+| D8 | Miniplayer: drag an edge (not a corner), or a corner from a little inside it | Resizes; buttons near the edge still click |
 | Edge | Two videos playing in two tabs; close the tab while miniplayer shows; audio-only page (podcast) | One miniplayer, no orphan panel |
 
 ## E. Downloads

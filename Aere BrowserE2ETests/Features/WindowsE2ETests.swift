@@ -295,7 +295,9 @@ final class WindowsE2ETests: AereE2ETestCase {
         windowI.setFrame(windowB.frame, display: true)
         windowB.orderBack(nil)
         windowI.orderBack(nil)
-        windowB.setFrame(NSRect(x: 900, y: 900, width: 820, height: 620), display: false)
+        // (2026-12-13) Out of the way: moved to y 900 the screen clamped it back over the incognito window, and the drop
+        // landed on its footer's Space icon (a valid drop: the tab moved to that Space).
+        windowB.orderOut(nil)
         windowI.layoutIfNeeded()
         let incognitoToday = try XCTUnwrap(driver.findView(identifier: "aere.todaySection", in: windowI))
         let overIncognito = translate(point(in: incognitoToday, fy: 0.9), from: windowI, to: windowA)
