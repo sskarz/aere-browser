@@ -179,7 +179,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         webView.tab = self
         webView.navigationDelegate = self
         webView.uiDelegate = self
-        // (Ink Nudge) WebKit's own swipe, for a page outside the page card (Little Arc, Peek). In the card Aere draws the
+        // (Ink Nudge) WebKit's own swipe, for a page outside the page card (Paper Plane, Peek). In the card Aere draws the
         // swipe itself (HistorySwipeController): `TabPaneView` turns this off while it hosts the web view.
         webView.allowsBackForwardNavigationGestures = true
         webView.allowsMagnification = true

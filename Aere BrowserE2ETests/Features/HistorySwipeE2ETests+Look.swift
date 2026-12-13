@@ -23,6 +23,7 @@ extension HistorySwipeE2ETests {
 
     func testAnimatedArmCommitCoverAndBadgePop() async throws {
         registerHistoryFixtures()
+        HistorySwipeController.wheelVerdictOverride = .kept   // the look, not the page's wheel answer (Gestures tests)
         _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
         let browser = try browser
         let tab = try await tabWithHistory()
@@ -74,6 +75,7 @@ extension HistorySwipeE2ETests {
 
     func testAnimatedCancelGoesBackOnSoftStartAndLeavesNothing() async throws {
         registerHistoryFixtures()
+        HistorySwipeController.wheelVerdictOverride = .kept   // the look, not the page's wheel answer (Gestures tests)
         _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Dark"])
         let browser = try browser
         let tab = try await tabWithHistory()
@@ -104,6 +106,7 @@ extension HistorySwipeE2ETests {
     /// instant (no run); the commit is a 0.1 s cross-fade.
     func testReduceMotionNothingMoves() async throws {
         registerHistoryFixtures()
+        HistorySwipeController.wheelVerdictOverride = .kept   // the look, not the page's wheel answer (Gestures tests)
         _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light", "--reduce-motion"])
         let browser = try browser
         let tab = try await tabWithHistory()
@@ -143,6 +146,7 @@ extension HistorySwipeE2ETests {
     /// on any page, and the rest of the gesture (still under the fingers) is swallowed.
     func testEscTabSwitchAndClosingMidSwipeLeaveNothingBehind() async throws {
         registerHistoryFixtures()
+        HistorySwipeController.wheelVerdictOverride = .kept   // the look, not the page's wheel answer (Gestures tests)
         let browser = try browser
         let tab = try await tabWithHistory()
         let other = try await openTabAndWait(fixtureURL("/hs/c"))

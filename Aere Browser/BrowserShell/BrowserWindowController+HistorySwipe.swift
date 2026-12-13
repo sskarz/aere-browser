@@ -15,6 +15,8 @@ extension BrowserWindowController {
         historySwipe.window = { [weak self] in self?.window }
         historySwipe.findTarget = { [weak self] point in self?.historySwipeTarget(at: point) }
         historySwipe.replay = { [weak self] event in (self?.window as? BrowserWindow)?.replayScrollEvent(event) }
+        HistorySwipePageFeature.install()
+        HistorySwipePageFeature.shared.addListener(historySwipe)
     }
 
     /// Nothing else is going on over the page: no card, Command Bar, Peek, find bar, capture, ⌃Tab switcher, Space

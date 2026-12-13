@@ -549,7 +549,7 @@ final class WebViewHostContainerView: NSView {
 final class TabPaneView: FlippedView {
     /// (Ink Nudge) A pane of a browser window's page card (the full-card pane, Split View panes): Aere draws the back /
     /// forward swipe over it (`HistorySwipeController`), so WebKit's own is off for the web view it hosts. Every other
-    /// host (Little Arc, Peek, Web App windows, the Agent pane, the preview pane) keeps WebKit's swipe.
+    /// host (Paper Plane, Peek, Web App windows, the Agent pane, the preview pane) keeps WebKit's swipe.
     private(set) var drawsOwnHistorySwipe = false
 
     static func cardPane() -> TabPaneView {
@@ -658,7 +658,7 @@ final class TabPaneView: FlippedView {
 
     override func willRemoveSubview(_ subview: NSView) {
         super.willRemoveSubview(subview)
-        // Leaving a card pane: wherever the page goes next (Little Arc, Peek, a miniplayer), WebKit's own back / forward
+        // Leaving a card pane: wherever the page goes next (Paper Plane, Peek, a miniplayer), WebKit's own back / forward
         // swipe is on again; a card pane it moves into turns it off after adding it (`attach`).
         if drawsOwnHistorySwipe { (subview as? WKWebView)?.allowsBackForwardNavigationGestures = true }
         onContentWillLeave?(subview)

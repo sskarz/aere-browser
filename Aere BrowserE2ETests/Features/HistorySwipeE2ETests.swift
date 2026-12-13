@@ -26,6 +26,7 @@ final class HistorySwipeE2ETests: AereE2ETestCase {
         HistorySwipeController.trackingEnabledOverride = nil
         HistorySwipeController.pageAnswerOverride = nil
         HistorySwipeController.pinnedOverride = nil
+        HistorySwipeController.wheelVerdictOverride = nil
         AereMotion.durationOverride = nil
         AereMotion.holdsClock = false
         SwipeHooks.resetAll()

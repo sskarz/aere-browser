@@ -22,8 +22,11 @@ two-finger swipe itself, the way it tracks the Space swipe.
   start region is nil) goes to `historySwipe.begin`; events of a gesture it owns go to `historySwipe.handle`.
 - `TabPaneView` (`WebViewHostContainerView.swift`): a card pane (`TabPaneView.cardPane()`: the full-card pane and Split
   View panes) turns WebKit's gesture off for the web view it hosts (after adding it, so a move between two card panes
-  ends off) and back on when the web view leaves; every other host (Little Arc, Peek, Web App windows, the Agent pane)
+  ends off) and back on when the web view leaves; every other host (Paper Plane, Peek, Web App windows, the Agent pane)
   keeps WebKit's swipe. It also tells the swipe its page is leaving (`onContentWillLeave`).
+- `Features/HistorySwipe/HistorySwipePageFeature.swift`: a script in Aere's isolated world (every frame, document
+  start; a passive capture `wheel` listener on `window`) that reports, after each event's dispatch, whether the page
+  cancelled a horizontally dominant wheel event (the first six of each burst). Registered at launch.
 - `Engine/WebKitTab.notifyOnNextCommit` tells the commit cover when the new page has committed.
 - Lengths in `Design/AereMotion.swift`: `historySwipeArm` 0.08, `historySwipeCommitFade` 0.09 (linear),
   `historySwipeBadgeOut` 0.10, `historySwipeCancel` 0.12 (softStart), `historySwipeCommitWait` 0.25 (a safety net, not a
@@ -44,9 +47,17 @@ A swipe is claimed only when all of these hold:
   under the pointer (`overflow-x` auto / scroll / overlay, RTL aware, shadow DOM, same-origin frames). A cross-origin
   frame under the pointer can't be looked into, so the swipe never claims there.
 
-Events are held while the page's answer is pending, at most 50 ms after `began`; if the answer is late or says the page
-scrolls, the held events are replayed to WebKit in order and the gesture is the page's. A claimed gesture and its
-momentum are swallowed; WebKit never sees them.
+- The page doesn't handle the wheel itself: none of the gesture's first horizontal wheel events was cancelled
+  (`preventDefault()`). A map, a canvas app or a script carousel that pans on the wheel keeps the whole gesture, as it
+  did with WebKit's own swipe (which waited for the page to leave the event unhandled).
+
+Nothing is held back while the swipe decides (at most 50 ms after `began`): the events go on to WebKit as they come. A
+claimed gesture's events keep going to the page until the page's report is in (a few milliseconds: the first one or two
+moves); then WebKit gets a zero-length end (so its scroll state ends with the gesture) and the rest of the gesture and
+its momentum are swallowed. If the report says the page cancelled the wheel, the swipe's look goes at once, nothing
+navigates and the page keeps the gesture. A release before the report waits for it, at most 0.15 s
+(`wheelVerdictWait`), then commits. The page can see one or two of the swipe's first moves (as with WebKit's swipe);
+at a pinned edge they may rubber-band the page a point or two before the swipe takes over (not measured on screen).
 
 ## Motion
 | Phase | What moves | Length / curve |
@@ -64,12 +75,13 @@ Esc, a tab switch, the page leaving its pane, an overlay opening, a private lock
 cleanly: no badge, no cover, no transform left behind.
 
 ## Tests
-`HistorySwipeE2ETests` (23): model rules (claiming, giving back, the 50 ms wait, natural / non-natural, progress and
+`HistorySwipeE2ETests` (24): model rules (claiming, giving back, the 50 ms wait, natural / non-natural, progress and
 commit by distance, by flick speed, momentum, a lost end); real gestures through the window (back and forward commit,
 short swipe cancels, flick, non-natural scrolling, a carousel that scrolls keeps the gesture and gets the replayed events,
 a page wider than the window, a cross-origin frame, a page that answers late, vertical scrolls and a mouse wheel, the
 system setting off, no history, find bar open, Split View pane under the pointer, a Space swipe over the sidebar, only
-card panes turn WebKit's swipe off (Peek keeps it)); the
+card panes turn WebKit's swipe off (Peek keeps it), a canvas page that pans on the wheel keeps the gesture (also a quick
+flick released before its answer), a wheel listener that doesn't cancel still swipes); the
 look with a held clock (arm, commit cover and badge pop; cancel curve; Reduce Motion; Esc / tab switch / window close).
 Updated: `BrowserShellE2ETests.testBackSwipeCoversTheSwapWithADraggedSidebarWidthAndInSplitPanes` (was
 `…ShowsThePreviousPage…`: it read WebKit's snapshot layer; now it checks WebKit's gesture is off in card and split panes and
@@ -86,12 +98,10 @@ app's real speeds. `SmoothnessDemoRecorder` now draws a web view's picture with 
 nudge).
 
 ## Known limits
-- A page that pans something itself on wheel events (a canvas map such as Google Maps, Figma, a transform-based
-  carousel with `overflow-x: hidden`) can't be detected; if the page is pinned and nothing under the pointer scrolls
-  with `overflow-x`, a horizontal pan there becomes back / forward. WebKit's own swipe waited for the page to leave the
-  event unhandled. Worth a follow-up (look for non-passive wheel listeners under the pointer).
+- A page that pans something with passive wheel listeners (no `preventDefault()`) and no `overflow-x` scroller can't be
+  told from a page that ignores the wheel; WebKit's own swipe couldn't tell either.
 - Pinch-zoomed pages never swipe (zoom back to 1 first).
-- WebKit's slide is kept in Little Arc, Peek, Web App windows and the Agent pane (no Aere tracker there).
+- WebKit's slide is kept in Paper Plane, Peek, Web App windows and the Agent pane (no Aere tracker there).
 - WebKit saw the `mayBegin` of a gesture the swipe then claimed and nothing after it; its scroll state is reset by the
   next gesture.
 - Resting fingers that have not moved 6 pt yet hold the page's events until they do (or lift).

@@ -43,6 +43,27 @@ extension HistorySwipeE2ETests {
             <body style="margin:0"><div style="width:6000px;height:1200px;background:linear-gradient(90deg,#fde,#def)"></div>\(counter)</body></html>
             """)
         }
+        // A map-like canvas that pans itself on the wheel (`preventDefault()`), the page pinned at both edges.
+        fixtureServer.registerRoute("/hs/map") { _ in
+            .html("""
+            <!doctype html><html><head><meta charset="utf-8"><title>HS map</title><style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+            <body><canvas id="c" width="800" height="600" style="position:fixed;left:0;top:0;width:100%;height:100%"></canvas><script>
+            window.__panX = 0; window.__wheels = 0;
+            const c = document.getElementById('c'), g = c.getContext('2d');
+            const draw = () => { g.fillStyle = '#dfe9d8'; g.fillRect(0, 0, 800, 600); g.fillStyle = '#4a7';
+              for (let i = 0; i < 20; i++) { g.fillRect(((i * 60 + window.__panX) % 1200 + 1200) % 1200 - 200, 200, 40, 200); } };
+            draw();
+            c.addEventListener('wheel', (e) => { e.preventDefault(); window.__wheels++; window.__panX -= e.deltaX; draw(); }, { passive: false });
+            </script></body></html>
+            """)
+        }
+        // A page with a wheel listener that can cancel but doesn't (analytics, a smooth-scroll library).
+        fixtureServer.registerRoute("/hs/listener") { _ in
+            .html("""
+            <!doctype html><html><head><meta charset="utf-8"><title>HS listener</title></head><body style="margin:0;height:100%;background:#eef">
+            <script>window.__wheels = 0; addEventListener('wheel', () => { window.__wheels++; }, { passive: false });</script></body></html>
+            """)
+        }
         // A cross-origin frame filling the middle (the script can't look into it).
         let inner = fixtureURL("/hs/inner", secondary: true)
         fixtureServer.registerRoute("/hs/inner") { _ in
@@ -101,7 +122,13 @@ extension HistorySwipeE2ETests {
                end: Bool = true, momentum: Bool = false, natural: Bool = true) async throws {
         let window = try XCTUnwrap(browser.window)
         try await touchDown(browser, at: point, natural: natural)
-        for _ in 0..<steps { send(window, at: point, fingers: step, .changed, dt: dt, natural: natural) }
+        for index in 0..<steps {
+            let reports = browser.historySwipe.wheelReports
+            send(window, at: point, fingers: step, .changed, dt: dt, natural: natural)
+            // After the first move: the page's report of it (a real trackpad's next events come ~8 ms later, by when
+            // it is in). Nothing comes for a gesture the page never sees sideways.
+            if index == 0, step != 0 { _ = await waitUntil(timeout: 0.5) { browser.historySwipe.wheelReports > reports } }
+        }
         guard end else { return }
         send(window, at: point, .ended, natural: natural)
         if momentum {
@@ -171,8 +198,9 @@ extension HistorySwipeE2ETests {
     // MARK: Commit
 
     /// Fingers right go back, fingers left go forward; the page follows 8 % of the fingers, the badge rides in and arms
-    /// past 30 %; the gesture and its momentum never reach the page; the card's web view has WebKit's swipe off.
-    func testBackAndForwardSwipesNavigateAndTheGestureNeverReachesThePage() async throws {
+    /// past 30 %; the page sees only the gesture's first moves (until it says it doesn't handle the wheel itself), then
+    /// a zero-length end, and none of the rest or the momentum; the card's web view has WebKit's swipe off.
+    func testBackAndForwardSwipesNavigateAndThePageSeesOnlyTheFirstMoves() async throws {
         registerHistoryFixtures()
         let browser = try browser
         let tab = try await tabWithHistory()
@@ -187,8 +215,15 @@ extension HistorySwipeE2ETests {
         // Mid-swipe: 8 % nudge, the badge on its way in, arrow drawn to the progress.
         try await touchDown(browser, at: point)
         XCTAssertEqual(hs.pageAnswer, HistorySwipeController.PageAnswer(), "nothing on page b scrolls sideways")
-        for _ in 0..<6 { send(window, at: point, fingers: 20, .changed, dt: 0.05) }
-        XCTAssertTrue(hs.isTracking, "claimed")
+        send(window, at: point, fingers: 20, .changed, dt: 0.05)
+        XCTAssertTrue(hs.isTracking, "claimed on the first move")
+        XCTAssertEqual(hs.wheelVerdict, .unknown, "the page hasn't answered yet")
+        XCTAssertEqual(hs.replayedEvents, 2, "began and the first move went on to the page")
+        let answered = await waitUntil(timeout: 1) { hs.wheelVerdict == .kept }
+        XCTAssertTrue(answered, "the page left the wheel alone")
+        XCTAssertEqual(hs.endsSentToPage, 1, "then WebKit got a zero-length end")
+        for _ in 0..<5 { send(window, at: point, fingers: 20, .changed, dt: 0.05) }
+        XCTAssertEqual(hs.replayedEvents, 2, "nothing more went to the page")
         XCTAssertEqual(hs.claims, 1)
         XCTAssertEqual(hs.nudge, 0.08 * 120, accuracy: 0.01)
         XCTAssertEqual(webView.layer?.transform.m41 ?? 0, 0.08 * 120, accuracy: 0.01, "the page moved 8 % of the fingers")
@@ -219,7 +254,7 @@ extension HistorySwipeE2ETests {
         let back = await waitForLoad(of: tab, title: "HS a")
         XCTAssertTrue(back, "went back to page a")
         assertNothingLeft(browser, "after back")
-        XCTAssertEqual(hs.replayedEvents, 0, "nothing of it went to the page")
+        XCTAssertEqual(hs.replayedEvents, 2, "the rest and the momentum never reached the page")
 
         // Forward: fingers left.
         try await waitForTwoFrames(tab)
@@ -231,7 +266,7 @@ extension HistorySwipeE2ETests {
         XCTAssertEqual(hs.claims, 2)
         assertNothingLeft(browser, "after forward")
         let wheelsOnB = try await wheels(tab)
-        XCTAssertEqual(wheelsOnB, wheelsBefore, "page b saw no wheel event of either swipe")
+        XCTAssertLessThanOrEqual(wheelsOnB - wheelsBefore, 3, "page b saw only the first moves of the back swipe")
     }
 
     /// A short slow swipe goes back to rest and stays on the page; a quick short flick goes back.
@@ -356,6 +391,53 @@ extension HistorySwipeE2ETests {
         XCTAssertEqual(hs.claims, claims + 1)
         let back = await waitForLoad(of: tab, title: "HS a")
         XCTAssertTrue(back)
+    }
+
+    /// A page that pans something itself on the wheel (a map, a canvas app) cancels the events: the gesture is the
+    /// page's from its first move, the swipe's look goes at once, nothing navigates, and the page keeps panning. A quick
+    /// flick released before the page's answer waits for it and doesn't navigate either. A page whose wheel listener
+    /// could cancel but doesn't still swipes.
+    func testAPageThatPansOnTheWheelKeepsTheGesture() async throws {
+        registerHistoryFixtures()
+        let browser = try browser
+        let tab = try await tabWithHistory("map")
+        let webView = try webView(of: tab)
+        let window = try XCTUnwrap(browser.window)
+        let hs = browser.historySwipe
+        let point = cardWindowPoint(browser)
+        let commits = hs.commits
+
+        try await swipe(browser, at: point, step: 40, steps: 12, dt: 0.02, momentum: true)
+        XCTAssertEqual(hs.wheelVerdict, .cancelled, "the page cancelled the wheel")
+        XCTAssertEqual(hs.pageKeptGestures, 1)
+        XCTAssertEqual(hs.commits, commits, "nothing navigated")
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(tab.state.title, "HS map")
+        let panned = await waitUntilAsync {
+            abs(((try? await self.evaluateJavaScript("window.__panX", in: webView)) as? NSNumber)?.doubleValue ?? 0) > 200
+        }
+        XCTAssertTrue(panned, "the page got the whole gesture and panned with it")
+        assertNothingLeft(browser, "map")
+
+        // A quick flick, let go before the page's answer can be in: the release waits for it.
+        try await touchDown(browser, at: point)
+        for _ in 0..<3 { send(window, at: point, fingers: 30, .changed, dt: 0.01) }
+        send(window, at: point, .ended)
+        let answered = await waitUntil(timeout: 1) { hs.wheelVerdict != .unknown }
+        XCTAssertTrue(answered)
+        XCTAssertEqual(hs.wheelVerdict, .cancelled)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(hs.commits, commits, "the flick didn't navigate")
+        XCTAssertEqual(tab.state.title, "HS map")
+        assertNothingLeft(browser, "map flick")
+
+        // A listener that could cancel but doesn't: the swipe goes back.
+        let other = try await tabWithHistory("listener")
+        try await swipe(browser, at: point, step: 40, steps: 14, dt: 0.02)
+        XCTAssertEqual(hs.wheelVerdict, .kept)
+        let back = await waitForLoad(of: other, title: "HS a")
+        XCTAssertTrue(back, "a listener that leaves the wheel alone still swipes")
+        assertNothingLeft(browser, "listener")
     }
 
     /// A page that hasn't answered within 50 ms of the gesture's start keeps it, and gets every event in order.
@@ -488,7 +570,7 @@ extension HistorySwipeE2ETests {
         assertNothingLeft(browser, "space swipe")
     }
 
-    /// Only the page card's panes take WebKit's gesture away: Peek (and Little Arc, Web App windows, the Agent pane)
+    /// Only the page card's panes take WebKit's gesture away: Peek (and Paper Plane, Web App windows, the Agent pane)
     /// keep WebKit's own back / forward swipe, and a page moved from the card into Peek's pane and back is right both
     /// ways.
     func testOnlyCardPanesTurnWebKitsSwipeOff() async throws {

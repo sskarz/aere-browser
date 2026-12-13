@@ -58,6 +58,8 @@ extension BrowserShellE2ETests {
         XCTAssertTrue(hs.isTracking, "\(label): Aere's swipe has the gesture")
         let pictured = await waitUntil(timeout: 3) { hs.session?.snapshot != nil }
         XCTAssertTrue(pictured, "\(label): the leaving page was pictured")
+        let answered = await waitUntil(timeout: 1) { hs.wheelVerdict == .kept }
+        XCTAssertTrue(answered, "\(label): the page left the wheel to the swipe")
         for _ in 0..<(Int(webView.bounds.width * 0.3 / 40) + 2) { gesture.send(at: point, fingers: 40, phase: 2, dt: 0.03) }
         gesture.send(at: point, phase: 4)
         XCTAssertEqual(hs.lastOutcome, .committed(.back), label)

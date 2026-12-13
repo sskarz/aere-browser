@@ -765,3 +765,10 @@ opaque, so the swipe gives way there.
 Commit: navigation starts at release (`goBack` / `goForward`); the old page's picture (`takeSnapshot`, taken at claim)
 covers the pane until `WebKitTab.notifyOnNextCommit` fires and the next presentation update lands, then fades in 0.09 s.
 Same-document history entries (no commit) are caught by the address changing; a 0.25 s timeout lands the fade anyway.
+
+Pages that handle the wheel themselves (a map, a canvas app): WebKit's own swipe began only after WebCore reported the
+wheel event unhandled. Aere's swipe asks the same question after the fact: `HistorySwipePageFeature` (a passive capture
+listener in the isolated world, every frame) reports whether the page cancelled the gesture's first horizontal wheel
+events. Until that report is in, even a claimed gesture's events go on to the page and a release waits for it (at most
+0.15 s); a cancelled one gives the whole gesture to the page. The page world can't see or change the listener; a
+passive listener never makes WebKit wait for the page before scrolling.

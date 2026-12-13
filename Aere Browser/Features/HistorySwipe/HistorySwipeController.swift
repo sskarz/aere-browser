@@ -8,9 +8,13 @@
 //
 //  • asks the page whether it could scroll that way: WebKit's pinned state of the main frame (`_pinnedState`, guarded)
 //    and, from the moment the fingers touch (`mayBegin`), a small script in Aere's isolated world that looks under the
-//    pointer for an element scrolling sideways (a carousel, an `overflow-x` box) or a cross-origin frame. Events are
-//    held while it waits (at most `HistorySwipeModel.probeTimeout` after the gesture began) and replayed to WebKit in
-//    order if the swipe isn't claimed, so the page's own scrolling and rubber-banding are untouched;
+//    pointer for an element scrolling sideways (a carousel, an `overflow-x` box) or a cross-origin frame. While it
+//    decides (at most `HistorySwipeModel.probeTimeout` after the gesture began) the events go on to WebKit as they
+//    come, so the page's own scrolling is never held up;
+//  • asks whether the page handled the gesture's first wheel events itself (`preventDefault()`: a map, a canvas app,
+//    a script carousel; `HistorySwipePageFeature`). Until the page has answered, even a claimed gesture's events go on
+//    to the page and a release waits for the answer (at most `wheelVerdictWait`); a page that cancelled one keeps the
+//    whole gesture, the swipe's look goes at once and nothing navigates. This is how WebKit's own swipe decided;
 //  • while the swipe tracks: nudges the page's web view 8 % of the fingers' travel (a layer transform inside the
 //    pane's clip, never a resize) and brings the ink arrow badge in from the pane's edge;
 //  • on commit: navigates at once, covers the page with the snapshot taken at the claim and cross-fades it off as soon
@@ -85,6 +89,21 @@ final class HistorySwipeController {
 
     private var model = HistorySwipeModel()
     private var held: [NSEvent] = []
+
+    /// Did the page cancel a horizontal wheel event of this gesture? (`HistorySwipePageFeature`)
+    enum WheelVerdict { case unknown, kept, cancelled }
+    private(set) var wheelVerdict = WheelVerdict.unknown
+    /// Tests: every gesture starts with this verdict (nil = wait for the page's report).
+    static var wheelVerdictOverride: WheelVerdict?
+    /// Longest a release waits for the page's report before committing anyway (a page whose script can't run).
+    static let wheelVerdictWait: TimeInterval = 0.15
+    private var pendingCommit: HistorySwipeModel.Finish?
+    private var lastEvent: NSEvent?
+    private var endSentToPage = false
+    private(set) var wheelReports = 0
+    private(set) var pageKeptGestures = 0
+    private(set) var forwardedWhileWaiting = 0
+    private(set) var endsSentToPage = 0
     private var gesture = Target()
     private var gestureID = 0
     private var probe: Probe?
@@ -172,6 +191,12 @@ final class HistorySwipeController {
 
     /// A new gesture began (anywhere): one the swipe still held lost its end.
     func gestureBegan() {
+        // A release still waiting for the page's report: the fingers moved on, so it goes ahead now.
+        if let pending = pendingCommit {
+            pendingCommit = nil
+            wheelVerdict = .kept
+            finished(pending)
+        }
         if model.isTracking {
             if let finish = model.abandon() { finished(finish) }
             model.reject()
@@ -200,6 +225,10 @@ final class HistorySwipeController {
             return false
         }
         gesture = target
+        wheelVerdict = Self.wheelVerdictOverride ?? .unknown
+        pendingCommit = nil
+        endSentToPage = false
+        lastEvent = event
         model.width = webView.bounds.width
         model.naturalScrolling = event.isDirectionInvertedFromDevice
         model.canGo = { [weak tab] direction in
@@ -221,10 +250,11 @@ final class HistorySwipeController {
 
     /// The next event of a gesture the swipe holds (`owns(_:)`).
     func handle(_ event: NSEvent) -> Bool {
+        lastEvent = event
         guard let sample = SpaceSwipeTracker.sample(for: event) else {
-            // `.stationary` (and the like) between held events: hold it too, so the page sees them in order.
-            if model.isUndecided || model.isAwaitingPage {
-                held.append(event)
+            // `.stationary` (and the like): the page's while undecided or while the page hasn't answered.
+            if model.isUndecided || model.isAwaitingPage || wheelVerdict == .unknown {
+                replayed(event)
                 return true
             }
             return model.ownsGesture
@@ -239,6 +269,7 @@ final class HistorySwipeController {
         // Esc is the swipe's only while one is on screen; an undecided or already-ended gesture lets Esc do its usual job.
         let had = model.isTracking || session?.stage == .tracking
         held.removeAll()
+        pendingCommit = nil
         if let finish = model.abandon() { lastOutcome = finish.outcome }
         if session != nil { aborts += 1 }
         teardown()
@@ -253,12 +284,21 @@ final class HistorySwipeController {
         case .pass:
             used = false
         case .hold:
-            if let event { held.append(event) }
+            // Deciding: the page has the event at once (nothing is held back).
+            if let event { replayed(event) }
             scheduleTimeoutIfAwaiting()
             used = event != nil
         case .consume:
-            swallowedEvents += held.count + (event == nil ? 0 : 1)
-            held.removeAll()
+            replayHeld()
+            if let event {
+                if wheelVerdict == .unknown {
+                    // The page hasn't said whether it handles this gesture: it still gets the event.
+                    forwardedWhileWaiting += 1
+                    replayed(event)
+                } else {
+                    swallowedEvents += 1
+                }
+            }
             used = event != nil
         case .replay:
             replayHeld()
@@ -271,7 +311,53 @@ final class HistorySwipeController {
         if result.progress != nil || result.nudge != nil { show(progress: model.progress, nudge: model.nudge) }
         if let armed = result.armed { arm(armed) }
         if let finish = result.finish, result.claimed == nil { finished(finish) }
+        if result.claimed != nil, wheelVerdict == .kept { sendEndToPage() }
         return used
+    }
+
+    // MARK: The page's own wheel handling
+
+    /// `HistorySwipePageFeature`: a frame of `webView` saw a horizontal wheel event, `cancelled` by the page or not.
+    func pageHandledWheel(in webView: WKWebView, cancelled: Bool) {
+        wheelReports += 1
+        guard webView === gesture.webView, wheelVerdict == .unknown,
+              model.isUndecided || model.isAwaitingPage || model.isTracking || pendingCommit != nil else { return }
+        if cancelled {
+            wheelVerdict = .cancelled
+            pageKeptGestures += 1
+            SwipeLog.write("history: the page handles the wheel itself")
+            // The page's gesture: the look goes at once, nothing navigates, the rest of the gesture (and its
+            // momentum) passes.
+            if model.isTracking || pendingCommit != nil { lastOutcome = .cancelled }
+            pendingCommit = nil
+            if model.ownsGesture || model.isSwallowingMomentum { model.reject() }
+            teardown()
+            return
+        }
+        wheelVerdict = .kept
+        if model.isTracking || pendingCommit != nil { sendEndToPage() }
+        if let pending = pendingCommit {
+            pendingCommit = nil
+            finished(pending)
+        }
+    }
+
+    /// WebKit saw the gesture begin (and its first moves) before the swipe took it: a zero-length end, so its scroll
+    /// state (latching, rubber-band) ends with it.
+    private func sendEndToPage() {
+        guard !endSentToPage, let cg = lastEvent?.cgEvent?.copy() else { return }
+        endSentToPage = true
+        for field: CGEventField in [.scrollWheelEventDeltaAxis1, .scrollWheelEventDeltaAxis2,
+                                    .scrollWheelEventPointDeltaAxis1, .scrollWheelEventPointDeltaAxis2] {
+            cg.setIntegerValueField(field, value: 0)
+        }
+        cg.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: 0)
+        cg.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2, value: 0)
+        cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: 4)
+        cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: 0)
+        guard let event = NSEvent(cgEvent: cg) else { return }
+        endsSentToPage += 1
+        replay?(event)
     }
 
     private func replayHeld() {
@@ -336,7 +422,7 @@ final class HistorySwipeController {
 
     /// Whether the page lets a swipe have a gesture that would scroll its content left (true) / right (false).
     private func edgeAnswer(contentScrollsLeft left: Bool) -> HistorySwipeModel.EdgeAnswer {
-        guard let webView = gesture.webView else { return .blocked }
+        guard let webView = gesture.webView, wheelVerdict != .cancelled else { return .blocked }
         let pinned = Self.pinnedEdges(of: webView)
         if let pinned, !(left ? pinned.left : pinned.right) { return .blocked }
         guard let probe, probe.webView === webView, probe.done else { return .pending }
@@ -475,6 +561,19 @@ final class HistorySwipeController {
     private func finished(_ finish: HistorySwipeModel.Finish) {
         lastOutcome = finish.outcome
         switch finish.outcome {
+        case .committed where wheelVerdict == .unknown && pendingCommit == nil:
+            // Let go before the page said whether it handles the wheel: wait for it (briefly), the look held as is.
+            pendingCommit = finish
+            let id = gestureID
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.wheelVerdictWait) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.gestureID == id, let pending = self.pendingCommit else { return }
+                    SwipeLog.write("history: no wheel report from the page; committing")
+                    self.pendingCommit = nil
+                    self.wheelVerdict = .kept
+                    self.finished(pending)
+                }
+            }
         case .committed(let direction): commit(direction)
         case .cancelled: cancel()
         }

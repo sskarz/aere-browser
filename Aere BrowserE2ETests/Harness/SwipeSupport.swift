@@ -89,7 +89,12 @@ extension AereE2ETestCase {
         gesture.send(at: point, phase: 128)
         _ = await waitUntil(timeout: 2) { browser.historySwipe.hasPageAnswer }
         gesture.send(at: point, phase: 1)
-        for _ in 0..<steps { gesture.send(at: point, fingers: step, phase: 2, dt: dt) }
+        for index in 0..<steps {
+            let reports = browser.historySwipe.wheelReports
+            gesture.send(at: point, fingers: step, phase: 2, dt: dt)
+            // The page's report of the first move (did it handle the wheel itself?).
+            if index == 0 { _ = await waitUntil(timeout: 0.5) { browser.historySwipe.wheelReports > reports } }
+        }
         if end { gesture.send(at: point, phase: 4) }
     }
 }
