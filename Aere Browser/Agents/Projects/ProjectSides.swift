@@ -20,6 +20,7 @@
 
 import AppKit
 import Foundation
+import SwiftUI
 
 /// Which face of a project Space's sidebar shows.
 enum ProjectSide: String {
