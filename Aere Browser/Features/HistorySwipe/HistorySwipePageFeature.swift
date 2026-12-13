@@ -9,9 +9,9 @@
 //  A small script in Aere's isolated world, every frame, document start, listens to `wheel` on `window` (capture,
 //  passive: it never blocks or slows scrolling) and, after the event's dispatch has finished (a 0 ms timer, so every
 //  page listener has run), reports whether a horizontally dominant event was cancelled. The page world can't see or
-//  change the listener, and the isolated world reads the DOM event's real `defaultPrevented` flag. Only the first few
-//  horizontal events of each burst are reported (a burst = no wheel event for 250 ms), so a long sideways scroll
-//  sends a handful of messages, not one per frame.
+//  change the listener, and the isolated world reads the DOM event's real `defaultPrevented` flag. Only trusted events
+//  count (a page re-dispatching its own can't decide). Every cancelled one is reported, a not-cancelled one at most
+//  every 40 ms, each with its time (epoch ms) so the swipe ignores an earlier gesture's report.
 //
 //  `HistorySwipeController` forwards the gesture's events to the page until it has an answer (`pageHandledWheel`):
 //  cancelled = the page's gesture for good; not cancelled = the swipe's.
@@ -59,7 +59,10 @@ final class HistorySwipePageFeature: NSObject, AerePageFeature, WKScriptMessageH
         MainActor.assumeIsolated {
             guard let webView = message.webView, let body = message.body as? [String: Any],
                   let cancelled = body["c"] as? Int else { return }
-            for controller in listeners.allObjects { controller.pageHandledWheel(in: webView, cancelled: cancelled != 0) }
+            let time = (body["t"] as? NSNumber)?.doubleValue
+            for controller in listeners.allObjects {
+                controller.pageHandledWheel(in: webView, cancelled: cancelled != 0, at: time)
+            }
         }
     }
 
@@ -67,16 +70,16 @@ final class HistorySwipePageFeature: NSObject, AerePageFeature, WKScriptMessageH
     (() => {
       if (window.__aereSwipeWheel) { return; }
       window.__aereSwipeWheel = true;
-      let last = -1e9, sent = 0;
+      let lastKept = -1e9;
       addEventListener('wheel', (event) => {
-        const now = event.timeStamp;
-        if (now - last > 250) { sent = 0; }
-        last = now;
+        if (!event.isTrusted) { return; }
         const dx = Math.abs(event.deltaX), dy = Math.abs(event.deltaY);
-        if (sent >= 6 || dx === 0 || dx < dy) { return; }
-        sent += 1;
+        if (dx === 0 || dx < dy) { return; }
+        const t = performance.timeOrigin + event.timeStamp;
         setTimeout(() => {
-          try { window.webkit.messageHandlers.aereSwipeWheel.postMessage({ c: event.defaultPrevented ? 1 : 0 }); } catch (e) {}
+          const c = event.defaultPrevented ? 1 : 0;
+          if (!c) { if (t - lastKept < 40) { return; } lastKept = t; }
+          try { window.webkit.messageHandlers.aereSwipeWheel.postMessage({ c, t }); } catch (e) {}
         }, 0);
       }, { capture: true, passive: true });
     })();

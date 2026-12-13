@@ -179,7 +179,6 @@ extension HistorySwipeE2ETests {
     /// Nothing of a swipe is left: no session, no overlay in any pane, every page at rest, no run going.
     func assertNothingLeft(_ browser: BrowserWindowController, _ label: String, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertNil(browser.historySwipe.session, "\(label): no swipe look left", file: file, line: line)
-        XCTAssertFalse(browser.historySwipe.isHoldingEvents, "\(label): no events held", file: file, line: line)
         if let window = browser.window {
             XCTAssertNil(driver.findView(identifier: "aere.historySwipe.overlay", in: window), "\(label): no overlay", file: file, line: line)
             XCTAssertNil(driver.findView(identifier: "aere.historySwipe.badge", in: window), "\(label): no badge", file: file, line: line)
@@ -301,7 +300,7 @@ extension HistorySwipeE2ETests {
 
     // MARK: The page keeps its gestures
 
-    /// Over a carousel that can scroll that way the gesture is the page's (held events replayed in order, the carousel
+    /// Over a carousel that can scroll that way the gesture is the page's (its events go on to it as they come, the carousel
     /// scrolls); at the carousel's start, a back swipe over it is the swipe's.
     func testACarouselThatCanScrollKeepsTheGesture() async throws {
         registerHistoryFixtures()
@@ -317,7 +316,7 @@ extension HistorySwipeE2ETests {
         try await swipe(browser, at: point, step: 20, steps: 10, dt: 0.02)
         XCTAssertEqual(hs.pageAnswer?.canScrollLeft, true, "the script saw the rail can scroll left")
         XCTAssertEqual(hs.claims, claims, "not a swipe")
-        XCTAssertGreaterThan(hs.replayedEvents, 0, "the held events went to the page")
+        XCTAssertGreaterThan(hs.replayedEvents, 0, "the events went on to the page")
         let seen = await waitUntilAsync { ((try? await self.wheels(tab)) ?? 0) > before }
         XCTAssertTrue(seen, "the page got the wheel events")
         let scrolled = await waitUntilAsync {
@@ -411,7 +410,12 @@ extension HistorySwipeE2ETests {
         XCTAssertEqual(hs.wheelVerdict, .cancelled, "the page cancelled the wheel")
         XCTAssertEqual(hs.pageKeptGestures, 1)
         XCTAssertEqual(hs.commits, commits, "nothing navigated")
+        // A second stroke straight after (the first one's momentum just ended): the page's too.
+        try await swipe(browser, at: point, step: 40, steps: 12, dt: 0.02)
+        XCTAssertEqual(hs.wheelVerdict, .cancelled, "the second stroke is the page's too")
+        XCTAssertEqual(hs.pageKeptGestures, 2)
         try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(hs.commits, commits, "nothing navigated")
         XCTAssertEqual(tab.state.title, "HS map")
         let panned = await waitUntilAsync {
             abs(((try? await self.evaluateJavaScript("window.__panX", in: webView)) as? NSNumber)?.doubleValue ?? 0) > 200
@@ -440,6 +444,31 @@ extension HistorySwipeE2ETests {
         assertNothingLeft(browser, "listener")
     }
 
+    /// Esc in the first milliseconds of a claim, before the page's report: WebKit gets a zero-length end at once and
+    /// the rest of the gesture is swallowed (not left half-delivered to the page).
+    func testEscBeforeThePagesAnswerEndsTheGestureForThePageToo() async throws {
+        registerHistoryFixtures()
+        let browser = try browser
+        let tab = try await tabWithHistory()
+        let window = try XCTUnwrap(browser.window as? BrowserWindow)
+        let hs = browser.historySwipe
+        let point = cardWindowPoint(browser)
+        try await touchDown(browser, at: point)
+        send(window, at: point, fingers: 20, .changed, dt: 0.02)
+        XCTAssertTrue(hs.isTracking)
+        XCTAssertEqual(hs.wheelVerdict, .unknown)
+        let ends = hs.endsSentToPage
+        XCTAssertEqual(window.escapeHandler?(), true)
+        XCTAssertEqual(hs.endsSentToPage, ends + 1, "WebKit's gesture ended with it")
+        let forwarded = hs.replayedEvents
+        for _ in 0..<5 { send(window, at: point, fingers: 20, .changed, dt: 0.02) }
+        send(window, at: point, .ended)
+        XCTAssertEqual(hs.replayedEvents, forwarded, "the rest was swallowed")
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(tab.state.title, "HS b")
+        assertNothingLeft(browser, "esc before answer")
+    }
+
     /// A page that hasn't answered within 50 ms of the gesture's start keeps it, and gets every event in order.
     func testAPageThatAnswersLateKeepsTheGestureAndGetsEveryEvent() async throws {
         registerHistoryFixtures()
@@ -458,8 +487,9 @@ extension HistorySwipeE2ETests {
         for _ in 0..<5 { send(window, at: point, fingers: 15, .changed, dt: 0.02) }
         send(window, at: point, .ended)
         XCTAssertEqual(hs.claims, 0)
-        // began, +20 ms and +40 ms are held; +60 ms is past the 50 ms wait, so all four go out in order, then the rest pass.
-        XCTAssertEqual(hs.replayedEvents - replayed, 4, "the held events replayed to the page")
+        // began, +20, +40 ms go on to the page as they come while the swipe waits; +60 ms is past the 50 ms wait (the
+        // page's), then the rest pass untouched.
+        XCTAssertEqual(hs.replayedEvents - replayed, 4, "the events went on to the page in order")
         // WebKit coalesces wheel events that arrive together, so the page counts at least one, not one per event.
         let seen = await waitUntilAsync { ((try? await self.wheels(tab)) ?? 0) > before }
         XCTAssertTrue(seen, "the page saw the gesture")
@@ -478,7 +508,7 @@ extension HistorySwipeE2ETests {
         let before = try await wheels(tab)
         try await touchDown(browser, at: point)
         send(window, at: point, dy: -8, .changed)
-        XCTAssertFalse(hs.isHoldingEvents, "decided on the first 8 pt down")
+        XCTAssertFalse(hs.isActive, "decided on the first 8 pt down")
         for _ in 0..<5 { send(window, at: point, fingers: 30, .changed) }   // a later sideways turn stays the page's
         send(window, at: point, .ended)
         XCTAssertEqual(hs.claims, 0)
