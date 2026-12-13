@@ -115,11 +115,12 @@ extension AgentPaneE2ETests {
                        "nothing about the page rides along: \(paneTranscriptText(controller))")
         XCTAssertTrue(paneTranscriptText(controller).contains("[text] echo"), paneTranscriptText(controller))
 
-        // The pane's × ends the process, the key and the session.
+        // Closing the chat (the strip's ×) ends the process, the key and the session. The pane's × keeps a chat that
+        // was talked in (Project Spaces, step 1).
         XCTAssertEqual(AgentPaneKeys.shared.liveKeyCount, 1, "the chat holds one key")
-        paneClick(try paneFind("aere.agentPane.close", in: window), in: window)
+        paneClick(try paneFind("aere.agentPane.chatClose", in: window), in: window)
         let gone = await processIsGone(pid, timeout: 6)
-        XCTAssertTrue(gone, "closing the pane ends the agent process")
+        XCTAssertTrue(gone, "closing the chat ends the agent process")
         XCTAssertEqual(AgentPaneKeys.shared.liveKeyCount, 0, "the chat's key is revoked")
         XCTAssertFalse(AgentServices.shared.sessions?.openSessionIDs.contains(sessionID) ?? false, "its session ended")
     }

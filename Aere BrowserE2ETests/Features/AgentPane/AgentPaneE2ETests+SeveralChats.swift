@@ -117,6 +117,7 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 2) { panes.chat === panes.chats.first }
         XCTAssertTrue(paneTranscriptText(controller).contains("Fix the Safari export button"))
         // The chat on screen always has a visible chip.
+        window.layoutIfNeeded()
         let selectedChip = pane.chatStrip.chips.first { $0.model.isSelected }
         XCTAssertEqual(selectedChip?.isHidden, false)
     }
@@ -185,6 +186,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(waiter.prompts.isEmpty, "nothing went to the agent yet")
         XCTAssertEqual(pane.statusLabel.stringValue, "waiting for a free slot")
         XCTAssertEqual(paneWorkingPhrase(pane), "waiting for a free slot")
+        window.layoutIfNeeded()
         XCTAssertFalse(pane.stopButton.isHidden, "Stop takes a waiting message back")
         XCTAssertTrue(AgentPaneChatStatus.of(chat, needsYou: false).line.hasPrefix("Waiting for a free slot"))
         await paneSnapshot(window, "agent-pane-waiting-for-a-slot-light")
