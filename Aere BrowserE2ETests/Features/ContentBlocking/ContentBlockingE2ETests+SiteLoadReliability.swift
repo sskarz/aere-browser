@@ -60,8 +60,13 @@ extension ContentBlockingE2ETests {
         let on = await waitUntil(timeout: 10) { services.isBlockingReady && services.ruleListChanges > changesOff }
         XCTAssertTrue(on, "Switching it back on changes the lists again")
         _ = await waitForLoad(of: tab)
+        let firstPartyBefore = fixtureServer.requestCount(matchingPath: "/firstparty/app.js")
         tab.reload()
-        let reloaded = await waitUntil(timeout: 10) { tab.state.title == "Ad Tracker Page Done" && !tab.state.isLoading }
+        // A positive sign of the new load first (the title is the old page's until then).
+        let reloaded = await waitUntil(timeout: 10) {
+            self.fixtureServer.requestCount(matchingPath: "/firstparty/app.js") > firstPartyBefore
+                && tab.state.title == "Ad Tracker Page Done" && !tab.state.isLoading
+        }
         XCTAssertTrue(reloaded)
         XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/ads/banner.js"), 1, "Blocked again")
     }

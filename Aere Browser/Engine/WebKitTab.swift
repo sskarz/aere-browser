@@ -343,6 +343,9 @@ final class WebKitTab: NSObject, BrowserTabHandle {
 
     func hibernate() {
         guard let webView, !isClosed else { return }
+        // A restore that hadn't finished ends with the web view: a later wake sets it again, a load doesn't.
+        isRestoringSession = false
+        restoreDidCommit = false
         pendingScrollRestore = scrollBeforeHibernation.flatMap { $0.url == state.url ? $0 : nil }
         scrollBeforeHibernation = nil
         savedInteractionState = webView.interactionState as? Data
@@ -1196,14 +1199,6 @@ extension WebKitTab: WKNavigationDelegate {
                 return
             }
         }
-        // (2026-12-13) A main-frame navigation after the restored page committed is a new one: the restore flag must not
-        // outlive it (it used to stay set until a finish that might never come: a failed load, a Peek or Little Arc tab),
-        // or every later form POST of the tab (a sign-in, a Cloudflare check) was cancelled and reloaded as a GET, and the
-        // next pages were left out of History.
-        if restoreDidCommit, navigationAction.targetFrame?.isMainFrame ?? true {
-            isRestoringSession = false
-            restoreDidCommit = false
-        }
         if navigationAction.shouldPerformDownload { return decisionHandler(.download) }
         // (#518) A restored session's pending URL that became a download in the old tab: show the committed page.
         if isRestoreLoadPending, !restoreSkipsURLs.isEmpty, navigationAction.targetFrame?.isMainFrame ?? true,
@@ -1495,6 +1490,14 @@ extension WebKitTab: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        // (2026-12-13) A new main-frame load after the restored page committed replaces it: the restore is over (it used to
+        // stay set until a finish that might never come, so the next pages were left out of History). Only a load that
+        // really started counts: not a new window, a fragment move, a download or a cancelled decision, which leave the
+        // restored page on screen and still to be skipped by History at its finish.
+        if restoreDidCommit {
+            isRestoringSession = false
+            restoreDidCommit = false
+        }
         state.navigationFailure = nil
         state.isCrashed = false
         syncState()

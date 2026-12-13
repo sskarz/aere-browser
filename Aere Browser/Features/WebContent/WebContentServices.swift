@@ -58,7 +58,7 @@ final class WebContentServices: WebContentConfigurator {
     /// commit on another site than the one decided for (a redirect WebKit didn't ask about) attaches them again.
     private let siteHidingSkips = NSMapTable<WKUserContentController, NSSet>.weakToStrongObjects()
     /// The base list and filter shards `applyBlocking` attached to each controller (other lists, like an agent session's
-    /// strict-mode list, are never in it and never touched).
+    /// strict-mode list, are never in it and never removed here).
     private let attachedRuleLists = NSMapTable<WKUserContentController, NSArray>.weakToStrongObjects()
     /// `applyBlocking` calls that changed a controller's lists, and ones that found nothing to change (tests).
     private(set) var ruleListChanges = 0
@@ -278,6 +278,9 @@ final class WebContentServices: WebContentConfigurator {
     /// 140 000+ rules in the middle of a page's own load. Each list is evaluated on its own (an `ignore-previous-rules`
     /// only reaches rules of its own list), so the order they were added in doesn't matter and a diff is safe.
     private func applyBlocking(to controller: WKUserContentController, for tab: WebKitTab, topURL: URL? = nil) {
+        // (M18) An agent-controlled tab's strict-mode list is (re-)added on every call, whether or not Aere's own lists
+        // change: a new web view (a woken tab) gets it even when it has no blocking lists. Adding it again is a no-op.
+        defer { if tab.isAgentControlled { AgentNavigationHooks.contentRuleListsDidReset?(tab, controller) } }
         var wanted: [WKContentRuleList] = []
         var skipped: Set<String>?
         if isBlockingEnabled(for: tab), let list = profileLists[tab.profile.id] ?? sharedList {
@@ -301,9 +304,6 @@ final class WebContentServices: WebContentConfigurator {
         for list in wanted where !attachedIDs.contains(list.identifier) { controller.add(list) }
         attachedRuleLists.setObject(wanted as NSArray, forKey: controller)
         ruleListChanges += 1
-        // (M18) An agent-controlled tab's strict-mode list stays attached (it is never in `attached`); re-adding it is a
-        // no-op that keeps the hook's old guarantee.
-        if tab.isAgentControlled { AgentNavigationHooks.contentRuleListsDidReset?(tab, controller) }
     }
 
     /// (M9) The rule that switches the filter lists off on a profile's sites with blocking off (shards are compiled
