@@ -879,7 +879,7 @@ final class AgentPaneController {
                     try await AgentWorktrees.removeCopy(workplace, discardChanges: state.hasUncommittedChanges)
                     self.removedCopies.append(copy)
                     if state.hasCommits, let branch = workplace.branch {
-                        self.browser?.rootView.pageNotice.show("The chat's commits are kept on the branch \(branch) in \(name).", kind: .info)
+                        self.browser?.rootView.pageNotice.show("The chat's commits are kept on the branch \(branch) in \(name).", kind: .saved)
                     }
                 } catch {
                     self.keptCopies.append(copy)
@@ -888,7 +888,7 @@ final class AgentPaneController {
             } else {
                 self.keptCopies.append(copy)
                 if !ask {
-                    self.browser?.rootView.pageNotice.show("The chat's copy has changes, so it's kept in \(copy.path).", kind: .info)
+                    self.browser?.rootView.pageNotice.show("The chat's copy has changes, so it's kept in \(copy.path).", kind: .saved)
                 }
             }
         }
@@ -996,7 +996,7 @@ final class AgentPaneController {
             let opened = await AgentWorktrees.installDeveloperTools()
             guard let self else { return }
             self.browser?.rootView.pageNotice.show(opened ? "Follow Apple's installer. When it's done, pick the folder again."
-                                                   : "Apple's installer couldn't be opened.", kind: opened ? .info : .problem)
+                                                   : "Apple's installer couldn't be opened.", kind: opened ? .saved : .problem)
         }
     }
 
