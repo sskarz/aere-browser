@@ -865,7 +865,7 @@ extension PerfAndDeadCodeE2ETests {
         let all = fields(in: pane)
         let expected = ["Show the sidebar on the right", "Show New Sketchbook button in the sidebar", "Check for updates automatically",
                         "Block ads and trackers in every Space", "Always reduce motion", "Ask where to save each download",
-                        "Use extra blocking lists (EasyList & EasyPrivacy)", "Allow websites to ask to send notifications",
+                        "Use extra ad and tracker lists", "Allow websites to ask to send notifications",
                         "Offer to save and fill addresses", "Keep a playing video in a floating window when you switch tabs",
                         "Smoother scrolling on 120 Hz displays"]
         for text in expected {

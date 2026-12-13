@@ -65,12 +65,15 @@ final class WebAppCenter: NSObject, AerePageFeature, WKScriptMessageHandler {
     private(set) var discoveries: [WebAppDraft] = []
     /// "Add to Dock…" / "Manage Web Apps" refused (incognito, not a web page, no tab).
     var refusedAddRequests = 0
+    /// (Polish 2026-12-13) Launchers from before v2 rewritten when this session's apps were loaded.
+    private(set) var upgradedLaunchers = 0
 
     static func resetForTests() {
         launcherRootOverride = nil
         iconFileResponder = nil
         signsLaunchers = true
         shared.revealedPaths = []
+        shared.upgradedLaunchers = 0
         shared.refusedLaunchURLs = []
         shared.routedOutOfScope = []
         shared.discoveries = []
@@ -114,6 +117,7 @@ final class WebAppCenter: NSObject, AerePageFeature, WKScriptMessageHandler {
     private func switchSession(to workspace: Workspace?) {
         loadGeneration += 1
         loadedWorkspace = workspace
+        upgradedLaunchers = 0
         isLoaded = false
         apps = [:]
         removedIDs = []
@@ -137,6 +141,21 @@ final class WebAppCenter: NSObject, AerePageFeature, WKScriptMessageHandler {
             }
             self.isLoaded = true
             self.flushPendingLaunches()
+            self.upgradeOldLaunchers()
+        }
+    }
+
+    /// (Polish 2026-12-13) Launchers written before v2 ran a bare `open -b`, which could open a stray build of the same
+    /// id; each one that still exists (inside this build's launcher root, naming its app) is rewritten in place.
+    private func upgradeOldLaunchers() {
+        let root = launcherRoot
+        for record in apps.values {
+            guard let path = record.launcherPath else { continue }
+            let url = URL(fileURLWithPath: path)
+            guard WebAppLauncherWriter.isInside(url, root: root), WebAppLauncherWriter.appID(ofBundle: url) == record.id,
+                  WebAppLauncherWriter.needsUpgrade(url) else { continue }
+            upgradedLaunchers += 1
+            writeFiles(for: record, iconPNG: nil, writesIcon: false)
         }
     }
 

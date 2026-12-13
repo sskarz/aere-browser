@@ -14,8 +14,9 @@
 //  • Never incognito; never a profile that is gone (the insert checks it exists); nothing without a store.
 //  • Writes are batched: counts gather in memory and are written in one transaction `flushDelay` after the first one
 //    (and on `flush()`), never one write per request. Rows older than 30 days are pruned at most once per day.
-//  • Clear Browsing Data drops the profile's report; Forget This Site the rows where the site is the page or the
-//    tracker (`PrivacyHousekeeping`).
+//  • Clear Browsing Data drops the profile's report for the chosen range (whole days; all of it for "All History");
+//    Forget This Site only the rows where the site (registrable domain, as recorded) is the page or the tracker
+//    (`PrivacyHousekeeping`).
 //
 
 import Foundation
@@ -109,10 +110,17 @@ final class PrivacyReportRecorder {
 
     // MARK: Forgetting
 
-    /// Clear Browsing Data: a profile's report (nil: everyone's), pending counts included.
-    func clear(profileID: UUID?) {
-        pending = pending.filter { profileID != nil && $0.key.profileID != profileID }
-        AereAppController.shared.store?.clearPrivacyReport(profileID: profileID)
+    /// Clear Browsing Data: a profile's report (nil: everyone's), pending counts included. `since` (nil: all of it)
+    /// keeps the days before the range: the report counts per day, so the range's first day goes whole (a "Last Hour"
+    /// clear removes today's counts, never less than asked). (Polish 2026-12-13) A range used to empty the whole report.
+    func clear(profileID: UUID?, since: Date? = nil) {
+        let firstDay = since.map { Self.dayString(min($0, now())) }
+        pending = pending.filter { key, _ in
+            let profileMatches = profileID == nil || key.profileID == profileID
+            let dayMatches = firstDay.map { key.day >= $0 } ?? true
+            return !(profileMatches && dayMatches)
+        }
+        AereAppController.shared.store?.clearPrivacyReport(profileID: profileID, sinceDay: firstDay)
     }
 
     /// Forget This Site: rows where `site` (a registrable domain) is the page or the tracker.

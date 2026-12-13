@@ -183,7 +183,10 @@ final class WebAppsE2ETests: AereE2ETestCase {
             XCTAssertTrue(FileManager.default.isExecutableFile(atPath: executable.path))
             let script = try String(contentsOf: executable, encoding: .utf8)
             XCTAssertTrue(script.hasPrefix("#!/bin/sh\n"))
-            XCTAssertTrue(script.contains("exec /usr/bin/open -b '\(host)' 'aere-webapp://open?id=\(app.id.uuidString)'"))
+            // (Polish 2026-12-13) Launcher v2: finds the maker by bundle id, `open -b` only as the last resort.
+            XCTAssertTrue(script.contains(WebAppLauncherWriter.scriptMarker))
+            XCTAssertTrue(script.contains("id='\(host)'\nurl='aere-webapp://open?id=\(app.id.uuidString)'"), script)
+            XCTAssertTrue(script.contains("run /usr/bin/open -b \"$id\" \"$url\""), script)
             let icns = try Data(contentsOf: bundle.appendingPathComponent("Contents/Resources/AppIcon.icns"))
             XCTAssertEqual(String(decoding: icns.prefix(4), as: UTF8.self), "icns")
             XCTAssertTrue(WebAppLauncherWriter.isSigned(bundle), "Ad-hoc signed")

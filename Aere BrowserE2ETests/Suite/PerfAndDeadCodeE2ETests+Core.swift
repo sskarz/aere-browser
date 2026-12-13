@@ -1425,7 +1425,9 @@ extension PerfAndDeadCodeE2ETests {
         let backups = try fm.contentsOfDirectory(atPath: folder.path).filter { $0.hasPrefix("damaged-") }
         XCTAssertEqual(backups.count, 1)
         XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent(try XCTUnwrap(backups.first))), damagedBytes)
-        XCTAssertTrue(workspace.easelDamageMessage(id)?.contains("was kept as") == true, workspace.easelDamageMessage(id) ?? "nil")
+        let kept = workspace.easelDamageMessage(id) ?? "nil"
+        XCTAssertTrue(kept.contains("was kept"), kept)
+        XCTAssertFalse(kept.contains("EaselImages") || kept.contains(".json"), "No folder or file names: \(kept)")
         let store = try XCTUnwrap(AereAppController.shared.store)
         let saved = await waitUntilAsync { await store.storedEasels().first { $0.id == id }?.document == second }
         XCTAssertTrue(saved)
