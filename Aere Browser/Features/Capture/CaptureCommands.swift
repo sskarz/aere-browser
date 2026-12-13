@@ -188,7 +188,7 @@ extension BrowserWindowController {
         overlay.onCancel = { [weak self] in _ = self?.cancelCapture() }
         rootView.addSubview(overlay)
         capture.overlay = overlay
-        CaptureOverlayView.quietHover(in: rootView)
+        CaptureOverlayView.refreshHover(in: rootView)
         overlay.needsLayout = true
         overlay.layoutSubtreeIfNeeded()
         window?.invalidateCursorRects(for: overlay)
@@ -354,6 +354,7 @@ extension BrowserWindowController {
     private func endCapturePicker(_ overlay: CaptureOverlayView) {
         capture.overlay = nil
         overlay.markFinished()
+        CaptureOverlayView.refreshHover(in: rootView)
         if window?.firstResponder === overlay { window?.makeFirstResponder(nil) }
         blendCaptureOverlay(overlay, appearing: false)
         restoreCaptureFocus()

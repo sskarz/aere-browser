@@ -119,18 +119,13 @@ final class CaptureOverlayView: ScribbleDrawnView {
         return pickers.allObjects.contains { $0.window === window && !$0.isFinished }
     }
 
-    /// Takes the hover highlight off the window's own views under the veil (the row the pointer was on when the picker
-    /// came up).
-    static func quietHover(in view: NSView) {
+    /// The window's own views that light up on hover (tab rows, the address pill, icon buttons, …) look again at whether
+    /// they should: not while a picker is up in their window (the row the pointer was on when it came up included), and
+    /// again once it is gone (the row still under the pointer lights back up).
+    static func refreshHover(in view: NSView) {
         for subview in view.subviews {
-            switch subview {
-            case let row as TabRowView: row.quietHoverForCapture()
-            case let row as PressableRowView: row.quietHoverForCapture()
-            case let pill as AddressPillView: pill.quietHoverForCapture()
-            case let header as SectionHeaderView: header.quietHoverForCapture()
-            default: break
-            }
-            quietHover(in: subview)
+            (subview as? CaptureHoverQuieting)?.refreshHoverForCapture()
+            refreshHover(in: subview)
         }
     }
 
@@ -733,6 +728,21 @@ final class CaptureOverlayView: ScribbleDrawnView {
         string.draw(at: NSPoint(x: box.minX + 8, y: box.minY + 4))
     }
 }
+
+/// A view of the window that lights up on hover, and doesn't under a capture picker's veil.
+@MainActor
+protocol CaptureHoverQuieting: AnyObject {
+    func refreshHoverForCapture()
+}
+
+extension TabRowView: CaptureHoverQuieting {}
+extension AddressPillView: CaptureHoverQuieting {}
+extension NewTabRowButton: CaptureHoverQuieting {}
+extension PressableRowView: CaptureHoverQuieting {}
+extension ScribbleIconButton: CaptureHoverQuieting {}
+extension PinnedHomeButton: CaptureHoverQuieting {}
+extension ProjectThreadRowView: CaptureHoverQuieting {}
+extension ProjectTabRowView: CaptureHoverQuieting {}
 
 /// Holds the outline and clips it to the page. Takes no clicks.
 final class CaptureClipView: NSView {

@@ -177,10 +177,12 @@ class PressableRowView: ScribbleDrawnView {
         refreshHoverArea(&trackingArea)
     }
 
-    override func mouseEntered(with event: NSEvent) { if !CaptureOverlayView.isPicking(in: window) { isHovering = true } }
-    /// A capture picker came up: no hover highlight under its veil.
-    func quietHoverForCapture() { isHovering = false }
-    override func mouseExited(with event: NSEvent) { isHovering = false }
+    /// The pointer is over the view, whether or not it lights up (it doesn't under a capture picker's veil).
+    private var pointerInside = false
+    override func mouseEntered(with event: NSEvent) { pointerInside = true; refreshHoverForCapture() }
+    override func mouseExited(with event: NSEvent) { pointerInside = false; refreshHoverForCapture() }
+    /// Lights up while the pointer is over it, except while a capture picker is up in its window.
+    func refreshHoverForCapture() { isHovering = pointerInside && !CaptureOverlayView.isPicking(in: window) }
 }
 
 /// A button drawn in `draw(_:)` that redraws when its effective appearance changes (as `ScribbleDrawnView`).
