@@ -60,7 +60,7 @@ browser/
 │       ├── split-staples.md         # (2026-12-11) A split's tabs share one sidebar card: presentation-only grouping (SplitStapling), SplitStapleView (seam, focus cursor, shown / resting), grow / stitch / hop / fold motion, tests
 │       ├── m15b-extensions-easels-atc.md # M15b: extension events, site-access prompts, toolbar, CRX3 signatures, Web Store install; Easel rename/resize/saved undo (schema v15)/pictures as files/pressure ink; ATC in-app links; QA findings
 │       ├── m13b-shortcuts-search-pip.md # M13b: ⇧⌘C Copy URL + toast, custom shortcuts (KeyCombo, bindings, reserved keys, editor), site search (keyword + Tab), auto PiP, Settings pages, QA findings
-│       ├── build-flavors-and-parallel-testing.md # Dev / Release identities (AERE_FLAVOR, what's separated), tools/e2e.sh slots, install-dev.sh, releasing, proof runs
+│       ├── build-flavors-and-parallel-testing.md # Dev / Release identities (AERE_FLAVOR, what's separated), tools/e2e.sh slots, faster runs (build once, --workers, --changed), install-dev.sh, releasing, proof runs
 │       ├── m17-bench-results/       # (M17) Raw benchmark runs (runs.jsonl per session) behind the tables in m17-performance.md
 │       ├── m17-performance.md       # M17: cross-browser benchmark (method, Aere vs Safari / Chrome / Zen before and after), code size pass (dead code, shared suggestion card, compacted page scripts), runtime pass (hidden-tab timer back-off, loading marks, link-first launch, stripped Release), budgets
 │       ├── ui-fixes-page-fit.md     # (UI fixes 2026-12-04) Page / Easel not filling the card after an animated sidebar collapse: cause, layoutCard(), PageFitSmokeE2ETests
@@ -124,7 +124,9 @@ browser/
 ├── brand/                           # GENERATED logo masters (logo.svg/-1024.png, logo-dev-1024.png, logo-mark*.svg/png)
 ├── tools/
 │   ├── ai-guard.sh                  # (M16) Fails if the server model, `/usr/bin/fm`, `model-provider` or a `LanguageModel` conformance is named under "Aere Browser/" (first app build phase; also e2e.sh, dmg script)
-│   ├── e2e.sh                       # THE way to run E2E tests: `[--slot N]` (own bundle id / derived data / snapshots), always -only-testing:"Aere BrowserE2ETests…", prints xcresult summary + data stores left
+│   ├── e2e.sh                       # THE way to run E2E tests: `[--slot N]` (own bundle id / derived data / snapshots), always -only-testing:"Aere BrowserE2ETests…", prints xcresult summary + data stores left; --build-only / --no-build, --workers 1–3, --changed, --timings
+│   ├── e2e-affected.py              # Picks the E2E classes a branch touches (tools/e2e.sh --changed); prints class names, ALL or nothing
+│   ├── e2e-solo.txt                 # Tests that need the pointer / screen to themselves: run alone after a --workers pass
 │   ├── install-dev.sh               # Optimized "Aere Browser Dev.app" (Release config, AERE_FLAVOR=dev) → ~/Applications (or --dest <dir>); never launches it
 │   ├── make-aere-browser-dmg.sh     # Release build (AERE_FLAVOR=release, universal, no get-task-allow; checks the bundle id; version from VERSION, build = git commit count; refuses a dirty tree unless --allow-dirty; checks Sparkle is embedded) → signed dist/Aere-Browser-<version>-<build>.dmg
 │   ├── update-appcast.sh            # update-appcast.sh <dmg> <tag> [notes.md]: signs the dmg with the Sparkle key, puts a new item first in appcast.xml (the update feed at the repo root)
@@ -338,6 +340,12 @@ tools/e2e.sh
 tools/e2e.sh -only-testing:"Aere BrowserE2ETests/PasswordsE2ETests"
 tools/e2e.sh --slot 2 -only-testing:"Aere BrowserE2ETests/AddressAutofillE2ETests"
 tools/e2e.sh --slot 3 --wait -only-testing:"Aere BrowserE2ETests/SpaceSwipeE2ETests"   # --wait[=MIN] queues for a busy slot
+
+# Faster: build once, then reuse it; the whole suite on 3 workers (~17 min instead of ~45 on the 16 GB Mac mini);
+# only the classes this branch touches (review runs; releases run everything). docs/features/build-flavors-and-parallel-testing.md
+tools/e2e.sh --slot 7 --build-only
+tools/e2e.sh --slot 7 --no-build --workers 3 --timings
+tools/e2e.sh --slot 7 --no-build --changed
 
 # Opt-in real-website tests (loads public sites, read-only; never part of the default offline suite)
 tools/e2e.sh --real-sites -only-testing:"Aere BrowserE2ETests/RealSiteRenderingE2ETests"
