@@ -16,6 +16,26 @@ final class TabNoticeView: ScribbleDrawnView {
         var identifier: String
     }
 
+    /// (Pages 2026-12-13) A user name and a password field, and "Remember in Passwords" when it may be offered.
+    struct CredentialSpec {
+        var username: String
+        var password: String
+        var usernameIdentifier: String
+        var passwordIdentifier: String
+        /// Nil: no "Remember" box.
+        var remember: ButtonSpec?
+        var rememberByDefault = false
+    }
+
+    /// (Pages 2026-12-13) A "Show details" button that reveals more text and one more (risky) button under it.
+    struct DisclosureSpec {
+        var show: ButtonSpec
+        var hideTitle: String
+        var text: String
+        var textIdentifier: String
+        var action: ButtonSpec?
+    }
+
     struct Content {
         var identifier: String
         var title: String
@@ -35,6 +55,14 @@ final class TabNoticeView: ScribbleDrawnView {
         /// (M12e) A permission question a page can trigger from its own click or key handler: no key equivalents, no
         /// focus taken, and button presses in the first `TabNoticeView.answerDelay` seconds are ignored.
         var guardsAnswers = false
+        /// (Pages 2026-12-13) A caution line under the message (plain http sign-in), in the warning colour.
+        var warning: String? = nil
+        var warningIdentifier: String? = nil
+        /// (Pages 2026-12-13) A line in the accent colour ("That didn't work").
+        var note: String? = nil
+        var noteIdentifier: String? = nil
+        var credentials: CredentialSpec? = nil
+        var disclosure: DisclosureSpec? = nil
     }
 
     /// (M12e) How long a guarded card ignores its buttons after it appeared.
@@ -55,6 +83,10 @@ final class TabNoticeView: ScribbleDrawnView {
     var onPrimary: ((String?) -> Void)?
     var onSecondary: (() -> Void)?
     var onTertiary: (() -> Void)?
+    /// (Pages 2026-12-13) The primary button of a card with credentials: user name, password, "Remember" ticked.
+    var onCredentials: ((String, String, Bool) -> Void)?
+    /// (Pages 2026-12-13) The disclosure's own button ("Visit anyway").
+    var onDisclosureAction: (() -> Void)?
 
     let content: Content
     private let titleLabel = NSTextField(wrappingLabelWithString: "")
@@ -65,6 +97,17 @@ final class TabNoticeView: ScribbleDrawnView {
     private let secondaryButton: ScribbleNSButton?
     private let tertiaryButton: ScribbleNSButton?
     private var cardRect: NSRect = .zero
+    private let warningLabel = NSTextField(wrappingLabelWithString: "")
+    private let noteLabel = NSTextField(wrappingLabelWithString: "")
+    private let usernameBox: ScribbleFieldBox?
+    private let passwordBox: SecureFieldBox?
+    private let rememberToggle: ScribbleToggle?
+    private let rememberLabel = NSTextField(labelWithString: "")
+    private let disclosureButton: ScribbleNSButton?
+    private let disclosureLabel = NSTextField(wrappingLabelWithString: "")
+    private let disclosureActionButton: ScribbleNSButton?
+    /// (Pages 2026-12-13) The disclosure is open (tests read it).
+    private(set) var isDisclosed = false
 
     /// (#1404) Changes the title and message of a shown notice in place (its buttons and press guard stay as they are).
     func updateText(title: String, message: String) {
@@ -80,6 +123,13 @@ final class TabNoticeView: ScribbleDrawnView {
         input = content.inputDefault.map { NSTextField(string: $0) }
         secondaryButton = content.secondary == nil ? nil : ScribbleNSButton(frame: .zero)
         tertiaryButton = content.tertiary == nil ? nil : ScribbleNSButton(frame: .zero)
+        usernameBox = content.credentials.map { ScribbleFieldBox(identifier: $0.usernameIdentifier, placeholder: "User name") }
+        passwordBox = content.credentials.map { SecureFieldBox(identifier: $0.passwordIdentifier, placeholder: "Password") }
+        rememberToggle = content.credentials?.remember.map {
+            ScribbleToggle(identifier: $0.identifier, label: $0.title, isOn: content.credentials?.rememberByDefault ?? false)
+        }
+        disclosureButton = content.disclosure == nil ? nil : ScribbleNSButton(frame: .zero)
+        disclosureActionButton = content.disclosure?.action == nil ? nil : ScribbleNSButton(frame: .zero)
         super.init(frame: .zero)
         ScribbleLabels.identify(self, content.identifier)
         setAccessibilityElement(true)
@@ -101,6 +151,50 @@ final class TabNoticeView: ScribbleDrawnView {
         detailLabel.lineBreakMode = .byTruncatingMiddle
         detailLabel.isHidden = content.detail == nil
         [titleLabel, messageLabel, detailLabel].forEach(addSubview)
+
+        for (label, text, id, swatch) in [(warningLabel, content.warning, content.warningIdentifier, AereTheme.Swatch.warningText),
+                                          (noteLabel, content.note, content.noteIdentifier, AereTheme.Swatch.accent)] {
+            label.stringValue = text ?? ""
+            label.font = AereTheme.nsBodyFont(size: 12.5, weight: .medium)
+            label.textColor = swatch.nsColor
+            label.isHidden = text == nil
+            if let id { ScribbleLabels.identify(label, id) }
+            if text != nil { addSubview(label) }
+        }
+        if let credentials = content.credentials, let usernameBox, let passwordBox {
+            usernameBox.field.stringValue = credentials.username
+            passwordBox.field.stringValue = credentials.password
+            usernameBox.field.target = self
+            usernameBox.field.action = #selector(usernameReturned)
+            passwordBox.field.target = self
+            passwordBox.field.action = #selector(primaryClicked)
+            addSubview(usernameBox)
+            addSubview(passwordBox)
+            if let rememberToggle, let spec = credentials.remember {
+                rememberLabel.stringValue = spec.title
+                rememberLabel.font = AereTheme.nsBodyFont(size: 12.5, weight: .medium)
+                rememberLabel.textColor = AereTheme.Swatch.ink.nsColor
+                addSubview(rememberToggle)
+                addSubview(rememberLabel)
+            }
+        }
+        if let disclosure = content.disclosure, let disclosureButton {
+            configure(disclosureButton, spec: disclosure.show, style: .secondary)
+            disclosureButton.action = #selector(disclosureClicked)
+            disclosureLabel.stringValue = disclosure.text
+            disclosureLabel.font = AereTheme.nsBodyFont(size: 12.5)
+            disclosureLabel.textColor = AereTheme.Swatch.ink.nsColor
+            disclosureLabel.isHidden = true
+            ScribbleLabels.identify(disclosureLabel, disclosure.textIdentifier)
+            addSubview(disclosureLabel)
+            if let disclosureActionButton, let action = disclosure.action {
+                configure(disclosureActionButton, spec: action, style: .secondary)
+                // The one way past the warning reads as a warning, not as a way on.
+                disclosureActionButton.labelSwatch = .accent
+                disclosureActionButton.action = #selector(disclosureActionClicked)
+                disclosureActionButton.isHidden = true
+            }
+        }
 
         if let input, let id = content.inputIdentifier {
             ScribbleLabels.identify(input, id)
@@ -157,13 +251,44 @@ final class TabNoticeView: ScribbleDrawnView {
         guard !content.isBanner, !content.guardsAnswers else { return }
         DispatchQueue.main.async { [weak self] in
             guard let self, let window = self.window else { return }
+            if let usernameBox = self.usernameBox, let passwordBox = self.passwordBox {
+                // The empty field first; with a saved login typed in, the password (Return logs in).
+                window.makeFirstResponder(usernameBox.field.stringValue.isEmpty ? usernameBox.field : passwordBox.field)
+                return
+            }
             window.makeFirstResponder(self.input ?? self.primaryButton)
         }
     }
 
     @objc private func primaryClicked() {
         guard acceptsAnswer else { return }
+        if let usernameBox, let passwordBox, let onCredentials {
+            onCredentials(usernameBox.field.stringValue, passwordBox.field.stringValue, rememberToggle?.isOn ?? false)
+            return
+        }
         onPrimary?(input?.stringValue)
+    }
+
+    /// Return in the user name field moves to the password field.
+    @objc private func usernameReturned() {
+        guard let passwordBox else { return }
+        window?.makeFirstResponder(passwordBox.field)
+    }
+
+    @objc private func disclosureClicked() {
+        guard let disclosure = content.disclosure, let disclosureButton else { return }
+        isDisclosed.toggle()
+        disclosureButton.title = isDisclosed ? disclosure.hideTitle : disclosure.show.title
+        disclosureButton.setAccessibilityLabel(disclosureButton.title)
+        disclosureButton.setAccessibilityValue(isDisclosed ? "open" : "closed")
+        disclosureLabel.isHidden = !isDisclosed
+        disclosureActionButton?.isHidden = !isDisclosed
+        needsLayout = true
+    }
+
+    @objc private func disclosureActionClicked() {
+        guard isDisclosed else { return }
+        onDisclosureAction?()
     }
 
     @objc private func secondaryClicked() {
@@ -178,14 +303,30 @@ final class TabNoticeView: ScribbleDrawnView {
         let inner = width - 48
         titleLabel.preferredMaxLayoutWidth = inner
         messageLabel.preferredMaxLayoutWidth = inner
+        warningLabel.preferredMaxLayoutWidth = inner
+        noteLabel.preferredMaxLayoutWidth = inner
+        disclosureLabel.preferredMaxLayoutWidth = inner
         let titleHeight = titleLabel.fittingSize.height
         let messageHeight = messageLabel.fittingSize.height
+        let warningHeight: CGFloat = warningLabel.isHidden ? 0 : warningLabel.fittingSize.height
+        let noteHeight: CGFloat = noteLabel.isHidden ? 0 : noteLabel.fittingSize.height
+        let fieldHeight: CGFloat = 32
+        let credentialsHeight: CGFloat = usernameBox == nil ? 0 : fieldHeight * 2 + 10 + (rememberToggle == nil ? 0 : 10 + 24)
         let detailHeight: CGFloat = detailLabel.isHidden ? 0 : 18
         let inputHeight: CGFloat = input == nil ? 0 : 28
+        let disclosedHeight: CGFloat = isDisclosed ? disclosureLabel.fittingSize.height : 0
+        let actionSize = disclosureActionButton?.intrinsicContentSize ?? .zero
         let buttonSize = primaryButton.intrinsicContentSize
         var height: CGFloat = 26 + titleHeight + 14 + messageHeight
+        if warningHeight > 0 { height += 8 + warningHeight }
+        if noteHeight > 0 { height += 8 + noteHeight }
+        if credentialsHeight > 0 { height += 14 + credentialsHeight }
         if detailHeight > 0 { height += 8 + detailHeight }
         if inputHeight > 0 { height += 14 + inputHeight }
+        if isDisclosed {
+            height += 14 + disclosedHeight
+            if disclosureActionButton != nil { height += 12 + actionSize.height }
+        }
         height += 20 + buttonSize.height + 22
 
         let off = AereTheme.shadowOffset
@@ -197,6 +338,26 @@ final class TabNoticeView: ScribbleDrawnView {
         cursor += titleHeight + 14
         messageLabel.frame = NSRect(x: cardRect.minX + 24, y: cursor, width: inner, height: messageHeight)
         cursor += messageHeight
+        for (label, labelHeight) in [(warningLabel, warningHeight), (noteLabel, noteHeight)] where labelHeight > 0 {
+            cursor += 8
+            label.frame = NSRect(x: cardRect.minX + 24, y: cursor, width: inner, height: labelHeight)
+            cursor += labelHeight
+        }
+        if let usernameBox, let passwordBox {
+            cursor += 14
+            usernameBox.frame = NSRect(x: cardRect.minX + 24, y: cursor, width: inner, height: fieldHeight)
+            cursor += fieldHeight + 10
+            passwordBox.frame = NSRect(x: cardRect.minX + 24, y: cursor, width: inner, height: fieldHeight)
+            cursor += fieldHeight
+            if let rememberToggle {
+                cursor += 10
+                rememberToggle.frame = NSRect(x: cardRect.minX + 22, y: cursor, width: 24, height: 24)
+                let labelSize = rememberLabel.fittingSize
+                rememberLabel.frame = NSRect(x: rememberToggle.frame.maxX + 6, y: cursor + (24 - labelSize.height) / 2,
+                                             width: min(labelSize.width, inner - 30), height: labelSize.height)
+                cursor += 24
+            }
+        }
         if detailHeight > 0 {
             cursor += 8
             detailLabel.frame = NSRect(x: cardRect.minX + 24, y: cursor, width: inner, height: detailHeight)
@@ -206,6 +367,17 @@ final class TabNoticeView: ScribbleDrawnView {
             cursor += 14
             input.frame = NSRect(x: cardRect.minX + 24, y: cursor, width: inner, height: inputHeight)
             cursor += inputHeight
+        }
+        if isDisclosed {
+            cursor += 14
+            disclosureLabel.frame = NSRect(x: cardRect.minX + 24, y: cursor, width: inner, height: disclosedHeight)
+            cursor += disclosedHeight
+            if let disclosureActionButton {
+                cursor += 12
+                disclosureActionButton.frame = NSRect(x: cardRect.minX + 24, y: cursor, width: actionSize.width,
+                                                      height: actionSize.height)
+                cursor += actionSize.height
+            }
         }
         cursor += 20
         var right = cardRect.maxX - 24 + off
@@ -218,6 +390,10 @@ final class TabNoticeView: ScribbleDrawnView {
         if let tertiaryButton {
             let size = tertiaryButton.intrinsicContentSize
             tertiaryButton.frame = NSRect(x: cardRect.minX + 24, y: cursor, width: size.width, height: size.height)
+        }
+        if let disclosureButton {
+            let size = disclosureButton.intrinsicContentSize
+            disclosureButton.frame = NSRect(x: cardRect.minX + 24, y: cursor, width: size.width, height: size.height)
         }
         needsDisplay = true
     }
@@ -258,5 +434,36 @@ final class TabNoticeView: ScribbleDrawnView {
         ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
         ctx.setLineWidth(AereTheme.marker)
         ctx.strokePath()
+    }
+}
+
+/// (Pages 2026-12-13) A boxed password field (characters hidden), drawn like `ScribbleFieldBox`.
+final class SecureFieldBox: ScribbleDrawnView {
+    let field = NSSecureTextField(string: "")
+    private let seed: Int
+
+    init(identifier: String, placeholder: String) {
+        seed = AereTheme.seed(for: identifier)
+        super.init(frame: .zero)
+        ScribbleLabels.makePlain(field, font: AereTheme.nsBodyFont(size: 14), multiline: false, placeholder: placeholder)
+        ScribbleLabels.identify(field, identifier, label: placeholder)
+        addSubview(field)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+
+    override func layout() {
+        super.layout()
+        let height = field.fittingSize.height
+        field.frame = NSRect(x: 10, y: (bounds.height - height) / 2, width: bounds.width - 20, height: height)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        ScribbleCardPainter.drawCard(ctx, rect: bounds.insetBy(dx: 1, dy: 1), seed: seed, dark: dark, radius: 8, offset: 0,
+                                     face: .paper, lineWidth: AereTheme.hairline, wobble: 0.4)
     }
 }

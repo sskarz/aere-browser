@@ -112,7 +112,7 @@ final class AddressPillView: ScribbleDrawnView {
         binding?.cancel()
         guard let tab else {
             binding = nil
-            apply(host: "", url: nil, loading: false, progress: 0, security: .none, fellBack: false)
+            apply(host: "", url: nil, loading: false, progress: 0, security: .none, fellBack: false, certificateException: false)
             AgentDecorationSlot.sync(&agentSlot, surface: .pill, in: self, tabID: nil, state: nil) { _ in }
             return
         }
@@ -120,7 +120,8 @@ final class AddressPillView: ScribbleDrawnView {
             let state = tab.state
             self?.apply(host: state.displayHost, url: state.shownURL, loading: state.isLoading,
                         progress: state.estimatedProgress, security: state.security,
-                        fellBack: state.httpsUpgradeStatus == .fellBack)
+                        fellBack: state.httpsUpgradeStatus == .fellBack,
+                        certificateException: state.usesCertificateException)
             // (M18) "<Agent> is browsing" is drawn by Agents/Sessions into this slot.
             guard let self else { return }
             AgentDecorationSlot.sync(&self.agentSlot, surface: .pill, in: self, tabID: tab.id,
@@ -152,7 +153,7 @@ final class AddressPillView: ScribbleDrawnView {
     }
 
     private func apply(host: String, url: URL?, loading: Bool, progress: Double, security: TabWebState.Security,
-                       fellBack: Bool) {
+                       fellBack: Bool, certificateException: Bool) {
         lastHost = host
         lastURL = url
         let developerURL = isDeveloper ? url : nil
@@ -181,11 +182,14 @@ final class AddressPillView: ScribbleDrawnView {
             securityGlyph.setAccessibilityValue(security.rawValue)
         }
         let fellBackLabel = "Not secure — this site doesn't offer HTTPS"
-        let securityLabel = security == .secure ? "Secure connection" : (fellBack ? fellBackLabel : "Not secure")
+        // (Pages 2026-12-13) A certificate the person chose to visit anyway is named as the reason.
+        let certificateLabel = "Not secure — you chose to visit despite a certificate problem"
+        let securityLabel = security == .secure ? "Secure connection"
+            : (certificateException ? certificateLabel : (fellBack ? fellBackLabel : "Not secure"))
         if securityGlyph.accessibilityLabel() != securityLabel { securityGlyph.setAccessibilityLabel(securityLabel) }
-        let securityTip = security != .secure && fellBack ? fellBackLabel : nil
+        let securityTip = security == .secure ? nil : (certificateException ? certificateLabel : (fellBack ? fellBackLabel : nil))
         if securityGlyph.toolTip != securityTip { securityGlyph.toolTip = securityTip }
-        let captionApplies = security == .notSecure && Self.captionApplies(to: url)
+        let captionApplies = security == .notSecure && (certificateException || Self.captionApplies(to: url))
         if captionApplies != isNotSecure || fellBack != httpsFellBack {
             isNotSecure = captionApplies
             httpsFellBack = fellBack

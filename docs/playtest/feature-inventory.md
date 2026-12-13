@@ -77,6 +77,10 @@ Rules for every tester
 | C13 | Link preview (⇧-hover) | Preview card; Escape closes |
 | C14 | ⌘T and type Reader, Find on Page, Zoom In, Zoom Out, Actual Size, Web Inspector | Each runs like its key; none is offered on the start page, a Sketchbook or a note; Reader only on an article |
 | Edge | Pages with pop-ups (block & notify), downloads triggered by JS, `beforeunload` prompt, auth dialog (HTTP basic), self-signed cert, 404, DNS failure, offline | Each shows a clear Aere notice, no hang |
+| C14 | Site asking for a login (HTTP Basic, e.g. a router page): wrong password, right password with "Remember in Passwords", Cancel; come back later | Sheet on the tab names the host (warning on http); "That didn't work" after a wrong one, stops after 3; Cancel shows the site's 401 page; the saved login is typed in next time |
+| C15 | Type in a form on a page that warns before leaving, then ⌘W / ⌘R / type another address / close the window / quit | "Leave this page?" on that tab; Stay keeps everything, Leave goes on; an untouched page never asks |
+| C16 | Self-signed or expired https site: Show details, Visit anyway (not safe); quit and come back | Details say the problem in plain words, the issuer and the expiry; the page opens with "Not secure" in the address bar, until quit |
+| C17 | Wi-Fi off, then a server that drops the connection | "You're offline" vs "The connection was lost", both with Try Again |
 | Edge | Swipe back on a page with no history; swipe mid-load; swipe in split view | No blank page, no crash |
 
 ## D. Media and miniplayer
