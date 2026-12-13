@@ -68,7 +68,7 @@ Captures are kept for a future Library: `<storage root>/Captures/<profile id>/<u
 
 ## Incognito
 
-Clipboard and file only: the card has no Easel button or picker, `captureToEasel` is not offered and refuses with "Incognito windows have no Easels." even when called directly, and nothing is written to `Captures/` (an incognito workspace has no store).
+Clipboard and file only: the card has no Easel button or picker, `captureToEasel` is not offered and refuses with "Private windows have no Sketchbooks." even when called directly, and nothing is written to `Captures/` (an incognito workspace has no store).
 
 ## Tests
 

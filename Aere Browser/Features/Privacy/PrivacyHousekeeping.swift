@@ -28,6 +28,7 @@ enum PrivacyHousekeeping {
         PrivacyReportRecorder.shared.forgetSite(host, profileID: profileID)
         // (Bundle fixes 2026-12-13) What the site said about always being visited securely (HSTS).
         StrictTransportHosts.current.forgetSite(host, profileID: profileID)
+        OpenedNameAddresses.forgetSite(host, profileID: profileID)  // (Decisions 2026-12-13)
     }
 
     /// After Clear Browsing Data in `profileID` (nil: every profile), for the range from `since` (nil: everything).
@@ -49,6 +50,7 @@ enum PrivacyHousekeeping {
         PopupSiteSettings.current.forgetProfile(profileID)
         PrivacyReportRecorder.shared.forgetProfile(profileID)
         StrictTransportHosts.current.forgetProfile(profileID)  // (Bundle fixes 2026-12-13)
+        OpenedNameAddresses.forgetProfile(profileID)  // (Decisions 2026-12-13)
     }
 
     private static func reloadAnswers() {

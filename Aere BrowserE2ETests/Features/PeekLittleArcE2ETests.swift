@@ -695,12 +695,12 @@ final class PeekLittleArcE2ETests: AereE2ETestCase {
 
         // "Open in" lists only the incognito Space; a normal Space can't be chosen.
         let options = littleArc.spaceMenu().items.compactMap { $0.identifier?.rawValue }
-        XCTAssertEqual(options, ["aere.littleArcSpaceOption.Incognito"])
+        XCTAssertEqual(options, ["aere.littleArcSpaceOption.Private"])
         littleArc.selectSpace(normalSpace.id)
         XCTAssertEqual(littleArc.targetSpaceID, incognito.currentSpaceID)
         let panel = try XCTUnwrap(littleArc.window)
         XCTAssertEqual((driver.findView(identifier: "aere.littleArcPromoteButton", in: panel) as? NSButton)?.title,
-                       "Open in Incognito")
+                       "Open in Private Window")
 
         // Opened into the incognito window (the live page), never the normal workspace.
         let promoted = littleArc.promote()

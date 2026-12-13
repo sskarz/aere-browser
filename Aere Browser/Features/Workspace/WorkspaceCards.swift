@@ -322,7 +322,7 @@ final class ProfileSwitcherCard: OverlayCardView {
                                  action: #selector(newProfileClicked))
         manageButton = .make("Manage Profiles…", identifier: "aere.manageProfilesButton", target: self,
                              action: #selector(manageClicked))
-        incognitoButton = .make("New Incognito Window", identifier: "aere.newIncognitoWindowButton", target: self,
+        incognitoButton = .make("New Private Window", identifier: "aere.newIncognitoWindowButton", target: self,
                                 action: #selector(incognitoClicked))
         [profileRow, newProfileButton, manageButton, incognitoButton].forEach(addSubview)
     }
@@ -398,7 +398,7 @@ final class ProfilesManagerCard: OverlayCardView {
         saveButton = .make("Rename", identifier: "aere.profileSaveButton", style: .primary, target: self,
                            action: #selector(saveClicked))
         saveButton.isHidden = true
-        incognitoButton = .make("New Incognito Window", identifier: "aere.newIncognitoButton", target: self,
+        incognitoButton = .make("New Private Window", identifier: "aere.newIncognitoButton", target: self,
                                 action: #selector(incognitoClicked))
         doneButton = .make("Done", identifier: "aere.profilesDoneButton", target: self, action: #selector(doneClicked))
         onSubmit = { [weak self] in

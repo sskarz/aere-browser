@@ -42,6 +42,8 @@ Status legend:
 | A13 | BUILT (#69) | Settings ▸ Browsing ▸ "Archive Today tabs after": 12 hours (default), 1 day, 1 week, 1 month, Never. Shortening never archives open tabs at once (their clock restarts at the change) |
 | A14 | BUILT (#69, sign-in hand-back #82) | A plain click in a pinned tab or Favorite on a link to another site (registrable domain) opens Peek; same-site links, modifier clicks, target=_blank, scripts, redirects and forms unchanged. (Beta 26 review) A sign-in in that Peek that heads back to the pinned site finishes in the pinned tab (Peek closes, tab selected) |
 | A15 | DECIDED | ⇧⌘C stays Copy URL (owner, 2026-12-13); documented in `features/m13b-shortcuts-search-pip.md` and the inventory |
+| A10 naming | BUILT (this PR) | "Incognito" is "Private" in every visible string (File ▸ New Private Window ⇧⌘N, switcher, manager, sidebar footer, start page, window title, Command Bar "New Private Window" also found by "incognito") |
+| B intranet names | BUILT (this PR) | `jira.acme`: Return searches, "Open" one row down (#70, verified); once opened, the name opens first for that profile (not private windows; forgotten by Clear Browsing Data / Forget This Site) |
 | Edge 200 tabs, drag to Dock/desktop | NEEDS-REAL-INPUT | |
 | Edge long/RTL/emoji titles, ⌘W spam, last tab, delete only Space | CODE-READ | |
 
@@ -68,6 +70,7 @@ Status legend:
 | Edge | BUILT (#76) | HTTP Basic / Digest sign-in sheet (Passwords prefill + Remember), "Leave this page?" for `beforeunload` (⌘W, reload, navigation, window close, quit), certificate card "Show details" + "Visit anyway (not safe)", "The connection was lost" distinct from "You're offline" (`docs/features/pages-2026-12-13.md`, `PageSafetyE2ETests`) |
 | C14, C16 (beta 26 review) | BUILT (this PR) | No "Visit anyway" for HSTS hosts (recorded per profile, saved with expiry, never for private windows, forgotten by Forget This Site / Clear Browsing Data) or preloaded TLDs, with a line saying why; exceptions per host and port; a wrong HTTP password (403, or a background request) is never saved (`PageSafetyE2ETests+BundleFixes.swift`, #1990, #1991) |
 | Edge | GAP | zoom is allowed on `file://` and agent tabs |
+| C15 ⌘Q while asking | BUILT (this PR) | ⌘Q while "Leave this page?" (from ⌘W / ⌘R / a window close) is showing brings it forward; Leave goes on with the quit, Stay cancels it (was: quit cancelled silently). `PageSafetyE2ETests/testQuitWhileLeavePageQuestionIsShowing` |
 | Edge (commands) | BUILT (#70) | Reader, Find on Page, Zoom In, Zoom Out, Actual Size and Web Inspector are Command Bar commands, offered only with a web page in front (Reader only on an article) |
 
 ### D. Media

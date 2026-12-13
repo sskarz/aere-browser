@@ -13,6 +13,9 @@
 //    without one it answers at once, otherwise WebKit asks the panel above and then calls `webViewDidClose` when the
 //    page may go. A page that doesn't answer in `closeAnswerTimeout` (hung) doesn't keep its tab.
 //  • Closing a window and quitting ask each live tab in turn (`LeavePageGate`), showing the tab that asks.
+//  • (Decisions 2026-12-13) A tab already asking (⌘W, reload, closing its window) when the person quits: the quit joins
+//    that question instead of being cancelled. The tab and its window come forward; Leave lets the quit go on (the
+//    other pages are still asked), Stay cancels it. A hung page still answers within `closeAnswerTimeout`.
 //  • An agent-controlled tab never asks (it leaves, as it always did); "Block Dialogs" on the page leaves too.
 //  Both selectors are looked up at run time; a WebKit without them closes and navigates as before.
 //
@@ -26,6 +29,11 @@ import WebKit
 final class TabCloseRequest {
     fileprivate var completion: ((Bool) -> Void)?
     fileprivate let reveal: (() -> Void)?
+    /// (Decisions 2026-12-13) Others waiting on the same answer (a quit or a window close that came while this one
+    /// waited): their reveal runs with the question, their completion with the answer.
+    fileprivate var joined: [(reveal: () -> Void, completion: (Bool) -> Void)] = []
+    /// The answer, once given (nil while waiting).
+    private var answer: Bool?
     fileprivate var timeout: Task<Void, Never>?
     fileprivate(set) var askedPerson = false
 
@@ -37,12 +45,30 @@ final class TabCloseRequest {
     /// The tab closed some other way: it may go (whoever waits moves on).
     func drop() { finish(true) }
 
+    /// (Decisions 2026-12-13) Waits for this request's answer too. Already on screen: `reveal` brings it forward now.
+    fileprivate func join(reveal: @escaping () -> Void, completion: @escaping (Bool) -> Void) {
+        // Already answered (a stale reference): answer at once rather than wait for nothing.
+        if let answer { return completion(answer) }
+        joined.append((reveal, completion))
+        if askedPerson { reveal() }
+    }
+
+    fileprivate func revealAll() {
+        reveal?()
+        for waiter in joined { waiter.reveal() }
+    }
+
     fileprivate func finish(_ allowed: Bool) {
+        guard answer == nil else { return }
+        answer = allowed
         timeout?.cancel()
         timeout = nil
         let completion = completion
+        let joined = joined
         self.completion = nil
+        self.joined = []
         completion?(allowed)
+        for waiter in joined { waiter.completion(allowed) }
     }
 }
 
@@ -91,6 +117,22 @@ extension WebKitTab {
         return true
     }
 
+    /// (Decisions 2026-12-13) A quit or window close reaching a tab that is already asking: waits for that question's
+    /// answer instead of asking again, and brings the question forward with `reveal`. The question is either a close
+    /// request (⌘W, a window close) still waiting on the page, or a "Leave this page?" from reload / navigation on
+    /// screen. `completion(true)`: the page may go (Leave, the tab closed, or a hung page timed out); false: Stay. False
+    /// (and `completion` never called) when the tab isn't asking.
+    func joinPendingLeaveQuestion(reveal: @escaping () -> Void, completion: @escaping @MainActor (Bool) -> Void) -> Bool {
+        if let request = pendingCloseRequest {
+            request.join(reveal: reveal, completion: completion)
+            return true
+        }
+        guard !isClosed, state.pendingPrompt?.kind == .beforeUnload else { return false }
+        leaveAnswerWaiters.append(completion)
+        reveal()
+        return true
+    }
+
     /// WebKit's `webViewDidClose` after `_tryClose`: the page agreed. True when it was ours (nothing else to do).
     func closeRequestDidSucceed() -> Bool {
         guard awaitingTryClose else { return false }
@@ -119,7 +161,7 @@ extension WebKitTab {
         if let request {
             request.askedPerson = true
             request.timeout?.cancel()
-            request.reveal?()
+            request.revealAll()
         }
         var prompt: TabPrompt!
         prompt = TabPrompt(kind: .beforeUnload, title: "Leave this page?",
@@ -132,6 +174,12 @@ extension WebKitTab {
                 if !leave { self.awaitingTryClose = false }
                 request.finish(leave || self.isClosed)
             }
+            // (Decisions 2026-12-13) A quit that joined this question (reload / navigation) goes on after Leave, or when
+            // the question went without the person's answer (the tab closed, its page crashed); only Stay cancels it.
+            let waiters = self.leaveAnswerWaiters
+            self.leaveAnswerWaiters = []
+            let mayGo = leave || self.isClosed || !prompt.wasAnswered
+            for waiter in waiters { waiter(mayGo) }
             completionHandler(leave)
         }
         present(prompt)
@@ -151,11 +199,15 @@ enum LeavePageGate {
         guard let first = tabs.first else { return completion(true) }
         let (tab, reveal) = first
         let rest = Array(tabs.dropFirst())
-        let asked = tab.requestClose(reveal: reveal) { allowed in
+        let next: @MainActor (Bool) -> Void = { allowed in
             guard allowed else { return completion(false) }
             ask(rest, completion: completion)
         }
-        // The tab is already asking (⌘W just before): that question is on screen; the window stays until it is answered.
+        // (Decisions 2026-12-13) The tab is already asking (⌘W, reload or its window closing just before): its question
+        // is brought forward and answers for this one too. Before, the quit (or window close) was cancelled silently.
+        if tab.joinPendingLeaveQuestion(reveal: reveal, completion: next) { return }
+        let asked = tab.requestClose(reveal: reveal, completion: next)
+        // Can't happen (a waiting request is joined above); never leave the caller without an answer.
         if !asked { completion(false) }
     }
 }

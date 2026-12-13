@@ -481,7 +481,7 @@ final class PageSafetyE2ETests: AereE2ETestCase {
     }
 
     /// The person types in the page (WebKit lets only such a page ask before it goes).
-    private func touch(_ tab: WebKitTab, in window: NSWindow) async throws {
+    func touch(_ tab: WebKitTab, in window: NSWindow) async throws {
         let web = try webView(of: tab)
         window.makeFirstResponder(web)
         let clicked = try await clickElement("#f", in: web)
@@ -511,7 +511,7 @@ final class PageSafetyE2ETests: AereE2ETestCase {
         }
     }
 
-    private func registerUnloadRoutes() {
+    func registerUnloadRoutes() {
         fixtureServer.registerRoute("/unload") { _ in
             .html("""
             <!doctype html><title>Draft</title><input id=f autocomplete=off>

@@ -71,7 +71,7 @@ A canvas for each project: clip a live page onto it, draw around it, leave yours
 
 | | |
 |---|---|
-| **Profiles** | Separate profiles that share nothing: cookies, history, extensions, passwords. Incognito windows with ⇧⌘N. |
+| **Profiles** | Separate profiles that share nothing: cookies, history, extensions, passwords. Private windows with ⇧⌘N. |
 | **Paper Plane** | Links from other apps land in a small floating window you can move into any Space. Flight Paths send them to a Space by rule. |
 | **Content blocking** | A built-in blocker, opt-in EasyList / EasyPrivacy compiled to WebKit rules, per-site and per-Space switches, a blocked-request count. |
 | **Web Extensions** | WebKit extensions per profile, installed from the Chrome Web Store, Firefox Add-ons or a file. |

@@ -98,11 +98,11 @@ tab hibernation, auto-archive and a Command Bar that searches history.
 - **Data stores.** Each persistent profile has a `data_store_id`. `WebKitTabEngine.dataStore(for:)` builds `WKWebsiteDataStore(forIdentifier:)` once per profile and caches it.
   - Every tab of a profile uses the same store, so cookies, `localStorage`, IndexedDB and the HTTP cache are shared within the profile and isolated between profiles. The fixture `/storage-test` route checks both the server-side cookie and `document.cookie`/`localStorage`.
   - The all-zero UUID is refused, because `forIdentifier:` raises an Objective-C exception for it.
-- **Incognito (⇧⌘N, or "New Incognito Window" in the switcher, manager and File menu).**
+- **Private windows (⇧⌘N, or "New Private Window" in the switcher, manager, File menu and Command Bar; called "Incognito" in the code).** Its profile and Space are named "Private"; Paper Plane's button there reads "Open in Private Window".
   - Creates `Workspace.incognito(engine:hibernationThreshold:)`. It has no `AereStore`, one profile marked `isIncognito`, a `.nonPersistent()` data store, no history and no archive.
   - The window id is `aere.incognitoWindow`, so `aere.mainWindow` stays with the persistent window, and its start page has its own text.
   - Closing the window calls `shutdown()`, which drops every tab and releases the store.
-- **Create and rename.** Names are trimmed. Names must be unique ignoring case, and "Incognito" is reserved. Errors appear inline (`aere.profileManagerError`).
+- **Create and rename.** Names are trimmed. Names must be unique ignoring case, and "Private" and "Incognito" are reserved (a profile already named "Private" keeps its name). Errors appear inline (`aere.profileManagerError`).
 - **Delete** (`Workspace.deleteProfile`). It needs a second press on `aere.deleteProfileButton.<name>`; after the first press its accessibility value is "armed". The last profile cannot be deleted. Deletion runs in this order:
   1. If every Space belonged to the profile, create a "Home" Space for another profile.
   2. Close every tab of the profile and drop its items.

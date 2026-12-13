@@ -121,6 +121,9 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     private(set) var dialogsBlocked = false
     /// (Pages 2026-12-13) A close of this tab waiting for the page's `beforeunload` answer (WebKitTab+BeforeUnload).
     var pendingCloseRequest: TabCloseRequest?
+    /// (Decisions 2026-12-13) A quit or window close waiting on the "Leave this page?" that reload / navigation put on
+    /// screen (no close request behind it): called with the answer (WebKitTab+BeforeUnload).
+    var leaveAnswerWaiters: [@MainActor (Bool) -> Void] = []
     /// A `_tryClose` WebKit hasn't answered yet: its `webViewDidClose` is that answer, never the page's window.close(),
     /// even when the request already ended (timed out, or answered by "Leave").
     var awaitingTryClose = false

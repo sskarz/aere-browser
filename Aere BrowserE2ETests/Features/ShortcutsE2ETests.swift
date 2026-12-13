@@ -2152,12 +2152,20 @@ final class ShortcutsE2ETests: AereE2ETestCase {
             XCTAssertTrue(found.isEnabled, "\"\(title)\" is enabled", file: file, line: line)
             menu.performActionForItem(at: menu.index(of: found))
         }
-        let expected = ["New Tab", "New Window", "New Incognito Window", "New Paper Plane Window", "Open Location…",
+        let expected = ["New Tab", "New Window", "New Private Window", "New Paper Plane Window", "Open Location…",
                         "Reopen Closed Item", "Close Tab", "Close Window", "Toggle Sidebar", "Reload Page", "Stop Loading",
                         "Back", "Forward", "Show All History", "Clear History…", "Next Tab", "Previous Tab",
                         "Save Page As…", "Export as PDF…", "Print…", "Translate Page", "Copy URL"]
             + AppCommand.toolsMenuCommands.map(\.menuTitle)
         for title in expected { XCTAssertNotNil(item(title), "Menu bar has \"\(title)\"") }
+        // (Decisions 2026-12-13) Private windows are called private everywhere: no menu item says "Incognito".
+        func allTitles(_ menu: NSMenu) -> [String] {
+            menu.items.flatMap { [$0.title] + ($0.submenu.map(allTitles) ?? []) }
+        }
+        let incognitoTitles = NSApp.mainMenu.map(allTitles)?.filter { $0.localizedCaseInsensitiveContains("incognito") } ?? []
+        XCTAssertEqual(incognitoTitles, [], "No menu title says Incognito")
+        XCTAssertEqual(item("New Private Window")?.keyEquivalent, "n", "⇧⌘N stays")
+        XCTAssertEqual(item("New Private Window")?.keyEquivalentModifierMask, [.command, .shift])
         XCTAssertEqual(item("New Tab")?.keyEquivalent, "t")
         XCTAssertEqual(item("Reopen Closed Item")?.keyEquivalentModifierMask, [.command, .shift])
         XCTAssertEqual(item("Show All History")?.keyEquivalent, "y")

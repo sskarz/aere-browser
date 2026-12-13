@@ -249,8 +249,10 @@ final class LittleArcWindowController: NSWindowController, NSWindowDelegate, Tab
     private func updateSpaceLabels() {
         let name = targetSpace?.name ?? "Space"
         rootView.spacePicker.title = "\(name) ▾"
-        rootView.promoteButton.title = "Open in \(name)"
-        rootView.promoteButton.setAccessibilityLabel("Open in \(name)")
+        // (Decisions 2026-12-13) A private window's Space is called "Private": "Open in Private Window" reads right.
+        let destination = workspace.isIncognito ? "Private Window" : name
+        rootView.promoteButton.title = "Open in \(destination)"
+        rootView.promoteButton.setAccessibilityLabel("Open in \(destination)")
         rootView.needsLayout = true
     }
 

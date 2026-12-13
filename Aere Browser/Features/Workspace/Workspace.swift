@@ -581,8 +581,9 @@ final class Workspace {
     /// A throwaway workspace for one incognito window.
     static func incognito(engine: TabEngine, hibernationThreshold: TimeInterval) -> Workspace {
         let now = Date()
-        let profile = ProfileRecord(id: UUID(), name: "Incognito", dataStoreID: nil, sortOrder: 0, createdAt: now)
-        let space = SpaceRecord(id: UUID(), name: "Incognito", profileID: profile.id, theme: SpaceTheme.ink.rawValue,
+        // (Decisions 2026-12-13) Named "Private" (was "Incognito"): the name shows (Paper Plane's Space list, the bezel).
+        let profile = ProfileRecord(id: UUID(), name: "Private", dataStoreID: nil, sortOrder: 0, createdAt: now)
+        let space = SpaceRecord(id: UUID(), name: "Private", profileID: profile.id, theme: SpaceTheme.ink.rawValue,
                                 sortOrder: 0, selectedItemID: nil, createdAt: now)
         let snapshot = WorkspaceSnapshot(profiles: [profile], spaces: [space], items: [], lastSpaceID: space.id)
         return Workspace(store: nil, snapshot: snapshot, engine: engine, isIncognito: true,
@@ -2171,7 +2172,7 @@ final class Workspace {
 
     @discardableResult
     func createProfile(name: String) throws -> Profile {
-        let trimmed = try validatedName(name, taken: profiles.map(\.name) + ["Incognito"])
+        let trimmed = try validatedName(name, taken: profiles.map(\.name) + Self.reservedProfileNames)
         let record = ProfileRecord(id: UUID(), name: trimmed, dataStoreID: UUID(),
                                    sortOrder: (profiles.map(\.sortOrder).max() ?? -1) + 1, createdAt: Date())
         let profile = Profile(record: record, isIncognito: isIncognito)
@@ -2198,7 +2199,10 @@ final class Workspace {
 
     func renameProfile(_ id: UUID, to name: String) throws {
         guard let profile = profile(id) else { throw WorkspaceError.notFound }
-        let trimmed = try validatedName(name, taken: profiles.filter { $0 !== profile }.map(\.name) + ["Incognito"])
+        // (Decisions 2026-12-13) A profile that already has a reserved name (made before "Private" was reserved) keeps it.
+        let current = Self.cleanedName(profile.name)
+        let reserved = Self.reservedProfileNames.filter { $0.caseInsensitiveCompare(current) != .orderedSame }
+        let trimmed = try validatedName(name, taken: profiles.filter { $0 !== profile }.map(\.name) + reserved)
         profile.name = trimmed
         store?.saveProfile(profile.record)
         notify()
@@ -2292,6 +2296,9 @@ final class Workspace {
         while cleaned.contains("  ") { cleaned = cleaned.replacingOccurrences(of: "  ", with: " ") }
         return cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
     }
+
+    /// Names a profile can't take: what private windows are called (now and before the 2026-12-13 rename).
+    static let reservedProfileNames = ["Private", "Incognito"]
 
     private func validatedName(_ name: String, taken: [String]) throws -> String {
         let trimmed = Self.cleanedName(name)
@@ -2388,7 +2395,10 @@ final class Workspace {
     /// whose data store goes away with its window anyway.
     func clearBrowsingData(profileID: UUID, since: Date?, history: Bool, siteData: Bool, cache: Bool) async {
         guard !isIncognito, let profile = profile(profileID) else { return }
-        if history { await deleteHistory(profileID: profileID, since: since) }
+        if history {
+            await deleteHistory(profileID: profileID, since: since)
+            OpenedNameAddresses.clear(profileID: profileID, since: since)  // (Decisions 2026-12-13)
+        }
         // (M12e) Notification permissions are site data: they go with cookies (answers given in the range).
         if siteData { clearNotificationDecisions(profileID: profileID, since: since) }
         if siteData || cache {
@@ -3236,6 +3246,11 @@ extension Workspace: TabHost {
             // person's that keeps the Agent profile's data records in the Agent profile, not in the person's history).
             let historyProfile = tab.profile.id
             store.recordVisit(profileID: historyProfile, url: url, title: state.title)
+            // (Decisions 2026-12-13) A name searched first (`jira.acme`) that loaded is opened first next time. Not
+            // from an agent's tab: only what the person opened.
+            if (tab as? WebKitTab)?.isAgentControlled != true {
+                OpenedNameAddresses.noteOpened(url, profileID: historyProfile)
+            }
             if AereSettings.shared.aiFeatureEnabled(.historySearch) {
                 historyIndex?.noteVisit(profileID: historyProfile, url: url, title: state.title, tab: tab, itemID: item.id)
             }
