@@ -317,9 +317,11 @@ final class AgentsConnectSection: AgentsSectionView {
     /// tried once per launch).
     private func connectFoundAgents() {
         guard agentsOn, AgentConnectFlow.autoConnect, working == nil, AgentServices.shared.connectors != nil else { return }
+        // (2026-12-13) Only an agent the roster says is here: Codex's config folder without Codex isn't connected behind
+        // a row that says "Not on this Mac yet" (the onboarding step lists it the same way).
         guard let next = AgentConnectTarget.allCases.first(where: { target in
-            guard let status = statuses[target] else { return false }
-            return status.isInstalled && !status.isConnected && !AgentConnectFlow.autoTried.contains(target)
+            guard let status = statuses[target], let agent = AereAgent(target: target) else { return false }
+            return status.isInstalled && !status.isConnected && listing(agent).isHere && !AgentConnectFlow.autoTried.contains(target)
         }), let agent = AereAgent(target: next) else { return }
         AgentConnectFlow.autoTried.insert(next)
         autoConnectCount += 1
