@@ -441,3 +441,13 @@ Tests: `AgentPaneE2ETests+AgentTabs.swift` (agent pages in the sidebar with no r
 chat as a tab, back to the side, placement remembered; history menu with paging and reopen; no history button and no
 resume for an agent without history; reopening goes back to the last chat). `+ChatRedesign`, `+PaneChat`, `+PaneQA`,
 `+PaneLooks`, `+PaneProcess`, `+RealPane` updated; `+PaneWatch` and `+PaneQAWatch` removed.
+
+## One list of agents (2026-12-13)
+
+The chooser lists every agent of the roster (`AereAgent`, see `m18-agent-settings.md` "One list of agents"), in its
+order, with the status words Settings shows (`AereAgentState.line`; "Signed out" and setup progress stay the pane's own).
+An agent Aere can't run chats for (Cursor) gets an `AgentPaneChooserNoChatRow` (`aere.agentPane.agent.cursor`, value
+`noChat`, disabled; its line `aere.agentPane.agentReason.cursor`: "✓ Connected · Cursor can browse with Aere, but Aere
+can't run its chats yet."). The controller reads both detections through `AereAgentRoster.load(choices:)` when the
+chooser loads. `AgentPaneView.chooserCards` is every card under the big one, top to bottom; `chooserRows` stays the chat
+rows only. The big card ("Pick up where you left off") still pulls the agent used last above the others.

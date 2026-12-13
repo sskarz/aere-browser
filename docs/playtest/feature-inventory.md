@@ -134,6 +134,7 @@ Rules for every tester
 | H8 | Session history: reopen an old chat | Reopens without "Resource not found" |
 | H9 | Project Spaces: Make This a Project…, threads, Needs you, @claude, Add a Lead, Hand to | As project-spaces.md / project-lead.md |
 | H10 | Settings ▸ AI Agents: detect agents, set up a missing one (auto-install, no sudo), permission mode default, "Agents working at once" | Plain language; auto-install works |
+| H11 | Settings ▸ AI Agents ▸ "Your agents" next to the ⇧⌘A chooser | Same agents (Claude Code, Codex, Antigravity, GitHub Copilot, Cursor), same order, names, logos and status words; Cursor's pane row says Aere can't run its chats; Copilot's Settings row says Aere can't connect it for browsing and offers Set up when it isn't here |
 | Edge | Agent not installed / not logged in; agent crashes mid-turn; Stop during a tool call; close window with running chats; Agents switched off mid-chat; folder deleted under a project; send while previous message queued | Clear plain message, nothing left running (check `ps`) |
 
 ## I. Privacy, security, passwords, site settings

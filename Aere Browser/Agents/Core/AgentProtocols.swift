@@ -178,14 +178,10 @@ nonisolated enum AgentConnectTarget: String, Codable, Sendable, CaseIterable {
     /// isn't offered any more; Antigravity takes its place.
     static var allCases: [AgentConnectTarget] { [.claudeCode, .codex, .antigravity, .cursor] }
 
+    /// The roster's name (`AereAgent`), so every list says the same; Gemini CLI is only in old files.
     var displayName: String {
-        switch self {
-        case .claudeCode: "Claude Code"
-        case .codex: "Codex"
-        case .geminiCLI: "Gemini CLI"
-        case .antigravity: "Antigravity"
-        case .cursor: "Cursor"
-        }
+        if self == .geminiCLI { return "Gemini CLI" }
+        return AereAgent(target: self)?.displayName ?? rawValue
     }
 }
 

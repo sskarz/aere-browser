@@ -80,9 +80,10 @@ final class AgentPaneLauncher: AgentPaneLaunching {
 
     // MARK: Choices
 
-    static let displayNames: [AgentPaneAgentKind: String] = [
-        .claude: "Claude Code", .codex: "Codex", .antigravity: "Antigravity", .copilot: "GitHub Copilot",
-    ]
+    /// The roster's names (`AereAgent`), the same Settings shows.
+    static let displayNames: [AgentPaneAgentKind: String] = Dictionary(uniqueKeysWithValues: AgentPaneAgentKind.allCases.map {
+        ($0, AereAgent(kind: $0).displayName)
+    })
 
     func choices() async -> [AgentPaneAgentChoice] {
         if let override = AgentPaneServices.testChoicesOverride { return override }

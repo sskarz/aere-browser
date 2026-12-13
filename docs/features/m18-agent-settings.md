@@ -269,3 +269,48 @@ Settings parts of the bridge fix (details in `m18-agent-bridge.md`, same section
   section still reads once when built and on credential changes while in a window). `AgentAccountsSectionView.refreshCount`
   for tests. Test `AgentSettingsE2ETests.testReviewAccountsRefreshOnlyInAWindowWithAgentsOn`.
 
+
+## One list of agents (2026-12-13, lessons #1940–#1941)
+
+Sanskar's report (beta): "Your agents" listed Claude Code, Codex, Antigravity and Cursor but not GitHub Copilot, while the
+Agent pane's chooser listed GitHub Copilot but not Cursor. Root cause: Settings drew `AgentConnectTarget.allCases` (the
+agents Aere connects for browsing by writing its MCP entry), the pane `AgentPaneAgentKind.allCases` (the agents whose chats
+Aere hosts). Cursor has an MCP config but no chat protocol Aere speaks; Copilot's chats run over ACP but Aere has no
+connector for its MCP config.
+
+Now every list reads one roster, `AereAgent` in `Agents/Core/AereAgentRoster.swift`: Claude Code, Codex, Antigravity,
+GitHub Copilot, Cursor, in that order, with their names, logos (`AgentBrandLogo`), "@" words, `connectTarget` (nil:
+can't be connected for browsing) and `paneKind` (nil: Aere can't run its chats). `AereAgentRoster.merge(choices:statuses:)`
+gives each agent one state from both detections: here or not from the chat detection (`AgentPaneLaunching.choices()`)
+for agents Aere can chat with, from the connector for the others; connected from the connector. Its words
+(`AereAgentState.line`: "✓ Connected", "Not connected", "✓ On this Mac", "Not on this Mac yet", "✓ Connected · chat needs
+setup", "On this Mac · chat needs a one-time setup") are what both Settings and the pane show.
+
+"Your agents" (`AgentsConnectSection`) now has a row for every agent, always (the "Not on this Mac: …" line is gone):
+
+- `aere.settings.agents.connectStatus.<agent>` (agent = `claudeCode`, `codex`, `antigravity`, `copilot`, `cursor`): the
+  roster's words; values as before (`connected`, `notConnected`, `connectedNeedsSetup`, `notFound`, `notInstalled`,
+  `connecting`, `unknown`) plus `ready` (here, nothing to connect) and `needsSetup`.
+- `aere.settings.agents.connect.<agent>`: "Connect", or "Set up" for an agent that isn't here when Aere can install it
+  (the same one press as the pane's "Set it up": `AgentPaneLaunching.setUp`, Aere's own folder, no password; installing
+  always takes a press), or for a missing chat part.
+- `aere.settings.agents.limit.copilot`: "GitHub Copilot chats in the Agent pane, but Aere can't connect it for browsing
+  outside Aere yet." (Aere doesn't write Copilot's config: no connector exists, and harness configs are only changed by
+  the existing connect flow.)
+- `aere.settings.agents.name.<agent>`: accessibility value = the roster's state value.
+
+Advanced: no custom or other agents can be configured there. "Agent programs on this Mac" lists the roster agents'
+programs and chat adapters under the roster's names (`AgentsInstalledSection.programAgents`), "Agents that connect
+without asking" only agents connected through Connect. `AgentSettingsE2ETests+AgentLists` proves every program there
+belongs to a roster agent.
+
+The onboarding agents step's "Not on this Mac" line, "@agent" in the Command Bar (`AgentThreadCommand.aliases` from the
+roster; "@cursor" gives one row saying Aere can't run Cursor's chats, action `.agentCantChat`), "Hand to" and "Add a
+Lead" (a disabled Cursor line when Cursor was last seen on this Mac) read the roster too.
+
+Cursor's CLI (`cursor-agent`) was not installed on the build Mac, so whether it speaks a chat protocol Aere already
+speaks couldn't be checked live; nothing was assumed and its pane row says Aere can't run its chats yet.
+
+Tests: `AgentPaneE2ETests+AgentLists` (Settings and the pane side by side: same agents, order, names, logos and states;
+Cursor's row; Copilot's Set up in Settings and the pane agreeing afterwards; "@cursor"; Hand to; the merge rules),
+`AgentSettingsE2ETests+AgentLists`. Snapshots `agent-lists-{settings,pane}-{light,dark}.png`.

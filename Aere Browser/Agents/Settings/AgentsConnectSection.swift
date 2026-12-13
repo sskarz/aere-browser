@@ -29,6 +29,14 @@
 //  `aere.settings.agents.autoConnect` ("Connect agents automatically", on by default, `AgentConnectFlow.autoConnect`):
 //  every agent found on this Mac is connected without a press, once per launch per agent.
 //
+//  (2026-12-13, agent lists) One row per agent of the roster (`AereAgent`: Claude Code, Codex, Antigravity, GitHub
+//  Copilot, Cursor), always, in the roster's order, with the roster's merged state (`AereAgentRoster.merge`, the chat
+//  detection and the connector together), so this list and the Agent pane's chooser say the same thing about every
+//  agent. An agent that isn't on this Mac says "Not on this Mac yet", with "Set up" when Aere can install it (the same
+//  one press as the pane's "Set it up", `AgentPaneLaunching.setUp`, Aere's own folder, no password). An agent Aere can't
+//  connect for browsing (GitHub Copilot) says so plainly under its row (`aere.settings.agents.limit.<agent>`).
+//  The old "Not on this Mac: …" line (`connectMissing`) is gone: every agent has its row.
+//
 
 import AppKit
 import Foundation
@@ -37,10 +45,14 @@ final class AgentsConnectSection: AgentsSectionView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     private var statuses: [AgentConnectTarget: AgentConnectTargetStatus] = [:]
-    private var connectButtons: [AgentConnectTarget: ScribbleNSButton] = [:]
-    private var nameLabels: [AgentConnectTarget: NSTextField] = [:]
-    private var statusLabels: [AgentConnectTarget: AgentsValueLabel] = [:]
-    private var logos: [AgentConnectTarget: AgentBrandLogoView] = [:]
+    /// The chat detection as last read (nil: not read yet).
+    private var choices: [AgentPaneAgentChoice]?
+    private var trustsChoices = true
+    private var connectButtons: [AereAgent: ScribbleNSButton] = [:]
+    private var nameLabels: [AereAgent: NSTextField] = [:]
+    private var statusLabels: [AereAgent: AgentsValueLabel] = [:]
+    private var limitLabels: [AereAgent: NSTextField] = [:]
+    private var logos: [AereAgent: AgentBrandLogoView] = [:]
     private(set) var autoToggle: ScribbleToggle!
     let autoLabel = ScribbleLabels.body("Connect agents automatically", size: 13, swatch: .ink, weight: .medium)
     let autoNote = ScribbleLabels.body("Aere connects every coding agent it finds on this Mac, so you never have to press Connect.",
@@ -51,24 +63,18 @@ final class AgentsConnectSection: AgentsSectionView {
     let messageLabel = AgentsLayout.valueLabel()
     let noteLabel = ScribbleLabels.body("Connect sets Aere up inside the agent and teaches it how to browse. "
                                         + "It still only gets the sites you allow.", size: 11.5, swatch: .inkSecondary)
-    /// (Settings redesign) Agents that aren't on this Mac, in one quiet line instead of a row each.
-    let missingLabel = ScribbleLabels.body("", size: 12, swatch: .inkSecondary)
     /// A view shown under an agent's row while that agent is on this Mac (the ChatGPT sign-in under Codex).
-    private var accessories: [AgentConnectTarget: NSView] = [:]
+    private var accessories: [AereAgent: NSView] = [:]
     /// Measures an accessory's height for a width.
-    private var accessoryHeights: [AgentConnectTarget: (CGFloat) -> CGFloat] = [:]
-    /// The agent being connected right now (its row says "Connecting…").
-    private var working: AgentConnectTarget?
+    private var accessoryHeights: [AereAgent: (CGFloat) -> CGFloat] = [:]
+    /// The agent being connected or set up right now (its row says "Connecting…" / "Setting up…").
+    private var working: AereAgent?
+    /// Whether `working` is a setup (not a connect).
+    private var workingIsSetup = false
     /// Connected agents whose Agent pane chat still needs its one-time setup (Claude Code without its adapter).
-    private(set) var chatSetupNeeded: Set<AgentConnectTarget> = []
-    /// (Play-test, beta 25) Agents whose settings say "connected" but whose program isn't on this Mac (Codex's config
-    /// folder kept after it was removed): they aren't shown as Connected, which would contradict "Set up Codex first".
-    private(set) var programMissing: Set<AgentConnectTarget> = []
+    private(set) var chatSetupNeeded: Set<AereAgent> = []
     /// Tests: check for a missing program as the real app does.
     static var checksProgramInTests = false
-    private static var isTestHost: Bool { AereLaunchOptions.current.isXCTestHost || AereLaunchOptions.current.isUITesting }
-    /// The pane agent a connect target chats as, when it has a setup step.
-    private static func paneKind(_ target: AgentConnectTarget) -> AgentPaneAgentKind? { target == .claudeCode ? .claude : nil }
     private var loadedAt: Date?
     /// Agents whose missing skill was already installed (or tried) by this page: tried once per launch.
     private var autoSkillTried: Set<AgentConnectTarget> = []
@@ -85,45 +91,77 @@ final class AgentsConnectSection: AgentsSectionView {
         AgentsLayout.wrap(noteLabel)
         AgentsLayout.wrap(messageLabel)
         AgentsLayout.expose(messageLabel, "aere.settings.agents.connectMessage", value: "")
-        ScribbleLabels.identify(missingLabel, "aere.settings.agents.connectMissing")
-        AgentsLayout.wrap(missingLabel)
         noteLabel.isHidden = true   // (Settings redesign) Less text: the page's note already says what agents may do.
         autoToggle = ScribbleToggle(identifier: "aere.settings.agents.autoConnect", label: "Connect agents automatically",
                                     target: self, action: #selector(autoToggled))
         AgentsLayout.wrap(autoNote)
-        [unavailableLabel, messageLabel, noteLabel, missingLabel, autoToggle!, autoLabel, autoNote].forEach(addSubview)
-        for target in AgentConnectTarget.allCases {
-            let raw = target.rawValue
-            let name = ScribbleLabels.body(target.displayName, size: 13.5, swatch: .ink, weight: .semibold)
+        [unavailableLabel, messageLabel, noteLabel, autoToggle!, autoLabel, autoNote].forEach(addSubview)
+        for agent in AereAgent.allCases {
+            let raw = agent.rawValue
+            let name = ScribbleLabels.body(agent.displayName, size: 13.5, swatch: .ink, weight: .semibold)
+            ScribbleLabels.identify(name, "aere.settings.agents.name.\(raw)", label: agent.displayName)
             let status = AgentsLayout.valueLabel("", size: 11.5)
-            let logo = AgentBrandLogoView(logo: AgentBrandLogo.forAgent(target.rawValue), size: 28)
+            let logo = AgentBrandLogoView(logo: agent.logo, size: 28)
             ScribbleLabels.identify(logo, "aere.settings.agents.logo.\(raw)")
-            logos[target] = logo
+            logos[agent] = logo
             addSubview(logo)
             AgentsLayout.expose(status, "aere.settings.agents.connectStatus.\(raw)", value: "unknown")
             let connect = ScribbleNSButton.make("Connect", identifier: "aere.settings.agents.connect.\(raw)", target: self,
                                                 action: #selector(connectPressed(_:)))
-            connect.tag = Self.index(of: target)
-            nameLabels[target] = name
-            statusLabels[target] = status
-            connectButtons[target] = connect
+            connect.tag = Self.index(of: agent)
+            nameLabels[agent] = name
+            statusLabels[agent] = status
+            connectButtons[agent] = connect
             [name, status, connect].forEach(addSubview)
+            if let limitation = agent.browseLimitation {
+                let limit = ScribbleLabels.body(limitation, size: 11.5, swatch: .inkSecondary)
+                AgentsLayout.wrap(limit)
+                ScribbleLabels.identify(limit, "aere.settings.agents.limit.\(raw)")
+                limitLabels[agent] = limit
+                addSubview(limit)
+            }
         }
         render()
     }
 
     /// Shows `view` under `target`'s row whenever that agent is on this Mac.
     func setAccessory(_ view: NSView, for target: AgentConnectTarget, height: @escaping (CGFloat) -> CGFloat) {
-        accessories[target]?.removeFromSuperview()
-        accessories[target] = view
-        accessoryHeights[target] = height
+        guard let agent = AereAgent(target: target) else { return }
+        accessories[agent]?.removeFromSuperview()
+        accessories[agent] = view
+        accessoryHeights[agent] = height
         addSubview(view)
         render()
     }
 
-    private static func index(of target: AgentConnectTarget) -> Int { AgentConnectTarget.allCases.firstIndex(of: target) ?? 0 }
-    private static func target(at tag: Int) -> AgentConnectTarget? {
-        AgentConnectTarget.allCases.indices.contains(tag) ? AgentConnectTarget.allCases[tag] : nil
+    private static func index(of agent: AereAgent) -> Int { AereAgent.allCases.firstIndex(of: agent) ?? 0 }
+    private static func agent(at tag: Int) -> AereAgent? {
+        AereAgent.allCases.indices.contains(tag) ? AereAgent.allCases[tag] : nil
+    }
+
+    // MARK: The roster's state
+
+    /// Every agent with its merged state (the same merge the Agent pane's chooser uses).
+    var listings: [AereAgentListing] {
+        AereAgentRoster.merge(choices: choices, statuses: hasConnector ? Array(statuses.values) : nil,
+                              trustsChoices: trustsChoices || Self.checksProgramInTests)
+    }
+
+    private func listing(_ agent: AereAgent) -> AereAgentState {
+        listings.first { $0.agent == agent }?.state ?? AereAgentState(presence: .unknown, connected: nil, canInstall: false)
+    }
+
+    private func choice(_ agent: AereAgent) -> AgentPaneAgentChoice? {
+        agent.paneKind.flatMap { kind in choices?.first { $0.kind == kind } }
+    }
+
+    /// The rows as shown, top to bottom (tests compare them with the Agent pane's chooser).
+    var shownRows: [(agent: AereAgent, name: String, line: String, state: String)] {
+        let states = listings
+        return AereAgent.allCases.compactMap { agent in
+            guard let name = nameLabels[agent], !name.isHidden, let status = statusLabels[agent] else { return nil }
+            return (agent, name.stringValue, status.stringValue, states.first { $0.agent == agent }?.state.value ?? "checking")
+        }
     }
 
     // MARK: Loading
@@ -171,70 +209,77 @@ final class AgentsConnectSection: AgentsSectionView {
         }
     }
 
-    /// Which connected agents still need their chat setup, from the same detection the Agent pane uses (so the two can
-    /// never disagree).
+    /// Reads the chat detection the Agent pane uses (so the two can never disagree), then which connected agents still
+    /// need their chat setup.
     private func readChatSetup() async {
         guard agentsOn, let launcher = AgentPaneServices.launcher else { return }
-        let choices = await launcher.choices()
+        let list: [AgentPaneAgentChoice]
+        if let override = AgentPaneServices.testChoicesOverride { list = override } else { list = await launcher.choices() }
         guard agentsOn else { return }
-        var needed: Set<AgentConnectTarget> = []
-        var missing: Set<AgentConnectTarget> = []
-        // Not under tests: their launcher detects with an empty environment, so Codex always looks missing there.
-        if !Self.isTestHost || Self.checksProgramInTests, statuses[.codex]?.isConnected == true, let codex = choices.first(where: { $0.kind == .codex }),
-           !codex.isAvailable, codex.setupInstallsAgent {
-            missing.insert(.codex)
-        }
-        programMissing = missing
-        for target in AgentConnectTarget.allCases where statuses[target]?.isConnected == true {
-            guard let kind = Self.paneKind(target), let choice = choices.first(where: { $0.kind == kind }) else { continue }
-            // Only a missing part of an agent that is here; installing a new agent is the Agent pane's one press.
-            if choice.needsSetup, !choice.isAvailable, !choice.setupInstallsAgent { needed.insert(target) }
+        choices = list
+        trustsChoices = AereAgentRoster.trustsChoices(from: launcher)
+        let merged = listings
+        AereAgentRoster.lastSeen = merged
+        var needed: Set<AereAgent> = []
+        for listing in merged where listing.state.presence == .needsSetup && listing.state.connected == true {
+            // Only a missing part of an agent that is here; installing a new agent always takes a press.
+            if let choice = choice(listing.agent), choice.needsSetup, !choice.isAvailable, !choice.setupInstallsAgent {
+                needed.insert(listing.agent)
+            }
         }
         chatSetupNeeded = needed
         render()
         // (Agent setup, beta 20) Not fully set up: Aere sets it up by itself, once per launch, without a press (the
         // agent being connected was the go-ahead). The Set up button stays for a retry after a failure.
-        for target in AgentConnectTarget.allCases where needed.contains(target) && !Self.autoChatSetupTried.contains(target) {
+        for agent in AereAgent.allCases where needed.contains(agent) && !Self.autoChatSetupTried.contains(agent) {
             guard working == nil else { break }
             autoChatSetupCount += 1
-            startChatSetup(target)
+            startChatSetup(agent)
         }
     }
 
     /// Connected agents whose chat setup this launch already started by itself (tried once per launch).
-    private static var autoChatSetupTried: Set<AgentConnectTarget> = []
+    private static var autoChatSetupTried: Set<AereAgent> = []
     /// How many setups this page started by itself (tests).
     private(set) var autoChatSetupCount = 0
     static func resetAutoChatSetupForTests() { autoChatSetupTried = [] }
 
-    /// Runs `target`'s chat setup with its progress in the page's message line, then says how it went.
-    private func startChatSetup(_ target: AgentConnectTarget) {
-        working = target
-        setMessage("Setting up \(target.displayName) to chat in the Agent pane… this can take a minute.")
+    /// Runs `agent`'s setup (its missing chat part, or the agent itself when it isn't on this Mac) with its progress in
+    /// the page's message line, then says how it went and reads both detections again.
+    private func startChatSetup(_ agent: AereAgent) {
+        working = agent
+        workingIsSetup = true
+        let installs = choice(agent)?.setupInstallsAgent == true
+        setMessage(installs ? "Setting up \(agent.displayName)… this can take a few minutes."
+                            : "Setting up \(agent.displayName) to chat in the Agent pane… this can take a minute.")
         render()
         Task { [weak self] in
             guard let self else { return }
-            let problem = await self.runChatSetup(target)
+            let problem = await self.runChatSetup(agent)
             self.working = nil
+            self.workingIsSetup = false
             if let problem {
                 self.setMessage(problem)
             } else {
-                self.setMessage("\(target.displayName) is ready. Open the Agent pane (⇧⌘A) to chat with it.")
+                self.setMessage("\(agent.displayName) is ready. Open the Agent pane (⇧⌘A) to chat with it.")
             }
             self.render()
+            if problem == nil, installs, self.agentsOn { self.reload() }
         }
     }
 
-    /// Runs `target`'s chat setup. Returns a problem in one sentence, or nil when it worked.
-    private func runChatSetup(_ target: AgentConnectTarget) async -> String? {
-        guard let kind = Self.paneKind(target), let launcher = AgentPaneServices.launcher else { return nil }
-        Self.autoChatSetupTried.insert(target)   // A press counts: the page doesn't start another by itself this launch.
+    /// Runs `agent`'s setup. Returns a problem in one sentence, or nil when it worked.
+    private func runChatSetup(_ agent: AereAgent) async -> String? {
+        guard let kind = agent.paneKind, let launcher = AgentPaneServices.launcher else { return nil }
+        Self.autoChatSetupTried.insert(agent)   // A press counts: the page doesn't start another by itself this launch.
         do {
             try await launcher.setUp(kind) { [weak self] line in
-                guard let self, self.working == target else { return }
+                guard let self, self.working == agent else { return }
                 self.setMessage(line)
             }
-            chatSetupNeeded.remove(target)
+            chatSetupNeeded.remove(agent)
+            // What the pane would now see (the fake launchers and the real one both answer the new state).
+            if let override = AgentPaneServices.testChoicesOverride { choices = override } else { choices = await launcher.choices() }
             return nil
         } catch {
             return AgentConnectFlow.describe(error)
@@ -244,8 +289,15 @@ final class AgentsConnectSection: AgentsSectionView {
     // MARK: Actions
 
     @objc private func connectPressed(_ sender: NSButton) {
-        guard let target = Self.target(at: sender.tag) else { return }
-        connect(target)
+        guard let agent = Self.agent(at: sender.tag) else { return }
+        let state = listing(agent)
+        if state.presence == .notOnMac || (state.presence == .needsSetup && agent.connectTarget == nil)
+            || (state.presence == .needsSetup && choice(agent)?.setupInstallsAgent == true) {
+            guard agentsOn, working == nil else { return }
+            startChatSetup(agent)
+            return
+        }
+        connect(agent)
     }
 
     @objc private func autoToggled() {
@@ -260,22 +312,23 @@ final class AgentsConnectSection: AgentsSectionView {
         guard let next = AgentConnectTarget.allCases.first(where: { target in
             guard let status = statuses[target] else { return false }
             return status.isInstalled && !status.isConnected && !AgentConnectFlow.autoTried.contains(target)
-        }) else { return }
+        }), let agent = AereAgent(target: next) else { return }
         AgentConnectFlow.autoTried.insert(next)
         autoConnectCount += 1
-        connect(next) { [weak self] in self?.connectFoundAgents() }
+        connect(agent) { [weak self] in self?.connectFoundAgents() }
     }
 
-    /// Connects `target` (a press, or automatically), then finishes its chat setup so it's ready to chat too.
-    private func connect(_ target: AgentConnectTarget, then: (() -> Void)? = nil) {
-        guard agentsOn, working == nil, let connectors = AgentServices.shared.connectors else { return }
-        working = target
-        setMessage("")
-        render()
-        if statuses[target]?.isConnected == true, chatSetupNeeded.contains(target) {
-            startChatSetup(target)
+    /// Connects `agent` (a press, or automatically), then finishes its chat setup so it's ready to chat too.
+    private func connect(_ agent: AereAgent, then: (() -> Void)? = nil) {
+        guard agentsOn, working == nil, let target = agent.connectTarget, let connectors = AgentServices.shared.connectors else { return }
+        if statuses[target]?.isConnected == true, chatSetupNeeded.contains(agent) {
+            startChatSetup(agent)
             return
         }
+        working = agent
+        workingIsSetup = false
+        setMessage("")
+        render()
         applyCount += 1
         Task { [weak self] in
             do {
@@ -292,14 +345,18 @@ final class AgentsConnectSection: AgentsSectionView {
                 self.statuses[target] = AgentConnectTargetStatus(target: target, isInstalled: true, isConnected: true)
                 // (Agent pane setup) The same press finishes the chat setup, so "Connected" also means it chats here.
                 var chatProblem: String?
-                if Self.paneKind(target) != nil {
+                if agent.paneKind != nil {
                     await self.readChatSetup()
-                    if self.chatSetupNeeded.contains(target) {
+                    if self.chatSetupNeeded.contains(agent) {
+                        self.working = agent
+                        self.workingIsSetup = true
                         self.setMessage("Setting up \(target.displayName) to chat in the Agent pane… this can take a minute.")
-                        chatProblem = await self.runChatSetup(target)
+                        self.render()
+                        chatProblem = await self.runChatSetup(agent)
                     }
                 }
                 self.working = nil
+                self.workingIsSetup = false
                 if let skillProblem {
                     self.setMessage("\(target.displayName) is connected, but Aere couldn't add its browsing skill: \(skillProblem)")
                 } else if let chatProblem {
@@ -314,6 +371,7 @@ final class AgentsConnectSection: AgentsSectionView {
             } catch {
                 guard let self else { return }
                 self.working = nil
+                self.workingIsSetup = false
                 self.setMessage("Couldn't connect \(target.displayName): \(AgentConnectFlow.describe(error))")
                 self.render()
                 then?()
@@ -322,7 +380,7 @@ final class AgentsConnectSection: AgentsSectionView {
     }
 
     override func setAgentsOn(_ on: Bool) {
-        if !on { working = nil }
+        if !on { working = nil; workingIsSetup = false }
         super.setAgentsOn(on)
     }
 
@@ -334,50 +392,66 @@ final class AgentsConnectSection: AgentsSectionView {
 
     // MARK: Drawing
 
-    /// The words and accessibility value of a row's status, and whether its Connect button shows.
-    private func state(of target: AgentConnectTarget) -> (text: String, value: String, canConnect: Bool) {
-        if working == target {
-            if statuses[target]?.isConnected == true, chatSetupNeeded.contains(target) { return ("Setting up…", "connecting", false) }
-            return ("Connecting…", "connecting", false)
+    enum RowButton { case connect, setUp }
+
+    /// The words and accessibility value of a row's status, and its button. The words are the roster's
+    /// (`AereAgentState.line`), the same the Agent pane shows, except while this page is working on the agent.
+    private func state(of agent: AereAgent) -> (text: String, value: String, button: RowButton?) {
+        if working == agent {
+            return (workingIsSetup ? "Setting up…" : "Connecting…", "connecting", nil)
         }
-        guard agentsOn, let status = statuses[target] else { return (agentsOn ? "Checking…" : "—", "unknown", false) }
-        if status.isConnected, programMissing.contains(target) {
-            return ("Not set up yet", "notInstalled", false)
+        guard agentsOn else { return ("—", "unknown", nil) }
+        let state = listing(agent)
+        let status = agent.connectTarget.flatMap { statuses[$0] }
+        switch state.presence {
+        case .unknown:
+            return ("Checking…", "unknown", nil)
+        case .notOnMac:
+            // "notInstalled": its settings are here (Codex's config folder kept after it was removed), its program isn't.
+            return (state.line, status?.isInstalled == true ? "notInstalled" : "notFound", state.canInstall ? .setUp : nil)
+        case .needsSetup:
+            if agent.connectTarget == nil || choice(agent)?.setupInstallsAgent == true { return (state.line, "needsSetup", .setUp) }
+            if state.connected == true { return (state.line, "connectedNeedsSetup", .setUp) }
+            return (state.line, "notConnected", .connect)
+        case .onMac:
+            if agent.connectTarget == nil { return (state.line, "ready", nil) }
+            if state.connected == true { return (state.line, "connected", nil) }
+            return (state.line, "notConnected", .connect)
         }
-        if status.isConnected {
-            if chatSetupNeeded.contains(target) { return ("✓ Connected · chat needs setup", "connectedNeedsSetup", true) }
-            return ("✓ Connected", "connected", false)
-        }
-        if status.isInstalled { return ("Not connected", "notConnected", true) }
-        return ("Not on this Mac", "notFound", false)
     }
 
     private func render() {
         let available = hasConnector
         unavailableLabel.isHidden = available
         messageLabel.isHidden = !available
-        var missing: [String] = []
-        for target in AgentConnectTarget.allCases {
-            let (text, value, canConnect) = state(of: target)
-            if value == "notFound" { missing.append(target.displayName) }
-            let shown = available && value != "notFound"
-            nameLabels[target]?.isHidden = !shown
-            statusLabels[target]?.isHidden = !shown
-            logos[target]?.isHidden = !shown
-            accessories[target]?.isHidden = !shown || !agentsOn
-            connectButtons[target]?.isHidden = !available || !canConnect
-            connectButtons[target]?.title = value == "connectedNeedsSetup" ? "Set up" : "Connect"
-            connectButtons[target]?.setAccessibilityLabel(connectButtons[target]?.title)
-            statusLabels[target]?.stringValue = text
-            statusLabels[target]?.expose(value: value)
-            statusLabels[target]?.textColor = (value == "connected" ? AereTheme.Swatch.ink : AereTheme.Swatch.inkSecondary).nsColor
-            nameLabels[target]?.alphaValue = value == "notFound" ? 0.5 : 1
+        for agent in AereAgent.allCases {
+            let (text, value, button) = state(of: agent)
+            nameLabels[agent]?.isHidden = !available
+            statusLabels[agent]?.isHidden = !available
+            logos[agent]?.isHidden = !available
+            limitLabels[agent]?.isHidden = !available
+            let here = ["connected", "notConnected", "connectedNeedsSetup", "needsSetup", "ready", "connecting"].contains(value)
+            accessories[agent]?.isHidden = !available || !agentsOn || !here
+            connectButtons[agent]?.isHidden = !available || button == nil
+            connectButtons[agent]?.title = button == .setUp ? "Set up" : "Connect"
+            connectButtons[agent]?.setAccessibilityLabel(button == .setUp ? "Set up \(agent.displayName)" : "Connect \(agent.displayName)")
+            statusLabels[agent]?.stringValue = text
+            statusLabels[agent]?.expose(value: value)
+            statusLabels[agent]?.textColor = (value == "connected" || value == "ready" ? AereTheme.Swatch.ink : AereTheme.Swatch.inkSecondary).nsColor
+            nameLabels[agent]?.setAccessibilityValue(listing(agent).value)
         }
-        missingLabel.stringValue = missing.isEmpty ? "" : "Not on this Mac: " + missing.joined(separator: ", ")
-        missingLabel.isHidden = !available || missing.isEmpty
         autoToggle.isOn = AgentConnectFlow.autoConnect
         for view in [autoToggle!, autoLabel, autoNote] as [NSView] { view.isHidden = !available }
         AgentsLayout.setControls(in: self, enabled: agentsOn)
+        // An agent that isn't here is drawn faded, as in the Agent pane (after setControls, which resets alpha).
+        if agentsOn {
+            for agent in AereAgent.allCases {
+                let value = statusLabels[agent]?.accessibilityValue() ?? ""
+                let missing = value == "notFound" || value == "notInstalled"
+                nameLabels[agent]?.alphaValue = missing ? 0.5 : 1
+                logos[agent]?.alphaValue = missing ? 0.45 : 1
+            }
+        }
         if working != nil { connectButtons.values.forEach { $0.isEnabled = false } }
         relayout()
     }
@@ -401,9 +475,9 @@ final class AgentsConnectSection: AgentsSectionView {
             if apply { unavailableLabel.frame = NSRect(x: 0, y: y, width: width, height: height) }
             return y + height
         }
-        // (2026-12-12) The automatic switch first, then one roomy row per agent on this Mac: logo, name with its status
-        // under it, and its button at the right. An agent's accessory (Codex: the ChatGPT sign-in) sits under its row,
-        // lined up with the name. Agents not on this Mac are one line below.
+        // (2026-12-12) The automatic switch first, then one roomy row per agent: logo, name with its status under it
+        // (and what Aere can't do with it, when there's something), and its button at the right. An agent's accessory
+        // (Codex: the ChatGPT sign-in) sits under its row, lined up with the name.
         let rowWidth = min(width, 560)
         if !autoToggle.isHidden {
             let labelHeight = ceil(autoLabel.fittingSize.height)
@@ -416,35 +490,35 @@ final class AgentsConnectSection: AgentsSectionView {
             if apply { autoNote.frame = NSRect(x: 28, y: y, width: rowWidth - 28, height: noteHeight) }
             y += noteHeight + 14
         }
-        let rowHeight: CGFloat = 52
         let textX: CGFloat = 42
-        for target in AgentConnectTarget.allCases {
-            guard let name = nameLabels[target], let status = statusLabels[target], let connect = connectButtons[target],
+        for agent in AereAgent.allCases {
+            guard let name = nameLabels[agent], let status = statusLabels[agent], let connect = connectButtons[agent],
                   !name.isHidden else { continue }
+            let connectSize = connect.intrinsicContentSize
+            let connectWidth = max(connectSize.width, 104)
+            let textRight = connect.isHidden ? rowWidth : rowWidth - connectWidth - 12
+            let textWidth = max(40, textRight - textX)
+            let nameHeight = ceil(name.fittingSize.height)
+            let statusHeight = max(ceil(status.fittingSize.height), AgentsLayout.height(of: status, width: textWidth))
+            let limit = limitLabels[agent]
+            let limitHeight = limit.map { $0.isHidden ? 0 : AgentsLayout.height(of: $0, width: textWidth) } ?? 0
+            let block = nameHeight + 2 + statusHeight + (limitHeight > 0 ? 2 + limitHeight : 0)
+            let rowHeight = max(52, block + 12)
             if apply {
-                logos[target]?.frame = NSRect(x: 0, y: y + (rowHeight - 28) / 2, width: 28, height: 28)
-                let connectSize = connect.intrinsicContentSize
-                let connectWidth = max(connectSize.width, 104)
+                logos[agent]?.frame = NSRect(x: 0, y: y + (rowHeight - 28) / 2, width: 28, height: 28)
                 connect.frame = NSRect(x: rowWidth - connectWidth, y: y + (rowHeight - connectSize.height) / 2,
                                        width: connectWidth, height: connectSize.height)
-                let textRight = connect.isHidden ? rowWidth : connect.frame.minX - 12
-                let nameHeight = ceil(name.fittingSize.height)
-                let statusHeight = ceil(status.fittingSize.height)
-                let top = y + (rowHeight - nameHeight - statusHeight - 2) / 2
-                name.frame = NSRect(x: textX, y: top, width: max(40, textRight - textX), height: nameHeight)
-                status.frame = NSRect(x: textX, y: top + nameHeight + 2, width: max(40, textRight - textX), height: statusHeight)
+                let top = y + (rowHeight - block) / 2
+                name.frame = NSRect(x: textX, y: top, width: textWidth, height: nameHeight)
+                status.frame = NSRect(x: textX, y: top + nameHeight + 2, width: textWidth, height: statusHeight)
+                limit?.frame = NSRect(x: textX, y: top + nameHeight + 2 + statusHeight + 2, width: textWidth, height: limitHeight)
             }
             y += rowHeight
-            if let accessory = accessories[target], !accessory.isHidden, let measure = accessoryHeights[target] {
+            if let accessory = accessories[agent], !accessory.isHidden, let measure = accessoryHeights[agent] {
                 let height = measure(rowWidth - textX)
                 if apply { accessory.frame = NSRect(x: textX, y: y - 2, width: rowWidth - textX, height: height) }
                 y += height + 6
             }
-        }
-        if !missingLabel.isHidden {
-            let height = AgentsLayout.height(of: missingLabel, width: width)
-            if apply { missingLabel.frame = NSRect(x: 0, y: y + 6, width: width, height: height) }
-            y += height + 6
         }
         let messageHeight = AgentsLayout.height(of: messageLabel, width: width)
         if messageHeight > 0 {
