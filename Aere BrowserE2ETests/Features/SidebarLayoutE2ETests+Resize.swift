@@ -351,11 +351,16 @@ extension SidebarLayoutE2ETests {
             }
             XCTAssertLessThanOrEqual(header.trafficLights.frame.maxX, header.sidebarToggle.frame.minX + 0.5, "\(label): lights vs toggle")
             for button in buttons { XCTAssertLessThanOrEqual(button.frame.maxX, header.bounds.width + 0.5, label) }
-            // The footer: logo, Space dots and "+" in a row without overlap; profile selector clear of the buttons.
-            XCTAssertLessThanOrEqual(sidebar.logoMark.frame.maxX, spaceSwitcher.frame.minX + 0.5, "\(label): logo vs dots")
-            XCTAssertLessThanOrEqual(spaceSwitcher.frame.maxX, sidebar.newSpaceButton.frame.minX + 0.5, "\(label): dots vs +")
-            XCTAssertLessThanOrEqual(sidebar.profileSelector.frame.maxX, sidebar.downloadsButton.frame.minX + 0.5, "\(label): profile vs downloads")
-            XCTAssertLessThanOrEqual(sidebar.downloadsButton.frame.maxX, sidebar.archiveButton.frame.minX + 0.5, label)
+            // (2026-12-13) The footer is one row: Agent, Space dots, Downloads' place and "+", without overlap.
+            XCTAssertLessThanOrEqual(sidebar.agentButton.frame.maxX, spaceSwitcher.frame.minX + 0.5, "\(label): agent vs dots")
+            // Many Spaces in a narrow sidebar may use Downloads' place while it is hidden, never the "+".
+            if sidebar.downloadsButton.isHidden {
+                XCTAssertLessThanOrEqual(spaceSwitcher.frame.maxX, sidebar.newSpaceButton.frame.minX + 0.5, "\(label): dots vs +")
+            } else {
+                XCTAssertLessThanOrEqual(spaceSwitcher.frame.maxX, sidebar.downloadsButton.frame.minX + 0.5, "\(label): dots vs downloads")
+            }
+            XCTAssertLessThanOrEqual(sidebar.downloadsButton.frame.maxX, sidebar.newSpaceButton.frame.minX + 0.5, "\(label): downloads vs +")
+            XCTAssertEqual(sidebar.agentButton.frame.midY, sidebar.newSpaceButton.frame.midY, accuracy: 0.5, "\(label): one row")
         }
         check("docked minimum", width: SidebarWidth.minimum)
         try await Task.sleep(for: .milliseconds(200))

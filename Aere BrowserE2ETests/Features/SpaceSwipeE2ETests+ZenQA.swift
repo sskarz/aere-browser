@@ -137,7 +137,7 @@ extension SpaceSwipeE2ETests {
             ("address pill", sidebar.addressPill), ("favorites grid", sidebar.favoritesGrid),
             ("space dots row", sidebar.spaceDots.first ?? sidebar), ("new tab button", sidebar.newTabButton),
             ("scroll view", sidebar.scrollView), ("header", browser.rootView.header),
-            ("profile selector", sidebar.profileSelector), ("downloads button", sidebar.downloadsButton),
+            ("agent button", sidebar.agentButton), ("new space button", sidebar.newSpaceButton),
         ]
         if let row = sidebar.rows.first { places.append(("a tab row", row)) }
         if let pinned = sidebar.pinnedRows.first { places.append(("a pinned row", pinned)) }

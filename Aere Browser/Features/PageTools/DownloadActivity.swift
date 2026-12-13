@@ -75,8 +75,11 @@ final class DownloadsActivityButton: ScribbleIconButton {
             refreshDescription()
             updateClock()
             needsDisplay = true
+            onActivityChange?()
         }
     }
+    /// (2026-12-13 footer redesign) The activity changed: the sidebar shows the button only while it isn't idle.
+    var onActivityChange: (() -> Void)?
 
     /// Times the button was drawn while animating (tests check the clock stops).
     private(set) var tickCount = 0

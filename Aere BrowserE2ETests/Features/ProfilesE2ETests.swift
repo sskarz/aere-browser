@@ -140,7 +140,7 @@ final class ProfilesE2ETests: AereE2ETestCase {
         // Work (switch through the footer dot): nothing from Personal leaks in.
         XCTAssertTrue(driver.pressElement(identifier: "aere.spaceButton.Office", in: window))
         XCTAssertEqual(browser.currentSpaceID, office.id)
-        XCTAssertEqual(driver.findView(identifier: "aere.profileSelector", in: window)?.accessibilityValue() as? String, "Work")
+        XCTAssertEqual(pill(in: window), "Work")
         let workTab = try await openTabAndWait(fixtureURL("/storage-test"))
         let workSeen = try await storage(in: workTab)
         XCTAssertEqual(workSeen.server, "", "Work must not send Personal's cookie")
@@ -165,10 +165,9 @@ final class ProfilesE2ETests: AereE2ETestCase {
         let browser = try browser
         let workspace = try workspace
 
-        // Footer selector → switcher card → Manage Profiles….
-        XCTAssertEqual(driver.findView(identifier: "aere.profileSelector", in: window)?.accessibilityValue() as? String,
-                       "Personal")
-        XCTAssertTrue(driver.pressElement(identifier: "aere.profileSelector", in: window))
+        // + menu → Switch Profile… → switcher card → Manage Profiles… (2026-12-13: the footer's profile pill is gone).
+        XCTAssertEqual(pill(in: window), "Personal")
+        XCTAssertTrue(openProfileSwitcher(in: window))
         XCTAssertNotNil(driver.findView(identifier: "aere.profileSwitcher", in: window))
         XCTAssertEqual(driver.findView(identifier: "aere.profileOption.Personal", in: window)?.accessibilityValue() as? String,
                        "selected")
@@ -213,7 +212,7 @@ final class ProfilesE2ETests: AereE2ETestCase {
         XCTAssertTrue(driver.pressElement(identifier: "aere.spaceButton.Home", in: window))
 
         // Delete (asks once more), which releases its tabs and removes its data store.
-        XCTAssertTrue(driver.pressElement(identifier: "aere.profileSelector", in: window))
+        XCTAssertTrue(openProfileSwitcher(in: window))
         XCTAssertTrue(driver.pressElement(identifier: "aere.manageProfilesButton", in: window))
         XCTAssertTrue(driver.pressElement(identifier: "aere.deleteProfileButton.Studio", in: window))
         XCTAssertEqual(driver.findView(identifier: "aere.deleteProfileButton.Studio", in: window)?.accessibilityValue() as? String,
@@ -247,8 +246,8 @@ final class ProfilesE2ETests: AereE2ETestCase {
         XCTAssertTrue(incognito.isIncognito)
         XCTAssertEqual(driver.mainWindow()?.windowNumber, window.windowNumber, "aere.mainWindow stays the normal window")
         XCTAssertFalse(NSApp.isActive)
-        XCTAssertEqual(driver.findView(identifier: "aere.profileSelector", in: incognitoWindow)?.accessibilityValue() as? String,
-                       "Incognito")
+        // (2026-12-13) The footer says "Incognito" where the profile pill used to.
+        XCTAssertEqual(driver.findView(identifier: "aere.incognitoTag", in: incognitoWindow)?.isHidden, false)
         XCTAssertEqual(driver.findView(identifier: "aere.spaceBezel", in: incognitoWindow)?.accessibilityValue() as? String,
                        SpaceTheme.ink.rawValue)
 
@@ -288,8 +287,17 @@ final class ProfilesE2ETests: AereE2ETestCase {
     // first Space that the window switches to. The owner could only ever find "Personal": the one way to a second
     // profile was pill → Manage Profiles… → type a name → Add Profile (and it had no Space until you chose it).
 
+    /// The window's profile. (2026-12-13) The footer's profile pill that named it is gone (the Space carries the profile;
+    /// the + menu's Switch Profile… opens the switcher), so this reads the window's current profile.
     func pill(in window: NSWindow) -> String? {
-        driver.findView(identifier: "aere.profileSelector", in: window)?.accessibilityValue() as? String
+        (window.windowController as? BrowserWindowController)?.currentProfile?.name
+    }
+
+    /// + → Switch Profile…: the profile switcher card (it was the footer's profile pill).
+    func openProfileSwitcher(in window: NSWindow) -> Bool {
+        guard driver.pressElement(identifier: "aere.newSpaceButton", in: window),
+              driver.pressElement(identifier: "aere.menu.switchProfile", in: window) else { return false }
+        return driver.findView(identifier: "aere.profileSwitcher", in: window) != nil
     }
 
     func separateProfilesSmoke_plusOffersNewSpaceAndNewProfileAndTheProfileGetsItsOwnSpace() async throws {
@@ -303,6 +311,10 @@ final class ProfilesE2ETests: AereE2ETestCase {
         XCTAssertNotNil(driver.findView(identifier: "aere.newMenuCard", in: window))
         XCTAssertNotNil(driver.findView(identifier: "aere.menu.newSpace", in: window))
         XCTAssertNotNil(driver.findView(identifier: "aere.menu.newProfile", in: window))
+        // (2026-12-13) What left the footer: Archived Tabs, Downloads and the profile switcher.
+        for id in ["aere.menu.archivedTabs", "aere.menu.downloads", "aere.menu.switchProfile"] {
+            XCTAssertNotNil(driver.findView(identifier: id, in: window), id)
+        }
         saveSnapshot(window: window, "separate-profiles-plus-menu")
 
         // New Profile… → the naming card (the menu is replaced).
@@ -361,7 +373,7 @@ final class ProfilesE2ETests: AereE2ETestCase {
     func separateProfilesSmoke_profilePillOffersNewProfileAndManageProfiles() async throws {
         let window = try await locateMainWindow()
         let workspace = try workspace
-        XCTAssertTrue(driver.pressElement(identifier: "aere.profileSelector", in: window))
+        XCTAssertTrue(openProfileSwitcher(in: window))
         XCTAssertNotNil(driver.findView(identifier: "aere.profileSwitcher", in: window))
         XCTAssertNotNil(driver.findView(identifier: "aere.manageProfilesButton", in: window))
         XCTAssertTrue(driver.pressElement(identifier: "aere.switcherNewProfileButton", in: window))
@@ -374,7 +386,7 @@ final class ProfilesE2ETests: AereE2ETestCase {
         XCTAssertTrue(made, "Return creates the profile")
         XCTAssertEqual(pill(in: window), "Studio")
         // The manager lists it with its Space; creating there also starts a Space.
-        XCTAssertTrue(driver.pressElement(identifier: "aere.profileSelector", in: window))
+        XCTAssertTrue(openProfileSwitcher(in: window))
         XCTAssertTrue(driver.pressElement(identifier: "aere.manageProfilesButton", in: window))
         driver.typeText("Family", into: try textField("aere.profileNameInput", in: window))
         XCTAssertTrue(driver.pressElement(identifier: "aere.newProfileButton", in: window))
@@ -408,6 +420,13 @@ final class ProfilesE2ETests: AereE2ETestCase {
         let home = browser.currentSpace
         let made = try workspace.createProfileWithSpace(name: "Work")
         XCTAssertEqual(pill(in: window), "Personal")
+
+        // (2026-12-13) With two profiles, the Space outside the first one wears its profile's initial; Home doesn't.
+        let workDot = try XCTUnwrap(driver.findView(identifier: "aere.spaceButton.Work", in: window) as? SpaceDotButton)
+        XCTAssertEqual(workDot.entry.profileInitial, "W")
+        XCTAssertEqual(workDot.accessibilityLabel(), "Work, profile W")
+        let homeDot = try XCTUnwrap(driver.findView(identifier: "aere.spaceButton.\(home.name)", in: window) as? SpaceDotButton)
+        XCTAssertNil(homeDot.entry.profileInitial)
 
         XCTAssertTrue(driver.pressElement(identifier: "aere.spaceButton.Work", in: window))
         XCTAssertEqual(browser.currentSpaceID, made.space.id)

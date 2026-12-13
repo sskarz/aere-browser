@@ -156,7 +156,7 @@ final class EaselsE2ETests: AereE2ETestCase {
     }
 
     func openArchive(in window: NSWindow) async -> Bool {
-        XCTAssertTrue(driver.pressElement(identifier: "aere.archivedTabsButton", in: window))
+        XCTAssertTrue(driver.pressElement(identifier: "aere.newSpaceButton", in: window) && driver.pressElement(identifier: "aere.menu.archivedTabs", in: window), "+ ▸ Archived Tabs")
         return await waitUntil { self.driver.findView(identifier: "aere.archivedRow.0", in: window) != nil }
     }
 

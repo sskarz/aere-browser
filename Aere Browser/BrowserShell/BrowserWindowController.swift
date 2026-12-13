@@ -333,8 +333,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         sidebar.onCancelTidy = { [weak self] in self?.cancelTidy() }
         observeTidySettings()
         beginTidyTitles()
-        sidebar.onShowArchive = { [weak self] in self?.showArchiveDrawer() }
-        sidebar.onShowProfiles = { [weak self] in self?.showProfileSwitcher() }
         sidebar.menuProvider = { [weak self] target in self?.menu(for: target) }
         sidebar.onShowDownloads = { [weak self] in self?.showDownloads() }
         sidebar.onToggleAgentPane = { [weak self] in _ = self?.toggleAgentPane() }
@@ -1049,7 +1047,16 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         let card = DownloadsCard(center: engine.downloads) { [weak self] item in self?.listsDownload(item) ?? false }
         card.onSeen = { [weak self] ids in self?.markDownloadsSeen(ids) }
         rootView.downloadTag.fold()  // (2026-12-11) the card says it all now
-        presentCard(card, besides: rootView.sidebar.downloadsButton)
+        // (2026-12-13) The footer shows Downloads only while something downloads or waits to be seen; otherwise the
+        // card opens by the + (whose menu offers it).
+        let sidebar = rootView.sidebar
+        if !sidebar.downloadsButton.isHidden {
+            presentCard(card, besides: sidebar.downloadsButton)
+        } else if !sidebar.newSpaceButton.isHidden {
+            presentCard(card, besides: sidebar.newSpaceButton)
+        } else {
+            presentCard(card, .centered)  // a private window has no +
+        }
     }
 
     /// (2026-12-10) What the sidebar's Downloads button shows: running downloads (overall progress), else finished
@@ -1571,11 +1578,22 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         // (Split staples) Each split's tabs sit together in one card (presentation only: the stored order is kept).
         let splits = workspace.splitGroups.filter { $0.spaceID == space.id }.map { (id: $0.id, itemIDs: $0.itemIDs) }
         content.applySplitStaples(splits) { [workspace] in workspace.items[$0]?.parentID }
+        // (2026-12-13) The footer's profile pill is gone: with several profiles, a Space outside the first one wears
+        // its profile's initial.
+        let profiles = workspace.visibleProfiles
+        let initial: (Space) -> String? = { space in
+            guard profiles.count > 1, space.profileID != profiles.first?.id,
+                  let name = profiles.first(where: { $0.id == space.profileID })?.name,
+                  let letter = name.trimmingCharacters(in: .whitespaces).first else { return nil }
+            return String(letter).uppercased()
+        }
         content.spaces = workspace.visibleSpaces.map { space in
             if let preview = spaceColorPreview, preview.spaceID == space.id {
-                return .init(id: space.id, name: space.name, theme: preview.theme, color: preview.color, icon: space.icon)
+                return .init(id: space.id, name: space.name, theme: preview.theme, color: preview.color, icon: space.icon,
+                             profileInitial: initial(space))
             }
-            return .init(id: space.id, name: space.name, theme: space.theme, color: space.color, icon: space.icon)
+            return .init(id: space.id, name: space.name, theme: space.theme, color: space.color, icon: space.icon,
+                         profileInitial: initial(space))
         }
         content.currentSpaceID = space.id
         content.profileName = workspace.profile(space.profileID)?.name ?? ""
@@ -1772,7 +1790,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         // (M12b) Incognito windows offer only the page commands (they save files but record nothing). (M13a) And
         // the window commands (mute, pinned URL, layout), which record no browsing.
         let all = isIncognito ? AppCommand.pageCommands + AppCommand.windowCommands + AppCommand.pageToolCommands
-            + [.checkForUpdates, .showLibrary]
+            + [.checkForUpdates, .showLibrary, .showDownloads]
             : AppCommand.allCases.filter { $0 != .makeLiveFolder || discoveredFeedURL != nil }
         // (Easel canvas round) An Easel or a Note has no page: the commands about the page in front aren't offered.
         let offered = (hasNoPageSelected ? all.filter { !AppCommand.selectedPageCommands.contains($0) } : all)
@@ -1820,6 +1838,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         case .showHistory: showHistory()
         case .showLibrary: showLibrary()
         case .newProfile: showNewProfile()
+        case .showDownloads: showDownloads()
+        case .showArchivedTabs: showArchiveDrawer()
+        case .switchProfile: showProfileSwitcher()
         case .shareSpace: showShareSpace(spaceID: currentSpace.id)
         case .openSharedSpace: openSharedSpace()
         case .clearBrowsingData: showClearBrowsingData()
@@ -2630,6 +2651,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         card.onNewSpace = { [weak self] in self?.showSpaceEditor(editing: nil) }
         card.onNewProfile = { [weak self] in self?.showNewProfile() }
         card.onOpenShared = { [weak self] in self?.openSharedSpace() }
+        card.onShowArchive = { [weak self] in self?.showArchiveDrawer() }
+        card.onShowDownloads = { [weak self] in self?.showDownloads() }
+        card.onSwitchProfile = { [weak self] in self?.showProfileSwitcher() }
         presentCard(card, besides: rootView.sidebar.newSpaceButton)
     }
 
@@ -2669,7 +2693,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             self?.dismissOverlay()
             AereAppController.shared.openIncognitoWindow()
         }
-        presentCard(card, besides: rootView.sidebar.profileSelector)
+        // (2026-12-13) The footer's profile pill is gone: the card opens by the +, whose menu offers it.
+        presentCard(card, besides: rootView.sidebar.newSpaceButton)
     }
 
     /// Jumps to the profile's first Space (creating one if it has none).
@@ -2737,7 +2762,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                 self.workspace.clearArchive(for: profileID)
                 self.dismissOverlay()
             }
-            self.presentCard(card, besides: self.rootView.sidebar.archiveButton)
+            // (2026-12-13) The footer's Archived Tabs button is gone: the card opens by the +, whose menu offers it.
+            self.presentCard(card, besides: self.rootView.sidebar.newSpaceButton)
         }
     }
 
