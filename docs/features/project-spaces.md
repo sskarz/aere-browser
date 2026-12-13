@@ -12,11 +12,14 @@ names in code; plain-language UI in the Notebook style, light and dark.
 ## What people see
 
 - **Space menu ▸ "Make This a Project…"** picks a folder (NSOpenPanel). Then: "Change Project Folder…", "Mute
-  Notifications" / "Unmute", "Stop Being a Project" (the Space and its tabs stay; running chats go on). Not offered in
+  This Project" / "Unmute This Project", "Stop Being a Project" (the Space and its tabs stay; running chats go on). Not offered in
   a private window.
 - **Project section** at the top of the Space's sidebar (`ProjectSectionView`, above Pinned):
   - header with the Space's name, the folder line (a click shows it in Finder; "folder not found" when it's gone),
-    a **Needs you · N** pill (red when N > 0) and **+** (new thread);
+    a **Needs you · N** pill and **+** (new thread). The pill shows **only while something waits** (N > 0), in the
+    red accent; with nothing waiting there is no pill at all (a new project, a Lead with no threads, an idle Lead).
+    It comes and goes live as questions arrive and are answered, with a short fade (`AereMotion`, `.sidebarRows`);
+    it sits in the header row, so nothing below moves and only the project's name gets its room back (#1960);
   - **THREADS · N WORKING**: one row per thread with the agent's logo, its name (first message) and a status line
     ("Working · 3 min", "Needs you · Run npm test", "Ready to review", "own copy · aere/claude-code-3f2a",
     "Waiting for a free slot", "Resting", "Stopped"), and a mark (red dot working or unseen finish, `!` needs you,
@@ -30,7 +33,8 @@ names in code; plain-language UI in the Notebook style, light and dark.
   is worked in directly. A finished turn the person hasn't looked at shows "Ready to review" until they open it.
 - **Needs you** (inbox menu): permission requests ("Needs you: …"), finished work not yet seen ("Ready to review: …"),
   stopped threads ("Stopped: …") and, from step 3, reports. Picking one opens that thread. Mute is at the bottom.
-- **Mute** silences this project's system notifications (Needs you still counts). Key `aere.projects.muted` (Space ids).
+- **Mute** silences this project's system notifications (Needs you still counts). It's in the Space's menu (always
+  there, pill or not) and at the bottom of the pill's menu. Key `aere.projects.muted` (Space ids).
 - **`@agent` in the Command Bar**: `@claude fix the login test` shows "New thread · Claude Code" (or "New chat" outside
   a project); Return starts that agent with the task as its first message. Aliases: claude/cc, codex,
   antigravity/agy/gemini, copilot. `@claude` alone offers "New thread with Claude Code".
@@ -63,5 +67,7 @@ names in code; plain-language UI in the Notebook style, light and dark.
 
 `AgentPaneE2ETests+ProjectSpaces.swift`: making a Space a project (stored, section shown, threads listed with their
 status; light/dark snapshots), a git project's thread getting its own copy, the inbox (needs you, ready to review,
-picking an item opens the thread; snapshot), `@agent` rows and starting a thread with its task, the run slot freed while
+picking an item opens the thread; snapshot), the pill showing only while something waits
+(`testTheNeedsYouPillShowsOnlyWhileSomethingWaits`: none for a new project or an idle Lead, "Needs you · 1" on a
+question, gone once it's answered, Mute in the Space menu, the fade; light/dark snapshots), `@agent` rows and starting a thread with its task, the run slot freed while
 a chat waits for an answer, and the launch sweep (clean copy removed, changed copy kept).
