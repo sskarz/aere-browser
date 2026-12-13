@@ -404,6 +404,9 @@ final class Workspace {
     /// the new `Notification.permission`, and when a profile goes, so its notifications go too.
     weak var notifications: NotificationManager?
 
+    /// (K4) Spaces made by an import: which browser and which of its Spaces (meta `imported_space_origins`), so
+    /// importing again reuses them instead of making "Research 2".
+    private(set) var importedSpaceOrigins: [UUID: ImportOrigin] = [:]
     private var observers: [WeakObserver] = []
     private var timers: [Timer] = []
     private var isShutDown = false
@@ -459,6 +462,8 @@ final class Workspace {
                                        routesInAppLinks: snapshot.meta[AirTrafficControl.inAppLinksKey] == "1",
                                        store: store) { [weak self] id in self?.space(id) != nil }
         contentBlocking = ContentBlockingSettings(meta: snapshot.meta, store: store)
+        importedSpaceOrigins = Self.decodeImportOrigins(snapshot.meta[Self.importedSpacesMetaKey])
+            .filter { spaceIDs.contains($0.key) }
         contentBlocking.adoptEverywhereOff(spaces: spaces.map(\.id))
         boosts = BoostLibrary(boosts: snapshot.boosts.filter { profileIDs.contains($0.profileID) }, store: store)
         extensions = ExtensionRegistry(records: snapshot.extensions.filter { profileIDs.contains($0.profileID) },
@@ -2100,6 +2105,7 @@ final class Workspace {
         spaces.removeAll { $0 === space }
         store?.deleteSpace(id)
         airTraffic.spaceWasDeleted(id)
+        if importedSpaceOrigins[id] != nil { rememberImportOrigin(nil, for: id) }
         contentBlocking.spaceWasDeleted(id)
         if lastSpaceID == id, let first = spaces.first { setLastSpace(first.id) }
         notify()
@@ -2710,26 +2716,56 @@ final class Workspace {
 
     // MARK: Import (M8)
 
-    /// Imported bookmarks as one pinned folder ("From Chrome") at the end of `space`'s pinned items. Links become
-    /// unloaded pinned tabs (no web view until selected); sub-folders keep their structure and start
-    /// collapsed. The top folder starts expanded when it is short. Returns the folder.
-    @discardableResult
-    func importBookmarks(_ bookmarks: [ImportedBookmark], folderName: String, into space: Space) -> SidebarItem? {
-        guard !bookmarks.isEmpty else { return nil }
-        let existing = Set(items.values.filter { $0.kind == .folder && $0.spaceID == space.id }.map(\.title))
-        let folder = SidebarItem(profileID: space.profileID, spaceID: space.id, section: .pinned, kind: .folder,
-                                 title: Self.uniqueName(folderName, taken: existing))
-        folder.isExpanded = bookmarks.count <= 12
-        folder.sortOrder = nextPinnedOrder(in: space)
-        items[folder.id] = folder
-        var created = [folder]
-        addImported(bookmarks, parentID: folder.id, in: space, created: &created)
-        save(created)
-        notify()
-        return folder
+    /// (2026-12-13, owner's call K4) What one import added and what was already in Aere. Links only (folders and
+    /// Spaces are counted separately by the caller).
+    nonisolated struct ImportCounts: Equatable, Sendable {
+        var added = 0
+        var existing = 0
+
+        static func + (lhs: ImportCounts, rhs: ImportCounts) -> ImportCounts {
+            ImportCounts(added: lhs.added + rhs.added, existing: lhs.existing + rhs.existing)
+        }
     }
 
-    /// Imported links and folders straight into `space`'s pinned section (an Arc Space's pinned tabs).
+    /// The Spaces an import made or reused, and its pinned tabs.
+    struct SpaceImportResult {
+        var made: [Space] = []
+        var reused: [Space] = []
+        var pinned = ImportCounts()
+    }
+
+    /// Imported bookmarks in one pinned folder ("From Chrome") at the end of `space`'s pinned items. Links become
+    /// unloaded pinned tabs (no web view until selected); sub-folders keep their structure and start collapsed. The
+    /// top folder starts expanded when it is short.
+    ///
+    /// (K4) Importing again adds only what is missing: the top-level pinned folder of that name is reused, a folder
+    /// with the same name under the same parent is reused, and a link whose address (`importKey`) is already in the
+    /// same folder is skipped. The same address in another folder is still added. Returns the folder and the counts.
+    @discardableResult
+    func importBookmarks(_ bookmarks: [ImportedBookmark], folderName: String,
+                         into space: Space) -> (folder: SidebarItem?, counts: ImportCounts) {
+        guard !bookmarks.isEmpty else { return (nil, ImportCounts()) }
+        var created: [SidebarItem] = []
+        let folder: SidebarItem
+        if let existing = pinnedFolder(named: folderName, parentID: nil, in: space) {
+            folder = existing
+        } else {
+            folder = SidebarItem(profileID: space.profileID, spaceID: space.id, section: .pinned, kind: .folder,
+                                 title: folderName)
+            folder.isExpanded = bookmarks.count <= 12
+            folder.sortOrder = nextPinnedOrder(in: space)
+            items[folder.id] = folder
+            created.append(folder)
+        }
+        var counts = ImportCounts()
+        mergeImported(bookmarks, parentID: folder.id, in: space, created: &created, counts: &counts)
+        save(created)
+        if !created.isEmpty { notify() }
+        return (folder, counts)
+    }
+
+    /// Imported links and folders straight into `space`'s pinned section (an Arc Space's pinned tabs). Everything
+    /// is added (Space sharing and tests); imports use `mergeImported` instead.
     func importPinned(_ bookmarks: [ImportedBookmark], into space: Space) {
         guard !bookmarks.isEmpty else { return }
         var created: [SidebarItem] = []
@@ -2738,22 +2774,134 @@ final class Workspace {
         notify()
     }
 
-    /// New Spaces for imported (Arc) Spaces, with their pinned tabs. Colours rotate through the Space themes.
-    @discardableResult
+    /// New Spaces for imported (Arc / Zen) Spaces, with their pinned tabs. Colours rotate through the Space themes.
     /// (Separate profiles) The Spaces are made in `profileID` (the import's target Space's profile), not in the
-    /// first profile, so a Space and its history never end up in different profiles.
-    func importSpaces(_ imported: [ImportedSpace], profileID: UUID? = nil) -> [Space] {
+    /// first profile, so a Space and its history never end up in different profiles. Returns the new Spaces.
+    @discardableResult
+    func importSpaces(_ imported: [ImportedSpace], profileID: UUID? = nil, source: String? = nil) -> [Space] {
+        mergeImportedSpaces(imported, profileID: profileID, source: source).made
+    }
+
+    /// (K4) `importSpaces` that remembers where each Space came from: with a `source` (the browser, e.g. "arc"), a
+    /// Space made by an earlier import from that source with the same name, in the same profile, is reused (even
+    /// if it was renamed since) and only its missing pinned tabs are added (`mergeImported`). Without a source every
+    /// Space is new.
+    func mergeImportedSpaces(_ imported: [ImportedSpace], profileID: UUID? = nil, source: String? = nil) -> SpaceImportResult {
         let themes: [SpaceTheme] = [.blue, .green, .red, .ink, .paper]
-        var made: [Space] = []
-        for (index, entry) in imported.enumerated() {
-            guard let space = try? createSpace(name: uniqueSpaceName(entry.name), theme: themes[index % themes.count],
-                                               profileID: profileID) else {
-                continue
+        let targetProfile = profileID.flatMap(profile(_:))?.id ?? profiles.first?.id
+        var result = SpaceImportResult()
+        var newIndex = 0
+        for entry in imported {
+            let space: Space
+            if let source, let found = spaces.first(where: { candidate in
+                candidate.profileID == targetProfile && importedSpaceOrigins[candidate.id] == ImportOrigin(source: source, name: entry.name)
+            }) {
+                space = found
+                if !result.reused.contains(where: { $0 === found }) { result.reused.append(found) }
+            } else {
+                guard let made = try? createSpace(name: uniqueSpaceName(entry.name), theme: themes[newIndex % themes.count],
+                                                  profileID: profileID) else {
+                    continue
+                }
+                newIndex += 1
+                space = made
+                result.made.append(made)
+                if let source { rememberImportOrigin(ImportOrigin(source: source, name: entry.name), for: made.id) }
             }
-            importPinned(entry.pinned, into: space)
-            made.append(space)
+            guard !entry.pinned.isEmpty else { continue }
+            var created: [SidebarItem] = []
+            mergeImported(entry.pinned, parentID: nil, in: space, created: &created, counts: &result.pinned)
+            save(created)
         }
-        return made
+        if !imported.isEmpty { notify() }
+        return result
+    }
+
+    /// (K4) Where an imported Space came from: the browser and the Space's name there.
+    nonisolated struct ImportOrigin: Codable, Equatable, Sendable {
+        var source: String
+        var name: String
+    }
+
+    /// (K4) The `meta` key holding `importedSpaceOrigins` as JSON (`{space id: {source, name}}`).
+    nonisolated static let importedSpacesMetaKey = "imported_space_origins"
+
+    nonisolated static func decodeImportOrigins(_ json: String?) -> [UUID: ImportOrigin] {
+        guard let data = json?.data(using: .utf8),
+              let raw = try? JSONDecoder().decode([String: ImportOrigin].self, from: data) else { return [:] }
+        var origins: [UUID: ImportOrigin] = [:]
+        for (key, origin) in raw { if let id = UUID(uuidString: key) { origins[id] = origin } }
+        return origins
+    }
+
+    private func rememberImportOrigin(_ origin: ImportOrigin?, for spaceID: UUID) {
+        guard !isIncognito else { return }
+        importedSpaceOrigins[spaceID] = origin
+        let raw = Dictionary(uniqueKeysWithValues: importedSpaceOrigins.map { ($0.key.uuidString, $0.value) })
+        let json = raw.isEmpty ? nil : (try? JSONEncoder().encode(raw)).flatMap { String(data: $0, encoding: .utf8) }
+        store?.setMeta(Self.importedSpacesMetaKey, json)
+    }
+
+    /// The comparable form of an imported address: the pinned-home form (scheme and host lower-cased, default port,
+    /// fragment and one trailing "/" dropped), else the address as written.
+    nonisolated static func importKey(_ url: URL) -> String {
+        PinnedHome.normalized(url) ?? url.absoluteString
+    }
+
+    /// The first pinned folder of `space` called `name` (ignoring case) directly under `parentID`.
+    private func pinnedFolder(named name: String, parentID: UUID?, in space: Space) -> SidebarItem? {
+        children(section: .pinned, parentID: parentID, spaceID: space.id, profileID: space.profileID)
+            .first { $0.kind == .folder && $0.title.caseInsensitiveCompare(name) == .orderedSame }
+    }
+
+    /// (K4) Adds `bookmarks` under `parentID` (nil = the top of the pinned section) skipping what is already there:
+    /// a folder of the same name is reused (and merged into), a link whose `importKey` is already a pinned tab of
+    /// that folder is counted as existing. New rows go after the folder's last row.
+    private func mergeImported(_ bookmarks: [ImportedBookmark], parentID: UUID?, in space: Space,
+                               created: inout [SidebarItem], counts: inout ImportCounts) {
+        let siblings = children(section: .pinned, parentID: parentID, spaceID: space.id, profileID: space.profileID)
+        var folders: [String: SidebarItem] = [:]
+        var keys = Set<String>()
+        for item in siblings {
+            if item.kind == .folder {
+                let key = item.title.lowercased()
+                if folders[key] == nil { folders[key] = item }
+            } else if item.kind == .tab, let url = item.url {
+                keys.insert(Self.importKey(url))
+            }
+        }
+        var order = (siblings.map(\.sortOrder).max() ?? -1) + 1
+        for bookmark in bookmarks {
+            let title = bookmark.title.isEmpty ? (bookmark.url?.host() ?? "Untitled") : bookmark.title
+            if bookmark.isFolder {
+                let folder: SidebarItem
+                if let existing = folders[title.lowercased()] {
+                    folder = existing
+                } else {
+                    folder = SidebarItem(profileID: space.profileID, spaceID: space.id, section: .pinned, kind: .folder,
+                                         parentID: parentID, title: title)
+                    folder.sortOrder = order
+                    order += 1
+                    folder.isExpanded = false
+                    items[folder.id] = folder
+                    created.append(folder)
+                    folders[title.lowercased()] = folder
+                }
+                mergeImported(bookmark.children, parentID: folder.id, in: space, created: &created, counts: &counts)
+            } else if let url = bookmark.url {
+                guard keys.insert(Self.importKey(url)).inserted else {
+                    counts.existing += 1
+                    continue
+                }
+                let item = SidebarItem(profileID: space.profileID, spaceID: space.id, section: .pinned, kind: .tab,
+                                       parentID: parentID, url: url, title: title)
+                item.sortOrder = order
+                order += 1
+                items[item.id] = item
+                created.append(item)
+                counts.added += 1
+            }
+        }
     }
 
     // MARK: Space sharing (2026-12-10)

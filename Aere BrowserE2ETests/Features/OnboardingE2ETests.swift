@@ -412,7 +412,10 @@ final class OnboardingE2ETests: AereE2ETestCase {
         press("aere.onboarding.importButton", in: window)
         let workStatus = await waitForImport(controller)
         XCTAssertEqual(workStatus, "Imported 1 bookmark from Chrome.")
-        XCTAssertNotNil(pinnedFolder("From Chrome 2", in: space))
+        // (K4) The same "From Chrome" folder is reused (its new link at the end), never "From Chrome 2".
+        XCTAssertNil(pinnedFolder("From Chrome 2", in: space))
+        XCTAssertEqual(pinnedTitles(in: space, parent: folder.id),
+                       ["Aere Field Notes", "Marsupials", "Other Bookmarks", "Work Tracker"])
 
         // History lands in the history table: the Command Bar finds it.
         let store = try XCTUnwrap(AereAppController.shared.store)
