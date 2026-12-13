@@ -576,7 +576,10 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func importBookmarksFile(_ url: URL) {
-        runImport(source: url.lastPathComponent, folderName: "Imported Bookmarks", sourceKey: nil) {
+        // (Beta 26 review) Each file is its own source (by its path): importing the same file again reuses its folder,
+        // another file gets its own ("Imported Bookmarks 2") instead of merging into the first.
+        let key = "file/" + url.standardizedFileURL.resolvingSymlinksInPath().path
+        runImport(source: url.lastPathComponent, folderName: "Imported Bookmarks", sourceKey: key) {
             try BrowserImporter.loadBookmarksFile(url)
         }
     }
@@ -600,7 +603,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    private func runImport(source: String, folderName: String, sourceKey: String?,
+    private func runImport(source: String, folderName: String, sourceKey: String,
                            load: @escaping @Sendable () throws -> BrowserImportPayload) {
         guard importRun == nil, outcome == nil else { return }
         importRun = ImportRun(source: source, start: clock.now, result: nil, earlier: importSummaries)
@@ -623,7 +626,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func finishImport(_ result: Result<BrowserImportPayload, BrowserImportError>, folderName: String,
-                              sourceKey: String?) async {
+                              sourceKey: String) async {
         guard !isShutDown, importRun != nil else { return }
         let outcome: ImportRun.Result
         switch result {
@@ -642,12 +645,13 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     /// actor; returns the summary line. (K4) Importing the same browser again adds only what is missing (see
     /// `Workspace.importBookmarks` / `mergeImportedSpaces`, `AereStore.importHistoryCounting`) and the summary says
     /// what was new and what was already here.
-    private func apply(_ payload: BrowserImportPayload, folderName: String, sourceKey: String?) async -> String {
+    private func apply(_ payload: BrowserImportPayload, folderName: String, sourceKey: String) async -> String {
         let space = targetSpace
         let spaces = workspace.mergeImportedSpaces(payload.spaces, profileID: space.profileID, source: sourceKey)
         var bookmarks = Workspace.ImportCounts()
         if !payload.bookmarks.isEmpty {
-            bookmarks = workspace.importBookmarks(payload.bookmarks, folderName: folderName, into: space).counts
+            bookmarks = workspace.importBookmarks(payload.bookmarks, folderName: folderName,
+                                                  source: sourceKey, into: space).counts
         }
         var history = Workspace.ImportCounts()
         if !payload.history.isEmpty {

@@ -223,6 +223,14 @@ final class PeekSession: TabHost {
     let card: PeekCard
     private(set) var isExpanded = false
     var onRequestClose: (() -> Void)?
+    /// (Beta 26 review) A Peek opened by a plain click in a pinned tab: the sites (registrable domains) of that tab's
+    /// pinned address and page. When the Peek's page heads back to one of them, the pinned tab takes over
+    /// (`onReturnToSource`): a GET is handed over before it is sent (the URL); anything else (a form post the site
+    /// answered with a page) is let through and the pinned tab reloads (nil), as the sign-in is now in the shared
+    /// cookies. Empty for every other Peek.
+    var returnSites: Set<String> = []
+    var onReturnToSource: ((URL?) -> Void)?
+    private(set) var handedBack = false
 
     init(tab: BrowserTabHandle, sourceItemID: UUID?) {
         self.tab = tab
@@ -258,4 +266,30 @@ final class PeekSession: TabHost {
     func tabDidFinishNavigation(_ tab: BrowserTabHandle) {}
     func tabDidChangeTitle(_ tab: BrowserTabHandle) {}
     func tab(_ tab: BrowserTabHandle, didRequestPeek url: URL) { self.tab.load(url) }
+
+    func tab(_ tab: BrowserTabHandle, takesMainFrameNavigationTo url: URL, method: String) -> Bool {
+        guard tab === self.tab, method == "GET", returnsToSource(url) else { return false }
+        handBack(url)
+        return true
+    }
+
+    func tabDidCommitNavigation(_ tab: BrowserTabHandle) {
+        guard tab === self.tab, let url = tab.state.url, returnsToSource(url) else { return }
+        handBack(nil)
+    }
+
+    private func returnsToSource(_ url: URL) -> Bool {
+        guard !isExpanded, !handedBack, onReturnToSource != nil, !returnSites.isEmpty,
+              ["http", "https"].contains(url.scheme?.lowercased() ?? ""), let host = url.host(), !host.isEmpty else {
+            return false
+        }
+        return returnSites.contains(SiteIdentity.site(ofHost: host))
+    }
+
+    /// After WebKit has its answer (never tear the Peek down inside its own navigation callback).
+    private func handBack(_ url: URL?) {
+        handedBack = true
+        let handler = onReturnToSource
+        DispatchQueue.main.async { handler?(url) }
+    }
 }

@@ -208,4 +208,119 @@ extension PeekLittleArcE2ETests {
         XCTAssertFalse(cross("mailto:a@example.org", "https://example.com/"), "Only to a web page")
         XCTAssertFalse(cross("https://example.org/", "about:blank"))
     }
+
+    // MARK: Beta 26 review: a sign-in that ends back on the pinned site finishes in the pinned tab
+
+    /// The pinned app on 127.0.0.1 (signed in = its `session` cookie), a sign-in provider on localhost (another site).
+    /// The provider's "Authorize" link redirects back to the app's callback (GET); its "Authorize by form" button posts
+    /// to the app, which answers with a page (no redirect).
+    private func registerSignInPages() -> URL {
+        let provider = fixtureURL("/signin/provider", secondary: true).absoluteString
+        let appBase = fixtureURL("/signin/app").absoluteString.replacingOccurrences(of: "/signin/app", with: "")
+        fixtureServer.registerRoute("/signin/app") { request in
+            let signedIn = request.headers["cookie"]?.contains("session=") == true
+            return .html("""
+            <!doctype html><html><head><meta charset="utf-8"><title>App \(signedIn ? "signed in" : "signed out")</title>
+            <style>a { display: block; margin: 8px; padding: 12px; font-size: 18px; }</style></head>
+            <body><a id="signin" href="\(provider)">Sign in with Fixture</a></body></html>
+            """)
+        }
+        fixtureServer.registerRoute("/signin/provider") { _ in
+            .html("""
+            <!doctype html><html><head><meta charset="utf-8"><title>Provider</title>
+            <style>a, button { display: block; margin: 8px; padding: 12px; font-size: 18px; }</style></head>
+            <body><a id="authorize" href="/signin/authorize">Authorize</a>
+            <form method="post" action="\(appBase)/signin/formpost"><input type="hidden" name="code" value="f1">
+            <button id="authorize-form" type="submit">Authorize by form</button></form></body></html>
+            """)
+        }
+        fixtureServer.registerRoute("/signin/authorize") { _ in
+            LocalHTTPFixtureServer.HTTPResponse(statusCode: 302, statusText: "Found",
+                                                headers: ["Location": "\(appBase)/signin/callback?code=one-time"], body: Data())
+        }
+        fixtureServer.registerRoute("/signin/callback") { _ in
+            LocalHTTPFixtureServer.HTTPResponse(statusCode: 302, statusText: "Found",
+                                                headers: ["Location": "/signin/app", "Set-Cookie": "session=get; Path=/"],
+                                                body: Data())
+        }
+        fixtureServer.registerRoute("/signin/formpost") { _ in
+            .html("<!doctype html><html><head><title>Form signed in</title></head><body>Done</body></html>",
+                  headers: ["Set-Cookie": "session=form; Path=/"])
+        }
+        return fixtureURL("/signin/app")
+    }
+
+    /// (Beta 26 review) "Sign in with …" from a pinned tab opens the provider in Peek; when the provider sends the
+    /// person back to the pinned site, the pinned tab takes that address (the one-time code is used once, by the tab),
+    /// is selected and signed in, and the Peek closes. A provider that answers with a form post the site answers with a
+    /// page: the Peek closes and the pinned tab reloads, signed in. Real clicks on fixture pages.
+    func testPinnedTabSignInThatEndsBackOnThePinnedSiteFinishesInThePinnedTab() async throws {
+        relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        let browser = try browser
+        let workspace = try workspace
+        let app = registerSignInPages()
+        let tab = try await openTabAndWait(app)
+        XCTAssertEqual(tab.state.title, "App signed out")
+        workspace.pin(tab.id)
+        let web = try webView(of: tab)
+
+        // A link (GET) back: the redirect from the provider is handed over before it is sent.
+        let clicked = try await clickElement("#signin", in: web)
+        XCTAssertTrue(clicked)
+        let peeked = await waitUntil { browser.peek != nil }
+        XCTAssertTrue(peeked, "the provider opens in Peek")
+        let peek = try XCTUnwrap(browser.peek)
+        let providerLoaded = await waitForLoad(of: peek.tab, title: "Provider")
+        XCTAssertTrue(providerLoaded)
+        let peekWeb = try webView(of: peek.tab)
+        let authorized = try await clickElement("#authorize", in: peekWeb)
+        XCTAssertTrue(authorized)
+        let signedIn = await waitForLoad(of: tab, title: "App signed in")
+        XCTAssertTrue(signedIn, "the pinned tab finished the sign-in: \(String(describing: tab.state.title))")
+        let closed = await waitUntil { browser.peek == nil }
+        XCTAssertTrue(closed, "the Peek closed")
+        XCTAssertEqual(browser.selectedTabID, tab.id)
+        XCTAssertEqual(workspace.items[tab.id]?.section, .pinned)
+        XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/signin/callback"), 1, "the one-time code is used once")
+        XCTAssertEqual(browser.pinnedTabSignInReturns, 1)
+        XCTAssertNil(workspace.items[peek.tab.id], "the Peek's page didn't become a tab")
+
+        // A form post back: the site answers it in the Peek, then the Peek closes and the pinned tab reloads.
+        let clearCookie = "document.cookie = 'session=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/'; 0"
+        _ = try await web.evaluateJavaScript(clearCookie)
+        tab.reload()
+        let signedOut = await waitForLoad(of: tab, title: "App signed out")
+        XCTAssertTrue(signedOut)
+        try await clickElement("#signin", in: web)
+        let peekedAgain = await waitUntil { browser.peek != nil }
+        XCTAssertTrue(peekedAgain)
+        let second = try XCTUnwrap(browser.peek)
+        let providerAgain = await waitForLoad(of: second.tab, title: "Provider")
+        XCTAssertTrue(providerAgain)
+        let secondWeb = try webView(of: second.tab)
+        try await clickElement("#authorize-form", in: secondWeb)
+        let formSignedIn = await waitForLoad(of: tab, title: "App signed in")
+        XCTAssertTrue(formSignedIn, "\(String(describing: tab.state.title))")
+        let closedAgain = await waitUntil { browser.peek == nil }
+        XCTAssertTrue(closedAgain)
+        XCTAssertEqual(browser.selectedTabID, tab.id)
+        XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/signin/formpost"), 1, "the form is sent once")
+        XCTAssertEqual(browser.pinnedTabSignInReturns, 2)
+
+        // A ⇧-click Peek (not from the pinned-tab rule) is left alone: going back to the site stays in the Peek.
+        _ = try await web.evaluateJavaScript(clearCookie)
+        try await clickElement("#signin", in: web, modifiers: .shift)
+        let shiftPeek = await waitUntil { browser.peek != nil }
+        XCTAssertTrue(shiftPeek)
+        let third = try XCTUnwrap(browser.peek)
+        _ = await waitForLoad(of: third.tab, title: "Provider")
+        let thirdWeb = try webView(of: third.tab)
+        try await clickElement("#authorize", in: thirdWeb)
+        let stayed = await waitForLoad(of: third.tab, title: "App signed in")
+        XCTAssertTrue(stayed, "a ⇧-click Peek keeps its page")
+        XCTAssertTrue(browser.peek === third)
+        XCTAssertEqual(browser.pinnedTabSignInReturns, 2)
+        browser.dismissOverlay()
+        XCTAssertFalse(NSApp.isActive)
+    }
 }

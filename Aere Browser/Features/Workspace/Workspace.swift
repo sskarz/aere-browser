@@ -418,6 +418,10 @@ final class Workspace {
     /// (K4) Spaces made by an import: which browser and which of its Spaces (meta `imported_space_origins`), so
     /// importing again reuses them instead of making "Research 2".
     private(set) var importedSpaceOrigins: [UUID: ImportOrigin] = [:]
+    /// (Beta 26 review) Pinned folders made by an import: which source and where in it (meta
+    /// `imported_folder_origins`), so importing the same source again reuses exactly its own folders. Folders are
+    /// never matched by title: a folder the person made, or one from another source, is never merged into.
+    private(set) var importedFolderOrigins: [UUID: FolderOrigin] = [:]
     private var observers: [WeakObserver] = []
     private var timers: [Timer] = []
     private var isShutDown = false
@@ -475,6 +479,8 @@ final class Workspace {
         contentBlocking = ContentBlockingSettings(meta: snapshot.meta, store: store)
         importedSpaceOrigins = Self.decodeImportOrigins(snapshot.meta[Self.importedSpacesMetaKey])
             .filter { spaceIDs.contains($0.key) }
+        importedFolderOrigins = Self.decodeFolderOrigins(snapshot.meta[Self.importedFoldersMetaKey])
+            .filter { items[$0.key]?.kind == .folder }
         contentBlocking.adoptEverywhereOff(spaces: spaces.map(\.id))
         boosts = BoostLibrary(boosts: snapshot.boosts.filter { profileIDs.contains($0.profileID) }, store: store)
         extensions = ExtensionRegistry(records: snapshot.extensions.filter { profileIDs.contains($0.profileID) },
@@ -2770,29 +2776,38 @@ final class Workspace {
     /// unloaded pinned tabs (no web view until selected); sub-folders keep their structure and start collapsed. The
     /// top folder starts expanded when it is short.
     ///
-    /// (K4) Importing again adds only what is missing: the top-level pinned folder of that name is reused, a folder
-    /// with the same name under the same parent is reused, and a link whose address (`importKey`) is already in the
-    /// same folder is skipped. The same address in another folder is still added. Returns the folder and the counts.
+    /// (K4) Importing the same `source` again (a browser profile, "chrome/Default", or a bookmarks file,
+    /// "file/<path>") adds only what is missing: the folders that source made before are reused (found by their
+    /// recorded origin, never by title) and a link whose address (`importKey`) was already in that folder before this
+    /// import started is skipped. (Beta 26 review) A folder of the same name the person made, or another source made,
+    /// is never merged into: the new top folder gets a unique name ("From Chrome 2"). Returns the folder and counts.
     @discardableResult
-    func importBookmarks(_ bookmarks: [ImportedBookmark], folderName: String,
+    func importBookmarks(_ bookmarks: [ImportedBookmark], folderName: String, source: String,
                          into space: Space) -> (folder: SidebarItem?, counts: ImportCounts) {
         guard !bookmarks.isEmpty else { return (nil, ImportCounts()) }
         var created: [SidebarItem] = []
         let folder: SidebarItem
-        if let existing = pinnedFolder(named: folderName, parentID: nil, in: space) {
+        let origin = FolderOrigin(source: source, path: [])
+        let topFolders = children(section: .pinned, parentID: nil, spaceID: space.id, profileID: space.profileID)
+            .filter { $0.kind == .folder }
+        if let existing = topFolders.first(where: { importedFolderOrigins[$0.id] == origin }) {
             folder = existing
         } else {
+            let name = Self.uniqueName(folderName, taken: Set(topFolders.map(\.title)))
             folder = SidebarItem(profileID: space.profileID, spaceID: space.id, section: .pinned, kind: .folder,
-                                 title: folderName)
+                                 title: name)
             folder.isExpanded = bookmarks.count <= 12
             folder.sortOrder = nextPinnedOrder(in: space)
             items[folder.id] = folder
             created.append(folder)
+            importedFolderOrigins[folder.id] = origin
         }
         var counts = ImportCounts()
         var createdIDs = Set(created.map(\.id))
-        mergeImported(bookmarks, parentID: folder.id, in: space, created: &created, createdIDs: &createdIDs, counts: &counts)
+        mergeImported(bookmarks, parentID: folder.id, in: space, origin: origin, created: &created,
+                      createdIDs: &createdIDs, counts: &counts)
         save(created)
+        saveFolderOrigins()
         if !created.isEmpty { notify() }
         return (folder, counts)
     }
@@ -2827,8 +2842,11 @@ final class Workspace {
         for entry in imported {
             let space: Space
             // A Space made earlier in this same import is never reused: two same-named Spaces stay two.
+            // (Beta 26 review) Nor is one this import already reused for an earlier entry: the second "Twin" goes back
+            // into "Twin 2", not into the first.
             if let source, let found = spaces.first(where: { candidate in
                 candidate.profileID == targetProfile && !result.made.contains { $0 === candidate }
+                    && !result.reused.contains { $0 === candidate }
                     && importedSpaceOrigins[candidate.id] == ImportOrigin(source: source, name: entry.name)
             }) {
                 space = found
@@ -2847,11 +2865,13 @@ final class Workspace {
             var created: [SidebarItem] = []
             var createdIDs = Set<UUID>()
             let before = result.pinned.added
-            mergeImported(entry.pinned, parentID: nil, in: space, created: &created, createdIDs: &createdIDs,
-                          counts: &result.pinned)
+            mergeImported(entry.pinned, parentID: nil, in: space,
+                          origin: source.map { FolderOrigin(source: $0, path: ["space:" + entry.name.lowercased()]) },
+                          created: &created, createdIDs: &createdIDs, counts: &result.pinned)
             if result.made.contains(where: { $0 === space }) { result.pinnedInNew += result.pinned.added - before }
             save(created)
         }
+        saveFolderOrigins()
         if !imported.isEmpty { notify() }
         return result
     }
@@ -2893,44 +2913,73 @@ final class Workspace {
         store?.setMeta(Self.importedSpacesMetaKey, json)
     }
 
-    /// The comparable form of an imported address: the pinned-home form (scheme and host lower-cased, default port,
-    /// fragment and one trailing "/" dropped), else the address as written.
+    /// (Beta 26 review) Where an imported pinned folder came from: the import source and the folder's path in it.
+    /// Each step is the folder's lower-cased name and which same-named sibling it is ("work#0", "work#1"), so two
+    /// sibling folders both called "Work" stay two. The import's top folder has an empty path; an imported Space's
+    /// pinned folders start with "space:<name>".
+    nonisolated struct FolderOrigin: Codable, Equatable, Sendable {
+        var source: String
+        var path: [String]
+    }
+
+    /// The `meta` key holding `importedFolderOrigins` as JSON (`{folder id: {source, path}}`).
+    nonisolated static let importedFoldersMetaKey = "imported_folder_origins"
+
+    nonisolated static func decodeFolderOrigins(_ json: String?) -> [UUID: FolderOrigin] {
+        guard let data = json?.data(using: .utf8),
+              let raw = try? JSONDecoder().decode([String: FolderOrigin].self, from: data) else { return [:] }
+        var origins: [UUID: FolderOrigin] = [:]
+        for (key, origin) in raw { if let id = UUID(uuidString: key) { origins[id] = origin } }
+        return origins
+    }
+
+    /// Saves `importedFolderOrigins`, forgetting folders that are gone (deleted, or their Space or profile was).
+    private func saveFolderOrigins() {
+        let live = importedFolderOrigins.filter { items[$0.key]?.kind == .folder }
+        importedFolderOrigins = live
+        guard !isIncognito else { return }
+        let raw = Dictionary(uniqueKeysWithValues: live.map { ($0.key.uuidString, $0.value) })
+        let json = raw.isEmpty ? nil : (try? JSONEncoder().encode(raw)).flatMap { String(data: $0, encoding: .utf8) }
+        store?.setMeta(Self.importedFoldersMetaKey, json)
+    }
+
+    /// The comparable form of an imported address: scheme and host lower-cased, default port and one trailing "/"
+    /// dropped (the pinned-home form), else the address as written. (Beta 26 review) The fragment is kept:
+    /// `mail/u/0/#inbox` and `#sent`, or an app's `#/a` and `#/b`, are different bookmarks.
     nonisolated static func importKey(_ url: URL) -> String {
-        PinnedHome.normalized(url) ?? url.absoluteString
+        guard let base = PinnedHome.normalized(url) else { return url.absoluteString }
+        guard let fragment = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedFragment,
+              !fragment.isEmpty else { return base }
+        return base + "#" + fragment
     }
 
-    /// The first pinned folder of `space` called `name` (ignoring case) directly under `parentID`.
-    private func pinnedFolder(named name: String, parentID: UUID?, in space: Space) -> SidebarItem? {
-        children(section: .pinned, parentID: parentID, spaceID: space.id, profileID: space.profileID)
-            .first { $0.kind == .folder && $0.title.caseInsensitiveCompare(name) == .orderedSame }
-    }
-
-    /// (K4) Adds `bookmarks` under `parentID` (nil = the top of the pinned section) skipping what is already there:
-    /// a folder of the same name is reused (and merged into), a link whose `importKey` is already a pinned tab of
-    /// that folder is counted as existing. The same address twice in the import itself is added once and not
-    /// counted as "already here" (`createdIDs`: rows this import made). New rows go after the folder's last row.
-    private func mergeImported(_ bookmarks: [ImportedBookmark], parentID: UUID?, in space: Space,
+    /// (K4) Adds `bookmarks` under `parentID` (nil = the top of the pinned section) skipping what is already there.
+    /// (Beta 26 review) Only what was there before this import started counts: a link is skipped once for each row
+    /// of the same `importKey` that this folder already had (so two identical links in the source give two rows, and
+    /// importing them again adds neither); a source folder reuses only the folder that the same `origin` made for
+    /// the same place before (`importedFolderOrigins`), never one matched by title, and two source folders are never
+    /// merged. Without an origin every folder is new. New rows go after the folder's last row.
+    private func mergeImported(_ bookmarks: [ImportedBookmark], parentID: UUID?, in space: Space, origin: FolderOrigin?,
                                created: inout [SidebarItem], createdIDs: inout Set<UUID>, counts: inout ImportCounts) {
         let siblings = children(section: .pinned, parentID: parentID, spaceID: space.id, profileID: space.profileID)
-        var folders: [String: SidebarItem] = [:]
-        var existingKeys = Set<String>()
-        var keys = Set<String>()
-        for item in siblings {
-            if item.kind == .folder {
-                let key = item.title.lowercased()
-                if folders[key] == nil { folders[key] = item }
-            } else if item.kind == .tab, let url = item.url {
-                let key = Self.importKey(url)
-                keys.insert(key)
-                if !createdIDs.contains(item.id) { existingKeys.insert(key) }
-            }
+        var alreadyHere: [String: Int] = [:]
+        for item in siblings where item.kind == .tab && !createdIDs.contains(item.id) {
+            if let url = item.url { alreadyHere[Self.importKey(url), default: 0] += 1 }
         }
         var order = (siblings.map(\.sortOrder).max() ?? -1) + 1
+        var seenFolderNames: [String: Int] = [:]
         for bookmark in bookmarks {
             let title = bookmark.title.isEmpty ? (bookmark.url?.host() ?? "Untitled") : bookmark.title
             if bookmark.isFolder {
+                let name = title.lowercased()
+                let index = seenFolderNames[name, default: 0]
+                seenFolderNames[name] = index + 1
+                let childOrigin = origin.map { FolderOrigin(source: $0.source, path: $0.path + ["\(name)#\(index)"]) }
                 let folder: SidebarItem
-                if let existing = folders[title.lowercased()] {
+                if let childOrigin, let existing = siblings.first(where: { candidate in
+                    candidate.kind == .folder && !createdIDs.contains(candidate.id)
+                        && importedFolderOrigins[candidate.id] == childOrigin
+                }) {
                     folder = existing
                 } else {
                     folder = SidebarItem(profileID: space.profileID, spaceID: space.id, section: .pinned, kind: .folder,
@@ -2941,14 +2990,15 @@ final class Workspace {
                     items[folder.id] = folder
                     created.append(folder)
                     createdIDs.insert(folder.id)
-                    folders[title.lowercased()] = folder
+                    if let childOrigin { importedFolderOrigins[folder.id] = childOrigin }
                 }
-                mergeImported(bookmark.children, parentID: folder.id, in: space, created: &created, createdIDs: &createdIDs,
-                              counts: &counts)
+                mergeImported(bookmark.children, parentID: folder.id, in: space, origin: childOrigin, created: &created,
+                              createdIDs: &createdIDs, counts: &counts)
             } else if let url = bookmark.url {
                 let key = Self.importKey(url)
-                guard keys.insert(key).inserted else {
-                    if existingKeys.contains(key) { counts.existing += 1 }
+                if let left = alreadyHere[key], left > 0 {
+                    alreadyHere[key] = left - 1
+                    counts.existing += 1
                     continue
                 }
                 let item = SidebarItem(profileID: space.profileID, spaceID: space.id, section: .pinned, kind: .tab,

@@ -415,8 +415,8 @@ final class AgentPaneChat {
                 } catch where workplace.remakeCopyAt != nil {
                     // (Playtest) A reopened chat's copy that can't be made again: as before, no folder, and it says why.
                     made = nil
-                    appendEntry(.notice(text: "Couldn't make this chat's own copy again: \(error.localizedDescription)",
-                                        isProblem: true))
+                    // (Beta 26 review) One plain sentence per cause; git's own words go to the log only.
+                    appendEntry(.notice(text: AgentWorktrees.remakeFailureMessage(error), isProblem: true))
                 }
                 guard phase == .starting else {
                     if let made { Task { try? await AgentWorktrees.removeCopy(made, discardChanges: false) } }
