@@ -956,7 +956,9 @@ final class EaselCanvasView: FlippedView, NSTextFieldDelegate {
             } else {
                 let made = EaselClipCardView(index: index, element: document.clips[index])
                 made.onOpen = { [weak made] in
-                    if let url = made.flatMap({ URL(string: $0.url) }), let canvas = made?.canvas { canvas.onOpenClip?(url) }
+                    // (Play-test 2026-12-13) A capture of the window has no page: nothing to open (no blank tab).
+                    guard let made, !made.isPageless, let url = URL(string: made.url), let canvas = made.canvas else { return }
+                    canvas.onOpenClip?(url)
                 }
                 card = made
             }
@@ -1818,6 +1820,9 @@ final class EaselTextCardView: EaselCardView {
 final class EaselClipCardView: EaselCardView {
     private(set) var url: String
     var onOpen: (() -> Void)?
+    /// (Play-test 2026-12-13) A clip with no page behind it (a capture of the window, kept as "about:blank").
+    var isPageless: Bool { Self.isPageless(url) }
+    static func isPageless(_ url: String) -> Bool { url.isEmpty || url == "about:blank" }
     /// The picture, once read (M15b: from its file, off the main thread; a pre-M15b inline one at once).
     private(set) var picture: CGImage?
     private let titleLabel: NSTextField
@@ -1853,11 +1858,12 @@ final class EaselClipCardView: EaselCardView {
         rebind(to: element.id, frame: NSRect(origin: CGPoint(x: element.x, y: element.y), size: size))
         orderKey = (1 << 30) + index
         url = element.url
-        titleLabel.stringValue = element.title.isEmpty ? element.url : element.title
-        hostLabel.stringValue = URL(string: element.url)?.host() ?? element.url
+        let pageless = Self.isPageless(element.url)
+        titleLabel.stringValue = element.title.isEmpty ? (pageless ? "Capture" : element.url) : element.title
+        hostLabel.stringValue = pageless ? "" : (URL(string: element.url)?.host() ?? element.url)
         ScribbleLabels.identify(self, "aere.easelClipCard.\(index)", label: element.title)
         if let handle = resizeHandle { ScribbleLabels.identify(handle, "aere.easelClipResize.\(index)", label: "Resize") }
-        toolTip = element.url
+        toolTip = pageless ? nil : element.url
         let previous = wantedFile
         wantedFile = imageFile
         if let data = element.image {
@@ -1887,6 +1893,7 @@ final class EaselClipCardView: EaselCardView {
     override func clicked() { onOpen?() }
 
     override func accessibilityPerformPress() -> Bool {
+        guard !isPageless else { return false }
         onOpen?()
         return true
     }

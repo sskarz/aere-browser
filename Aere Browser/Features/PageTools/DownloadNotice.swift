@@ -356,11 +356,12 @@ final class DownloadFlightView: FlippedDrawnView {
 
 // MARK: - The tag
 
-/// The card that springs out of the Downloads button (`aere.downloadTag`; value `hidden` / `running` / `done`).
+/// The card that springs out of the Downloads button (`aere.downloadTag`; value `hidden` / `running` / `done` /
+/// `failed`).
 final class DownloadTagView: FlippedDrawnView {
     static let identifier = "aere.downloadTag"
 
-    enum Phase: String { case running, done }
+    enum Phase: String { case running, done, failed }
 
     struct Content: Equatable {
         var phase: Phase
@@ -380,12 +381,30 @@ final class DownloadTagView: FlippedDrawnView {
                            detail: detail, progress: progress, badge: DownloadSlipPainter.badge(for: first.displayName))
         }
 
-        /// What downloads that just finished show.
+        /// What downloads that just finished show. (Play-test 2026-12-13) Names the folder the files went to:
+        /// "Saved to Downloads" only when they went to the Downloads folder, not to one picked in the save panel.
         static func done(_ items: [DownloadItem]) -> Content? {
             guard let last = items.last else { return nil }
             let detail = items.count == 1 ? last.displayName : "\(items.count) files"
-            return Content(phase: .done, title: "Saved to Downloads", detail: detail, progress: 1,
+            return Content(phase: .done, title: savedTitle(items), detail: detail, progress: 1,
                            badge: DownloadSlipPainter.badge(for: last.displayName))
+        }
+
+        /// (Play-test 2026-12-13) What downloads that failed in the run that just ended show (before, a failure only
+        /// folded the tag away, so the person never learnt the file didn't come).
+        static func failed(_ items: [DownloadItem]) -> Content? {
+            guard let last = items.last else { return nil }
+            let detail = items.count == 1 ? last.displayName : "\(items.count) files"
+            return Content(phase: .failed, title: items.count == 1 ? "Download failed" : "Downloads failed",
+                           detail: detail, progress: nil, badge: DownloadSlipPainter.badge(for: last.displayName))
+        }
+
+        static func savedTitle(_ items: [DownloadItem]) -> String {
+            let chosen = items.filter(\.askedWhereToSave)
+            guard !chosen.isEmpty else { return "Saved to Downloads" }
+            let folders = Set(items.compactMap { $0.destination?.deletingLastPathComponent().standardizedFileURL })
+            guard folders.count == 1, let folder = folders.first else { return "Saved" }
+            return "Saved to \(FileManager.default.displayName(atPath: folder.path))"
         }
 
         var percentText: String? {
@@ -496,7 +515,7 @@ final class DownloadTagView: FlippedDrawnView {
                 ? CACurrentMediaTime() + (wasShown ? 0 : Self.springDuration * 0.6) : nil
         }
         refreshAccessibility()
-        scheduleFold(after: content.phase == .done ? Self.doneHold : Self.runningHold)
+        scheduleFold(after: content.phase == .running ? Self.runningHold : Self.doneHold)
         updateClock()
         needsDisplay = true
     }
@@ -505,6 +524,8 @@ final class DownloadTagView: FlippedDrawnView {
     func update(_ content: Content) {
         guard isShown, content != self.content else { return }
         if content.phase == .done, self.content?.phase != .done { return present(content) }
+        // (Play-test review) A failure stays up for its hold: other downloads' progress doesn't wipe it at once.
+        if content.phase == .running, self.content?.phase == .failed { return }
         self.content = content
         refreshAccessibility()
         needsDisplay = true
@@ -759,7 +780,9 @@ final class DownloadTagView: FlippedDrawnView {
         ctx.strokePath()
         let span = right - textX
         var from: CGFloat = 0, to: CGFloat = 1
-        if content.phase == .running {
+        if content.phase == .failed {
+            to = 0  // (Play-test 2026-12-13) no ink line: nothing came
+        } else if content.phase == .running {
             if let progress = content.progress {
                 to = CGFloat(progress)
             } else {
@@ -912,10 +935,14 @@ extension BrowserWindowController {
     /// (2026-12-11) Announces this refresh's downloads: `started` (new to this window, listed by it) fly in and spring
     /// the tag out; `landed` (finished in the run that just ended) stamp it done; otherwise an out tag follows the
     /// running downloads' progress. Only the browser window in front announces, and not under a card.
-    func noticeDownloads(listed: [DownloadItem], started: [DownloadItem], landed: [UUID]) {
+    func noticeDownloads(listed: [DownloadItem], started: [DownloadItem], landed: [UUID], failed: [UUID] = []) {
         let running = listed.filter { $0.status == .inProgress }
-        let landedItems = landed.compactMap { id in listed.first { $0.id == id } }
-        let content = DownloadTagView.Content.done(landedItems) ?? DownloadTagView.Content.running(running)
+        var landedItems = landed.compactMap { id in listed.first { $0.id == id } }
+        // (Play-test 2026-12-13) A failure says so (a finished file in the same run still wins: it stamps done).
+        let failedItems = failed.compactMap { id in listed.first { $0.id == id } }
+        let content = DownloadTagView.Content.done(landedItems)
+            ?? DownloadTagView.Content.failed(failedItems) ?? DownloadTagView.Content.running(running)
+        if landedItems.isEmpty, !failedItems.isEmpty { landedItems = failedItems }
         let tag = rootView.downloadTag
         let isFront = AereAppController.shared.currentBrowser === self && rootView.overlay == nil
         if let item = started.last, isFront {

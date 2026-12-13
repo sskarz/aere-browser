@@ -978,6 +978,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         announcedDownloadIDs.formUnion(fresh.map(\.id))
         let started = downloadAnnouncementsPrimed
             ? fresh.filter { listsDownload($0) && ($0.status == .inProgress || $0.status == .finished) } : []
+        // (Play-test 2026-12-13) A download that failed before any refresh saw it running is reported too.
+        let failedAtOnce = downloadAnnouncementsPrimed ? fresh.filter { listsDownload($0) && $0.status.isFailure } : []
         downloadAnnouncementsPrimed = true
         // A landing = the run ends and something in it finished; a cancel, a failure or a Space switch to another
         // profile (its downloads are no longer listed) ends the run without one. A file so small it finished before
@@ -988,11 +990,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             downloadRunFinishedIDs.append(item.id)
         }
         let finishedInRun = downloadRunFinishedIDs
+        // (Play-test 2026-12-13) Downloads that were running at the last refresh and failed since.
+        let failedNow = listed.filter { runningDownloadIDs.contains($0.id) && $0.status.isFailure }.map(\.id)
+            + failedAtOnce.map(\.id)
         let landed = running.isEmpty && !finishedInRun.isEmpty
         if running.isEmpty { downloadRunFinishedIDs = [] }
         runningDownloadIDs = running
         rootView.sidebar.downloadsButton.show(activity, landed: landed)
-        noticeDownloads(listed: listed, started: started, landed: landed ? finishedInRun : [])
+        noticeDownloads(listed: listed, started: started, landed: landed ? finishedInRun : [], failed: failedNow)
     }
 
     /// Finished downloads listed in an open Downloads card count as seen.
