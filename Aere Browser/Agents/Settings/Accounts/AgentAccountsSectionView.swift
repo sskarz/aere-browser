@@ -19,7 +19,8 @@
 //    aere.settings.agents.accounts.claudeNote / .copilotNote
 //    aere.settings.agents.account.<option>            the row (<option>: chatgpt, openrouter, anthropic, openai, gemini,
 //                                                     openrouterKey, local)
-//      .title  .detail  .status (accessibility help = connected | notConnected | waiting)  .problem
+//      .title  .detail  .status (accessibility help = connected | notConnected | waiting; the ChatGPT line also
+//               checking | notInstalled | unknown | apiKey | other | signingOut)  .problem
 //      .connect   (browser sign-ins; its title is Cancel and its value "waiting" while the browser is open)
 //      .field     (API keys: a secure field; local model: the base URL)  .save  .remove (two presses, value "armed")
 //      .preset.<ollama|lmstudio>  (local model address presets)
@@ -50,6 +51,8 @@ final class AgentAccountsSectionView: NSView, NSTextFieldDelegate {
         var urlBox: ScribbleFieldBox?
         var presets: [(AgentLocalModelPreset, ScribbleNSButton)] = []
         var task: Task<Void, Never>?
+        /// (ChatGPT line) Codex is signing out.
+        var signingOut = false
         var armed = false
         var armTimer: Timer?
 
@@ -214,7 +217,11 @@ final class AgentAccountsSectionView: NSView, NSTextFieldDelegate {
 
     private func refresh(forceCodex: Bool) {
         refreshCount += 1
-        if part == .chatGPT { refreshCodex(force: forceCodex) }
+        if part == .chatGPT {
+            // The ChatGPT line is Codex's own account: nothing of it is in Aere's Keychain.
+            refreshCodex(force: forceCodex)
+            return
+        }
         let newTarget = AgentCredentials.shared.target()
         if newTarget != target {
             for row in rows { row.armed = false; clearProblem(row) }
@@ -243,9 +250,12 @@ final class AgentAccountsSectionView: NSView, NSTextFieldDelegate {
         }
     }
 
-    /// Asks Codex who is signed in (not while a sign-in is running; at most every `codexRefreshInterval` unless forced).
+    /// Asks Codex who is signed in: only while the line is on screen in a window and Agents are on (each ask starts
+    /// Codex briefly, and nothing agent-related runs before that), not while a sign-in runs, and at most every
+    /// `codexRefreshInterval` unless forced.
     private func refreshCodex(force: Bool) {
-        guard rows.first?.task == nil else { return }
+        guard rows.first?.task == nil, !(rows.first?.signingOut ?? false), window != nil, !isHiddenOrHasHiddenAncestor,
+              AereSettings.shared.agentsEnabled || !AgentCredentials.isRealApp else { return }
         if !force, let codexReadAt, Date().timeIntervalSince(codexReadAt) < Self.codexRefreshInterval { return }
         codexReadAt = Date()
         codexGeneration += 1
@@ -264,7 +274,10 @@ final class AgentAccountsSectionView: NSView, NSTextFieldDelegate {
         var signedIn = false
         let value: String
         let text: String
-        if busy {
+        if row.signingOut {
+            value = "signingOut"
+            text = "Signing out…"
+        } else if busy {
             value = "waiting"
             text = "Waiting for the browser…"
         } else {
@@ -277,7 +290,7 @@ final class AgentAccountsSectionView: NSView, NSTextFieldDelegate {
                 text = "Set up Codex first"
             case .failed?:
                 value = "unknown"
-                text = "Couldn't check"
+                text = "Couldn't ask Codex"
             case .state(let state)?:
                 switch state {
                 case .chatGPT(let email, _):
@@ -302,9 +315,10 @@ final class AgentAccountsSectionView: NSView, NSTextFieldDelegate {
         row.connect?.setAccessibilityLabel(busy ? "Cancel" : row.option.actionTitle)
         row.connect?.setAccessibilityValue(busy ? "waiting" : "")
         // Signed in: Sign Out takes the button's place. Codex not set up: nothing to sign in to yet.
-        row.connect?.isHidden = signedIn && !busy
+        row.connect?.isHidden = (signedIn || row.signingOut) && !busy
         row.connect?.isEnabled = busy || codexLookup != .notInstalled
         row.remove.isHidden = !signedIn || busy
+        row.remove.isEnabled = !row.signingOut
         row.remove.title = row.armed ? "Press again to sign out" : "Sign Out"
         row.remove.setAccessibilityLabel(row.remove.title)
         row.remove.setAccessibilityValue(row.armed ? "armed" : "")
@@ -439,11 +453,23 @@ final class AgentAccountsSectionView: NSView, NSTextFieldDelegate {
         }
         row.armed = false
         let option = row.option
+        if option.kind == .signInChatGPT {
+            clearProblem(row)
+            row.signingOut = true
+            Task { [weak self] in
+                let problem = await AgentCredentials.shared.signOutOfCodex()
+                guard let self else { return }
+                row.signingOut = false
+                if let problem { self.setProblem(problem, for: row) } else { self.codexLookup = .state(.signedOut) }
+                self.refresh(forceCodex: true)
+                self.apply(row)
+            }
+            apply(row)
+            return
+        }
         Task { [weak self] in
-            let removed = await AgentCredentials.shared.remove(option, profileID: profileID)
-            guard let self else { return }
-            if !removed, option.kind == .signInChatGPT { self.setProblem("Codex couldn't sign out. Try again.", for: row) }
-            self.refresh(forceCodex: true)
+            await AgentCredentials.shared.remove(option, profileID: profileID)
+            self?.refresh()
         }
         apply(row)
     }

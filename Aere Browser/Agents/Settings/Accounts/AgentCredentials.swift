@@ -111,7 +111,7 @@ final class AgentCredentials {
         }
     }
 
-    /// Signs Codex out of ChatGPT (`codex logout`); returns a message when it failed.
+    /// Signs Codex out (`account/logout`, what `codex logout` does); returns a message when it failed.
     func signOutOfCodex() async -> String? {
         guard let launch = await codexLaunch() else { return "Codex isn't set up yet." }
         do {
@@ -190,6 +190,8 @@ final class AgentCredentials {
                     _ = try await CodexAccount.signInWithChatGPT(launch: launch, openURL: opener, timeout: codexSignInTimeout)
                 } catch AgentSignInError.denied(let text) {
                     return "The sign-in didn't finish: \(text)"
+                } catch AgentSignInError.badResponse(let text) {
+                    return "Codex couldn't finish the sign-in: \(text)"
                 }
                 return Task.isCancelled ? Self.message(for: .cancelled) : nil
             case .connectOpenRouter:

@@ -734,17 +734,23 @@ def cx_write_account(account):
 
 
 login = {"id": None, "server": None}
+login_lock = threading.Lock()
 
 
 def cx_finish_login(success, error):
-    login_id = login["id"]
-    if login_id is None:
-        return False
-    login["id"] = None
-    server = login["server"]
-    login["server"] = None
+    # The browser visit (server thread) and a cancel (main loop) can race: only one finishes the login.
+    with login_lock:
+        login_id = login["id"]
+        if login_id is None:
+            return False
+        login["id"] = None
+        server = login["server"]
+        login["server"] = None
     if server is not None:
-        threading.Thread(target=server.shutdown, daemon=True).start()
+        def stop():
+            server.shutdown()
+            server.server_close()
+        threading.Thread(target=stop, daemon=True).start()
     send({"method": "account/login/completed", "params": {"loginId": login_id, "success": success, "error": error}})
     return True
 
@@ -771,10 +777,12 @@ def cx_login_start(msg):
 
     server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    login["id"] = "login-" + uuid.uuid4().hex[:8]
-    login["server"] = server
+    with login_lock:
+        login["id"] = "login-" + uuid.uuid4().hex[:8]
+        login["server"] = server
+        login_id = login["id"]
     url = "http://127.0.0.1:%d/oauth/authorize?%s" % (server.server_address[1], FAKE_AUTH_QUERY)
-    send({"id": msg["id"], "result": {"type": "chatgpt", "loginId": login["id"], "authUrl": url}})
+    send({"id": msg["id"], "result": {"type": "chatgpt", "loginId": login_id, "authUrl": url}})
 
 
 def codex_main():
@@ -790,7 +798,8 @@ def codex_main():
         elif method == "account/login/start" and (msg.get("params") or {}).get("type") == "chatgpt":
             cx_login_start(msg)
         elif method == "account/login/cancel":
-            found = login["id"] is not None and (msg.get("params") or {}).get("loginId") == login["id"]
+            with login_lock:
+                found = login["id"] is not None and (msg.get("params") or {}).get("loginId") == login["id"]
             if found:
                 cx_finish_login(False, "Login was not completed")
             send({"id": msg["id"], "result": {"status": "canceled" if found else "notFound"}})

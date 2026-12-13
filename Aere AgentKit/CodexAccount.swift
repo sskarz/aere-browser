@@ -110,7 +110,7 @@ nonisolated public enum CodexAccount {
 
 /// One short-lived `codex app-server` for the account calls.
 actor CodexAccountConnection {
-    enum Outcome: Equatable { case succeeded, failed(String), cancelled, timedOut, exited }
+    nonisolated enum Outcome: Sendable, Equatable { case succeeded, failed(String), cancelled, timedOut, exited }
 
     private let launch: AgentChatLaunch
     private let channel = AgentRPCChannel(sendsVersionMember: false)

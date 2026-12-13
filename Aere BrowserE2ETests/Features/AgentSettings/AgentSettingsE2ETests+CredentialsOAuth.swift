@@ -6,7 +6,7 @@ import os
 import XCTest
 
 /// What the fake "browser" saw while it followed sign-in addresses.
-final class BrowserTrace: @unchecked Sendable {
+nonisolated final class BrowserTrace: @unchecked Sendable {
     private let lock = OSAllocatedUnfairLock(initialState: [URL]())
     private let statuses = OSAllocatedUnfairLock(initialState: [Int]())
     var opened: [URL] { lock.withLock { $0 } }
@@ -59,7 +59,7 @@ extension AgentSettingsE2ETests {
         let chatgpt = try option("chatgpt")
         let credentials = AgentCredentials.shared
 
-        try await scenario("Codex isn't set up: nothing opens and the line says so") {
+        await scenario("Codex isn't set up: nothing opens and the line says so") {
             credentials.codexLaunch = { nil }
             let trace = BrowserTrace()
             credentials.openURL = { url in trace.record(url) }
