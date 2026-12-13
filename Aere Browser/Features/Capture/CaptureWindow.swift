@@ -49,7 +49,7 @@ enum CaptureWindowParts {
         if let inner = view, let web = webView(around: inner, below: root) { view = web }
         while let current = view, current !== root {
             if let label = label(of: current) {
-                let rect = current.convert(current.visibleRect, to: root).intersection(root.bounds)
+                let rect = shown(current, in: root).intersection(root.bounds)
                 let side = CGFloat(CaptureSnapRules.minimumSide)
                 if rect.width >= side, rect.height >= side, !rect.isNull,
                    !parts.contains(where: { sameBox($0.rect, rect) }) {
@@ -63,8 +63,10 @@ enum CaptureWindowParts {
         for region in root.subviews where !region.isHidden && region.alphaValue > 0.01 && region !== picker {
             guard let label = label(of: region), region is NSControl || isRegion(region),
                   region.frame.contains(point) else { continue }
-            let rect = region.convert(region.visibleRect, to: root).intersection(root.bounds)
-            guard !rect.isNull, !parts.contains(where: { sameBox($0.rect, rect) }) else { continue }
+            let rect = shown(region, in: root).intersection(root.bounds)
+            let side = CGFloat(CaptureSnapRules.minimumSide)
+            guard !rect.isNull, rect.width >= side, rect.height >= side,
+                  !parts.contains(where: { sameBox($0.rect, rect) }) else { continue }
             parts.append(CaptureWindowPart(rect: rect, label: label))
         }
         parts.sort { $0.rect.width * $0.rect.height < $1.rect.width * $1.rect.height }
@@ -74,6 +76,12 @@ enum CaptureWindowParts {
         if parts.count >= CaptureSnapRules.maximumLevels { parts = Array(parts.prefix(CaptureSnapRules.maximumLevels - 1)) }
         parts.append(window)
         return parts
+    }
+
+    /// What can be seen of `view`, in `root`: its visible rect cut to its own bounds (a view that doesn't clip its
+    /// drawing reports a visible rect reaching past them).
+    private static func shown(_ view: NSView, in root: NSView) -> NSRect {
+        view.convert(view.bounds.intersection(view.visibleRect), to: root).intersection(root.bounds)
     }
 
     /// A named view that is a region of the window, not a helper drawn over it (shadows, drop zones, handles).
@@ -122,7 +130,7 @@ enum CaptureWindowParts {
         func walk(_ view: NSView) {
             guard !view.isHidden else { return }
             if let web = view as? WKWebView {
-                let shown = web.convert(web.visibleRect, to: root)
+                let shown = shown(web, in: root)
                 if web.bounds.width > 1, web.bounds.height > 1, shown.intersects(area) { webViews.append(web) }
                 return
             }
