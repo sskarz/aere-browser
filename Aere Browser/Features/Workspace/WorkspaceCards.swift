@@ -703,7 +703,7 @@ final class NewMenuCard: OverlayCardView {
     private var stack: [(button: ScribbleNSButton, gapAbove: CGFloat)] = []
 
     init() {
-        super.init(identifier: "aere.newMenuCard", title: "New")
+        super.init(identifier: "aere.newMenuCard", title: "Spaces & More")
         spaceButton = .make("New Space", identifier: "aere.menu.newSpace", target: self, action: #selector(spaceClicked))
         profileButton = .make("New Profile…", identifier: "aere.menu.newProfile", target: self,
                               action: #selector(profileClicked))

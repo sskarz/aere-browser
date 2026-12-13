@@ -49,6 +49,17 @@ final class AgentPaneButton: ScribbleIconButton {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    /// (2026-12-13 play-test) Opening the pane does real work on the main thread (it builds the pane and may start the
+    /// agent), so a synchronous accessibility press ran past the client's timeout and VoiceOver reported an error
+    /// although the pane opened. The press is answered at once and the click runs on the next turn.
+    override func accessibilityPerformPress() -> Bool {
+        guard isEnabled, !isHiddenOrHasHiddenAncestor else { return false }
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { self?.performClick(nil) }
+        }
+        return true
+    }
+
     /// Records that the pane was opened at least once (the hello stops for good).
     static func noteOpened() {
         UserDefaults.standard.set(true, forKey: everOpenedKey)
