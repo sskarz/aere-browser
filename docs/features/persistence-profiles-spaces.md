@@ -98,7 +98,7 @@ tab hibernation, auto-archive and a Command Bar that searches history.
 - **Data stores.** Each persistent profile has a `data_store_id`. `WebKitTabEngine.dataStore(for:)` builds `WKWebsiteDataStore(forIdentifier:)` once per profile and caches it.
   - Every tab of a profile uses the same store, so cookies, `localStorage`, IndexedDB and the HTTP cache are shared within the profile and isolated between profiles. The fixture `/storage-test` route checks both the server-side cookie and `document.cookie`/`localStorage`.
   - The all-zero UUID is refused, because `forIdentifier:` raises an Objective-C exception for it.
-- **Private windows (⇧⌘N, or "New Private Window" in the switcher, manager, File menu and Command Bar; called "Incognito" in the code).**
+- **Private windows (⇧⌘N, or "New Private Window" in the switcher, manager, File menu and Command Bar; called "Incognito" in the code).** Its profile and Space are named "Private"; Paper Plane's button there reads "Open in Private Window".
   - Creates `Workspace.incognito(engine:hibernationThreshold:)`. It has no `AereStore`, one profile marked `isIncognito`, a `.nonPersistent()` data store, no history and no archive.
   - The window id is `aere.incognitoWindow`, so `aere.mainWindow` stays with the persistent window, and its start page has its own text.
   - Closing the window calls `shutdown()`, which drops every tab and releases the store.
