@@ -1,0 +1,4 @@
+.build/
+.swiftpm/
+# tear failure databases (replayed first on the next run; local only)
+.tear-failures/
