@@ -5,6 +5,21 @@
         <link>https://raw.githubusercontent.com/sskarz/aere-browser/main/appcast.xml</link>
         <language>en</language>
         <item>
+            <title>Aere Browser 1.0.0 (v1.0.0-beta.24)</title>
+            <pubDate>Sun, 13 Dec 2026 00:56:56 +0000</pubDate>
+            <sparkle:version>818</sparkle:version>
+            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.24</link>
+            <description sparkle:format="markdown"><![CDATA[## Agents
+- **The agent monitor stays out of your way.** While you're on the page an agent is working in, its monitor hides. It comes back when you switch tabs, cover the window or the agent moves on.
+- **The monitor's working animation looks right again.** Its status mark (working, done, failed) no longer overlaps the Fold button.
+- **Codex uses the model the picker shows.** If your Codex settings name a model your account can't use, Aere now picks your account's default model, and that's the model it sends. Before, your first message could fail with a "model is not supported" error.
+- **Clearer agent errors.** When an agent reports an error, it appears once, in the agent's own words, instead of twice with a confusing wrapper.
+]]></description>
+            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.24/Aere-Browser-1.0.0-818.dmg" length="22707889" type="application/octet-stream" sparkle:edSignature="JYv2W2dk2qxaq9299mY/INuWMARSHjbfamQaEGZuQVD1yOIW089Thnfjb1u0xRPSJ2gXGhvzDBcEKbOYbCh5DQ=="/>
+        </item>
+        <item>
             <title>Aere Browser 1.0.0 (v1.0.0-beta.23)</title>
             <pubDate>Sat, 12 Dec 2026 23:05:34 +0000</pubDate>
             <sparkle:version>815</sparkle:version>
@@ -128,18 +143,6 @@
 - Agent monitor: a live view of the agent's tab with Take over / Pause / Stop, and a red "needs you" when it needs you.
 ]]></description>
             <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.15/Aere-Browser-1.0.0-612.dmg" length="19230348" type="application/octet-stream" sparkle:edSignature="4jH4BUo+qlhXC7oluok0mm/SnNCupgiLGM1PRFIfbWk89nDXPjfi7iBcLlyNWNEgoIjMNpv+ftrsbMyWuQdqBg=="/>
-        </item>
-        <item>
-            <title>Aere Browser 1.0.0 (v1.0.0-beta.14)</title>
-            <pubDate>Fri, 11 Dec 2026 12:21:58 +0000</pubDate>
-            <sparkle:version>610</sparkle:version>
-            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.14</link>
-            <description sparkle:format="markdown"><![CDATA[- Pinch to resize the miniplayer (third fix).
-- Fixes from a code review: focus kept when coming back to a desktop, ⌘H leaves the video alone, two-finger moves no longer resize.
-]]></description>
-            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.14/Aere-Browser-1.0.0-610.dmg" length="15671498" type="application/octet-stream" sparkle:edSignature="zRKGWbCEHnt7W12SyL973219Sajuig2BPXXeT9K2Og0/8o0StWnRssS14hF7uDnAwDZ03WqFuOicgcONb4NtCw=="/>
         </item>
     </channel>
 </rss>
