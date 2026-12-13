@@ -5310,7 +5310,8 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
   (`restoreAwareDecisionHandler`): anything but `.allow` ends the restore, except the two cancels that carry it on
   themselves (the #518 skip to the committed page, a privacy rewrite of the address); the person's own link or form
   (`.linkActivated`, `.formSubmitted`) ends it at once and is never treated as the restore by `resendsForm`, the #518
-  skip or the privacy decision. Only before the restored page commits, so History still skips that page (#78). Lesson:
+  skip or the privacy decision; an address the person types, or their Back / Forward, ends it too
+  (`endPendingRestoreForUsersNavigation`). Only before the restored page commits, so History still skips that page (#78). Lesson:
   a state that "ends when the load starts / commits / fails / finishes" also needs an end for the load that never
   starts; wrap the decision, not each cancel path. Tests: `ContentBlockingE2ETests+SiteLoadReliability.swift`
   `testACancelledRestoreNeverTurnsTheNextFormIntoAGet` (a POST with its body right after the cancelled restore, then a
