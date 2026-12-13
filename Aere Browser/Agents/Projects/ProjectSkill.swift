@@ -23,6 +23,7 @@ nonisolated enum ProjectSkill {
         case .codex: ".agents/skills/\(folderName)"
         case .antigravity: ".gemini/skills/\(folderName)"
         case .copilot: nil
+        case .opencode: ".config/opencode/skills/\(folderName)"
         }
     }
 

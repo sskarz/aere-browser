@@ -25,6 +25,7 @@ final class AgentsInstalledSection: AgentsSectionView {
     /// list never names an agent the others don't know.
     static let programAgents: [String: AereAgent] = [
         "claude": .claudeCode, "codex": .codex, AgentAntigravityRuntime.programName: .antigravity, "copilot": .copilot,
+        AgentOpenCodeRuntime.programName: .opencode,
         "claude-agent-acp": .claudeCode, "codex-acp": .codex,
     ]
     static var displayNames: [String: String] {

@@ -10,6 +10,7 @@
 //      ~/Library/Application Support/<Aere Browser | Aere Browser Dev>/Agent Adapters/
 //          node_modules/.bin/claude-agent-acp | copilot | codex
 //          Antigravity/antigravity                    (Google's official build, not npm: `AgentAntigravityRuntime`)
+//          OpenCode/opencode                          (OpenCode's official release, not npm: `AgentOpenCodeRuntime`)
 //          Node/node-v<version>-darwin-<arch>/        (only when the Mac has no Node.js 22+: `AgentNodeRuntime`)
 //
 //  (Agent setup, beta 20) Owner's rule: if an agent isn't fully set up, Aere sets it up, installing what's missing in a
@@ -158,10 +159,12 @@ nonisolated enum AgentAdapterInstaller {
     /// Installs `kind`'s package into `root` (and Node.js first, when the Mac has no Node 22+), returns the program's path.
     /// `loginPath` is the user's login-shell PATH (nil: the usual folders). Throws a `LocalizedError` with a sentence for
     /// people. `progress` gets plain one-line updates ("Downloading Node.js… 40%", "Installing Codex…").
-    /// Antigravity isn't an npm package: its official build is downloaded instead (`AgentAntigravityRuntime`).
+    /// Antigravity and OpenCode aren't installed with npm: their official builds are downloaded instead
+    /// (`AgentAntigravityRuntime`, `AgentOpenCodeRuntime`).
     static func install(_ kind: AgentPaneAgentKind, loginPath: String?, timeout: TimeInterval = 600,
                         progress: @escaping @Sendable (String) -> Void = { _ in }) async throws -> String {
         if kind == .antigravity { return try await AgentAntigravityRuntime.install(progress: progress) }
+        if kind == .opencode { return try await AgentOpenCodeRuntime.install(progress: progress) }
         guard let package = packages[kind] else { throw Failure.installFailed("Aere doesn't know how to install this agent.") }
         let home = NSHomeDirectory()
         let search = searchPath(loginPath)
@@ -218,6 +221,7 @@ nonisolated enum AgentAdapterInstaller {
         case .codex: return installedProgram("codex").map { [$0, "login"] }
         case .copilot: return installedProgram("copilot").map { [$0] }
         case .antigravity: return AgentAntigravityRuntime.signInCommand(detection)
+        case .opencode: return AgentOpenCodeRuntime.signInCommand(detection)
         }
     }
 

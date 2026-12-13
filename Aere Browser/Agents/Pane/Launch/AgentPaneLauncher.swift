@@ -100,6 +100,8 @@ final class AgentPaneLauncher: AgentPaneLaunching {
                 return AgentAntigravityRuntime.programPath(found) != nil ? Self.ready(kind, name) : Self.installChoice(kind, name)
             case .copilot:
                 return AgentAdapterInstaller.programPath("copilot", found) != nil ? Self.ready(kind, name) : Self.installChoice(kind, name)
+            case .opencode:
+                return AgentOpenCodeRuntime.programPath(found) != nil ? Self.ready(kind, name) : Self.installChoice(kind, name)
             }
         }
     }
@@ -184,6 +186,9 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         case .claude: detection.program("claude")?.path
         case .codex: detection.program("codex")?.path
         case .copilot: detection.program("copilot")?.path
+        // OpenCode needs no sign-in of its own (local models, or keys from Settings); its sign-in is only for a provider
+        // account, which the person's own copy already knows how to add.
+        case .opencode: detection.program(AgentOpenCodeRuntime.programName)?.path
         // Antigravity always signs in with `agy login` (a Google sign-in in the browser), whichever copy it is: people
         // who installed it themselves may never have signed in, and the chat can't start until they do.
         case .antigravity: nil
@@ -269,6 +274,8 @@ final class AgentPaneLauncher: AgentPaneLaunching {
             return AgentAntigravityRuntime.programPath(detection).map { Plan(kind: kind, protocolKind: .acp, executable: URL(fileURLWithPath: $0), arguments: AgentAntigravityRuntime.acpArguments, keyVariable: nil, loginPath: detection.loginPath) }
         case .copilot:
             return aere("copilot").map { Plan(kind: kind, protocolKind: .acp, executable: $0, arguments: ["--acp", "--stdio"], keyVariable: nil, loginPath: detection.loginPath) }
+        case .opencode:
+            return AgentOpenCodeRuntime.programPath(detection).map { Plan(kind: kind, protocolKind: .acp, executable: URL(fileURLWithPath: $0), arguments: AgentOpenCodeRuntime.acpArguments, keyVariable: nil, loginPath: detection.loginPath) }
         }
     }
 
