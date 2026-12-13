@@ -78,6 +78,12 @@ PAGE_SIZE = int(arg_value("--page-size") or "100")
 LAZY_SESSIONS = "--lazy-sessions" in args
 # --load-error TEXT: session/load always fails with this message (-32603), as an agent's own trouble would.
 LOAD_ERROR = arg_value("--load-error")
+# (Playtest) --strict-cwd: like Claude Code, which keeps a session under the folder it ran in, session/load of a stored
+# session in any other folder fails -32002 "Resource not found".
+STRICT_CWD = "--strict-cwd" in args
+# (Playtest) --slow-exit-write NAME: like an agent finishing a tool as it closes, it ignores SIGTERM and, when its input
+# closes, waits 0.4 s, writes NAME into its session folder, then exits.
+SLOW_EXIT_WRITE = arg_value("--slow-exit-write")
 ACCOUNT_FILE = arg_value("--account-file")
 LOGIN_MODE = arg_value("--login") or "browser"
 FAKE_AUTH_QUERY = ("response_type=code&client_id=app_fakeCodexClient&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback"
@@ -92,6 +98,9 @@ if STDERR_LINE:
     sys.stderr.flush()
 if SILENT_EXIT is not None:
     sys.exit(int(SILENT_EXIT))
+if SLOW_EXIT_WRITE:
+    import signal
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
 
 out_lock = threading.Lock()
 
@@ -492,6 +501,9 @@ def acp_load(msg):
     if entry is None:
         send({"id": msg["id"], "error": {"code": -32002, "message": "Session not found: %s" % sid}})
         return
+    if STRICT_CWD and entry.get("cwd") and os.path.realpath(cwd or "") != os.path.realpath(entry["cwd"]):
+        send({"id": msg["id"], "error": {"code": -32002, "message": "Resource not found"}})
+        return
     if not cwd or not os.path.isdir(cwd):
         send({"id": msg["id"], "error": {"code": -32602, "message": "cwd doesn't exist: %s" % cwd}})
         return
@@ -522,6 +534,13 @@ def acp_main():
     while True:
         msg = incoming.get()
         if msg is None:
+            if SLOW_EXIT_WRITE:
+                time.sleep(0.4)
+                try:
+                    with open(os.path.join(state.get("cwd") or os.getcwd(), SLOW_EXIT_WRITE), "w") as f:
+                        f.write("written while closing\n")
+                except Exception:
+                    pass
             return
         method = msg.get("method")
         if method == "initialize":

@@ -409,7 +409,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(waiting)
         // A second prompt while one runs is refused, not queued behind it.
         do { _ = try await client.prompt([.text("again")]); XCTFail() } catch let error as AgentChatError {
-            guard case .protocolError = error else { return XCTFail("\(error)") }
+            guard case .notReady = error else { return XCTFail("\(error)") }
         }
         await withTaskGroup(of: Void.self) { group in
             for index in 0..<100 {

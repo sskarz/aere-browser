@@ -43,7 +43,18 @@ names in code; plain-language settings; anything missing is set up for the perso
   run with `GIT_TERMINAL_PROMPT=0`. When a chat ends: nothing changed → the copy and its branch go; commits only →
   the copy goes, the branch stays (a notice names it); uncommitted changes → the chat strip's × asks "Keep this chat's
   copy?" (Keep / Delete), every other end keeps it and says where. Only folders under the copies folder are ever
-  removed.
+  removed. The copy is checked only after the agent's program has ended (at most ~3 s), so a tool still writing as it
+  closes can't change it after it was found clean. Which project each copy was made of is remembered
+  (`aere.agentPane.copyProjects`, paths only, newest 50): a chat reopened after its copy was removed ("Keep going" or
+  the history) gets its copy made again at the same path, on its old `aere/…` branch when that still exists (Claude
+  Code keeps a session under the folder it ran in; anywhere else it answers "Resource not found").
+- **Quitting Aere** ends every agent program and what it runs (its process group: SIGTERM, ½ s, then SIGKILL;
+  `AgentChatProcess.endAllNow` from `prepareForTermination`). Windows get no `windowWillClose` on quit, so this is the
+  only end their chats get; copies left behind are tidied at the next launch.
+- **Plain words for trouble:** an agent that doesn't answer in time reads "Claude Code didn't answer in time. Try
+  again, or check it's signed in." (`AgentChatError.timedOut`, no method names); internal states are plain sentences
+  (`.notReady`). An agent that exits while starting is reported by the start itself (a timeout or sign-in wins over
+  "The agent stopped"). Messages from the Lead waiting for a chat that fails are dropped with a notice.
 - `AgentRunSlots` (app-wide): a turn takes a slot while it runs; a message sent with every slot taken waits
   (`AgentPaneChat.Phase.waiting`) and starts, oldest first, when one frees. Automatic limit: 2 below 16 GB, 3 on 16 GB,
   4 on 24 GB, 6 on 32 GB+. While macOS reports memory pressure (a `DispatchSource` memory-pressure watcher that exists
@@ -73,5 +84,7 @@ slot frees, Stop on a waiting message, memory pressure), the automatic limit and
 rest before the first message, the transcript not replayed twice, a fresh key for the same session, waking from the
 strip), Work in a plain folder (menu, remembered, recent, gone folders), its own copy on a real git project
 (worktree, branch, removal when unused, kept with changes, commits kept on the branch), and no git (Apple's installer
-offered). Verified with fakes for the agents and the real `git`; the real-agent path (Claude Code in a copy) is listed
+offered). `AgentPaneE2ETests+Playtest.swift`: a removed copy reopened in its copy (`--strict-cwd` fake), quitting
+ending the agent's process group, plain timeout wording, closing waiting for the agent (`--slow-exit-write`), the
+Lead's queued messages dropped on failure. Verified with fakes for the agents and the real `git`; the real-agent path (Claude Code in a copy) is listed
 in the PR.

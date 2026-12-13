@@ -16,6 +16,7 @@
 //
 
 import Darwin
+import os
 import Foundation
 
 /// What the process produced, in order.
@@ -147,6 +148,7 @@ nonisolated public final class AgentChatProcess: @unchecked Sendable {
             pid = child
             stdinFD = inPipe[1]
         }
+        Self.liveGroups.withLock { _ = $0.insert(child) }
 
         let out = DispatchSource.makeReadSource(fileDescriptor: outPipe[0], queue: queue)
         out.setEventHandler { [weak self] in self?.drainStdout(fd: outPipe[0]) }
@@ -277,7 +279,11 @@ nonisolated public final class AgentChatProcess: @unchecked Sendable {
             return list
         }
         // Anything the program left running in its group goes too.
-        if pid > 0 { killpg(pid, SIGKILL) }
+        if pid > 0 {
+            killpg(pid, SIGKILL)
+            let group = pid
+            Self.liveGroups.withLock { _ = $0.remove(group) }
+        }
         stdoutSource?.cancel(); stderrSource?.cancel(); exitSource?.cancel()
         stdoutSource = nil; stderrSource = nil; exitSource = nil
         continuation.yield(.exited(code))
@@ -319,6 +325,27 @@ nonisolated public final class AgentChatProcess: @unchecked Sendable {
     }
 
     // MARK: Closing
+
+    /// (Playtest) The process groups of every agent program that is running (a group outlives its program only until
+    /// `childExited` kills it).
+    private static let liveGroups = OSAllocatedUnfairLock<Set<pid_t>>(initialState: [])
+
+    /// (Playtest) Aere quits: every agent program and what it started (its process group) ends now, synchronously.
+    /// SIGTERM, up to `grace` seconds for the groups to empty, then SIGKILL to what is left. Windows don't close on
+    /// quit, so nothing else would end them, and a tool an agent started (a build, `sleep 300`) would outlive Aere.
+    public static func endAllNow(grace: TimeInterval = 0.5) {
+        let groups = liveGroups.withLock { $0 }
+        guard !groups.isEmpty else { return }
+        for group in groups where group > 0 { killpg(group, SIGTERM) }
+        let deadline = Date().addingTimeInterval(grace)
+        var left = groups.filter { $0 > 0 }
+        while !left.isEmpty, Date() < deadline {
+            usleep(10_000)
+            // A group is gone when it has no member left (its program reaped: `childExited` removes it).
+            left = left.filter { group in killpg(group, 0) == 0 || errno != ESRCH }
+        }
+        for group in left { killpg(group, SIGKILL) }
+    }
 
     /// SIGTERM to the program's group, SIGKILL after 2 s; returns once it exited. Safe to call again.
     public func close() async {

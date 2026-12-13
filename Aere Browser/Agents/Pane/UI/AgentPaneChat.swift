@@ -376,9 +376,9 @@ final class AgentPaneChat {
     /// isn't ready or the agent can't list them.
     func listSessions(cursor: String?) async throws -> AgentChatSessionPage {
         guard let client, phase == .ready || phase == .running else {
-            throw AgentChatError.protocolError("The chat isn't ready yet.")
+            throw AgentChatError.notReady("The chat isn't ready yet.")
         }
-        guard canListSessions else { throw AgentChatError.protocolError("\(choice.displayName) can't list its chats.") }
+        guard canListSessions else { throw AgentChatError.notReady("\(choice.displayName) can't list its chats.") }
         return try await client.listSessions(cursor: cursor)
     }
 
@@ -409,12 +409,19 @@ final class AgentPaneChat {
             if workplace.needsCopy, let project = workplace.folder {
                 // (Project Spaces, step 1) Its own copy of the project, made before the agent starts in it.
                 setStartingNote("making its own copy…")
-                let made = try await AgentWorktrees.makeCopy(of: project, agent: choice.displayName)
+                var made: AgentChatWorkplace?
+                do {
+                    made = try await AgentWorktrees.makeCopy(of: project, agent: choice.displayName, at: workplace.remakeCopyAt)
+                } catch where workplace.remakeCopyAt != nil {
+                    // (Playtest) A reopened chat's copy that can't be made again: as before, no folder.
+                    made = nil
+                }
                 guard phase == .starting else {
-                    Task { try? await AgentWorktrees.removeCopy(made, discardChanges: false) }
+                    if let made { Task { try? await AgentWorktrees.removeCopy(made, discardChanges: false) } }
                     return
                 }
-                workplace = made
+                workplace = made ?? .none
+                if let made, let copy = made.copy { AgentWorkplaceMemory.rememberCopy(copy, of: project) }
                 setStartingNote(nil)
             }
             let client = try launcher.makeClient(for: choice.kind, model: model, projectFolder: workplace.workingFolder)
@@ -453,7 +460,8 @@ final class AgentPaneChat {
                         dropReplayedEntries()
                         droppedStaleReplay = true
                     } else {
-                        appendEntry(.notice(text: "Couldn't reopen that chat: \(Self.reopenReason(error)). This is a new one.", isProblem: true))
+                        appendEntry(.notice(text: "Couldn't reopen that chat: \(Self.reopenReason(error, agent: choice.displayName)). This is a new one.",
+                                            isProblem: true))
                     }
                     id = try await client.newSession(options)
                     // A late row of the failed replay that came after the quiet wait goes too.
@@ -490,16 +498,24 @@ final class AgentPaneChat {
             // (2026-12-13) The chooser's big card and its "Signed out" line.
             AgentPaneLastAgent.save(choice.kind)
             AgentPaneSignInMemory.set(choice.kind, needsSignIn: false)
+            if let why = exitedWhileStarting { throw AgentChatError.launchFailed(why) }
             setPhase(.ready)
         } catch {
             guard phase == .starting else { return }
+            if let why = exitedWhileStarting, error as? AgentChatError == .closed || error as? AgentChatError == .launchFailed(why) {
+                // The program ended and nothing better says why: as before, the exit is the reason.
+                appendEntry(.notice(text: why, isProblem: true))
+                fail(why)
+                shutDownAgent()
+                return
+            }
             if case .notSignedIn = error as? AgentChatError { AgentPaneSignInMemory.set(choice.kind, needsSignIn: true) }
             // (Agent setup) An agent Aere installed isn't signed in yet: open its sign-in in Terminal and say so.
             if case .notSignedIn = error as? AgentChatError, let launcher = AgentPaneServices.launcher,
                launcher.openSignIn(choice.kind) {
                 fail("Sign in to \(choice.displayName) in the Terminal window Aere just opened, then start a new chat.")
             } else {
-                fail(Self.describe(error))
+                fail(Self.describe(error, agent: choice.displayName))
             }
             shutDownAgent()
         }
@@ -540,12 +556,14 @@ final class AgentPaneChat {
     }
 
     /// Why a session couldn't be reopened, as one plain clause.
-    static func reopenReason(_ error: Error) -> String {
+    static func reopenReason(_ error: Error, agent: String? = nil) -> String {
         let why: String
         switch error as? AgentChatError {
-        case .protocolError(let text), .agentError(let text), .notSignedIn(let text), .launchFailed(let text): why = text
+        case .protocolError(let text), .agentError(let text), .notSignedIn(let text), .launchFailed(let text),
+             .notReady(let text): why = text
         case .closed: why = "the agent closed"
-        case nil: why = describe(error)
+        case .timedOut: why = "\(agent ?? "The agent") didn't answer in time"
+        case nil: why = describe(error, agent: agent)
         }
         let line = AgentAttentionCaption.singleLine(why, limit: 300)
         return line.hasSuffix(".") ? String(line.dropLast()) : line
@@ -593,7 +611,8 @@ final class AgentPaneChat {
         }
     }
 
-    static func describe(_ error: Error) -> String {
+    /// The error as people read it. `agent` names the agent ("Claude Code didn't answer in time.").
+    static func describe(_ error: Error, agent: String? = nil) -> String {
         if let chat = error as? AgentChatError {
             switch chat {
             case .launchFailed(let why): return "Couldn't start the agent: \(why)"
@@ -601,6 +620,9 @@ final class AgentPaneChat {
             case .protocolError(let why): return "The agent answered something Aere doesn't understand (\(why))."
             case .agentError(let why): return why.isEmpty ? "The agent ran into a problem." : why
             case .closed: return "The agent closed."
+            // (Playtest) No method names: what happened and what to do.
+            case .timedOut: return "\(agent ?? "The agent") didn't answer in time. Try again, or check it's signed in."
+            case .notReady(let why): return why
             }
         }
         if let agent = error as? AgentError { return agent.message }
@@ -755,7 +777,7 @@ final class AgentPaneChat {
     private func turnFailed(_ error: Error) {
         guard phase == .running else { return }
         finishActivity()
-        let text = Self.describe(error)
+        let text = Self.describe(error, agent: choice.displayName)
         // The agent often reports the same error twice (an error event, then the failed turn): show it once.
         var repeated = false
         if case .notice(let last, true)? = entries.last?.kind {
@@ -799,6 +821,7 @@ final class AgentPaneChat {
         changingOption = id
         onChange?(.options)
         let kind = choice.kind
+        let agentName = choice.displayName
         Task { [weak self] in
             do {
                 let updated = try await client.setConfigOption(id, value: value)
@@ -807,7 +830,7 @@ final class AgentPaneChat {
                 // Settings' default).
                 if option.category != "mode" { AereSettings.shared.defaults.set(value, forKey: Self.rememberedKey(kind, id)) }
             } catch {
-                self?.appendEntry(.notice(text: "Couldn't change \(option.name): \(Self.describe(error))", isProblem: true))
+                self?.appendEntry(.notice(text: "Couldn't change \(option.name): \(Self.describe(error, agent: agentName))", isProblem: true))
             }
             self?.changingOption = nil
             self?.onChange?(.options)
@@ -1015,6 +1038,12 @@ final class AgentPaneChat {
             appendEntry(.notice(text: AgentAttentionCaption.singleLine(message, limit: 300), isProblem: true))
         case .exited(let code):
             let why = code.map { "The agent stopped (exit \($0))." } ?? "The agent stopped."
+            if phase == .starting {
+                // (Playtest) While it starts (or wakes), the start says why it failed: a timeout, a sign-in, else this
+                // exit. Handled here it hid the reason ("The agent stopped." for an agent that never answered).
+                exitedWhileStarting = why
+                return
+            }
             finishActivity()
             appendEntry(.notice(text: why, isProblem: true))
             turnStartedAt = nil
@@ -1259,6 +1288,7 @@ final class AgentPaneChat {
         eventsTask?.cancel()
         clientGeneration += 1
         let generation = clientGeneration
+        exitedWhileStarting = nil
         self.client = client
         let stream = client.events
         eventsTask = Task { [weak self] in
@@ -1362,6 +1392,7 @@ final class AgentPaneChat {
                     }
                     guard self.phase == .starting else { return }
                 }
+                if let why = self.exitedWhileStarting { throw AgentChatError.launchFailed(why) }
                 self.setStartingNote(nil)
                 self.setPhase(.ready)
                 if let content = self.contentAfterWake {
@@ -1371,7 +1402,12 @@ final class AgentPaneChat {
             } catch {
                 guard self.phase == .starting else { return }
                 self.isWaking = false
-                self.failWake("Couldn't pick this chat up again: \(Self.reopenReason(error)). Start a new chat to go on.")
+                var why = Self.reopenReason(error, agent: self.choice.displayName)
+                if let exit = self.exitedWhileStarting,
+                   error as? AgentChatError == .closed || error as? AgentChatError == .launchFailed(exit) {
+                    why = "the agent stopped" + exit.dropFirst("The agent stopped".count).dropLast()  // "the agent stopped (exit 3)"
+                }
+                self.failWake("Couldn't pick this chat up again: \(why). Start a new chat to go on.")
             }
         }
     }
@@ -1387,7 +1423,20 @@ final class AgentPaneChat {
     private func fail(_ reason: String) {
         guard phase != .closed else { return }
         turnStartedAt = nil
+        dropQueuedMessages()
         setPhase(.failed(reason))
+    }
+
+    /// (Playtest) A chat that can't go on drops the messages waiting for it (from the Lead or a hand-off) and says so,
+    /// so nothing (the Lead's tools included) counts them as still on their way.
+    private func dropQueuedMessages() {
+        guard !queuedMessages.isEmpty else { return }
+        let count = queuedMessages.count
+        let from = queuedMessages.first?.from
+        queuedMessages = []
+        let what = count == 1 ? (from.map { "The message from \($0)" } ?? "A waiting message")
+                              : "\(count) waiting messages" + (from.map { " from \($0)" } ?? "")
+        appendEntry(.notice(text: "\(what) \(count == 1 ? "wasn't" : "weren't") sent: this chat stopped.", isProblem: true))
     }
 
     /// Ends the chat: the agent's process, its MCP key, its session. Idempotent; the transcript stays readable.
@@ -1416,9 +1465,11 @@ final class AgentPaneChat {
         keptFolderCleanup = nil
         if let client {
             self.client = nil
+            closingClients += 1
             Task {
                 await client.close()
                 removal?()
+                self.closingClients -= 1
             }
         } else {
             removal?()
@@ -1432,6 +1483,22 @@ final class AgentPaneChat {
         session = nil
         AgentPaneServices.keys?.revokeKey(for: id)
         AgentSessionManager.shared.closeSession(id)
+    }
+
+    /// (Playtest) The agent's program ended while the chat was starting or waking ("The agent stopped (exit 1)."); the
+    /// start's own failure reports it. Cleared whenever a new program is attached.
+    private var exitedWhileStarting: String?
+
+    /// (Playtest) Agent programs of this chat still closing.
+    private var closingClients = 0
+
+    /// (Playtest) Waits (at most `seconds`) until the agent's program has ended, so nothing it still does (a tool
+    /// finishing as it closes) lands after its folder was checked or removed.
+    func waitForAgentToEnd(within seconds: TimeInterval) async {
+        let deadline = Date().addingTimeInterval(seconds)
+        while closingClients > 0, Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
     }
 
     /// The session's id while it is open (the pane's Watch tab and audit rows use it).

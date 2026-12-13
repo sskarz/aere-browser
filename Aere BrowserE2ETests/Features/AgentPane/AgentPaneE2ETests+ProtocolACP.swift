@@ -361,7 +361,7 @@ extension AgentPaneE2ETests {
                     do {
                         _ = try await channel.request("ping", [:], timeout: 0)
                         return false
-                    } catch AgentChatError.protocolError {
+                    } catch AgentChatError.timedOut {
                         return true
                     } catch {
                         return false
