@@ -27,11 +27,10 @@ extension CaptureE2ETests {
         let view = try XCTUnwrap(current.webView)
         _ = webView
 
-        // Esc, right click, outside click, ⇧⌘2 again, a command that moves the selection (new tab), Command Bar command.
+        // Esc, right click, ⇧⌘2 again, a command that moves the selection (new tab), Command Bar command.
         let ways: [(String, () -> Void)] = [
             ("Esc", { self.driver.pressKey("\u{1b}", keyCode: 53, in: window) }),
             ("right click", { self.rightClick(at: self.windowPoint(100, 100, in: view), in: window) }),
-            ("outside click", { self.driver.clickInWindow(at: NSPoint(x: 20, y: 300), in: window) }),
             ("second shortcut", { self.pressCaptureShortcut(in: window) }),
             ("run captureRegion again", { browser.run(.captureRegion) }),
         ]
@@ -143,7 +142,7 @@ extension CaptureE2ETests {
         let before = overlay.convert(webView.bounds, from: webView)
         // A point that is the sidebar now and the page once it is collapsed.
         let probe = NSPoint(x: before.minX / 2, y: before.midY)
-        XCTAssertEqual(try veilAlpha(of: overlay, at: probe), 0, accuracy: 0.01, "The sidebar isn't veiled")
+        XCTAssertGreaterThan(try veilAlpha(of: overlay, at: probe), 0.1, "The sidebar is veiled too (the whole window can be picked)")
         XCTAssertGreaterThan(try veilAlpha(of: overlay, at: NSPoint(x: before.midX, y: before.midY)), 0.1, "The page is")
 
         browser.toggleSidebar()
@@ -173,7 +172,7 @@ extension CaptureE2ETests {
         let ov2 = try XCTUnwrap(browser.capture.overlay)
         let restored = ov2.convert(webView.bounds, from: webView)
         XCTAssertEqual(restored.minX, before.minX, accuracy: 1)
-        XCTAssertEqual(try veilAlpha(of: ov2, at: probe), 0, accuracy: 0.01, "After expanding, the sidebar is not veiled again")
+        XCTAssertGreaterThan(try veilAlpha(of: ov2, at: probe), 0.1, "After expanding, the veil still covers the whole window")
         browser.cancelCapture()
     }
 
@@ -317,14 +316,15 @@ extension CaptureE2ETests {
         XCTAssertEqual(Double(oh) / Double(fh) * 150, 80, accuracy: 3, "Clamped at the page's bottom edge")
         driver.pressKey("\u{1b}", keyCode: 53, in: window)
 
-        // Starting in the sidebar cancels.
+        // Starting in the sidebar picks part of the window (chrome and page together).
         let finishedBefore = browser.capture.finishedCount
         let again = await openPicker(in: browser, window: window)
         XCTAssertTrue(again)
         driver.dragPath(from: NSPoint(x: 30, y: 300), to: windowPoint(200, 200, in: webView), in: window)
-        XCTAssertNil(browser.capture.overlay)
-        XCTAssertEqual(browser.capture.lastOutcome, .cancelled)
-        XCTAssertEqual(browser.capture.finishedCount, finishedBefore + 1)
+        let windowOutcome = await waitForCaptureOutcome(after: finishedBefore, in: browser)
+        guard case .captured? = windowOutcome else { return XCTFail("From the sidebar: \(String(describing: windowOutcome))") }
+        XCTAssertNil(browser.capture.picture?.sourceURL, "A picture of the window isn't kept as the page's")
+        driver.pressKey("\u{1b}", keyCode: 53, in: window)
     }
 
     func partPickerAndCaptureWithReduceMotionAndOverASplitDivider() async throws {

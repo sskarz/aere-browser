@@ -19,7 +19,7 @@ Which page: the Peek's when a Peek is open, else the focused Split View pane (th
 
 `CaptureOverlayView` (`aere.captureOverlay`) covers the whole window root view above the page:
 - A flat ink veil (alpha 0.22, no blur, no gradient), a crosshair cursor, and while dragging a hand-drawn rough outline (`aere.captureSelection`, accessibility value `x,y,w,h` in page points) with the veil cut out of the rectangle and a size label ("230 × 150") on a Scribble tag.
-- Mouse up captures. Esc, a right click, or a press outside the page card cancels; a click without a drag keeps the picker open; a rectangle under 4 pt on a side is refused ("too small").
+- Mouse up captures. Esc or a right click cancels; a click without a drag keeps the picker open; a rectangle under 4 pt on a side is refused ("too small"). The picker covers the whole window: a drag that starts in the page is clamped to the page as before; one that starts on the sidebar, toolbar or edge is captured from the window as it is (see "The whole window" below).
 - It fades in through `AereMotion` (`Timing.captureIn` 0.12 s, `captureOut` 0.08 s, `Kind.captureIn/captureOut`); instant under Reduce Motion, hidden windows and the test host unless a hook is set. Opening it never closes a Peek; opening it dismisses any other overlay card and the Command Bar. A second ⇧⌘2 closes it. A selection change (another tab, a Split focus change) cancels it.
 
 ### Snapping to parts of the page (`Engine/CaptureSnap.swift`)
@@ -31,6 +31,17 @@ While the picker is up, the part of the page under the pointer is outlined (the 
 - Scrolling over the veil scrolls the page; the parts are asked for again once the scroll settles (120 ms), and a click after a scroll measures again.
 - A part all on screen (or fixed / sticky to it) is captured from the screen; a part that runs past the screen is drawn whole from WebKit's page PDF at its place in the page (no scrolling), cut at the capture limits with a notice. Parts are clipped by their scrolling ancestors.
 - No snapping on a pinch-magnified page; a page that doesn't answer within 0.5 s gets no outline. Tests: `CaptureE2ETests+Snap.swift`.
+- Forgiving (2026-12-13): the pointer needn't be pixel-perfect. When the part under the pointer isn't one picked as a whole (a picture, a control, a paragraph or heading), the page is sampled on two rings around the pointer (7 and 14 CSS px, `CaptureSnapRules.tolerance`) and the nearest *meaningful* part inside it (or anywhere, over bare page) is outlined instead: media, controls, links, headings and text blocks (a `<div>` with its own words counts), list items, figures, tables and cards (a box that draws itself) under 35 % of the viewport; tiny (< 24 px) non-controls are not. So a pointer in a card's padding next to its picture outlines the picture, a pointer in the gap under a paragraph outlines the paragraph, and a pointer just outside a card on bare page outlines the card. ↑ still reaches everything around it.
+- Steady (stickiness): the outlined part stays while the pointer is within 12 pt of it (`CaptureOverlayView.stickiness`) and the new innermost part is nothing, a part around it, or a part found only near the pointer (not under it). Between two buttons 20 pt apart the outline stays on the one it was on until the pointer is clearly nearer the other; a part right under the pointer always wins. A level chosen with ↑ / ↓ stays while that part is still around the pointer. Tests: `CaptureE2ETests+Near.swift`.
+
+### The whole window (`Features/Capture/CaptureWindow.swift`)
+
+The picker covers the whole window, so any part of the browser can be captured, not only the page:
+- Outside the page the window's own parts are outlined at once (no page to ask): a web view ("page"), a control, or a view Aere names (`aere.*`: the sidebar, a tab row, the toolbar, a Split View pane, …), innermost first, ending with the whole window. Inside the page, the page's parts come first and ↑ continues past them to the page as shown, its panes, then the whole window. Over bare page nothing is outlined, but ↑ still reaches those.
+- A part of the window, or a drag reaching past the page, is drawn by AppKit (`cacheDisplay`) at the window's backing scale; each visible web view's own snapshot stands in front of it while the window is drawn (AppKit can't draw WebKit's out-of-process layers, lesson #63), so pages are in the picture. No Screen Recording permission is needed. The picker hides at once so it is never in the picture.
+- A click where only the window itself is under the pointer (the gutter, the edge) keeps picking; ↑ reaches the whole window deliberately. Window parts never "stick" over the page, and when the page moves while picking (the sidebar collapses, the window resizes) they are measured again.
+- A picture of the window is kept in the Library as "Aere window", without the page's address.
+- Scrolling over the veil scrolls what is under the pointer (the page, or the sidebar's list; never the Space swipe).
 
 `WebKitTab.captureRegion` uses `WKWebView.takeSnapshot` with `afterScreenUpdates` at the window's backing scale (2× here: 230 × 150 pt gives 460 × 300 px).
 

@@ -96,7 +96,18 @@ extension CaptureE2ETests {
         XCTAssertFalse(overlay.changeLevel(by: -1), "↓ at the innermost part stays")
         driver.pressKey("\u{F700}", keyCode: 126, in: window)
         XCTAssertEqual(overlay.snapped?.label, "article")
-        XCTAssertFalse(overlay.changeLevel(by: 1), "Nothing bigger than the article (the body is the page itself)")
+        // Past the article (the body is the page itself): the page as shown, then the whole window.
+        XCTAssertTrue(overlay.changeLevel(by: 1))
+        XCTAssertEqual(overlay.snapped?.label, "page")
+        XCTAssertEqual(overlay.snapped?.isWindow, true)
+        assertBox(overlay.snapped?.frame, CGRect(origin: .zero, size: webView.bounds.size), "The page as shown")
+        var steps = 1
+        while overlay.changeLevel(by: 1) { steps += 1 }
+        XCTAssertEqual(overlay.snapped?.label, "window", "↑ ends at the whole window")
+        XCTAssertEqual(overlay.snapped?.isWindow, true)
+        XCTAssertEqual(overlay.snapped?.frame.size, browser.rootView.bounds.size, "The whole window")
+        for _ in 0..<steps { overlay.changeLevel(by: -1) }
+        XCTAssertEqual(overlay.snapped?.label, "article")
 
         // Moving inside the article keeps the article outlined.
         let queries = overlay.snapQueryCount

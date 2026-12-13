@@ -41,8 +41,12 @@ struct CaptureSnap: Equatable {
     var scroll: CGPoint
     /// Fixed or sticky to the screen: always captured as it is on screen.
     var isPinned: Bool
-    /// What the part is ("img", "article", "div", …) for accessibility and tests.
+    /// What the part is ("img", "article", "div", …; "page", "sidebar", "window", … for the window's own parts) for
+    /// accessibility and tests.
     var label: String
+    /// A part of the browser window itself (the sidebar, the toolbar, the page as shown, the whole window), not of the
+    /// page: `frame` is still relative to the page's top-left, and it is captured from the window as it is on screen.
+    var isWindow = false
 
     /// The part's box in the page (for WebKit's page PDF).
     var documentRect: CGRect { frame.offsetBy(dx: scroll.x, dy: scroll.y) }
@@ -57,6 +61,9 @@ struct CaptureSnap: Equatable {
 /// What the picker found at a point: the parts around it, innermost first.
 struct CaptureSnapChain: Equatable {
     var parts: [CaptureSnap]
+    /// Nothing is outlined at first (bare page under the pointer), though ↑ still reaches the parts (the page as shown,
+    /// the whole window).
+    var startsBare = false
     static let empty = CaptureSnapChain(parts: [])
 }
 
@@ -70,14 +77,31 @@ nonisolated enum CaptureSnapRules {
     /// The longest the picker waits for the page to say what is under the pointer (then: nothing).
     static let answerTimeout: TimeInterval = 0.5
 
+    /// How far (CSS px) from the pointer a part may be and still be outlined: the pointer needn't be pixel-perfect.
+    static let tolerance = 14
+    /// A "meaningful" part (media, a control, a heading or text block, a card) covers less than this share of the
+    /// viewport; bigger boxes are layout, and a meaningful part near the pointer inside them is preferred.
+    static let meaningfulViewportShare = 0.35
+
     /// Finds the parts at (x, y) CSS px. Returns `{ s: [scrollX, scrollY], p: [[fx, fy, fw, fh, vx, vy, vw, vh,
     /// pinned, label], …] }` in CSS px.
     static let script = """
     const MEDIA = new Set(['IMG','PICTURE','VIDEO','CANVAS','SVG','IFRAME','EMBED','OBJECT']);
     const BLOCKS = new Set(['ARTICLE','SECTION','ASIDE','NAV','HEADER','FOOTER','FIGURE','TABLE','PRE','BLOCKQUOTE',
-      'LI','FORM','P','H1','H2','H3','H4','H5','H6','UL','OL','DL','DETAILS','FIELDSET','DIALOG','BUTTON','MAIN']);
+      'LI','FORM','P','H1','H2','H3','H4','H5','H6','UL','OL','DL','DETAILS','FIELDSET','DIALOG','BUTTON','MAIN',
+      'A','LABEL','INPUT','SELECT','TEXTAREA','FIGCAPTION','SUMMARY','DT','DD']);
     const ROLES = new Set(['article','region','dialog','figure','listitem','img','table','grid','banner','navigation',
-      'complementary','contentinfo','main','form','search','button','tabpanel','alertdialog']);
+      'complementary','contentinfo','main','form','search','button','tabpanel','alertdialog','link','heading','tab',
+      'menuitem','option','checkbox','radio','switch']);
+    // Parts someone means to pick: media, controls, headings and text blocks, cards. Layout boxes are not.
+    const MEANT = new Set(['FIGURE','TABLE','PRE','BLOCKQUOTE','LI','P','H1','H2','H3','H4','H5','H6','BUTTON','A',
+      'LABEL','INPUT','SELECT','TEXTAREA','FIGCAPTION','SUMMARY','DT','DD']);
+    const MEANT_ROLES = new Set(['figure','listitem','img','button','link','heading','tab','menuitem','option','checkbox',
+      'radio','switch','article']);
+    const CONTROLS = new Set(['BUTTON','INPUT','SELECT','TEXTAREA','A','LABEL']);
+    // Picked as a whole even when something meaningful sits inside (a button's icon, a link in a paragraph).
+    const ATOMIC = new Set(['P','H1','H2','H3','H4','H5','H6','PRE','BLOCKQUOTE','FIGCAPTION','DT','DD','SUMMARY']);
+    const ATOMIC_ROLES = new Set(['button','link','heading','tab','menuitem','option','checkbox','radio','switch']);
     const vw = window.innerWidth, vh = window.innerHeight;
     const out = { s: [window.scrollX, window.scrollY], p: [] };
     if (!(vw > 0 && vh > 0) || !document.elementFromPoint) return out;
@@ -87,15 +111,18 @@ nonisolated enum CaptureSnapRules {
       const root = e.getRootNode && e.getRootNode();
       return root && root.host ? root.host : null;
     };
-    let hit = document.elementFromPoint(x, y);
-    for (let i = 0; hit && hit.shadowRoot && i < 32; i++) {
-      const inner = hit.shadowRoot.elementFromPoint(x, y);
-      if (!inner || inner === hit) break;
-      hit = inner;
-    }
-    if (!hit) return out;
-    // An SVG's shapes are the SVG.
-    if (hit.ownerSVGElement) { let svg = hit.ownerSVGElement; while (svg.ownerSVGElement) svg = svg.ownerSVGElement; hit = svg; }
+    const hitAt = (px, py) => {
+      if (px < 0 || py < 0 || px >= vw || py >= vh) return null;
+      let hit = document.elementFromPoint(px, py);
+      for (let i = 0; hit && hit.shadowRoot && i < 32; i++) {
+        const inner = hit.shadowRoot.elementFromPoint(px, py);
+        if (!inner || inner === hit) break;
+        hit = inner;
+      }
+      // An SVG's shapes are the SVG.
+      if (hit && hit.ownerSVGElement) { let svg = hit.ownerSVGElement; while (svg.ownerSVGElement) svg = svg.ownerSVGElement; hit = svg; }
+      return hit;
+    };
     const alpha = (color) => {
       // rgb()/rgba() with commas, and any colour function with "/ alpha" (color(), oklch(), lab(), …).
       if (!color || color === 'transparent') return 0;
@@ -122,7 +149,14 @@ nonisolated enum CaptureSnapRules {
       }
       return false;
     };
-    // One style lookup per element per question (the clip walk revisits ancestors).
+    // A block holding words of its own (a <div> of text with no <p>) is a text block.
+    const ownText = (e) => {
+      for (let n = e.firstChild, i = 0; n && i < 64; n = n.nextSibling, i++) {
+        if (n.nodeType === 3 && n.textContent.trim()) return true;
+      }
+      return false;
+    };
+    // One style lookup per element per question (the clip walk and the nearby search revisit elements).
     const styles = new Map();
     const styleOf = (e) => { let cs = styles.get(e); if (!cs) { cs = getComputedStyle(e); styles.set(e, cs); } return cs; };
     const isInline = (cs) => cs.display === 'inline' || cs.display === 'contents' || cs.display === 'none';
@@ -141,34 +175,79 @@ nonisolated enum CaptureSnapRules {
       }
       return { left, top, right, bottom, pinned };
     };
-    const candidates = [];
-    let fallback = null, last = null;
-    for (let e = hit; e && e !== document.body && e !== document.documentElement; e = parentOf(e)) {
-      const cs = styleOf(e);
-      if (cs.visibility === 'hidden' || parseFloat(cs.opacity) < 0.05) continue;
-      const name = tag(e);
-      const media = MEDIA.has(name);
-      if (isInline(cs) && !media) continue;
-      const c = clipOf(e);
-      const vl = Math.max(0, c.left), vt = Math.max(0, c.top), vr = Math.min(vw, c.right), vb = Math.min(vh, c.bottom);
-      const w = vr - vl, h = vb - vt;
-      if (w < \(minimumSide) || h < \(minimumSide)) continue;
-      if (!media && w * h > \(maximumViewportShare) * vw * vh) break;
-      const role = (e.getAttribute && e.getAttribute('role')) || '';
-      const part = media || BLOCKS.has(name) || ROLES.has(role) || drawsBox(cs);
-      const box = [c.left, c.top, c.right - c.left, c.bottom - c.top, vl, vt, w, h, c.pinned, name.toLowerCase()];
-      if (!part) {
-        if (!fallback && w >= 40 && h >= 20) fallback = box;
-        continue;
+    // The parts from `start` outwards: { box, el, meant } innermost first, and a fallback block when none is a part.
+    const chainFrom = (start, limit) => {
+      const found = [];
+      let fallback = null, last = null;
+      for (let e = start; e && e !== document.body && e !== document.documentElement; e = parentOf(e)) {
+        const cs = styleOf(e);
+        if (cs.visibility === 'hidden' || parseFloat(cs.opacity) < 0.05) continue;
+        const name = tag(e);
+        const media = MEDIA.has(name);
+        if (isInline(cs) && !media) continue;
+        const c = clipOf(e);
+        const vl = Math.max(0, c.left), vt = Math.max(0, c.top), vr = Math.min(vw, c.right), vb = Math.min(vh, c.bottom);
+        const w = vr - vl, h = vb - vt;
+        if (w < \(minimumSide) || h < \(minimumSide)) continue;
+        if (!media && w * h > \(maximumViewportShare) * vw * vh) break;
+        const role = (e.getAttribute && e.getAttribute('role')) || '';
+        const boxed = drawsBox(cs), text = ownText(e);
+        const part = media || BLOCKS.has(name) || ROLES.has(role) || boxed || text;
+        const box = [c.left, c.top, c.right - c.left, c.bottom - c.top, vl, vt, w, h, c.pinned, name.toLowerCase()];
+        if (!part) {
+          if (!fallback && w >= 40 && h >= 20) fallback = { box, el: e, meant: false, atomic: false };
+          continue;
+        }
+        // A wrapper with the same box as the part inside it adds nothing.
+        if (last && Math.abs(last[0] - box[0]) < 2 && Math.abs(last[1] - box[1]) < 2
+            && Math.abs(last[2] - box[2]) < 2 && Math.abs(last[3] - box[3]) < 2) continue;
+        const small = w * h < \(meaningfulViewportShare) * vw * vh;
+        const tiny = w < 24 && h < 24 && !media && !CONTROLS.has(name);
+        const meant = !tiny && (media || CONTROLS.has(name) || (small && (MEANT.has(name) || MEANT_ROLES.has(role) || boxed || text)));
+        const atomic = media || CONTROLS.has(name) || ATOMIC.has(name) || ATOMIC_ROLES.has(role);
+        found.push({ box, el: e, meant, atomic });
+        last = box;
+        if (found.length >= limit) break;
       }
-      // A wrapper with the same box as the part inside it adds nothing.
-      if (last && Math.abs(last[0] - box[0]) < 2 && Math.abs(last[1] - box[1]) < 2
-          && Math.abs(last[2] - box[2]) < 2 && Math.abs(last[3] - box[3]) < 2) continue;
-      candidates.push(box);
-      last = box;
-      if (candidates.length >= \(maximumLevels)) break;
+      return { found, fallback };
+    };
+    // How far (x, y) is from a part's visible box (0 inside it).
+    const distance = (box) => {
+      const dx = Math.max(box[4] - x, 0, x - (box[4] + box[6]));
+      const dy = Math.max(box[5] - y, 0, y - (box[5] + box[7]));
+      return Math.hypot(dx, dy);
+    };
+    const exact = chainFrom(hitAt(x, y), \(maximumLevels));
+    const inner = exact.found.length ? exact.found[0] : exact.fallback;
+    // Whether `el` is inside `box` (through shadow roots).
+    const within = (el, box) => { for (let e = el; e; e = parentOf(e)) { if (e === box) return true; } return false; };
+    // Forgiving: a meaningful part near the pointer (within `tolerance`) inside what is under it (or anywhere, over
+    // bare page) is outlined instead, so a pointer just past an image, a button or a paragraph (in a card's padding,
+    // a gap between list items, the margin beside a picture) still finds it. Exactly on a part picked as a whole (a
+    // picture, a control, a paragraph, a heading), that part wins.
+    let near = null;
+    if (!inner || !inner.atomic) {
+      const T = \(tolerance);
+      const seen = new Set();
+      for (const r of [T / 2, T]) {
+        for (let k = 0; k < 8; k++) {
+          const a = k * Math.PI / 4;
+          const h = hitAt(x + Math.cos(a) * r, y + Math.sin(a) * r);
+          if (!h || seen.has(h)) continue;
+          seen.add(h);
+          const c = chainFrom(h, 4).found.find((p) => p.meant);
+          if (!c || c.el === (inner && inner.el)) continue;
+          if (inner && !within(c.el, inner.el)) continue;
+          const d = distance(c.box);
+          if (d > T) continue;
+          const area = c.box[6] * c.box[7];
+          if (!near || d < near.d - 0.5 || (Math.abs(d - near.d) <= 0.5 && area < near.area)) near = { el: c.el, d, area };
+        }
+      }
     }
-    if (!candidates.length && fallback) candidates.push(fallback);
+    const chosen = near ? chainFrom(near.el, \(maximumLevels)) : exact;
+    const candidates = chosen.found.map((p) => p.box);
+    if (!candidates.length && chosen.fallback) candidates.push(chosen.fallback.box);
     out.p = candidates;
     return out;
     """
