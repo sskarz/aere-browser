@@ -5076,3 +5076,9 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
   ~/Applications (preferred name first, then any `Aere*.app`), and opens that path; `open -b` is only the fallback.
   Launchers from before v2 are rewritten when the apps load. Lesson: don't hand the choice of app to LaunchServices
   when several copies may share an id; resolve the installed copy yourself and keep the system's choice as a fallback.
+- **#1924 The Capture card cut its new note in the middle.** "The page is too long for one picture,…screens of about 78
+  were captured." hid how many screens were kept: the notice was one 18 pt line with `.byTruncatingMiddle`, sized for
+  "Copied". Fix: the notice wraps (`maximumNumberOfLines = 0`), `preferredSize` measures it at the card's width and the
+  card grows, buttons below it. Lesson: a label that can carry a sentence wraps; middle truncation is for paths and
+  names, never for a sentence whose point is at the end. Test: `partAPageOverTheCapIsCutAndTheNoticeSaysSo` (Light and
+  Dark: wrapped text fits its frame, inside the card, no overlap with the buttons).
