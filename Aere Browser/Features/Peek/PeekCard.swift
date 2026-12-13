@@ -223,14 +223,18 @@ final class PeekSession: TabHost {
     let card: PeekCard
     private(set) var isExpanded = false
     var onRequestClose: (() -> Void)?
-    /// (Beta 26 review) A Peek opened by a plain click in a pinned tab: the sites (registrable domains) of that tab's
-    /// pinned address and page. When the Peek's page heads back to one of them, the pinned tab takes over
-    /// (`onReturnToSource`): a GET is handed over before it is sent (the URL); anything else (a form post the site
-    /// answered with a page) is let through and the pinned tab reloads (nil), as the sign-in is now in the shared
-    /// cookies. Empty for every other Peek.
+    /// (Beta 26 review) A Peek opened by a plain click in a pinned tab on a sign-in link: the sites (registrable
+    /// domains) of that tab's pinned address and page (`PeekSession.signInReturnSites`; empty when the link doesn't
+    /// name the pinned site as where to come back, and for every other Peek). When the Peek's page heads back to one of
+    /// them, the pinned tab takes over (`onReturnToSource`): a GET is handed over before it is sent (the URL); anything
+    /// else (a form post the site answered with a page) is let through and the pinned tab loads its page again (nil),
+    /// as the sign-in is now in the shared cookies. The handler answers false when it couldn't (the pinned tab is
+    /// gone): the Peek then shows the address itself.
     var returnSites: Set<String> = []
-    var onReturnToSource: ((URL?) -> Void)?
+    var onReturnToSource: ((URL?) -> Bool)?
     private(set) var handedBack = false
+    /// The hand-over failed: the Peek goes on as an ordinary one.
+    private var handBackFailed = false
 
     init(tab: BrowserTabHandle, sourceItemID: UUID?) {
         self.tab = tab
@@ -269,27 +273,50 @@ final class PeekSession: TabHost {
 
     func tab(_ tab: BrowserTabHandle, takesMainFrameNavigationTo url: URL, method: String) -> Bool {
         guard tab === self.tab, method == "GET", returnsToSource(url) else { return false }
+        // Handed over already (the card is fading out): a page retrying the way back is stopped, not loaded here.
+        if handedBack { return true }
         handBack(url)
         return true
     }
 
     func tabDidCommitNavigation(_ tab: BrowserTabHandle) {
-        guard tab === self.tab, let url = tab.state.url, returnsToSource(url) else { return }
+        guard tab === self.tab, !handedBack, let url = tab.state.url, returnsToSource(url) else { return }
         handBack(nil)
     }
 
     private func returnsToSource(_ url: URL) -> Bool {
-        guard !isExpanded, !handedBack, onReturnToSource != nil, !returnSites.isEmpty,
+        guard !isExpanded, !handBackFailed, onReturnToSource != nil, !returnSites.isEmpty,
               ["http", "https"].contains(url.scheme?.lowercased() ?? ""), let host = url.host(), !host.isEmpty else {
             return false
         }
         return returnSites.contains(SiteIdentity.site(ofHost: host))
     }
 
+    /// (Beta 26 review) The pinned tab's sites a Peek of `link` hands back to: only when `link` is a sign-in start that
+    /// names one of them as where to come back (a query value that is an address on that site, as OAuth's
+    /// `redirect_uri` or a `return_to` does), and never the link's own site. A pinned Gmail tab's Peek of an article
+    /// whose "Sign in with Google" goes to accounts.google.com is therefore left alone.
+    nonisolated static func signInReturnSites(link: URL, pinnedPages: [URL?]) -> Set<String> {
+        func site(_ url: URL?) -> String? {
+            guard let url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""), let host = url.host(),
+                  !host.isEmpty else { return nil }
+            return SiteIdentity.site(ofHost: host)
+        }
+        var sites = Set(pinnedPages.compactMap(site))
+        if let own = site(link) { sites.remove(own) }
+        let named = URLComponents(url: link, resolvingAgainstBaseURL: false)?.queryItems?
+            .compactMap { $0.value.flatMap(URL.init(string:)).flatMap(site) } ?? []
+        return sites.intersection(named)
+    }
+
     /// After WebKit has its answer (never tear the Peek down inside its own navigation callback).
     private func handBack(_ url: URL?) {
         handedBack = true
         let handler = onReturnToSource
-        DispatchQueue.main.async { handler?(url) }
+        DispatchQueue.main.async { [weak self] in
+            guard handler?(url) != true, let self else { return }
+            self.handBackFailed = true
+            if let url { self.tab.load(url) }
+        }
     }
 }

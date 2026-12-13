@@ -222,7 +222,8 @@ extension PeekLittleArcE2ETests {
             return .html("""
             <!doctype html><html><head><meta charset="utf-8"><title>App \(signedIn ? "signed in" : "signed out")</title>
             <style>a { display: block; margin: 8px; padding: 12px; font-size: 18px; }</style></head>
-            <body><a id="signin" href="\(provider)">Sign in with Fixture</a></body></html>
+            <body><a id="signin" href="\(provider)?client=app&amp;redirect_uri=\(appBase)/signin/callback">Sign in with Fixture</a>
+            <a id="plain" href="\(provider)">The provider's home page</a></body></html>
             """)
         }
         fixtureServer.registerRoute("/signin/provider") { _ in
@@ -307,6 +308,20 @@ extension PeekLittleArcE2ETests {
         XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/signin/formpost"), 1, "the form is sent once")
         XCTAssertEqual(browser.pinnedTabSignInReturns, 2)
 
+        // A pinned-tab Peek of a link that doesn't say to come back here (not a sign-in start) is an ordinary Peek.
+        _ = try await web.evaluateJavaScript(clearCookie)
+        try await clickElement("#plain", in: web)
+        let plainPeek = await waitUntil { browser.peek != nil }
+        XCTAssertTrue(plainPeek)
+        let plain = try XCTUnwrap(browser.peek)
+        _ = await waitForLoad(of: plain.tab, title: "Provider")
+        try await clickElement("#authorize", in: try webView(of: plain.tab))
+        let plainStayed = await waitForLoad(of: plain.tab, title: "App signed in")
+        XCTAssertTrue(plainStayed, "a Peek that isn't a sign-in start keeps its page")
+        XCTAssertTrue(browser.peek === plain)
+        XCTAssertEqual(browser.pinnedTabSignInReturns, 2)
+        browser.dismissOverlay()
+
         // A ⇧-click Peek (not from the pinned-tab rule) is left alone: going back to the site stays in the Peek.
         _ = try await web.evaluateJavaScript(clearCookie)
         try await clickElement("#signin", in: web, modifiers: .shift)
@@ -322,5 +337,23 @@ extension PeekLittleArcE2ETests {
         XCTAssertEqual(browser.pinnedTabSignInReturns, 2)
         browser.dismissOverlay()
         XCTAssertFalse(NSApp.isActive)
+    }
+
+    /// (Beta 26 review) Which Peeks hand a way back to the pinned tab: only a sign-in start that names the pinned site as
+    /// where to come back, never the link's own site.
+    func testSignInReturnSitesNeedTheLinkToNameThePinnedSite() {
+        func sites(_ link: String, _ pages: [String]) -> Set<String> {
+            PeekSession.signInReturnSites(link: URL(string: link)!, pinnedPages: pages.map { URL(string: $0) })
+        }
+        XCTAssertEqual(sites("https://github.com/login/oauth/authorize?client_id=1&redirect_uri=https%3A%2F%2Fapp.example.com%2Fcb",
+                             ["https://app.example.com/", "https://app.example.com/board"]), ["example.com"])
+        XCTAssertEqual(sites("https://idp.example.org/login?return_to=https://www.example.com/x", ["https://example.com/"]),
+                         ["example.com"])
+        XCTAssertTrue(sites("https://news.example.org/article", ["https://mail.google.com/"]).isEmpty,
+                      "an article is not a sign-in start")
+        XCTAssertTrue(sites("https://accounts.google.com/o/oauth2/auth?redirect_uri=https://news.example.org/cb",
+                            ["https://mail.google.com/"]).isEmpty, "a sign-in for another site is not this tab's")
+        XCTAssertTrue(sites("https://example.com/x?next=https://example.com/y", ["https://example.com/"]).isEmpty,
+                      "never the link's own site")
     }
 }

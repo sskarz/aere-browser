@@ -2933,12 +2933,11 @@ final class Workspace {
         return origins
     }
 
-    /// Saves `importedFolderOrigins`, forgetting folders that are gone (deleted, or their Space or profile was).
+    /// Saves `importedFolderOrigins`. Folders that are gone are forgotten at the next launch only (an undone delete
+    /// brings a folder back with the same id, and with it its origin).
     private func saveFolderOrigins() {
-        let live = importedFolderOrigins.filter { items[$0.key]?.kind == .folder }
-        importedFolderOrigins = live
         guard !isIncognito else { return }
-        let raw = Dictionary(uniqueKeysWithValues: live.map { ($0.key.uuidString, $0.value) })
+        let raw = Dictionary(uniqueKeysWithValues: importedFolderOrigins.map { ($0.key.uuidString, $0.value) })
         let json = raw.isEmpty ? nil : (try? JSONEncoder().encode(raw)).flatMap { String(data: $0, encoding: .utf8) }
         store?.setMeta(Self.importedFoldersMetaKey, json)
     }

@@ -5256,10 +5256,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
   same-named entries. Lesson: reuse what you made by the id you recorded, never by a name anybody can also choose.
 - **#1982 A sign-in from a pinned tab finished inside Peek.** The pinned-tab rule sends a plain cross-site click to
   Peek; a "Sign in with …" flow then redirected back to the pinned site inside the Peek, so the pinned tab stayed
-  signed out. Fix: a Peek opened by that rule remembers the pinned tab's sites (`PeekSession.returnSites`); a main-frame
+  signed out. Fix: a Peek opened by that rule for a sign-in start (the link names the pinned site as where to come back, e.g.
+  `redirect_uri`; `PeekSession.signInReturnSites`, so a Peek of an unrelated page whose own "Sign in with Google" goes
+  to the pinned Gmail tab's site is never taken) remembers the pinned tab's sites; a main-frame
   GET back to one of them is cancelled before it is sent and loaded in the pinned tab
-  (`TabHost.tab(_:takesMainFrameNavigationTo:method:)`), a POST answered with a page reloads the pinned tab after its
-  commit; the Peek closes and the tab is selected. Handing over at the policy decision, not after commit, keeps a
+  (`TabHost.tab(_:takesMainFrameNavigationTo:method:)`), a POST answered with a page makes the pinned tab load its
+  page again (a GET, not a reload) after the commit; the Peek closes and the tab is selected. Handing over at the policy decision, not after commit, keeps a
   one-time code from being sent twice. Lesson: when you divert where a navigation starts, follow it to where it ends.
 - **#1983 A copy-remake failure blamed git and said "couldn't" twice.** Remake-only failures were thrown as
   `Failure.git(...)`, whose description is "Git couldn't make the copy: …", and the pane prefixed "Couldn't make this

@@ -47,7 +47,7 @@ nonisolated enum AgentWorktrees {
         case .needsDeveloperTools?:
             message = "This chat's own copy needs Apple's developer tools to be made again, so the chat starts without it."
         case .noCommits?:
-            message = "This chat's project is gone or has no commits, so the chat starts without its own copy."
+            message = "This chat's project folder is gone or has nothing to copy yet, so the chat starts without its own copy."
         case .cannotRemakeHere?:
             message = "This chat's own copy can't go back where it was, so the chat starts without it."
         case .remakeInProgress?:
