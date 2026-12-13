@@ -141,7 +141,7 @@ public actor ACPClient: AgentChatClient {
     }
 
     public func newSession(_ options: AgentChatSessionOptions) async throws -> String {
-        guard info != nil else { throw AgentChatError.protocolError("start() first.") }
+        guard info != nil else { throw AgentChatError.notReady("The agent hasn't started yet.") }
         let cwd = (options.projectFolder ?? launch.workingDirectory)?.path ?? FileManager.default.temporaryDirectory.path
         let params: [String: Any] = ["cwd": cwd, "mcpServers": [Self.mcpEntry(options.mcpServer)]]
         let answer = try await sessionCall("session/new", params)
@@ -181,7 +181,7 @@ public actor ACPClient: AgentChatClient {
     // MARK: Session history
 
     public func listSessions(cursor: String?) async throws -> AgentChatSessionPage {
-        guard let info else { throw AgentChatError.protocolError("start() first.") }
+        guard let info else { throw AgentChatError.notReady("The agent hasn't started yet.") }
         guard info.canListSessions else { throw AgentChatError.protocolError("This agent can't list its sessions.") }
         // No `cwd` filter: every session the agent knows, wherever it ran.
         var params: [String: Any] = [:]
@@ -202,7 +202,7 @@ public actor ACPClient: AgentChatClient {
     }
 
     public func loadSession(_ id: String, cwd: String?, options: AgentChatSessionOptions) async throws -> String {
-        guard let info else { throw AgentChatError.protocolError("start() first.") }
+        guard let info else { throw AgentChatError.notReady("The agent hasn't started yet.") }
         guard info.canLoadSessions else { throw AgentChatError.protocolError("This agent can't load its sessions.") }
         guard sessionID == nil else { throw AgentChatError.protocolError("This chat already has a session.") }
         guard !id.isEmpty else { throw AgentChatError.protocolError("No session to load.") }
@@ -250,7 +250,7 @@ public actor ACPClient: AgentChatClient {
     }
 
     public func setConfigOption(_ configID: String, value: String) async throws -> [AgentChatConfigOption] {
-        guard let sessionID else { throw AgentChatError.protocolError("No session yet.") }
+        guard let sessionID else { throw AgentChatError.notReady("The chat hasn't started yet.") }
         guard let option = configOptions.first(where: { $0.id == configID }) else {
             throw AgentChatError.protocolError("The agent has no setting called \(configID).")
         }
@@ -306,8 +306,8 @@ public actor ACPClient: AgentChatClient {
     public nonisolated var sendsTurnEnded: Bool { true }
 
     public func prompt(_ content: [AgentChatContent]) async throws -> AgentChatStopReason {
-        guard let sessionID, let info else { throw AgentChatError.protocolError("No session yet.") }
-        guard !turnRunning else { throw AgentChatError.protocolError("The agent is still answering.") }
+        guard let sessionID, let info else { throw AgentChatError.notReady("The chat hasn't started yet.") }
+        guard !turnRunning else { throw AgentChatError.notReady("It's still answering. Wait for it to finish, or press Stop.") }
         turnRunning = true
         defer { turnRunning = false }
         let blocks = content.map { Self.block($0, embedded: info.acceptsEmbeddedContext, images: info.acceptsImages) }

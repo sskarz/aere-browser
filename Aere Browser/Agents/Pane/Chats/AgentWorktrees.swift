@@ -166,22 +166,50 @@ nonisolated enum AgentWorktrees {
 
     // MARK: Making a copy
 
+    /// Copies being made again right now (paths).
+    private static let remaking = OSAllocatedUnfairLock<Set<String>>(initialState: [])
+
     /// Makes the copy of `project` (a git project's top folder) for a chat with `agent`: a new branch `aere/<agent>-<4
     /// hex>` from the project's current commit, checked out in `root/<project>-<hash>/<agent>-<4 hex>`.
-    static func makeCopy(of project: URL, agent: String) async throws -> AgentChatWorkplace {
+    /// (Playtest) `at`: a removed copy of a reopened chat, made again at the same path (one of Aere's copies that isn't
+    /// there): on its old branch `aere/<folder name>` when that is still in the project (its commits with it), else on a
+    /// new branch of that name from the project's current commit.
+    static func makeCopy(of project: URL, agent: String, at remake: URL? = nil) async throws -> AgentChatWorkplace {
         let head: String
         do {
             head = try await git(["rev-parse", "--verify", "HEAD"], in: project, timeout: 10)
         } catch Failure.git(_) {
             throw Failure.noCommits
         }
-        let projectName = slug(project.lastPathComponent, fallback: "project")
-        let holder = root.appendingPathComponent("\(projectName)-\(shortHash(project.standardizedFileURL.path))", isDirectory: true)
-        try FileManager.default.createDirectory(at: holder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let base = slug(agent, fallback: "agent")
         var name = ""
         var branch = ""
-        for _ in 0..<8 {
+        var reusesBranch = false
+        let holder: URL
+        if let remake {
+            let copy = remake.standardizedFileURL
+            guard isAereCopy(copy), isAereCopy(copy.deletingLastPathComponent()), !FileManager.default.fileExists(atPath: copy.path)
+            else { throw Failure.git("the chat's copy can't be made again there.") }
+            // (Review) One remake per folder at a time: a second reopen of the same chat never cleans up the first's copy.
+            guard remaking.withLock({ $0.insert(copy.path).inserted }) else {
+                throw Failure.git("that chat's copy is being made again in another chat.")
+            }
+        }
+        defer { if let remake { _ = remaking.withLock { $0.remove(remake.standardizedFileURL.path) } } }
+        if let remake {
+            let copy = remake.standardizedFileURL
+            // (Review) A copy folder deleted by hand is still listed by git: forget that one entry (only that path).
+            _ = try? await git(["worktree", "remove", "--force", copy.path], in: project, timeout: 30)
+            holder = copy.deletingLastPathComponent()
+            name = copy.lastPathComponent
+            branch = "aere/\(slug(name, fallback: "copy"))"
+            reusesBranch = (try? await git(["rev-parse", "--verify", "--quiet", "refs/heads/\(branch)"], in: project, timeout: 10)) != nil
+        } else {
+            let projectName = slug(project.lastPathComponent, fallback: "project")
+            holder = root.appendingPathComponent("\(projectName)-\(shortHash(project.standardizedFileURL.path))", isDirectory: true)
+        }
+        try FileManager.default.createDirectory(at: holder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let base = slug(agent, fallback: "agent")
+        for _ in 0..<8 where remake == nil {
             name = "\(base)-\(String(format: "%04x", UInt16.random(in: 0...UInt16.max)))"
             branch = "aere/\(name)"
             let taken = (try? await git(["rev-parse", "--verify", "--quiet", "refs/heads/\(branch)"], in: project, timeout: 10)) != nil
@@ -190,7 +218,8 @@ nonisolated enum AgentWorktrees {
         let copy = holder.appendingPathComponent(name, isDirectory: true)
         // A big project takes a while to check out (aere-browser: a few seconds).
         do {
-            _ = try await git(["worktree", "add", "-b", branch, copy.path, head], in: project, timeout: 180)
+            let arguments = reusesBranch ? ["worktree", "add", copy.path, branch] : ["worktree", "add", "-b", branch, copy.path, head]
+            _ = try await git(arguments, in: project, timeout: 180)
         } catch {
             // (Review) A failed or timed-out checkout leaves nothing behind: its folder, its worktree entry, and the
             // branch (which can't have commits of its own yet).
@@ -199,7 +228,8 @@ nonisolated enum AgentWorktrees {
                 try? FileManager.default.removeItem(at: copy)
                 await forgetEntry(of: copy, in: project)
             }
-            if let tip = try? await git(["rev-parse", "--verify", "--quiet", "refs/heads/\(branch)"], in: project, timeout: 10),
+            if !reusesBranch,
+               let tip = try? await git(["rev-parse", "--verify", "--quiet", "refs/heads/\(branch)"], in: project, timeout: 10),
                tip == head {
                 _ = try? await git(["branch", "-D", branch], in: project, timeout: 10)
             }

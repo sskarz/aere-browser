@@ -540,6 +540,7 @@ final class AereAppController {
 
     /// Saves and closes everything (app quit).
     func prepareForTermination() {
+        endAgentsForTermination()
         // (M14) Notes typed in the last half second are saved before the store closes.
         for controller in browserControllers { controller.flushNoteEdits() }
         saveWindowSession()
@@ -553,6 +554,12 @@ final class AereAppController {
         PrivacyReportRecorder.shared.flush()
         SystemServices.willClose(self)
         store?.close()
+    }
+
+    /// (Playtest) Every agent program the pane started (and the tools it runs, its process group) ends with Aere. Windows
+    /// get no `windowWillClose` on quit, so their chats never end on their own. Synchronous, at most about half a second.
+    func endAgentsForTermination() {
+        AgentPaneFeature.endAgentsForQuit()
     }
 
     // MARK: Window restore (M9)

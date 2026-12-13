@@ -772,7 +772,17 @@ final class AgentPaneController {
     }
 
     /// A reopened session works where it ran: its folder when that is a real one (not an Aere chat's temporary folder).
+    /// (Playtest) A chat's own copy that was removed when it closed is made again at the same path (the agent keeps the
+    /// session under that folder: anywhere else Claude Code answers "Resource not found").
     static func workplace(forResumedFolder cwd: String?) -> AgentChatWorkplace {
+        if let cwd, cwd.hasPrefix("/"), !AgentWorkplaceMemory.isFolder(cwd) {
+            let copy = URL(fileURLWithPath: cwd, isDirectory: true).standardizedFileURL
+            guard AgentWorktrees.isAereCopy(copy), !FileManager.default.fileExists(atPath: copy.path),
+                  let project = AgentWorkplaceMemory.project(ofCopy: copy) else { return .none }
+            var place = AgentChatWorkplace.ownCopy(of: project)
+            place.remakeCopyAt = copy
+            return place
+        }
         guard let cwd, AgentWorkplaceMemory.isFolder(cwd) else { return .none }
         let url = URL(fileURLWithPath: cwd, isDirectory: true)
         if AgentChatResumeFolder.isAereChatFolder(url.standardizedFileURL) { return .none }
@@ -974,6 +984,9 @@ final class AgentPaneController {
         // (Review) The copy is cleaned up even when this window is gone by the time git answers (window close);
         // only the notices and the test lists need the window.
         Task { [weak self] in
+            // (Playtest) The agent ends first (SIGKILL after 2 s): a tool still writing as it closes can't change the
+            // copy after it was found clean.
+            await chat.waitForAgentToEnd(within: AgentChatProcess.terminateGraceSeconds + 1)
             let state = await AgentWorktrees.state(of: workplace)
             guard state.exists else { return }
             var delete = !state.hasUncommittedChanges
@@ -1852,7 +1865,7 @@ final class AgentPaneController {
                     self.historyPage = page
                 }
             } else if let failure {
-                self.historyError = "Couldn't get the chats: \(AgentPaneChat.describe(failure))"
+                self.historyError = "Couldn't get the chats: \(AgentPaneChat.describe(failure, agent: chat.choice.displayName))"
             }
             if self.openMenuName == "history" { self.reopenMenu("history") }
         }
@@ -1883,6 +1896,12 @@ enum AgentPaneFeature {
     private static var observer: NSObjectProtocol?
     /// Under the XCTest host the monitor's Expand / Take over open the pane only when this is set.
     static var routesExpandUnderTests = false
+
+    /// (Playtest) Aere quits: every agent program (pane chats, sign-ins) and its process group end now, synchronously
+    /// (`AgentChatProcess.endAllNow`). Copies left behind are tidied at the next launch.
+    static func endAgentsForQuit() {
+        AgentChatProcess.endAllNow(grace: 0.5)
+    }
 
     /// Called once from `AgentSessionsFeature.install()`: one settings observer, no work while Agents is off.
     static func install() {

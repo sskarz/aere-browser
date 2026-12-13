@@ -393,11 +393,17 @@ nonisolated public enum AgentChatEvent: Sendable, Equatable {
 nonisolated public enum AgentChatError: Error, Sendable, Equatable {
     case launchFailed(String)
     case notSignedIn(String)
-    /// Aere couldn't make sense of the agent's answer (or the agent didn't answer in time).
+    /// Aere couldn't make sense of the agent's answer.
     case protocolError(String)
     /// The agent itself reported this error (one line, already cleaned), e.g. a model its account can't use.
     case agentError(String)
     case closed
+    /// (Playtest) The agent didn't answer `method` in time. The method is for logs only; people see
+    /// "<Agent> didn't answer in time."
+    case timedOut(String)
+    /// (Playtest) The chat can't do that in its current state (not started, a turn still running): one plain sentence,
+    /// shown as it is.
+    case notReady(String)
 }
 
 /// One chat with one agent program. Implementations are actors (or otherwise thread-safe); every call may be made

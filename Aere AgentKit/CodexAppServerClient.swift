@@ -198,7 +198,7 @@ public actor CodexAppServerClient: AgentChatClient {
     // MARK: Session history
 
     public func listSessions(cursor: String?) async throws -> AgentChatSessionPage {
-        guard started, !closed else { throw AgentChatError.protocolError("start() first.") }
+        guard started, !closed else { throw AgentChatError.notReady("The agent hasn't started yet.") }
         // No folder filter: every thread Codex lists, newest activity first.
         var params: [String: Any] = ["limit": Self.listPageSize, "sortKey": "updated_at"]
         if let cursor, !cursor.isEmpty { params["cursor"] = cursor }
@@ -225,7 +225,7 @@ public actor CodexAppServerClient: AgentChatClient {
     public nonisolated static let maxReplayItems = 2_000
 
     public func loadSession(_ id: String, cwd: String?, options: AgentChatSessionOptions) async throws -> String {
-        guard started, !closed else { throw AgentChatError.protocolError("start() first.") }
+        guard started, !closed else { throw AgentChatError.notReady("The agent hasn't started yet.") }
         guard threadID == nil else { throw AgentChatError.protocolError("This chat already has a thread.") }
         guard !id.isEmpty else { throw AgentChatError.protocolError("No thread to resume.") }
         var params = Self.threadParams(options)
@@ -388,7 +388,7 @@ public actor CodexAppServerClient: AgentChatClient {
     }
 
     public func setConfigOption(_ id: String, value: String) async throws -> [AgentChatConfigOption] {
-        guard threadID != nil else { throw AgentChatError.protocolError("No session yet.") }
+        guard threadID != nil else { throw AgentChatError.notReady("The chat hasn't started yet.") }
         switch id {
         case Self.modelOptionID:
             guard models.contains(where: { $0.id == value }) else { throw AgentChatError.protocolError("\(value) isn't a Codex model here.") }
@@ -423,8 +423,8 @@ public actor CodexAppServerClient: AgentChatClient {
     public nonisolated var sendsTurnEnded: Bool { true }
 
     public func prompt(_ content: [AgentChatContent]) async throws -> AgentChatStopReason {
-        guard let threadID else { throw AgentChatError.protocolError("No session yet.") }
-        guard activeTurn == nil else { throw AgentChatError.protocolError("The agent is still answering.") }
+        guard let threadID else { throw AgentChatError.notReady("The chat hasn't started yet.") }
+        guard activeTurn == nil else { throw AgentChatError.notReady("It's still answering. Wait for it to finish, or press Stop.") }
         let turn = Turn()
         activeTurn = turn
         defer { activeTurn = nil }

@@ -36,6 +36,9 @@ nonisolated struct AgentChatWorkplace: Codable, Equatable, Sendable {
     var branch: String?
     /// `.ownCopy`: the commit the copy started from (tells whether its branch has work of its own).
     var baseCommit: String?
+    /// (Playtest) `.ownCopy` of a reopened chat whose copy was removed: the copy is made again at this path (the agent
+    /// keeps the session under the folder it ran in, so it reopens only there).
+    var remakeCopyAt: URL?
 
     static let none = AgentChatWorkplace(mode: .none)
 
@@ -115,7 +118,30 @@ enum AgentWorkplaceMemory {
     }
 
     static func resetForTests() {
-        for key in [folderKey, modeKey, recentKey] { AereSettings.shared.defaults.removeObject(forKey: key) }
+        for key in [folderKey, modeKey, recentKey, copyProjectsKey] { AereSettings.shared.defaults.removeObject(forKey: key) }
+    }
+
+    // MARK: Copies' projects (Playtest)
+
+    static let copyProjectsKey = "aere.agentPane.copyProjects"
+    static let maxCopyProjects = 50
+
+    /// Notes which project a copy was made of (paths only, the newest 50), so a chat reopened after its copy was removed
+    /// can have it made again.
+    static func rememberCopy(_ copy: URL, of project: URL) {
+        let defaults = AereSettings.shared.defaults
+        let path = copy.standardizedFileURL.path
+        var list = (defaults.array(forKey: copyProjectsKey) as? [[String]] ?? []).filter { $0.count == 2 && $0[0] != path }
+        list.insert([path, project.standardizedFileURL.path], at: 0)
+        defaults.set(Array(list.prefix(maxCopyProjects)), forKey: copyProjectsKey)
+    }
+
+    /// The project `copy` was made of, when it is known and still there.
+    static func project(ofCopy copy: URL) -> URL? {
+        let path = copy.standardizedFileURL.path
+        let list = AereSettings.shared.defaults.array(forKey: copyProjectsKey) as? [[String]] ?? []
+        guard let project = list.first(where: { $0.count == 2 && $0[0] == path })?[1], isFolder(project) else { return nil }
+        return URL(fileURLWithPath: project, isDirectory: true).standardizedFileURL
     }
 
     nonisolated static func isFolder(_ path: String) -> Bool {

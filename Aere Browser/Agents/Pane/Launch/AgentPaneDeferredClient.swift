@@ -99,12 +99,12 @@ nonisolated final class AgentPaneDeferredClient: AgentChatClient, @unchecked Sen
     }
 
     func newSession(_ options: AgentChatSessionOptions) async throws -> String {
-        guard let client = current else { throw AgentChatError.protocolError("start() first.") }
+        guard let client = current else { throw AgentChatError.notReady("The agent hasn't started yet.") }
         return try await client.newSession(options)
     }
 
     func prompt(_ content: [AgentChatContent]) async throws -> AgentChatStopReason {
-        guard let client = current else { throw AgentChatError.protocolError("start() first.") }
+        guard let client = current else { throw AgentChatError.notReady("The agent hasn't started yet.") }
         return try await client.prompt(content)
     }
 
@@ -117,17 +117,17 @@ nonisolated final class AgentPaneDeferredClient: AgentChatClient, @unchecked Sen
     }
 
     func setConfigOption(_ id: String, value: String) async throws -> [AgentChatConfigOption] {
-        guard let client = current else { throw AgentChatError.protocolError("start() first.") }
+        guard let client = current else { throw AgentChatError.notReady("The agent hasn't started yet.") }
         return try await client.setConfigOption(id, value: value)
     }
 
     func listSessions(cursor: String?) async throws -> AgentChatSessionPage {
-        guard let client = current else { throw AgentChatError.protocolError("start() first.") }
+        guard let client = current else { throw AgentChatError.notReady("The agent hasn't started yet.") }
         return try await client.listSessions(cursor: cursor)
     }
 
     func loadSession(_ id: String, cwd: String?, options: AgentChatSessionOptions) async throws -> String {
-        guard let client = current else { throw AgentChatError.protocolError("start() first.") }
+        guard let client = current else { throw AgentChatError.notReady("The agent hasn't started yet.") }
         // (Session history) An Aere chat's temporary folder that is gone is made again for the reopened session
         // (`AgentChatResumeFolder`); like the chat's own temporary folder it is removed when this chat closes.
         let remade = cwd.map { URL(fileURLWithPath: $0, isDirectory: true).standardizedFileURL }.flatMap { folder in

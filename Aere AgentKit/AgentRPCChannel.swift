@@ -119,7 +119,7 @@ nonisolated public final class AgentRPCChannel: @unchecked Sendable {
     // MARK: Requests
 
     /// Sends a request and waits for `complete(id:…)`. `timeout` nil = no limit (a prompt). Throws `AgentRPCError`
-    /// for an error answer, `AgentChatError.closed` when the program ended, `.protocolError` on a timeout.
+    /// for an error answer, `AgentChatError.closed` when the program ended, `.timedOut(method)` on a timeout.
     public func request(_ method: String, _ params: [String: Any], timeout: TimeInterval?) async throws -> AgentJSON? {
         let id: Int = lock.withLock { defer { nextID += 1 }; return nextID }
         var message: [String: Any] = ["id": id, "method": method, "params": params]
@@ -135,7 +135,7 @@ nonisolated public final class AgentRPCChannel: @unchecked Sendable {
                 timer = Task { [weak self] in
                     try? await Task.sleep(for: .seconds(timeout))
                     guard !Task.isCancelled else { return }
-                    self?.complete(id: id, result: nil, error: AgentChatError.protocolError("\(method) took longer than \(Int(timeout)) s."))
+                    self?.complete(id: id, result: nil, error: AgentChatError.timedOut(method))
                 }
             }
             if !process.send(line: line) {
