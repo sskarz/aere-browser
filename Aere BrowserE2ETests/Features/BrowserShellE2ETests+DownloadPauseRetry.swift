@@ -105,6 +105,11 @@ extension BrowserShellE2ETests {
         try await pressDownloadControl("aere.downloadPauseButton.slow.bin", in: window)
         let pausedAgain = await waitUntil(timeout: 8) { item.status == .paused && item.partialFile != nil }
         XCTAssertTrue(pausedAgain)
+        // What arrived since the Resume is added to the kept bytes first (the hidden `.rest.partial` goes when it's done).
+        let joined = await waitUntil(timeout: 5) {
+            self.hiddenPartials(in: folder).count == 1 && item.restFile == nil
+        }
+        XCTAssertTrue(joined, "The rest is added to the kept bytes: \(self.hiddenPartials(in: folder))")
         XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
         // (#1802) A resumed download's own resume data counts the first part twice: the second Resume asks for exactly
         // the bytes after those kept on disk instead.
