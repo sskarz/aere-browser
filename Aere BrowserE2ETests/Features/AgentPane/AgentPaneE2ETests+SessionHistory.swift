@@ -56,8 +56,8 @@ extension AgentPaneE2ETests {
     }
 
     /// A started chat (closed when the test ends).
-    private func startHistoryChat(codex: Bool, resume: AgentPaneResume? = nil) async throws -> AgentPaneChat {
-        let chat = AgentPaneChat(choice: historyChoice(codex: codex), resume: resume)
+    private func startHistoryChat(codex: Bool, resume: AgentPaneResume? = nil, lastChat: Bool = false) async throws -> AgentPaneChat {
+        let chat = AgentPaneChat(choice: historyChoice(codex: codex), resume: resume, resumeIsLastChat: lastChat)
         addTeardownBlock { MainActor.assumeIsolated { chat.close() } }
         await chat.start()
         XCTAssertEqual(chat.phase, .ready, "the chat started: \(historyRows(chat))")
@@ -128,14 +128,13 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(chat.canListSessions)
         let id = try XCTUnwrap(chat.agentSessionID, "the agent's own session id is kept")
         XCTAssertNotEqual(id, "term-1")
-        var last = try XCTUnwrap(AgentPaneLastChat.load(), "the chat is remembered as soon as it has a session")
+        XCTAssertNil(AgentPaneLastChat.load(), "an empty chat isn't remembered (the agent hasn't written it yet)")
+
+        await historySend(chat, "stream please", expect: "Hello, world")
+        let last = try XCTUnwrap(AgentPaneLastChat.load(), "remembered with its first message")
         XCTAssertEqual(last.kind, .claude)
         XCTAssertEqual(last.sessionID, id)
         XCTAssertEqual(last.cwd, scratch.folder.path, "the folder the session runs in (needed to reopen it)")
-        XCTAssertNil(last.title)
-
-        await historySend(chat, "stream please", expect: "Hello, world")
-        last = try XCTUnwrap(AgentPaneLastChat.load())
         XCTAssertEqual(last.title, "stream please", "the first message names the chat")
 
         // Every session the agent keeps, newest first, one per page here (the agent's own paging).
@@ -230,9 +229,66 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(historyRows(chat), ["notice: Couldn't reopen that chat: Session not found: missing. This is a new one."])
         let id = try XCTUnwrap(chat.agentSessionID)
         XCTAssertNotEqual(id, "missing")
-        XCTAssertEqual(AgentPaneLastChat.load()?.sessionID, id, "the new session is the last chat now")
-        XCTAssertNil(AgentPaneLastChat.load()?.title, "the old title doesn't carry over")
+        XCTAssertNil(AgentPaneLastChat.load(), "the new session is remembered only with its first message")
         await historySend(chat, "stream", expect: "Hello, world")
+        XCTAssertEqual(AgentPaneLastChat.load()?.sessionID, id, "the new session is the last chat now")
+        XCTAssertEqual(AgentPaneLastChat.load()?.title, "stream", "the old title doesn't carry over")
+    }
+
+    /// (Bug 2026-12-13, "Couldn't reopen that chat: Resource not found") Claude Code writes a session only with its
+    /// first prompt, but the pane remembered every new session at once: opening the pane, closing it without a message
+    /// and opening it again tried to reopen a session that never existed. Now only a chat with a message is remembered.
+    func testAnEmptyChatIsNotRememberedAndTheLastRealOneStillReopens() async throws {
+        let scratch = try makeScratch()
+        let store = try writeHistory([], scratch: scratch)
+        try await historySetup(codex: false, ["--sessions", store, "--lazy-sessions"], scratch: scratch)
+
+        let talked = try await startHistoryChat(codex: false)
+        await historySend(talked, "stream", expect: "Hello, world")
+        let id = try XCTUnwrap(talked.agentSessionID)
+        XCTAssertEqual(AgentPaneLastChat.load()?.sessionID, id)
+        talked.close()
+
+        // A new chat that never gets a message isn't written by the agent: the last chat stays the one that was.
+        let empty = try await startHistoryChat(codex: false)
+        let emptyID = try XCTUnwrap(empty.agentSessionID)
+        XCTAssertNotEqual(emptyID, id)
+        empty.close()
+        XCTAssertFalse(try readHistory(store).contains { ($0["id"] as? String) == emptyID }, "the agent never wrote it")
+        let last = try XCTUnwrap(AgentPaneLastChat.load())
+        XCTAssertEqual(last.sessionID, id)
+
+        // Opening the pane again reopens it, with no notice.
+        let back = try await startHistoryChat(codex: false, resume: last.resume, lastChat: true)
+        XCTAssertEqual(back.agentSessionID, id)
+        XCTAssertEqual(historyRows(back), ["user: stream", "agent: Hello, world"], "its transcript, no notice")
+    }
+
+    /// A saved last chat that can't be reopened any more (deleted, or saved by an older Aere before the agent wrote
+    /// it) quietly becomes a new chat: no red notice, and it is forgotten so it isn't tried again.
+    func testAStaleLastChatQuietlyStartsANewOneAndIsForgotten() async throws {
+        let scratch = try makeScratch()
+        let store = try writeHistory([], scratch: scratch)
+        try await historySetup(codex: false, ["--sessions", store, "--lazy-sessions"], scratch: scratch)
+        let stale = AgentPaneLastChat(kind: .claude, sessionID: "never-written", cwd: scratch.folder.path, title: nil)
+        AgentPaneLastChat.save(stale)
+
+        let chat = try await startHistoryChat(codex: false, resume: stale.resume, lastChat: true)
+        XCTAssertEqual(historyRows(chat), [], "no notice: just a new chat")
+        let id = try XCTUnwrap(chat.agentSessionID)
+        XCTAssertNotEqual(id, "never-written")
+        XCTAssertNil(AgentPaneLastChat.load(), "the stale chat is forgotten")
+        await historySend(chat, "stream", expect: "Hello, world")
+        XCTAssertEqual(AgentPaneLastChat.load()?.sessionID, id)
+    }
+
+    func testAStaleLastChatOfAnAgentWithoutHistoryIsForgottenQuietly() async throws {
+        let scratch = try makeScratch()
+        try await historySetup(codex: false, ["--no-history"], scratch: scratch)
+        AgentPaneLastChat.save(AgentPaneLastChat(kind: .claude, sessionID: "sess-1", cwd: nil, title: nil))
+        let chat = try await startHistoryChat(codex: false, resume: AgentPaneResume(id: "sess-1", cwd: nil, title: nil), lastChat: true)
+        XCTAssertEqual(historyRows(chat), [])
+        XCTAssertNil(AgentPaneLastChat.load())
     }
 
     func testACPAgentWithoutHistoryStartsANewChat() async throws {
@@ -321,7 +377,8 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(historyRows(chat), ["notice: Couldn't reopen that chat: no rollout found for thread id thr-gone. This is a new one."])
         let id = try XCTUnwrap(chat.agentSessionID)
         XCTAssertNotEqual(id, "thr-gone")
-        XCTAssertEqual(AgentPaneLastChat.load()?.sessionID, id)
+        XCTAssertNil(AgentPaneLastChat.load(), "remembered only with its first message")
         await historySend(chat, "stream", expect: "Hello, world")
+        XCTAssertEqual(AgentPaneLastChat.load()?.sessionID, id)
     }
 }

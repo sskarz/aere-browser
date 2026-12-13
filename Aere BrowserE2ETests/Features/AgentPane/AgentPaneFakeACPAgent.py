@@ -16,7 +16,8 @@
 # terminal). Every session this run creates or reopens is added / updated there after each prompt. ACP advertises
 # `loadSession` and `sessionCapabilities.list` (unless --no-history) and answers session/list (no cwd filter, --page-size N
 # per page, cursor = offset) and session/load (replays each turn as user_message_chunk (in two pieces), a tool_call left
-# in_progress when the turn has "tool", agent_message_chunk; an unknown id or a cwd that doesn't exist is an error). The
+# in_progress when the turn has "tool", agent_message_chunk; an unknown id or a cwd that doesn't exist is an error;
+# --lazy-sessions keeps a new session out of the store until its first prompt, as Claude Code does). The
 # codex side answers thread/list and thread/resume (the turns in the answer as userMessage / agentMessage items).
 #
 # --acp speaks the Agent Client Protocol (JSON-RPC 2.0 lines); --codex speaks enough of `codex app-server` for
@@ -36,6 +37,7 @@ import sys
 import threading
 import queue
 import time
+import uuid
 
 args = sys.argv[1:]
 MODE = "codex" if "--codex" in args else "acp"
@@ -62,6 +64,9 @@ STDERR_LINE = arg_value("--stderr-line")
 SESSIONS_FILE = arg_value("--sessions")
 HISTORY = "--no-history" not in args
 PAGE_SIZE = int(arg_value("--page-size") or "100")
+# --lazy-sessions: like Claude Code, a new session is written to the store only with its first prompt (one that never
+# got a message can't be loaded or listed).
+LAZY_SESSIONS = "--lazy-sessions" in args
 
 if PIDFILE:
     with open(PIDFILE, "w") as f:
@@ -218,6 +223,9 @@ def new_session_id(prefix):
     while find_session(data, "%s-%d" % (prefix, n)):
         n += 1
     sid = "%s-%d" % (prefix, n)
+    if LAZY_SESSIONS:
+        # Not written yet: a random id, so a later run never hands out the same one.
+        return "%s-%s" % (prefix, uuid.uuid4().hex[:12])
     data["sessions"].append({"id": sid, "cwd": state.get("cwd"), "title": None, "name": None, "updatedAt": time.time(), "turns": []})
     save_store(data)
     return sid

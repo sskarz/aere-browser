@@ -179,6 +179,12 @@ final class AgentPaneChat {
     let model: String?
     /// (Session history) The agent session this chat reopens (nil = a new one).
     let resume: AgentPaneResume?
+    /// (Session history) `resume` is the saved last chat, reopened on its own when the pane opened (not one the person
+    /// picked from the history). If it can't be reopened, the chat quietly starts a new one and forgets it.
+    let resumeIsLastChat: Bool
+    /// (Session history) A new session, remembered as the last chat only once its first message is sent: Claude Code
+    /// (and Codex) write a session to disk only with its first prompt, so an empty one could never be reopened.
+    private var unsavedLastChat: AgentPaneLastChat?
     /// (Session history) The agent's own id for this chat's session (from `newSession` / `loadSession`).
     private(set) var agentSessionID: String?
     /// (Session history) The reopened session's transcript is being replayed (until `.historyLoaded`).
@@ -230,10 +236,11 @@ final class AgentPaneChat {
     private(set) var cancelCount = 0
     private(set) var closeCount = 0
 
-    init(choice: AgentPaneAgentChoice, model: String? = nil, resume: AgentPaneResume? = nil) {
+    init(choice: AgentPaneAgentChoice, model: String? = nil, resume: AgentPaneResume? = nil, resumeIsLastChat: Bool = false) {
         self.choice = choice
         self.model = model
         self.resume = resume
+        self.resumeIsLastChat = resume != nil && resumeIsLastChat
     }
 
     /// (Session history) The agent lists its own sessions (known once the chat has started).
@@ -302,24 +309,36 @@ final class AgentPaneChat {
                     if case .closed = error as? AgentChatError { throw error }
                     await waitForQuietEvents()
                     endReplay()
-                    appendEntry(.notice(text: "Couldn't reopen that chat: \(Self.reopenReason(error)). This is a new one.", isProblem: true))
+                    if resumeIsLastChat {
+                        // The saved last chat is gone (e.g. the agent never wrote it, or it was deleted): forget it and
+                        // start fresh without a word, like opening the pane for the first time.
+                        forgetLastChat(resume.id)
+                        dropReplayedEntries()
+                    } else {
+                        appendEntry(.notice(text: "Couldn't reopen that chat: \(Self.reopenReason(error)). This is a new one.", isProblem: true))
+                    }
                     id = try await client.newSession(options)
                 }
             } else {
-                if resume != nil {
-                    appendEntry(.notice(text: "Couldn't reopen that chat: \(choice.displayName) can't reopen its earlier chats. This is a new one.",
-                                        isProblem: true))
+                if let resume {
+                    if resumeIsLastChat {
+                        forgetLastChat(resume.id)
+                    } else {
+                        appendEntry(.notice(text: "Couldn't reopen that chat: \(choice.displayName) can't reopen its earlier chats. This is a new one.",
+                                            isProblem: true))
+                    }
                 }
                 id = try await client.newSession(options)
             }
             guard phase == .starting else { return }
             agentSessionID = id
-            // Remembered only for an agent that can reopen it (else reopening the pane would just say it couldn't).
+            // Remembered only for an agent that can reopen it (else reopening the pane would just say it couldn't). A
+            // reopened session exists on disk already; a new one is remembered with its first message (`send`).
             if info.canLoadSessions {
                 let cwd = await client.sessionWorkingDirectory() ?? (reopened ? resume?.cwd : nil)
                 guard phase == .starting else { return }
-                AgentPaneLastChat.save(AgentPaneLastChat(kind: choice.kind, sessionID: id, cwd: cwd,
-                                                         title: reopened ? resume?.title : nil))
+                let last = AgentPaneLastChat(kind: choice.kind, sessionID: id, cwd: cwd, title: reopened ? resume?.title : nil)
+                if reopened { AgentPaneLastChat.save(last) } else { unsavedLastChat = last }
             } else {
                 AgentPaneLastChat.clear()
             }
@@ -336,6 +355,22 @@ final class AgentPaneChat {
             }
             shutDownAgent()
         }
+    }
+
+    /// (Session history) Forgets the saved last chat when it is still `sessionID` (another window may have saved a newer one).
+    private func forgetLastChat(_ sessionID: String) {
+        if AgentPaneLastChat.load()?.sessionID == sessionID { AgentPaneLastChat.clear() }
+    }
+
+    /// A failed quiet reopen leaves nothing of a partial replay behind: the new chat starts empty.
+    private func dropReplayedEntries() {
+        guard !entries.isEmpty else { return }
+        entries.removeAll()
+        cappedReplies.removeAll()
+        lastReplyLength = 0
+        dirty.removeAll()
+        needsReload = true
+        scheduleFlush()
     }
 
     /// Why a session couldn't be reopened, as one plain clause.
@@ -413,6 +448,13 @@ final class AgentPaneChat {
     func send(_ text: String, context: [AgentChatContent], contextNames: String?) -> Bool {
         guard phase == .ready, let client else { return false }
         let files = attachments.takePending()
+        if var last = unsavedLastChat {
+            // The agent writes the session with this first prompt: from now on it can be reopened.
+            unsavedLastChat = nil
+            let line = AgentAttentionCaption.singleLine(text, limit: AgentChatSessionParsing.maxTitleCharacters)
+            if !line.isEmpty { last.title = line }
+            AgentPaneLastChat.save(last)
+        }
         rememberTitle(text)
         appendEntry(.user(text: text, context: contextNames))
         entries[entries.count - 1].attachments = files

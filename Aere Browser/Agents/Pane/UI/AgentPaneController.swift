@@ -393,7 +393,7 @@ final class AgentPaneController {
             // Never a second process on a session another window's chat is using.
             if let last = AgentPaneLastChat.load(), let choice = list.first(where: { $0.kind == last.kind }), choice.isAvailable,
                !Self.sessionInUse(last.sessionID, besides: self) {
-                startChat(choice, resume: last.resume)
+                startChat(choice, resume: last.resume, resumeIsLastChat: true)
                 return
             }
         }
@@ -551,10 +551,13 @@ final class AgentPaneController {
     private(set) var settingUpNote: String?
 
     /// Starts a chat with `choice` (closing any chat first).
-    func startChat(_ choice: AgentPaneAgentChoice, model: String? = nil, resume: AgentPaneResume? = nil) {
+    /// `resumeIsLastChat`: `resume` is the saved last chat, reopened on its own (a stale one quietly starts a new chat).
+    func startChat(_ choice: AgentPaneAgentChoice, model: String? = nil, resume: AgentPaneResume? = nil,
+                   resumeIsLastChat: Bool = false) {
         endChat()
         offeredLastChat = true
-        let chat = AgentPaneChat(choice: choice, model: model ?? choice.models.first, resume: resume)
+        let chat = AgentPaneChat(choice: choice, model: model ?? choice.models.first, resume: resume,
+                                 resumeIsLastChat: resumeIsLastChat)
         chat.homeWindow = browser
         self.chat = chat
         chipsOn = []
