@@ -166,6 +166,9 @@ nonisolated enum AgentWorktrees {
 
     // MARK: Making a copy
 
+    /// Copies being made again right now (paths).
+    private static let remaking = OSAllocatedUnfairLock<Set<String>>(initialState: [])
+
     /// Makes the copy of `project` (a git project's top folder) for a chat with `agent`: a new branch `aere/<agent>-<4
     /// hex>` from the project's current commit, checked out in `root/<project>-<hash>/<agent>-<4 hex>`.
     /// (Playtest) `at`: a removed copy of a reopened chat, made again at the same path (one of Aere's copies that isn't
@@ -186,6 +189,16 @@ nonisolated enum AgentWorktrees {
             let copy = remake.standardizedFileURL
             guard isAereCopy(copy), isAereCopy(copy.deletingLastPathComponent()), !FileManager.default.fileExists(atPath: copy.path)
             else { throw Failure.git("the chat's copy can't be made again there.") }
+            // (Review) One remake per folder at a time: a second reopen of the same chat never cleans up the first's copy.
+            guard remaking.withLock({ $0.insert(copy.path).inserted }) else {
+                throw Failure.git("that chat's copy is being made again in another chat.")
+            }
+        }
+        defer { if let remake { _ = remaking.withLock { $0.remove(remake.standardizedFileURL.path) } } }
+        if let remake {
+            let copy = remake.standardizedFileURL
+            // (Review) A copy folder deleted by hand is still listed by git: forget that one entry (only that path).
+            _ = try? await git(["worktree", "remove", "--force", copy.path], in: project, timeout: 30)
             holder = copy.deletingLastPathComponent()
             name = copy.lastPathComponent
             branch = "aere/\(slug(name, fallback: "copy"))"

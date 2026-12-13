@@ -67,6 +67,8 @@ nonisolated public final class AgentChatProcess: @unchecked Sendable {
             // Released without close(): the program and its group go at once, and nobody else would reap it.
             let child = pid
             killpg(child, SIGKILL)
+            // (Review) Not left in the quit list: by quit time its id may belong to another program's group.
+            Self.liveGroups.withLock { _ = $0.remove(child) }
             DispatchQueue.global(qos: .utility).async {
                 var status: Int32 = 0
                 waitpid(child, &status, 0)

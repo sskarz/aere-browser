@@ -413,8 +413,10 @@ final class AgentPaneChat {
                 do {
                     made = try await AgentWorktrees.makeCopy(of: project, agent: choice.displayName, at: workplace.remakeCopyAt)
                 } catch where workplace.remakeCopyAt != nil {
-                    // (Playtest) A reopened chat's copy that can't be made again: as before, no folder.
+                    // (Playtest) A reopened chat's copy that can't be made again: as before, no folder, and it says why.
                     made = nil
+                    appendEntry(.notice(text: "Couldn't make this chat's own copy again: \(error.localizedDescription)",
+                                        isProblem: true))
                 }
                 guard phase == .starting else {
                     if let made { Task { try? await AgentWorktrees.removeCopy(made, discardChanges: false) } }
@@ -495,10 +497,10 @@ final class AgentPaneChat {
                 AgentPaneLastChat.clear()
             }
             guard phase == .starting else { return }
-            // (2026-12-13) The chooser's big card and its "Signed out" line.
+            if let why = exitedWhileStarting { throw AgentChatError.launchFailed(why) }
+            // (2026-12-13) The chooser's big card and its "Signed out" line (only for a chat that really started).
             AgentPaneLastAgent.save(choice.kind)
             AgentPaneSignInMemory.set(choice.kind, needsSignIn: false)
-            if let why = exitedWhileStarting { throw AgentChatError.launchFailed(why) }
             setPhase(.ready)
         } catch {
             guard phase == .starting else { return }
