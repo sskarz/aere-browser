@@ -384,8 +384,10 @@ extension AgentSettingsE2ETests {
         XCTAssertNil(driver.findView(identifier: "aere.settings.agents.installSkill.codex", in: window), "No Install skill button")
         XCTAssertNil(driver.findView(identifier: "aere.settings.agents.connectCard", in: window), "No preview card")
         // (Settings redesign) Agents not on this Mac are one quiet line; Codex's row carries its ChatGPT sign-in.
-        XCTAssertFalse(isShown("aere.settings.agents.connectStatus.cursor", in: window), "No row for an agent that isn't here")
-        XCTAssertEqual(agentText("aere.settings.agents.connectMissing", in: window), "Not on this Mac: Antigravity, Cursor")
+        // (Agent lists) Every agent has its row; one that isn't here says so (no separate "Not on this Mac" line).
+        XCTAssertTrue(isShown("aere.settings.agents.connectStatus.cursor", in: window), "Every agent has its row")
+        XCTAssertEqual(agentText("aere.settings.agents.connectStatus.cursor", in: window), "Not on this Mac yet")
+        XCTAssertNil(driver.findView(identifier: "aere.settings.agents.connectMissing", in: window))
         XCTAssertTrue(isShown("aere.settings.agents.account.chatgpt.connect", in: window), "Sign in with ChatGPT is on the Codex row")
         let codexName = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.connectStatus.codex", in: window))
         let chatGPT = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.account.chatgpt.connect", in: window))

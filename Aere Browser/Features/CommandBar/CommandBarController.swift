@@ -42,6 +42,8 @@ struct CommandBarSuggestion: Equatable {
         case startThread(AgentPaneAgentKind, task: String)
         /// (Front door) Pick a folder, make it a project, and start this agent there as its first thread.
         case startThreadInNewProject(AgentPaneAgentKind, task: String)
+        /// (2026-12-13, agent lists) "@cursor": an agent Aere knows but can't run chats for; says so in plain words.
+        case agentCantChat(String)
     }
 
     let kind: Kind
@@ -1388,7 +1390,7 @@ final class CommandBarRowView: NSView {
     var onClick: (() -> Void)?
     private(set) var suggestion: CommandBarSuggestion?
     private(set) var isSelected = false
-    private let titleLabel = NSTextField(labelWithString: "")
+    let titleLabel = NSTextField(labelWithString: "")
     let subtitleLabel = NSTextField(labelWithString: "")
 
     init(index: Int) {
@@ -1526,12 +1528,13 @@ final class CommandBarRowView: NSView {
 /// (Project Spaces, step 2) "@claude fix the flaky test" in the Command Bar: one row per agent the word names (all of
 /// them for a bare "@"), whose task is the rest of the text. Aliases are the names people type, never model names.
 enum AgentThreadCommand {
-    static let aliases: [(kind: AgentPaneAgentKind, name: String, words: [String])] = [
-        (.claude, "Claude Code", ["claude", "claudecode", "claude-code", "cc"]),
-        (.codex, "Codex", ["codex"]),
-        (.antigravity, "Antigravity", ["antigravity", "agy", "gemini"]),
-        (.copilot, "GitHub Copilot", ["copilot", "github-copilot"]),
-    ]
+    /// (2026-12-13, agent lists) From the roster (`AereAgent`): its order, names and words, for the agents Aere can chat with.
+    static let aliases: [(kind: AgentPaneAgentKind, name: String, words: [String])] = AereAgent.allCases.compactMap { agent in
+        agent.paneKind.map { ($0, agent.displayName, agent.words) }
+    }
+
+    /// Agents of the roster Aere can't chat with (Cursor): "@cursor" says so instead of turning into a search.
+    static let noChatAgents: [AereAgent] = AereAgent.allCases.filter { $0.paneKind == nil }
 
     /// The agent word and the task of "@word task" (nil when the text doesn't start with "@").
     static func parse(_ text: String) -> (word: String, task: String)? {
@@ -1548,11 +1551,17 @@ enum AgentThreadCommand {
     static func rows(for text: String, inProject: Bool) -> [CommandBarSuggestion]? {
         guard let (word, task) = parse(text) else { return nil }
         let matches = aliases.filter { agent in word.isEmpty || agent.words.contains { $0.hasPrefix(word) } }
-        guard !matches.isEmpty else { return nil }
+        let noChat = noChatAgents.filter { agent in word.isEmpty || agent.words.contains { $0.hasPrefix(word) } }.map { agent in
+            // (Play-test #74) Short enough to show whole in the bar; Return shows the full sentence as a notice.
+            CommandBarSuggestion(kind: .agentThread, title: "\(agent.displayName): Aere can't run its chats yet",
+                                 subtitle: "Use it in \(agent.displayName)", action: .agentCantChat(agent.chatLimitation ?? ""))
+        }
+        guard !matches.isEmpty else { return noChat.isEmpty ? nil : noChat }
         // A whole word with a task: only that agent.
         let exact = matches.filter { $0.words.contains(word) }
         let shown = !task.isEmpty && !exact.isEmpty ? exact : matches
         let noun = inProject ? "thread" : "chat"
+        let tail = task.isEmpty || exact.isEmpty ? noChat : []
         var rows = shown.map { agent in
             if task.isEmpty {
                 return CommandBarSuggestion(kind: .agentThread, title: "New \(noun) with \(agent.name)",
@@ -1567,7 +1576,7 @@ enum AgentThreadCommand {
                                              subtitle: "\(agent.name) · Pick a folder",
                                              action: .startThreadInNewProject(agent.kind, task: task)))
         }
-        return rows
+        return rows + tail
     }
 
     /// (Play-test, beta 25) "@cluade fix it" (a word no agent starts with, but one or two letters off an agent's name):

@@ -50,7 +50,7 @@ extension AgentPaneE2ETests {
         let signedOut = try XCTUnwrap(driver.findView(identifier: "aere.agentPane.agentReason.antigravity", in: window) as? NSTextField)
         XCTAssertEqual(signedOut.stringValue, "Signed out")
         let missing = try XCTUnwrap(driver.findView(identifier: "aere.agentPane.agentReason.copilot", in: window) as? NSTextField)
-        XCTAssertTrue(missing.stringValue.contains("Press to install"), missing.stringValue)
+        XCTAssertEqual(missing.stringValue, "Not on this Mac yet", "the roster's words, as in Settings")
         XCTAssertNil(driver.findView(identifier: "aere.agentPane.agentReason.codex", in: window), "a ready row has no reason")
         // Rows sit below the card, one under the other, inside the pane.
         pane.layoutSubtreeIfNeeded()

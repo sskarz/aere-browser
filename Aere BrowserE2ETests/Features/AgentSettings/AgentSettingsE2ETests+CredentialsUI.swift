@@ -253,3 +253,74 @@ extension AgentSettingsE2ETests {
         harness.section.onNeedsRelayout = nil
     }
 }
+
+/// (Polish 2026-12-13) Settings showed "ChatGPT plan · Checking…" forever when the check never finished (finding Codex
+/// reads the login shell; Codex itself can hang). Story: the check gives up after its timeout with "Couldn't check your
+/// plan" and Try Again; a late answer doesn't flip the line back; Try Again asks again (it never starts a sign-in) and
+/// then shows the account; a Codex that can't start ends the same way at once.
+extension AgentSettingsE2ETests {
+    func testChatGPTPlanCheckGivesUpWithTryAgainInsteadOfCheckingForever() async throws {
+        AgentCredentials.shared.resetForTests()
+        let credentials = AgentCredentials.shared
+        AgentAccountsSectionView.codexRefreshInterval = 0
+        AgentAccountsSectionView.codexCheckTimeout = 1
+        // A checker that hangs for 6 s and ignores cancellation (like a login shell that never returns).
+        credentials.codexLaunch = {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                DispatchQueue.global().asyncAfter(deadline: .now() + 6) { continuation.resume() }
+            }
+            return nil
+        }
+        let started = Date()
+        let harness = openAccountsSection()
+        let window = harness.window
+        defer {
+            window.close()
+            AgentAccountsSectionView.codexRefreshInterval = 5
+            AgentAccountsSectionView.codexCheckTimeout = 10
+            credentials.resetForTests()
+        }
+
+        try await scenario("the line shows Checking… and then gives up after the timeout") {
+            XCTAssertEqual(statusValue("chatgpt", in: window), "checking", "the check starts when the line is shown")
+            let gaveUp = await waitUntil(timeout: 5) { self.statusValue("chatgpt", in: window) == "unknown" }
+            XCTAssertTrue(gaveUp)
+            XCTAssertLessThan(Date().timeIntervalSince(started), 4.5, "ended by the timeout, not by the slow answer")
+            XCTAssertEqual(statusText("chatgpt", in: window), "Couldn't check your plan")
+            let button = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.account.chatgpt.connect", in: window) as? NSButton)
+            XCTAssertFalse(button.isHidden)
+            XCTAssertTrue(button.isEnabled)
+            XCTAssertEqual(button.title, "Try Again")
+            XCTAssertEqual(button.accessibilityValue() as? String, "retry")
+            for text in exposedStrings(in: harness.section) {
+                XCTAssertFalse(text.contains("Checking"), "no line keeps saying Checking…: \(text)")
+            }
+        }
+
+        try await scenario("the slow answer arriving late doesn't change the line") {
+            try await Task.sleep(for: .seconds(5.5))
+            XCTAssertEqual(statusValue("chatgpt", in: window), "unknown")
+            XCTAssertEqual(statusText("chatgpt", in: window), "Couldn't check your plan")
+        }
+
+        try await scenario("Try Again asks again (no sign-in) and shows the account") {
+            try useFakeCodexAccount(signedIn: true)
+            AgentAccountsSectionView.codexCheckTimeout = 15
+            XCTAssertTrue(press("chatgpt", "connect", in: window))
+            let signedIn = await waitUntil(timeout: 15) { self.statusValue("chatgpt", in: window) == "connected" }
+            XCTAssertTrue(signedIn, "\(String(describing: statusValue("chatgpt", in: window)))")
+            XCTAssertEqual(statusText("chatgpt", in: window), "Signed in as fixture@example.test")
+            XCTAssertTrue(credentials.openedURLs.isEmpty, "Try Again never opens a sign-in page")
+        }
+
+        try await scenario("a Codex that can't start ends at once with the same plain line") {
+            let broken = AgentChatLaunch(protocolKind: .codexAppServer, executable: URL(fileURLWithPath: "/nonexistent/codex"),
+                                         arguments: ["app-server"], environment: [:], workingDirectory: nil)
+            credentials.codexLaunch = { broken }
+            harness.section.refresh()
+            let failed = await waitUntil(timeout: 10) { self.statusValue("chatgpt", in: window) == "unknown" }
+            XCTAssertTrue(failed)
+            XCTAssertEqual(statusText("chatgpt", in: window), "Couldn't check your plan")
+        }
+    }
+}

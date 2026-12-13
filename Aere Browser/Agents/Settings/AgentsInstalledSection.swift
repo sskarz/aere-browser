@@ -21,10 +21,20 @@ final class AgentsInstalledSection: AgentsSectionView {
 
     enum Phase: String { case idle, checking, done, shellFailed }
 
-    static let displayNames = [
-        "claude": "Claude Code", "codex": "Codex", "agy": "Antigravity", "copilot": "GitHub Copilot CLI",
-        "claude-agent-acp": "Claude (ACP adapter)", "codex-acp": "Codex (ACP adapter)",
+    /// (2026-12-13, agent lists) Which roster agent each program belongs to: its rows use the roster's names, so this
+    /// list never names an agent the others don't know.
+    static let programAgents: [String: AereAgent] = [
+        "claude": .claudeCode, "codex": .codex, AgentAntigravityRuntime.programName: .antigravity, "copilot": .copilot,
+        "claude-agent-acp": .claudeCode, "codex-acp": .codex,
     ]
+    static var displayNames: [String: String] {
+        var names: [String: String] = [:]
+        for name in AgentDetector.programNames {
+            guard let agent = programAgents[name] else { names[name] = name; continue }
+            names[name] = name.hasSuffix("-acp") ? "\(agent.displayName) (chat adapter)" : agent.displayName
+        }
+        return names
+    }
     /// A result older than this is looked for again when the page is shown.
     static var staleAfter: TimeInterval = 30
 

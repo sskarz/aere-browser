@@ -46,6 +46,8 @@ final class AereSettingsPaneView: NSView {
         case defaultBrowser
         case importReplay
         case version
+        /// (Polish 2026-12-13) The plain line under "Use extra ad and tracker lists" (the lists' names live only here).
+        case filterListsNote
         /// (2026-12-10) A row from `AereSettingsExtraRows`, by index into `extraViews`.
         case extra(Int)
     }
@@ -66,9 +68,12 @@ final class AereSettingsPaneView: NSView {
     private(set) var resetSidebarWidthButton: ScribbleNSButton!
     private(set) var manageExtensionsButton: ScribbleNSButton!
     private let manageExtensionsNote = ScribbleLabels.body("Turn extensions on or off, or remove them.", size: 11.5)
+    /// (Polish 2026-12-13) What the extra lists are, in one plain line (the list names only as a detail).
+    let filterListsNote = ScribbleLabels.body(
+        "Blocks more ads and trackers using well-known public lists, such as EasyList, kept up to date automatically.", size: 11.5)
     let searchPicker = ScribbleMenuButton(identifier: "aere.settings.searchEngine", title: "Google")
     private(set) var contentBlockingToggle: ScribbleToggle!
-    /// (M9) "Use EasyList & EasyPrivacy".
+    /// (M9) "Use extra ad and tracker lists" (EasyList and EasyPrivacy; the names only in `filterListsNote`).
     private(set) var filterListsToggle: ScribbleToggle!
     private(set) var reduceMotionToggle: ScribbleToggle!
     /// (M12b) "Ask where to save each download".
@@ -105,7 +110,7 @@ final class AereSettingsPaneView: NSView {
     private let blockingLabel = AereSettingsPaneView.rowLabel("Block ads and trackers in every Space")
     private let motionLabel = AereSettingsPaneView.rowLabel("Always reduce motion")
     private let askDownloadsLabel = AereSettingsPaneView.rowLabel("Ask where to save each download")
-    private let filterListsLabel = AereSettingsPaneView.rowLabel("Use extra blocking lists (EasyList & EasyPrivacy)")
+    private let filterListsLabel = AereSettingsPaneView.rowLabel("Use extra ad and tracker lists")
     private let notificationRequestsLabel = AereSettingsPaneView.rowLabel("Allow websites to ask to send notifications")
     private let addressesLabel = AereSettingsPaneView.rowLabel("Offer to save and fill addresses")
     private let autoPiPLabel = AereSettingsPaneView.rowLabel("Keep a playing video in a floating window when you switch tabs")
@@ -138,7 +143,7 @@ final class AereSettingsPaneView: NSView {
         askDownloadsToggle = ScribbleToggle(identifier: "aere.settings.askDownloadLocationToggle",
                                             label: "Ask where to save each download", target: self,
                                             action: #selector(askDownloadsToggled))
-        filterListsToggle = ScribbleToggle(identifier: "aere.settings.filterListsToggle", label: "Use EasyList & EasyPrivacy",
+        filterListsToggle = ScribbleToggle(identifier: "aere.settings.filterListsToggle", label: "Use extra ad and tracker lists",
                                            target: self, action: #selector(filterListsToggled))
         notificationRequestsToggle = ScribbleToggle(identifier: "aere.settings.notificationRequestsToggle",
                                                     label: "Allow websites to ask to send notifications", target: self,
@@ -182,6 +187,7 @@ final class AereSettingsPaneView: NSView {
         manageExtensionsButton = ScribbleNSButton.make("Manage Extensions…", identifier: "aere.settings.manageExtensionsButton",
                                                        target: self, action: #selector(manageExtensions))
         ScribbleLabels.identify(manageExtensionsNote, "aere.settings.manageExtensionsNote")
+        ScribbleLabels.identify(filterListsNote, "aere.settings.filterListsNote")
         if group != .all {
             for entry in AereSettingsExtraRows.rows(for: group) {
                 switch entry {
@@ -219,6 +225,7 @@ final class AereSettingsPaneView: NSView {
             case .defaultBrowser: [defaultBrowserButton, defaultNote].forEach(addSubview)
             case .importReplay: [importButton, replayButton].forEach(addSubview)
             case .version: addSubview(versionLabel)
+            case .filterListsNote: addSubview(filterListsNote)
             case let .extra(index):
                 switch extraViews[index] {
                 case let .toggle(toggle, label, _): [toggle, label].forEach(addSubview)
@@ -274,7 +281,7 @@ final class AereSettingsPaneView: NSView {
         case .general: return [.search, .gap(4), .defaultBrowser, .importReplay, update, install, .updateNote, .gap(4), .version]
         case .appearance: return [side, easel, motion, .gap(8), .resetSidebarWidth]
         case .browsing: return [rate, pip, ask, .gap(8), .manageExtensions]
-        case .privacy: return [blocking, filters, notifications, addresses]
+        case .privacy: return [blocking, filters, .filterListsNote, notifications, addresses]
         }
     }
 
@@ -497,6 +504,11 @@ final class AereSettingsPaneView: NSView {
                 put(replayButton, NSRect(x: importButton.frame.maxX + 12, y: y, width: replayButton.intrinsicContentSize.width + 6,
                                          height: 34))
                 y += 34 + 14
+            case .filterListsNote:
+                y -= 6
+                let height = max(filterListsNote.fittingSize.height, 16)
+                put(filterListsNote, NSRect(x: x + 28, y: y, width: bounds.width - x - 56, height: height))
+                y += height + 10
             case .version:
                 put(versionLabel, NSRect(x: x + 2, y: y, width: bounds.width - 2 * x, height: versionLabel.fittingSize.height))
                 y += versionLabel.fittingSize.height

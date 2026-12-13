@@ -307,6 +307,7 @@ extension BrowserWindowController {
                     none.identifier = NSUserInterfaceItemIdentifier("aere.menu.handTo.none")
                     handTo.addItem(none)
                 }
+                Self.addNoChatAgents(to: handTo, prefix: "aere.menu.handTo")
             }
             fill(ProjectSpaces.availableKinds)
             menu.addSubmenu("Hand to", "aere.menu.handTo", handTo)
@@ -409,6 +410,17 @@ extension BrowserWindowController {
 
     // MARK: The Lead (step 3)
 
+    /// (2026-12-13, agent lists) Agents on this Mac (as last seen by any list) whose chats Aere can't run (Cursor): a
+    /// disabled line saying so, instead of leaving people to wonder where they went.
+    static func addNoChatAgents(to menu: NSMenu, prefix: String) {
+        for agent in AereAgent.allCases where agent.paneKind == nil && AereAgentRoster.lastSeenState(agent)?.isHere == true {
+            let item = NSMenuItem(title: agent.chatLimitation ?? agent.displayName, action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            item.identifier = NSUserInterfaceItemIdentifier("\(prefix).\(agent.rawValue)")
+            menu.addItem(item)
+        }
+    }
+
     /// "Add a Lead…": the agents set up on this Mac.
     func showLeadMenu(from view: NSView) {
         let space = currentSpace
@@ -430,6 +442,7 @@ extension BrowserWindowController {
                     self?.addLead(choice, to: space.id)
                 }
             }
+            Self.addNoChatAgents(to: menu, prefix: "aere.menu.lead")
             self.popUpProjectMenu(menu, from: view)
         }
     }

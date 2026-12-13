@@ -5073,6 +5073,65 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
   list of what hosts can be, not a character test; when a real TLD collides with a common file type, decide by what the
   person most likely meant and keep the other reading one key away. Tests: `CommandBarCommandsE2ETests+AddressBar.swift`.
 
+### Agent lists: Settings and the Agent pane listed different agents (2026-12-13, #1940–#1941)
+
+- **#1940 Settings ▸ AI Agents ▸ "Your agents" showed Cursor but not GitHub Copilot; the Agent pane's chooser showed GitHub
+  Copilot but not Cursor.** Each list drew its own enum: Settings `AgentConnectTarget.allCases` (agents Aere can connect
+  for browsing by writing its MCP entry: Claude Code, Codex, Antigravity, Cursor), the pane `AgentPaneAgentKind.allCases`
+  (agents whose chats Aere can host over ACP / codex app-server: Claude Code, Codex, Antigravity, Copilot). Names were
+  kept in four places too ("GitHub Copilot CLI" in one). Fix: one roster, `AereAgent` / `AereAgentRoster`
+  (`Agents/Core/AereAgentRoster.swift`), with the order, names, logos, "@" words and what each agent can't do; every
+  list (Settings, the pane, onboarding, @agent, Hand to, Add a Lead, "Agent programs on this Mac") reads it. An agent
+  that can't do something in one place keeps its row there and says so ("Cursor can browse with Aere, but Aere can't
+  run its chats yet."). Lesson: when two screens list "the agents", they must read one list; a capability is a property
+  of a row, never a reason to drop it.
+- **#1941 The two lists could also disagree about the same agent's state**, because each read a different detection
+  (Settings the connector's config folders, the pane the programs on the login PATH). `AereAgentRoster.merge` decides
+  once for both: here or not from the chat detection (for agents Aere can chat with), connected from the connector, and
+  the same status words (`AereAgentState.line`). Lesson: merge two detections in one function both screens call, and
+  test the two screens against each other, not each against its own fixture.
+
+### Polish round: feeds, Privacy Report, ChatGPT plan line, Dock launchers, plain labels (2026-12-13, #1920–#1923)
+
+- **#1920 A feed over 5 MB was refused, though the docs said it was cut.** The size cap was written as a refusal
+  (`FeedFetcher` failed with "larger than 5 MB" on the `Content-Length` or the 5 MB + 1st byte) because a cut XML
+  document can't be parsed whole. Fix: the download stops at the cap and keeps exactly those bytes, they are cut back to
+  the last `</item>` / `</entry>`, and `FeedParser.parse(_:base:truncated:)` accepts the early end of the document; the
+  folder's status says only part of the feed was read. A body with no whole item, a UTF-16 feed and token (JSON)
+  requests are still refused. Lesson: a limit that protects memory should bound what is read, not decide whether the
+  answer is used; when the format allows a clean cut (whole records), cut there and say so.
+- **#1921 Clear Browsing Data for "Last Hour" emptied the whole 30-day Privacy Report.** The privacy hook carried no
+  time range, so `PrivacyReportRecorder.clear` deleted every row of the profile. Fix: the range's `since` reaches the
+  recorder and the store deletes `day >= <first day>` (rows are per day, so the first day goes whole, never less than
+  asked); a history-only range clears the same days. Forget This Site already removed only the site's rows; a real-click
+  test now proves it. Lesson: a cleanup hook must carry the scope of the action that triggered it, or it can only do
+  "everything".
+- **#1922 Settings showed "ChatGPT plan · Checking…" forever.** The line asked Codex with no time limit (finding Codex
+  reads the login shell, and `codex app-server` can stall), only on a window becoming key (a line first shown in a window
+  that was already key never asked), and never while Agents were off, so "Checking…" was all it could ever say in those
+  cases. Fix: each ask races a 10 s timeout and ends in "Couldn't check your plan" with Try Again; the line asks when it
+  moves into a window or is unhidden; with Agents off it says "Turn on Agents to check". Lesson: every "Checking…" needs
+  a deadline and a way out, and must be started by the view appearing, not by an event that may already have happened.
+- **#1923 A Dock launcher could open a stray build instead of the installed Aere.** The launcher ran
+  `open -b <bundle id>`, and LaunchServices picks among every registered copy with that id, including a Release build
+  left in DerivedData or a /tmp build folder. Fix: launcher v2 finds the maker by bundle id in /Applications, then
+  ~/Applications (preferred name first, then any `Aere*.app`), and opens that path; `open -b` is only the fallback.
+  Launchers from before v2 are rewritten when the apps load. Lesson: don't hand the choice of app to LaunchServices
+  when several copies may share an id; resolve the installed copy yourself and keep the system's choice as a fallback.
+- **#1924 The Capture card cut its new note in the middle.** "The page is too long for one picture,…screens of about 78
+  were captured." hid how many screens were kept: the notice was one 18 pt line with `.byTruncatingMiddle`, sized for
+  "Copied". Fix: the notice wraps (`maximumNumberOfLines = 0`), `preferredSize` measures it at the card's width and the
+  card grows, buttons below it. Lesson: a label that can carry a sentence wraps; middle truncation is for paths and
+  names, never for a sentence whose point is at the end. Test: `partAPageOverTheCapIsCutAndTheNoticeSaysSo` (Light and
+  Dark: wrapped text fits its frame, inside the card, no overlap with the buttons).
+- **#1925 The empty Archived Tabs card cut its sentence after two lines.** "Nothing archived yet. Today tabs you leave
+  alone, and closed Sketchbooks and Notes, move here." needs three lines at the card's 320 pt width, but the label had
+  `maximumNumberOfLines = 2` in a fixed 34 pt frame and `preferredSize` reserved a fixed 40 pt; the sentence grew when
+  "Easels" was renamed "Sketchbooks" (fefbd34), the box didn't. Fix: no line cap; the card measures the wrapped sentence at
+  its content width (`ArchiveDrawerCard.emptyTextHeight`) for both its size and the label's frame, so it holds at any
+  width. Lesson: same as #1924, a fixed-height box for a sentence breaks the day the sentence is edited;
+  measure it. Test: `SpacesSidebarE2ETests.testEmptyArchivedTabsCardShowsItsWholeSentence` (Light, Dark, 240 pt).
+
 ### Media controls: skip, scrub, tracks, system PiP, miniplayer grab zone (2026-12-13, #1900–#1903)
 
 - **#1900 The page's Media Session track handlers can't be seen from Aere's isolated world.** WebKit's `MediaSession`

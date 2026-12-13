@@ -371,7 +371,9 @@ extension EaselsE2ETests {
         XCTAssertTrue(FileManager.default.fileExists(atPath: pictureURL.path), "A picture the kept copy names isn't pruned")
         window.layoutIfNeeded()
         notice = try XCTUnwrap(driver.findView(identifier: "aere.easelDamagedNotice", in: window) as? ScribbleBanner)
-        XCTAssertTrue(notice.message?.contains(backup.lastPathComponent) == true, notice.message ?? "nil")
+        // (Polish 2026-12-13) Plain words: the notice says a copy was kept, without folder or file names.
+        XCTAssertTrue(notice.message?.contains("a copy of the damaged Sketchbook was kept") == true, notice.message ?? "nil")
+        XCTAssertFalse(notice.message?.contains(backup.lastPathComponent) == true, notice.message ?? "nil")
         canvas.addText("second")
         let backupsAfter = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasPrefix("damaged-") }
         XCTAssertEqual(backupsAfter.count, 1, "One copy, made once")

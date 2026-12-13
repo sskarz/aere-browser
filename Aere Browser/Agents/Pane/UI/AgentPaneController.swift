@@ -499,12 +499,16 @@ final class AgentPaneController {
         }
         Task { [weak self] in
             let list = await launcher.choices()
+            // (2026-12-13, agent lists) The roster's states (the connector's too), so the rows say what Settings says.
+            let listings = await AereAgentRoster.load(choices: list)
             guard let self, self.choicesGeneration == generation else { return }
-            self.applyChoices(list)
+            AereAgentRoster.lastSeen = listings
+            self.applyChoices(list, listings: listings)
         }
     }
 
-    private func applyChoices(_ list: [AgentPaneAgentChoice]) {
+    /// `listings`: the roster with its states; nil merges `list` alone (no connector state).
+    private func applyChoices(_ list: [AgentPaneAgentChoice], listings: [AereAgentListing]? = nil) {
         guard let pane = view else { return }
         // (2026-12-12) Opening the pane goes back to the last chat where it left off (once per opening; New Chat then
         // shows the picker), when its agent is still here.
@@ -517,7 +521,8 @@ final class AgentPaneController {
                 return
             }
         }
-        pane.setChoices(list, last: chooserLast(in: list), signedOut: AgentPaneSignInMemory.load(), target: self,
+        let listings = listings ?? AereAgentRoster.mergeWithLastStatuses(list)
+        pane.setChoices(list, listings: listings, last: chooserLast(in: list), signedOut: AgentPaneSignInMemory.load(), target: self,
                         action: #selector(agentPicked(_:)), resumeAction: #selector(resumeLastPicked(_:)))
         if let settingUp, let name = list.first(where: { $0.kind == settingUp })?.displayName {
             pane.setChoiceNote(settingUp, settingUpNote ?? "Setting up \(name)… this can take a minute.", buttonEnabled: false)
@@ -707,9 +712,13 @@ final class AgentPaneController {
                 self.refreshPhase()
                 return
             }
+            self.choicesGeneration += 1
+            let generation = self.choicesGeneration
             let list = await launcher.choices()
-            guard self.chat == nil else { return }
-            self.applyChoices(list)
+            let listings = await AereAgentRoster.load(choices: list)
+            guard self.chat == nil, self.choicesGeneration == generation else { return }
+            AereAgentRoster.lastSeen = listings
+            self.applyChoices(list, listings: listings)
             let now = list.first { $0.kind == choice.kind }
             if let now, now.isAvailable {
                 self.startChat(now)

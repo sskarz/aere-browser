@@ -76,11 +76,26 @@ nonisolated struct RenderedCapture: Sendable {
 /// A whole-page capture and, when the page was longer than a capture can be, what was left out.
 struct PageCaptureResult {
     var rendered: RenderedCapture
-    /// "The page is taller than 16,384 pt: the top 16,384 pt were captured." (nil: the whole page).
+    /// "The page is too long for one picture, so only the top 12 screens of about 30 were captured." (nil: the whole page).
     var cutNote: String?
 }
 
 nonisolated enum CaptureImage {
+    /// (Polish 2026-12-13) The note for a capture cut at the limits, in plain words: how much was captured counted in
+    /// screens (the window's visible page height), never in points ("pt" leaked here before).
+    static func cutNote(subject: String, captured: CGFloat, total: CGFloat, screen: CGFloat) -> String {
+        // No count when it would mislead: a collapsed view, or less than one screen captured (a very wide region).
+        guard screen >= 100, captured >= screen else {
+            return "\(subject) is too long for one picture, so only its top part was captured."
+        }
+        let kept = Int((captured / screen).rounded(.down))
+        let whole = max(kept + 1, Int((total / screen).rounded(.up)))
+        let screens = kept == 1 ? "screen" : "screens"
+        let verb = kept == 1 ? "was" : "were"
+        return "\(subject) is too long for one picture, so only the top \(kept.formatted()) \(screens) of about "
+            + "\(whole.formatted()) \(verb) captured."
+    }
+
     /// The tallest page capture, in points.
     static let maxPageHeight: CGFloat = 16_384
     /// The tallest rect asked of `createPDF` at once. WebKit cuts its own PDF pages at 14,400 pt; slices stay well under
@@ -309,10 +324,8 @@ extension WebKitTab {
         let height = max(1, min(fullHeight, allowed))
         var cutNote: String?
         if fullHeight > allowed + 0.5 {
-            let limit = Int(allowed).formatted()
-            cutNote = allowed < CaptureImage.maxPageHeight
-                ? "The page is too large to capture whole: the top \(limit) pt were captured."
-                : "The page is taller than \(limit) pt: the top \(limit) pt were captured."
+            cutNote = CaptureImage.cutNote(subject: "The page", captured: allowed, total: fullHeight,
+                                           screen: webView.bounds.height)
         }
         let rendered = try await capturePDFArea(CGRect(x: 0, y: 0, width: width, height: height), token: token)
         return PageCaptureResult(rendered: rendered, cutNote: cutNote)

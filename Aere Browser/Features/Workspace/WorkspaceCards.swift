@@ -563,8 +563,12 @@ final class ArchiveDrawerCard: OverlayCardView {
         self.records = Array(records.prefix(Self.maxRows))
         super.init(identifier: "aere.archiveDrawer", title: "Archived")
         ScribbleLabels.identify(emptyLabel, "aere.archiveEmptyLabel")
+        // (Polish 2026-12-13, #1925) As many lines as the sentence needs, and the card grows: capped at two lines in a
+        // fixed 34 pt box it was cut after "…closed Sketchbooks" at the card's 320 pt width.
         emptyLabel.lineBreakMode = .byWordWrapping
-        emptyLabel.maximumNumberOfLines = 2
+        emptyLabel.maximumNumberOfLines = 0
+        emptyLabel.cell?.wraps = true
+        emptyLabel.cell?.truncatesLastVisibleLine = false
         emptyLabel.isHidden = !records.isEmpty
         clearButton = .make("Clear", identifier: "aere.archiveClearButton", target: self, action: #selector(clearClicked))
         clearButton.isHidden = records.isEmpty
@@ -607,15 +611,24 @@ final class ArchiveDrawerCard: OverlayCardView {
 
     override func preferredSize(maxWidth: CGFloat) -> NSSize {
         var h = 16 + titleLabel.fittingSize.height + 14
-        h += records.isEmpty ? 40 : CGFloat(records.count) * rowHeight + 8 + 36
+        let cardWidth = min(width, maxWidth)
+        let contentWidth = cardWidth - AereTheme.shadowOffset - 2 - 2 * Self.padding
+        h += records.isEmpty ? emptyTextHeight(contentWidth) + 6 : CGFloat(records.count) * rowHeight + 8 + 36
         h += Self.padding + AereTheme.shadowOffset + 2
-        return NSSize(width: min(width, maxWidth), height: h)
+        return NSSize(width: cardWidth, height: h)
+    }
+
+    /// The empty-state sentence's height when wrapped to `width`.
+    func emptyTextHeight(_ width: CGFloat) -> CGFloat {
+        guard width > 0, let cell = emptyLabel.cell else { return 34 }
+        let size = cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: .greatestFiniteMagnitude))
+        return max(17, ceil(size.height))
     }
 
     override func layout() {
         super.layout()
         let r = contentRect
-        emptyLabel.frame = NSRect(x: r.minX, y: r.minY, width: r.width, height: 34)
+        emptyLabel.frame = NSRect(x: r.minX, y: r.minY, width: r.width, height: emptyTextHeight(r.width))
         list.frame = NSRect(x: r.minX, y: r.minY, width: r.width, height: CGFloat(records.count) * rowHeight)
         for (index, view) in rowViews.enumerated() {
             let top = CGFloat(index) * rowHeight
