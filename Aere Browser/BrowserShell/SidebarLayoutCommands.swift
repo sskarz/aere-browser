@@ -67,6 +67,7 @@ extension BrowserWindowController {
         rootView.onWillPresentOverlay = { [weak self] in
             self?.spaceSwipe.cancelIfTracking()
             self?.spaceSlide.finishNow()
+            self?.historySwipe.abort()  // (Ink Nudge)
         }
         rootView.isSpaceSwipeActive = { [weak self] in self.map { $0.spaceSwipe.isActive || $0.spaceSlide.isActive } ?? false }
         rootView.onPreviewInputsChanged = { [weak self] in self?.spaceSlide.schedulePreviewPreparation() }
@@ -74,6 +75,7 @@ extension BrowserWindowController {
             self?.spaceSwipe.cancelIfTracking()
             self?.spaceSlide.finishNow()
         }
+        setUpHistorySwipe()
         applyLayoutSettings()
     }
 
@@ -110,6 +112,9 @@ extension BrowserWindowController {
             if event.phase.isEmpty && event.momentumPhase.isEmpty {
                 return handleNonPhasedWheelEvent(event, at: point)
             }
+            // (Ink Nudge) The rest of a gesture the page card's back / forward swipe holds (or claimed), and its momentum,
+            // go to it wherever the fingers are now.
+            if historySwipe.owns(event) { return historySwipe.handle(event) }
             // A gesture is offered to the swipe only if it starts in one of the places a Space swipe may start (see
             // `SwipeStartRegion`: never over the page card) with nothing else going on there; the rest of a gesture
             // (and its momentum) always is, so it can end wherever the fingers are. A gesture that began over the page
@@ -118,6 +123,8 @@ extension BrowserWindowController {
             if event.phase.contains(.mayBegin), event.momentumPhase.isEmpty {
                 spaceSwipe.noteMayBegin()
                 spaceSwipe.clearBufferedUndecidedEvents()
+                // (Ink Nudge) Fingers down over the page: the back / forward swipe starts asking the page now.
+                if swipeStartRegion(at: point) == nil { historySwipe.noteMayBegin(at: inWindow) }
                 SwipeLog.write("scroll mayBegin t=\(String(format: "%.3f", event.timestamp)) state=\(spaceSwipe.phaseName)")
                 return false
             }
@@ -129,11 +136,14 @@ extension BrowserWindowController {
                     handled = spaceSwipe.handle(event)
                 } else {
                     spaceSwipe.clearBufferedUndecidedEvents()
+                    historySwipe.gestureBegan()
                     let region = swipeStartRegion(at: point)
                     // (M13a QA, #204) Not while the Command Bar is open either (switching Space would close it).
                     guard let region, swipeMayStart else {
                         SwipeLog.write("scroll began rejected t=\(String(format: "%.3f", event.timestamp)) region=\(region?.rawValue ?? "none") \(swipeGateLog)")
                         spaceSwipe.rejectGesture()
+                        // (Ink Nudge) Over the page card the gesture may be a back / forward swipe.
+                        if region == nil { return historySwipe.begin(event, at: inWindow) }
                         return false
                     }
                     prepareSwipe(from: region, at: point)

@@ -124,6 +124,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     var refusedTranslationRequests = 0
     /// (M13a) Two-finger swipes over the sidebar between Spaces (SpaceSwipe.swift).
     let spaceSwipe = SpaceSwipeTracker()
+    /// (Ink Nudge) Two-finger back / forward swipes over the page card (Features/HistorySwipe/).
+    let historySwipe = HistorySwipeController()
     /// The slide between two Spaces (a swipe following the fingers, or a click / command), SpaceSlide.swift.
     lazy var spaceSlide = SpaceSlideController(window: self)
     /// (#660) The pending neighbour warming (SpaceWarming.swift), tabs woken ahead of a switch, live page previews shown.
@@ -860,6 +862,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
     /// Esc closes the topmost transient surface (Peek or another overlay card, then the find bar).
     private func handleEscape() -> Bool {
+        // (Ink Nudge) A back / forward swipe in progress ends without going anywhere.
+        if historySwipe.abort() { return true }
         // (M18 Phase 5) A running Agent-pane turn stops when the pane has the focus or asks a permission question.
         if hasAgentPaneController, agentPaneController.handleEscape() { return true }
         // (M16d) A link preview card closes first.
@@ -2901,6 +2905,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         rootView.colorTransition.finish()
         // (#470) A slide between Spaces still running ends with the window (display link, overlays, preview).
         spaceSlide.abort()
+        historySwipe.abort()  // (Ink Nudge) no badge, nudge or snapshot left behind
         spaceSlide.discardPrepared()
         neighbourWarmWork?.cancel()
         neighbourWarmWork = nil

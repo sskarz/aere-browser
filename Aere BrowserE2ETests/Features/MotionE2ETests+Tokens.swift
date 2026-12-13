@@ -40,15 +40,26 @@ extension MotionE2ETests {
             .findBarIn: t.findBarIn, .findBarOut: t.findBarOut, .captureIn: t.captureIn, .captureOut: t.captureOut,
             .captureSnap: t.captureSnap,
             .splitStapleIn: t.splitStapleIn, .splitStapleOut: t.splitStapleOut, .splitCursor: t.splitCursor,
+            .historySwipeArm: t.historySwipeArm, .historySwipeCommitFade: t.historySwipeCommitFade,
+            .historySwipeBadgeOut: t.historySwipeBadgeOut, .historySwipeCancel: t.historySwipeCancel,
         ]
         for kind in AereMotion.Kind.allCases { XCTAssertEqual(kind.duration, expected[kind], "\(kind)") }
+        // (Ink Nudge) The back / forward swipe's lengths and curves, as the owner picked them.
+        XCTAssertEqual(t.historySwipeArm, 0.08, accuracy: 1e-9)
+        XCTAssertEqual(t.historySwipeCommitFade, 0.09, accuracy: 1e-9)
+        XCTAssertEqual(t.historySwipeBadgeOut, 0.10, accuracy: 1e-9)
+        XCTAssertEqual(t.historySwipeCancel, 0.12, accuracy: 1e-9)
+        XCTAssertEqual(t.historySwipeCommitWait, 0.25, accuracy: 1e-9)
+        XCTAssertEqual(HistorySwipeController.commitWait, t.historySwipeCommitWait)
+        XCTAssertEqual(AereMotion.Kind.historySwipeCancel.curve.x1, AereMotion.Curve.softStart.x1)
+        XCTAssertEqual(AereMotion.Kind.historySwipeCancel.curve.y2, AereMotion.Curve.softStart.y2)
         // A swipe's settle runs 0.12 ... 0.25 s.
         XCTAssertEqual(t.spaceSettleBase, 0.12, accuracy: 1e-9)
         XCTAssertEqual(t.spaceSettleBase + t.spaceSettleRange, 0.25, accuracy: 1e-9)
     }
 
     func curvesStartFastAndNeverGoBackwards() {
-        for curve in [AereMotion.Curve.fastStart, .exit] {
+        for curve in [AereMotion.Curve.fastStart, .exit, .softStart, .linear] {
             XCTAssertEqual(curve.value(at: 0), 0)
             XCTAssertEqual(curve.value(at: 1), 1)
             var last = 0.0

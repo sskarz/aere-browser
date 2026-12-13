@@ -29,6 +29,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [Space colour fixes](features/ui-fixes-space-colour.md) ·
 [sidebar and layout (M13a)](features/m13a-sidebar-and-layout.md) ·
 [Space swipe](features/interactive-space-swipe.md) ·
+[back / forward swipe (Ink Nudge)](features/history-swipe.md) ·
 [Zen-style swipe](features/zen-space-swipe.md) ·
 [instant Space switch](features/instant-space-switch.md)
 

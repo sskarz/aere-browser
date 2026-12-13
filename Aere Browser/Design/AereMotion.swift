@@ -72,11 +72,22 @@ enum AereMotion {
         static let settingsTab: TimeInterval = 0.18
         /// An Easel's zoom step (⌘+ / ⌘− / ⌘0). A pinch follows the fingers and has no length.
         static let easelZoom: TimeInterval = 0.12
+        // Back / forward swipe (Ink Nudge, docs/features/history-swipe.md)
+        /// The red loop drawing round the arrow badge (and the badge filling with ink) as the swipe passes the commit point.
+        static let historySwipeArm: TimeInterval = 0.08
+        /// The outgoing page's snapshot fading off the page that came in.
+        static let historySwipeCommitFade: TimeInterval = 0.09
+        /// The arrow badge popping out (scale 1.25 and fade) when the swipe commits.
+        static let historySwipeBadgeOut: TimeInterval = 0.10
+        /// A swipe let go before the commit point: the nudge and the badge go back.
+        static let historySwipeCancel: TimeInterval = 0.12
         /// The "copied" toast's fade (it stays 1.6 s; that is reading time, not a transition).
         static let toastFade: TimeInterval = 0.20
         // Safety nets (not visible lengths)
         /// How long after its length a run that never ticks (occluded window) is forced to land.
         static let safetyMargin: TimeInterval = 0.1
+        /// Longest the outgoing page's snapshot waits for the page a swipe went to before fading anyway.
+        static let historySwipeCommitWait: TimeInterval = 0.25
 
         /// Every visible transition length (tests: all ≤ `cap`).
         static let all: [(name: String, seconds: TimeInterval)] = [
@@ -90,6 +101,8 @@ enum AereMotion {
             ("peekOut", peekOut), ("findBarIn", findBarIn), ("findBarOut", findBarOut),
             ("captureIn", captureIn), ("captureOut", captureOut), ("captureSnap", captureSnap),
             ("settingsTab", settingsTab), ("toastFade", toastFade), ("easelZoom", easelZoom),
+            ("historySwipeArm", historySwipeArm), ("historySwipeCommitFade", historySwipeCommitFade),
+            ("historySwipeBadgeOut", historySwipeBadgeOut), ("historySwipeCancel", historySwipeCancel),
         ]
         /// No transition is longer than this.
         static let cap: TimeInterval = 0.25
@@ -132,6 +145,8 @@ enum AereMotion {
         static let softStart = Curve(x1: 0.25, y1: 0.46, x2: 0.45, y2: 0.94)
         /// Leaving: a short fade / shrink that starts at once and speeds up a little.
         static let exit = Curve(x1: 0.3, y1: 0, x2: 0.9, y2: 0.6)
+        /// Even pace (a cross-fade between two pictures of a page).
+        static let linear = Curve(x1: 0, y1: 0, x2: 1, y2: 1)
     }
 
     /// Every kind of change that blends. Durations are the real-app values (seconds).
@@ -139,6 +154,7 @@ enum AereMotion {
         case tabSwitch, overlayIn, overlayOut, commandBarIn, commandBarOut, peekIn, peekOut, sidebarRows, findBarIn, findBarOut
         case captureIn, captureOut, captureSnap
         case splitStapleIn, splitStapleOut, splitCursor
+        case historySwipeArm, historySwipeCommitFade, historySwipeBadgeOut, historySwipeCancel
 
         var duration: TimeInterval {
             switch self {
@@ -158,6 +174,10 @@ enum AereMotion {
             case .splitStapleIn: return Timing.splitStapleIn
             case .splitStapleOut: return Timing.splitStapleOut
             case .splitCursor: return Timing.splitCursor
+            case .historySwipeArm: return Timing.historySwipeArm
+            case .historySwipeCommitFade: return Timing.historySwipeCommitFade
+            case .historySwipeBadgeOut: return Timing.historySwipeBadgeOut
+            case .historySwipeCancel: return Timing.historySwipeCancel
             }
         }
 
@@ -165,6 +185,9 @@ enum AereMotion {
         var curve: Curve {
             switch self {
             case .overlayOut, .commandBarOut, .peekOut, .findBarOut, .captureOut, .splitStapleOut: return .exit
+            // (Ink Nudge) A swipe let go early goes back on the gentle curve; the snapshot's fade is linear.
+            case .historySwipeCancel: return .softStart
+            case .historySwipeCommitFade: return .linear
             default: return .fastStart
             }
         }

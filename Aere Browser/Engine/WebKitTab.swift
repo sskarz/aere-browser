@@ -179,6 +179,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         webView.tab = self
         webView.navigationDelegate = self
         webView.uiDelegate = self
+        // (Ink Nudge) WebKit's own swipe, for a page outside the page card (Little Arc, Peek). In the card Aere draws the
+        // swipe itself (HistorySwipeController): `TabPaneView` turns this off while it hosts the web view.
         webView.allowsBackForwardNavigationGestures = true
         webView.allowsMagnification = true
         webView.isInspectable = true
@@ -454,6 +456,19 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         }
         return true
     }
+
+    /// (Ink Nudge) Called once, at the next main-frame commit (a back / forward swipe's snapshot waits for it).
+    private var commitWaiters: [UUID: @MainActor () -> Void] = [:]
+
+    /// (Ink Nudge) Calls `block` once, when the next main-frame navigation commits; the token takes it back.
+    @discardableResult
+    func notifyOnNextCommit(_ block: @escaping @MainActor () -> Void) -> UUID {
+        let token = UUID()
+        commitWaiters[token] = block
+        return token
+    }
+
+    func cancelCommitNotice(_ token: UUID) { commitWaiters[token] = nil }
 
     func goBack() {
         stopRequestedAt = nil
@@ -1455,6 +1470,10 @@ extension WebKitTab: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         state.navigationFailure = nil
+        // (Ink Nudge) A back / forward swipe's snapshot waits for this page.
+        let commitWaiters = self.commitWaiters
+        self.commitWaiters.removeAll()
+        commitWaiters.values.forEach { $0() }
         // (Privacy) Upgraded / fell back to http (`state.httpsUpgradeStatus`).
         privacyNavigation.didCommit(navigation, tab: self)
         ForceDark.didCommit(self)

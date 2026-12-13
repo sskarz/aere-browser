@@ -685,7 +685,7 @@ agent ──stdio──▶ aere helper ──Unix socket (peer check)──▶ A
 
 Owner's report 2026-12-11; details in `docs/features/backforward-miniplayer-2026-12-11.md`, lessons #1600–#1602. No schema, defaults key or stored format changed.
 
-- **Back / forward** is WebKit's back-forward cache, unchanged: the same live document comes back (`pageshow.persisted`), measured on fixtures and on Wikipedia, Google search, MDN and Apple. The swipe stays WebKit's slide (owner's choice after mock-ups).
+- **Back / forward** is WebKit's back-forward cache, unchanged: the same live document comes back (`pageshow.persisted`), measured on fixtures and on Wikipedia, Google search, MDN and Apple. The swipe stayed WebKit's slide (owner's choice after mock-ups) until 2026-12-13; see section 46.
 - **Swipe snapshots need whole points (#1760):** WebKit's `ViewGestureController` shows a back / forward snapshot only when the snapshot (a window capture of the web view, on whole points) has the web view's current size; otherwise the swipe shows just the target's background colour. Layout therefore keeps every page host whole-point sized: `BrowserRootView.effectiveSidebarWidth`, `SplitContainerView` pane lengths and grid geometry, `PeekCard`'s size and pane, all through `NSView.swipeAligned` (`BrowserShell/PixelAlignment.swift`). Mid-transition frames (collapse, Space push) may still be fractional; they settle on whole points.
 - **Screen presence:** `BrowserWindowController+ScreenPresence.swift` keeps `isAwayFromScreen` (minimised or not on the active Space) from the active-Space notification and the window delegate (minimise, occlusion). While away, `refreshSelection` gives `AutoPictureInPicture` an empty displayed set and the page card lets go of the popping tab; on return the card re-attaches (`show(tab: nil)` then `refreshSelection()`) only if it let go of a page while away (`cardLetGoWhileAway`, #1606). Test hook: `BrowserWindowController.awayFromScreenOverride`.
 - **Corner resize:** `MiniplayerHUDView` corner zones (14 pt) → `MiniplayerPanel.beginCornerResize / updateCornerResize / endCornerResize` (opposite corner fixed, aspect kept, `MiniplayerResizeMath` limits, dock kept or re-snapped). `MiniplayerResizeGripsView` draws the brackets and never takes clicks.
@@ -745,3 +745,23 @@ resize now keeps the card's centre) and the `AereMotion.Timing.miniplayerPinch*`
 A pinch, smart zoom, rotate or swipe over the card is still taken by the panel (`MiniplayerEventRouter`) and does
 nothing, so the page behind never zooms.
 
+
+## 46. Ink Nudge Back / Forward Swipe (2026-12-13)
+
+Owner 2026-12-13: WebKit's back / forward slide felt slow. Aere now tracks the two-finger swipe over the page card
+itself (`Features/HistorySwipe/`, see `docs/features/history-swipe.md`), the same shape as the Space swipe: a pure model
+(`HistorySwipeModel`) fed `SwipeSample`s, an AppKit controller per window, a layer-backed badge.
+
+Why not keep WebKit's gesture and restyle it: WebKit draws its own snapshot slide inside the web view and offers no hook
+for the motion; its swap waits for the snapshot and the slide, which is the slowness the owner saw.
+
+Ownership: WebKit decides internally whether a horizontal scroll belongs to the page; Aere has to decide before WebKit
+sees the event. It asks two things: the main frame's `_pinnedState` (private, checked with `responds(to:)`; without it
+the swipe only claims when the script says nothing scrolls) and a script in the `aere` content world that walks the
+elements under the pointer. The answer usually arrives with `mayBegin`, before the first move; events are held at most
+50 ms and replayed through `BrowserWindow.replayScrollEvent` when the gesture is the page's. A cross-origin frame is
+opaque, so the swipe gives way there.
+
+Commit: navigation starts at release (`goBack` / `goForward`); the old page's picture (`takeSnapshot`, taken at claim)
+covers the pane until `WebKitTab.notifyOnNextCommit` fires and the next presentation update lands, then fades in 0.09 s.
+Same-document history entries (no commit) are caught by the address changing; a 0.25 s timeout lands the fade anyway.

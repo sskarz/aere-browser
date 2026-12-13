@@ -285,25 +285,31 @@ extension SpaceSwipeE2ETests {
         }
     }
 
-    /// Over a page with history the gesture still reaches the page (WebKit's own back / forward swipe sits behind it).
+    /// Over a page with history the Space swipe takes none of the gesture. (Ink Nudge, 2026-12-13) That gesture used to
+    /// go on to WebKit's own back swipe; in the card the back / forward swipe is Aere's now (HistorySwipeController):
+    /// with nothing on the page scrolling left, a rightward swipe goes back, and WebKit's gesture is off in the card.
     func scenarioOverAPageWithHistoryTheSwipeDoesNotTakeTheBackGesture() async throws {
         registerFixtures()
         let window = launch()
         let (browser, _) = try spaces()
+        HistorySwipeController.trackingEnabledOverride = true
+        defer { HistorySwipeController.trackingEnabledOverride = nil }
         let first = try await openTabAndWait(fixtureURL("/swipe/wide"))
         browser.selectTab(id: first.id)
         let webView = try webView(of: first)
-        XCTAssertTrue(webView.allowsBackForwardNavigationGestures, "WebKit's swipe is on")
+        XCTAssertFalse(webView.allowsBackForwardNavigationGestures, "WebKit's swipe is off in the card (Aere draws it)")
         _ = try await evaluateJavaScript("location.href = '/swipe/wide?second=1'; 0", in: webView)
         _ = await waitUntil(timeout: 8) { first.state.url?.query == "second=1" && !first.state.isLoading }
         XCTAssertTrue(first.state.canGoBack, "the page has a page behind it")
+        _ = try await waitForTwoFrames(first)
         let claimed = browser.spaceSwipe.claimedEvents
         let point = cardPoint(browser)
-        let wheels = try await readPage(first).wheels
-        gesture(window, from: windowPoint(browser, point), step: 40, steps: 10)
-        XCTAssertEqual(browser.spaceSwipe.claimedEvents, claimed, "Aere used none of a rightward swipe over the page")
-        let seen = await waitUntilAsync(timeout: 5) { ((try? await self.readPage(first).wheels) ?? 0) > wheels }
-        XCTAssertTrue(seen, "the web view received it (its swipe decides what to do with it)")
+        _ = window
+        try await historySwipe(browser, at: windowPoint(browser, point), step: 40, steps: 10)
+        XCTAssertEqual(browser.spaceSwipe.claimedEvents, claimed, "Aere's Space swipe used none of a rightward swipe over the page")
+        XCTAssertEqual(browser.historySwipe.lastOutcome, .committed(.back), "the history swipe went back")
+        let back = await waitUntil(timeout: 8) { first.state.url?.query == nil && !first.state.isLoading }
+        XCTAssertTrue(back, "back on the first page")
         assertIdle(browser, "history")
     }
 

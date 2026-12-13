@@ -520,4 +520,97 @@ final class ReadmeMediaE2ETests: AereE2ETestCase {
         try await live(1.6)
         try await finish()
     }
+
+    // MARK: History swipe (Ink Nudge)
+
+    /// Back / forward swipe: the page nudges, the ink badge rides in and is circled once the swipe will go, the next
+    /// page swaps in under a 90 ms fade; then a short swipe that is let go, and the back swipe again at quarter speed.
+    /// Real trackpad-shaped scroll events go through the window; Aere's runs are held and stepped per frame.
+    func testClipHistorySwipe() async throws {
+        try skipUnlessRecording()
+        try await buildShowcase()
+        let tab = try XCTUnwrap(tabsByName["field-notes"])
+        func title(_ slug: String) -> String? { Self.sites.first { $0.slug == slug }.map { "\($0.name) · \($0.tagline)" } }
+        let web = try webView(of: tab)
+        _ = try await evaluateJavaScript("location.href = '\(url("tidewater").absoluteString)'; 0", in: web)
+        let loaded = await waitForLoad(of: tab, title: title("tidewater"))
+        XCTAssertTrue(loaded)
+        try await Task.sleep(for: .milliseconds(900))
+        HistorySwipeController.trackingEnabledOverride = true
+        defer { HistorySwipeController.trackingEnabledOverride = nil }
+        AereMotion.holdsClock = true
+        let swipe = bwc.historySwipe
+        let card = bwc.rootView.settledCardRect
+        let point = bwc.rootView.convert(NSPoint(x: card.midX, y: card.midY), to: nil)
+        let leftEdge = bwc.rootView.convert(NSPoint(x: card.minX + 160, y: card.midY), to: nil)
+        let rightEdge = bwc.rootView.convert(NSPoint(x: card.maxX - 160, y: card.midY), to: nil)
+        let frameTime = 1 / Double(ReadmeClipRecorder.fps)
+        var elapsed: [ObjectIdentifier: Double] = [:]
+
+        /// One frame: held runs move on by `frameTime / slow`, the page is pictured fresh.
+        func tick(slow: Double = 1) async throws {
+            for run in AereMotion.active {
+                let id = ObjectIdentifier(run)
+                elapsed[id, default: 0] += frameTime / slow
+                run.advance(toFraction: CGFloat(elapsed[id]! / run.duration))
+            }
+            rec.forgetSnapshots()
+            try await rec.frame(window)
+        }
+
+        /// A swipe of `moves` steps of `step` points (positive = fingers right = back), one event every 1/30 s, each
+        /// shown for `slow` frames; then the lift and what follows it.
+        func gesture(step: Double, moves: Int, slow: Int = 1) async throws {
+            var fingers = TrackpadGesture(window: window)
+            fingers.send(at: point, phase: 128)
+            _ = await waitUntil(timeout: 2) { swipe.hasPageAnswer }
+            fingers.send(at: point, phase: 1, dt: frameTime)
+            AereMotion.durationOverride = AereMotion.Timing.historySwipeArm
+            for _ in 0..<moves {
+                fingers.send(at: point, fingers: step, phase: 2, dt: frameTime)
+                for _ in 0..<slow { try await tick(slow: Double(slow)) }
+            }
+            for _ in 0..<(2 * slow) { try await tick(slow: Double(slow)) }
+            let committing = swipe.isArmed
+            AereMotion.durationOverride = committing ? AereMotion.Timing.historySwipeBadgeOut : AereMotion.Timing.historySwipeCancel
+            fingers.send(at: point, phase: 4, dt: frameTime * 2)
+            if committing {
+                // The badge pop has started; the cover fade starts when the new page has committed.
+                AereMotion.durationOverride = AereMotion.Timing.historySwipeCommitFade
+            }
+            for _ in 0..<(8 * slow) { try await tick(slow: Double(slow)) }
+            AereMotion.finishAll()
+            elapsed.removeAll()
+        }
+
+        try start("history-swipe")
+        try await live(0.6)
+        rec.camera(focus: leftEdge, zoom: 1.35, seconds: 0.6)
+        try await rec.settleCamera()
+        // Back: Tidewater → Field Notes.
+        try await gesture(step: 34, moves: 13)
+        _ = await waitForLoad(of: tab, title: title("field-notes"))
+        rec.forgetSnapshots()
+        try await live(0.7)
+        // Forward: fingers left, the badge comes from the right.
+        rec.camera(focus: rightEdge, zoom: 1.35, seconds: 0.6)
+        try await rec.settleCamera()
+        try await gesture(step: -34, moves: 13)
+        _ = await waitForLoad(of: tab, title: title("tidewater"))
+        rec.forgetSnapshots()
+        try await live(0.7)
+        // A short swipe let go: everything returns.
+        rec.camera(focus: leftEdge, zoom: 1.35, seconds: 0.6)
+        try await rec.settleCamera()
+        try await gesture(step: 18, moves: 8)
+        try await live(0.6)
+        // The back swipe again at quarter speed.
+        try await gesture(step: 34, moves: 13, slow: 4)
+        _ = await waitForLoad(of: tab, title: title("field-notes"))
+        rec.forgetSnapshots()
+        rec.camera(focus: nil, zoom: 1, seconds: 0.6)
+        try await live(1.0)
+        AereMotion.durationOverride = nil
+        try await finish()
+    }
 }

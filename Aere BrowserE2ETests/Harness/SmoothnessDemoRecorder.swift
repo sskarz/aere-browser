@@ -258,6 +258,11 @@ final class SmoothnessDemoRecorder {
         for web in webViews {
             guard let superview = web.superview, let image = await snapshot(of: web) else { continue }
             let picture = PictureView(frame: web.frame, image: image)
+            // A web view moved by its layer (the history swipe's nudge) shows its picture moved the same way.
+            if let transform = (web.layer?.presentation() ?? web.layer)?.transform, !CATransform3DIsIdentity(transform) {
+                picture.wantsLayer = true
+                picture.layer?.transform = transform
+            }
             superview.addSubview(picture, positioned: .above, relativeTo: web)
             stand.append(picture)
         }
