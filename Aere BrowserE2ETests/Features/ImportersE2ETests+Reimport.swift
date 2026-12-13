@@ -22,6 +22,37 @@ extension ImportersE2ETests {
         }
     }
 
+    /// (K4 play-test) The status rows never overlap or clip: a wrapped summary pushes the earlier rows down, every row is
+    /// as tall as its text and the view is tall enough for all of them, in Light and Dark.
+    private func assertStatusRowsFit(_ controller: OnboardingWindowController, window: NSWindow, expectWrapped: Bool,
+                                     snapshot: String) {
+        let panel = controller.importPanel
+        panel.layoutSubtreeIfNeeded()
+        let status = panel.status
+        let layout = status.textLayout(width: status.bounds.width)
+        if expectWrapped {
+            XCTAssertGreaterThan(layout.current.height, 30, "The long summary wraps to two lines")
+        }
+        var previous = layout.current
+        for row in layout.earlier {
+            XCTAssertGreaterThanOrEqual(row.minY, previous.maxY, "rows overlap: \(previous) / \(row)")
+            previous = row
+        }
+        XCTAssertGreaterThanOrEqual(status.bounds.height + 0.5, layout.height, "the last row is clipped")
+        if let note = driver.findView(identifier: "aere.onboarding.privacyNote", in: window) {
+            XCTAssertFalse(status.frame.intersects(note.frame), "status runs into the privacy line")
+        } else {
+            XCTFail("privacy line missing")
+        }
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            window.appearance = NSAppearance(named: appearance)
+            window.layoutIfNeeded()
+            window.displayIfNeeded()
+            saveSnapshot(window: window, "\(snapshot)-\(appearance == .aqua ? "light" : "dark")")
+        }
+        window.appearance = NSAppearance(named: .aqua)
+    }
+
     func partChromeTwiceAddsNothingAndKeepsTheSameFolder() async throws {
         let home = try makeHome { try $0.addChrome() }
         let controller = try launchOnboarding(scene: "import", extraArguments: [home.launchArgument],
@@ -53,7 +84,7 @@ extension ImportersE2ETests {
 
         let second = await importOnce(controller, in: window)
         XCTAssertEqual(second, "Nothing new to import from Chrome. Already here: 4 bookmarks and 4 history entries.")
-        saveSnapshot(window: window, "importers-reimport-nothing-new")
+        assertStatusRowsFit(controller, window: window, expectWrapped: true, snapshot: "importers-reimport-nothing-new")
         let folders = workspace.items.values.filter { $0.spaceID == space.id && $0.kind == .folder }
         XCTAssertEqual(folders.filter { $0.title.hasPrefix("From Chrome") }.count, 1)
         XCTAssertEqual(folders.filter { $0.title == "Marsupials" }.count, 1, "A folder of the same name is reused")
@@ -68,6 +99,8 @@ extension ImportersE2ETests {
         workspace.remove([wombat])
         let third = await importOnce(controller, in: window)
         XCTAssertEqual(third, "Imported 1 bookmark from Chrome. Already here: 3 bookmarks and 4 history entries.")
+        XCTAssertEqual(controller.importPanel.status.earlier.count, 2)
+        assertStatusRowsFit(controller, window: window, expectWrapped: true, snapshot: "importers-reimport-three-rows")
         XCTAssertEqual(pinnedTitles(in: space, parent: marsupials.id), ["Quokka facts", "Wombat burrows"])
     }
 

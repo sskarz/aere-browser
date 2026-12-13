@@ -486,11 +486,67 @@ final class OnboardingImportStatusView: NSView {
             }
             isHidden = state == .idle
             needsDisplay = true
+            superview?.needsLayout = true
         }
     }
 
     /// Summaries of the imports finished before this one (other browsers), listed under the current line.
-    var earlier: [String] = [] { didSet { if earlier != oldValue { needsDisplay = true } } }
+    var earlier: [String] = [] {
+        didSet {
+            guard earlier != oldValue else { return }
+            needsDisplay = true
+            superview?.needsLayout = true
+        }
+    }
+
+    /// (K4 play-test) Where the current line and each earlier line go, measured at `width`: a long summary wraps to
+    /// two or three lines and every row below moves down by its real height, so rows never overlap or clip.
+    struct TextLayout: Equatable {
+        var current: CGRect
+        var earlier: [CGRect]
+        var height: CGFloat { max(earlier.last?.maxY ?? current.maxY, current.maxY) + 4 }
+    }
+
+    private static let trackBottom: CGFloat = 18
+    private static var currentFont: NSFont { AereTheme.nsBodyFont(size: 14, weight: .semibold) }
+    private static var earlierFont: NSFont { AereTheme.nsBodyFont(size: 13, weight: .medium) }
+
+    private static func measuredHeight(_ text: String, width: CGFloat, font: NSFont) -> CGFloat {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byWordWrapping
+        let rect = (text as NSString).boundingRect(with: CGSize(width: max(1, width), height: 10_000),
+                                                   options: [.usesLineFragmentOrigin],
+                                                   attributes: [.font: font, .paragraphStyle: paragraph])
+        return ceil(rect.height)
+    }
+
+    /// The text shown on the current line (the phase while running, the summary, the failure).
+    private var currentText: String {
+        switch state {
+        case .idle: ""
+        case .running(let source, let progress): Self.phase(for: progress, source: source)
+        case .done(let summary): summary
+        case .failed(let message): message
+        }
+    }
+
+    func textLayout(width: CGFloat) -> TextLayout {
+        let currentRect = CGRect(x: 26, y: Self.trackBottom + 10, width: max(1, width - 52), height: 0)
+        var current = currentRect
+        current.size.height = max(18, Self.measuredHeight(currentText, width: currentRect.width, font: Self.currentFont))
+        var rows: [CGRect] = []
+        var y = current.maxY + 12
+        for line in earlier.reversed() {
+            let rect = CGRect(x: 26, y: y, width: max(1, width - 52), height: 0)
+            let height = max(18, Self.measuredHeight(line, width: rect.width, font: Self.earlierFont))
+            rows.append(CGRect(x: rect.minX, y: y, width: rect.width, height: height))
+            y += height + 4
+        }
+        return TextLayout(current: current, earlier: rows)
+    }
+
+    /// The height the view needs at `width` for what it shows now (the panel lays it out with at least this).
+    func height(forWidth width: CGFloat) -> CGFloat { textLayout(width: width).height }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -560,16 +616,16 @@ final class OnboardingImportStatusView: NSView {
         ctx.setLineCap(.round)
         ctx.strokePath()
 
+        let layout = textLayout(width: bounds.width)
         let font = AereTheme.nsBodyFont(size: 14, weight: tick ? .semibold : .medium)
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
         paragraph.lineBreakMode = .byWordWrapping
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: swatch.resolved(dark: dark),
                                                          .paragraphStyle: paragraph]
-        var textRect = CGRect(x: 0, y: track.maxY + 10, width: bounds.width, height: bounds.height - track.maxY - 10)
+        let textRect = layout.current
         if tick {
-            // The tick sits just before the (centred) summary, not at the far left of the bar.
-            textRect = textRect.insetBy(dx: 26, dy: 0)
+            // The tick sits just before the (centred) summary's first line, not at the far left of the bar.
             let measured = (text as NSString).boundingRect(with: textRect.size, options: [.usesLineFragmentOrigin],
                                                            attributes: attributes)
             let lineStart = textRect.midX - min(textRect.width, ceil(measured.width)) / 2
@@ -581,22 +637,21 @@ final class OnboardingImportStatusView: NSView {
         }
         (text as NSString).draw(with: textRect, options: [.usesLineFragmentOrigin], attributes: attributes)
 
-        // Earlier imports this session, newest first, quieter.
+        // Earlier imports this session, newest first, quieter; each row as tall as its wrapped text.
         guard !earlier.isEmpty else { return }
-        let small: [NSAttributedString.Key: Any] = [.font: AereTheme.nsBodyFont(size: 13, weight: .medium),
+        let small: [NSAttributedString.Key: Any] = [.font: Self.earlierFont,
                                                     .foregroundColor: AereTheme.Swatch.inkSecondary.resolved(dark: dark),
                                                     .paragraphStyle: paragraph]
-        var y = textRect.minY + 30
-        for line in earlier.reversed() where y + 18 <= bounds.height {
-            let lineRect = CGRect(x: 26, y: y, width: bounds.width - 52, height: 18)
-            let width = min(lineRect.width, ceil((line as NSString).size(withAttributes: small).width))
-            let check = CGRect(x: lineRect.midX - width / 2 - 20, y: y + 2, width: 13, height: 12)
+        for (line, lineRect) in zip(earlier.reversed(), layout.earlier) where lineRect.maxY <= bounds.height + 0.5 {
+            let measured = (line as NSString).boundingRect(with: lineRect.size, options: [.usesLineFragmentOrigin],
+                                                           attributes: small)
+            let width = min(lineRect.width, ceil(measured.width))
+            let check = CGRect(x: lineRect.midX - width / 2 - 20, y: lineRect.minY + 2, width: 13, height: 12)
             ctx.addPath(ScribblePen.checkmark(in: check, seed: 144).cgPath)
             ctx.setStrokeColor(AereTheme.Swatch.inkSecondary.cgColor(dark: dark))
             ctx.setLineWidth(1.8)
             ctx.strokePath()
             (line as NSString).draw(with: lineRect, options: [.usesLineFragmentOrigin], attributes: small)
-            y += 22
         }
     }
 }
