@@ -132,7 +132,8 @@ browser/
 │   ├── e2e-affected.py              # Picks the E2E classes a branch touches (tools/e2e.sh --changed); prints class names, ALL or nothing
 │   ├── e2e-solo.txt                 # Tests that need the pointer / screen to themselves: run alone after a --workers pass
 │   ├── install-dev.sh               # Optimized "Aere Browser Dev.app" (Release config, AERE_FLAVOR=dev) → ~/Applications (or --dest <dir>); never launches it
-│   ├── make-aere-browser-dmg.sh     # Release build (AERE_FLAVOR=release, universal, no get-task-allow; checks the bundle id; version from VERSION, build = git commit count; refuses a dirty tree unless --allow-dirty; checks Sparkle is embedded) → signed dist/Aere-Browser-<version>-<build>.dmg
+│   ├── check-no-coverage.sh         # Fails if any Mach-O file in an .app has coverage counters (__llvm_prf_cnts); run by install-dev.sh and the dmg script
+│   ├── make-aere-browser-dmg.sh     # Release build (AERE_FLAVOR=release, universal, no get-task-allow; checks the bundle id; version from VERSION, build = git commit count; refuses a dirty tree unless --allow-dirty; checks Sparkle is embedded and, with tools/check-no-coverage.sh, that no binary is coverage-instrumented) → signed dist/Aere-Browser-<version>-<build>.dmg
 │   ├── update-appcast.sh            # update-appcast.sh <dmg> <tag> [notes.md]: signs the dmg with the Sparkle key, puts a new item first in appcast.xml (the update feed at the repo root)
 │   ├── bump-version.sh              # bump-version.sh <major|minor|patch|x.y.z>: edits VERSION only, commits nothing
 │   ├── make-aere-browser-icon.sh    # Regenerates AppIcon set + brand/ (compiles the generator + geometry)

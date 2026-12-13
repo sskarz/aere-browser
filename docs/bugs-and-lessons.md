@@ -5024,3 +5024,15 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
   and speed spans from there (`HistorySwipeModel.speed(at:)`; the claim sample spans from `began`). Lesson: a velocity
   needs the interval each delta covers, not the timestamps of the deltas themselves; test a release speed with one
   sample, two samples and a pause, not only with a smooth stream.
+
+### Release builds: coverage instrumentation in shipped binaries (2026-12-13, play-test)
+
+- **Every Release build, beta 25 included, was built for code coverage.** The main binary, `AereAgentKit` and the
+  `aere` helper all had `__llvm_prf_cnts`, so each wrote a `default.profraw` into its working folder when it exited. The
+  helper runs inside an agent's copy of the person's project, so the file appeared there and Aere then said the copy had
+  uncommitted changes ("Keep this chat's copy?"). Fix: `ENABLE_CODE_COVERAGE[config=Release] = NO` in the project, and
+  `ENABLE_CODE_COVERAGE=NO` on the command line of `tools/install-dev.sh` and `tools/make-aere-browser-dmg.sh`, which is
+  needed too: SwiftPM package targets (ContentBlockerConverter, FilterEngine, PublicSuffixList, Punycode) don't read the
+  project's settings and are still compiled with `-profile-generate` without it. Both scripts now run
+  `tools/check-no-coverage.sh`, which fails the build if any Mach-O file in the app has a profile counters section.
+  Lesson: check the shipped binary, not the build settings; a build setting in the project doesn't reach package targets.

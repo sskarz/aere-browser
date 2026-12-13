@@ -17,10 +17,11 @@ fi
 cd "$ROOT"
 xcodebuild -skipPackagePluginValidation -project "Aere Browser.xcodeproj" -scheme "Aere Browser" -configuration Release \
   -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$DD" \
-  AERE_FLAVOR=dev AERE_BUNDLE_SUFFIX=.bench ONLY_ACTIVE_ARCH=YES build | tail -2
+  AERE_FLAVOR=dev AERE_BUNDLE_SUFFIX=.bench ONLY_ACTIVE_ARCH=YES ENABLE_CODE_COVERAGE=NO build | tail -2
 APP="$DD/Build/Products/Release/Aere Browser Dev.app"
 id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")"
 [[ "$id" == "com.sanskarthapa.Aere-Browser.dev.bench" ]] || { echo "error: unexpected bundle id $id" >&2; exit 1; }
+"$ROOT/tools/check-no-coverage.sh" "$APP" >&2  # (2026-12-13) coverage counters skew the numbers
 mkdir -p "$DEST"
 rm -rf "$DEST/Aere Browser Dev.app"
 ditto "$APP" "$DEST/Aere Browser Dev.app"
