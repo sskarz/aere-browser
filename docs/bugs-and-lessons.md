@@ -5269,7 +5269,7 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
   and `AgentWorktrees.remakeFailureMessage` (one plain sentence per cause; git's words to the log only). Lesson: an
   error type's description is written for one context; a caller that adds its own lead-in must map causes, not concatenate.
 
-### Beta 26 review: safety fixes on page cards, suggestions and launchers (2026-12-13, #1990–#1993)
+### Beta 26 review: safety fixes on page cards, suggestions and launchers (2026-12-13, #1990–#1994)
 
 - **#1990 A wrong HTTP sign-in password could be saved.** "Remember in Passwords" waited for "the next response for that
   origin" through the navigation-response callback, which only sees page and frame loads. When the challenge came from
@@ -5301,3 +5301,17 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
   upgrade path. Tests: `WebAppsE2ETests+Launcher.swift`.
 - The content-blocking card's list note named servers and publishers ("uAssetsCDN, easylist.to, AdGuard, Peter Lowe");
   it now says "from the public lists' publishers" (plain-language rule; `ContentBlockingE2ETests`).
+- **#1994 A woken tab whose restore was cancelled at its first decision turned the next form into a GET** (review of
+  #78). #78 ends a restore when the restored page commits, fails or finishes, or when the next real load starts after
+  the commit. A restore whose first main-frame decision isn't "allow" (⌘. right away, the agent gate, a Peek, a
+  download, an extension-page refusal) never reaches any of those, so `isRestoreLoadPending` stayed true: the person's
+  next main-frame POST was cancelled and loaded again as a GET (form data lost) and link cleaning / HTTPS-First ran with
+  `restoring: true`. Fix: while a restore is on its way, `WebKitTab` wraps the main-frame decision handler
+  (`restoreAwareDecisionHandler`): anything but `.allow` ends the restore, except the two cancels that carry it on
+  themselves (the #518 skip to the committed page, a privacy rewrite of the address); the person's own link or form
+  (`.linkActivated`, `.formSubmitted`) ends it at once and is never treated as the restore by `resendsForm`, the #518
+  skip or the privacy decision. Only before the restored page commits, so History still skips that page (#78). Lesson:
+  a state that "ends when the load starts / commits / fails / finishes" also needs an end for the load that never
+  starts; wrap the decision, not each cancel path. Tests: `ContentBlockingE2ETests+SiteLoadReliability.swift`
+  `testACancelledRestoreNeverTurnsTheNextFormIntoAGet` (a POST with its body right after the cancelled restore, then a
+  real click on a form's Send), with #78's two tests still passing.

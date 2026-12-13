@@ -59,6 +59,13 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     private var restoreDidCommit = false
     /// The restore's own navigation is still on its way (not committed yet).
     private var isRestoreLoadPending: Bool { isRestoringSession && !restoreDidCommit }
+    /// (Bundle fixes 2026-12-13, review of #78) Tests: the restore's own navigation is still on its way.
+    var restoreLoadIsPending: Bool { isRestoreLoadPending }
+    /// (Bundle fixes 2026-12-13) Each wake starts a new restore; a decision of an older one never ends a newer one.
+    private var restoreSerial = 0
+    /// (Bundle fixes 2026-12-13) The decision below cancels the restore's navigation only to carry it on another way
+    /// (show the committed page instead of a download, an upgraded or cleaned address): the restore isn't over.
+    private var restoreContinuesAfterCancel = false
     /// (#518) The last addresses this tab's navigations handed to a download (newest last, at most 8).
     private(set) var downloadedNavigationURLs: [URL] = []
     /// Downloads started from WebKit's right-click menu (Download Image / Linked File / Video) in this tab.
@@ -137,6 +144,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     /// Sign-in sheets shown, and challenges answered without asking after too many failures (tests).
     var httpAuthSheetsShown = 0
     var httpAuthGaveUp = 0
+    /// (Bundle fixes 2026-12-13) Restores ended because their first main-frame decision wasn't "allow" (tests).
+    private(set) var restoresEndedByDecision = 0
     /// (Pages 2026-12-13) Certificate failures read for the card's details (tests).
     private(set) var certificateChecks = 0
 
@@ -276,6 +285,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
             savedInteractionState = nil
             isRestoringSession = true
             restoreDidCommit = false
+            restoreSerial += 1
             webView?.interactionState = saved
         } else if let url = state.url {
             load(url)
@@ -1184,7 +1194,12 @@ final class WebKitTab: NSObject, BrowserTabHandle {
 
 extension WebKitTab: WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
-                 decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+                 decisionHandler originalHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+        // (Bundle fixes 2026-12-13, review of #78) A restore whose first main-frame decision isn't "allow" (cancelled by
+        // a stop, the agent gate, a Peek, a download…) never starts, commits, fails or finishes, so nothing else would end
+        // it; and the person's own link or form is never the restore.
+        restoreContinuesAfterCancel = false
+        let decisionHandler = restoreAwareDecisionHandler(navigationAction, originalHandler)
         // (Bundle fixes 2026-12-13) A page or frame load (HTTP sign-in: `noteLoadForHTTPAuth`).
         noteLoadForHTTPAuth(navigationAction.request.url, mainFrame: navigationAction.targetFrame?.isMainFrame == true,
                             redirect: AgentNavigationHooks.isRedirect(navigationAction))
@@ -1200,6 +1215,38 @@ extension WebKitTab: WKNavigationDelegate {
             return
         }
         decideNavigationActionPolicy(webView, navigationAction, decisionHandler)
+    }
+
+    /// The person's own navigation (a link they clicked, a form they sent): never the restore's.
+    private static func isUsersOwnNavigation(_ action: WKNavigationAction) -> Bool {
+        action.navigationType == .linkActivated || action.navigationType == .formSubmitted
+    }
+
+    /// (Bundle fixes 2026-12-13, review of #78) Wraps the decision of a main-frame navigation while a restore is on its
+    /// way: anything but `.allow` ends the restore (unless the decision carries it on itself), and the person's own link
+    /// or form ends it at once.
+    private func restoreAwareDecisionHandler(_ action: WKNavigationAction,
+                                             _ handler: @escaping @MainActor (WKNavigationActionPolicy) -> Void)
+        -> @MainActor (WKNavigationActionPolicy) -> Void {
+        guard isRestoreLoadPending, action.targetFrame?.isMainFrame ?? true else { return handler }
+        if Self.isUsersOwnNavigation(action) {
+            isRestoringSession = false
+            restoreDidCommit = false
+            return handler
+        }
+        let serial = restoreSerial
+        return { [weak self] policy in
+            if let self {
+                let continues = self.restoreContinuesAfterCancel
+                self.restoreContinuesAfterCancel = false
+                if policy != .allow, !continues, self.restoreSerial == serial, self.isRestoreLoadPending {
+                    self.isRestoringSession = false
+                    self.restoreDidCommit = false
+                    self.restoresEndedByDecision += 1
+                }
+            }
+            handler(policy)
+        }
     }
 
     /// (M18) The gate's question for a navigation action of this (agent-controlled) tab.
@@ -1255,8 +1302,10 @@ extension WebKitTab: WKNavigationDelegate {
         if navigationAction.shouldPerformDownload { return decisionHandler(.download) }
         // (#518) A restored session's pending URL that became a download in the old tab: show the committed page.
         if isRestoreLoadPending, !restoreSkipsURLs.isEmpty, navigationAction.targetFrame?.isMainFrame ?? true,
+           !Self.isUsersOwnNavigation(navigationAction),
            let url = navigationAction.request.url, restoreSkipsURLs.contains(url) {
             restoreSkipsURLs = []
+            restoreContinuesAfterCancel = webView.backForwardList.currentItem != nil
             decisionHandler(.cancel)
             if let current = webView.backForwardList.currentItem { webView.go(to: current) } else { isRestoringSession = false }
             return
@@ -1269,7 +1318,7 @@ extension WebKitTab: WKNavigationDelegate {
         // with no page at all, so the request's method counts too.
         let resendsForm = navigationAction.navigationType == .formResubmitted
             || navigationAction.request.httpMethod?.uppercased() == "POST"
-        if isRestoreLoadPending, resendsForm,
+        if isRestoreLoadPending, resendsForm, !Self.isUsersOwnNavigation(navigationAction),
            navigationAction.targetFrame?.isMainFrame ?? true, let url = navigationAction.request.url {
             decisionHandler(.cancel)
             isRestoringSession = false
@@ -1381,7 +1430,8 @@ extension WebKitTab: WKNavigationDelegate {
             // Not a new-window action (no target frame yet): WebKit asks the opener first, and cancelling here would
             // load the page in the opener; the new tab's own first decision cleans / upgrades it.
             if isMainFrame, navigationAction.targetFrame != nil, ["http", "https"].contains(scheme) {
-                switch privacyNavigation.decide(navigationAction, url: url, tab: self, restoring: isRestoreLoadPending,
+                switch privacyNavigation.decide(navigationAction, url: url, tab: self,
+                                                restoring: isRestoreLoadPending && !Self.isUsersOwnNavigation(navigationAction),
                                                 removeParam: { [weak self] in
                                                     guard let self else { return nil }
                                                     return self.engine?.contentConfigurator?.cleanedNavigationURL(for: $0, in: self)
@@ -1389,6 +1439,8 @@ extension WebKitTab: WKNavigationDelegate {
                 case .proceed:
                     break
                 case .rewrite(let request):
+                    // The rewritten load (cleaned / upgraded address) is the restore's, carried on.
+                    restoreContinuesAfterCancel = isRestoreLoadPending
                     decisionHandler(.cancel)
                     privacyNavigation.perform(request, replacing: url, in: self)
                     return
