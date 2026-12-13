@@ -270,6 +270,24 @@ extension AgentPaneE2ETests {
         XCTAssertNil(controller.agentPaneController.chat)
     }
 
+    /// (Bug 2026-12-13) A saved last chat the agent can't find ("Resource not found") used to open the pane on a red
+    /// "Couldn't reopen that chat" line. Now the pane quietly starts a new chat and forgets the stale one.
+    func testOpeningThePaneWithAStaleLastChatQuietlyStartsANewOne() async throws {
+        let rig = paneRig()
+        rig.launcher.historyByKind[.claude] = sampleHistory()
+        AgentPaneLastChat.save(AgentPaneLastChat(kind: .claude, sessionID: "gone-1", cwd: "/tmp", title: "Old"))
+        let (controller, window) = try paneWindow()
+        XCTAssertTrue(panePressShortcut(in: window))
+        let ready = await waitUntil(timeout: 5) { controller.agentPaneController.chat?.phase == .ready }
+        XCTAssertTrue(ready, "a chat, not the picker")
+        let chat = try XCTUnwrap(controller.agentPaneController.chat)
+        XCTAssertNotEqual(chat.agentSessionID, "gone-1")
+        XCTAssertEqual(rig.launcher.clients.last?.loaded, [], "the stale session wasn't loaded")
+        XCTAssertEqual(paneTranscriptText(controller), "", "no notice")
+        XCTAssertNil(AgentPaneLastChat.load(), "the stale chat is forgotten")
+        await paneSnapshot(window, "agent-pane-stale-last-chat")
+    }
+
     // MARK: Review round
 
     /// When the chat ends, its pages (on the Agent profile's data) close: none stays as an unmarked tab the person might

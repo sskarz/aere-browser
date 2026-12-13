@@ -380,17 +380,21 @@ lists the harness's OWN sessions and reopens one through the harness's own proto
   folder that's gone, or no folder, falls back to the launch's own working folder.
 - **Fallback**: a failed load (unknown session, the agent's error) starts a new session in the same process and adds the
   notice "Couldn't reopen that chat: <the agent's reason>. This is a new one." (rows replayed before the failure stay
-  above it). If the agent process is gone the chat fails as any start does.
+  above it). If the agent process is gone the chat fails as any start does. Exception: the saved last chat reopened on
+  its own when the pane opens (`resumeIsLastChat`) and that the agent says no longer exists
+  (`AgentPaneChat.isMissingSession`: "not found", "no conversation found", "no rollout found") fails quietly: no notice,
+  replayed rows dropped, and the stale entry forgotten; any other failure keeps the entry and shows the notice, so the pane just opens on a new chat (bug 2026-12-13, "Couldn't reopen that chat: Resource not found").
 - **The last chat** (`AgentPaneLastChat`, Codable {kind, sessionID, cwd?, title?}, JSON in `AereSettings.shared.defaults`
-  under `aere.agentPane.lastChat`, `load()` / `save(_:)` / `clear()`): saved whenever a chat gets its agent session id
-  (`AgentPaneChat.agentSessionID`), with the folder the client sent (`AgentChatClient.sessionWorkingDirectory()`); the
-  first message sent becomes its title when it has none. Only ids, a path and a one-line title: the transcript stays
+  under `aere.agentPane.lastChat`, `load()` / `save(_:)` / `clear()`): saved for a reopened session as soon as it loads,
+  and for a NEW session only when its first message is sent (Claude Code and Codex write a session to disk only with its
+  first prompt; remembering an empty one made the next opening fail with "Resource not found"). It keeps the folder the
+  client sent (`AgentChatClient.sessionWorkingDirectory()`); the first message sent becomes its title when it has none. Only ids, a path and a one-line title: the transcript stays
   with the agent. `AgentPaneServices.resetForTests()` clears it so no test reopens another's chat. Reopening it when the
   pane opens again is the pane controller's job (`AgentPaneLastChat.load()?.resume`).
 - **No steering**: listing and loading send only the fields above; no prompt, instruction or policy is added.
 
 Tests (`AgentPaneE2ETests+SessionHistory.swift`, fake agent `--sessions FILE` [`--page-size N`] [`--no-history`]
-[`--no-turns`]): parsing bounds; ACP list (a "terminal" session with a bidi, 400-character title; paging; dates), reopen
+[`--no-turns`] [`--lazy-sessions`: a new session is stored only with its first prompt, like Claude Code] [`--load-error TEXT`]): parsing bounds; ACP list (a "terminal" session with a bidi, 400-character title; paging; dates), reopen
 with the transcript in order (user rows joined, activity finished, settings read), the Aere chat folder made again vs
 another gone folder falling back, a failed reopen's notice and new session, an agent without history; Codex list (name
 vs preview, unix dates), resume replay (pictures and commands left out), `thread/resume` params carry the MCP server and
