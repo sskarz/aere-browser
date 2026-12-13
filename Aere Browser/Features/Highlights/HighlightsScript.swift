@@ -458,7 +458,7 @@ enum HighlightsScript {
       .agent { display: flex; align-items: center; gap: 3px; border: 0; background: none; color: inherit; padding: 1px 3px;
         font: 600 12px -apple-system, system-ui, sans-serif; cursor: pointer; border-radius: 6px; }
       .agent:hover { background: rgba(127,127,127,0.18); }
-      .agent svg { width: 15px; height: 15px; }
+      .agent svg { width: 20px; height: 8px; }
       .agent .tip { fill: __ACCENT__; }
       @media (prefers-color-scheme: dark) { .bar { background: #1d1d1b; color: #f2f0e8; border-color: #f2f0e8; box-shadow: 3px 3px 0 0 rgba(242,240,232,0.4); } .dot { border-color: #f2f0e8; } .agent .tip { fill: __ACCENT_DARK__; } }`;
 
@@ -496,7 +496,7 @@ enum HighlightsScript {
     agent.setAttribute('data-agent', '1');
     agent.setAttribute('aria-label', 'Ask your agent about this');
     agent.title = 'Ask your agent about this';
-    // (2026-12-13) Aere's agent mark: the same pen nib as the sidebar's Agent button (`ScribbleGlyph.agentMarkSVG`).
+    // (2026-12-13) Aere's agent mark ("Ink tap"): the same mark as the sidebar's Agent button (`ScribbleGlyph.agentMarkSVG`).
     const nib = document.createElement('span');
     nib.innerHTML = '__AGENT_MARK__';
     agent.appendChild(nib.firstChild);

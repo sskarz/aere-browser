@@ -228,7 +228,7 @@ extension MediaE2ETests {
         let skipped = await waitUntilAsync(timeout: 5) {
             ((try? await self.playbackSample(of: wv))?.time ?? 0) >= beforeSkip.time + 10
         }
-        XCTAssertTrue(skipped, "HUD skip forward moves the real element by 15 s")
+        XCTAssertTrue(skipped, "HUD skip forward moves the real element by 10 s")
         XCTAssertTrue(driver.pressElement(identifier: "aere.miniplayerSkipBackButton", in: panel))
         let skippedBack = await waitUntilAsync(timeout: 5) {
             ((try? await self.playbackSample(of: wv))?.time ?? 99) < beforeSkip.time + 5

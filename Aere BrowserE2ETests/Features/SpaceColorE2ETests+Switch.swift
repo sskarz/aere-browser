@@ -24,7 +24,9 @@ extension SpaceColorE2ETests {
             ("edge-top", CGPoint(x: w / 2, y: 2)),
             ("edge-bottom", CGPoint(x: w / 2, y: h - 2)),
             ("edge-right", CGPoint(x: w - 2, y: h / 2)),
-            ("sidebar-top", CGPoint(x: min(max(root.sidebar.frame.midX, 24), w - 24), y: 30)),
+            // (2026-12-13) y 60, not 30: the layer renders upside down here, so this reads just above the footer, whose
+            // Space icons now sit centred under the sidebar's midX.
+            ("sidebar-top", CGPoint(x: min(max(root.sidebar.frame.midX, 24), w - 24), y: 60)),
             ("sidebar-bottom", CGPoint(x: min(max(root.sidebar.frame.midX, 24), w - 24), y: h - 30)),
             // Midway between the window edge and the page container (whose frame includes the card's checker
             // shadow), from the live layout: the gaps are only `BrowserRootView.outerEdge` (8 pt) wide.

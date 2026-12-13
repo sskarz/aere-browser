@@ -38,26 +38,38 @@ nonisolated enum ScribbleGlyph: String {
     case minimize
     // (M18) The Agents settings tab (a terminal window with a ">_" prompt).
     case terminal
-    // (2026-12-12) The Agent pane's sidebar button: a pen nib (Aere's agent mark, the same nib as the agent's cursor).
-    // Its tip is inked red by the button (`agentTip(in:)`); the glyph itself is the ink part.
+    // (2026-12-13) Aere's agent mark, "Ink tap": a dot and the wavy stroke it starts (it replaced the 2026-12-12 pen
+    // nib, which stays as the agent's cursor in the page). The stroke is inked red by the button (`agentTip(in:)`).
     case agent
     // (2026-12-12) The Agent pane's add menu: a photo (a framed hill and sun) and a screenshot (a frame's four corners).
     case photo, screenshot
     // (2026-12-12) The Agent pane's chat history: a hand-drawn clock face with two hands.
     case clock
+    // (Media controls 2026-12-13) Previous / next track: a small triangle against a bar.
+    case previousTrack, nextTrack
 
-    /// (2026-12-12) The agent nib's inked tip inside `rect` (matching `.agent`'s geometry), filled with the accent.
-    static func agentTip(in rect: CGRect) -> CGPath {
-        let u = min(rect.width, rect.height) / 30
+    /// (2026-12-13) The Ink tap mark's stroke inside `rect`: a short wave leaving the dot, in a 24-unit grid centred
+    /// on `rect` (y-down). The `.agent` glyph strokes it in ink; `agentTip(in:)` is its red ink.
+    /// `seed` gives the hand a little wobble (the Agent button's hello redraws it with new seeds: the line boils).
+    static func agentWave(in rect: CGRect, seed: Int = agentMarkSeed) -> CGPath {
+        let u = min(rect.width, rect.height) / 24
+        let j = CGFloat(((seed % 5) + 5) % 5 - 2) * 0.3
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.midX + x * u, y: rect.midY + y * u) }
         let path = CGMutablePath()
-        path.move(to: CGPoint(x: rect.midX, y: rect.midY + 9.4 * u))
-        path.addLine(to: CGPoint(x: rect.midX - 2.1 * u, y: rect.midY + 5.6 * u))
-        path.addLine(to: CGPoint(x: rect.midX + 2.1 * u, y: rect.midY + 5.6 * u))
-        path.closeSubpath()
+        path.move(to: p(-2.2, 1.2))
+        path.addCurve(to: p(3.9, 0.8), control1: p(0.0, -2.6 + j), control2: p(2.0, -2.6 - j))
+        path.addCurve(to: p(10.6, 0.0), control1: p(5.8, 4.2 - j), control2: p(8.0, 4.2 + j))
         return path
     }
 
-    /// The seed the sidebar's Agent button draws its nib with (`ScribbleIconButton` seeds from its identifier).
+    /// (2026-12-13) The Ink tap's red stroke inside `rect` as a filled shape (the wave stroked at a marker's weight),
+    /// filled with the accent by the Agent button and the page's Ask button.
+    static func agentTip(in rect: CGRect, seed: Int = agentMarkSeed) -> CGPath {
+        let u = min(rect.width, rect.height) / 24
+        return agentWave(in: rect, seed: seed).copy(strokingWithWidth: 3.0 * u, lineCap: .round, lineJoin: .round, miterLimit: 4)
+    }
+
+    /// The seed the sidebar's Agent button draws its mark with (`ScribbleIconButton` seeds from its identifier).
     static var agentMarkSeed: Int { AereTheme.seed(for: "aere.agentPaneButton") }
 
     /// The box the sidebar's Agent button draws its glyph in: its 28 pt frame inset by `ScribbleIconButton.glyphInset`.
@@ -78,8 +90,8 @@ nonisolated enum ScribbleGlyph: String {
         let stroke = ScribbleIconButton.defaultLineWidth
         let ink = svgPathData(ScribbleGlyph.agent.path(in: box, seed: agentMarkSeed))
         let tip = svgPathData(agentTip(in: box))
-        // Cropped to the nib (about 9 × 15 pt of the 24 pt box) so it reads at text size.
-        return "<svg class=\"nib\" viewBox=\"4 4 16 16\" aria-hidden=\"true\" width=\"15\" height=\"15\">"
+        // Cropped to the mark (about 24 × 8 pt of the 24 pt box) so it reads at text size.
+        return "<svg class=\"nib\" viewBox=\"-0.5 7 25 10\" aria-hidden=\"true\" width=\"20\" height=\"8\">"
             + "<path d=\"\(ink)\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"\(stroke)\" "
             + "stroke-linecap=\"round\" stroke-linejoin=\"round\"/>"
             + "<path class=\"tip\" d=\"\(tip)\"/></svg>"
@@ -340,6 +352,16 @@ nonisolated enum ScribbleGlyph: String {
             path.addLine(to: CGPoint(x: r.midX + s * 0.5, y: r.midY))
             path.addLine(to: CGPoint(x: r.midX - s * 0.36, y: r.midY + s / 2))
             path.closeSubpath()
+        case .previousTrack, .nextTrack:
+            let s = min(r.width, r.height) * 0.36
+            let dir: CGFloat = self == .nextTrack ? 1 : -1
+            let tip = CGPoint(x: r.midX + dir * s * 0.32, y: r.midY)
+            path.move(to: CGPoint(x: r.midX - dir * s * 0.5, y: r.midY - s / 2))
+            path.addLine(to: tip)
+            path.addLine(to: CGPoint(x: r.midX - dir * s * 0.5, y: r.midY + s / 2))
+            path.closeSubpath()
+            ScribblePen.stroke(path, CGPoint(x: tip.x + dir * s * 0.16, y: r.midY - s / 2),
+                               CGPoint(x: tip.x + dir * s * 0.16, y: r.midY + s / 2), seed: seed)
         case .pause:
             let s = min(r.width, r.height) * 0.4
             ScribblePen.stroke(path, CGPoint(x: r.midX - s * 0.25, y: r.midY - s / 2), CGPoint(x: r.midX - s * 0.25, y: r.midY + s / 2), seed: seed)
@@ -501,18 +523,15 @@ nonisolated enum ScribbleGlyph: String {
             ScribblePen.stroke(path, CGPoint(x: left + box.width * 0.3, y: mid + box.height * 0.2),
                                CGPoint(x: left + box.width * 0.58, y: mid + box.height * 0.2), seed: seed &+ 3)
         case .agent:
-            // A fountain-pen nib pointing down: two shoulders meeting at the tip, a slit up to the breather hole.
-            let u = min(r.width, r.height) / 30
-            func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: r.midX + x * u, y: r.midY + y * u) }
-            let tip = p(0, 9.2), top = p(0, -8.6)
-            ScribblePen.stroke(path, tip, p(-4.6, 0.8), seed: seed, wobble: 0.15)
-            path.addQuadCurve(to: p(-4.3, -2.4), control: p(-5.3, -0.6))
-            ScribblePen.stroke(path, p(-4.3, -2.4), top, seed: seed &+ 1, wobble: 0.15)
-            ScribblePen.stroke(path, top, p(4.3, -2.4), seed: seed &+ 2, wobble: 0.15)
-            path.addQuadCurve(to: p(4.6, 0.8), control: p(5.3, -0.6))
-            ScribblePen.stroke(path, p(4.6, 0.8), tip, seed: seed &+ 3, wobble: 0.15)
-            ScribblePen.stroke(path, p(0, 8.6), p(0, 1.6), seed: seed &+ 4, wobble: 0.1)
-            path.addEllipse(in: CGRect(x: r.midX - 1.4 * u, y: r.midY - 1.6 * u, width: 2.8 * u, height: 2.8 * u))
+            // (2026-12-13, footer redesign) Ink tap: a dot where the pen lands and the short wavy stroke it starts. The
+            // dot is three rings drawn tight enough to read as solid ink; the stroke is the same wave `agentTip(in:)`
+            // inks red, so where the glyph is drawn in one colour (a sidebar row, the Command Bar) it still reads.
+            let u = min(r.width, r.height) / 24
+            for radius in [3.0, 1.8, 0.7] {
+                path.addEllipse(in: CGRect(x: r.midX + (-8 - radius) * u, y: r.midY + (0.3 - radius) * u,
+                                           width: 2 * radius * u, height: 2 * radius * u))
+            }
+            path.addPath(ScribbleGlyph.agentWave(in: r, seed: seed))
         case .photo:
             let s = min(r.width, r.height)
             let frame = CGRect(x: r.midX - s * 0.34, y: r.midY - s * 0.26, width: s * 0.68, height: s * 0.52)
