@@ -586,9 +586,12 @@ final class PageAIE2ETests: AereE2ETestCase {
             XCTAssertEqual(AskAI.destination(for: question, provider: .claude, customTemplate: "")?.url.absoluteString,
                            "https://claude.ai/new?q=why%20is%20the%20sky%20blue%20%26%20green%3F")
             XCTAssertEqual(AskAI.destination(for: question, provider: .perplexity, customTemplate: "")?.url.host(), "www.perplexity.ai")
-            for provider in [AskProvider.gemini, .copilot, .mistral] {
+            XCTAssertEqual(AskAI.destination(for: question, provider: .mistral, customTemplate: "")?.url.absoluteString,
+                           "https://chat.mistral.ai/chat?q=why%20is%20the%20sky%20blue%20%26%20green%3F",
+                           "Mistral's ?q= fills its box (live probe 2026-12-13); Aere presses Send")
+            for provider in [AskProvider.gemini, .copilot] {
                 let destination = AskAI.destination(for: question, provider: provider, customTemplate: "")
-                XCTAssertEqual(destination?.needsPaste, true, "\(provider): no verified prefill, so the question is copied")
+                XCTAssertEqual(destination?.needsPaste, true, "\(provider): no verified prefill, so Aere types the question")
                 XCTAssertNil(destination?.url.query, "The question is not in the address")
                 XCTAssertEqual(destination?.question, question)
             }

@@ -8,6 +8,9 @@
 //    `aere.askAICopyCard`   the card (accessibility value = the question)
 //    `aere.askAICopyButton` Copy (the question goes to the pasteboard; a private pasteboard under tests)
 //    `aere.askAICopyClose`  Close
+//    `aere.askAICopyHint`   the line under the question (what to do; says why when auto-submit couldn't send it)
+//  (Ask auto-submit, 2026-12-13) Normally Aere sends the question itself (`AskAutoSubmit.swift`); this card shows only
+//  while the user has to sign in first ("Aere sends your question after"), or when sending couldn't be done.
 //
 
 import AppKit
@@ -58,7 +61,7 @@ final class AskAICopyCardView: NSView {
     var onClose: (() -> Void)?
     private(set) var copyCount = 0
 
-    init(providerName: String, question: String, shortened: Bool = false) {
+    init(providerName: String, question: String, shortened: Bool = false, hint: String? = nil) {
         self.question = question
         titleLabel = ScribbleLabels.title("Ask \(providerName)", size: 15)
         questionLabel = ScribbleLabels.body(question, size: 13, swatch: .ink)
@@ -79,6 +82,8 @@ final class AskAICopyCardView: NSView {
                                             action: #selector(closePressed))
         // (QA) A question over the cap is cut: the card says so rather than copying less than was typed in silence.
         if shortened { hintLabel.stringValue = "Shortened to \(AskAI.maxQuestionLength) characters. Paste it into the box on the page." }
+        if let hint, !shortened { hintLabel.stringValue = hint }
+        ScribbleLabels.identify(hintLabel, "aere.askAICopyHint")
         [titleLabel, questionLabel, hintLabel, copyButton, closeButton].forEach(addSubview)
         setFrameSize(NSSize(width: Self.width, height: preferredHeight()))
     }
@@ -140,20 +145,55 @@ final class AskAICopyCardView: NSView {
 
 extension BrowserWindowController {
     /// Picking an "Ask <provider>" row: the provider's page in a NEW tab (in this window, so an incognito window keeps it
-    /// private), then the copy card when the question wasn't put in the address.
+    /// private). (Ask auto-submit) Then Aere puts the question in the page's box and sends it (`AskAutoSubmitter`); the
+    /// copy card shows only while the user has to sign in first, or when that fails.
     func askAI(_ destination: AskAIDestination) {
-        openTab(url: destination.url)
+        let tab = openTab(url: destination.url)
         focusSelectedContent()
-        guard destination.needsPaste else { return }
-        showAskCopyCard(destination)
+        askSubmitter?.cancel()
+        askSubmitter = nil
+        dismissAskCopyCard()
+        guard let plan = destination.submit, let webTab = tab as? WebKitTab else {
+            if destination.needsPaste { showAskCopyCard(destination) }
+            return
+        }
+        let submitter = AskAutoSubmitter(destination: destination, plan: plan, tab: webTab)
+        askSubmitter = submitter
+        submitter.onWaitingForUser = { [weak self, weak submitter] hint in
+            guard let self, let submitter, self.askSubmitter === submitter else { return }
+            self.showAskCopyCard(destination, hint: hint, keepsSubmitter: true)
+        }
+        submitter.onFinish = { [weak self, weak submitter] outcome in
+            guard let self, let submitter, self.askSubmitter === submitter else { return }
+            self.askSubmitter = nil
+            switch outcome {
+            case .sent:
+                self.dismissAskCopyCard()
+            case .unknown, .cancelled:
+                break
+            case .filledNotSent:
+                self.showAskCopyCard(destination, hint: "It's in the box on the page. Press Return to send it.")
+            case .signedOut:
+                self.showAskCopyCard(destination, hint: "Sign in to \(destination.providerName), then paste it into the box.")
+            case .composerBusy:
+                self.showAskCopyCard(destination, hint: "The box on the page already had text, so Aere left it alone. Paste it in.")
+            case .noComposer:
+                self.showAskCopyCard(destination, hint: "Couldn't send it automatically. Paste it into the box on the page.")
+            }
+        }
+        submitter.start()
     }
 
     var askCopyCard: AskAICopyCardView? { rootView.subviews.compactMap { $0 as? AskAICopyCardView }.first }
 
-    func showAskCopyCard(_ destination: AskAIDestination) {
-        dismissAskCopyCard()
+    func showAskCopyCard(_ destination: AskAIDestination, hint: String? = nil, keepsSubmitter: Bool = false) {
+        removeAskCopyCard()
+        if !keepsSubmitter {
+            askSubmitter?.cancel()
+            askSubmitter = nil
+        }
         let card = AskAICopyCardView(providerName: destination.providerName, question: destination.question,
-                                     shortened: destination.wasShortened)
+                                     shortened: destination.wasShortened, hint: hint)
         card.onClose = { [weak self] in self?.dismissAskCopyCard() }
         rootView.addSubview(card)
         let anchor = rootView.container.convert(rootView.container.cardRect, to: rootView)
@@ -161,10 +201,19 @@ extension BrowserWindowController {
         card.frame.origin = NSPoint(x: (anchor.midX - card.frame.width / 2).rounded(), y: y.rounded())
     }
 
+    private func removeAskCopyCard() {
+        askCopyCard?.removeFromSuperview()
+    }
+
+    /// Closes the card (Close, Esc, a click elsewhere). Closing it while Aere waits for a sign-in also stops the wait.
     @discardableResult
     func dismissAskCopyCard() -> Bool {
         guard let card = askCopyCard else { return false }
         card.removeFromSuperview()
+        if let submitter = askSubmitter, submitter.outcome == nil {
+            askSubmitter = nil
+            submitter.cancel()
+        }
         return true
     }
 }
