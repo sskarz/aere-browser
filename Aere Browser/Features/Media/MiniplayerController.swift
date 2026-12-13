@@ -26,6 +26,12 @@ nonisolated struct MiniplayerMediaState: Equatable, Sendable {
     var volume: Double = 1.0
     var currentTime: Double = 0
     var duration: Double = 0
+    /// (Media controls 2026-12-13) A live stream: no timeline, skips stay inside the seekable window.
+    var isLive: Bool = false
+    /// The video can seek (a finite duration, or a live stream's seekable window).
+    var canSeek: Bool = true
+    /// The page offers previous / next track (`MediaState.offersTrackChange`).
+    var offersTrackChange: Bool = false
 }
 
 @MainActor
@@ -110,13 +116,16 @@ final class MiniplayerController {
             self?.togglePlayPause()
         }
         resolvedPanel.onSkipBack = { [weak self] in
-            self?.skip(by: -15)
+            self?.skip(by: -MediaTransport.skipInterval)
         }
         resolvedPanel.onSkipForward = { [weak self] in
-            self?.skip(by: 15)
+            self?.skip(by: MediaTransport.skipInterval)
         }
         resolvedPanel.onMute = { [weak self] in
             self?.toggleMute()
+        }
+        resolvedPanel.onChangeTrack = { [weak self] next in
+            self?.changeTrack(next: next)
         }
         resolvedPanel.onSeekFraction = { [weak self] fraction in
             self?.seek(toFraction: fraction)
@@ -533,6 +542,18 @@ final class MiniplayerController {
         }
     }
 
+    /// (Media controls 2026-12-13, #1901) Gives `tab`'s video up for Apple's picture-in-picture window: the panel goes
+    /// as Minimize does (the video keeps playing in its tab) and `then` runs once WebKit has put the video back inline
+    /// (at most `closeCap`), when a new picture-in-picture request is no longer dropped.
+    func handOff(tab: WebKitTab, then: @escaping @MainActor () -> Void) {
+        minimizeKeepingPlayback()
+        guard let webView = tab.webView else {
+            then()
+            return
+        }
+        whenPreviousPresentationEnded(of: webView, then)
+    }
+
     /// Restores the `WKWebView` and DOM cleanly and jumps back to the hosted tab.
     func returnToTab() {
         guard let itemID = hostedItemID ?? pendingItemID else { return }
@@ -615,6 +636,16 @@ final class MiniplayerController {
         tab.callInAereWorld(Self.seekFractionScript, arguments: ["fraction": clamped]) { [weak self, weak tab] result in
             guard let self, let tab, token == self.generation, self.hostedTab === tab else { return }
             self.applyPolledState(result, tab: tab)
+        }
+    }
+
+    /// (Media controls 2026-12-13) The page's Media Session previous / next track handler.
+    func changeTrack(next: Bool) {
+        guard let tab = hostedTab, !tab.isClosed, tab.webView != nil else { return }
+        let token = generation
+        MediaTransport.changeTrack(tab, next: next) { [weak self, weak tab] _ in
+            guard let self, let tab, token == self.generation, self.hostedTab === tab else { return }
+            self.refreshMediaState()
         }
     }
 
@@ -756,7 +787,10 @@ final class MiniplayerController {
             isMuted: domMuted || tab.state.isAudioMuted,
             volume: rawVolume.isFinite ? min(1, max(0, rawVolume)) : 1,
             currentTime: rawCurrent.isFinite && rawCurrent >= 0 ? rawCurrent : 0,
-            duration: rawDuration.isFinite && rawDuration > 0 ? rawDuration : 0
+            duration: rawDuration.isFinite && rawDuration > 0 ? rawDuration : 0,
+            isLive: dict["live"] as? Bool ?? false,
+            canSeek: dict["canSeek"] as? Bool ?? (rawDuration.isFinite && rawDuration > 0),
+            offersTrackChange: tab.state.media.map { $0.supportsSessionActions && $0.offersTrackChange } ?? false
         )
         lastMediaState = nextState
         panel.hudContainer.apply(nextState)
@@ -860,15 +894,27 @@ final class MiniplayerController {
         return v && v.isConnected ? v : null;
       };
       const targetVideo = () => chosen() || pipCandidate();
+      // (Media controls 2026-12-13) A live stream's seekable window ([start, end]) or null.
+      const seekRange = (v) => {
+        try {
+          const r = v.seekable;
+          if (!r || r.length === 0) { return null; }
+          const start = r.start(0), end = r.end(r.length - 1);
+          return isFinite(start) && isFinite(end) && end > start ? [start, end] : null;
+        } catch (e) { return null; }
+      };
       const snapshot = (v) => {
         if (!v) { return null; }
+        const finite = isFinite(v.duration) && v.duration > 0;
         return {
           paused: !!v.paused,
           ended: !!v.ended,
           muted: !!v.muted,
           volume: isFinite(v.volume) ? v.volume : 1,
           currentTime: isFinite(v.currentTime) ? v.currentTime : 0,
-          duration: isFinite(v.duration) ? v.duration : 0
+          duration: isFinite(v.duration) ? v.duration : 0,
+          live: v.duration === Infinity || (isNaN(v.duration) && v.readyState >= 1),
+          canSeek: finite || !!seekRange(v)
         };
       };
     """
@@ -922,7 +968,11 @@ final class MiniplayerController {
       if (!v) { return null; }
       const dur = isFinite(v.duration) && v.duration > 0 ? v.duration : 0;
       const cur = isFinite(v.currentTime) && v.currentTime >= 0 ? v.currentTime : 0;
-      const next = dur > 0 ? Math.min(dur, Math.max(0, cur + delta)) : Math.max(0, cur + delta);
+      // (Media controls 2026-12-13) Moves only inside the seekable window when there is one: never past a live edge
+      // (also a live player's that reports a large finite duration).
+      const range = seekRange(v);
+      if (dur <= 0 && !range) { return snapshot(v); }
+      const next = range ? Math.min(range[1], Math.max(range[0], cur + delta)) : Math.min(dur, Math.max(0, cur + delta));
       v.currentTime = next;
       if (window.__aereMedia && typeof window.__aereMedia.report === 'function') {
         window.__aereMedia.report();

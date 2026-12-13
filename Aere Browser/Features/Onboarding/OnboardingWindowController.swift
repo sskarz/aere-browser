@@ -563,13 +563,20 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func importBrowser(_ browser: DetectedBrowser, profileID: String?) {
-        runImport(source: browser.kind.displayName, folderName: "From \(browser.kind.displayName)") {
+        // (K4) One "From Chrome" folder and one set of Spaces per browser profile: the first profile keeps the plain
+        // name, another gets its name added ("From Chrome (Work)"), so two profiles never merge into each other.
+        let profile = profileID.flatMap { id in browser.profiles.first { $0.id == id } } ?? browser.profiles.first
+        let isFirst = profile == nil || profile?.id == browser.profiles.first?.id
+        let folderName = isFirst ? "From \(browser.kind.displayName)"
+            : "From \(browser.kind.displayName) (\(String(Workspace.cleanedName(profile?.name ?? "").prefix(30))))"
+        runImport(source: browser.kind.displayName, folderName: folderName,
+                  sourceKey: "\(browser.kind.rawValue)/\(profile?.id ?? "")") {
             try BrowserImporter.load(browser, profileID: profileID)
         }
     }
 
     func importBookmarksFile(_ url: URL) {
-        runImport(source: url.lastPathComponent, folderName: "Imported Bookmarks") {
+        runImport(source: url.lastPathComponent, folderName: "Imported Bookmarks", sourceKey: nil) {
             try BrowserImporter.loadBookmarksFile(url)
         }
     }
@@ -593,7 +600,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    private func runImport(source: String, folderName: String,
+    private func runImport(source: String, folderName: String, sourceKey: String?,
                            load: @escaping @Sendable () throws -> BrowserImportPayload) {
         guard importRun == nil, outcome == nil else { return }
         importRun = ImportRun(source: source, start: clock.now, result: nil, earlier: importSummaries)
@@ -611,16 +618,17 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
                     return .failure(.unreadable(source))
                 }
             }.value
-            await self?.finishImport(result, folderName: folderName)
+            await self?.finishImport(result, folderName: folderName, sourceKey: sourceKey)
         }
     }
 
-    private func finishImport(_ result: Result<BrowserImportPayload, BrowserImportError>, folderName: String) async {
+    private func finishImport(_ result: Result<BrowserImportPayload, BrowserImportError>, folderName: String,
+                              sourceKey: String?) async {
         guard !isShutDown, importRun != nil else { return }
         let outcome: ImportRun.Result
         switch result {
         case .success(let payload):
-            outcome = .done(await apply(payload, folderName: folderName))
+            outcome = .done(await apply(payload, folderName: folderName, sourceKey: sourceKey))
         case .failure(.permissionDenied(let kind)):
             outcome = .denied(kind)
         case .failure(let error):
@@ -631,37 +639,60 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     }
 
     /// Hands an import to the Workspace (bookmarks folder, Arc Spaces) and the store (history), on the main
-    /// actor; returns the summary line.
-    private func apply(_ payload: BrowserImportPayload, folderName: String) async -> String {
+    /// actor; returns the summary line. (K4) Importing the same browser again adds only what is missing (see
+    /// `Workspace.importBookmarks` / `mergeImportedSpaces`, `AereStore.importHistoryCounting`) and the summary says
+    /// what was new and what was already here.
+    private func apply(_ payload: BrowserImportPayload, folderName: String, sourceKey: String?) async -> String {
         let space = targetSpace
-        let made = workspace.importSpaces(payload.spaces, profileID: space.profileID)
+        let spaces = workspace.mergeImportedSpaces(payload.spaces, profileID: space.profileID, source: sourceKey)
+        var bookmarks = Workspace.ImportCounts()
         if !payload.bookmarks.isEmpty {
-            workspace.importBookmarks(payload.bookmarks, folderName: folderName, into: space)
+            bookmarks = workspace.importBookmarks(payload.bookmarks, folderName: folderName, into: space).counts
         }
-        var history = 0
+        var history = Workspace.ImportCounts()
         if !payload.history.isEmpty {
-            history = await store?.importHistory(profileID: space.profileID, entries: payload.history) ?? 0
+            history = await store?.importHistoryCounting(profileID: space.profileID, entries: payload.history)
+                ?? Workspace.ImportCounts()
         }
         if let engine = payload.searchEngine { AereSettings.shared.setSearchEngine(engine) }
-        let summary = Self.summary(source: payload.source, bookmarks: payload.bookmarkCount, history: history,
-                                   spaces: made.count, pinned: payload.pinnedCount)
+        let summary = Self.summary(source: payload.source, newSpaces: spaces.made.count, keptSpaces: spaces.reused.count,
+                                   pinnedInNew: spaces.pinnedInNew, pinned: spaces.pinned, bookmarks: bookmarks,
+                                   history: history)
         importSummaries.append(summary)
         artState.summary.append("\(payload.source) imported")
         canvas.artState = artState
         return summary
     }
 
-    static func summary(source: String, bookmarks: Int, history: Int, spaces: Int, pinned: Int) -> String {
+    /// (K4) "Imported 1 bookmark from Chrome. Already here: 2 bookmarks and 4 history entries." — what was added,
+    /// then what was skipped because Aere had it; "Nothing new to import from Chrome." when nothing was added.
+    static func summary(source: String, newSpaces: Int, keptSpaces: Int, pinnedInNew: Int, pinned: Workspace.ImportCounts,
+                        bookmarks: Workspace.ImportCounts, history: Workspace.ImportCounts) -> String {
         func count(_ n: Int, _ one: String, _ many: String) -> String {
             "\(n.formatted(.number.grouping(.automatic))) \(n == 1 ? one : many)"
         }
-        var parts: [String] = []
-        if spaces > 0 { parts.append("\(count(spaces, "Space", "Spaces")) with \(count(pinned, "pinned tab", "pinned tabs"))") }
-        if bookmarks > 0 { parts.append(count(bookmarks, "bookmark", "bookmarks")) }
-        if history > 0 { parts.append(count(history, "history entry", "history entries")) }
-        guard let last = parts.last else { return "Nothing new to import from \(source)." }
-        let list = parts.count == 1 ? last : parts.dropLast().joined(separator: ", ") + " and " + last
-        return "Imported \(list) from \(source)."
+        func list(_ parts: [String]) -> String {
+            guard let last = parts.last else { return "" }
+            return parts.count == 1 ? last : parts.dropLast().joined(separator: ", ") + " and " + last
+        }
+        var added: [String] = []
+        if newSpaces > 0 {
+            added.append(count(newSpaces, "Space", "Spaces")
+                + (pinnedInNew > 0 ? " with \(count(pinnedInNew, "pinned tab", "pinned tabs"))" : ""))
+        }
+        // Pinned tabs put back into Spaces an earlier import made.
+        let restored = pinned.added - pinnedInNew
+        if restored > 0 { added.append(count(restored, "pinned tab", "pinned tabs")) }
+        if bookmarks.added > 0 { added.append(count(bookmarks.added, "bookmark", "bookmarks")) }
+        if history.added > 0 { added.append(count(history.added, "history entry", "history entries")) }
+        var kept: [String] = []
+        if keptSpaces > 0 { kept.append(count(keptSpaces, "Space", "Spaces")) }
+        if pinned.existing > 0 { kept.append(count(pinned.existing, "pinned tab", "pinned tabs")) }
+        if bookmarks.existing > 0 { kept.append(count(bookmarks.existing, "bookmark", "bookmarks")) }
+        if history.existing > 0 { kept.append(count(history.existing, "history entry", "history entries")) }
+        var line = added.isEmpty ? "Nothing new to import from \(source)." : "Imported \(list(added)) from \(source)."
+        if !kept.isEmpty { line += " Already here: \(list(kept))." }
+        return line
     }
 
     private func refreshImportStatus() {

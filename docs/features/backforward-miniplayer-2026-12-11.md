@@ -54,6 +54,9 @@ The panel had no resize from its corners. Now the HUD (`MiniplayerHUDView`) trea
 
 `MiniplayerPanel.beginCornerResize / updateCornerResize / endCornerResize`: width = max(|dx|, |dy| × aspect) between `minViewportWidth` (240) and 0.65 of the screen, height from the video's aspect ratio, clamped to the visible frame. A docked panel stays docked when the fixed corner is its dock corner, otherwise it snaps to the nearest corner at the end. Pinch, scroll and aspect-ratio updates are ignored while a corner drag runs. Buttons keep their own clicks (the close button's centre is not a corner).
 
+(2026-12-13, #1902) The corner squares are 26 pt, the edges resize too (12 pt bands) and a control under a zone always
+keeps its click; see [media-controls-2026-12-13.md](media-controls-2026-12-13.md).
+
 ## 4. Pinch to resize (#1602 wrong guess, #1603 fix)
 
 **Beta 11's guess (#1602) was wrong.** It added a global `.magnify` monitor on the theory that pinches over the panel go to the front app. The owner's real session on build 603 logged corner drags and window presence but not one "pinch began": no pinch reached Aere at all.

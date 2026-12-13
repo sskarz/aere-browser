@@ -17,6 +17,27 @@ nonisolated enum MiniplayerCorner: String, CaseIterable, Equatable, Sendable {
     case bottomRight
 }
 
+/// (Media controls 2026-12-13) An edge of the miniplayer card (a press near it resizes along one axis).
+nonisolated enum MiniplayerEdge: String, CaseIterable, Equatable, Sendable {
+    case left, right, top, bottom
+}
+
+/// Which way a resize follows the pointer: both (a corner: whichever reaches further), or one axis (an edge).
+nonisolated enum MiniplayerResizeAxis: Equatable, Sendable {
+    case both, horizontal, vertical
+}
+
+/// Where a press resizes the miniplayer from.
+nonisolated enum MiniplayerResizeHandle: Equatable, Sendable {
+    case corner(MiniplayerCorner)
+    case edge(MiniplayerEdge)
+
+    var corner: MiniplayerCorner? {
+        if case let .corner(corner) = self { return corner }
+        return nil
+    }
+}
+
 /// Sliding-window velocity estimator over recent pan samples.
 nonisolated struct VelocityBuffer: Equatable, Sendable {
     struct Sample: Equatable, Sendable {

@@ -1681,12 +1681,22 @@ nonisolated final class AereStore: @unchecked Sendable {
     /// imported pages rank like pages visited in Aere. A URL Aere already knows keeps the larger visit count,
     /// the later visit and the larger key. Returns the number of entries written.
     func importHistory(profileID: UUID, entries: [ImportedHistoryEntry]) async -> Int {
-        guard !entries.isEmpty else { return 0 }
-        return await read(0) { db in
-            var written = 0
+        let counts = await importHistoryCounting(profileID: profileID, entries: entries)
+        return counts.added + counts.existing
+    }
+
+    /// (K4) `importHistory` that says what was new: history is one row per address, so importing the same browser
+    /// again never adds visits (the larger count and later visit win). An entry that changes nothing (the address is
+    /// here with at least as many visits, a visit at least as recent and a title) counts as `existing`; anything
+    /// that adds or raises a row counts as `added`.
+    func importHistoryCounting(profileID: UUID, entries: [ImportedHistoryEntry]) async -> Workspace.ImportCounts {
+        guard !entries.isEmpty else { return Workspace.ImportCounts() }
+        return await read(Workspace.ImportCounts()) { db in
+            var counts = Workspace.ImportCounts()
             try db.transaction {
                 for entry in entries {
                     let key = log2(Double(max(entry.visitCount, 1))) + entry.lastVisit.timeIntervalSince1970 / Self.frecencyHalfLife
+                    // The WHERE leaves a row that would not change untouched, so `changes` is 0 for it.
                     try db.run("""
                         INSERT INTO history(profile_id, url, title, visit_count, last_visit_at, frecency)
                         VALUES (?, ?, ?, ?, ?, ?)
@@ -1695,12 +1705,16 @@ nonisolated final class AereStore: @unchecked Sendable {
                             visit_count = MAX(history.visit_count, excluded.visit_count),
                             last_visit_at = MAX(history.last_visit_at, excluded.last_visit_at),
                             frecency = MAX(history.frecency, excluded.frecency)
+                        WHERE excluded.visit_count > history.visit_count
+                            OR excluded.last_visit_at > history.last_visit_at
+                            OR excluded.frecency > history.frecency
+                            OR (history.title = '' AND excluded.title <> '')
                         """, [.uuid(profileID), .text(entry.url.absoluteString), .text(PageText.singleLine(entry.title)),
                               .int(max(entry.visitCount, 1)), .date(entry.lastVisit), .real(key)])
-                    written += 1
+                    if db.changes > 0 { counts.added += 1 } else { counts.existing += 1 }
                 }
             }
-            return written
+            return counts
         }
     }
 

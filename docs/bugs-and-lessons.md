@@ -5060,3 +5060,62 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
   got a real mouse or key press (`AereWebView.lastUserInputAt`, reset at every commit). Lesson: a "the engine enforces
   it" assumption about a private path needs a test with the precondition absent; SPI paths skip checks the public ones
   make.
+
+### Command Bar: file names opened as web addresses (2026-12-13, #1860)
+
+- **#1860 Typing `node.js`, `notes.txt` or `readme.md` in the Command Bar tried to open `https://node.js`.** `AddressResolver`
+  took any bare `name.word` whose last word was 2+ letters as a host, so file names and dotted words never reached the
+  search engine and failed as "server not found". Fix: the last word must be a real top-level domain on the public suffix
+  list's ICANN section (or a local-network name such as `.local` / `.corp` / `.test`), and a short list of TLDs that are
+  mostly file types (`.md`, `.py`, `.rs`, `.sh`, `.zip`, `.mov`, `.java`) is searched too when the word is bare. The
+  address stays one ↓ away ("Open https://readme.md"), a visited site of that name is History's top site and opens first,
+  and anything that says "address" (a scheme, `www.`, a path, a port) opens as before. Lesson: "looks like a host" needs a
+  list of what hosts can be, not a character test; when a real TLD collides with a common file type, decide by what the
+  person most likely meant and keep the other reading one key away. Tests: `CommandBarCommandsE2ETests+AddressBar.swift`.
+
+### Media controls: skip, scrub, tracks, system PiP, miniplayer grab zone (2026-12-13, #1900–#1903)
+
+- **#1900 The page's Media Session track handlers can't be seen from Aere's isolated world.** WebKit's `MediaSession`
+  has no getter for registered handlers, and `navigator.mediaSession.callActionHandler({ action: 'nexttrack' })`
+  returns a promise that resolves whether or not a handler ran (probed on this WebKit from a named content world, with
+  and without a page handler). So "offer next / previous only where the page has them" can't be exact without a
+  page-world script, which needs the owner's approval. Fix: they show for a page that set Media Session metadata
+  (`MediaState.offersTrackChange`), in the media card, the miniplayer and Now Playing alike. Lesson: before designing
+  UI around page state, check the engine exposes it to the world you run in; a call that "succeeds" isn't a probe.
+- **#1901 The media card's Picture in Picture button closed the miniplayer.** The miniplayer shows a video through
+  WebKit's picture-in-picture presentation (routed into Aere's panel), so the page reports picture in picture while the
+  miniplayer is up. The card read that flag as "in PiP" and swapped its PiP button for "Exit Picture in Picture", whose
+  action ends every presentation of the tab: the miniplayer closed and nothing opened. With no miniplayer the button
+  opened the miniplayer, never Apple's window. Fix: the card asks `MiniplayerController.ownsPictureInPicture` and keeps
+  offering Picture in Picture over the miniplayer's own presentation; the button goes through
+  `AutoPictureInPicture.enterSystemPictureInPicture`, which hands the video over (the panel closes as Minimize does,
+  then `enterPiP()` once WebKit has put the video back inline, since a request during the old presentation's exit is
+  dropped). Lesson: a state flag shared by two features ("the page is in picture in picture") needs an owner check
+  wherever a button reads it.
+- **#1902 The miniplayer's resize zones were 14 pt corner squares that also beat the controls.** The size was chosen
+  to keep clear of the close button because the corners won hit testing over any control under them. Fix: edges resize
+  too (12 pt bands), corners are 26 pt, and the rule is inverted: a shown button or the timeline under a zone keeps its
+  click (`resizeHandle(at:)`). The card keeps the grab point's offset from the dragged corner, so a wide zone doesn't
+  make the card jump to the pointer on the first drag event. Lesson: make a grab zone wide and let precise targets win,
+  rather than make the zone small so it never overlaps them.
+- **#1903 Now Playing republished a stale elapsed time.** The page reports `currentTime` only with state changes, and
+  `NowPlayingController.publish()` runs for any media change in any tab, so a later publish sent the old position with
+  rate 1 and Control Center jumped back. Fix: `MediaState.reportedAt` and `elapsed()` (current time moved on by the time
+  since the report × the playback rate); `seeked`, `ratechange`, `waiting` and `playing` force a fresh report. Lesson: a
+  time value that keeps moving must travel with the moment it was read.
+
+### 1820. A package the app ships is not a package the app can import (2026-12-13, pinned-tab Peek)
+- **Area:** Xcode / SwiftPM
+- **Symptom:** The pinned-tab Peek needed the Public Suffix List. `swift-psl_PublicSuffixList.bundle` is already inside every shipped app and `swift-psl` is in `Package.resolved`, so it looked like a dependency, but the app target only links `ContentBlockerConverter` (SafariConverterLib), which uses it internally.
+- **Root Cause:** A transitive package's module is built and its resources embedded, but the app target has no product dependency on it; an `import PublicSuffixList` would only compile by accident of the build order (implicit module), and could break with any change to SafariConverterLib.
+- **Files / Symbols:** `Aere Browser.xcodeproj/project.xcproj` (`packages`: `https://github.com/ameshkov/swift-psl` up to next major from 1.1.0; `package-product-members`: `PublicSuffixList`), `Features/Peek/PinnedLinkPeek.swift` (`SiteIdentity`).
+- **Fix / Mitigation:** Declared swift-psl as a direct package of the project, with a range that contains the version SafariConverterLib already resolves (no new download, `Package.resolved` unchanged), and linked its product to the app target.
+- **Verification:** `tools/e2e.sh --slot 9 --build-only`; `PeekLittleArcE2ETests/testSiteIdentityUsesRegistrableDomains` (bbc.co.uk, github.io as a public suffix).
+
+### 1821. Shortening the Today archive time must not archive everything at once (2026-12-13, decision)
+- **Area:** Workspace
+- **Symptom (avoided):** With the archive time read straight from a new setting, going from Never (or 1 week) to 12 hours would archive every Today tab older than 12 hours at the next sweep, within 5 minutes of the change.
+- **Root Cause:** The sweep measures `now - lastActiveAt`; a tab's age is not "time since the rule applied to it".
+- **Files / Symbols:** `Features/Workspace/TodayArchiveSetting.swift`, `Workspace.archiveSweep(now:)`, `Workspace.setArchiveClock(threshold:clockStart:)`, defaults `aere.tabs.archiveClockStart`.
+- **Fix / Mitigation:** When the time gets shorter, the moment is stored; the sweep measures from `max(lastActiveAt, clockStart)`. Lengthening never moves it.
+- **Verification:** `SpacesSidebarE2ETests/testArchiveTodayTabsAfterSettingDrivesTheSweepWithoutMassArchiving`.

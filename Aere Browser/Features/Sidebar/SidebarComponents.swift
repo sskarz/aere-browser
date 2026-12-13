@@ -275,8 +275,12 @@ final class AddressPillView: ScribbleDrawnView {
         refreshHoverArea(&hoverArea, active: .activeInActiveApp)
     }
 
-    override func mouseEntered(with event: NSEvent) { isHovering = true }
-    override func mouseExited(with event: NSEvent) { isHovering = false }
+    /// The pointer is over the view, whether or not it lights up (it doesn't under a capture picker's veil).
+    private var pointerInside = false
+    override func mouseEntered(with event: NSEvent) { pointerInside = true; refreshHoverForCapture() }
+    override func mouseExited(with event: NSEvent) { pointerInside = false; refreshHoverForCapture() }
+    /// Lights up while the pointer is over it, except while a capture picker is up in its window.
+    func refreshHoverForCapture() { isHovering = pointerInside && !CaptureOverlayView.isPicking(in: window) }
 
     /// What the label was last fitted to (host, developer path, developer face, label width): the same inputs give
     /// the same text and tooltip, so a progress tick of a load doesn't measure the host again (`URLDisplay.shortened`
@@ -451,8 +455,12 @@ final class NewTabRowButton: NSButton {
         refreshHoverArea(&trackingArea)
     }
 
-    override func mouseEntered(with event: NSEvent) { isHovering = true }
-    override func mouseExited(with event: NSEvent) { isHovering = false }
+    /// The pointer is over the view, whether or not it lights up (it doesn't under a capture picker's veil).
+    private var pointerInside = false
+    override func mouseEntered(with event: NSEvent) { pointerInside = true; refreshHoverForCapture() }
+    override func mouseExited(with event: NSEvent) { pointerInside = false; refreshHoverForCapture() }
+    /// Lights up while the pointer is over it, except while a capture picker is up in its window.
+    func refreshHoverForCapture() { isHovering = pointerInside && !CaptureOverlayView.isPicking(in: window) }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
@@ -803,8 +811,12 @@ final class TabRowView: ScribbleDrawnView, SidebarDraggable {
         refreshHoverArea(&trackingArea)
     }
 
-    override func mouseEntered(with event: NSEvent) { isHovering = true }
-    override func mouseExited(with event: NSEvent) { isHovering = false }
+    /// The pointer is over the view, whether or not it lights up (it doesn't under a capture picker's veil).
+    private var pointerInside = false
+    override func mouseEntered(with event: NSEvent) { pointerInside = true; refreshHoverForCapture() }
+    override func mouseExited(with event: NSEvent) { pointerInside = false; refreshHoverForCapture() }
+    /// Lights up while the pointer is over it, except while a capture picker is up in its window.
+    func refreshHoverForCapture() { isHovering = pointerInside && !CaptureOverlayView.isPicking(in: window) }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 

@@ -193,11 +193,13 @@ final class ShortcutRecorderView: ScribbleDrawnView {
     }
 }
 
-/// One row: the shortcut's name, its recorder, and Reset (only once changed).
+/// One row: the shortcut's name, its recorder, and Reset (only once changed); below them, when macOS itself takes
+/// the row's keys (Mission Control's desktop switching), a line that says so (`aere.shortcutsEditor.systemNote.<id>`).
 final class ShortcutRowView: NSView {
     let shortcut: BrowserShortcut
     let recorder: ShortcutRecorderView
     let resetButton: ScribbleNSButton
+    let systemNote: NSTextField
     private let titleLabel: NSTextField
 
     static let height: CGFloat = 36
@@ -209,25 +211,51 @@ final class ShortcutRowView: NSView {
                                             action: resetAction)
         resetButton.setAccessibilityLabel("Reset \(shortcut.title)")
         titleLabel = ScribbleLabels.body(shortcut.title, size: 13, swatch: .ink, weight: .medium)
+        systemNote = ScribbleLabels.body("", size: 11, swatch: .inkSecondary)
+        systemNote.lineBreakMode = .byWordWrapping
+        systemNote.maximumNumberOfLines = 3
+        systemNote.isHidden = true
         super.init(frame: .zero)
         ScribbleLabels.identify(self, "aere.shortcutsEditor.row.\(shortcut.id)", label: shortcut.title)
-        [titleLabel, recorder, resetButton].forEach(addSubview)
+        ScribbleLabels.identify(systemNote, "aere.shortcutsEditor.systemNote.\(shortcut.id)")
+        [titleLabel, recorder, resetButton, systemNote].forEach(addSubview)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     override var isFlipped: Bool { true }
 
+    /// The macOS note (nil hides it).
+    var systemNoteText: String? {
+        get { systemNote.isHidden ? nil : systemNote.stringValue }
+        set {
+            systemNote.stringValue = newValue ?? ""
+            systemNote.isHidden = newValue == nil
+            needsLayout = true
+        }
+    }
+
+    /// The row's height at `width`: the key row, plus the note when it shows.
+    func height(forWidth width: CGFloat) -> CGFloat {
+        guard !systemNote.isHidden else { return Self.height }
+        systemNote.preferredMaxLayoutWidth = max(40, width)
+        return Self.height + ceil(systemNote.fittingSize.height) + 6
+    }
+
     override func layout() {
         super.layout()
         let resetWidth = resetButton.intrinsicContentSize.width
-        resetButton.frame = NSRect(x: bounds.width - resetWidth, y: (bounds.height - 34) / 2, width: resetWidth, height: 34)
+        resetButton.frame = NSRect(x: bounds.width - resetWidth, y: (Self.height - 34) / 2, width: resetWidth, height: 34)
         let recorderWidth: CGFloat = 150
         recorder.frame = NSRect(x: resetButton.frame.minX - 10 - recorderWidth, y: 3, width: recorderWidth,
-                                height: bounds.height - 6)
+                                height: Self.height - 6)
         let height = titleLabel.fittingSize.height
-        titleLabel.frame = NSRect(x: 0, y: (bounds.height - height) / 2, width: max(0, recorder.frame.minX - 10),
+        titleLabel.frame = NSRect(x: 0, y: (Self.height - height) / 2, width: max(0, recorder.frame.minX - 10),
                                   height: height)
+        if !systemNote.isHidden {
+            systemNote.preferredMaxLayoutWidth = max(40, bounds.width)
+            systemNote.frame = NSRect(x: 0, y: Self.height, width: bounds.width, height: ceil(systemNote.fittingSize.height))
+        }
     }
 }
 
@@ -290,6 +318,11 @@ final class ShortcutsEditorView: ScribbleDrawnView, AereSettingsPage {
                                                                 queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refresh() }
         })
+        // (2026-12-13) Back from System Settings: the macOS notes follow what was turned on or off there.
+        observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil,
+                                                                queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh() }
+        })
         refresh()
     }
 
@@ -308,9 +341,12 @@ final class ShortcutsEditorView: ScribbleDrawnView, AereSettingsPage {
     /// Re-reads every binding.
     func refresh() {
         let bindings = AereSettings.shared.shortcuts
+        // (2026-12-13) Keys macOS takes first (Mission Control's ⌃1–⌃9 when on), read fresh on every refresh.
+        let systemCombos = MacSystemShortcuts.desktopSwitchCombos()
         for row in rows {
             row.recorder.displayText = bindings.display(for: row.shortcut)
             row.resetButton.isHidden = !bindings.isCustomised(row.shortcut)
+            row.systemNoteText = MacSystemShortcuts.note(for: bindings.combos(for: row.shortcut), in: systemCombos)
         }
         resetAllButton.isEnabled = bindings.hasCustomisations
         needsLayout = true
@@ -413,8 +449,9 @@ final class ShortcutsEditorView: ScribbleDrawnView, AereSettingsPage {
             label.frame = NSRect(x: 6, y: rowY + 8, width: rowWidth, height: height)
             rowY += height + 12
             for row in rows where row.shortcut.section == section {
-                row.frame = NSRect(x: 6, y: rowY, width: rowWidth, height: ShortcutRowView.height)
-                rowY += ShortcutRowView.height
+                let height = row.height(forWidth: rowWidth)
+                row.frame = NSRect(x: 6, y: rowY, width: rowWidth, height: height)
+                rowY += height
             }
             rowY += 6
         }

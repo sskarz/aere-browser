@@ -23,14 +23,14 @@ Rules for every tester
 | A4 | Drag a tab into Pinned, then into Favorites, then back to Today | Moves each time; Pinned tab keeps its home URL; "Back to Pinned URL" returns there after navigating away |
 | A5 | Right-click a tab row: Duplicate, Mute, Close, Copy URL | Each does what it says; duplicate keeps back history |
 | A6 | Create a folder in Pinned, drag tabs in, rename, collapse, delete folder | Tabs move with the folder; delete asks what to do with tabs (see folder-delete.md) |
-| A7 | New Space, pick a colour and icon, switch Spaces with ⌃1/⌃2 and a two-finger swipe on the sidebar | Instant switch, colour applies to window, swipe wraps around |
+| A7 | New Space, pick a colour and icon, switch Spaces with ⌃1/⌃2/⌃9 (also View ▸ Switch to Space) and a two-finger swipe on the sidebar | Same slide as clicking a Space dot, colour applies to window, ⌃9 = last Space, a number past the last Space does nothing (no beep), swipe wraps around. Edge: with Mission Control's "Switch to Desktop N" on, macOS takes ⌃1–9 and Settings ▸ Shortcuts says so next to each Space shortcut |
 | A8 | Rename and delete a Space with tabs in it | Confirms; tabs go where the doc says; no orphan tabs |
 | A9 | New Profile, assign a Space to it, sign in to a site in one profile | Other profile is signed out (separate cookies) |
 | A10 | ⌘N new window, ⇧⌘N private window | Private window looks different, leaves no history after closing |
 | A11 | Toggle sidebar (⌘S), move it to the right, drag its width, Reset Sidebar Width | All work; width persists across relaunch |
 | A12 | Quit and relaunch | Windows, Spaces, tabs, split views restored |
-| A13 | Today auto-archive (Settings) | Old Today tabs archive after the chosen time; archived tabs findable in Library/History |
-| A14 | Peek: open a link from a Pinned tab | Opens in a Peek card; expand turns it into a tab |
+| A13 | Today auto-archive: Settings ▸ Browsing ▸ "Archive Today tabs after" (12 hours, 1 day, 1 week, 1 month, Never) | Old Today tabs archive after the chosen time; pinned tabs and Favorites never; Never never; making it shorter archives nothing at once (open tabs get the new time from the change); archived tabs findable in Library/History |
+| A14 | Peek: in a Pinned tab or Favorite, plain-click a link to another site; then a same-site link, ⌘-click, ⇧-click, a target=_blank link | Another site opens in a Peek card and the pinned tab stays; expand turns it into a Today tab; same-site links stay in the tab; ⌘-click / target=_blank still open tabs; ⇧-click is Peek as before; Today tabs follow links as before |
 | A15 | Little Arc equivalent (⇧⌘C / link from another app) | Small floating window; promote it into the main window |
 | A16 | Split View: side by side, stacked, grid; drag a tab onto the page edge | Panes resize, focus moves, remove pane (shortcut) works |
 | A17 | Share Space / Open Shared Space | Exported file reopens as the same tabs |
@@ -49,12 +49,13 @@ Rules for every tester
 | B2 | Type a search with spaces, Return | Searches with the default engine |
 | B3 | Type `example.com`, `localhost:3000`, `192.168.1.1`, `file:///` path | Navigates (or a clear error), never searches for them |
 | B4 | ⌘T and type a command name ("new note", "split grid", "privacy report", every command in AppCommand) | Each command is found by its name and its aliases and runs |
-| B5 | Site search keyword (e.g. `yt cats`) | Searches that site |
+| B5 | Site search keyword (e.g. `yt cats`) | First row "Search YouTube for cats"; Return searches that site (no Tab). `yt` alone still offers Press Tab |
 | B6 | Command Bar answers about your tabs / History (AI on) | Lists matching tabs/history, never invents |
 | B7 | ⇧⌘C copy URL; ⌘L then Escape | Copies; Escape restores the old URL |
 | B8 | Search suggestions setting off/on | Off by default sends nothing; on shows engine suggestions |
 | Edge | `javascript:alert(1)`, `data:` URL, `about:blank`, `chrome://`, 5,000-char paste, only spaces, Unicode IDN (`xn--`), `http://` site | Safe: no JS runs from the bar; long input doesn't freeze |
 | Edge | Type fast then Return before suggestions arrive | Goes where you typed, not a stale suggestion |
+| Edge | `node.js`, `readme.md`, `setup.py`, `foo.unknownword`; then `example.com`, `x.ai`, `localhost:3000`, `www.readme.md`, `readme.md/` | The first four search, with "Open https://…" one ↓ away; the rest open. A visited `readme.md` opens first |
 | Edge | `@claude …` outside a project and inside one | "New chat" vs "New thread", starts the right agent |
 
 ## C. Pages: navigation, find, zoom, Reader, page tools
@@ -74,6 +75,7 @@ Rules for every tester
 | C11 | Highlights: select text, Highlight Selection, add note, Show Highlights | Highlight survives reload; Library lists it |
 | C12 | Add to Reading List, go offline, open it | Offline copy shown |
 | C13 | Link preview (⇧-hover) | Preview card; Escape closes |
+| C14 | ⌘T and type Reader, Find on Page, Zoom In, Zoom Out, Actual Size, Web Inspector | Each runs like its key; none is offered on the start page, a Sketchbook or a note; Reader only on an article |
 | Edge | Pages with pop-ups (block & notify), downloads triggered by JS, `beforeunload` prompt, auth dialog (HTTP basic), self-signed cert, 404, DNS failure, offline | Each shows a clear Aere notice, no hang |
 | C14 | Site asking for a login (HTTP Basic, e.g. a router page): wrong password, right password with "Remember in Passwords", Cancel; come back later | Sheet on the tab names the host (warning on http); "That didn't work" after a wrong one, stops after 3; Cancel shows the site's 401 page; the saved login is typed in next time |
 | C15 | Type in a form on a page that warns before leaving, then ⌘W / ⌘R / type another address / close the window / quit | "Leave this page?" on that tab; Stay keeps everything, Leave goes on; an untouched page never asks |
@@ -90,6 +92,9 @@ Rules for every tester
 | D3 | Miniplayer: drag, corner resize, pinch, Minimize | Smooth; stays on screen |
 | D4 | Mute tab from sidebar speaker icon | Mutes only that tab |
 | D5 | Now Playing (media keys / Control Center) | Shows the video, keys control it |
+| D6 | Media card / miniplayer / Control Center: skip ±10 s, drag the timeline, previous / next on YouTube or Spotify | Moves 10 s; seeks; times follow; track buttons only where the page has tracks; a live stream shows "Live" |
+| D7 | Media card's PiP button with the miniplayer showing the video | Apple's PiP window opens with the video still playing; audio has no PiP button |
+| D8 | Miniplayer: drag an edge (not a corner), or a corner from a little inside it | Resizes; buttons near the edge still click |
 | Edge | Two videos playing in two tabs; close the tab while miniplayer shows; audio-only page (podcast) | One miniplayer, no orphan panel |
 
 ## E. Downloads
@@ -169,7 +174,7 @@ Rules for every tester
 | K1 | Open every Settings tab; change every control; relaunch | Each persists; labels plain-language; fits the window (no clipping) in Light and Dark |
 | K2 | Settings ▸ Shortcuts: rebind, conflict swap, unbind, reset | Menu bar follows; refuses ⌘Q etc. |
 | K3 | Replay Onboarding end to end (incl. agents step) | Each step works; skip works; agent set-up auto-installs safely |
-| K4 | Import from another browser (Safari/Chrome/Arc/Firefox/Zen if present) | Imports bookmarks/history; no duplicates on re-import |
+| K4 | Import from another browser (Safari/Chrome/Arc/Firefox/Zen if present), then import the same browser again | Imports bookmarks/history/Spaces. The second time it adds nothing and says "Nothing new to import from …. Already here: …". A bookmark removed in Aere comes back; renamed imported Spaces are reused |
 | K5 | Check for Updates / Preview Update Card | Card shows; no false update |
 | K6 | Every main-menu item once | Does something sensible, enabled state correct |
 | Edge | Settings window on ultrawide and a small window; VoiceOver labels on main controls; keyboard-only navigation of Settings | Usable |

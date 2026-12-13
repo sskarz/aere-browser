@@ -100,6 +100,9 @@ protocol TabHost: AnyObject {
     func tab(_ tab: BrowserTabHandle, didHoverLink url: URL?, modifiers: NSEvent.ModifierFlags)
     /// (M16d) "Preview Link" from the link's context menu.
     func tab(_ tab: BrowserTabHandle, didRequestLinkPreview url: URL)
+    /// (2026-12-13) A plain click in `tab` on a link to another site. True = the host showed it in Peek (the tab is
+    /// pinned or a Favorite) and the tab must not follow it.
+    func tab(_ tab: BrowserTabHandle, peeksCrossSiteLinkTo url: URL) -> Bool
 }
 
 extension TabHost {
@@ -111,6 +114,7 @@ extension TabHost {
     func tab(_ tab: BrowserTabHandle, routesNewTabLinkTo url: URL) -> Bool { false }
     func tab(_ tab: BrowserTabHandle, didHoverLink url: URL?, modifiers: NSEvent.ModifierFlags) {}
     func tab(_ tab: BrowserTabHandle, didRequestLinkPreview url: URL) {}
+    func tab(_ tab: BrowserTabHandle, peeksCrossSiteLinkTo url: URL) -> Bool { false }
 }
 
 @MainActor

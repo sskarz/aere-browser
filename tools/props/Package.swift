@@ -22,9 +22,12 @@ let package = Package(
     dependencies: [
         // Exact pin: tear is young (0.x) and its API moves. Bump deliberately, then re-run everything.
         .package(url: "https://github.com/anomalyco/tear", exact: "0.3.1"),
+        // The public suffix list AddressResolver reads (the app links the same package).
+        .package(url: "https://github.com/ameshkov/swift-psl", "1.1.0"..<"2.0.0"),
     ],
     targets: [
-        .target(name: "AereLogic", swiftSettings: aereSettings),
+        .target(name: "AereLogic", dependencies: [.product(name: "PublicSuffixList", package: "swift-psl")],
+                swiftSettings: aereSettings),
         .target(name: "AereAgentLogic", swiftSettings: aereSettings),
         .testTarget(
             name: "AereLogicProps",

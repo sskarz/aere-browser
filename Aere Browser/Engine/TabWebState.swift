@@ -181,6 +181,30 @@ nonisolated struct MediaState: Equatable, Sendable {
     var duration: Double?
     /// (M13b QA, #232) A video plays with sound (not muted, volume above 0) and allows PiP: what auto-PiP takes.
     var canAutoPictureInPicture = false
+    /// (Media controls 2026-12-13) A live stream (duration Infinity, or unknown after its metadata loaded): no
+    /// timeline, and skipping forward stops at the live edge.
+    var isLive = false
+    /// The element can seek: a finite duration, or a seekable window (a live stream with a DVR window).
+    var canSeek = false
+    /// The element's playback rate (elapsed time is extrapolated from `currentTime` at `reportedAt`).
+    var playbackRate: Double = 1
+    /// Previous / next track are offered: the page keeps its own Media Session (it set metadata) and the engine can
+    /// call its handlers. A guess, see lesson #1900: the page's registered handlers can't be read.
+    var offersTrackChange = false
+    /// System uptime when the page sent this report (when `currentTime` was read).
+    var reportedAt: TimeInterval = 0
+
+    /// The elapsed time now: `currentTime` moved on by the time since the report while playing, never past the end.
+    func elapsed(at now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Double? {
+        guard let currentTime else { return nil }
+        guard isPlaying, reportedAt > 0, playbackRate.isFinite, playbackRate > 0 else { return currentTime }
+        let moved = currentTime + max(0, now - reportedAt) * playbackRate
+        if let duration { return min(duration, moved) }
+        return moved
+    }
+
+    /// A finite timeline to show and scrub (not live, the duration known, seekable).
+    var hasTimeline: Bool { !isLive && canSeek && (duration ?? 0) > 0 }
 }
 
 /// (M15a) A page reopened in another profile (Little Arc's "Open in Space" for a Space of another profile): WebKit

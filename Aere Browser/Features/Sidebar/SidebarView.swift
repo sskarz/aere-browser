@@ -810,8 +810,8 @@ final class SidebarView: FlippedDrawnView {
             listBottom = updateCard.frame.minY - 6
         }
         if !mediaControls.isHidden {
-            mediaControls.frame = NSRect(x: inset, y: listBottom - 2 - MediaControlsView.height, width: innerWidth,
-                                         height: MediaControlsView.height)
+            let mediaHeight = mediaControls.preferredHeight
+            mediaControls.frame = NSRect(x: inset, y: listBottom - 2 - mediaHeight, width: innerWidth, height: mediaHeight)
             listBottom = mediaControls.frame.minY - 6
         }
         scrollView.frame = NSRect(x: inset, y: listTop, width: innerWidth, height: max(0, listBottom - listTop))

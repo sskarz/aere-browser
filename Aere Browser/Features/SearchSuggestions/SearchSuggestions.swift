@@ -105,6 +105,9 @@ nonisolated enum SearchSuggestionPolicy {
         // A single word only from here on: a phrase with spaces is a search.
         guard !query.contains(where: \.isWhitespace) else { return false }
         if AddressResolver.url(from: query) != nil { return true }
+        // (2026-12-13) A bare `name.word` searched first (`readme.md`, `wiki.myteam`) may still be a private host: it is
+        // never sent while typing, as before the public-suffix rule made it a search.
+        if AddressResolver.searchFirstAddress(from: query, remember: false) != nil { return true }
         // `name:port`, `name:port/path`, `[v6]`, a dotted run of digits (`10.0.0`, a partial IP).
         if lowered.hasPrefix("[") { return true }
         if let colon = lowered.firstIndex(of: ":") {

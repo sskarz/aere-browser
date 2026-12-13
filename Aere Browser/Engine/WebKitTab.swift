@@ -26,6 +26,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     private(set) var webView: WKWebView?
     var openerID: UUID?
     weak var host: TabHost?
+    /// (2026-12-13, tests) Plain cross-site link clicks this (pinned) tab sent to Peek instead of following.
+    private(set) var pinnedLinkPeeks = 0
     /// Peek and Little Arc: window.open / target=_blank load in this tab instead of opening another one.
     var opensNewWindowsInPlace = false
     /// The link under the last right-click (reported by AerePageScript), for "Open Link in Peek".
@@ -703,7 +705,12 @@ final class WebKitTab: NSObject, BrowserTabHandle {
                                 sessionAlbum: text("sessionAlbum"),
                                 supportsSessionActions: body["sessionActions"] as? Bool ?? false,
                                 currentTime: seconds("currentTime"), duration: seconds("duration"),
-                                canAutoPictureInPicture: body["autoPiP"] as? Bool ?? false))
+                                canAutoPictureInPicture: body["autoPiP"] as? Bool ?? false,
+                                isLive: body["live"] as? Bool ?? false,
+                                canSeek: body["canSeek"] as? Bool ?? false,
+                                playbackRate: (body["rate"] as? Double).map { $0.isFinite ? min(16, max(0, $0)) : 1 } ?? 1,
+                                offersTrackChange: body["sessionTracks"] as? Bool ?? false,
+                                reportedAt: ProcessInfo.processInfo.systemUptime))
         default:
             break
         }
@@ -1311,6 +1318,16 @@ extension WebKitTab: WKNavigationDelegate {
                     inheritAgentControl(to: child)
                 }
                 host.tab(self, didOpen: newTab, inBackground: !flags.contains(.shift))
+                return
+            }
+            // (2026-12-13) A plain click in a pinned tab or Favorite on a link to another site opens it in Peek; the
+            // pinned tab stays (Features/Peek/PinnedLinkPeek.swift). Modifier clicks, target=_blank, script
+            // navigations, redirects and forms never get here or are left alone.
+            if isMainFrame, !isAgentControlled, let host, PinnedLinkPeek.isPlainLinkClick(navigationAction, in: webView),
+               PinnedLinkPeek.leavesSite(url, from: state.currentItemURL ?? webView.url),
+               host.tab(self, peeksCrossSiteLinkTo: url) {
+                decisionHandler(.cancel)
+                pinnedLinkPeeks += 1
                 return
             }
             // Crossing into/out of a `webkit-extension://` origin requires swapping to the owning extension's

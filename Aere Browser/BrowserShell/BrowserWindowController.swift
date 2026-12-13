@@ -373,7 +373,20 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             }
             tab.callInAereWorld("return window.__aereMedia.setMuted(\(!muted));")
         }
-        media.onPiP = { [weak self] in self?.enterPictureInPicture() }
+        // (Media controls 2026-12-13) Skips, the timeline and previous / next track act on the card's tab.
+        media.onSkip = { [weak self] delta in
+            guard let tab = self?.mediaTab else { return }
+            MediaTransport.skip(tab, by: delta)
+        }
+        media.onSeek = { [weak self] seconds in
+            guard let tab = self?.mediaTab else { return }
+            MediaTransport.seek(tab, to: seconds)
+        }
+        media.onChangeTrack = { [weak self] next in
+            guard let tab = self?.mediaTab else { return }
+            MediaTransport.changeTrack(tab, next: next)
+        }
+        media.onPiP = { [weak self] in self?.enterSystemPictureInPicture() }
         media.onExitPiP = { [weak self] in self?.exitPictureInPicture() }
 
         let header = rootView.header
@@ -888,8 +901,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     // MARK: Peek
 
     /// Opens `url` in a Peek card on the current Space's profile (replacing any open Peek).
-    func showPeek(_ url: URL, from itemID: UUID? = nil) {
-        guard let profile = currentProfile else { return }
+    @discardableResult
+    func showPeek(_ url: URL, from itemID: UUID? = nil) -> Bool {
+        guard let profile = currentProfile else { return false }
         commandBar.dismiss()
         // (M14 Capture QA) A region picker over the page under the Peek would veil and capture a page the Peek hides.
         cancelCapture()
@@ -914,6 +928,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         updatePageAIControls()
         updatePageMenu()  // (QA) a Peek is a page: the page items are enabled while it is open, even over an Easel
         if let content = tab.contentView { window?.makeFirstResponder(content) }
+        return true
     }
 
     /// "Expand to Tab": the Peek's live web view becomes a Today tab right after the page it came from.
@@ -1293,6 +1308,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         showPeek(url, from: itemID)
     }
 
+    func workspace(_ workspace: Workspace, peekPinnedLink url: URL, from itemID: UUID) -> Bool {
+        showPeek(url, from: itemID)
+    }
+
     func workspace(_ workspace: Workspace, linkHover url: URL?, modifiers: NSEvent.ModifierFlags, from itemID: UUID) {
         linkPreviews.linkHover(url, flags: modifiers, tabID: itemID)
     }
@@ -1354,9 +1373,17 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         // (M13a QA, #201) The row's mute (WebKit's page mute) silences the tab too: show it as muted.
         var shown = media
         if tab.state.isAudioMuted { shown.isMuted = true }
-        controls.apply(title: tab.state.displayTitle, media: shown)
+        let heightBefore = controls.preferredHeight
+        controls.apply(title: tab.state.displayTitle, media: shown,
+                       pictureInPictureIsOurs: (tab as? WebKitTab).map {
+                           // Also just after ours ended, while the page's flag hasn't caught up (#965).
+                           autoPictureInPicture.miniplayer.ownsPictureInPicture(of: $0)
+                               || autoPictureInPicture.miniplayer.pictureInPictureIsOurs(of: $0)
+                       } ?? false)
         if controls.isHidden {
             controls.isHidden = false
+            rootView.sidebar.needsLayout = true
+        } else if controls.preferredHeight != heightBefore {
             rootView.sidebar.needsLayout = true
         }
     }
@@ -1433,6 +1460,18 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         guard let id = mediaItemID else { return }
         lastPictureInPictureResult = nil
         autoPictureInPicture.enterManual(itemID: id, workspace: workspace) { [weak self] result in
+            self?.lastPictureInPictureResult = result
+        }
+    }
+
+    /// (Media controls 2026-12-13, #1901) The media card's Picture in Picture button: Apple's own PiP window for the
+    /// card's video. When the miniplayer is showing that video it hands it over (the miniplayer's presentation ends
+    /// keeping the video playing, then the page is asked for picture in picture); the request is a dry run under the
+    /// test host unless real PiP was asked for (#241).
+    func enterSystemPictureInPicture() {
+        guard let id = mediaItemID else { return }
+        lastPictureInPictureResult = nil
+        autoPictureInPicture.enterSystemPictureInPicture(itemID: id, workspace: workspace) { [weak self] result in
             self?.lastPictureInPictureResult = result
         }
     }
@@ -1732,18 +1771,34 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     var availableCommands: [AppCommand] {
         // (M12b) Incognito windows offer only the page commands (they save files but record nothing). (M13a) And
         // the window commands (mute, pinned URL, layout), which record no browsing.
-        let all = isIncognito ? AppCommand.pageCommands + AppCommand.windowCommands + [.checkForUpdates, .showLibrary]
+        let all = isIncognito ? AppCommand.pageCommands + AppCommand.windowCommands + AppCommand.pageToolCommands
+            + [.checkForUpdates, .showLibrary]
             : AppCommand.allCases.filter { $0 != .makeLiveFolder || discoveredFeedURL != nil }
         // (Easel canvas round) An Easel or a Note has no page: the commands about the page in front aren't offered.
         let offered = (hasNoPageSelected ? all.filter { !AppCommand.selectedPageCommands.contains($0) } : all)
             .filter { $0 != .lockPrivateWindows && ($0 != .previewUpdateCard || AereBuildIdentity.current.isDev) }
+            .filter { !AppCommand.pageToolCommands.contains($0) || pageToolIsAvailable($0) }
         // (Apps 2026-12-10) "Lock Private Windows" only while a private window is open and unlocked.
         return PrivateLockController.shared.hasUnlockedPrivateWindows ? offered + [.lockPrivateWindows] : offered
+    }
+
+    /// (2026-12-13) Reader, Find, Zoom and Web Inspector need a web page in front (not the start page, an Easel, a note or
+    /// the agent chat); Reader also needs the page to have an article. Web Inspector has no setting of its own: every page
+    /// is inspectable (`WebKitTab` sets `isInspectable`), so it follows the page.
+    func pageToolIsAvailable(_ command: AppCommand) -> Bool {
+        guard !hasNoPageSelected, let tab = selectedTab as? WebKitTab, !tab.isClosed else { return false }
+        return command != .reader || tab.state.isReaderAvailable
     }
 
     func run(_ command: AppCommand) {
         // (Apps 2026-12-10) A locked private window runs nothing but the lock itself.
         if privateLock.isLocked, command != .lockPrivateWindows { return }
+        // (2026-12-13) The page tools run exactly what their keys run.
+        if let shortcut = command.pageToolShortcut {
+            commandBar.dismiss()
+            if pageToolIsAvailable(command) { _ = perform(shortcut) } else { ignoredPageRequests += 1 }
+            return
+        }
         if hasNoPageSelected, AppCommand.selectedPageCommands.contains(command) {
             commandBar.dismiss()
             ignoredPageRequests += 1
@@ -1816,6 +1871,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         case .previewUpdateCard: if AereBuildIdentity.current.isDev { AereUpdateCenter.shared.startPreview() }
         case .newLiveFolder, .makeLiveFolder, .refreshLiveFolders, .markLiveFoldersRead: runLiveFolderCommand(command)
         case .newGitHubLiveFolder: Self.showNewGitHubLiveFolder(in: self)
+        case .reader, .findOnPage, .zoomIn, .zoomOut, .actualSize, .webInspector: break  // run above
         }
     }
 
@@ -3140,6 +3196,14 @@ extension BrowserWindowController: BrowserShortcutHandling {
             // ⌘9 is always the last tab, like Safari.
             let index = number == 9 ? order.count - 1 : number - 1
             if order.indices.contains(index) { selectTab(id: order[index].id) }
+        case .selectSpace(let number):
+            // (2026-12-13) ⌃1–⌃8: the Nth Space of the sidebar's Space dots; ⌃9 is always the last Space (like ⌘9).
+            // The same path as a click on a dot (the slide, the live page preview, Reduce Motion). A number past the
+            // last Space, or the Space already shown, does nothing (no beep: the key is still taken).
+            let spaces = workspace.visibleSpaces
+            let index = number == 9 ? spaces.count - 1 : number - 1
+            guard spaces.indices.contains(index), spaces[index].id != currentSpaceID else { return true }
+            switchToSpace(spaces[index].id, animated: true)
         }
         return true
     }

@@ -35,10 +35,10 @@ Status legend:
 | A2 | FIXED #60 | ⇧⌘T now keeps back history (up to 10 entries) |
 | A3 | GAP | ⌃Tab is most-recently-used order, not sidebar order; ⌘1–9 fine |
 | A5 | FIXED #60 | Copy URL added to the tab menu |
-| A7 | GAP | No ⌃1–9 Space shortcut; swipe is NEEDS-REAL-INPUT |
+| A7 | BUILT (this PR) | ⌃1–⌃8 switch to Space N, ⌃9 to the last Space (rebindable, View ▸ Switch to Space); Settings ▸ Shortcuts warns when macOS Mission Control takes ⌃1–9. Swipe is still NEEDS-REAL-INPUT. `docs/features/space-keys-archive-pinned-peek.md` |
 | A8 | FIXED #60 | Delete Space asks first |
-| A13 | GAP | No auto-archive setting (fixed 12 h) |
-| A14 | GAP | A plain link click in a pinned tab doesn't Peek |
+| A13 | BUILT (this PR) | Settings ▸ Browsing ▸ "Archive Today tabs after": 12 hours (default), 1 day, 1 week, 1 month, Never. Shortening never archives open tabs at once (their clock restarts at the change) |
+| A14 | BUILT (this PR) | A plain click in a pinned tab or Favorite on a link to another site (registrable domain) opens Peek; same-site links, modifier clicks, target=_blank, scripts, redirects and forms unchanged |
 | A15 | GAP | ⇧⌘C is Copy URL, not a Little Arc window |
 | Edge 200 tabs, drag to Dock/desktop | NEEDS-REAL-INPUT | |
 | Edge long/RTL/emoji titles, ⌘W spam, last tab, delete only Space | CODE-READ | |
@@ -49,11 +49,11 @@ Status legend:
 |---|---|---|
 | B1–B3, B6, B7 | COVERED | |
 | B4 | FIXED (#61) | Every title and every keyword runs its own command (tested for all AppCommands) |
-| B5 | GAP | `yt cats` needs Tab after `yt`; the inventory expects it directly |
+| B5 | BUILT (this PR) | `yt cats` makes "Search YouTube for cats" the first row, so Return searches the site; exact command titles/aliases still win, loose command matches come after (`CommandBarCommandsE2ETests+AddressBar`) |
 | B8 | GAP | Search suggestions are ON by default; the doc says off |
 | Edge `@claude` with Agents off | FIXED (#61) | Searches |
 | Edge `javascript:`, `data:`, long paste, IDN | COVERED | |
-| Edge | GAP | Words like "node.js" open as hosts rather than search |
+| Edge | BUILT (this PR) | `node.js`, `notes.txt` (not a real TLD per the public suffix list) and bare `readme.md` / `setup.py` (file-type TLDs) search; the address is one ↓ away and a visited site of that name opens first |
 | Edge | GAP | Loose "keyword + words" runs the command first (deliberate, per the code comment), and the exact keyword "github" beats a visited github.com |
 
 ### C. Pages
@@ -63,14 +63,18 @@ Status legend:
 | C2–C13 | COVERED | |
 | C1 swipe feel | NEEDS-REAL-INPUT | |
 | Edge | BUILT (this PR) | HTTP Basic / Digest sign-in sheet (Passwords prefill + Remember), "Leave this page?" for `beforeunload` (⌘W, reload, navigation, window close, quit), certificate card "Show details" + "Visit anyway (not safe)", "The connection was lost" distinct from "You're offline" (`docs/features/pages-2026-12-13.md`, `PageSafetyE2ETests`) |
-| Edge | GAP | zoom is allowed on `file://` and agent tabs; Reader, Inspector, Find and Zoom aren't Command Bar commands |
+| Edge | GAP | zoom is allowed on `file://` and agent tabs |
+| Edge (commands) | BUILT (#70) | Reader, Find on Page, Zoom In, Zoom Out, Actual Size and Web Inspector are Command Bar commands, offered only with a web page in front (Reader only on an article) |
 
 ### D. Media
 
 | Row | Status | Note |
 |---|---|---|
 | D1, D4 | COVERED | |
-| D2 real PiP, D3 smoothness, D5 media keys | NEEDS-REAL-INPUT | Now Playing has no scrub or skip (GAP) |
+| D2 real PiP, D3 smoothness, D5 media keys | NEEDS-REAL-INPUT | |
+| GAP: Now Playing has no scrub or skip | BUILT (this PR) | Skip ±10 s, timeline with times, previous / next where offered, live streams: media card, miniplayer, Now Playing (D6) |
+| Media card PiP closed the miniplayer | BUILT (this PR) | Opens Apple's PiP, handing over from the miniplayer (#1901, D7) |
+| Miniplayer grab zone too small | BUILT (this PR) | Edges + 26 pt corners, controls keep clicks (#1902, D8) |
 
 ### E. Downloads
 
@@ -120,7 +124,7 @@ Status legend:
 |---|---|---|
 | K1–K3, K5 | COVERED | |
 | K6 | FIXED (#62) | Menus with no window |
-| K4 | GAP | Re-import duplicates Spaces and bookmarks; documented as the owner's call |
+| K4 | BUILT (this PR) | The owner decided to dedupe. Re-import reuses "From <browser>" and same-named folders, skips the same address in the same folder, reuses Spaces it made (even renamed) and never doubles history. The summary says "Already here: …" |
 | Edge VoiceOver, ultrawide | NEEDS-REAL-INPUT | |
 
 ## NEEDS-REAL-INPUT (for a person or computer use)
