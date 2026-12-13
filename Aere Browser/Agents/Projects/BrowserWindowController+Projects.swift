@@ -133,9 +133,11 @@ extension BrowserWindowController {
             rootView.pageNotice.show("\(existing.name) is already the project for \(ProjectSpaces.name(of: folder)).", kind: .problem)
             return
         }
-        // (Flip side) A new project opens on its Agents side.
-        if workspace.space(spaceID)?.projectFolder == nil {
-            ProjectSides.startOnAgents(spaceID, keeping: Set(workspace.spaces.map(\.id)))
+        // (Flip side) A Space with nothing in it opens on its Agents side; one with tabs of its own keeps showing them
+        // (the switch is right there). (Beta 26 review)
+        if let space = workspace.space(spaceID), space.projectFolder == nil {
+            let hasTabs = !workspace.todayTree(in: space).isEmpty || !workspace.pinnedTree(in: space).isEmpty
+            ProjectSides.start(spaceID, on: hasTabs ? .tabs : .agents, keeping: Set(workspace.spaces.map(\.id)))
         }
         workspace.setProjectFolder(spaceID, folder: folder)
         let name = ProjectSpaces.name(of: folder)
@@ -199,7 +201,7 @@ extension BrowserWindowController {
             rootView.pageNotice.show(error.localizedDescription, kind: .problem)
             return nil
         }
-        ProjectSides.startOnAgents(space.id, keeping: Set(workspace.spaces.map(\.id)))
+        ProjectSides.start(space.id, on: .agents, keeping: Set(workspace.spaces.map(\.id)))
         workspace.setProjectFolder(space.id, folder: folder)
         switchToSpace(space.id)
         rootView.pageNotice.show("\(name) is a project now. Start a thread to put an agent to work.", kind: .saved)
@@ -396,7 +398,8 @@ extension BrowserWindowController {
                     if self.projectSide == .tabs { self.setProjectSide(.agents) }
                     self.openAgentPaneForProject()
                 }
-                let place = await ProjectSpaces.workplace(for: folder)
+                let (place, notice) = await ProjectSpaces.workplaceSaying(for: folder)
+                if let notice { self.rootView.pageNotice.show(notice, kind: .saved) }
                 pane.startChat(choice, workplace: place, project: AgentProjectStart(spaceID: space.id, firstMessage: first))
             } else {
                 if !pane.isOpen { pane.open(animated: true) }
@@ -524,7 +527,9 @@ extension BrowserWindowController {
             if let folder = source.workingFolder, AgentWorkplaceMemory.isFolder(folder.path), sourceLives || source.mode != .ownCopy {
                 place = .sameFolder(folder)
             } else if let folder = self.workspace.space(spaceID)?.projectFolder {
-                place = await ProjectSpaces.workplace(for: folder)
+                let found = await ProjectSpaces.workplaceSaying(for: folder)
+                place = found.place
+                if let notice = found.notice { self.rootView.pageNotice.show(notice, kind: .saved) }
             } else {
                 place = .none
             }

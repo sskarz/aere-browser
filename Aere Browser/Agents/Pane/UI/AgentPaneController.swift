@@ -762,10 +762,12 @@ final class AgentPaneController {
             let picked = workplacePickerIsChecking || pickerProjectSpaceID != space.id ? nil : nextWorkplace
             let start = AgentProjectStart(spaceID: space.id)
             Task { [weak self] in
-                var place = await ProjectSpaces.workplace(for: folder, ownCopy: picked?.mode != .sameFolder)
+                var (place, notice) = await ProjectSpaces.workplaceSaying(for: folder, ownCopy: picked?.mode != .sameFolder)
                 if let picked, picked.mode == .sameFolder, let pickedFolder = picked.folder {
                     place = .sameFolder(pickedFolder)
+                    notice = nil
                 }
+                if let notice { self?.browser?.rootView.pageNotice.show(notice, kind: .saved) }
                 self?.startChat(choice, model: model, workplace: place, project: start, shows: shows)
             }
             return nil

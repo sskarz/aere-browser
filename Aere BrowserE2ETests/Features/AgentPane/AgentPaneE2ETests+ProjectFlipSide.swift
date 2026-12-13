@@ -136,6 +136,7 @@ extension AgentPaneE2ETests {
         let plain = try controller.workspace.createSpace(name: controller.workspace.uniqueSpaceName("Plain"), theme: .paper,
                                                          profileID: space.profileID)
         controller.makeProject(plain.id, folder: folder)
+        ProjectSides.set(.agents, for: plain.id)  // (a Space with tabs keeps its Tabs side when it becomes a project)
         XCTAssertNil(plain.projectFolder)
     }
 
@@ -145,11 +146,36 @@ extension AgentPaneE2ETests {
         let fresh = try makePlainFolder("fresh-git")
         try git(["init", "-q", "-b", "main"], in: fresh)
         try "hello\n".write(to: fresh.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
-        let freshPlace = await ProjectSpaces.workplace(for: fresh)
-        XCTAssertEqual(freshPlace.mode, .sameFolder, "no commits: nothing to copy")
+        let fresh_ = await ProjectSpaces.workplaceSaying(for: fresh)
+        XCTAssertEqual(fresh_.place.mode, .sameFolder, "no commits: nothing to copy")
+        XCTAssertEqual(fresh_.notice, ProjectSpaces.worksInPlaceNotice, "and the person is told it works right in the folder")
+        let asked = await ProjectSpaces.workplaceSaying(for: fresh, ownCopy: false)
+        XCTAssertNil(asked.notice, "asked to work in the folder: nothing to say")
         let project = try makeGitProject("committed-git")
         let projectPlace = await ProjectSpaces.workplace(for: project)
         XCTAssertEqual(projectPlace.mode, .ownCopy, "a project with a commit gets its own copy")
+    }
+
+    /// (Beta 26 review) A Space that has tabs keeps showing them when it becomes a project; an empty one opens on
+    /// Agents. The "Agent tabs" folder's open state belongs to each Space.
+    func testMakingASpaceWithTabsAProjectKeepsItsTabsSide() async throws {
+        _ = paneRig()
+        let (controller, _) = try paneWindow()
+        frontDoorCleanup(controller)
+        let space = controller.currentSpace
+        _ = controller.openTab(url: nil)  // a tab of its own
+        controller.makeProject(space.id, folder: try makePlainFolder("tabs-site"))
+        XCTAssertEqual(controller.projectSide, .tabs, "its tabs stay in front")
+        let empty = try controller.workspace.createSpace(name: controller.workspace.uniqueSpaceName("Empty"), theme: .paper,
+                                                         profileID: space.profileID)
+        controller.makeProject(empty.id, folder: try makePlainFolder("empty-site"))
+        XCTAssertEqual(ProjectSides.side(of: empty.id), .agents, "nothing to hide: Agents first")
+
+        controller.agentTabsFolderExpanded = true
+        controller.switchToSpace(empty.id)
+        XCTAssertFalse(controller.agentTabsFolderExpanded, "each Space has its own folder state")
+        controller.switchToSpace(space.id)
+        XCTAssertTrue(controller.agentTabsFolderExpanded)
     }
 
     // MARK: Flip side
@@ -162,6 +188,7 @@ extension AgentPaneE2ETests {
         let mine = try await openTabAndWait(fixtureURL("/pane/page"))
         let space = controller.currentSpace
         controller.makeProject(space.id, folder: folder)
+        ProjectSides.set(.agents, for: space.id)  // (a Space with tabs keeps its Tabs side when it becomes a project)
         window.layoutIfNeeded()
         let sidebar = controller.rootView.sidebar
         XCTAssertEqual(controller.projectSide, .agents)
@@ -203,6 +230,7 @@ extension AgentPaneE2ETests {
         frontDoorCleanup(controller)
         let space = controller.currentSpace
         controller.makeProject(space.id, folder: folder)
+        ProjectSides.set(.agents, for: space.id)  // (a Space with tabs keeps its Tabs side when it becomes a project)
         _ = try await paneOpenChat(rig, in: controller, window: window)
         let panes = controller.agentPaneController
         let chat = try XCTUnwrap(panes.chat)
@@ -258,6 +286,7 @@ extension AgentPaneE2ETests {
         frontDoorCleanup(controller)
         let space = controller.currentSpace
         controller.makeProject(space.id, folder: folder)
+        ProjectSides.set(.agents, for: space.id)  // (a Space with tabs keeps its Tabs side when it becomes a project)
         _ = try await paneOpenChat(rig, in: controller, window: window)
         let panes = controller.agentPaneController
         let chat = try XCTUnwrap(panes.chat)
