@@ -374,9 +374,52 @@ extension SidebarView: NSDraggingSource {
         return url
     }
 
+    /// (Project Spaces, Front door) The one folder a drag from Finder carries (not an app or other package), if any.
+    static func projectFolder(in pasteboard: NSPasteboard) -> URL? {
+        let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        guard urls.count == 1, let url = urls.first else { return nil }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue,
+              !NSWorkspace.shared.isFilePackage(atPath: url.path) else { return nil }
+        return url
+    }
+
+    /// The Space dot under `point` (window coordinates), if any.
+    func spaceDot(atWindowPoint point: NSPoint) -> SpaceDotButton? {
+        let p = convert(point, from: nil)
+        return spaceDots.first { dot in dot.convert(dot.bounds, to: self).insetBy(dx: -2, dy: -4).contains(p) }
+    }
+
+    /// (Front door) Shows where a dragged folder would go: a ring on a Space's dot, else the hint over the list.
+    private func showProjectFolderDrop(_ folder: URL, at point: NSPoint) {
+        let name = FileManager.default.displayName(atPath: folder.path)
+        if let dot = spaceDot(atWindowPoint: point) {
+            let frame = dot.convert(dot.bounds, to: self)
+            dropIndicator.show(.ring(frame.insetBy(dx: 1, dy: 1)), target: nil)
+            projectDropHint.show(title: dot.entry.isProject ? "Drop for a new project from \(name)" : "Drop to make \(dot.entry.name) a project",
+                                 note: dot.entry.isProject ? "\(dot.entry.name) is already a project." : "Agents in that Space work in \(name).")
+        } else {
+            dropIndicator.show(nil, target: nil)
+            projectDropHint.show(title: "Drop to make \(name) a project", note: "A new Space for this folder. Your tabs stay where they are.")
+        }
+        let width = scrollView.frame.width - 8
+        let height = ProjectDropHint.height
+        projectDropHint.frame = NSRect(x: scrollView.frame.minX + 4, y: scrollView.frame.minY + 8, width: width, height: height)
+        projectDropHint.isHidden = false
+    }
+
+    func hideProjectFolderDrop() {
+        projectDropHint.isHidden = true
+    }
+
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
         if !(sender.draggingSource is SidebarView), Self.sharedSpaceFile(in: sender.draggingPasteboard) != nil {
             return onDropSharedSpaceFile == nil ? [] : .copy
+        }
+        if !(sender.draggingSource is SidebarView), onDropProjectFolder != nil,
+           let folder = Self.projectFolder(in: sender.draggingPasteboard) {
+            showProjectFolderDrop(folder, at: sender.draggingLocation)
+            return .copy
         }
         guard let id = Self.draggedItemID(sender) else { return [] }
         // A drag that started in another window's sidebar: track it here while it is over this one. (M15a) As a
@@ -390,17 +433,26 @@ extension SidebarView: NSDraggingSource {
 
     override func draggingExited(_ sender: NSDraggingInfo?) {
         dropIndicator.show(nil, target: nil)
+        hideProjectFolderDrop()
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         if !(sender.draggingSource is SidebarView), let file = Self.sharedSpaceFile(in: sender.draggingPasteboard) {
             return onDropSharedSpaceFile?(file) ?? false
         }
+        if !(sender.draggingSource is SidebarView), let drop = onDropProjectFolder,
+           let folder = Self.projectFolder(in: sender.draggingPasteboard) {
+            let dot = spaceDot(atWindowPoint: sender.draggingLocation)
+            dropIndicator.show(nil, target: nil)
+            hideProjectFolderDrop()
+            return drop(folder, dot?.entry.id)
+        }
         guard Self.draggedItemID(sender) != nil else { return false }
         return finishDrop(atWindowPoint: sender.draggingLocation)
     }
 
     override func draggingEnded(_ sender: NSDraggingInfo) {
+        hideProjectFolderDrop()
         if dragState?.sourceView == nil { endDrag() }
     }
 
@@ -425,8 +477,8 @@ extension SidebarView: NSDraggingSource {
             return favoritesTarget(at: favoritesGrid.convert(p, from: self))
         }
 
-        // The tab list.
-        guard scrollView.frame.contains(p) else { return nil }
+        // The tab list. (Flip side) Not while a project shows its Agents side (no tab rows there).
+        guard scrollView.frame.contains(p), !hidesTabSections else { return nil }
         let local = listView.convert(point, from: nil)
         let width = listView.bounds.width
         func line(_ y: CGFloat, depth: Int, in container: NSView) -> SidebarDropIndicatorView.Mark {

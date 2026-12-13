@@ -33,6 +33,10 @@ struct SidebarContent {
         var liveUnread = false
         /// (M14) A Live Folder's status (the folder row shows the feed glyph, its status and its unread count).
         var live: LiveFolderStatus? = nil
+        /// (Flip side) A quiet note after a folder's name ("5 from 3 threads"); set on a project's "Agent tabs" folder,
+        /// which isn't a workspace item (`isVirtual`).
+        var detail: String? = nil
+        var isVirtual = false
     }
 
     struct SpaceEntry: Equatable {
@@ -43,6 +47,8 @@ struct SidebarContent {
         var color: SpaceColor? = nil
         /// (2026-12-10) The Space's icon (`SpaceIcon`), drawn instead of the dot.
         var icon: String? = nil
+        /// (Project Spaces, Front door) The Space is a project: its dot carries a small folder mark.
+        var isProject = false
     }
 
     var favorites: [BrowserTabHandle] = []
@@ -189,6 +195,10 @@ final class SidebarView: FlippedDrawnView {
     var onDrop: ((UUID, SidebarDropTarget) -> Bool)?
     /// (2026-12-10) A shared-Space file (.html / .htm) dropped on the sidebar: the window reads it and previews it.
     var onDropSharedSpaceFile: ((URL) -> Bool)?
+    /// (Project Spaces, Front door) A folder dropped from Finder: on a Space's dot (its id) or anywhere else (nil).
+    var onDropProjectFolder: ((URL, UUID?) -> Bool)?
+    /// (Front door) "Drop to make <folder> a project", shown while a folder is dragged over the sidebar.
+    let projectDropHint = ProjectDropHint()
     let dropIndicator = SidebarDropIndicatorView()
     /// (#470) The next Space's look, laid over this sidebar's background while it slides in (its opacity is the blend).
     private(set) var lookOverlay: SpaceLookOverlayView?
@@ -308,6 +318,8 @@ final class SidebarView: FlippedDrawnView {
             .forEach(addSubview)
         mediaControls.isHidden = true
         addSubview(dropIndicator)
+        projectDropHint.isHidden = true
+        addSubview(projectDropHint)
         registerForDraggedTypes([.aereSidebarItem, .fileURL])
     }
 
@@ -534,7 +546,8 @@ final class SidebarView: FlippedDrawnView {
                 newToday.append(chat)
             case .folder(let name, let isExpanded):
                 let folder = existingFolders.removeValue(forKey: entry.id) ?? makeFolderRow(entry.id)
-                folder.configure(name: name, isExpanded: isExpanded, depth: entry.depth)
+                folder.isVirtual = entry.isVirtual
+                folder.configure(name: name, isExpanded: isExpanded, depth: entry.depth, detail: entry.detail)
                 used.insert(ObjectIdentifier(folder))
                 newToday.append(folder)
             }
@@ -898,6 +911,9 @@ final class SidebarView: FlippedDrawnView {
         }
     }
 
+    /// (Flip side) True while a project Space shows its Agents side.
+    var hidesTabSections: Bool { !projectSection.isHidden && content.project?.side == .agents }
+
     private func layoutList() {
         let width = scrollView.contentSize.width
         let spacing: CGFloat = 3
@@ -907,6 +923,17 @@ final class SidebarView: FlippedDrawnView {
             let height = projectSection.layout(width: width)
             projectSection.frame = NSRect(x: 0, y: 0, width: width, height: height)
             top = height + 14
+        }
+        // (Flip side) A project's Agents side lists only its Lead and threads: the tabs wait on the Tabs side.
+        let showsTabs = !hidesTabSections
+        pinnedSection.isHidden = !showsTabs
+        todaySection.isHidden = !showsTabs
+        stapleViews.values.forEach { $0.isHidden = !showsTabs }
+        guard showsTabs else {
+            let contentHeight = top + 8
+            listView.frame = NSRect(x: 0, y: 0, width: width, height: max(contentHeight, scrollView.contentSize.height))
+            scrollView.verticalScrollElasticity = contentHeight > scrollView.contentSize.height + 1 ? .allowed : .none
+            return
         }
         // Pinned
         var y: CGFloat = 0

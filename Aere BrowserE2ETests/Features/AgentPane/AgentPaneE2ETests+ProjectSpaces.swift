@@ -290,7 +290,9 @@ extension AgentPaneE2ETests {
         // The Command Bar's own list returns only these rows for "@…".
         let rows = CommandBarSuggestion.suggestions(for: "@agy research ACP", entries: [], spaces: [], history: [],
                                                     searchTemplate: "https://duckduckgo.com/?q=%s")
-        XCTAssertEqual(rows.map(\.kind), [.agentThread])
+        // (Front door) Outside a project, the second row starts a project for the task.
+        XCTAssertEqual(rows.map(\.kind), [.agentThread, .agentThread])
+        XCTAssertEqual(rows.last?.action, .startThreadInNewProject(.antigravity, task: "research ACP"))
     }
 
     func testAtAgentStartsAThreadWithItsTask() async throws {

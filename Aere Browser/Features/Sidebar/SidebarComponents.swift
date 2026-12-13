@@ -934,7 +934,7 @@ final class SpaceDotButton: ScribbleDrawnButton {
         setAccessibilityLabel(entry.name)
         setAccessibilityValue("")
         setAccessibilityHelp(entry.color == nil ? entry.theme.rawValue : "custom")
-        toolTip = entry.name
+        toolTip = entry.isProject ? "\(entry.name) (project)" : entry.name
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -965,6 +965,20 @@ final class SpaceDotButton: ScribbleDrawnButton {
             ctx.setLineCap(.round)
             ctx.strokePath()
         }
+        if entry.isProject {
+            // (Project Spaces, Front door) A project: a small folder tab on paper at the dot's lower right.
+            let mark = CGRect(x: bounds.maxX - 13 + sink, y: bounds.maxY - 12 + sink, width: 11, height: 9)
+            ctx.addPath(ScribblePen.roughRoundedRect(mark.insetBy(dx: -1.5, dy: -1.5), radius: 3, seed: seed &+ 5, wobble: 0.2,
+                                                     outline: false).cgPath)
+            ctx.setFillColor(AereTheme.Swatch.paper.cgColor(dark: dark))
+            ctx.fillPath()
+            ctx.addPath(ScribbleGlyph.folder.path(in: mark.insetBy(dx: -1, dy: -1.5), seed: seed &+ 7))
+            ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
+            ctx.setLineWidth(1.1)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+            ctx.strokePath()
+        }
     }
 }
 
@@ -982,6 +996,10 @@ final class FolderRowView: ScribbleDrawnView, SidebarDraggable {
     /// (M14) Set for a Live Folder: its feed glyph, status line and unread count.
     private(set) var live: LiveFolderStatus?
     private let titleLabel = NSTextField(labelWithString: "")
+    /// (Flip side) A quiet note after the name ("5 from 3 threads").
+    private let detailLabel = ScribbleLabels.body("", size: 11.5)
+    /// (Flip side) Not a workspace folder (a project's "Agent tabs"): a click toggles it, it never drags.
+    var isVirtual = false
 
     init(itemID: UUID) {
         self.itemID = itemID
@@ -992,7 +1010,10 @@ final class FolderRowView: ScribbleDrawnView, SidebarDraggable {
         titleLabel.textColor = AereTheme.Swatch.ink.nsColor
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.cell?.usesSingleLineMode = true
+        detailLabel.lineBreakMode = .byTruncatingTail
+        detailLabel.isHidden = true
         addSubview(titleLabel)
+        addSubview(detailLabel)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -1000,7 +1021,10 @@ final class FolderRowView: ScribbleDrawnView, SidebarDraggable {
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
 
-    func configure(name: String, isExpanded: Bool, depth: Int, live: LiveFolderStatus? = nil) {
+    func configure(name: String, isExpanded: Bool, depth: Int, live: LiveFolderStatus? = nil, detail: String? = nil) {
+        detailLabel.stringValue = detail ?? ""
+        detailLabel.isHidden = detail == nil
+        if let detail { setAccessibilityHelp(detail) }
         if name != self.name {
             self.name = name
             ScribbleLabels.identify(self, "aere.folderRow.\(name)", label: name)
@@ -1027,18 +1051,32 @@ final class FolderRowView: ScribbleDrawnView, SidebarDraggable {
     override func layout() {
         super.layout()
         let labelHeight = titleLabel.fittingSize.height
+        var titleWidth = bounds.width - 56 - indent
+        if !detailLabel.isHidden {
+            let detailWidth = min(ceil(detailLabel.intrinsicContentSize.width), titleWidth * 0.55)
+            titleWidth = min(ceil(titleLabel.intrinsicContentSize.width), titleWidth - detailWidth - 6)
+            detailLabel.frame = NSRect(x: 50 + indent + titleWidth + 6, y: (bounds.height - 16) / 2 - 1, width: detailWidth, height: 16)
+        }
         titleLabel.frame = NSRect(x: 50 + indent, y: (bounds.height - labelHeight) / 2 - 1,
-                                  width: bounds.width - 56 - indent, height: labelHeight)
+                                  width: titleWidth, height: labelHeight)
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
     // (M9) Toggle on release unless the press became a drag.
     override func mouseDown(with event: NSEvent) {
+        if isVirtual { return }
         if let sidebar = enclosingSidebar { sidebar.beginPress(self, event: event) } else { onToggle?() }
     }
-    override func mouseDragged(with event: NSEvent) { enclosingSidebar?.continuePress(event) }
+    override func mouseDragged(with event: NSEvent) {
+        if isVirtual { return }
+        enclosingSidebar?.continuePress(event)
+    }
     override func mouseUp(with event: NSEvent) {
+        if isVirtual {
+            if bounds.contains(convert(event.locationInWindow, from: nil)) { onToggle?() }
+            return
+        }
         guard let sidebar = enclosingSidebar, sidebar.press != nil else { return }
         if !sidebar.endPress(event) { onToggle?() }
     }

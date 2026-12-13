@@ -686,6 +686,9 @@ final class NewMenuCard: OverlayCardView {
     private(set) var spaceButton: ScribbleNSButton!
     private(set) var profileButton: ScribbleNSButton!
     private(set) var sharedButton: ScribbleNSButton!
+    /// (Project Spaces, Front door) "New Project from a Folder…".
+    private(set) var projectButton: ScribbleNSButton!
+    var onNewProject: (() -> Void)?
     var onNewSpace: (() -> Void)?
     var onNewProfile: (() -> Void)?
     /// (2026-12-10) "Open Shared Space…": add a Space from a file shared by Aere.
@@ -698,7 +701,10 @@ final class NewMenuCard: OverlayCardView {
                               action: #selector(profileClicked))
         sharedButton = .make("Open Shared Space…", identifier: "aere.menu.openSharedSpace", target: self,
                              action: #selector(sharedClicked))
-        [spaceButton, profileButton, sharedButton].forEach(addSubview)
+        projectButton = .make("New Project from a Folder…", identifier: "aere.menu.newProject", target: self,
+                              action: #selector(projectClicked))
+        projectButton.toolTip = "Pick a folder: a new Space where agents work on it, side by side"
+        [spaceButton, projectButton, profileButton, sharedButton].forEach(addSubview)
         focus(self)
     }
 
@@ -715,12 +721,13 @@ final class NewMenuCard: OverlayCardView {
     @objc private func spaceClicked() { onNewSpace?() }
     @objc private func profileClicked() { onNewProfile?() }
     @objc private func sharedClicked() { onOpenShared?() }
+    @objc private func projectClicked() { onNewProject?() }
 
-    private let width: CGFloat = 230
+    private let width: CGFloat = 250
 
     override func preferredSize(maxWidth: CGFloat) -> NSSize {
-        let buttons = spaceButton.intrinsicContentSize.height + 8 + profileButton.intrinsicContentSize.height + 8
-            + sharedButton.intrinsicContentSize.height
+        let buttons = spaceButton.intrinsicContentSize.height + 8 + projectButton.intrinsicContentSize.height + 8
+            + profileButton.intrinsicContentSize.height + 8 + sharedButton.intrinsicContentSize.height
         let h = 16 + titleLabel.fittingSize.height + 14 + buttons + Self.padding + AereTheme.shadowOffset + 2
         return NSSize(width: min(width, maxWidth), height: h)
     }
@@ -729,7 +736,7 @@ final class NewMenuCard: OverlayCardView {
         super.layout()
         let r = contentRect
         var y = r.minY
-        for button in [spaceButton!, profileButton!, sharedButton!] {
+        for button in [spaceButton!, projectButton!, profileButton!, sharedButton!] {
             let size = button.intrinsicContentSize
             button.frame = NSRect(x: r.minX, y: y, width: r.width, height: size.height)
             y += size.height + 8

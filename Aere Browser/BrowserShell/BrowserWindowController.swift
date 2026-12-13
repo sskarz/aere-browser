@@ -40,6 +40,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     var askSubmitter: AskAutoSubmitter?
     /// (Project Spaces, step 2) Watches threads and inboxes for the project section (BrowserWindowController+Projects).
     var projectObserver: NSObjectProtocol?
+    /// (Flip side) A thread's chat with its "Its tabs" column, filling the page card on a project's Agents side
+    /// (BrowserWindowController+ProjectSides).
+    var projectDeskStorage: ProjectDeskView?
+    /// (Flip side) The Tabs side's "Agent tabs" folder: its row's id (never a workspace item) and whether it is open.
+    let agentTabsFolderRowID = UUID()
+    var agentTabsFolderExpanded = false
     /// True while the page card shows the agent chat (selecting anything else, by any path, ends it).
     var isShowingAgentChat: Bool { agentChatTabOpen && agentChatIsFront && agentChatFrontOver == selectedItemID }
     let commandBar = CommandBarController()
@@ -255,6 +261,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             guard let self else { return [] }
             return self.workspace.visibleSpaces.filter { $0.id != self.currentSpaceID }.map { ($0.id, $0.name) }
         }
+        commandBar.projectSpacesProvider = { [weak self] in
+            guard let self, !self.isIncognito else { return [] }
+            return Set(self.workspace.spaces.filter { $0.projectFolder != nil }.map(\.id))
+        }
         if let store = workspace.store, !workspace.isIncognito {
             commandBar.historyProvider = { [weak self] text in
                 guard let profileID = self?.currentSpace.profileID else { return [] }
@@ -326,7 +336,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         sidebar.onActivateAddress = { [weak self] in self?.showCommandBar(.currentTab) }
         sidebar.onSelectSpace = { [weak self] id in self?.switchToSpace(id, animated: true) }
         sidebar.onNewSpace = { [weak self] in self?.showNewMenu() }
-        sidebar.onToggleFolder = { [weak self] id in self?.toggleFolder(id) }
+        sidebar.onToggleFolder = { [weak self] id in
+            guard let self else { return }
+            if id == self.agentTabsFolderRowID { self.toggleAgentTabsFolder() } else { self.toggleFolder(id) }
+        }
         sidebar.onNewFolder = { [weak self] in self?.newFolder() }
         sidebar.onNewEasel = { [weak self] in self?.newEasel() }
         sidebar.onTidyTabs = { [weak self] in self?.tidyToday() }
@@ -352,6 +365,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
         sidebar.onDrop = { [weak self] id, target in self?.handleSidebarDrop(id, on: target) ?? false }
         sidebar.onDropSharedSpaceFile = { [weak self] url in self?.openSharedSpace(file: url) ?? false }
+        // (Project Spaces, Front door) A folder dragged in from Finder: a new project, or (on a Space's dot) that Space
+        // becomes one.
+        sidebar.onDropProjectFolder = { [weak self] url, spaceID in self?.dropProjectFolder(url, on: spaceID) ?? false }
         setUpSplitDragAndDrop()
         findSession.bar.onClose = { [weak self] in self?.closeFind() }
         setUpPageAI()
@@ -409,7 +425,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     func openTab(url: URL?, inBackground: Bool = false) -> BrowserTabHandle {
         let item = workspace.openTab(url: url, in: currentSpace)
         let tab = workspace.tab(for: item)!
-        if !inBackground { selectTab(id: item.id) }
+        if !inBackground {
+            showTabsSide(forOwnTab: item.id)  // (Flip side) a new tab of the person's own shows with the other tabs
+            selectTab(id: item.id)
+        }
         return tab
     }
 
@@ -432,6 +451,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             workspace.setFolderExpanded(parentID, true)
         }
         selectedItemID = id
+        // (Flip side) An agent's tab selected on the Tabs side opens the "Agent tabs" folder it sits in.
+        if currentSpace.projectFolder != nil, projectSide == .tabs, ProjectSpaces.chat(owningTab: id, in: currentSpaceID) != nil {
+            agentTabsFolderExpanded = true
+        }
         workspace.noteActivity(id)
         workspace.setSelectedItem(id, in: currentSpace)
         workspace.tab(for: item)?.wake()
@@ -1173,6 +1196,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         guard let space = workspace.space(id) else { return }
         // (2026-12-12) Another Space shows its own selection, not the agent chat (its row stays).
         agentChatIsFront = false
+        // (Flip side) A thread shown on a project's Agents side stays with that side.
+        if hasAgentPaneController, id != currentSpaceID { agentPaneController.leaveDesk() }
         rootView.sidebar.clearPress()
         commandBar.dismiss()
         rootView.dismissOverlay()
@@ -1338,6 +1363,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         if !workspace.isItem(item, visibleIn: currentSpace), let spaceID = item.spaceID, workspace.space(spaceID) != nil {
             switchToSpace(spaceID)
         }
+        showTabsSide(forOwnTab: id)
         selectTab(id: id)
     }
 
@@ -1476,12 +1502,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             }
         }
         // (2026-12-12) The agent chat opened as a tab sits at the top of Today in every Space of this window.
-        if agentChatTabOpen, hasAgentPaneController {
+        // (Flip side) Not a thread shown on a project's Agents side (the "desk"): its thread's row stands for it.
+        if agentChatTabOpen, hasAgentPaneController, !agentPaneController.isDesk {
             content.today.append(.init(id: agentChatRowID, kind: .agentChat(name: agentPaneController.tabTitle), depth: 0))
         }
-        // (Project Spaces, step 2) A project's agent tabs sit under their thread in the project section, not in Today.
+        // (Project Spaces, step 2) A project's agent tabs sit with their thread, not in Today. (Flip side) On the Tabs
+        // side they are tucked into one "Agent tabs" folder at the top of Today.
         content.project = ProjectSpaces.sectionModel(for: space, in: self)
         let threadTabs = content.project == nil ? [] : ProjectSpaces.threadTabIDs(for: space, in: self)
+        if content.project?.side == .tabs { content.today += agentTabsFolderRows(for: space) }
         content.today += workspace.todayTree(in: space).compactMap { entry in
             let item = entry.item
             if item.kind == .tab, item.dataProfileID != nil, threadTabs.contains(item.id) { return nil }
@@ -1498,10 +1527,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         let splits = workspace.splitGroups.filter { $0.spaceID == space.id }.map { (id: $0.id, itemIDs: $0.itemIDs) }
         content.applySplitStaples(splits) { [workspace] in workspace.items[$0]?.parentID }
         content.spaces = workspace.visibleSpaces.map { space in
+            // (Front door) A project Space's dot carries a small folder mark.
+            let project = space.projectFolder != nil && !isIncognito
             if let preview = spaceColorPreview, preview.spaceID == space.id {
-                return .init(id: space.id, name: space.name, theme: preview.theme, color: preview.color, icon: space.icon)
+                return .init(id: space.id, name: space.name, theme: preview.theme, color: preview.color, icon: space.icon,
+                             isProject: project)
             }
-            return .init(id: space.id, name: space.name, theme: space.theme, color: space.color, icon: space.icon)
+            return .init(id: space.id, name: space.name, theme: space.theme, color: space.color, icon: space.icon,
+                         isProject: project)
         }
         content.currentSpaceID = space.id
         content.profileName = workspace.profile(space.profileID)?.name ?? ""
@@ -1530,8 +1563,16 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             rootView.container.show(tab: nil)
             rootView.container.suppressNextTabBlend = false
         } else if showsChat, let chat = agentPaneController.view {
-            // (2026-12-12) The agent chat as a tab fills the card like an Easel (over a split too).
-            rootView.container.show(easel: chat)
+            // (2026-12-12) The agent chat as a tab fills the card like an Easel (over a split too). (Flip side) On a
+            // project's Agents side, with the pages its agent opened in a column beside it.
+            if showsProjectDesk {
+                let desk = projectDesk
+                desk.host(chat)
+                desk.apply(tabs: projectDeskTabs())
+                rootView.container.show(easel: desk)
+            } else {
+                rootView.container.show(easel: chat)
+            }
         } else if let group = currentSplitGroup, let selectedItemID {
             let tabs = group.itemIDs.compactMap { workspace.items[$0] }.compactMap { workspace.tab(for: $0) }
             tabs.forEach { $0.wake() }
@@ -1679,6 +1720,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             askAI(destination)
         case .startThread(let kind, let task):
             startAgentThread(kind, task: task)  // (Project Spaces, step 2) "@codex fix the tests"
+        case .startThreadInNewProject(let kind, let task):
+            newProjectFromFolder { [weak self] _ in self?.startAgentThread(kind, task: task) }  // (Front door)
         case .open(let url):
             if mode == .currentTab, let selectedTab {
                 // (M18) The user chose this address for an agent-controlled tab: Agents/Sessions grants read on it.
@@ -1703,6 +1746,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         // (Easel canvas round) An Easel or a Note has no page: the commands about the page in front aren't offered.
         let offered = (hasNoPageSelected ? all.filter { !AppCommand.selectedPageCommands.contains($0) } : all)
             .filter { $0 != .lockPrivateWindows && ($0 != .previewUpdateCard || AereBuildIdentity.current.isDev) }
+            // (Front door) "Make This Space a Project" only for a Space that isn't one yet.
+            .filter { $0 != .makeProject || currentSpace.projectFolder == nil }
             .filter { !AppCommand.pageToolCommands.contains($0) || pageToolIsAvailable($0) }
         // (Apps 2026-12-10) "Lock Private Windows" only while a private window is open and unlocked.
         return PrivateLockController.shared.hasUnlockedPrivateWindows ? offered + [.lockPrivateWindows] : offered
@@ -1761,6 +1806,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         case .agentPane:  // (M18 Phase 5)
             commandBar.dismiss()
             _ = toggleAgentPane()
+        case .newProject:  // (Project Spaces, Front door)
+            commandBar.dismiss()
+            newProjectFromFolder()
+        case .makeProject:
+            commandBar.dismiss()
+            chooseProjectFolder(for: currentSpace.id)
         case .lockPrivateWindows:  // (Apps 2026-12-10)
             commandBar.dismiss()
             PrivateLockController.shared.lockAll(trigger: .command)
@@ -2556,6 +2607,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         card.onNewSpace = { [weak self] in self?.showSpaceEditor(editing: nil) }
         card.onNewProfile = { [weak self] in self?.showNewProfile() }
         card.onOpenShared = { [weak self] in self?.openSharedSpace() }
+        card.onNewProject = { [weak self] in
+            self?.dismissOverlay()
+            self?.newProjectFromFolder()
+        }
         presentCard(card, besides: rootView.sidebar.newSpaceButton)
     }
 
@@ -3109,18 +3164,24 @@ extension BrowserWindowController: BrowserShortcutHandling {
         case .recentTabsBackward: tabSwitcher.begin(step: -1)
         case .duplicateTab: duplicateSelectedTab()
         case .toggleAgentPane: _ = toggleAgentPane()
+        case .flipProjectSide: flipProjectSide()
         case .nextTab, .previousTab:
             let order = workspace.visibleTabItems(in: currentSpace)
             guard !order.isEmpty else { return true }
             let current = order.firstIndex { $0.id == selectedItemID } ?? -1
             let step = shortcut == .nextTab ? 1 : -1
-            selectTab(id: order[(current + step + order.count) % order.count].id)
+            let next = order[(current + step + order.count) % order.count].id
+            showTabsSide(forOwnTab: next)
+            selectTab(id: next)
         case .selectTab(let number):
             let order = workspace.visibleTabItems(in: currentSpace)
             guard !order.isEmpty else { return true }
             // ⌘9 is always the last tab, like Safari.
             let index = number == 9 ? order.count - 1 : number - 1
-            if order.indices.contains(index) { selectTab(id: order[index].id) }
+            if order.indices.contains(index) {
+                showTabsSide(forOwnTab: order[index].id)
+                selectTab(id: order[index].id)
+            }
         case .selectSpace(let number):
             // (2026-12-13) ⌃1–⌃8: the Nth Space of the sidebar's Space dots; ⌃9 is always the last Space (like ⌘9).
             // The same path as a click on a dot (the slide, the live page preview, Reduce Motion). A number past the

@@ -126,12 +126,16 @@ enum ProjectSpaces {
             list = await AgentPaneServices.launcher?.choices() ?? []
         }
         availableKinds = Set(list.filter(\.isAvailable).map(\.kind))
+        availableKindsCheckedAt = Date()
         return list.first { $0.kind == kind && $0.isAvailable }
     }
 
     /// (Play-test, beta 25) The agents set up on this Mac as last seen (nil: not looked yet). Menus built at once
     /// (a right-click) list only these; they look again while the menu is open.
     static var availableKinds: Set<AgentPaneAgentKind>?
+    /// (Front door) When `availableKinds` was last looked at (an empty project's card looks again after a minute, so an
+    /// agent set up meanwhile shows).
+    static var availableKindsCheckedAt: Date?
 
     static func status(of chat: AgentPaneChat) -> AgentPaneChatStatus {
         controller(of: chat)?.status(of: chat) ?? AgentPaneChatStatus.of(chat, needsYou: chat.pendingPermission != nil)
@@ -291,10 +295,19 @@ enum ProjectSpaces {
         var model = ProjectSectionModel(spaceID: space.id, name: name(of: folder),
                                         folderLine: shortPath(folder),
                                         folderMissing: !exists)
-        model.inboxCount = inboxCount(in: space.id)
+        model.side = ProjectSides.side(of: space.id)
+        let inbox = inbox(in: space.id)
+        model.inboxCount = inbox.count
+        if let first = inbox.first(where: { $0.chat != nil }), let key = first.chat {
+            var detail = AgentAttentionCaption.singleLine(first.line, limit: 80)
+            if first.kind == .review { detail = "Ready to review" }
+            model.attention = .init(chat: key, title: first.title, line: detail, isQuestion: first.kind == .needsYou)
+        }
         model.isMuted = isMuted(space.id)
+        model.agentKinds = availableKinds.map { kinds in AgentThreadCommand.aliases.map(\.kind).filter { kinds.contains($0) } }
         // (Review) Without creating a pane controller in every window that shows a project.
         let shownChat = browser.isAgentPaneOpen ? browser.agentPaneController.chat : nil
+        let selected = browser.isShowingAgentChat ? nil : browser.selectedItemID
         func row(_ chat: AgentPaneChat) -> ProjectSectionModel.Thread {
             let status = status(of: chat)
             var line = status.line
@@ -306,25 +319,38 @@ enum ProjectSpaces {
             }
             // (Play-test) Said in every state, not only once it's done.
             if chat.startedByLead { line = "from the Lead · " + line }
-            var tabs: [ProjectSectionModel.Tab] = []
-            if let id = chat.openSessionID, let session = AgentSessionManager.shared.sessions[id] {
-                for tabID in session.tabIDs {
-                    guard let item = browser.workspace.items[tabID], item.kind == .tab,
-                          browser.workspace.isItem(item, visibleIn: space) else { continue }
-                    tabs.append(.init(id: tabID, title: item.displayTitle, isSelected: browser.selectedItemID == tabID && !browser.isShowingAgentChat))
-                }
-            }
+            let tabs = tabsOf(chat, space: space, in: browser)
+            let showsTabs = tabs.contains { $0.id == selected }
+            // (Flip side) The tabs themselves sit in the desk's column: the row says how many.
+            if !tabs.isEmpty, !showsTabs { line += tabs.count == 1 ? " · 1 tab" : " · \(tabs.count) tabs" }
             return ProjectSectionModel.Thread(key: ObjectIdentifier(chat), kind: chat.choice.kind, title: title(of: chat), line: line,
-                                              status: status.kind, unseen: chat.hasUnseenFinish, isSelected: chat === shownChat,
-                                              tabs: tabs)
+                                              status: status.kind, unseen: chat.hasUnseenFinish,
+                                              isSelected: chat === shownChat && (browser.isShowingAgentChat || !browser.agentPaneController.isInTab),
+                                              tabs: tabs, showsTabs: showsTabs)
         }
         model.lead = lead(in: space.id).map(row)
         model.threads = threads(in: space.id).map(row)
         model.workingCount = model.threads.filter { $0.status == .working }.count
+        let agentTabs = threadTabIDs(for: space, in: browser)
+        let own = browser.workspace.pinnedTree(in: space, visibleOnly: false).map(\.item) + browser.workspace.todayItems(in: space)
+        model.tabsCount = own.filter { $0.kind == .tab && !agentTabs.contains($0.id) }.count
         return model
     }
 
-    /// The agent tabs a project's sidebar shows under their thread (Today leaves them out).
+    /// The tabs `chat`'s agent opened that this window shows in `space`.
+    static func tabsOf(_ chat: AgentPaneChat, space: Space, in browser: BrowserWindowController) -> [ProjectSectionModel.Tab] {
+        guard let id = chat.openSessionID, let session = AgentSessionManager.shared.sessions[id] else { return [] }
+        var tabs: [ProjectSectionModel.Tab] = []
+        for tabID in session.tabIDs {
+            guard let item = browser.workspace.items[tabID], item.kind == .tab,
+                  browser.workspace.isItem(item, visibleIn: space) else { continue }
+            tabs.append(.init(id: tabID, title: item.displayTitle, isSelected: browser.selectedItemID == tabID && !browser.isShowingAgentChat))
+        }
+        return tabs
+    }
+
+    /// The agent tabs a project's sidebar keeps out of Today (the Agents side's threads and the Tabs side's "Agent tabs"
+    /// folder show them instead).
     static func threadTabIDs(for space: Space, in browser: BrowserWindowController) -> Set<UUID> {
         guard space.projectFolder != nil, !browser.isIncognito else { return [] }
         var ids = Set<UUID>()
@@ -333,6 +359,27 @@ enum ProjectSpaces {
             ids.formUnion(session.tabIDs)
         }
         return ids
+    }
+
+    /// (Flip side) The project's agent tabs in thread order, with how many threads opened them (the "Agent tabs" folder).
+    static func agentTabs(for space: Space, in browser: BrowserWindowController) -> (ids: [UUID], threads: Int) {
+        guard space.projectFolder != nil, !browser.isIncognito else { return ([], 0) }
+        var ids: [UUID] = []
+        var threadsWithTabs = 0
+        for chat in (lead(in: space.id).map { [$0] } ?? []) + threads(in: space.id) {
+            let tabs = tabsOf(chat, space: space, in: browser).map(\.id).filter { !ids.contains($0) }
+            if !tabs.isEmpty { threadsWithTabs += 1 }
+            ids += tabs
+        }
+        return (ids, threadsWithTabs)
+    }
+
+    /// The thread (or Lead) of `space` whose agent opened tab `id`.
+    static func chat(owningTab id: UUID, in spaceID: UUID) -> AgentPaneChat? {
+        (threads(in: spaceID) + (lead(in: spaceID).map { [$0] } ?? [])).first { chat in
+            guard let session = chat.openSessionID.flatMap({ AgentSessionManager.shared.sessions[$0] }) else { return false }
+            return session.tabIDs.contains(id)
+        }
     }
 
     // MARK: Hand-off privacy line (step 3)
@@ -355,8 +402,10 @@ enum ProjectSpaces {
         reports = [:]
         kinds = [:]
         availableKinds = nil
+        availableKindsCheckedAt = nil
         threadCounters = [:]
         maxThreadsForLead = 6
+        ProjectSides.resetForTests()
         for key in [mutedKey, handOffToldKey] { AereSettings.shared.defaults.removeObject(forKey: key) }
     }
 }
@@ -382,12 +431,23 @@ struct ProjectSectionModel: Equatable {
         var key: ObjectIdentifier
         var kind: AgentPaneAgentKind
         var title: String
-        /// "Working", "Needs you · Run npm test?", "own copy · aere/claude-3f2a", "Ready to review".
+        /// "Working", "Needs you · Run npm test?", "own copy · aere/claude-3f2a", "Ready to review" (· "2 tabs").
         var line: String
         var status: AgentPaneChatStatus.Kind
         var unseen: Bool
         var isSelected: Bool
         var tabs: [Tab]
+        /// (Flip side) Its tabs are listed under it (only while one of them is in front).
+        var showsTabs = false
+    }
+
+    /// (Flip side) The first thing waiting on the person: the Tabs side's answer card.
+    struct Attention: Equatable {
+        var chat: ObjectIdentifier
+        var title: String
+        var line: String
+        /// A question (permission) rather than finished work or a stop.
+        var isQuestion: Bool
     }
 
     var spaceID: UUID
@@ -400,4 +460,10 @@ struct ProjectSectionModel: Equatable {
     var lead: Thread?
     var threads: [Thread] = []
     var workingCount = 0
+    /// (Flip side) Which face shows, how many of the person's own tabs the Tabs side holds, and what waits on them.
+    var side: ProjectSide = .agents
+    var tabsCount = 0
+    var attention: Attention?
+    /// (Front door) The agents set up on this Mac, for the first-run card (nil: not known yet).
+    var agentKinds: [AgentPaneAgentKind]?
 }
