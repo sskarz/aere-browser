@@ -74,6 +74,7 @@ final class AgentPaneLauncher: AgentPaneLaunching {
     func resetForTests() {
         detection = nil
         loginEnvironment = nil
+        AgentWorktrees.loginEnvironment = nil
         detectionRuns = 0
     }
 

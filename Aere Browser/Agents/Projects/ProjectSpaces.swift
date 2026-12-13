@@ -354,6 +354,7 @@ enum ProjectSpaces {
     static func resetForTests() {
         reports = [:]
         kinds = [:]
+        availableKinds = nil
         threadCounters = [:]
         maxThreadsForLead = 6
         for key in [mutedKey, handOffToldKey] { AereSettings.shared.defaults.removeObject(forKey: key) }

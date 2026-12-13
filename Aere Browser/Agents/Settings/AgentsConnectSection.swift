@@ -64,6 +64,9 @@ final class AgentsConnectSection: AgentsSectionView {
     /// (Play-test, beta 25) Agents whose settings say "connected" but whose program isn't on this Mac (Codex's config
     /// folder kept after it was removed): they aren't shown as Connected, which would contradict "Set up Codex first".
     private(set) var programMissing: Set<AgentConnectTarget> = []
+    /// Tests: check for a missing program as the real app does.
+    static var checksProgramInTests = false
+    private static var isTestHost: Bool { AereLaunchOptions.current.isXCTestHost || AereLaunchOptions.current.isUITesting }
     /// The pane agent a connect target chats as, when it has a setup step.
     private static func paneKind(_ target: AgentConnectTarget) -> AgentPaneAgentKind? { target == .claudeCode ? .claude : nil }
     private var loadedAt: Date?
@@ -176,7 +179,8 @@ final class AgentsConnectSection: AgentsSectionView {
         guard agentsOn else { return }
         var needed: Set<AgentConnectTarget> = []
         var missing: Set<AgentConnectTarget> = []
-        if statuses[.codex]?.isConnected == true, let codex = choices.first(where: { $0.kind == .codex }),
+        // Not under tests: their launcher detects with an empty environment, so Codex always looks missing there.
+        if !Self.isTestHost || Self.checksProgramInTests, statuses[.codex]?.isConnected == true, let codex = choices.first(where: { $0.kind == .codex }),
            !codex.isAvailable, codex.setupInstallsAgent {
             missing.insert(.codex)
         }

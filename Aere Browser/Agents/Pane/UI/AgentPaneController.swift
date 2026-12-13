@@ -1931,7 +1931,7 @@ enum AgentPaneFeature {
         let result = await AgentWorktrees.sweepLeftoverCopies(keeping: foldersInUse(), madeBefore: madeBefore,
                                                               inUse: { path in
             await MainActor.run {
-                AgentPaneController.foldersInUse().contains { $0 == path || $0.hasPrefix(path + "/") }
+                AgentPaneFeature.foldersInUse().contains { $0 == path || $0.hasPrefix(path + "/") }
             }
         })
         if !result.removed.isEmpty {

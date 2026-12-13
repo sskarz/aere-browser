@@ -81,7 +81,7 @@ struct CommandBarSuggestion: Equatable {
         let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
         // (Project Spaces, step 2) "@agent …" starts an agent thread: only those rows.
         if let rows = AgentThreadCommand.rows(for: query, inProject: agentThreadsInProject) { return rows }
-        // (Play-test, beta 25) "@cluade fix it": the agent it was most likely meant for goes first, above the search.
+        // (Play-test, beta 25) "@cluade fix it": the agent it was most likely meant for shows right under the search.
         let near = AgentThreadCommand.nearRows(for: query, inProject: agentThreadsInProject)
         if query.isEmpty {
             return entries.filter { $0.kind == .tab && $0.spaceName == nil }.prefix(6).map {
@@ -236,12 +236,17 @@ struct CommandBarSuggestion: Equatable {
         let head = Array(results[..<tailStart].prefix(maxRows))
         let tail = Array(results[tailStart...])
         let room = maxRows - head.count
-        guard !web.isEmpty, room > 0 else { return Array((near + head + tail).prefix(maxRows)) }
+        // The near row goes second: Return still does what it did (the search), the row shows what was meant.
+        func withNear(_ rows: [CommandBarSuggestion]) -> [CommandBarSuggestion] {
+            guard !near.isEmpty else { return rows }
+            return Array((Array(rows.prefix(1)) + near + Array(rows.dropFirst())).prefix(maxRows))
+        }
+        guard !web.isEmpty, room > 0 else { return withNear(Array((head + tail).prefix(maxRows))) }
         let tailShare = min(tail.count, max(1, room / 3))  // (Review) History keeps a row even when little room is left
         // (Review) Never leave the card short: suggestions fill whatever History can't.
         let webCount = min(web.count, max(room - tail.count,
                                           tail.isEmpty ? room : min(maxWebSuggestionRows, room - tailShare)))
-        return Array((near + head + web.prefix(webCount) + tail.prefix(room - webCount)).prefix(maxRows))
+        return withNear(head + web.prefix(webCount) + tail.prefix(room - webCount))
     }
 
     /// Most rows the search engine's suggestions take while History has enough rows to fill the rest of the card.
@@ -1387,15 +1392,16 @@ enum AgentThreadCommand {
     }
 
     /// (Play-test, beta 25) "@cluade fix it" (a word no agent starts with, but one or two letters off an agent's name):
-    /// one row for that agent, which goes above the ordinary rows instead of the text silently becoming a search. Words
-    /// shorter than 4 letters or further off ("@media query") get none.
+    /// one row for that agent, right under the search row, instead of the text silently becoming a search. Only a word
+    /// with the same first letter, one edit off (two for 8+ letters); shorter than 4 letters or further off ("@media
+    /// query", "@claudia") get none.
     static func nearRows(for text: String, inProject: Bool) -> [CommandBarSuggestion] {
         guard let (word, task) = parse(text), word.count >= 4 else { return [] }
         var best: (agent: (kind: AgentPaneAgentKind, name: String, words: [String]), distance: Int)?
         for agent in aliases {
-            for alias in agent.words where alias.count >= 4 {
+            for alias in agent.words where alias.count >= 4 && alias.first == word.first {
                 let distance = editDistance(word, alias)
-                if distance <= (word.count >= 6 ? 2 : 1), distance < (best?.distance ?? .max) { best = (agent, distance) }
+                if distance <= (word.count >= 8 ? 2 : 1), distance < (best?.distance ?? .max) { best = (agent, distance) }
             }
         }
         guard let agent = best?.agent else { return [] }

@@ -212,6 +212,9 @@ final class AskAutoSubmitter {
         var initialCount: Int?
         let openedPath = destination.url.path.isEmpty ? "/" : destination.url.path
 
+        // A wait for the person (sign-in, check, dialog) starts a new round: a send from before it is not replayed.
+        var waitRounds = 0
+
         func startWaiting(_ hint: String, signIn: Bool) {
             phase = .start
             sendAttempt = nil
@@ -220,6 +223,7 @@ final class AskAutoSubmitter {
             weFilled = false
             if signIn { cameBack = true }
             guard !isWaitingForUser else { return }
+            waitRounds += 1
             isWaitingForUser = true
             deadline = Date().addingTimeInterval(timing.signInWait)
             onWaitingForUser?(hint)
@@ -276,8 +280,8 @@ final class AskAutoSubmitter {
             let stuck = noSendSince.map { now.timeIntervalSince($0) >= timing.verifyWindow / 2 } == true
             let arguments: [String: Any] = [
                 "question": destination.question,
-                // A refill after "lost" is a new round: it may send again.
-                "mark": "\(job):\(refills)",
+                // A refill after "lost", or a wait for the person, is a new round: it may send again.
+                "mark": "\(job):\(refills):\(waitRounds)",
                 "phase": phase == .start ? "start" : "verify",
                 "allowFill": allowFill,
                 "allowSend": allowSend,
