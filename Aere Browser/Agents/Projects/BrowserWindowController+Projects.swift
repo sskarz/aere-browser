@@ -220,7 +220,9 @@ extension BrowserWindowController {
     /// a project's dot) a new project Space is made for it.
     func dropProjectFolder(_ folder: URL, on spaceID: UUID?) -> Bool {
         guard !isIncognito else { return false }
-        if let spaceID, let space = workspace.space(spaceID), space.projectFolder == nil {
+        // A folder that already has its project: the drop goes there (createProject shows it).
+        if existingProject(for: folder, profileID: currentSpace.profileID) == nil,
+           let spaceID, let space = workspace.space(spaceID), space.projectFolder == nil {
             makeProject(spaceID, folder: folder)
             guard space.projectFolder != nil else { return false }
             if spaceID != currentSpaceID { switchToSpace(spaceID, animated: true) }

@@ -372,6 +372,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             guard let self else { return false }
             return !self.isIncognito && AereSettings.shared.agentsEnabled
         }
+        sidebar.projectSpaceName = { [weak self] folder in
+            guard let self else { return nil }
+            return self.existingProject(for: folder, profileID: self.currentSpace.profileID)?.name
+        }
         setUpSplitDragAndDrop()
         findSession.bar.onClose = { [weak self] in self?.closeFind() }
         setUpPageAI()
