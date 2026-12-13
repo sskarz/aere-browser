@@ -336,11 +336,17 @@ extension BrowserWindowController {
     /// pages together (`rect` in the root view's coordinates).
     private func completeWindowArea(_ rect: CGRect) {
         guard let overlay = capture.overlay, let tab = capture.tab else { return }
+        // The window's views stay unlit (no hover highlight in the picture) until it is drawn.
+        overlay.holdsHover = true
         endCapturePicker(overlay)
         // The picker is never in the picture (it would be fading out).
         overlay.isHidden = true
         let root = rootView
         capture.renderTask = Task { @MainActor [weak self] in
+            defer {
+                overlay.holdsHover = false
+                CaptureOverlayView.refreshHover(in: root)
+            }
             do {
                 let rendered = try await CaptureWindowParts.render(rect, of: root)
                 self?.deliver(rendered, kind: .region, tab: tab, cutNote: nil, ofWindow: true)

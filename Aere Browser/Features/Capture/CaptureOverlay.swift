@@ -116,7 +116,18 @@ final class CaptureOverlayView: ScribbleDrawnView {
     /// under the veil, so the outline isn't fighting their redraws and a captured row looks as it does at rest.
     static func isPicking(in window: NSWindow?) -> Bool {
         guard let window else { return false }
-        return pickers.allObjects.contains { $0.window === window && !$0.isFinished }
+        return pickers.allObjects.contains { $0.pickWindow === window && (!$0.isFinished || $0.holdsHover) }
+    }
+
+    /// The window the picker is up in (kept once it fades out of it).
+    private weak var pickWindow: NSWindow?
+    /// Set while a part of the window is being drawn after the picker ended: the window's views stay unlit until then
+    /// (a clicked tab row is captured as it is at rest, not with its hover highlight and close button).
+    var holdsHover = false
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let window { pickWindow = window }
     }
 
     /// The window's own views that light up on hover (tab rows, the address pill, icon buttons, …) look again at whether
