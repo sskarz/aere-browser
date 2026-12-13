@@ -121,7 +121,7 @@ extension AgentSettingsE2ETests {
             let fixture = AgentOAuthFixture(server: fixtureServer)
             fixture.install()
             AgentCredentials.shared.resetForTests()
-            AgentCredentials.shared.chatGPTConfig = fixture.chatGPTConfig
+            AgentCredentials.shared.openRouterConfig = fixture.openRouterConfig
             let credentials = AgentCredentials.shared
             let ghost = UUID()
             let gate = OSAllocatedUnfairLock<CheckedContinuation<Void, Never>?>(initialState: nil)
@@ -133,7 +133,8 @@ extension AgentSettingsE2ETests {
                 let session = URLSession(configuration: .ephemeral)
                 Task.detached { _ = try? await session.data(from: url) }
             }
-            let option = try XCTUnwrap(AgentAccountCatalog.option(id: "chatgpt"))
+            // (2026-12-13) ChatGPT is Codex's own account now; OpenRouter is the browser sign-in Aere stores per profile.
+            let option = try XCTUnwrap(AgentAccountCatalog.option(id: "openrouter"))
             let running = Task { await credentials.connect(option, profileID: ghost) }
             let waiting = await waitUntil(timeout: 5) { gate.withLock { $0 != nil } }
             XCTAssertTrue(waiting)

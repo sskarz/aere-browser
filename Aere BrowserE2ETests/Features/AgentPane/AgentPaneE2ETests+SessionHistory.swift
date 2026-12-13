@@ -303,7 +303,10 @@ extension AgentPaneE2ETests {
         AgentPaneLastChat.save(saved)
         let chat = try await startHistoryChat(codex: false, resume: saved.resume, lastChat: true)
         XCTAssertEqual(historyRows(chat), ["notice: Couldn't reopen that chat: The session store is busy. This is a new one."])
-        XCTAssertEqual(AgentPaneLastChat.load(), saved, "kept, to try again next time")
+        // `savedAt` is stamped when it is saved (the chooser's "2 h ago"); the chat itself is what must be kept.
+        var kept = AgentPaneLastChat.load()
+        kept?.savedAt = nil
+        XCTAssertEqual(kept, saved, "kept, to try again next time")
     }
 
     func testAStaleLastChatOfAnAgentWithoutHistoryIsForgottenQuietly() async throws {

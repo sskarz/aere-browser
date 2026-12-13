@@ -186,7 +186,7 @@ nonisolated public final class AgentChatProcess: @unchecked Sendable {
         stdoutSource = nil
         let group = lock.withLock { pid }
         queue.asyncAfter(deadline: .now() + Self.silentGraceSeconds) { [weak self] in
-            guard let self, !self.hasExited else { return }
+            guard let self, !self.hasExited, group > 0 else { return }
             killpg(group, SIGKILL)
         }
     }
@@ -277,7 +277,7 @@ nonisolated public final class AgentChatProcess: @unchecked Sendable {
             return list
         }
         // Anything the program left running in its group goes too.
-        killpg(pid, SIGKILL)
+        if pid > 0 { killpg(pid, SIGKILL) }
         stdoutSource?.cancel(); stderrSource?.cancel(); exitSource?.cancel()
         stdoutSource = nil; stderrSource = nil; exitSource = nil
         continuation.yield(.exited(code))
@@ -323,7 +323,9 @@ nonisolated public final class AgentChatProcess: @unchecked Sendable {
     /// SIGTERM to the program's group, SIGKILL after 2 s; returns once it exited. Safe to call again.
     public func close() async {
         let state: (alreadyDone: Bool, group: pid_t) = lock.withLock {
-            if !started || finished { return (true, pid) }
+            // (2026-12-13) No program was spawned (start threw before posix_spawn): pid is 0, and killpg(0, …) would
+            // signal Aere's own process group.
+            if !started || finished || pid <= 0 { return (true, pid) }
             let first = !closing
             closing = true
             // The program's stdin closes first: most agents end on EOF.

@@ -7,7 +7,9 @@
 //    init(frame:), refresh(), height(forWidth:), onNeedsRelayout.
 //  (Settings redesign 2026-12-11) The page shows it in two parts. `init(frame:)` (part `.chatGPT`) is the ChatGPT
 //  sign-in alone, drawn as one compact line ("ChatGPT plan · Not signed in   [Sign In]") under the Codex row of
-//  "Your agents" (`aere.settings.agents.accounts`). `init(frame:part: .keys)` is "Other AI services"
+//  "Your agents" (`aere.settings.agents.accounts`). (2026-12-13) That line is Codex's own account: its status comes from
+//  Codex (`account/read`), Sign In runs Codex's own browser sign-in and Sign Out is `account/logout`; nothing is kept
+//  in Aere's Keychain for it. `init(frame:part: .keys)` is "Other AI services"
 //  (`aere.settings.agents.apiKeys`): the profile caption and Claude / Copilot notes, Connect OpenRouter, the API keys
 //  and the local model, shown only under "Show advanced settings" (out of the view tree, never refreshed, while hidden).
 //
@@ -17,7 +19,8 @@
 //    aere.settings.agents.accounts.claudeNote / .copilotNote
 //    aere.settings.agents.account.<option>            the row (<option>: chatgpt, openrouter, anthropic, openai, gemini,
 //                                                     openrouterKey, local)
-//      .title  .detail  .status (accessibility help = connected | notConnected | waiting)  .problem
+//      .title  .detail  .status (accessibility help = connected | notConnected | waiting; the ChatGPT line also
+//               checking | notInstalled | unknown | apiKey | other | signingOut)  .problem
 //      .connect   (browser sign-ins; its title is Cancel and its value "waiting" while the browser is open)
 //      .field     (API keys: a secure field; local model: the base URL)  .save  .remove (two presses, value "armed")
 //      .preset.<ollama|lmstudio>  (local model address presets)
@@ -48,6 +51,8 @@ final class AgentAccountsSectionView: NSView, NSTextFieldDelegate {
         var urlBox: ScribbleFieldBox?
         var presets: [(AgentLocalModelPreset, ScribbleNSButton)] = []
         var task: Task<Void, Never>?
+        /// (ChatGPT line) Codex is signing out.
+        var signingOut = false
         var armed = false
         var armTimer: Timer?
 
@@ -80,6 +85,12 @@ final class AgentAccountsSectionView: NSView, NSTextFieldDelegate {
     private var target: AgentCredentials.Target?
     private var accounts: [AgentAccountInfo] = []
     private var loadGeneration = 0
+    /// (Part `.chatGPT`) What Codex said about its account; nil until the first answer.
+    private var codexLookup: AgentCredentials.CodexAccountLookup?
+    private var codexGeneration = 0
+    private var codexReadAt: Date?
+    /// A window becoming key re-asks Codex at most this often (each ask starts `codex app-server` briefly).
+    static var codexRefreshInterval: TimeInterval = 5
     private var observer: NSObjectProtocol?
     /// How long the first Remove press stays armed.
     static var armSeconds: TimeInterval = 4
@@ -202,8 +213,15 @@ final class AgentAccountsSectionView: NSView, NSTextFieldDelegate {
     /// Tests: how many times `refresh()` ran.
     private(set) var refreshCount = 0
 
-    func refresh() {
+    func refresh() { refresh(forceCodex: false) }
+
+    private func refresh(forceCodex: Bool) {
         refreshCount += 1
+        if part == .chatGPT {
+            // The ChatGPT line is Codex's own account: nothing of it is in Aere's Keychain.
+            refreshCodex(force: forceCodex)
+            return
+        }
         let newTarget = AgentCredentials.shared.target()
         if newTarget != target {
             for row in rows { row.armed = false; clearProblem(row) }
@@ -232,7 +250,83 @@ final class AgentAccountsSectionView: NSView, NSTextFieldDelegate {
         }
     }
 
+    /// Asks Codex who is signed in: only while the line is on screen in a window and Agents are on (each ask starts
+    /// Codex briefly, and nothing agent-related runs before that), not while a sign-in runs, and at most every
+    /// `codexRefreshInterval` unless forced.
+    private func refreshCodex(force: Bool) {
+        guard rows.first?.task == nil, !(rows.first?.signingOut ?? false), window != nil, !isHiddenOrHasHiddenAncestor,
+              AereSettings.shared.agentsEnabled || !AgentCredentials.isRealApp else { return }
+        if !force, let codexReadAt, Date().timeIntervalSince(codexReadAt) < Self.codexRefreshInterval { return }
+        codexReadAt = Date()
+        codexGeneration += 1
+        let generation = codexGeneration
+        Task { [weak self] in
+            let lookup = await AgentCredentials.shared.codexAccount()
+            guard let self, generation == self.codexGeneration else { return }
+            self.codexLookup = lookup
+            self.rows.forEach(self.apply)
+            self.onNeedsRelayout?()
+        }
+    }
+
+    private func applyCodex(_ row: Row) {
+        let busy = row.task != nil
+        var signedIn = false
+        let value: String
+        let text: String
+        if row.signingOut {
+            value = "signingOut"
+            text = "Signing out…"
+        } else if busy {
+            value = "waiting"
+            text = "Waiting for the browser…"
+        } else {
+            switch codexLookup {
+            case nil:
+                value = "checking"
+                text = "Checking…"
+            case .notInstalled?:
+                value = "notInstalled"
+                text = "Set up Codex first"
+            case .failed?:
+                value = "unknown"
+                text = "Couldn't ask Codex"
+            case .state(let state)?:
+                switch state {
+                case .chatGPT(let email, _):
+                    value = "connected"
+                    signedIn = true
+                    text = email.map { "Signed in as \($0)" } ?? "Signed in"
+                case .apiKey:
+                    value = "apiKey"
+                    text = "Codex uses an API key"
+                case .other:
+                    value = "other"
+                    text = "Codex is signed in another way"
+                case .signedOut:
+                    value = "notConnected"
+                    text = "Not signed in"
+                }
+            }
+        }
+        row.status.stringValue = text
+        row.status.setAccessibilityHelp(value)
+        row.connect?.title = busy ? "Cancel" : row.option.actionTitle
+        row.connect?.setAccessibilityLabel(busy ? "Cancel" : row.option.actionTitle)
+        row.connect?.setAccessibilityValue(busy ? "waiting" : "")
+        // Signed in: Sign Out takes the button's place. Codex not set up: nothing to sign in to yet.
+        row.connect?.isHidden = (signedIn || row.signingOut) && !busy
+        row.connect?.isEnabled = busy || codexLookup != .notInstalled
+        row.remove.isHidden = !signedIn || busy
+        row.remove.isEnabled = !row.signingOut
+        row.remove.title = row.armed ? "Press again to sign out" : "Sign Out"
+        row.remove.setAccessibilityLabel(row.remove.title)
+        row.remove.setAccessibilityValue(row.armed ? "armed" : "")
+        needsLayout = true
+    }
+
     private func apply(_ row: Row) {
+        if row.option.kind == .signInChatGPT { applyCodex(row); return }
         let info = AgentCredentials.shared.info(for: row.option, in: accounts)
         let busy = row.task != nil
         let connected = info != nil
@@ -292,7 +386,9 @@ final class AgentAccountsSectionView: NSView, NSTextFieldDelegate {
     // MARK: - Actions
 
     @objc private func connectPressed(_ sender: NSControl) {
-        guard let row = row(forControl: sender), let target else { return }
+        // Codex's own sign-in belongs to Codex, not to a profile: it works without a browser window too.
+        guard let row = row(forControl: sender),
+              let profileID = target?.id ?? (row.option.kind == .signInChatGPT ? UUID() : nil) else { return }
         if let task = row.task {
             task.cancel()
             return
@@ -301,11 +397,11 @@ final class AgentAccountsSectionView: NSView, NSTextFieldDelegate {
         row.armed = false
         let option = row.option
         row.task = Task { [weak self] in
-            let problem = await AgentCredentials.shared.connect(option, profileID: target.id)
+            let problem = await AgentCredentials.shared.connect(option, profileID: profileID)
             guard let self else { return }
             row.task = nil
             if let problem, !Task.isCancelled || problem != AgentCredentials.message(for: .cancelled) { self.setProblem(problem, for: row) }
-            self.refresh()
+            self.refresh(forceCodex: true)
         }
         apply(row)
     }
@@ -340,7 +436,8 @@ final class AgentAccountsSectionView: NSView, NSTextFieldDelegate {
     }
 
     @objc private func removePressed(_ sender: NSControl) {
-        guard let row = row(forControl: sender), let target else { return }
+        guard let row = row(forControl: sender),
+              let profileID = target?.id ?? (row.option.kind == .signInChatGPT ? UUID() : nil) else { return }
         row.armTimer?.invalidate()
         if !row.armed {
             row.armed = true
@@ -356,8 +453,22 @@ final class AgentAccountsSectionView: NSView, NSTextFieldDelegate {
         }
         row.armed = false
         let option = row.option
+        if option.kind == .signInChatGPT {
+            clearProblem(row)
+            row.signingOut = true
+            Task { [weak self] in
+                let problem = await AgentCredentials.shared.signOutOfCodex()
+                guard let self else { return }
+                row.signingOut = false
+                if let problem { self.setProblem(problem, for: row) } else { self.codexLookup = .state(.signedOut) }
+                self.refresh(forceCodex: true)
+                self.apply(row)
+            }
+            apply(row)
+            return
+        }
         Task { [weak self] in
-            await AgentCredentials.shared.remove(option, profileID: target.id)
+            await AgentCredentials.shared.remove(option, profileID: profileID)
             self?.refresh()
         }
         apply(row)
@@ -429,7 +540,7 @@ final class AgentAccountsSectionView: NSView, NSTextFieldDelegate {
         let buttonHeight = row.connect?.intrinsicContentSize.height ?? (30 + AereTheme.shadowOffset)
         let lineHeight = max(36, buttonHeight + 2)
         var right = width
-        if let connect = row.connect {
+        if let connect = row.connect, !connect.isHidden {
             let size = connect.intrinsicContentSize
             let w = max(size.width, 104)
             put(connect, NSRect(x: right - w, y: (lineHeight - size.height) / 2, width: w, height: size.height))

@@ -154,45 +154,51 @@ extension AgentSettingsE2ETests {
             }
         }
 
-        try await scenario("Sign In / Cancel pressed in quick succession ends in a clean state with no listener left behind") {
-            fixture.mode = .stall
+        try await scenario("Sign In / Cancel pressed in quick succession ends in a clean state with Codex's sign-in cancelled") {
+            let file = try useFakeCodexAccount()
+            AgentAccountsSectionView.codexRefreshInterval = 0
+            defer { AgentAccountsSectionView.codexRefreshInterval = 5 }
+            section.refresh()
+            let ready = await waitUntil(timeout: 10) { self.qaStatus("chatgpt", window) == "notConnected" }
+            XCTAssertTrue(ready)
             credentials.openURL = { _ in }
             XCTAssertTrue(driver.pressElement(identifier: qaID("chatgpt", "connect"), in: window))
             let waiting = await waitUntil(timeout: 5) { self.qaStatus("chatgpt", window) == "waiting" }
             XCTAssertTrue(waiting)
-            let firstOpened = await waitUntil(timeout: 5) { credentials.openedURLs.count == 1 }
+            let firstOpened = await waitUntil(timeout: 10) { credentials.openedURLs.count == 1 }
             XCTAssertTrue(firstOpened, "the browser was asked to open the sign-in")
             XCTAssertTrue(driver.pressElement(identifier: qaID("chatgpt", "connect"), in: window))
-            let back = await waitUntil(timeout: 5) { self.qaStatus("chatgpt", window) == "notConnected" }
+            let back = await waitUntil(timeout: 10) { self.qaStatus("chatgpt", window) == "notConnected" }
             XCTAssertTrue(back)
             XCTAssertTrue(driver.pressElement(identifier: qaID("chatgpt", "connect"), in: window))
             let again = await waitUntil(timeout: 5) { self.qaStatus("chatgpt", window) == "waiting" }
             XCTAssertTrue(again)
-            let opened = await waitUntil(timeout: 5) { credentials.openedURLs.count == 2 }
+            let opened = await waitUntil(timeout: 10) { credentials.openedURLs.count == 2 }
             XCTAssertTrue(opened)
-            let firstRedirect = try XCTUnwrap(URLComponents(url: credentials.openedURLs[0], resolvingAgainstBaseURL: false)?.queryItems?
-                .first { $0.name == "redirect_uri" }?.value.flatMap(URL.init(string:)))
-            let port = UInt16(firstRedirect.port ?? 0)
-            let stale = await Task.detached { RawLoopback.get(port: port, target: "/auth/callback?code=x&state=y") }.value
+            // The cancelled sign-in's page is gone (that Codex was ended), so a late visit signs nobody in.
+            let first = credentials.openedURLs[0]
+            let stale = await Task.detached { RawLoopback.get(port: UInt16(first.port ?? 0), target: "/oauth/authorize?\(first.query ?? "")") }.value
             XCTAssertNil(stale, "the cancelled sign-in's listener is gone")
             XCTAssertTrue(driver.pressElement(identifier: qaID("chatgpt", "connect"), in: window))
-            let finished = await waitUntil(timeout: 5) { self.qaStatus("chatgpt", window) == "notConnected" }
+            let finished = await waitUntil(timeout: 10) { self.qaStatus("chatgpt", window) == "notConnected" }
             XCTAssertTrue(finished)
             XCTAssertEqual(qaProblem("chatgpt", window), "", "cancelling is not an error")
+            XCTAssertNil(fakeCodexAccount(file))
         }
 
-        await scenario("a sign-in denied in the browser says so and leaves nothing stored") {
-            fixture.mode = .deny
+        try await scenario("a sign-in declined in the browser says so and leaves nobody signed in") {
+            let file = try useFakeCodexAccount(login: "fail")
             credentials.openURL = { url in
                 let session = URLSession(configuration: .ephemeral)
                 Task.detached { _ = try? await session.data(from: url) }
             }
             XCTAssertTrue(driver.pressElement(identifier: qaID("chatgpt", "connect"), in: window))
-            let shown = await waitUntil(timeout: 8) { !self.qaProblem("chatgpt", window).isEmpty }
+            let shown = await waitUntil(timeout: 10) { !self.qaProblem("chatgpt", window).isEmpty }
             XCTAssertTrue(shown)
-            XCTAssertEqual(qaProblem("chatgpt", window), AgentCredentials.message(for: .denied("access_denied")))
-            XCTAssertEqual(qaStatus("chatgpt", window), "notConnected")
-            fixture.mode = .approve
+            XCTAssertEqual(qaProblem("chatgpt", window), "The sign-in didn't finish: access_denied")
+            let settled = await waitUntil(timeout: 10) { self.qaStatus("chatgpt", window) == "notConnected" }
+            XCTAssertTrue(settled)
+            XCTAssertNil(fakeCodexAccount(file))
         }
 
         scenario("no view shows a token, refresh token or key after all of that") {
