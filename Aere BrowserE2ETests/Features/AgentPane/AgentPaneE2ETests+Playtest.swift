@@ -223,7 +223,7 @@ extension AgentPaneE2ETests {
         let ended = await processIsGone(agent, timeout: 5)
         XCTAssertTrue(ended)
         let settled = await waitUntil(timeout: 10) {
-            controller.agentPaneController.keptCopies.contains(copy) || controller.agentPaneController.removedCopies.contains(copy)
+            controller.agentPaneController.keptCopies.contains(copy) || !FileManager.default.fileExists(atPath: copy.path)
         }
         XCTAssertTrue(settled)
         XCTAssertTrue(controller.agentPaneController.keptCopies.contains(copy), "the copy with the agent's last write is kept")
