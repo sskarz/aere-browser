@@ -33,7 +33,7 @@ final class WebViewHostContainerView: NSView {
         self?.drawCard(ctx)
     }
     /// Hosts the selected tab (or the start page) when no Split View is shown.
-    let primaryPane = TabPaneView()
+    let primaryPane = TabPaneView.cardPane()
     /// Shown instead of `primaryPane` while the selected tab is in a Split View.
     let splitView = SplitContainerView()
 
@@ -547,6 +547,17 @@ final class WebViewHostContainerView: NSView {
 /// Hosts one tab's live content view plus that tab's notices (crash card, navigation error, JS dialog,
 /// permission prompt). Used full-card and for each Split View pane, so a dialog in one pane stays in it.
 final class TabPaneView: FlippedView {
+    /// (Ink Nudge) A pane of a browser window's page card (the full-card pane, Split View panes): Aere draws the back /
+    /// forward swipe over it (`HistorySwipeController`), so WebKit's own is off for the web view it hosts. Every other
+    /// host (Paper Plane, Peek, Web App windows, the Agent pane, the preview pane) keeps WebKit's swipe.
+    private(set) var drawsOwnHistorySwipe = false
+
+    static func cardPane() -> TabPaneView {
+        let pane = TabPaneView()
+        pane.drawsOwnHistorySwipe = true
+        return pane
+    }
+
     var onReloadAfterCrash: ((BrowserTabHandle) -> Void)?
     var onRetryNavigation: ((BrowserTabHandle) -> Void)?
     /// Shown when no tab is hosted (the start page; full-card pane only).
@@ -642,11 +653,26 @@ final class TabPaneView: FlippedView {
         if let content { attach(content) }
     }
 
+    /// (Ink Nudge) A subview is about to leave the pane (the back / forward swipe ends at once when its page goes).
+    var onContentWillLeave: ((NSView) -> Void)?
+
+    override func willRemoveSubview(_ subview: NSView) {
+        super.willRemoveSubview(subview)
+        // Leaving a card pane: wherever the page goes next (Paper Plane, Peek, a miniplayer), WebKit's own back / forward
+        // swipe is on again; a card pane it moves into turns it off after adding it (`attach`).
+        if drawsOwnHistorySwipe { (subview as? WKWebView)?.allowsBackForwardNavigationGestures = true }
+        onContentWillLeave?(subview)
+    }
+
     private func attach(_ view: NSView) {
         view.layer?.transform = CATransform3DIdentity
         view.frame = bounds
         view.autoresizingMask = [.width, .height]
         addSubview(view, positioned: .below, relativeTo: noticeView)
+        // (Ink Nudge) In the page card Aere draws the back / forward swipe (HistorySwipeController), not WebKit. Set
+        // after `addSubview`: moving the web view out of another card pane turns it back on in that pane's
+        // `willRemoveSubview` first.
+        if drawsOwnHistorySwipe { (view as? WKWebView)?.allowsBackForwardNavigationGestures = false }
     }
 
     override func layout() {

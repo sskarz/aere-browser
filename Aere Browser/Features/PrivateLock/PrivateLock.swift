@@ -298,6 +298,7 @@ extension BrowserWindowController {
         // A swipe the fingers hold or a slide settling would be left half-done behind the card (its `.ended` never
         // reaches the tracker while locked); sheets (print, save) sit on the window itself and show the page (#1341, #1342).
         spaceSwipe.cancelIfTracking()
+        historySwipe.abort()
         spaceSlide.finishNow()
         for sheet in window.sheets { window.endSheet(sheet, returnCode: .cancel) }
         if autoPictureInPicture.miniplayer.isPresented { autoPictureInPicture.miniplayer.closeAndPause() }

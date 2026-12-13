@@ -299,6 +299,8 @@ final class AereAppController {
         }
         // (2026-12-10 round 2) Listen to Page, Reading List and Highlights: page scripts and page-menu items.
         ReadingFeatures.install()
+        // (Ink Nudge) The back / forward swipe's question to every page: did it handle the wheel itself?
+        HistorySwipePageFeature.install()
         // (M18) Agents: each area's entry point (nothing runs while Settings ▸ Agents is off).
         AgentsFeature.install()
         let initialOptions = AereLaunchOptions.current

@@ -5015,3 +5015,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
   the folders installers use, and a missing `agy` installs from Google's checksum-pinned build into Aere's folder.
   Lesson: detect a program the way its installer installs it, not only the way a terminal finds it; and when a vendor
   renames or retires a tool, follow it in the registry, detection and Settings together, or one screen keeps the old name.
+
+### Ink Nudge back / forward swipe (2026-12-13, #1766)
+
+- **#1766 A slow, short swipe armed the commit as a "flick".** Release speed was the travel of the recent samples divided
+  by the time from the oldest sample's own timestamp, so with one sample in the window the span was the 40 ms floor and a
+  single 20 pt step read as exactly 500 pt/s, the flick threshold. Fix: each sample keeps the time of the sample before it
+  and speed spans from there (`HistorySwipeModel.speed(at:)`; the claim sample spans from `began`). Lesson: a velocity
+  needs the interval each delta covers, not the timestamps of the deltas themselves; test a release speed with one
+  sample, two samples and a pause, not only with a smooth stream.

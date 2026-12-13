@@ -355,7 +355,7 @@ final class SplitContainerView: FlippedDrawnView {
 /// One Split View pane: a header strip over the tab's page.
 final class SplitPaneView: FlippedView {
     let header = SplitPaneHeaderView()
-    let content = TabPaneView()
+    let content = TabPaneView.cardPane()
     private(set) weak var tab: BrowserTabHandle?
     var onFocus: (() -> Void)?
     var onClose: (() -> Void)? { didSet { header.onClose = onClose } }

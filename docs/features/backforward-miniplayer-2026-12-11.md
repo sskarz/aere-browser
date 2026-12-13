@@ -23,7 +23,7 @@ What can still look like a re-render:
 - **The slide.** The two-finger swipe is WebKit's own (`allowsBackForwardNavigationGestures`), which shows a snapshot while the finger moves and swaps in the live page at the end. That swap is a frame change, not a reload.
 - **A sleeping tab.** A tab put to sleep by hibernation, the background-tab budget or memory pressure loses its live pages; its back list comes back through `interactionState`, so going back after a wake loads the page again.
 
-The animation stays WebKit's slide (owner 2026-12-11, after comparing six mock-ups: slide, nudge, sheets, hop, ink sweep, cursor tick).
+The animation stays WebKit's slide (owner 2026-12-11, after comparing six mock-ups: slide, nudge, sheets, hop, ink sweep, cursor tick). Superseded 2026-12-13: the owner found the slide slow and picked Aere's own Ink Nudge (`history-swipe.md`).
 
 ### The swipe showed a blank page (#1760)
 
@@ -35,7 +35,7 @@ How it was found:
 
 Fix: everything that sizes a page host keeps whole points (`NSView.swipeAligned` in `BrowserShell/PixelAlignment.swift`): the layout's sidebar width (`BrowserRootView.effectiveSidebarWidth`; the stored width is unchanged), Split View pane lengths, minimum and grid column / row (thirds of a card were fractional), and Peek's card width, summary band and pane (90 % of the window). Collapse and Space-push frames in flight may be fractional; they end on whole points.
 
-Test: `BrowserShellE2ETests.testBackSwipeShowsThePreviousPageWithADraggedSidebarWidthAndInSplitPanes` sets the owner's width, swipes back with WebKit's own test swipe and checks the snapshot's green / red / yellow quarters, then the same in the third pane of a three-pane split. Without the fix it fails (web view 801.66 pt; no snapshot). Not verified: a real trackpad swipe on screen (the test drives WebKit's simulated swipe, which uses the same snapshot lookup).
+Test (renamed 2026-12-13 to `testBackSwipeCoversTheSwapWithADraggedSidebarWidthAndInSplitPanes`, now checking Aere's commit cover instead of WebKit's snapshot): `BrowserShellE2ETests.testBackSwipeShowsThePreviousPageWithADraggedSidebarWidthAndInSplitPanes` sets the owner's width, swipes back with WebKit's own test swipe and checks the snapshot's green / red / yellow quarters, then the same in the third pane of a three-pane split. Without the fix it fails (web view 801.66 pt; no snapshot). Not verified: a real trackpad swipe on screen (the test drives WebKit's simulated swipe, which uses the same snapshot lookup).
 
 ## 2. Video pops into the miniplayer when the window leaves the screen (#1600)
 

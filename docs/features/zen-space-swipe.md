@@ -45,7 +45,7 @@ I could not measure a real trackpad. These are the mechanisms found in the code,
 ### Before / after
 | | Before | After |
 |---|---|---|
-| Where it starts | `.began` over the sidebar frame, nothing else open | unchanged (Zen: the sidebar column only; the page keeps WebKit's back / forward, which is on: `allowsBackForwardNavigationGestures`). A gesture that began over the page is never ours, even if it later crosses the sidebar |
+| Where it starts | `.began` over the sidebar frame, nothing else open | unchanged (Zen: the sidebar column only; the page keeps its back / forward swipe: WebKit's until 2026-12-13, Aere's `HistorySwipeController` since). A gesture that began over the page is never ours, even if it later crosses the sidebar |
 | Claim | after 8 pt, |x| >= 1.15 |y| | same test at any event up to the budget |
 | Rejected (list's) | any gesture not claimed at the first 8 pt | clearly vertical: |y| >= 10 pt and |y| > 2 |x|; or the larger axis reached 24 pt without a claim. Ambiguous starts stay open and the list keeps getting the events meanwhile |
 | Commit | 28 % of the width (<= 90 pt), or 10 % of the width in the last 0.12 s (>= 5 % travelled) | 28 % (<= 90 pt) at any speed, **or** Zen's `travel/550 + 0.5 x speed/550 >= 0.25` with at least 20 pt of travel |
