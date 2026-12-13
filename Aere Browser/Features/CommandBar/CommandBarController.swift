@@ -40,6 +40,8 @@ struct CommandBarSuggestion: Equatable {
         case askAI(AskAIDestination)
         /// (Project Spaces, step 2) Start a thread with this agent; `task` is its first message (empty: just open it).
         case startThread(AgentPaneAgentKind, task: String)
+        /// (Front door) Pick a folder, make it a project, and start this agent there as its first thread.
+        case startThreadInNewProject(AgentPaneAgentKind, task: String)
         /// (2026-12-13, agent lists) "@cursor": an agent Aere knows but can't run chats for; says so in plain words.
         case agentCantChat(String)
     }
@@ -69,6 +71,8 @@ struct CommandBarSuggestion: Equatable {
     /// (Project Spaces, step 2) The window's Space is a project ("New thread" instead of "New chat"). Set by the bar
     /// before it asks for rows.
     static var agentThreadsInProject = false
+    /// (Front door) The Spaces that are projects: their rows say "Go to project", and "project" lists them.
+    static var projectSpaceIDs: Set<UUID> = []
 
     /// Suggestions for `text`, in this order: matching app commands (M6), open the address (or the visited site the text
     /// starts), search the web, open tabs, pinned items and favorites, Spaces, the search engine's suggestions, then notes
@@ -213,8 +217,18 @@ struct CommandBarSuggestion: Equatable {
                                                 subtitle: label, action: .switchTab(entry.id), pageURL: entry.url))
             if let url = entry.url { offered.insert(HistorySuggestions.pageKey(url)) }
         }
-        for space in spaces.filter({ matches($0.name, nil) }).prefix(2) {
-            results.append(CommandBarSuggestion(kind: .space, title: space.name, subtitle: "Switch to Space",
+        // (Front door) "project" / "projects" lists the project Spaces (a name match still comes first).
+        let asksForProjects = ["project", "projects"].contains { $0.hasPrefix(lowered) && lowered.count >= 4 }
+        var spaceRows = spaces.filter { matches($0.name, nil) }.prefix(2).map { $0 }
+        if asksForProjects {
+            for space in spaces where projectSpaceIDs.contains(space.id) && !spaceRows.contains(where: { $0.id == space.id }) {
+                guard spaceRows.count < 4 else { break }
+                spaceRows.append(space)
+            }
+        }
+        for space in spaceRows {
+            let project = projectSpaceIDs.contains(space.id)
+            results.append(CommandBarSuggestion(kind: .space, title: space.name, subtitle: project ? "Go to project" : "Switch to Space",
                                                 action: .switchSpace(space.id)))
         }
         // (M14) Notes whose title or text matches (full-text, best match first): choosing one opens it.
@@ -447,6 +461,9 @@ enum AppCommand: String, CaseIterable, Equatable {
     case privacyReport
     // (M18 Phase 5) Show / hide the Agent pane (⇧⌘A).
     case agentPane
+    /// (Project Spaces, Front door) A new project Space from a folder; the current Space made a project.
+    case newProject
+    case makeProject
     case importPasswords
     case checkPasswords
     // (Round 2 2026-12-10) reading: read the page aloud; save it for later; highlights on the page in front.
@@ -501,7 +518,7 @@ enum AppCommand: String, CaseIterable, Equatable {
     static var toolsMenuCommands: [AppCommand] {
         allCases.filter {
             ![.showHistory, .clearBrowsingData, .checkForUpdates, .previewUpdateCard, .showLibrary, .tidyTabs, .addToDock, .lockPrivateWindows,
-              .addToReadingList].contains($0) && !pageCommands.contains($0) && !windowCommands.contains($0)
+              .addToReadingList, .newProject, .makeProject].contains($0) && !pageCommands.contains($0) && !windowCommands.contains($0)
                 && !captureMenuCommands.contains($0) && !pageToolCommands.contains($0)
         }
     }
@@ -585,6 +602,8 @@ enum AppCommand: String, CaseIterable, Equatable {
         case .lockPrivateWindows: "Lock Private Windows"  // (Apps 2026-12-10)
         case .privacyReport: "Privacy Report"
         case .agentPane: "Agent Pane"
+        case .newProject: "New Project from a Folder"
+        case .makeProject: "Make This Space a Project"
         case .importPasswords: "Import Passwords"
         case .checkPasswords: "Check Passwords"
         case .listenToPage: "Listen to Page"
@@ -677,6 +696,10 @@ enum AppCommand: String, CaseIterable, Equatable {
         // (Round 2 2026-12-10)
         case .privacyReport: ["privacy report", "tracker report", "trackers blocked", "blocked trackers"]
         case .agentPane: ["agent pane", "agent", "agents", "chat with an agent", "ask an agent", "coding agent"]
+        case .newProject: ["new project", "project", "projects", "project from a folder", "open folder as project", "add project",
+                           "create project", "project space", "new project space"]
+        case .makeProject: ["make project", "make this a project", "make this space a project", "turn into a project", "project",
+                            "projects", "make a project"]
         case .importPasswords: ["import passwords", "import passwords from csv", "csv passwords", "passwords from csv"]
         case .checkPasswords: ["check passwords", "password check", "compromised passwords", "breached passwords",
                                "reused passwords", "weak passwords"]
@@ -776,6 +799,8 @@ final class CommandBarController: NSObject {
     var commandsProvider: () -> [AppCommand] = { [] }
     /// (Project Spaces, step 2) Whether the window's Space is a project (the @agent rows say "thread").
     var agentThreadsInProjectProvider: () -> Bool = { false }
+    /// (Front door) The Spaces that are projects (their rows say "Go to project").
+    var projectSpacesProvider: () -> Set<UUID> = { [] }
     /// (Play-test 2026-12-12) Whether "@agent" rows can start anything (Agents on, not a private window); when not, "@…"
     /// text searches first.
     var agentsAvailableProvider: () -> Bool = { AereSettings.shared.agentsEnabled }
@@ -1095,6 +1120,7 @@ final class CommandBarController: NSObject {
             } ?? []
         } else {
             CommandBarSuggestion.agentThreadsInProject = agentThreadsInProjectProvider()
+            CommandBarSuggestion.projectSpaceIDs = projectSpacesProvider()
             suggestions = CommandBarSuggestion.suggestions(for: text, entries: entriesProvider(), spaces: spacesProvider(),
                                                            history: history, searchTemplate: searchTemplate,
                                                            commands: commandsProvider(),
@@ -1536,14 +1562,21 @@ enum AgentThreadCommand {
         let shown = !task.isEmpty && !exact.isEmpty ? exact : matches
         let noun = inProject ? "thread" : "chat"
         let tail = task.isEmpty || exact.isEmpty ? noChat : []
-        return shown.map { agent in
+        var rows = shown.map { agent in
             if task.isEmpty {
                 return CommandBarSuggestion(kind: .agentThread, title: "New \(noun) with \(agent.name)",
                                             subtitle: "Type what it should do", action: .startThread(agent.kind, task: ""))
             }
             return CommandBarSuggestion(kind: .agentThread, title: task, subtitle: "New \(noun) · \(agent.name)",
                                         action: .startThread(agent.kind, task: task))
-        } + tail
+        }
+        // (Front door) Outside a project, a task for one agent can also start a project: a second row picks the folder.
+        if !inProject, !task.isEmpty, shown.count == 1, let agent = shown.first {
+            rows.append(CommandBarSuggestion(kind: .agentThread, title: "Start a project for this task…",
+                                             subtitle: "\(agent.name) · Pick a folder",
+                                             action: .startThreadInNewProject(agent.kind, task: task)))
+        }
+        return rows + tail
     }
 
     /// (Play-test, beta 25) "@cluade fix it" (a word no agent starts with, but one or two letters off an agent's name):

@@ -1,0 +1,572 @@
+//
+//  ProjectSides.swift
+//  Aere Browser
+//
+//  (Project Spaces "Flip side", 2026-12-13) A project Space's sidebar has two faces, picked with a switch at its top
+//  (or ⌘J): **Tabs** (the person's own tabs, with every agent's tabs tucked into one "Agent tabs" folder) and
+//  **Agents** (the Lead and the threads only; picking a thread fills the window with its chat, and the pages it opened
+//  sit in a column beside it). Each Space remembers its side; a new project opens on Agents.
+//
+//  Also the small pieces the Front door adds to an empty project: the first-run card ("Agents can work here now") and
+//  the card that answers a thread from the Tabs side.
+//
+//  Rules (owner): Aere only organizes harnesses here (like t3code); nothing in this file changes how an agent behaves.
+//
+//  Identifiers (tests): the switch `aere.project.side` (value = "tabs" / "agents"), its halves `aere.project.side.tabs`
+//  and `aere.project.side.agents` (value "selected" or ""; the Agents half's help is the count waiting on the person),
+//  the first-run card `aere.project.empty` with `aere.project.start.<agent>` / `aere.project.setUpAgent`, the answer card
+//  `aere.project.answerCard` with `aere.project.answer`, the desk `aere.project.desk` and its tabs `aere.project.deskTab.<uuid>`.
+//
+
+import AppKit
+import Foundation
+import SwiftUI
+
+/// Which face of a project Space's sidebar shows.
+enum ProjectSide: String {
+    case tabs, agents
+}
+
+@MainActor
+enum ProjectSides {
+    /// [Space id: "tabs" / "agents"]. A Space becoming a project is set to Agents; one with no entry (a project made
+    /// before the switch existed) shows Tabs, so an update never hides the person's tabs. (Review)
+    static let key = "aere.projects.side"
+
+    static func side(of spaceID: UUID) -> ProjectSide {
+        let map = AereSettings.shared.defaults.dictionary(forKey: key) as? [String: String] ?? [:]
+        return map[spaceID.uuidString].flatMap(ProjectSide.init(rawValue:)) ?? .tabs
+    }
+
+    static func set(_ side: ProjectSide, for spaceID: UUID) {
+        var map = AereSettings.shared.defaults.dictionary(forKey: key) as? [String: String] ?? [:]
+        guard map[spaceID.uuidString] != side.rawValue else { return }
+        map[spaceID.uuidString] = side.rawValue
+        AereSettings.shared.defaults.set(map, forKey: key)
+        ProjectSpaces.changed()  // other windows showing this project follow
+    }
+
+    /// A Space just became a project: it opens on Agents. Entries of Spaces that are gone are dropped here.
+    static func startOnAgents(_ spaceID: UUID, keeping spaceIDs: Set<UUID>) {
+        var map = AereSettings.shared.defaults.dictionary(forKey: key) as? [String: String] ?? [:]
+        map = map.filter { key, _ in UUID(uuidString: key).map(spaceIDs.contains) ?? false }
+        map[spaceID.uuidString] = ProjectSide.agents.rawValue
+        AereSettings.shared.defaults.set(map, forKey: key)
+    }
+
+    /// A Space stopped being a project.
+    static func forget(_ spaceID: UUID) {
+        var map = AereSettings.shared.defaults.dictionary(forKey: key) as? [String: String] ?? [:]
+        guard map.removeValue(forKey: spaceID.uuidString) != nil else { return }
+        AereSettings.shared.defaults.set(map, forKey: key)
+    }
+
+    static func resetForTests() {
+        AereSettings.shared.defaults.removeObject(forKey: key)
+    }
+}
+
+// MARK: - The switch
+
+/// "Tabs 7 | Agents 4" at the top of a project Space's sidebar. With something waiting on the person while the Tabs
+/// side shows, the Agents half carries a red count.
+final class ProjectSideSwitch: FlippedDrawnView {
+    var onPick: ((ProjectSide) -> Void)?
+    private(set) var side: ProjectSide = .agents
+    private(set) var tabsCount = 0
+    private(set) var agentsCount = 0
+    /// What waits on the person (shown in red on the Agents half while the Tabs side is in front).
+    private(set) var attention = 0
+    let tabsButton = ProjectSideSwitch.segment("aere.project.side.tabs", label: "Tabs")
+    let agentsButton = ProjectSideSwitch.segment("aere.project.side.agents", label: "Agents")
+    private let seed = AereTheme.seed(for: "aere.project.side")
+
+    static let height: CGFloat = 30 + AereTheme.compactShadowOffset
+
+    private static func segment(_ identifier: String, label: String) -> NSButton {
+        let button = NSButton(title: "", target: nil, action: nil)
+        button.isBordered = false
+        button.isTransparent = true
+        button.setButtonType(.momentaryChange)
+        button.focusRingType = .none
+        ScribbleLabels.identify(button, identifier, label: label)
+        return button
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        ScribbleLabels.identify(self, "aere.project.side", label: "Tabs or Agents")
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        tabsButton.target = self
+        tabsButton.action = #selector(tabsPressed)
+        agentsButton.target = self
+        agentsButton.action = #selector(agentsPressed)
+        [tabsButton, agentsButton].forEach(addSubview)
+        apply(side: .agents, tabs: 0, agents: 0, attention: 0)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    func apply(side: ProjectSide, tabs: Int, agents: Int, attention: Int) {
+        self.side = side
+        tabsCount = tabs
+        agentsCount = agents
+        self.attention = attention
+        setAccessibilityValue(side.rawValue)
+        tabsButton.setAccessibilityValue(side == .tabs ? "selected" : "")
+        agentsButton.setAccessibilityValue(side == .agents ? "selected" : "")
+        agentsButton.setAccessibilityHelp(attention > 0 ? "\(attention) waiting for you" : nil)
+        let key = AereSettings.shared.shortcuts.display(for: .flipProjectSide)
+        let keyNote = key.isEmpty ? "" : " (\(key))"
+        tabsButton.toolTip = "Your tabs" + keyNote
+        agentsButton.toolTip = (attention > 0 ? "Agents: \(attention) waiting for you" : "Agents and their threads") + keyNote
+        needsDisplay = true
+    }
+
+    @objc private func tabsPressed() { onPick?(.tabs) }
+    @objc private func agentsPressed() { onPick?(.agents) }
+
+    private var face: CGRect {
+        let off = AereTheme.compactShadowOffset
+        return CGRect(x: 1, y: 1, width: bounds.width - off - 2, height: bounds.height - off - 2)
+    }
+
+    override func layout() {
+        super.layout()
+        let face = face
+        let half = face.width / 2
+        tabsButton.frame = NSRect(x: face.minX, y: face.minY, width: half, height: face.height)
+        agentsButton.frame = NSRect(x: face.minX + half, y: face.minY, width: half, height: face.height)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let off = AereTheme.compactShadowOffset
+        let face = face
+        let radius: CGFloat = 9
+        let shadow = ScribblePen.roughRoundedRect(face.offsetBy(dx: off, dy: off), radius: radius, seed: seed, wobble: 0.5,
+                                                  outline: false).cgPath
+        ScribbleTexture.fillChecker(ctx, area: shadow, color: AereTheme.Swatch.ink.cgColor(dark: dark), cell: AereTheme.checkerCell)
+        let body = ScribblePen.roughRoundedRect(face, radius: radius, seed: seed, wobble: 0.5, outline: false).cgPath
+        ctx.addPath(body)
+        ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark))
+        ctx.fillPath()
+        // The side in front: an ink face (clipped to the outline).
+        let half = face.width / 2
+        let picked = side == .tabs ? CGRect(x: face.minX, y: face.minY, width: half, height: face.height)
+                                   : CGRect(x: face.minX + half, y: face.minY, width: half, height: face.height)
+        ctx.saveGState()
+        ctx.addPath(body)
+        ctx.clip()
+        ctx.setFillColor(AereTheme.Swatch.ink.cgColor(dark: dark))
+        ctx.fill(picked)
+        ctx.restoreGState()
+        ctx.addPath(ScribblePen.roughRoundedRect(face, radius: radius, seed: seed, wobble: 0.5, outline: true).cgPath)
+        ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
+        ctx.setLineWidth(AereTheme.line)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        ctx.strokePath()
+
+        func label(_ word: String, count: Int, in rect: CGRect, selected: Bool, badge: Int) {
+            let ink: AereTheme.Swatch = selected ? .onInk : .ink
+            let word = NSAttributedString(string: word, attributes: [
+                .font: AereTheme.nsBodyFont(size: 12.5, weight: .semibold), .foregroundColor: ink.resolved(dark: dark),
+            ])
+            let countText = NSAttributedString(string: count > 0 ? " \(count)" : "", attributes: [
+                .font: AereTheme.nsBodyFont(size: 11.5, weight: .medium),
+                .foregroundColor: (selected ? AereTheme.Swatch.onInk : AereTheme.Swatch.inkSecondary).resolved(dark: dark),
+            ])
+            let text = NSMutableAttributedString(attributedString: word)
+            text.append(countText)
+            let size = text.size()
+            var badgeWidth: CGFloat = 0
+            var badgeText: NSAttributedString?
+            if badge > 0 {
+                let attributed = NSAttributedString(string: "\(badge)", attributes: [
+                    .font: AereTheme.nsBodyFont(size: 10.5, weight: .heavy), .foregroundColor: AereTheme.Swatch.onInk.resolved(dark: dark),
+                ])
+                badgeText = attributed
+                badgeWidth = max(16, attributed.size().width + 9) + 5
+            }
+            let x = rect.midX - (size.width + badgeWidth) / 2
+            text.draw(at: CGPoint(x: x, y: rect.midY - size.height / 2))
+            if let badgeText {
+                let pill = CGRect(x: x + size.width + 5, y: rect.midY - 8, width: badgeWidth - 5, height: 16)
+                ctx.addPath(ScribblePen.roughRoundedRect(pill, radius: 8, seed: seed &+ 3, wobble: 0.4, outline: false).cgPath)
+                ctx.setFillColor(AereTheme.Swatch.accent.cgColor(dark: dark))
+                ctx.fillPath()
+                let badgeSize = badgeText.size()
+                badgeText.draw(at: CGPoint(x: pill.midX - badgeSize.width / 2, y: pill.midY - badgeSize.height / 2))
+            }
+        }
+        label("Tabs", count: tabsCount, in: CGRect(x: face.minX, y: face.minY, width: half, height: face.height),
+              selected: side == .tabs, badge: 0)
+        label("Agents", count: side == .tabs && attention > 0 ? 0 : agentsCount,
+              in: CGRect(x: face.minX + half, y: face.minY, width: half, height: face.height),
+              selected: side == .agents, badge: side == .tabs ? attention : 0)
+    }
+}
+
+// MARK: - The first-run card
+
+/// (Front door) What an empty project says: what a thread is, one button per agent that is set up, and the Command Bar
+/// way. Replaces the old one-line "No threads yet" note.
+final class ProjectFirstRunCard: FlippedDrawnView {
+    var onStart: ((AgentPaneAgentKind) -> Void)?
+    var onSetUp: (() -> Void)?
+    private let title = ScribbleLabels.body("Agents can work here now", size: 13.5, swatch: .ink, weight: .bold)
+    private let note = ScribbleLabels.body("Start a thread and give it a job. In a git project each one gets its own copy of the folder, so they don't trip over each other.",
+                                           size: 11.5)
+    private let hint = ScribbleLabels.body("Or type @claude and a task in the Command Bar.", size: 11)
+    private(set) var startButtons: [ScribbleNSButton] = []
+    private let setUpButton = ScribbleNSButton(frame: .zero)
+    private(set) var kinds: [AgentPaneAgentKind]?
+    private let seed = AereTheme.seed(for: "aere.project.empty")
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        ScribbleLabels.identify(self, "aere.project.empty", label: "Agents can work here now")
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        for label in [note, hint] {
+            label.lineBreakMode = .byWordWrapping
+            label.maximumNumberOfLines = 0
+            label.cell?.wraps = true
+        }
+        setUpButton.title = "Set Up an Agent…"
+        setUpButton.titleSize = 12
+        setUpButton.target = self
+        setUpButton.action = #selector(setUpPressed)
+        ScribbleLabels.identify(setUpButton, "aere.project.setUpAgent", label: "Set Up an Agent")
+        [title, note, hint, setUpButton].forEach(addSubview)
+        apply(kinds: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    /// The agents set up on this Mac (nil: not known yet; the buttons then list every agent Aere knows).
+    func apply(kinds: [AgentPaneAgentKind]?) {
+        guard kinds != self.kinds || startButtons.isEmpty && kinds?.isEmpty != true else { return }
+        self.kinds = kinds
+        startButtons.forEach { $0.removeFromSuperview() }
+        let shown = kinds ?? AgentThreadCommand.aliases.map(\.kind)
+        startButtons = AgentThreadCommand.aliases.filter { shown.contains($0.kind) }.map { agent in
+            let button = ScribbleNSButton(frame: .zero)
+            button.title = agent.name
+            button.titleSize = 12
+            button.target = self
+            button.action = #selector(startPressed(_:))
+            button.tag = AgentPaneAgentKind.allCases.firstIndex(of: agent.kind) ?? 0
+            ScribbleLabels.identify(button, "aere.project.start.\(agent.kind.rawValue)", label: "New thread with \(agent.name)")
+            button.toolTip = "Start a thread with \(agent.name)"
+            addSubview(button)
+            return button
+        }
+        setUpButton.isHidden = !(kinds?.isEmpty ?? false)
+        // (Review) The hint names an agent that is set up here (none: no hint).
+        if let first = AgentThreadCommand.aliases.first(where: { shown.contains($0.kind) }) {
+            hint.stringValue = "Or type @\(first.words[0]) and a task in the Command Bar."
+            hint.isHidden = false
+        } else {
+            hint.isHidden = true
+        }
+        needsLayout = true
+    }
+
+    @objc private func startPressed(_ sender: NSButton) {
+        guard AgentPaneAgentKind.allCases.indices.contains(sender.tag) else { return }
+        onStart?(AgentPaneAgentKind.allCases[sender.tag])
+    }
+
+    @objc private func setUpPressed() { onSetUp?() }
+
+    /// Lays the card out for `width` and returns its height.
+    @discardableResult
+    func layout(width: CGFloat) -> CGFloat {
+        let inner = max(40, width - 24 - AereTheme.compactShadowOffset)
+        var y: CGFloat = 12
+        title.frame = NSRect(x: 12, y: y, width: inner, height: 18)
+        y += 22
+        let noteHeight = ceil(note.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: inner, height: 400)).height ?? 30)
+        note.frame = NSRect(x: 12, y: y, width: inner, height: noteHeight)
+        y += noteHeight + 8
+        var x: CGFloat = 12
+        let buttonHeight: CGFloat = 26 + AereTheme.shadowOffset
+        let visible = setUpButton.isHidden ? startButtons : [setUpButton]
+        for button in visible {
+            let w = min(inner, ceil(button.intrinsicContentSize.width) - 6)
+            if x > 12, x + w > 12 + inner {
+                x = 12
+                y += buttonHeight + 4
+            }
+            button.frame = NSRect(x: x, y: y, width: w, height: buttonHeight)
+            x += w + 6
+        }
+        y += buttonHeight + 6
+        let hintHeight = ceil(hint.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: inner, height: 200)).height ?? 15)
+        hint.frame = NSRect(x: 12, y: y, width: inner, height: hintHeight)
+        y += hintHeight + 12
+        return y + AereTheme.compactShadowOffset
+    }
+
+    override func layout() {
+        super.layout()
+        layout(width: bounds.width)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let off = AereTheme.compactShadowOffset
+        let face = CGRect(x: 1, y: 1, width: bounds.width - off - 2, height: bounds.height - off - 2)
+        let shadow = ScribblePen.roughRoundedRect(face.offsetBy(dx: off, dy: off), radius: 10, seed: seed, wobble: 0.5,
+                                                  outline: false).cgPath
+        ScribbleTexture.fillChecker(ctx, area: shadow, color: AereTheme.Swatch.ink.cgColor(dark: dark), cell: AereTheme.checkerCell)
+        ctx.addPath(ScribblePen.roughRoundedRect(face, radius: 10, seed: seed, wobble: 0.5, outline: false).cgPath)
+        ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark))
+        ctx.fillPath()
+        ctx.addPath(ScribblePen.roughRoundedRect(face, radius: 10, seed: seed, wobble: 0.5, outline: true).cgPath)
+        ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
+        ctx.setLineWidth(AereTheme.line * 0.85)
+        ctx.setLineCap(.round)
+        ctx.strokePath()
+    }
+}
+
+// MARK: - The answer card (Tabs side)
+
+/// (Flip side) While the Tabs side is in front, the first thread waiting on the person shows here with "Answer", which
+/// flips to Agents and opens that thread.
+final class ProjectAnswerCard: FlippedDrawnView {
+    var onAnswer: (() -> Void)?
+    private let title = ScribbleLabels.body("", size: 12.5, swatch: .ink, weight: .semibold)
+    private let line = ScribbleLabels.body("", size: 11, swatch: .accent)
+    let answerButton = ScribbleNSButton(frame: .zero)
+    private let seed = AereTheme.seed(for: "aere.project.answerCard")
+    private(set) var item: ProjectSectionModel.Attention?
+
+    static let height: CGFloat = 52 + AereTheme.compactShadowOffset
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        ScribbleLabels.identify(self, "aere.project.answerCard", label: "Waiting for you")
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        title.lineBreakMode = .byTruncatingTail
+        line.lineBreakMode = .byTruncatingTail
+        answerButton.title = "Answer"
+        answerButton.titleSize = 12
+        answerButton.style = .primary
+        answerButton.target = self
+        answerButton.action = #selector(answerPressed)
+        ScribbleLabels.identify(answerButton, "aere.project.answer", label: "Answer")
+        [title, line, answerButton].forEach(addSubview)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func apply(_ item: ProjectSectionModel.Attention?) {
+        self.item = item
+        title.stringValue = item?.title ?? ""
+        line.stringValue = item?.line ?? ""
+        setAccessibilityValue(item.map { "\($0.title): \($0.line)" })
+        answerButton.title = item?.isQuestion == false ? "Open" : "Answer"
+        needsLayout = true
+    }
+
+    @objc private func answerPressed() { onAnswer?() }
+
+    override func layout() {
+        super.layout()
+        let off = AereTheme.compactShadowOffset
+        let buttonWidth = ceil(answerButton.intrinsicContentSize.width) - 8
+        let buttonHeight: CGFloat = 26 + AereTheme.shadowOffset
+        answerButton.frame = NSRect(x: bounds.width - off - 8 - buttonWidth, y: (bounds.height - off - buttonHeight) / 2 + 2,
+                                    width: buttonWidth, height: buttonHeight)
+        let textWidth = max(0, answerButton.frame.minX - 18)
+        title.frame = NSRect(x: 12, y: 9, width: textWidth, height: 17)
+        line.frame = NSRect(x: 12, y: 27, width: textWidth, height: 15)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let off = AereTheme.compactShadowOffset
+        let face = CGRect(x: 1, y: 1, width: bounds.width - off - 2, height: bounds.height - off - 2)
+        let shadow = ScribblePen.roughRoundedRect(face.offsetBy(dx: off, dy: off), radius: 10, seed: seed, wobble: 0.5,
+                                                  outline: false).cgPath
+        ScribbleTexture.fillChecker(ctx, area: shadow, color: AereTheme.Swatch.ink.cgColor(dark: dark), cell: AereTheme.checkerCell)
+        ctx.addPath(ScribblePen.roughRoundedRect(face, radius: 10, seed: seed, wobble: 0.5, outline: false).cgPath)
+        ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark))
+        ctx.fillPath()
+        ctx.addPath(ScribblePen.roughRoundedRect(face, radius: 10, seed: seed, wobble: 0.5, outline: true).cgPath)
+        ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
+        ctx.setLineWidth(AereTheme.line)
+        ctx.setLineCap(.round)
+        ctx.strokePath()
+    }
+}
+
+// MARK: - The desk (Agents side)
+
+/// (Flip side) A thread's chat filling the page card, with the pages its agent opened in a column on the right
+/// ("Its tabs"). A click on one shows that page; the thread's row brings the chat back.
+final class ProjectDeskView: FlippedDrawnView {
+    var onSelectTab: ((UUID) -> Void)?
+    private(set) weak var chatView: NSView?
+    private(set) var tabs: [ProjectSectionModel.Tab] = []
+    private let column = FlippedView()
+    private let heading = ProjectSectionView.smallCaps("ITS TABS")
+    private let note = ScribbleLabels.body("Click one to see it. They also sit in Agent tabs on the Tabs side.", size: 11)
+    private(set) var tabRows: [ProjectTabRowView] = []
+
+    static let columnWidth: CGFloat = 220
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        ScribbleLabels.identify(self, "aere.project.desk", label: "Thread")
+        autoresizingMask = [.width, .height]
+        note.lineBreakMode = .byWordWrapping
+        note.maximumNumberOfLines = 3
+        note.cell?.wraps = true
+        ScribbleLabels.identify(column, "aere.project.deskTabs", label: "Its tabs")
+        [heading, note].forEach(column.addSubview)
+        addSubview(column)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    /// Puts the chat (the pane's view) in the desk.
+    func host(_ chat: NSView) {
+        if chat.superview !== self {
+            chat.removeFromSuperview()
+            addSubview(chat, positioned: .below, relativeTo: column)
+        }
+        chatView = chat
+        needsLayout = true
+    }
+
+    func apply(tabs: [ProjectSectionModel.Tab]) {
+        guard tabs != self.tabs else { return }
+        self.tabs = tabs
+        tabRows.forEach { $0.removeFromSuperview() }
+        tabRows = tabs.map { tab in
+            let row = ProjectTabRowView(tab: tab, identifier: "aere.project.deskTab.\(tab.id.uuidString)", closes: false)
+            let id = tab.id
+            row.onSelect = { [weak self] in self?.onSelectTab?(id) }
+            column.addSubview(row)
+            return row
+        }
+        needsLayout = true
+    }
+
+    var showsColumn: Bool { !tabs.isEmpty }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        let columnWidth = showsColumn ? min(Self.columnWidth, bounds.width * 0.35) : 0
+        column.isHidden = !showsColumn
+        if let chatView, chatView.superview === self {
+            chatView.frame = NSRect(x: 0, y: 0, width: bounds.width - columnWidth, height: bounds.height)
+        }
+        guard showsColumn else { return }
+        column.frame = NSRect(x: bounds.width - columnWidth, y: 0, width: columnWidth, height: bounds.height)
+        var y: CGFloat = 16
+        heading.frame = NSRect(x: 12, y: y, width: columnWidth - 24, height: 14)
+        y += 20
+        for row in tabRows {
+            row.frame = NSRect(x: 6, y: y, width: columnWidth - 14, height: ProjectSectionView.tabHeight + 4)
+            y += ProjectSectionView.tabHeight + 6
+        }
+        note.frame = NSRect(x: 12, y: y + 6, width: columnWidth - 24, height: 44)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard showsColumn, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        // The column sits on paper, a faint hand-drawn rule between it and the chat.
+        ctx.setFillColor(AereTheme.Swatch.paper.cgColor(dark: dark))
+        ctx.fill(column.frame)
+        let x = column.frame.minX + 0.5
+        ctx.move(to: CGPoint(x: x, y: 12))
+        ctx.addLine(to: CGPoint(x: x + 0.6, y: bounds.height - 12))
+        ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
+        ctx.setLineWidth(1.2)
+        ctx.strokePath()
+    }
+}
+
+// MARK: - Dropping a folder (Front door)
+
+/// "Drop to make aere-site a project": shown over the sidebar's list while a folder from Finder is dragged over it.
+final class ProjectDropHint: FlippedDrawnView {
+    private let title = ScribbleLabels.body("", size: 13, swatch: .ink, weight: .bold)
+    private let note = ScribbleLabels.body("", size: 11.5)
+    private let seed = AereTheme.seed(for: "aere.project.dropHint")
+
+    static let height: CGFloat = 92
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        ScribbleLabels.identify(self, "aere.project.dropHint", label: "Drop a folder")
+        setAccessibilityElement(true)
+        for label in [title, note] {
+            label.alignment = .center
+            label.lineBreakMode = .byTruncatingMiddle
+        }
+        note.lineBreakMode = .byWordWrapping
+        note.maximumNumberOfLines = 2
+        [title, note].forEach(addSubview)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    // The drop goes to the sidebar under it.
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func show(title: String, note: String) {
+        self.title.stringValue = title
+        self.note.stringValue = note
+        setAccessibilityValue(title)
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        title.frame = NSRect(x: 10, y: 38, width: bounds.width - 20, height: 18)
+        note.frame = NSRect(x: 12, y: 58, width: bounds.width - 24, height: 30)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let face = bounds.insetBy(dx: 2, dy: 2)
+        ctx.addPath(ScribblePen.roughRoundedRect(face, radius: 12, seed: seed, wobble: 0.5, outline: false).cgPath)
+        ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark))
+        ctx.fillPath()
+        ctx.addPath(ScribblePen.roughRoundedRect(face, radius: 12, seed: seed, wobble: 0.5, outline: true).cgPath)
+        ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
+        ctx.setLineWidth(2)
+        ctx.setLineDash(phase: 0, lengths: [6, 4])
+        ctx.strokePath()
+        ctx.setLineDash(phase: 0, lengths: [])
+        let glyph = CGRect(x: bounds.midX - 11, y: 10, width: 22, height: 22)
+        ctx.addPath(ScribbleGlyph.folder.path(in: glyph, seed: seed))
+        ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
+        ctx.setLineWidth(1.5)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        ctx.strokePath()
+    }
+}

@@ -86,6 +86,8 @@ extension AgentPaneE2ETests {
         await client.cancel()
         let reason = try await turn.value
         XCTAssertEqual(reason, .cancelled)
+        // The turn's end note can land just after the prompt's answer: wait for it, as the other tests here do.
+        _ = await waitUntil { log.turnEnds == [.cancelled] }
         XCTAssertEqual(log.turnEnds, [.cancelled])
         await client.close()
     }
