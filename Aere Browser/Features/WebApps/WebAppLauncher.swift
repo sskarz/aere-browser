@@ -9,6 +9,16 @@
 //  real app per web app, Chrome an "app shim" that talks to Chrome over IPC; a script needs no compiler, no signing
 //  identity and no project change, and opens the build that made it, so Dev launchers open Dev).
 //
+//  (Polish 2026-12-13) `open -b` alone let LaunchServices pick any copy with that bundle id, and a Release build left in
+//  DerivedData or a /tmp build folder could win over the installed app. The script (launcher v2) now finds the Aere
+//  that made it itself: `<dir>/Aere Browser.app` (Dev: "Aere Browser Dev.app"), then any `<dir>/Aere*.app`, in
+//  /Applications, then ~/Applications, opening the first whose CFBundleIdentifier is the maker's; only when neither
+//  folder has one does it fall back to `open -b` (LaunchServices' choice). When that Aere is already running (`lsappinfo`)
+//  the address goes to the running copy (`open -b`), so a launcher never starts a second copy from another folder. Launchers written before v2 are rewritten
+//  when Aere loads its web apps (`needsUpgrade`). `AERE_LAUNCHER_DIRS` (":"-separated folders) and
+//  `AERE_LAUNCHER_DRY_RUN` (print the command instead of running it) and `AERE_LAUNCHER_ASSUME_RUNNING` (0 / 1 instead of
+//  asking lsappinfo) let the tests run the real script on fake folders.
+//
 //  Nothing user-supplied is spliced into the script: the bundle id is checked against [A-Za-z0-9.-] and the id is a
 //  UUID. The app's name only goes into the Info.plist (a property list, written by PropertyListSerialization) and the
 //  bundle's folder name (cleaned: no "/", ":", leading ".", control characters). The bundle is ad-hoc signed
@@ -65,11 +75,58 @@ nonisolated enum WebAppLauncherWriter {
             && value.unicodeScalars.allSatisfy { ($0.isASCII && ($0.properties.isAlphabetic || ("0"..."9").contains($0))) || $0 == "." || $0 == "-" }
     }
 
-    /// The script a launcher runs.
+    /// The line every v2 script carries (older launchers lack it and are rewritten).
+    static let scriptMarker = "# Aere web app launcher v2"
+
+    /// The app bundle name the maker is normally installed as ("Aere Browser.app", Dev "Aere Browser Dev.app").
+    static func preferredAppName(forHost hostBundleID: String) -> String {
+        hostBundleID == AereBuildIdentity.releaseBundleIdentifier ? "Aere Browser.app" : "Aere Browser Dev.app"
+    }
+
+    /// The script a launcher runs (see the file header for the search order).
     static func script(appID: UUID, hostBundleID: String) -> String? {
         guard isSafeBundleID(hostBundleID) else { return nil }
-        return "#!/bin/sh\n# Aere web app launcher: opens the web app in the Aere that made it, then exits.\n"
-            + "exec /usr/bin/open -b '\(hostBundleID)' '\(launchURL(for: appID).absoluteString)'\n"
+        let name = preferredAppName(forHost: hostBundleID)
+        return """
+        #!/bin/sh
+        \(scriptMarker): opens the web app in the Aere that made it (found by its bundle id), then exits.
+        id='\(hostBundleID)'
+        url='\(launchURL(for: appID).absoluteString)'
+        run() {
+          if [ -n "$AERE_LAUNCHER_DRY_RUN" ]; then echo "$@"; exit 0; fi
+          exec "$@"
+        }
+        # Already running (from wherever it was started): hand the address to that copy, never start a second one.
+        running="${AERE_LAUNCHER_ASSUME_RUNNING-}"
+        if [ -z "$running" ]; then
+          if /usr/bin/lsappinfo info -only pid -app "$id" 2>/dev/null | /usr/bin/grep -q '=[0-9]'; then running=1; else running=0; fi
+        fi
+        if [ "$running" = 1 ]; then run /usr/bin/open -b "$id" "$url"; fi
+        dirs="${AERE_LAUNCHER_DIRS:-/Applications:$HOME/Applications}"
+        old_ifs=$IFS
+        IFS=:
+        set -f
+        set -- $dirs
+        set +f
+        IFS=$old_ifs
+        for dir in "$@"; do
+          [ -n "$dir" ] || continue
+          for app in "$dir/\(name)" "$dir"/Aere*.app; do
+            [ -f "$app/Contents/Info.plist" ] || continue
+            found=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist" 2>/dev/null)
+            if [ "$found" = "$id" ]; then run /usr/bin/open -a "$app" "$url"; fi
+          done
+        done
+        run /usr/bin/open -b "$id" "$url"
+
+        """
+    }
+
+    /// True when the launcher at `bundle` still runs a script from before v2 (it is rewritten).
+    static func needsUpgrade(_ bundle: URL) -> Bool {
+        let executable = bundle.appendingPathComponent("Contents/MacOS/\(executableName)")
+        guard let data = try? Data(contentsOf: executable), data.count < 64 * 1024 else { return false }
+        return !String(decoding: data, as: UTF8.self).contains(scriptMarker)
     }
 
     /// A folder name for `name`: no path separators, colons, control characters or leading dots; ≤ 60 characters.

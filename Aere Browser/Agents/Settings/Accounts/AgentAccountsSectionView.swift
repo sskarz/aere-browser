@@ -91,6 +91,12 @@ final class AgentAccountsSectionView: NSView, NSTextFieldDelegate {
     private var codexReadAt: Date?
     /// A window becoming key re-asks Codex at most this often (each ask starts `codex app-server` briefly).
     static var codexRefreshInterval: TimeInterval = 5
+    /// (Polish 2026-12-13) How long one ask may take before the line gives up with "Couldn't check your plan" and a
+    /// Try Again button (finding Codex reads the login shell, and Codex itself can hang: the line said "Checking…"
+    /// forever). Tests lower it.
+    static var codexCheckTimeout: TimeInterval = 10
+    /// (Polish 2026-12-13) The last ask couldn't run because Agents are off (the line says so instead of "Checking…").
+    private var codexWaitsForAgents = false
     private var observer: NSObjectProtocol?
     /// How long the first Remove press stays armed.
     static var armSeconds: TimeInterval = 4
@@ -254,19 +260,64 @@ final class AgentAccountsSectionView: NSView, NSTextFieldDelegate {
     /// Codex briefly, and nothing agent-related runs before that), not while a sign-in runs, and at most every
     /// `codexRefreshInterval` unless forced.
     private func refreshCodex(force: Bool) {
+        let agentsOn = AereSettings.shared.agentsEnabled || !AgentCredentials.isRealApp
+        if codexWaitsForAgents != !agentsOn {
+            codexWaitsForAgents = !agentsOn
+            rows.forEach(apply)
+        }
         guard rows.first?.task == nil, !(rows.first?.signingOut ?? false), window != nil, !isHiddenOrHasHiddenAncestor,
-              AereSettings.shared.agentsEnabled || !AgentCredentials.isRealApp else { return }
+              agentsOn else { return }
         if !force, let codexReadAt, Date().timeIntervalSince(codexReadAt) < Self.codexRefreshInterval { return }
         codexReadAt = Date()
         codexGeneration += 1
         let generation = codexGeneration
+        let timeout = Self.codexCheckTimeout
         Task { [weak self] in
-            let lookup = await AgentCredentials.shared.codexAccount()
+            let lookup = await Self.codexAccount(within: timeout) { [weak self] late in
+                // A slow but working Codex: its real answer still replaces "Couldn't check your plan".
+                guard let self, generation == self.codexGeneration, case .state = late else { return }
+                self.codexLookup = late
+                self.rows.forEach(self.apply)
+                self.onNeedsRelayout?()
+            }
             guard let self, generation == self.codexGeneration else { return }
             self.codexLookup = lookup
             self.rows.forEach(self.apply)
             self.onNeedsRelayout?()
         }
+    }
+
+    /// (Polish 2026-12-13) Codex's answer, or `.failed` once `timeout` passes, so the line never stays on "Checking…".
+    /// The ask keeps running after the timeout (Codex's own steps may take 20 s each); an answer that arrives later goes
+    /// to `late` instead.
+    static func codexAccount(within timeout: TimeInterval,
+                             late: @escaping @MainActor (AgentCredentials.CodexAccountLookup) -> Void = { _ in })
+        async -> AgentCredentials.CodexAccountLookup {
+        let answer = CodexCheckAnswer()
+        return await withCheckedContinuation { (continuation: CheckedContinuation<AgentCredentials.CodexAccountLookup, Never>) in
+            answer.continuation = continuation
+            let timer = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(max(0, timeout)))
+                guard !Task.isCancelled else { return }
+                answer.finish(.failed("Couldn't check your plan"))
+            }
+            Task { @MainActor in
+                let lookup = await AgentCredentials.shared.codexAccount()
+                timer.cancel()
+                if !answer.finish(lookup) { late(lookup) }
+            }
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        // (Polish 2026-12-13) A line first shown in an already-key window got no key-window notification to start its ask.
+        if window != nil, part == .chatGPT { refreshCodex(force: false) }
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        if part == .chatGPT { refreshCodex(force: false) }
     }
 
     private func applyCodex(_ row: Row) {
@@ -282,6 +333,9 @@ final class AgentAccountsSectionView: NSView, NSTextFieldDelegate {
             text = "Waiting for the browser…"
         } else {
             switch codexLookup {
+            case nil where codexWaitsForAgents:
+                value = "agentsOff"
+                text = "Turn on Agents to check"
             case nil:
                 value = "checking"
                 text = "Checking…"
@@ -289,8 +343,9 @@ final class AgentAccountsSectionView: NSView, NSTextFieldDelegate {
                 value = "notInstalled"
                 text = "Set up Codex first"
             case .failed?:
+                // (Polish 2026-12-13) Plain words, and the button becomes Try Again.
                 value = "unknown"
-                text = "Couldn't ask Codex"
+                text = "Couldn't check your plan"
             case .state(let state)?:
                 switch state {
                 case .chatGPT(let email, _):
@@ -311,18 +366,27 @@ final class AgentAccountsSectionView: NSView, NSTextFieldDelegate {
         }
         row.status.stringValue = text
         row.status.setAccessibilityHelp(value)
-        row.connect?.title = busy ? "Cancel" : row.option.actionTitle
-        row.connect?.setAccessibilityLabel(busy ? "Cancel" : row.option.actionTitle)
-        row.connect?.setAccessibilityValue(busy ? "waiting" : "")
+        let retry = !busy && !row.signingOut && codexCheckFailed
+        let buttonTitle = busy ? "Cancel" : retry ? "Try Again" : row.option.actionTitle
+        row.connect?.title = buttonTitle
+        row.connect?.setAccessibilityLabel(buttonTitle)
+        row.connect?.setAccessibilityValue(busy ? "waiting" : retry ? "retry" : "")
         // Signed in: Sign Out takes the button's place. Codex not set up: nothing to sign in to yet.
         row.connect?.isHidden = (signedIn || row.signingOut) && !busy
-        row.connect?.isEnabled = busy || codexLookup != .notInstalled
+        // (Polish 2026-12-13) With Agents off nothing agent-related runs, a sign-in included.
+        row.connect?.isEnabled = busy || (codexLookup != .notInstalled && !(codexLookup == nil && codexWaitsForAgents))
         row.remove.isHidden = !signedIn || busy
         row.remove.isEnabled = !row.signingOut
         row.remove.title = row.armed ? "Press again to sign out" : "Sign Out"
         row.remove.setAccessibilityLabel(row.remove.title)
         row.remove.setAccessibilityValue(row.armed ? "armed" : "")
         needsLayout = true
+    }
+
+    /// The last ask failed or timed out (the ChatGPT line offers Try Again).
+    private var codexCheckFailed: Bool {
+        if case .failed? = codexLookup { return true }
+        return false
     }
 
     private func apply(_ row: Row) {
@@ -391,6 +455,14 @@ final class AgentAccountsSectionView: NSView, NSTextFieldDelegate {
               let profileID = target?.id ?? (row.option.kind == .signInChatGPT ? UUID() : nil) else { return }
         if let task = row.task {
             task.cancel()
+            return
+        }
+        if row.option.kind == .signInChatGPT, codexCheckFailed {
+            // (Polish 2026-12-13) Try Again: ask Codex once more, now.
+            clearProblem(row)
+            codexLookup = nil
+            refresh(forceCodex: true)
+            apply(row)
             return
         }
         clearProblem(row)
@@ -653,5 +725,20 @@ final class AgentSecretFieldBox: ScribbleDrawnView {
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         ScribbleCardPainter.drawCard(ctx, rect: bounds.insetBy(dx: 1, dy: 1), seed: AereTheme.seed(for: field.identifier?.rawValue ?? "field"),
                                      dark: dark, radius: 8, offset: 0, face: .paper, lineWidth: AereTheme.hairline, wobble: 0.4)
+    }
+}
+
+/// (Polish 2026-12-13) Resumes one Codex account check once: with Codex's answer or the timeout's, whichever is first.
+@MainActor
+private final class CodexCheckAnswer {
+    var continuation: CheckedContinuation<AgentCredentials.CodexAccountLookup, Never>?
+
+    /// True when this answer was the first (it resumed the wait).
+    @discardableResult
+    func finish(_ lookup: AgentCredentials.CodexAccountLookup) -> Bool {
+        guard let continuation else { return false }
+        self.continuation = nil
+        continuation.resume(returning: lookup)
+        return true
     }
 }

@@ -5,6 +5,10 @@
 //  (M14 Live Folders) One feed fetch: a throwaway ephemeral session with no cookies, cache or credentials, http(s)
 //  only, at most `LiveFeedLimits.maxBytes` (streamed and cut, never buffered first), a hard timeout, redirects
 //  only to https (or loopback http when the first address was loopback: the tests' fixture server), conditional GET.
+//  (Polish 2026-12-13) A feed larger than the cap is no longer refused: its first `maxBytes` are kept (the download
+//  stops there, so memory stays bounded), cut back to the last whole item and parsed; the newest items of that part are
+//  kept and the folder says part of the feed was left out. A token request (`fetchRaw` without `cutsAtCap`) is still
+//  refused past the cap: a cut JSON answer can't be read.
 //
 
 import Foundation
@@ -20,6 +24,21 @@ nonisolated enum RawFetchResult: Sendable {
     case failed(String)
 }
 
+/// (Polish 2026-12-13) A large feed's first part, cut back to its last whole item.
+nonisolated enum FeedCut {
+    /// The closing tags an item can end with (RSS, Atom, RDF, and the usual prefixed forms). Only closing tags: an
+    /// opening `<atom:entry>` must never count as an item's end.
+    private static let endings = ["</item>", "</entry>", "</atom:entry>", "</rss:item>", "</rdf:item>"].map { Data($0.utf8) }
+
+    /// `data` up to and including its last item's closing tag, or nil when no item ends in it. Only UTF-8 / ASCII
+    /// compatible feeds can be cut (a UTF-16 feed has no such bytes and stays refused).
+    static func toLastItem(_ data: Data) -> Data? {
+        let ends = endings.compactMap { data.range(of: $0, options: .backwards)?.upperBound }
+        guard let end = ends.max() else { return nil }
+        return Data(data[..<end])
+    }
+}
+
 nonisolated final class FeedFetcher: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let original: URL
     private let cap: Int
@@ -32,6 +51,9 @@ nonisolated final class FeedFetcher: NSObject, URLSessionDataDelegate, @unchecke
     private var dataTask: URLSessionDataTask?
     private var cancelled = false
     fileprivate var sameHostOnly = false
+    /// (Polish 2026-12-13) Keep the first `cap` bytes of a larger answer instead of failing (`wasCut` says so).
+    fileprivate var cutsAtCap = false
+    private var wasCut = false
 
     private init(url: URL, cap: Int) {
         original = url
@@ -46,18 +68,29 @@ nonisolated final class FeedFetcher: NSObject, URLSessionDataDelegate, @unchecke
                        "Accept": "application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.8, */*;q=0.5"]
         if let etag { headers["If-None-Match"] = etag }
         if let lastModified { headers["If-Modified-Since"] = lastModified }
-        switch await fetchRaw(url, headers: headers, timeout: timeout, maxBytes: maxBytes) {
+        let (raw, wasCut) = await perform(url, headers: headers, timeout: timeout, maxBytes: maxBytes,
+                                          sameHostRedirectsOnly: false, cutsAtCap: true)
+        switch raw {
         case .failed(let message): return .failed(message)
-        case .response(let data, let http):
+        case .response(var data, let http):
             switch http.statusCode {
             case 304: return .notModified
             case 200..<300: break
             default: return .failed("The server answered HTTP \(http.statusCode).")
             }
             if data.isEmpty { return .failed("The feed is empty.") }
-            let parsed = await Task.detached(priority: .utility) { FeedParser.parse(data, base: http.url ?? url) }.value
+            if wasCut {
+                // Only whole items: the part after the last one is dropped before parsing.
+                guard let whole = FeedCut.toLastItem(data) else { return .failed(tooLargeWithoutItems(maxBytes)) }
+                data = whole
+            }
+            let bytes = data
+            let parsed = await Task.detached(priority: .utility) {
+                FeedParser.parse(bytes, base: http.url ?? url, truncated: wasCut)
+            }.value
             switch parsed {
             case .success(let feed):
+                if wasCut && feed.items.isEmpty { return .failed(tooLargeWithoutItems(maxBytes)) }
                 return .updated(feed, etag: http.value(forHTTPHeaderField: "ETag"),
                                 lastModified: http.value(forHTTPHeaderField: "Last-Modified"))
             case .failure(let error):
@@ -72,8 +105,16 @@ nonisolated final class FeedFetcher: NSObject, URLSessionDataDelegate, @unchecke
     static func fetchRaw(_ url: URL, headers: [String: String], timeout: TimeInterval = LiveFeedLimits.defaultTimeout,
                          maxBytes: Int = LiveFeedLimits.maxBytes,
                          sameHostRedirectsOnly: Bool = false) async -> RawFetchResult {
+        await perform(url, headers: headers, timeout: timeout, maxBytes: maxBytes,
+                      sameHostRedirectsOnly: sameHostRedirectsOnly, cutsAtCap: false).0
+    }
+
+    /// The GET behind `fetch` and `fetchRaw`. `cutsAtCap`: past `maxBytes` the download stops and the first `maxBytes`
+    /// are answered (second value true) instead of a failure.
+    private static func perform(_ url: URL, headers: [String: String], timeout: TimeInterval, maxBytes: Int,
+                                sameHostRedirectsOnly: Bool, cutsAtCap: Bool) async -> (RawFetchResult, Bool) {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https", url.host() != nil else {
-            return .failed("Only http and https feeds are supported.")
+            return (.failed("Only http and https feeds are supported."), false)
         }
         let configuration = URLSessionConfiguration.statelessEphemeral()
         configuration.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
@@ -81,6 +122,7 @@ nonisolated final class FeedFetcher: NSObject, URLSessionDataDelegate, @unchecke
         configuration.timeoutIntervalForResource = timeout
         let fetcher = FeedFetcher(url: url, cap: maxBytes)
         fetcher.sameHostOnly = sameHostRedirectsOnly
+        fetcher.cutsAtCap = cutsAtCap
         let session = URLSession(configuration: configuration, delegate: fetcher, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
         var request = URLRequest(url: url)
@@ -105,9 +147,14 @@ nonisolated final class FeedFetcher: NSObject, URLSessionDataDelegate, @unchecke
             }
             task?.cancel()
         }
-        if let message = fetcher.lock.withLock({ fetcher.failure }) { return .failed(message) }
-        guard let (data, http) = outcome else { return .failed("The feed couldn't be reached.") }
-        return .response(data, http)
+        let (failure, wasCut) = fetcher.lock.withLock { (fetcher.failure, fetcher.wasCut) }
+        if let message = failure { return (.failed(message), false) }
+        guard let (data, http) = outcome else { return (.failed("The feed couldn't be reached."), false) }
+        return (.response(data, http), wasCut)
+    }
+
+    private static func tooLargeWithoutItems(_ cap: Int) -> String {
+        "The feed is larger than \(max(1, cap / 1_048_576)) MB and no whole item fits in that, so it was not read."
     }
 
     // MARK: URLSessionDataDelegate
@@ -129,7 +176,7 @@ nonisolated final class FeedFetcher: NSObject, URLSessionDataDelegate, @unchecke
             lock.withLock { failure = "The server's answer wasn't a web response." }
             return completionHandler(.cancel)
         }
-        if http.expectedContentLength > Int64(cap) {
+        if http.expectedContentLength > Int64(cap), !cutsAtCap {
             lock.withLock { failure = Self.tooLarge(cap) }
             return completionHandler(.cancel)
         }
@@ -139,6 +186,13 @@ nonisolated final class FeedFetcher: NSObject, URLSessionDataDelegate, @unchecke
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         let over = lock.withLock { () -> Bool in
+            guard !wasCut else { return true }
+            if cutsAtCap, received.count + data.count > cap {
+                // Keep exactly the first `cap` bytes and hang up: memory never holds more than the cap.
+                received.append(data.prefix(cap - received.count))
+                wasCut = true
+                return true
+            }
             received.append(data)
             if received.count > cap {
                 failure = Self.tooLarge(cap)
@@ -178,6 +232,8 @@ nonisolated final class FeedFetcher: NSObject, URLSessionDataDelegate, @unchecke
         let (continuation, outcome) = lock.withLock { () -> (CheckedContinuation<(Data, HTTPURLResponse)?, Never>?, (Data, HTTPURLResponse)?) in
             let pending = self.continuation
             self.continuation = nil
+            // A cut answer ends with our own cancel: that is the answer, not an error.
+            let error = wasCut ? nil : error
             if failure == nil, error != nil, let message = (error as? URLError).map(Self.message(for:)) {
                 failure = message
             }
