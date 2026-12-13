@@ -1084,7 +1084,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             card.setRows(rows)
         }
         if !isIncognito {
-            card.setBlocking(isOn: workspace.isContentBlockingEnabled(origin: origin, profileID: profileID))
+            // (Play-test 2026-12-13) What applies: a Space with blocking off blocks nothing, whatever the site's answer.
+            let spaceOn = workspace.contentBlocking.isEnabled(inSpace: workspace.items[tab.id]?.spaceID ?? currentSpace.id)
+            card.setBlocking(isOn: workspace.isContentBlockingEnabled(origin: origin, profileID: profileID),
+                             offInSpace: !spaceOn)
             card.onToggleBlocking = { [weak self, weak tab] isOn in
                 guard let self else { return }
                 self.workspace.setContentBlocking(isOn, origin: origin, profileID: profileID)

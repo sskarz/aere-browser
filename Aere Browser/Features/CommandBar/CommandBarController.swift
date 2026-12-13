@@ -1259,7 +1259,7 @@ final class CommandBarRowView: NSView {
     private(set) var suggestion: CommandBarSuggestion?
     private(set) var isSelected = false
     private let titleLabel = NSTextField(labelWithString: "")
-    private let subtitleLabel = NSTextField(labelWithString: "")
+    let subtitleLabel = NSTextField(labelWithString: "")
 
     init(index: Int) {
         self.index = index
@@ -1274,6 +1274,7 @@ final class CommandBarRowView: NSView {
         subtitleLabel.font = AereTheme.nsBodyFont(size: 12)
         subtitleLabel.textColor = AereTheme.Swatch.inkSecondary.nsColor
         subtitleLabel.alignment = .right
+        subtitleLabel.lineBreakMode = .byTruncatingTail
         addSubview(titleLabel)
         addSubview(subtitleLabel)
     }
@@ -1314,7 +1315,13 @@ final class CommandBarRowView: NSView {
         super.layout()
         let h = bounds.height
         let isAnswer = suggestion?.kind == .tabAnswer || suggestion?.kind == .historyAnswer
-        let subtitleWidth = min(isAnswer ? 240 : 150, subtitleLabel.fittingSize.width)
+        // (Play-test 2026-12-13) A long note ("New chat · Claude Code · did you mean @claude?") was cut at 150 pt with
+        // no ellipsis while the title left most of the row free. The note takes the room a short title leaves (up to
+        // ~55 % of the row); a long title keeps at least the old share, and what still doesn't fit ends in "…".
+        let cap: CGFloat = isAnswer ? 240 : 150
+        let free = bounds.width - 14 - 40 - 10 - titleLabel.fittingSize.width - 16
+        let room = max(cap, min(free, bounds.width * 0.55))
+        let subtitleWidth = min(room, subtitleLabel.fittingSize.width)
         subtitleLabel.frame = NSRect(x: bounds.width - subtitleWidth - 14, y: (h - subtitleLabel.fittingSize.height) / 2,
                                      width: subtitleWidth, height: subtitleLabel.fittingSize.height)
         titleLabel.frame = NSRect(x: 40, y: (h - titleLabel.fittingSize.height) / 2,

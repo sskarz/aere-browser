@@ -206,6 +206,31 @@ extension AgentPaneE2ETests {
 
     // MARK: "@agent" in the Command Bar
 
+    /// (Play-test 2026-12-13) The near row's note was cut to "New chat · Claude Code · d" (150 pt cap, no ellipsis):
+    /// the hint, the row's whole point, never showed. In a 600-pt bar the note fits beside a short task.
+    func testMisspelledAtAgentHintIsNotClipped() {
+        let rows = CommandBarSuggestion.suggestions(for: "@cluade write a haiku", entries: [], spaces: [], history: [],
+                                                    searchTemplate: "https://duckduckgo.com/?q=%s")
+        guard let near = rows.first(where: { $0.kind == .agentThread }) else { return XCTFail("No agent row: \(rows.map(\.title))") }
+        let row = CommandBarRowView(index: 1)
+        row.frame = NSRect(x: 0, y: 0, width: 584, height: 44)
+        row.configure(near, selected: false)
+        row.layoutSubtreeIfNeeded()
+        row.layout()
+        let note = row.subtitleLabel
+        XCTAssertGreaterThanOrEqual(note.frame.width + 0.5, note.fittingSize.width, "\(note.stringValue) is clipped")
+        XCTAssertEqual(note.lineBreakMode, .byTruncatingTail, "A note that still doesn't fit ends in an ellipsis")
+        XCTAssertGreaterThan(note.frame.minX, 40 + 10, "The note leaves the title its room")
+
+        // A long title keeps its room: the note goes back to its usual share and truncates.
+        let long = CommandBarSuggestion(kind: .agentThread, title: String(repeating: "write a very long task ", count: 6),
+                                        subtitle: near.subtitle, action: near.action)
+        row.configure(long, selected: false)
+        row.layout()
+        XCTAssertLessThanOrEqual(note.frame.width, 584 * 0.55 + 0.5)
+        XCTAssertGreaterThanOrEqual(note.frame.width, min(150, note.fittingSize.width) - 0.5)
+    }
+
     /// (Play-test, beta 25) A misspelled @agent offers the agent it was meant for, right under the search row (Return
     /// keeps searching); ordinary "@words" get no agent row.
     func testMisspelledAtAgentOffersTheAgentUnderTheSearch() {
