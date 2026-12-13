@@ -96,6 +96,8 @@ built" below.
   #965), so it never flashes "Exit Picture in Picture".
 - Seeks clamp to the seekable window whenever there is one, so a live player reporting a large finite duration
   can't be skipped past its live edge.
+- `skip` / `seekTo` report the new position at once: a paused video in a background tab doesn't finish its seek
+  (no `seeked`) until it is shown, so the card kept the old time (found by the E2E run).
 - A timeline seek is shown until the page reports after it (no jump back); a buffering element reports rate 0 (the
   elapsed time and Now Playing stop moving); the card's clock skips work while the sidebar is hidden and stops when
   the card goes away.

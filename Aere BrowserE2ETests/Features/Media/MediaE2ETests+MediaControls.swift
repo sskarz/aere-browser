@@ -103,7 +103,7 @@ extension MediaE2ETests {
             let forward = await self.waitUntilAsync(timeout: 5) { abs(await self.mc_time(wv) - 15) < 0.3 }
             XCTAssertTrue(forward, "Skip forward moves 10 s")
             let label = await self.waitUntil { card.elapsedLabel.stringValue == "0:15" }
-            XCTAssertTrue(label, "Elapsed follows the seek: \(card.elapsedLabel.stringValue)")
+            XCTAssertTrue(label, "Elapsed follows the seek: \(card.elapsedLabel.stringValue); tab \(String(describing: video.state.media)); card item \(String(describing: browser.mediaItemID == video.id))")
             XCTAssertEqual(card.remainingLabel.stringValue, "-0:15")
             self.mc_click(card.skipBackButton, in: window)
             self.mc_click(card.skipBackButton, in: window)

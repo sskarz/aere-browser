@@ -416,6 +416,9 @@ nonisolated enum AerePageScript {
           const next = seekTarget(el, (isFinite(el.currentTime) ? el.currentTime : 0) + Number(delta));
           if (next === null) { return 'unseekable'; }
           el.currentTime = next;
+          // Report the new position now: 'seeked' waits for the seek to finish, which a page in a background tab
+          // may not do until it is shown.
+          report(true);
           return next;
         },
         seekTo(seconds, only) {
@@ -424,6 +427,9 @@ nonisolated enum AerePageScript {
           const next = seekTarget(el, Number(seconds));
           if (next === null) { return 'unseekable'; }
           el.currentTime = next;
+          // Report the new position now: 'seeked' waits for the seek to finish, which a page in a background tab
+          // may not do until it is shown.
+          report(true);
           return next;
         },
         setMuted(muted) {
