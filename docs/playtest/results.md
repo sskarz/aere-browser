@@ -119,7 +119,7 @@ Status legend:
 |---|---|---|
 | K1–K3, K5 | COVERED | |
 | K6 | FIXED (#62) | Menus with no window |
-| K4 | GAP | Re-import duplicates Spaces and bookmarks; documented as the owner's call |
+| K4 | BUILT (this PR) | The owner decided to dedupe. Re-import reuses "From <browser>" and same-named folders, skips the same address in the same folder, reuses Spaces it made (even renamed) and never doubles history. The summary says "Already here: …" |
 | Edge VoiceOver, ultrawide | NEEDS-REAL-INPUT | |
 
 ## NEEDS-REAL-INPUT (for a person or computer use)

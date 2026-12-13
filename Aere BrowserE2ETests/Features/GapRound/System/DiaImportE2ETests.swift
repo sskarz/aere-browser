@@ -140,11 +140,12 @@ final class DiaImportE2ETests: AereE2ETestCase {
         XCTAssertTrue(workspace.items.values.filter { $0.spaceID == space.id }.allSatisfy { $0.tab == nil || $0.tab?.isLoaded == false },
                       "Imported tabs are not loaded")
 
-        // Pressing Import again behaves like every other browser: history merges by address, Space names stay unique.
+        // Pressing Import again behaves like every other browser (K4): nothing is added, the Space is reused and history
+        // merges by address.
         press("aere.onboarding.browser.dia", in: window)
         press("aere.onboarding.importButton", in: window)
         let second = await waitForImport(controller)
-        XCTAssertTrue(second.hasPrefix("Imported 1 Space"), second)
+        XCTAssertEqual(second, "Nothing new to import from Dia. Already here: 1 Space, 2 pinned tabs, 4 bookmarks and 4 history entries.")
         let names = workspace.spaces.map(\.name)
         XCTAssertEqual(names.filter { $0 == "Dia tabs" }.count, 1, "The first Space keeps its name: \(names)")
         XCTAssertEqual(Set(names).count, names.count, "Space names stay unique after a second import: \(names)")

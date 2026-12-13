@@ -93,6 +93,6 @@ Attacks that held (no change needed): every truncation of a valid mozLz4 file, d
 
 Behaviour to know (not changed, owner's call):
 - A profile folder that is a symlink pointing outside the Zen folder is followed (the link is the user's own; `Path` itself can never leave the folder; only fixed file names are read, as copies).
-- Importing the same browser twice is not deduplicated for Spaces and bookmarks: Spaces get a numbered name ("Research 2") and the folder becomes "From Zen 2". History merges by address (no duplicates). A relaunch keeps every Space and pinned tab exactly once.
+- (Changed 2026-12-13, K4: the owner decided to dedupe.) Importing the same browser twice adds nothing the second time. The Zen Spaces are reused, their pinned tabs and the "From Zen" folder dedupe by address, and history merges by address. The summary reads "Nothing new to import from Zen. Already here: …". This still holds after a relaunch (`testImportRunsAreIdempotentSurviveClosingOnboardingAndIgnoreASecondPress`). Rules: `docs/features/onboarding.md` §4 "Importing again"; Chrome / Arc cases: `ImportersE2ETests.testImportingAgainSkipsWhatIsAlreadyHere`.
 - The tile name is drawn at 13 pt without truncation; all ten English names fit with room to spare, a long localized name would need a shrink or tail truncation (names are not localized today).
 - An unreadable `zen-sessions.jsonlz4` (permissions) is a "Zen's workspaces" note, not a Full Disk Access card, because places.sqlite already imported.

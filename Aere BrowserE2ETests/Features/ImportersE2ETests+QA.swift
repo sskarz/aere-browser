@@ -434,14 +434,18 @@ extension ImportersE2ETests {
         press("aere.onboarding.importButton", in: window)
         let first = await waitForImport(controller)
         XCTAssertEqual(first, "Imported 2 Spaces with 5 pinned tabs, 3 bookmarks and 2 history entries from Zen.")
-        // A second press while idle imports again: Spaces and the folder get new names, history merges by address.
+        // (K4) A second press while idle adds nothing: the Spaces, their pinned tabs, the "From Zen" folder and the
+        // history are all already here.
+        let workspace = try XCTUnwrap(AereAppController.shared.workspace)
+        let spacesBefore = workspace.spaces.count
+        let pinnedBefore = workspace.items.values.filter { $0.section == .pinned }.count
         press("aere.onboarding.importButton", in: window)
         let second = await waitForImport(controller)
-        XCTAssertTrue(second.hasPrefix("Imported 2 Spaces"), second)
-        let workspace = try XCTUnwrap(AereAppController.shared.workspace)
+        XCTAssertEqual(second, "Nothing new to import from Zen. Already here: 2 Spaces, 5 pinned tabs, 3 bookmarks and 2 history entries.")
         let names = workspace.spaces.map(\.name)
-        XCTAssertEqual(names.filter { $0 == "Research" }.count, 1)
-        XCTAssertEqual(Set(names).count, names.count, "Space names stay unique after a second import: \(names)")
+        XCTAssertEqual(names.filter { $0.hasPrefix("Research") }.count, 1, "\(names)")
+        XCTAssertEqual(workspace.spaces.count, spacesBefore)
+        XCTAssertEqual(workspace.items.values.filter { $0.section == .pinned }.count, pinnedBefore)
         let store = try XCTUnwrap(AereAppController.shared.store)
         let hits = await store.searchHistory(profileID: controller.targetSpace.profileID, text: "echidna", limit: 10)
         XCTAssertEqual(hits.count, 1, "History is merged by address, never doubled")
@@ -456,6 +460,17 @@ extension ImportersE2ETests {
         XCTAssertTrue(reloaded, "Imported Spaces persisted")
         let after = try XCTUnwrap(AereAppController.shared.workspace)
         XCTAssertEqual(after.items.values.filter { $0.section == .pinned }.count, pinnedCount, "no duplicates after relaunch")
+
+        // (K4) Where the Spaces came from survives the relaunch: a third import still finds them.
+        let again = try launchOnboarding(storageID: storage, scene: "import", extraArguments: [home.launchArgument])
+        _ = await waitForDetection(again)
+        settle(again)
+        press("aere.onboarding.importButton", in: try onboardingWindow(again))
+        let third = await waitForImport(again)
+        XCTAssertTrue(third.hasPrefix("Nothing new to import from Zen."), third)
+        let final = try XCTUnwrap(AereAppController.shared.workspace)
+        XCTAssertEqual(final.spaces.count, spaceCount)
+        XCTAssertEqual(final.items.values.filter { $0.section == .pinned }.count, pinnedCount)
     }
 
     func partClosingOnboardingMidImportAppliesNothingAndDoesNotCrash() async throws {

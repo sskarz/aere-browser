@@ -165,7 +165,7 @@ Rules for every tester
 | K1 | Open every Settings tab; change every control; relaunch | Each persists; labels plain-language; fits the window (no clipping) in Light and Dark |
 | K2 | Settings ▸ Shortcuts: rebind, conflict swap, unbind, reset | Menu bar follows; refuses ⌘Q etc. |
 | K3 | Replay Onboarding end to end (incl. agents step) | Each step works; skip works; agent set-up auto-installs safely |
-| K4 | Import from another browser (Safari/Chrome/Arc/Firefox/Zen if present) | Imports bookmarks/history; no duplicates on re-import |
+| K4 | Import from another browser (Safari/Chrome/Arc/Firefox/Zen if present), then import the same browser again | Imports bookmarks/history/Spaces. The second time it adds nothing and says "Nothing new to import from …. Already here: …". A bookmark removed in Aere comes back; renamed imported Spaces are reused |
 | K5 | Check for Updates / Preview Update Card | Card shows; no false update |
 | K6 | Every main-menu item once | Does something sensible, enabled state correct |
 | Edge | Settings window on ultrawide and a small window; VoiceOver labels on main controls; keyboard-only navigation of Settings | Usable |
