@@ -57,6 +57,49 @@ nonisolated enum ScribbleGlyph: String {
         return path
     }
 
+    /// The seed the sidebar's Agent button draws its nib with (`ScribbleIconButton` seeds from its identifier).
+    static var agentMarkSeed: Int { AereTheme.seed(for: "aere.agentPaneButton") }
+
+    /// (2026-12-13, owner: "the ask button doesn't match the branding of the AI button ... they should share the same
+    /// asset") Aere's agent mark as inline SVG markup for page UI (the selection popup's Ask button). It is built from
+    /// the very paths the sidebar's Agent button draws (`.agent` + `agentTip(in:)`, same seed, same stroke weight for
+    /// its size), so there is one nib to change. The ink part strokes `currentColor`; the tip has class `tip` so the
+    /// page CSS can fill it with the accent for light and dark. Double quotes only (it sits in a single-quoted JS string).
+    static func agentMarkSVG() -> String {
+        // The sidebar draws the glyph in a 24 pt box (a 28 pt button inset by 2) with a 1.6 pt stroke: 30 units here.
+        let box = CGRect(x: 0, y: 0, width: 30, height: 30)
+        let stroke = 1.6 * 30 / 24
+        let ink = svgPathData(ScribbleGlyph.agent.path(in: box, seed: agentMarkSeed))
+        let tip = svgPathData(agentTip(in: box))
+        // Cropped to the nib (about 11 × 18 units) so it reads at text size.
+        return "<svg class=\"nib\" viewBox=\"5 5 20 20\" aria-hidden=\"true\" width=\"15\" height=\"15\">"
+            + "<path d=\"\(ink)\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"\(stroke)\" "
+            + "stroke-linecap=\"round\" stroke-linejoin=\"round\"/>"
+            + "<path class=\"tip\" d=\"\(tip)\"/></svg>"
+    }
+
+    /// A `CGPath` as SVG path data (`d`), two decimals, locale-independent.
+    static func svgPathData(_ path: CGPath) -> String {
+        func n(_ v: CGFloat) -> String {
+            let s = String(format: "%.2f", Double(v))
+            return s == "-0.00" ? "0.00" : s
+        }
+        func pt(_ p: CGPoint) -> String { "\(n(p.x)) \(n(p.y))" }
+        var parts: [String] = []
+        path.applyWithBlock { element in
+            let e = element.pointee
+            switch e.type {
+            case .moveToPoint: parts.append("M\(pt(e.points[0]))")
+            case .addLineToPoint: parts.append("L\(pt(e.points[0]))")
+            case .addQuadCurveToPoint: parts.append("Q\(pt(e.points[0])) \(pt(e.points[1]))")
+            case .addCurveToPoint: parts.append("C\(pt(e.points[0])) \(pt(e.points[1])) \(pt(e.points[2]))")
+            case .closeSubpath: parts.append("Z")
+            @unknown default: break
+            }
+        }
+        return parts.joined(separator: " ")
+    }
+
     /// The glyph's path inside `rect` (y-down).
     func path(in rect: CGRect, seed: Int) -> CGPath {
         let path = CGMutablePath()

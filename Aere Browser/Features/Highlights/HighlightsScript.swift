@@ -34,7 +34,12 @@ enum HighlightsScript {
             .replacingOccurrences(of: "__COLOURS__", with: colours)
             .replacingOccurrences(of: "__MAX_TEXT__", with: String(HighlightLimits.maxTextLength))
             .replacingOccurrences(of: "__CONTEXT__", with: String(HighlightLimits.contextLength))
+            .replacingOccurrences(of: "__AGENT_MARK__", with: ScribbleGlyph.agentMarkSVG())
+            .replacingOccurrences(of: "__ACCENT__", with: cssHex(AereTheme.Swatch.accent.hex(dark: false)))
+            .replacingOccurrences(of: "__ACCENT_DARK__", with: cssHex(AereTheme.Swatch.accent.hex(dark: true)))
     }
+
+    private static func cssHex(_ value: UInt32) -> String { String(format: "#%06x", value) }
 
     private static let script = #"""
 (() => {
@@ -454,7 +459,8 @@ enum HighlightsScript {
         font: 600 12px -apple-system, system-ui, sans-serif; cursor: pointer; border-radius: 6px; }
       .agent:hover { background: rgba(127,127,127,0.18); }
       .agent svg { width: 15px; height: 15px; }
-      @media (prefers-color-scheme: dark) { .bar { background: #1d1d1b; color: #f2f0e8; border-color: #f2f0e8; box-shadow: 3px 3px 0 0 rgba(242,240,232,0.4); } .dot { border-color: #f2f0e8; } }`;
+      .agent .tip { fill: __ACCENT__; }
+      @media (prefers-color-scheme: dark) { .bar { background: #1d1d1b; color: #f2f0e8; border-color: #f2f0e8; box-shadow: 3px 3px 0 0 rgba(242,240,232,0.4); } .dot { border-color: #f2f0e8; } .agent .tip { fill: __ACCENT_DARK__; } }`;
 
   function ensureTools() {
     if (tools && tools.host.isConnected) { return tools; }
@@ -490,11 +496,10 @@ enum HighlightsScript {
     agent.setAttribute('data-agent', '1');
     agent.setAttribute('aria-label', 'Ask your agent about this');
     agent.title = 'Ask your agent about this';
-    const bubble = document.createElement('span');
-    bubble.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true" width="15" height="15">'
-      + '<path d="M3 3.2 C 6 2.6, 10 2.6, 13.2 3.3 C 13.8 6, 13.7 8.2, 13 10.2 C 10.5 10.8, 8 10.8, 6.2 10.6 L 3.6 13 L 4.2 10.4 C 3 10.2, 2.6 9.8, 2.6 9.2 C 2.4 7.2, 2.5 5.2, 3 3.2 Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>'
-      + '<path d="M8 4.6 L 8.6 6.2 L 10.2 6.8 L 8.6 7.4 L 8 9 L 7.4 7.4 L 5.8 6.8 L 7.4 6.2 Z" fill="#c92a2a"/></svg>';
-    agent.appendChild(bubble.firstChild);
+    // (2026-12-13) Aere's agent mark: the same pen nib as the sidebar's Agent button (`ScribbleGlyph.agentMarkSVG`).
+    const nib = document.createElement('span');
+    nib.innerHTML = '__AGENT_MARK__';
+    agent.appendChild(nib.firstChild);
     const word = document.createElement('span');
     word.textContent = 'Ask';
     agent.appendChild(word);
