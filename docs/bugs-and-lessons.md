@@ -5048,3 +5048,15 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
   and anything that says "address" (a scheme, `www.`, a path, a port) opens as before. Lesson: "looks like a host" needs a
   list of what hosts can be, not a character test; when a real TLD collides with a common file type, decide by what the
   person most likely meant and keep the other reading one key away. Tests: `CommandBarCommandsE2ETests+AddressBar.swift`.
+
+### Project Spaces: a "Needs you" pill with nothing behind it (2026-12-13, #1960)
+
+- **#1960 A new Project Space (with a Lead, no threads) showed a "Needs you" pill whose menu only said nothing needed
+  you.** The count was right (0: an idle Lead or one with no threads isn't in the inbox); the view was the bug.
+  `ProjectSectionView` always showed the inbox button and only changed its label and style with the count, so a zero
+  state read as "something needs you" and led to an empty menu. Fix: the pill shows only while the count is above 0
+  ("Needs you · N" in the red accent), fades in and out with `AereMotion` (`.sidebarRows`), and sits in the header row
+  so nothing below moves; Mute was already in the Space's menu, so hiding the pill hides nothing else. Lesson: a
+  status badge whose zero state still looks like a call to action is a false alarm; hide it at zero, and keep any
+  setting it carried reachable from somewhere that's always there. Tests:
+  `AgentPaneE2ETests+ProjectSpaces.swift` `testTheNeedsYouPillShowsOnlyWhileSomethingWaits`.

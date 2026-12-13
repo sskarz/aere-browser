@@ -97,6 +97,7 @@ Status legend:
 | H8 | FIXED (#63) | |
 | Edge quit with running chats, timeouts, close while writing, Lead queue | FIXED (#63) | |
 | H4 live agents | NEEDS-REAL-INPUT | |
+| H9 Needs you pill on a new project (beta 25) | BUILT (this PR) | The pill shows only while something waits ("Needs you · N", red), fades in and out; Mute stays in the Space menu |
 
 ### I. Privacy, security
 
