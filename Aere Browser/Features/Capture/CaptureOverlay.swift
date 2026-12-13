@@ -281,8 +281,9 @@ final class CaptureOverlayView: ScribbleDrawnView {
             guard !["page", "window"].contains(previous.label) else { return false }
             // A part of the window (a tab row, a button) holds against the window's bigger parts around it (its section,
             // the sidebar) in the gaps between rows, so the outline doesn't swing out to the section and back at every
-            // gap. A page part or another row under the pointer replaces it.
-            guard chain.parts.indices.contains(base) else { return true }
+            // gap. A page part, another row, or bare page under the pointer replaces it (a click on bare page keeps
+            // picking).
+            guard chain.parts.indices.contains(base) else { return false }
             let next = chain.parts[base]
             return next.isWindow && !sameBox(next.frame, previous.frame)
                 && next.frame.insetBy(dx: -1, dy: -1).contains(previous.frame)
@@ -340,6 +341,8 @@ final class CaptureOverlayView: ScribbleDrawnView {
         isDragging = true
         selection = CGRect(origin: anchor!, size: .zero)
         selectionView.setAccessibilityValue("")
+        // The hint goes and the outline may now reach past the page.
+        redrawOutline()
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -365,6 +368,7 @@ final class CaptureOverlayView: ScribbleDrawnView {
             self.selection = nil
             selectionView.setAccessibilityValue("")
             outlineChanged()
+            redrawOutline()
             // A click (the pointer barely moved): the part under it. A thin drag: start over.
             if let anchor, hypot(selection.width, selection.height) < min { clickPart(at: anchor) }
             return
@@ -498,8 +502,8 @@ final class CaptureOverlayView: ScribbleDrawnView {
         }
         // (Nightly review) Hovering inside the same part: nothing to redraw, and a glide already on its way there goes on
         // (starting it again each mouse move made it lag behind).
-        if let glide, Self.sameBox(glide.to, goal) { return }
-        if glide == nil, !selectionView.isHidden, let shownRect, Self.sameBox(shownRect, goal) { return }
+        if let glide, Self.sameBox(glide.to, goal) { return redrawOutline() }
+        if glide == nil, !selectionView.isHidden, let shownRect, Self.sameBox(shownRect, goal) { return redrawOutline() }
         selectionView.setAccessibilityValue(Self.value(of: goal))
         selectionView.isHidden = false
         if let from = shownRect, !Self.sameBox(from, goal), let plan = AereMotion.plan(.captureSnap, window: window), !plan.reduced {
@@ -578,6 +582,8 @@ final class CaptureOverlayView: ScribbleDrawnView {
     struct Painted: Equatable {
         var outline: NSRect?
         var sizeTag: NSRect?
+        /// The size tag's text ("412 × 260"): it can change while its box doesn't.
+        var sizeText: String?
         var hint: NSRect?
     }
 
@@ -590,7 +596,9 @@ final class CaptureOverlayView: ScribbleDrawnView {
         var result = Painted(outline: outline)
         if !isDragging, selection == nil { result.hint = Self.hintBox(within: page, avoiding: outline) }
         if let outline, let whole = shownRectInView {
-            result.sizeTag = Self.sizeTag(for: whole, visible: outline, within: bounds).box
+            let tag = Self.sizeTag(for: whole, visible: outline, within: bounds)
+            result.sizeTag = tag.box
+            result.sizeText = tag.text.string
         }
         return result
     }

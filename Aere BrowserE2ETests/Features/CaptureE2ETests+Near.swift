@@ -131,13 +131,24 @@ extension CaptureE2ETests {
             overlay.hover(at: overlay.convert(NSPoint(x: rowRect.midX, y: rowRect.midY), from: root))
             let held = try XCTUnwrap(overlay.snapped, "The tab row is outlined")
             XCTAssertEqual(held.label, "tabRow")
-            for dy: CGFloat in [-3, 3] {
+            // Past each edge, the first point where only something around the row (its section, the sidebar) is under the
+            // pointer: the gap. The row stays outlined there.
+            let rowInOverlay = overlay.convert(rowRect, from: root)
+            for direction: CGFloat in [-1, 1] {
                 overlay.hover(at: overlay.convert(NSPoint(x: rowRect.midX, y: rowRect.midY), from: root))
-                let edge = dy < 0 ? rowRect.minY + dy : rowRect.maxY + dy
-                overlay.hover(at: overlay.convert(NSPoint(x: rowRect.midX, y: edge), from: root))
-                let now = try XCTUnwrap(overlay.snapped, "Something stays outlined \(dy) pt past the row")
-                let around = now.frame.insetBy(dx: -1, dy: -1).contains(held.frame) && !CaptureOverlayView.sameBox(now.frame, held.frame)
-                XCTAssertFalse(around, "\(dy) pt past the row's edge: the row (or what is under the pointer), never its section: \(now.label)")
+                var gap: NSPoint?
+                for step in 1...Int(CaptureOverlayView.stickiness) - 1 {
+                    let y = direction < 0 ? rowRect.minY - CGFloat(step) : rowRect.maxY + CGFloat(step)
+                    let point = overlay.convert(NSPoint(x: rowRect.midX, y: y), from: root)
+                    guard let first = overlay.findWindowParts?(point).first else { break }
+                    if CaptureOverlayView.sameBox(first.rect, rowInOverlay) { continue }
+                    if first.rect.insetBy(dx: -1, dy: -1).contains(rowInOverlay) { gap = point }
+                    break
+                }
+                guard let gap else { continue }
+                overlay.hover(at: gap)
+                let now = try XCTUnwrap(overlay.snapped, "Something stays outlined in the gap past the row")
+                XCTAssertTrue(CaptureOverlayView.sameBox(now.frame, held.frame), "In the gap past the row: the row holds, not \(now.label)")
             }
         }
         partWindowPartsHoldOnlyInTheirGaps()
@@ -192,19 +203,21 @@ extension CaptureE2ETests {
             let rect = CGRect(x: x, y: y, width: w, height: h)
             return CaptureSnap(frame: rect, visible: rect, scroll: .zero, isPinned: window, label: label, isWindow: window)
         }
-        let row = part(10, 100, 200, 30, "tabRow")
-        let next = part(10, 136, 200, 30, "tabRow")
-        let section = part(0, 80, 220, 400, "today")
+        // Page points: the sidebar is left of the page (negative x).
+        let row = part(-230, 100, 200, 30, "tabRow")
+        let next = part(-230, 136, 200, 30, "tabRow")
+        let section = part(-240, 80, 220, 400, "today")
         let sidebar = part(-240, 0, 240, 800, "sidebar")
         let whole = part(-240, 0, 1240, 800, "window")
-        let gap = CGPoint(x: 100, y: 133)
+        let gap = CGPoint(x: -130, y: 133)
         let sticks = CaptureOverlayView.sticks
         XCTAssertTrue(sticks(row, CaptureSnapChain(parts: [section, sidebar, whole]), 0, gap), "In the gap: the row holds")
         XCTAssertTrue(sticks(row, CaptureSnapChain(parts: [sidebar, whole]), 0, gap), "Against the sidebar too")
         XCTAssertFalse(sticks(row, CaptureSnapChain(parts: [next, section, whole]), 0, gap), "Another row under the pointer wins")
-        XCTAssertFalse(sticks(row, CaptureSnapChain(parts: [section, whole]), 0, CGPoint(x: 100, y: 160)), "Past stickiness: the section")
-        XCTAssertFalse(sticks(row, CaptureSnapChain(parts: [part(0, 120, 50, 50, "div", window: false)]), 0, gap), "A page part wins")
-        XCTAssertFalse(sticks(row, CaptureSnapChain(parts: [row, section]), 0, CGPoint(x: 100, y: 110)), "The same row: a new chain")
+        XCTAssertFalse(sticks(row, CaptureSnapChain(parts: [section, whole]), 0, CGPoint(x: -130, y: 160)), "Past stickiness: the section")
+        XCTAssertFalse(sticks(row, CaptureSnapChain(parts: [part(-40, 120, 50, 50, "div", window: false)]), 0, gap), "A page part wins")
+        XCTAssertFalse(sticks(row, CaptureSnapChain(parts: [whole], startsBare: true), -1, gap), "Bare page: nothing holds")
+        XCTAssertFalse(sticks(row, CaptureSnapChain(parts: [row, section]), 0, CGPoint(x: -130, y: 110)), "The same row: a new chain")
         let page = part(0, 0, 1000, 800, "page")
         XCTAssertFalse(sticks(page, CaptureSnapChain(parts: [whole]), 0, CGPoint(x: 10, y: 10)), "The page as shown never holds")
         XCTAssertFalse(sticks(whole, CaptureSnapChain(parts: [row, whole]), 0, gap), "The whole window never holds")
