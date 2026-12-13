@@ -198,6 +198,7 @@ Three ways to spend less time waiting, measured on the Mac mini (M-series, 16 GB
 | Whole suite, 1 worker (the old way) | 44 min 50 s | 2 one-offs | 1.5 GB |
 | Whole suite, `--workers 2` | 24 min 1 s | 8 (7 from a shared pointer / screen, 1 known fixture timeout) | 1.5 GB |
 | Whole suite, `--workers 3` | 16 min 24 s | 4 (all from a shared pointer) | 1.4 GB |
+| Whole suite, `--workers 3` + solo pass (after the review fixes) | 17 min 50 s | 2, both passed alone (one is now in `tools/e2e-solo.txt`) | 1.1 GB |
 | `--build-only`, clean (warm package cache) | 54 s | | |
 | `--build-only`, nothing changed | 6 s | | |
 

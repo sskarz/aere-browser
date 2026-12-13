@@ -9,3 +9,6 @@ MediaE2ETests/testMiniplayerQAVideoElementChangesWhilePresented
 MediaE2ETests/testMiniplayerScribbleHoverHUDAndPlaybackControls
 MediaE2ETests/testVideoFullscreenStaysInFullscreen
 ListenToPageE2ETests/testQAReaderCardOnAnotherTabReopenAndPlayerFollowsTheCard
+# 2026-12-12 verification run: watches on-screen window frames during an animation; failed once with 3 workers
+# ("A frame between the old and new size was on screen"), passed alone.
+SettingsTabsE2ETests/testSwitchingResizesTheWindowAnimatedOrInstantUnderReduceMotion
