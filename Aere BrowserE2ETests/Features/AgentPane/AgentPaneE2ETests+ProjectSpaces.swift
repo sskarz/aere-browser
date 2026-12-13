@@ -206,6 +206,47 @@ extension AgentPaneE2ETests {
 
     // MARK: "@agent" in the Command Bar
 
+    /// (Play-test, beta 25) A misspelled @agent offers the agent it was meant for, right under the search row (Return
+    /// keeps searching); ordinary "@words" get no agent row.
+    func testMisspelledAtAgentOffersTheAgentUnderTheSearch() {
+        let template = "https://duckduckgo.com/?q=%s"
+        let rows = CommandBarSuggestion.suggestions(for: "@cluade write a haiku", entries: [], spaces: [], history: [],
+                                                    searchTemplate: template)
+        XCTAssertEqual(rows.first?.kind, .search, "Return still searches")
+        XCTAssertEqual(rows.dropFirst().first?.kind, .agentThread)
+        XCTAssertEqual(rows.dropFirst().first?.action, .startThread(.claude, task: "write a haiku"))
+        XCTAssertTrue(rows.dropFirst().first?.subtitle.contains("did you mean @claude?") == true, rows.map(\.subtitle).description)
+        XCTAssertEqual(AgentThreadCommand.nearRows(for: "@codx", inProject: true).first?.action, .startThread(.codex, task: ""))
+        XCTAssertEqual(AgentThreadCommand.nearRows(for: "@copliot fix it", inProject: false).first?.action, .startThread(.copilot, task: "fix it"))
+        for text in ["@media query", "@claudia hello", "@xyz", "@cc", "github.com", "@antigravityyyy"] {
+            XCTAssertTrue(AgentThreadCommand.nearRows(for: text, inProject: true).isEmpty, text)
+            let plain = CommandBarSuggestion.suggestions(for: text, entries: [], spaces: [], history: [], searchTemplate: template)
+            XCTAssertFalse(plain.contains { $0.kind == .agentThread }, text)
+        }
+        XCTAssertEqual(AgentThreadCommand.editDistance("cluade", "claude"), 1)
+        XCTAssertEqual(AgentThreadCommand.editDistance("claudia", "claude"), 2)
+    }
+
+    /// (Play-test, beta 25) Two chats in a narrow pane both show (titles cut shorter) instead of "+1 more"; with many,
+    /// "+N more" still takes the rest.
+    func testTwoChatsInANarrowPaneBothShow() {
+        let strip = AgentPaneChatStrip(frame: NSRect(x: 0, y: 0, width: 300, height: AgentPaneChatStrip.height))
+        let ready = AgentPaneChatStatus(kind: .ready, line: "Ready")
+        func model(_ title: String, selected: Bool) -> AgentPaneChatChipModel {
+            AgentPaneChatChipModel(kind: .claude, title: title, status: ready, isSelected: selected, detail: nil)
+        }
+        strip.show([model("Fix the Safari export button for real this time", selected: true),
+                    model("Rewrite the Settings copy so people get it", selected: false)])
+        strip.layoutSubtreeIfNeeded()
+        XCTAssertEqual(strip.visibleCount, 2)
+        XCTAssertTrue(strip.moreButton.isHidden)
+        XCTAssertTrue(strip.chips.allSatisfy { !$0.isHidden && $0.frame.maxX <= 300.5 })
+        strip.show((0..<6).map { model("A long chat name number \($0)", selected: $0 == 0) })
+        strip.layoutSubtreeIfNeeded()
+        XCTAssertLessThan(strip.visibleCount, 6)
+        XCTAssertFalse(strip.moreButton.isHidden)
+    }
+
     func testAtAgentRowsInTheCommandBar() {
         XCTAssertNil(AgentThreadCommand.rows(for: "github.com", inProject: true))
         XCTAssertNil(AgentThreadCommand.rows(for: "@media queries", inProject: true), "no agent is called that")
