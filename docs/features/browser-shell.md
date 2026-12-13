@@ -150,7 +150,17 @@ This is how AppKit views bind to `@Observable` state without SwiftUI and without
 | An opaque scheme: `mailto:`, `tel:`, `about:`, `data:`, `javascript:` … | As typed. |
 | `localhost[:port]`, IPv4, `[ipv6]` | `http://` prefixed. |
 | `host.tld[/…]` with an alphabetic TLD of 2+ letters, no spaces | `https://` prefixed. |
+| (2026-12-13) A bare `name.word` (no path, port, query, fragment or `www.`) whose last word isn't a real top-level domain (`node.js`, `notes.txt`, `foo.unknownword`) | `nil` (search); `searchFirstAddress(from:)` gives `https://name.word` for an "Open" row under the search. |
+| (2026-12-13) The same, ending in a TLD that is mostly a file type: `.md` `.py` `.rs` `.sh` `.zip` `.mov` `.java` (`readme.md`, `setup.py`) | Search first, "Open" one row down (lower-case: `README.MD` → `https://readme.md`); a visited site of that exact name opens first (History's top site; a site it merely starts, `deploy.shop` for `deploy.sh`, doesn't). |
 | Anything else (`swift concurrency`, `foo`) | `nil`, which means search. |
+
+- **Real top-level domain** (`isRealTopLevelDomain`): the public suffix list's ICANN section (the `PublicSuffixList` package, also used by the content blocker converter; linked to the app directly since 2026-12-13), directly or by a wildcard rule (`*.mm`). Names that only mean something locally stay addresses: `localhost`, `test`, `local`, `lan`, `internal`, `intranet`, `corp`, `home`, `private`, `example`, `invalid`. A non-ASCII TLD is left as before (address). `foo.bar` opens: `.bar` is a real TLD.
+- **Why a file-type list on top of the list:** `.md` (Moldova), `.py` (Paraguay), `.rs` (Serbia), `.sh` (Saint Helena), `.zip`, `.mov` and `.java` are real, so the suffix list alone would open `readme.md`. Typed bare they are almost always file names. The list is kept short on purpose: TLDs with many everyday sites (`.pl`, `.ai`, `.so`, `.cc`, `.io`, `.app`, `.dev`) aren't in it, so `allegro.pl`, `x.ai`, `notion.so` open. The cost: a first visit to a real site such as `docs.rs` or `bun.sh` is one ↓ away; after that, History makes it the first row. Anything that says "address" (a scheme, `www.`, a path, a port, a query) opens as before.
+- History arrives a few milliseconds after the keystroke (off the main thread), so a visited `readme.md` becomes the first row only then; Return pressed before that searches.
+- The "Open" row's address goes into `SchemelessAddresses` (http fallback) only when it is chosen, not on every keystroke.
+- The Paper Plane (Little Arc) window's field has no rows: there these words are simply searched.
+- Trade-off: an intranet name on a made-up ending outside the local list (`git.mycorp`) is now searched on Return; it is one ↓ away, or type it with `http://` or a trailing `/`.
+- Search suggestions while typing treat a searched-first word exactly as before (an address: never sent), so a private host like `wiki.myteam` is never sent to the suggestion service just because it's now searched on Return.
 
 - `searchURL(for:template:)` percent-encodes the query: spaces become `+`, and `& + = ? # /` are escaped.
 - The default template is Google. `AERE_SEARCH_URL_TEMPLATE` (must contain `%s`) overrides it; tests point it at the fixture's `/search?q=%s`.

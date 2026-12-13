@@ -136,6 +136,11 @@ Only overrides are stored. A shortcut set back to its defaults removes its entry
 
 **Command Bar**
 - When the typed text is exactly a keyword (trimmed, ignoring case), a row "Search <name> — Press Tab" is added **after** the web-search row, so Return still does what it did. Keywords are whole-text matches, never substrings (as for commands, #139 / #150).
+- (2026-12-13, B5) A keyword, a space and words (`yt cats`) makes the first row "Search YouTube for cats — Site Search", so Return opens that site's search straight away, no Tab (`CommandBarSuggestion.siteSearchRow`). The web search for the whole text is the row under it. Only the first word counts and only as a whole keyword (`ytx cats` is a plain search). Precedence:
+  - A command whose exact title, or exact alias, is the whole text still runs first (`print page` with a `print` keyword is Print, with "Search … for page" under it).
+  - A command the text only matches loosely ("keyword + more words", a prefix) comes **after** the site row: `w write` searches Wikipedia, not New Note. Without a matching site keyword, loose matches still run the command first, as before.
+  - The AI answers about tabs and History never sit above it.
+  - A visited site whose name is the keyword (keyword `github`, github.com visited) is unchanged: `github` alone opens the site first with "Search GitHub — Press Tab" further down; `github cats` searches the site.
 - Tab on an exact keyword (or choosing that row) enters the mode:
   - A paper chip with the site's name (`aere.commandBarSiteChip`) sits before the input.
   - The placeholder becomes "Search <name>" and the field is cleared.
@@ -152,6 +157,8 @@ Only overrides are stored. A shortcut set back to its defaults removes its entry
 - Text that finds a command only as "keyword + more words" still runs it first (deliberate: "air traffic control rules"); the web search is the row right under it. Whether ordinary searches like "canvas login" or "history of rome" should search first instead is left to the owner.
 - Commands never push the address, the web search or a matching open tab off the card: the lowest-ranked command rows give way.
 - "@word" while Agents are off or in a private window: the search row is first and the agent rows sit under it (Return searches instead of "Agents are switched off").
+- (2026-12-13) Page tools as commands: **Reader**, **Find on Page**, **Zoom In**, **Zoom Out**, **Actual Size**, **Web Inspector** (`AppCommand.pageToolCommands`). Each runs exactly what its key runs (`pageToolShortcut` → `perform(_:)`: ⇧⌘R, ⌘F, ⌘+, ⌘−, ⌘0, ⌥⌘I). They are offered only while a web page is in front (not the start page, an Easel, a note or the agent chat; `pageToolIsAvailable`), Reader only when the page has an article, and in private windows too. They are not in the Tools menu. Web Inspector has no setting of its own: every page is inspectable (`WebKitTab` sets `isInspectable`), so it follows the page.
+  - Their names start with everyday words, so they rank differently from other commands: an exact title or alias runs them (`zoom in`, `reader`, `devtools`); a title or alias the text starts counts only once the text goes past its first word (`zoom i`, `find o`, `web i`); "alias + more words" never counts. So `zoom`, `find`, "find flights", "zoom login", "reader digest", "inspector gadget" and "100% cotton" stay searches. (`reader` alone is Reader's exact title, offered only on an article page.)
 
 **Editor** (`SiteSearchEditorView`, `aere.siteSearchEditor`)
 - Title, a hint, and Restore Defaults (`aere.siteSearchEditor.restoreDefaults`).
