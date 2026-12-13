@@ -169,13 +169,19 @@ enum ProjectSpaces {
     /// Where a new thread of the project in `folder` works: its own copy in a git project (unless the person asked for
     /// the folder itself), else right in the folder.
     static func workplace(for folder: URL, ownCopy: Bool = true) async -> AgentChatWorkplace {
-        guard AgentWorkplaceMemory.isFolder(folder.path) else { return .none }
-        // (Play-test) A git project with no commits yet (just `git init`) has nothing to copy: the thread works in the
-        // folder itself rather than stopping at once.
-        if ownCopy, case .project(let root) = await kind(of: folder), !(await AgentWorktrees.hasNoCommitsYet(root)) {
-            return .ownCopy(of: root)
-        }
-        return .sameFolder(folder)
+        await workplaceSaying(for: folder, ownCopy: ownCopy).place
+    }
+
+    /// What a person reads when a thread that would get its own copy works right in the folder instead.
+    static let worksInPlaceNotice = "This folder has no saved versions yet, so this thread works right in it."
+
+    /// `workplace(for:ownCopy:)`, and `worksInPlaceNotice` when a thread meant to have its own copy works right in the
+    /// folder because the git project has no commits yet (just `git init`: nothing to copy). Callers say so plainly.
+    static func workplaceSaying(for folder: URL, ownCopy: Bool = true) async -> (place: AgentChatWorkplace, notice: String?) {
+        guard AgentWorkplaceMemory.isFolder(folder.path) else { return (.none, nil) }
+        guard ownCopy, case .project(let root) = await kind(of: folder) else { return (.sameFolder(folder), nil) }
+        if await AgentWorktrees.hasNoCommitsYet(root) { return (.sameFolder(folder), worksInPlaceNotice) }
+        return (.ownCopy(of: root), nil)
     }
 
     /// "~/GitHub/aere-browser" (the home folder shortened), for the project's header.

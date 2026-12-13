@@ -24,21 +24,23 @@ harness runs; it only organizes chats.
 - **Quieter section**: the Needs you pill shows only when something waits; LEAD and THREADS headings only when
   non-empty; the Lead is a plain "Add a Lead" link ("Want one agent to split the work?").
 - A git project with no commits yet (a fresh `git init`) has nothing to copy, so its threads work in the folder
-  itself instead of stopping.
+  itself instead of stopping, and a notice says so ("This folder has no saved versions yet, so this thread works right
+  in it."); a thread the Lead starts there reports the same in its answer.
 - Not built yet: the optional onboarding step that lists folders agents already worked in.
 
 ## Flip side
 
 - A **Tabs | Agents** switch (`ProjectSideSwitch`, `aere.project.side`) sits at the top of a project Space's sidebar.
-  **⌘J** flips it (View ▸ "Project Tabs or Agents", rebindable; elsewhere ⌘J shows a short notice). The side is
-  remembered per Space (`aere.projects.side`, `ProjectSides`); a Space that becomes a project opens on Agents, and
+  **⌘J** flips it (View ▸ "Show Tabs or Agents", rebindable). The side is
+  remembered per Space (`aere.projects.side`, `ProjectSides`); a new project (or an empty Space made one) opens on Agents, a Space that already has tabs keeps
+  showing them when it becomes a project, and
   a project made before this change (no entry) shows Tabs, so an update never hides anyone's tabs. Outside a project
   ⌘J isn't taken: the key goes on to the page or the text field.
 - **Agents side**: the project section (threads, Lead, inbox) and no tab lists.
 - **Tabs side**: the person's own tabs. Tabs agents opened sit in one virtual **"Agent tabs"** folder ("3 tabs"), collapsed unless an agent tab is selected. Opening an own tab (new tab, ⌘1-9, next/previous, Command Bar
   jump) flips to Tabs.
 - **A thread fills the window** on the Agents side (`ProjectDeskView`, `aere.project.desk`): the chat in the middle
-  and an **"Its tabs"** column on the right. This reuses chat-as-tab without saving that placement; leaving the Agents
+  and an **"Pages it opened"** column on the right. This reuses chat-as-tab without saving that placement; leaving the Agents
   side or the Space puts the view away (chats keep running).
 - **When something needs you** while on Tabs: a red count on the Agents half of the switch and an answer card
   (`aere.project.answerCard`) naming the first item, with a button that opens that thread.

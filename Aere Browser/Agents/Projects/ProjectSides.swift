@@ -29,8 +29,9 @@ enum ProjectSide: String {
 
 @MainActor
 enum ProjectSides {
-    /// [Space id: "tabs" / "agents"]. A Space becoming a project is set to Agents; one with no entry (a project made
-    /// before the switch existed) shows Tabs, so an update never hides the person's tabs. (Review)
+    /// [Space id: "tabs" / "agents"]. A new project, or an empty Space made one, is set to Agents; a Space with tabs of
+    /// its own keeps Tabs; one with no entry (a project made before the switch existed) shows Tabs, so an update never
+    /// hides the person's tabs. (Review)
     static let key = "aere.projects.side"
 
     static func side(of spaceID: UUID) -> ProjectSide {
@@ -46,11 +47,11 @@ enum ProjectSides {
         ProjectSpaces.changed()  // other windows showing this project follow
     }
 
-    /// A Space just became a project: it opens on Agents. Entries of Spaces that are gone are dropped here.
-    static func startOnAgents(_ spaceID: UUID, keeping spaceIDs: Set<UUID>) {
+    /// A Space just became a project: it opens on `side`. Entries of Spaces that are gone are dropped here.
+    static func start(_ spaceID: UUID, on side: ProjectSide, keeping spaceIDs: Set<UUID>) {
         var map = AereSettings.shared.defaults.dictionary(forKey: key) as? [String: String] ?? [:]
         map = map.filter { key, _ in UUID(uuidString: key).map(spaceIDs.contains) ?? false }
-        map[spaceID.uuidString] = ProjectSide.agents.rawValue
+        map[spaceID.uuidString] = side.rawValue
         AereSettings.shared.defaults.set(map, forKey: key)
     }
 
@@ -221,7 +222,7 @@ final class ProjectFirstRunCard: FlippedDrawnView {
     var onStart: ((AgentPaneAgentKind) -> Void)?
     var onSetUp: (() -> Void)?
     private let title = ScribbleLabels.body("Agents can work here now", size: 13.5, swatch: .ink, weight: .bold)
-    private let note = ScribbleLabels.body("Start a thread and give it a job. In a git project each one gets its own copy of the folder, so they don't trip over each other.",
+    private let note = ScribbleLabels.body("Start a thread and give it a job. When the folder keeps saved versions (git), each thread gets its own copy of it, so they don't trip over each other.",
                                            size: 11.5)
     private let hint = ScribbleLabels.body("Or type @claude and a task in the Command Bar.", size: 11)
     private(set) var startButtons: [ScribbleNSButton] = []
@@ -416,13 +417,13 @@ final class ProjectAnswerCard: FlippedDrawnView {
 // MARK: - The desk (Agents side)
 
 /// (Flip side) A thread's chat filling the page card, with the pages its agent opened in a column on the right
-/// ("Its tabs"). A click on one shows that page; the thread's row brings the chat back.
+/// ("Pages it opened"). A click on one shows that page; the thread's row brings the chat back.
 final class ProjectDeskView: FlippedDrawnView {
     var onSelectTab: ((UUID) -> Void)?
     private(set) weak var chatView: NSView?
     private(set) var tabs: [ProjectSectionModel.Tab] = []
     private let column = FlippedView()
-    private let heading = ProjectSectionView.smallCaps("ITS TABS")
+    private let heading = ProjectSectionView.smallCaps("PAGES IT OPENED")
     private let note = ScribbleLabels.body("Click one to see it. They also sit in Agent tabs on the Tabs side.", size: 11)
     private(set) var tabRows: [ProjectTabRowView] = []
 
@@ -435,7 +436,7 @@ final class ProjectDeskView: FlippedDrawnView {
         note.lineBreakMode = .byWordWrapping
         note.maximumNumberOfLines = 3
         note.cell?.wraps = true
-        ScribbleLabels.identify(column, "aere.project.deskTabs", label: "Its tabs")
+        ScribbleLabels.identify(column, "aere.project.deskTabs", label: "Pages it opened")
         [heading, note].forEach(column.addSubview)
         addSubview(column)
     }

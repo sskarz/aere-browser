@@ -27,6 +27,7 @@ extension AgentPaneE2ETests {
         let make = try XCTUnwrap(menu.item(withIdentifier: "aere.menu.makeProject"))
         menu.performActionForItem(at: menu.index(of: make))
         XCTAssertEqual(space.projectFolder, folder)
+        ProjectSides.set(.agents, for: space.id)  // (a Space with tabs keeps its Tabs side when it becomes a project)
         window.layoutIfNeeded()
         let section = controller.rootView.sidebar.projectSection
         XCTAssertFalse(section.isHidden, "a project Space shows its project section")
@@ -93,6 +94,7 @@ extension AgentPaneE2ETests {
         _ = try paneView(controller)
 
         controller.makeProject(projectSpace.id, folder: first)
+        ProjectSides.set(.agents, for: projectSpace.id)  // (a Space with tabs keeps its Tabs side when it becomes a project)
         _ = await waitUntil(timeout: 3) { panes.nextWorkplace.folder == first }
         XCTAssertEqual(panes.nextWorkplace.folder, first, "the open picker shows the new project's folder")
 
@@ -105,6 +107,7 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(panes.nextWorkplace.folder, first, "back in the project Space")
 
         controller.makeProject(projectSpace.id, folder: second)
+        ProjectSides.set(.agents, for: projectSpace.id)  // (a Space with tabs keeps its Tabs side when it becomes a project)
         _ = await waitUntil(timeout: 3) { panes.nextWorkplace.folder == second }
         XCTAssertEqual(panes.nextWorkplace.folder, second, "a changed project folder shows at once")
     }
@@ -122,6 +125,7 @@ extension AgentPaneE2ETests {
         let (controller, window) = try paneWindow()
         let space = controller.currentSpace
         controller.makeProject(space.id, folder: project)
+        ProjectSides.set(.agents, for: space.id)  // (a Space with tabs keeps its Tabs side when it becomes a project)
         addTeardownBlock { MainActor.assumeIsolated { controller.workspace.setProjectFolder(space.id, folder: nil) } }
         XCTAssertTrue(panePressShortcut(in: window))
         let panes = controller.agentPaneController
@@ -156,6 +160,7 @@ extension AgentPaneE2ETests {
         let (controller, window) = try paneWindow()
         let space = controller.currentSpace
         controller.makeProject(space.id, folder: folder)
+        ProjectSides.set(.agents, for: space.id)  // (a Space with tabs keeps its Tabs side when it becomes a project)
         addTeardownBlock { MainActor.assumeIsolated { controller.workspace.setProjectFolder(space.id, folder: nil) } }
         let panes = controller.agentPaneController
         _ = try await paneOpenChat(rig, in: controller, window: window)
@@ -400,6 +405,7 @@ extension AgentPaneE2ETests {
         let (controller, _) = try paneWindow()
         let space = controller.currentSpace
         controller.makeProject(space.id, folder: folder)
+        ProjectSides.set(.agents, for: space.id)  // (a Space with tabs keeps its Tabs side when it becomes a project)
         addTeardownBlock { MainActor.assumeIsolated { controller.workspace.setProjectFolder(space.id, folder: nil) } }
         controller.startAgentThread(.claude, task: "add a --version flag")
         let panes = controller.agentPaneController
