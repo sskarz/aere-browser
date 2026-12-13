@@ -436,9 +436,14 @@ public protocol AgentChatClient: AnyObject, Sendable {
     /// instead of guessing from a quiet moment that the stream is drained. No default (review): a wrapper that forgot
     /// it silently said false. Clients that answer false are drained until the stream goes quiet.
     var sendsTurnEnded: Bool { get }
+    /// (Project Spaces, step 1) The agent program's pid (it leads its own process group), nil before it started or
+    /// for clients without a process. Read for the memory a chat uses.
+    var processIdentifier: Int32? { get }
 }
 
 extension AgentChatClient {
+    public var processIdentifier: Int32? { nil }
+
     /// Clients without settings (test doubles) refuse every change.
     public func setConfigOption(_ id: String, value: String) async throws -> [AgentChatConfigOption] {
         throw AgentChatError.protocolError("This agent has no settings to change.")

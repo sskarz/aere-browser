@@ -189,6 +189,23 @@ final class AgentPaneView: ScribbleDrawnView {
     private(set) var chooserRows: [AgentPaneChooserRow] = []
     /// "Keep going" (the big card's resume button).
     var resumeLastButton: ScribbleNSButton { chooserHero.resumeButton }
+    /// (Project Spaces, step 1) "Work in": the folder the next chat works in, at the top of the picker.
+    let workplacePicker = AgentPaneWorkplacePicker(frame: .zero)
+    /// (Project Spaces, step 1) The chats of this window, under the header (`showsChatStrip`).
+    let chatStrip = AgentPaneChatStrip(frame: .zero)
+    /// (Project Spaces, step 1) Where the chat on screen works ("aere-browser · own copy · aere/claude-3f2a"); a click
+    /// shows the folder in Finder.
+    let workplaceButton = AgentPaneLinkButton(frame: .zero)
+    var showsChatStrip = false { didSet { if showsChatStrip != oldValue { needsLayout = true } } }
+    /// The chat on screen's folder line (nil: no line).
+    var workplaceLine: String? {
+        didSet {
+            guard workplaceLine != oldValue else { return }
+            workplaceButton.title = workplaceLine ?? ""
+            workplaceButton.setAccessibilityValue(workplaceLine ?? "")
+            needsLayout = true
+        }
+    }
     let transcript = AgentPaneTranscriptView(frame: .zero)
     let empty = AgentPaneEmptyView(frame: .zero)
     let plan = AgentPanePlanView(frame: .zero)
@@ -260,7 +277,9 @@ final class AgentPaneView: ScribbleDrawnView {
         turnOnButton.refusesFirstResponder = true
         ScribbleLabels.identify(turnOnButton, "aere.agentPane.turnOn", label: "Turn on Agents")
         ScribbleLabels.identify(chooser, "aere.agentPane.chooser", label: "Choose an agent")
-        [chooserTitle, chooserNote, chooserHero, chooserSwitchCaption, chooserFootnote].forEach(chooser.addSubview)
+        [workplacePicker, chooserTitle, chooserNote, chooserHero, chooserSwitchCaption, chooserFootnote].forEach(chooser.addSubview)
+        workplaceButton.toolTip = "Show in Finder"
+        ScribbleLabels.identify(workplaceButton, "aere.agentPane.workplace", label: "Where this chat works")
         chooserScroll.drawsBackground = false
         chooserScroll.hasVerticalScroller = true
         chooserScroll.autohidesScrollers = true
@@ -272,8 +291,8 @@ final class AgentPaneView: ScribbleDrawnView {
         chooserFootnote.isHidden = true
         menuShield.onClick = { [weak self] in self?.closeMenu() }
 
-        [headerLogo, titleLabel, statusLabel, historyButton, placementButton, newChatButton, closeButton, unavailableLabel, turnOnButton,
-         chooserScroll, transcript, empty, plan, composerCard].forEach(addSubview)
+        [headerLogo, titleLabel, statusLabel, historyButton, placementButton, newChatButton, closeButton, chatStrip, workplaceButton,
+         unavailableLabel, turnOnButton, chooserScroll, transcript, empty, plan, composerCard].forEach(addSubview)
         registerForDraggedTypes(AgentPaneAttachmentStore.pasteboardTypes)
     }
 
@@ -407,8 +426,9 @@ final class AgentPaneView: ScribbleDrawnView {
         // Menus from the composer rise above the whole card, clear of its files and tokens.
         if anchor.isDescendant(of: composerCard) { a.origin.y = composerCard.frame.minY + 4; a.size.height = 0 }
         let width = min(menu.preferredWidth, bounds.width - 20)
-        // (2026-12-12) A header button's menu (history) drops down below the header instead of rising off the top.
-        if a.maxY <= Self.headerHeight {
+        // (2026-12-12) A header button's menu (history) drops down below the header instead of rising off the top; so
+        // do the chat strip's and the picker's "Work in" menus (anything in the top half of the pane).
+        if a.maxY <= Self.headerHeight || (!a.isEmpty && a.midY < bounds.height / 2 && !anchor.isDescendant(of: composerCard)) {
             let top = a.maxY + 6
             let height = min(menu.height(forWidth: width), max(80, bounds.height - top - 10))
             let x = min(max(8, a.maxX - width + 4), bounds.width - width - 10)
@@ -480,6 +500,17 @@ final class AgentPaneView: ScribbleDrawnView {
         statusLabel.frame = NSRect(x: titleX + titleText + 6, y: 16, width: max(0, titleWidth - titleText - 6), height: 15)
         var y = Self.headerHeight
         let bodyBottom = cardRect.maxY - 10
+        // (Project Spaces, step 1) The window's chats, then where the chat on screen works.
+        chatStrip.isHidden = !showsChatStrip || mode == .unavailable
+        if !chatStrip.isHidden {
+            chatStrip.frame = NSRect(x: left + pad - 2, y: y - 6, width: inner + 4, height: AgentPaneChatStrip.height)
+            y += AgentPaneChatStrip.height - 2
+        }
+        workplaceButton.isHidden = mode != .chat || (workplaceLine ?? "").isEmpty
+        if !workplaceButton.isHidden {
+            workplaceButton.frame = NSRect(x: left + pad, y: y - 4, width: min(inner, workplaceButton.textWidth + 4), height: 18)
+            y += 18
+        }
         // Other agents' sessions
         for row in externalRows {
             let h = row.height(forWidth: inner)
@@ -532,12 +563,15 @@ final class AgentPaneView: ScribbleDrawnView {
             chooserScroll.frame = middle
             var cy: CGFloat = 14
             let textWidth = middle.width - 12
+            let ph = workplacePicker.height(for: textWidth)
+            workplacePicker.frame = NSRect(x: 6, y: cy, width: textWidth, height: ph)
+            cy += ph + 16
             let th = AgentPaneRowView.textHeight(chooserTitle, width: textWidth)
             chooserTitle.frame = NSRect(x: 6, y: cy, width: textWidth, height: th)
             cy += th + 2
             let nh = AgentPaneRowView.textHeight(chooserNote, width: textWidth)
             chooserNote.frame = NSRect(x: 6, y: cy, width: textWidth, height: nh)
-            if !chooserTitle.isHidden { cy += nh + 14 } else { cy = 10 }
+            if !chooserTitle.isHidden { cy += nh + 14 } else { cy -= th + 2 }
             if !chooserHero.isHidden {
                 let hh = chooserHero.height(for: textWidth)
                 chooserHero.frame = NSRect(x: 6, y: cy, width: textWidth, height: hh)

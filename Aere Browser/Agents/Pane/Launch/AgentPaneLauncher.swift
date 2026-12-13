@@ -270,8 +270,9 @@ final class AgentPaneLauncher: AgentPaneLaunching {
     }
 
     func makeClient(for kind: AgentPaneAgentKind, model: String?, projectFolder: URL?) throws -> any AgentChatClient {
-        if let launch = AgentPaneServices.testLaunchOverride?(kind) {
-            return track(Self.client(for: launch, projectFolder: projectFolder))
+        if var launch = AgentPaneServices.testLaunchOverride?(kind) {
+            if let projectFolder { launch.workingDirectory = projectFolder }
+            return track(Self.client(for: launch, projectFolder: nil))
         }
         guard let plan = plan(for: kind) else {
             let name = Self.displayNames[kind] ?? kind.rawValue
@@ -292,7 +293,9 @@ final class AgentPaneLauncher: AgentPaneLaunching {
             }
             let (folder, isTemporary) = try Self.workingFolder(projectFolder)
             let launch = try Self.launch(plan: plan, credential: credential, workingDirectory: folder)
-            let client = Self.client(for: launch, projectFolder: projectFolder)
+            // (Project Spaces, step 1) The chat's folder is only the agent's working folder: no file-system capability
+            // is offered, so the agent reads and writes with its own tools, exactly as in Terminal.
+            let client = Self.client(for: launch, projectFolder: nil)
             return AgentPaneDeferredClient.Resolved(client: client) {
                 if isTemporary { try? FileManager.default.removeItem(at: folder) }
             }
@@ -308,7 +311,12 @@ final class AgentPaneLauncher: AgentPaneLaunching {
 
     /// The agent's working folder: the project folder, else a new empty temporary one (private, removed on close).
     nonisolated static func workingFolder(_ projectFolder: URL?) throws -> (URL, isTemporary: Bool) {
-        if let projectFolder { return (projectFolder, false) }
+        if let projectFolder {
+            guard AgentWorkplaceMemory.isFolder(projectFolder.path) else {
+                throw AgentChatError.launchFailed("the folder \(projectFolder.lastPathComponent) isn't there any more.")
+            }
+            return (projectFolder, false)
+        }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("aere-agent-chat-\(UUID().uuidString.lowercased())", isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])

@@ -36,7 +36,13 @@ public actor ACPClient: AgentChatClient {
 
     public nonisolated let events: AsyncStream<AgentChatEvent>
     private let continuation: AsyncStream<AgentChatEvent>.Continuation
-    private let channel = AgentRPCChannel(sendsVersionMember: true)
+    private nonisolated let channel = AgentRPCChannel(sendsVersionMember: true)
+
+    /// (Project Spaces, step 1) The agent program's pid while it runs.
+    public nonisolated var processIdentifier: Int32? {
+        let pid = channel.process.processIdentifier
+        return pid > 0 && !channel.process.hasExited ? pid : nil
+    }
     private let launch: AgentChatLaunch
     private let sandbox: AgentChatFileSandbox?
 

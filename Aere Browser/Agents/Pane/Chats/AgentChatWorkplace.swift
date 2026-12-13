@@ -1,0 +1,132 @@
+//
+//  AgentChatWorkplace.swift
+//  Aere Browser
+//
+//  (Project Spaces, step 1, 2026-12-13) Where one agent chat works: no folder (a fresh empty temporary folder, as
+//  before), a folder the person picked (the agent works right in it, as it would in Terminal), or its own copy of a
+//  git project (a git worktree on a new `aere/…` branch, so chats running side by side never edit the same files).
+//
+//  The workplace only decides the agent's working folder (the process's current directory and the folder sent with
+//  ACP `session/new` / codex `thread/start`). Aere offers no file-system capability for it: the agent reads and writes
+//  with its own tools, exactly as in Terminal (owner rule: Aere provides UI, skill and MCP; it never changes how a
+//  harness behaves).
+//
+//  Step 2 (Project Spaces) attaches a folder to a Space; a thread there is a chat whose workplace comes from its
+//  Space. Nothing here knows about windows, so it can move there unchanged.
+//
+
+import Foundation
+
+nonisolated struct AgentChatWorkplace: Codable, Equatable, Sendable {
+    enum Mode: String, Codable, Sendable, CaseIterable {
+        /// No folder: a fresh empty temporary folder (removed with the chat).
+        case none
+        /// Right in the picked folder (chats in the same folder share its files).
+        case sameFolder
+        /// Its own copy: a git worktree of the picked folder's project, on its own branch.
+        case ownCopy
+    }
+
+    var mode: Mode
+    /// The folder the person picked (nil for `.none`). For `.ownCopy` this is the project's top folder.
+    var folder: URL?
+    /// `.ownCopy`: the copy (worktree) Aere made, once made.
+    var copy: URL?
+    /// `.ownCopy`: the copy's branch (`aere/claude-3f2a`).
+    var branch: String?
+    /// `.ownCopy`: the commit the copy started from (tells whether its branch has work of its own).
+    var baseCommit: String?
+
+    static let none = AgentChatWorkplace(mode: .none)
+
+    static func sameFolder(_ folder: URL) -> AgentChatWorkplace {
+        AgentChatWorkplace(mode: .sameFolder, folder: folder.standardizedFileURL)
+    }
+
+    static func ownCopy(of folder: URL) -> AgentChatWorkplace {
+        AgentChatWorkplace(mode: .ownCopy, folder: folder.standardizedFileURL)
+    }
+
+    /// The agent's working folder (nil: a temporary one). An own copy that isn't made yet has none.
+    var workingFolder: URL? {
+        switch mode {
+        case .none: nil
+        case .sameFolder: folder
+        case .ownCopy: copy
+        }
+    }
+
+    /// The copy still has to be made before the agent can start.
+    var needsCopy: Bool { mode == .ownCopy && copy == nil }
+
+    /// The folder's name as people see it ("aere-browser").
+    var folderName: String? { folder.map { FileManager.default.displayName(atPath: $0.path) } }
+
+    /// One line under the pane's header: "aere-browser · own copy · aere/claude-3f2a", "aere-browser · same folder",
+    /// nil without a folder.
+    var line: String? {
+        guard let name = folderName else { return nil }
+        switch mode {
+        case .none: return nil
+        case .sameFolder: return "\(name) · in this folder"
+        case .ownCopy: return branch.map { "\(name) · own copy · \($0)" } ?? "\(name) · own copy"
+        }
+    }
+}
+
+/// What the "Work in" picker offers next: the folder picked last, how, and a few recent ones (in Aere's defaults; only
+/// paths, never file contents).
+@MainActor
+enum AgentWorkplaceMemory {
+    static let folderKey = "aere.agentPane.workFolder"
+    static let modeKey = "aere.agentPane.workMode"
+    static let recentKey = "aere.agentPane.recentFolders"
+    static let maxRecent = 5
+
+    /// The folder new chats work in (nil = no folder), when it still exists.
+    static var folder: URL? {
+        guard let path = AereSettings.shared.defaults.string(forKey: folderKey), isFolder(path) else { return nil }
+        return URL(fileURLWithPath: path, isDirectory: true)
+    }
+
+    /// How new chats in `folder` work: the person's last pick, else "own copy" in a git project.
+    static var mode: AgentChatWorkplace.Mode {
+        AereSettings.shared.defaults.string(forKey: modeKey).flatMap(AgentChatWorkplace.Mode.init(rawValue:)) ?? .ownCopy
+    }
+
+    static func remember(folder: URL?, mode: AgentChatWorkplace.Mode?) {
+        let defaults = AereSettings.shared.defaults
+        if let folder {
+            let path = folder.standardizedFileURL.path
+            defaults.set(path, forKey: folderKey)
+            var recent = recentFolders.map(\.path).filter { $0 != path }
+            recent.insert(path, at: 0)
+            defaults.set(Array(recent.prefix(maxRecent)), forKey: recentKey)
+        } else {
+            defaults.removeObject(forKey: folderKey)
+        }
+        if let mode, mode != .none { defaults.set(mode.rawValue, forKey: modeKey) }
+    }
+
+    /// Folders picked before, newest first (gone ones left out).
+    static var recentFolders: [URL] {
+        let list = AereSettings.shared.defaults.stringArray(forKey: recentKey) ?? []
+        return list.prefix(maxRecent).filter(isFolder).map { URL(fileURLWithPath: $0, isDirectory: true) }
+    }
+
+    static func forget(_ folder: URL) {
+        let path = folder.standardizedFileURL.path
+        let list = (AereSettings.shared.defaults.stringArray(forKey: recentKey) ?? []).filter { $0 != path }
+        AereSettings.shared.defaults.set(list, forKey: recentKey)
+        if AereSettings.shared.defaults.string(forKey: folderKey) == path { AereSettings.shared.defaults.removeObject(forKey: folderKey) }
+    }
+
+    static func resetForTests() {
+        for key in [folderKey, modeKey, recentKey] { AereSettings.shared.defaults.removeObject(forKey: key) }
+    }
+
+    nonisolated static func isFolder(_ path: String) -> Bool {
+        var isDirectory: ObjCBool = false
+        return path.hasPrefix("/") && FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
+    }
+}

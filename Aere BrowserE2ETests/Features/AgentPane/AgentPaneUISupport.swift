@@ -372,7 +372,11 @@ final class FakePaneLauncher: AgentPaneLaunching {
     var imagesByKind: Set<AgentPaneAgentKind> = []
     var commandsByKind: [AgentPaneAgentKind: [AgentChatCommand]] = [:]
 
+    /// (Project Spaces, step 1) The working folder each client was made with (nil: none).
+    private(set) var folders: [URL?] = []
+
     func makeClient(for kind: AgentPaneAgentKind, model: String?, projectFolder: URL?) throws -> any AgentChatClient {
+        folders.append(projectFolder)
         let client = FakePaneChatClient(kind: kind)
         client.chunkDelay = chunkDelay
         if signedOut.contains(kind) { client.startError = .notSignedIn("Not logged in. Run /login.") }

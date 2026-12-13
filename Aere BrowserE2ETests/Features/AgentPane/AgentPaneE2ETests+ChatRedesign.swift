@@ -373,7 +373,8 @@ extension AgentPaneE2ETests {
         let userRow = try XCTUnwrap(pane.transcript.rows.last { $0 is AgentPaneUserRow })
         XCTAssertNotNil(driver.findView(identifier: "aere.agentPane.sentFile.\(userRow.entry.id).0", in: window), "the message shows its files")
         XCTAssertTrue(FileManager.default.fileExists(atPath: copied.path))
-        paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
+        // New Chat keeps a chat that was talked in (Project Spaces, step 1); closing the chat itself ends it.
+        paneClick(try paneFind("aere.agentPane.chatClose", in: window), in: window)
         _ = await waitUntil(timeout: 2) { !FileManager.default.fileExists(atPath: copied.path) }
         XCTAssertFalse(FileManager.default.fileExists(atPath: copied.path), "the chat's copies go with it")
     }

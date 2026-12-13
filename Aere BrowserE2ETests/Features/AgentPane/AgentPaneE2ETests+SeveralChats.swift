@@ -1,0 +1,519 @@
+@testable import Aere_Browser
+import AereAgentKit
+import AppKit
+import Foundation
+import XCTest
+
+/// (Project Spaces, step 1, 2026-12-13) Several agent chats in one window, each working in a real folder: the chat
+/// strip (switching, closing, "+N more"), "Work in" (a folder picked in plain language, its own copy as a git
+/// worktree, no folder), the run limit and its line, resting idle chats and waking them, and the pane's × keeping chats
+/// that were talked in.
+extension AgentPaneE2ETests {
+    // MARK: Several chats
+
+    func testSeveralChatsWorkSideBySideInOneWindow() async throws {
+        let rig = paneRig()
+        let (controller, window) = try paneWindow()
+        let first = try await paneOpenChat(rig, in: controller, window: window)
+        try await paneSend("hello A", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        let pane = try paneView(controller)
+        let panes = controller.agentPaneController
+        XCTAssertTrue(pane.showsChatStrip, "a chat shows in the strip (its × ends it)")
+
+        // New Chat: the first chat goes on; the picker shows with the strip.
+        paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
+        _ = await waitUntil(timeout: 3) { pane.mode == .chooser }
+        XCTAssertTrue(first.isAlive, "the first chat keeps running")
+        XCTAssertEqual(panes.chats.count, 1)
+        XCTAssertTrue(pane.showsChatStrip)
+        XCTAssertNotNil(driver.findView(identifier: "aere.agentPane.chat.0", in: window))
+
+        // A second chat.
+        _ = await waitUntil(timeout: 3) { pane.chooserButtons.contains { $0.choice.kind == .claude } }
+        paneClick(try paneFind("aere.agentPane.agent.claude", in: window), in: window)
+        _ = await waitUntil(timeout: 5) { panes.chat?.phase == .ready && panes.chats.count == 2 }
+        let second = try XCTUnwrap(rig.launcher.clients.last)
+        XCTAssertFalse(second === first)
+        try await paneSend("hello B", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        XCTAssertTrue(paneTranscriptText(controller).contains("You said: hello B"))
+        XCTAssertFalse(paneTranscriptText(controller).contains("hello A"), "each chat has its own transcript")
+        let chip0 = try XCTUnwrap(driver.findView(identifier: "aere.agentPane.chat.0", in: window))
+        XCTAssertEqual(chip0.accessibilityLabel(), "hello A", "a chat is named by its first message")
+
+        // Switching by a click on a chip.
+        paneClick(chip0, in: window)
+        _ = await waitUntil(timeout: 2) { panes.chat === panes.chats.first }
+        XCTAssertTrue(paneTranscriptText(controller).contains("You said: hello A"))
+        XCTAssertEqual((driver.findView(identifier: "aere.agentPane.chat.0", in: window) as? AgentPaneChatChip)?.model.isSelected, true)
+
+        // A chat that isn't on screen keeps working: its chip says so.
+        paneClick(try paneFind("aere.agentPane.chat.1", in: window), in: window)
+        try await paneSend("[slow] keep going", controller: controller, window: window)
+        _ = await waitUntil(timeout: 2) { panes.chat?.isRunning == true }
+        paneClick(try paneFind("aere.agentPane.chat.0", in: window), in: window)
+        _ = await waitUntil(timeout: 2) { panes.chat === panes.chats.first }
+        let busyChip = try XCTUnwrap(driver.findView(identifier: "aere.agentPane.chat.1", in: window))
+        XCTAssertEqual(busyChip.accessibilityValue() as? String, "working")
+        await paneSnapshot(window, "agent-pane-several-chats-light")
+        await paneSnapshot(window, "agent-pane-several-chats-dark")
+        panes.chats[1].cancel()
+        _ = await waitUntil(timeout: 3) { panes.chats[1].phase == .ready }
+
+        // The chat on screen's × ends only that chat; the other shows.
+        paneClick(try paneFind("aere.agentPane.chatClose", in: window), in: window)
+        _ = await waitUntil(timeout: 3) { first.closed }
+        XCTAssertTrue(first.closed)
+        XCTAssertTrue(second.isAlive)
+        XCTAssertEqual(panes.chats.count, 1)
+        XCTAssertTrue(panes.chat === panes.chats.first)
+        XCTAssertEqual(pane.chatStrip.chips.count, 1)
+
+        // At most `maxChats` in a window.
+        AgentPaneController.maxChats = 2
+        paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
+        _ = await waitUntil(timeout: 3) { pane.chooserButtons.contains { $0.choice.kind == .claude } }
+        paneClick(try paneFind("aere.agentPane.agent.claude", in: window), in: window)
+        _ = await waitUntil(timeout: 5) { panes.chats.count == 2 && panes.chat?.phase == .ready }
+        try await paneSend("third", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
+        _ = await waitUntil(timeout: 3) { pane.chooserButtons.contains { $0.choice.kind == .claude } }
+        let before = rig.launcher.clients.count
+        paneClick(try paneFind("aere.agentPane.agent.claude", in: window), in: window)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(rig.launcher.clients.count, before, "no third chat")
+        XCTAssertEqual(panes.chats.count, 2)
+    }
+
+    func testTheChatsMenuListsEveryChatWhenTheyDontFit() async throws {
+        let rig = paneRig()
+        let (controller, window) = try paneWindow()
+        let panes = controller.agentPaneController
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        for name in ["Fix the Safari export button", "Rewrite the Settings copy", "Onboarding tests", "Research ACP v2 changes"] {
+            if panes.chat?.entries.isEmpty == false {
+                paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
+                let pane = try paneView(controller)
+                _ = await waitUntil(timeout: 3) { pane.chooserButtons.contains { $0.choice.kind == .claude } }
+                paneClick(try paneFind("aere.agentPane.agent.claude", in: window), in: window)
+                _ = await waitUntil(timeout: 5) { panes.chat?.phase == .ready && panes.chat?.entries.isEmpty == true }
+            }
+            try await paneSend(name, controller: controller, window: window)
+            _ = await paneWaitTurn(controller)
+        }
+        XCTAssertEqual(panes.chats.count, 4)
+        let pane = try paneView(controller)
+        window.layoutIfNeeded()
+        XCTAssertLessThan(pane.chatStrip.visibleCount, 4, "four long names don't fit the pane's width")
+        let more = try paneFind("aere.agentPane.chats.more", in: window)
+        XCTAssertFalse(more.isHiddenOrHasHiddenAncestor)
+        paneClick(more, in: window)
+        let menu = try XCTUnwrap(driver.findView(identifier: "aere.agentPane.menu", in: window) as? AgentPaneMenuView)
+        XCTAssertEqual(menu.name, "chats")
+        await paneSnapshot(window, "agent-pane-chats-menu-light")
+        paneClick(try paneFind("aere.agentPane.chats.item.0", in: window), in: window)
+        _ = await waitUntil(timeout: 2) { panes.chat === panes.chats.first }
+        XCTAssertTrue(paneTranscriptText(controller).contains("Fix the Safari export button"))
+        // The chat on screen always has a visible chip.
+        window.layoutIfNeeded()
+        let selectedChip = pane.chatStrip.chips.first { $0.model.isSelected }
+        XCTAssertEqual(selectedChip?.isHidden, false)
+    }
+
+    func testThePanesCloseKeepsChatsThatWereTalkedIn() async throws {
+        let rig = paneRig()
+        let (controller, window) = try paneWindow()
+        let panes = controller.agentPaneController
+        let talked = try await paneOpenChat(rig, in: controller, window: window)
+        try await paneSend("keep me", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
+        let pane = try paneView(controller)
+        _ = await waitUntil(timeout: 3) { pane.chooserButtons.contains { $0.choice.kind == .claude } }
+        paneClick(try paneFind("aere.agentPane.agent.claude", in: window), in: window)
+        _ = await waitUntil(timeout: 5) { panes.chats.count == 2 && panes.chat?.phase == .ready }
+        let empty = try XCTUnwrap(rig.launcher.clients.last)
+
+        // The pane's ×: the empty chat ends, the one with messages stays (its process too).
+        paneClick(try paneFind("aere.agentPane.close", in: window), in: window)
+        _ = await waitUntil(timeout: 3) { empty.closed }
+        XCTAssertFalse(controller.isAgentPaneOpen)
+        XCTAssertTrue(empty.closed)
+        XCTAssertTrue(talked.isAlive)
+        XCTAssertEqual(panes.chats.count, 1)
+
+        // ⇧⌘A brings it back as it was.
+        XCTAssertTrue(panePressShortcut(in: window))
+        let back = try paneView(controller)
+        XCTAssertEqual(back.mode, .chat)
+        XCTAssertTrue(paneTranscriptText(controller).contains("You said: keep me"))
+        XCTAssertEqual(rig.launcher.clients.count, 2, "nothing restarted")
+
+        // Closing the window's pane for good (window close, Agents off) ends every chat.
+        panes.close(animated: false)
+        _ = await waitUntil(timeout: 3) { talked.closed }
+        XCTAssertTrue(talked.closed)
+        XCTAssertTrue(panes.chats.isEmpty)
+    }
+
+    // MARK: Run limit
+
+    func testTheRunLimitQueuesMessagesAndStartsThemWhenASlotFrees() async throws {
+        let rig = paneRig()
+        let slots = AgentRunSlots.shared
+        slots.chosenLimit = 1
+        let (controller, window) = try paneWindow()
+        let panes = controller.agentPaneController
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        try await paneSend("[slow] busy", controller: controller, window: window)
+        _ = await waitUntil(timeout: 2) { panes.chat?.isRunning == true }
+        let busy = try XCTUnwrap(panes.chat)
+        XCTAssertEqual(slots.running.count, 1)
+
+        // A second chat's message waits for the slot.
+        paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
+        let pane = try paneView(controller)
+        _ = await waitUntil(timeout: 3) { pane.chooserButtons.contains { $0.choice.kind == .claude } }
+        paneClick(try paneFind("aere.agentPane.agent.claude", in: window), in: window)
+        _ = await waitUntil(timeout: 5) { panes.chats.count == 2 && panes.chat?.phase == .ready }
+        let waiter = try XCTUnwrap(rig.launcher.clients.last)
+        try await paneSend("after you", controller: controller, window: window)
+        let chat = try XCTUnwrap(panes.chat)
+        XCTAssertEqual(chat.phase, .waiting)
+        XCTAssertEqual(chat.queuePosition, 1)
+        XCTAssertTrue(waiter.prompts.isEmpty, "nothing went to the agent yet")
+        XCTAssertEqual(pane.statusLabel.stringValue, "waiting for a free slot")
+        XCTAssertEqual(paneWorkingPhrase(pane), "waiting for a free slot")
+        window.layoutIfNeeded()
+        XCTAssertFalse(pane.stopButton.isHidden, "Stop takes a waiting message back")
+        XCTAssertTrue(AgentPaneChatStatus.of(chat, needsYou: false).line.hasPrefix("Waiting for a free slot"))
+        await paneSnapshot(window, "agent-pane-waiting-for-a-slot-light")
+
+        // The busy chat stops: the waiting message starts on its own.
+        busy.cancel()
+        let ran = await waitUntil(timeout: 5) { waiter.prompts.count == 1 }
+        XCTAssertTrue(ran, "the waiting message started when the slot freed")
+        _ = await paneWaitTurn(controller)
+        XCTAssertTrue(paneTranscriptText(controller).contains("You said: after you"))
+        XCTAssertTrue(slots.running.isEmpty && slots.waiting.isEmpty, "every slot came back")
+
+        // Stop on a waiting message: it leaves the line and never reaches the agent.
+        try await paneSend("[slow] hold the slot", controller: controller, window: window)
+        _ = await waitUntil(timeout: 2) { chat.isRunning }
+        paneClick(try paneFind("aere.agentPane.chat.0", in: window), in: window)
+        _ = await waitUntil(timeout: 2) { panes.chat === busy }
+        try await paneSend("never mind", controller: controller, window: window)
+        XCTAssertEqual(busy.phase, .waiting)
+        paneClick(pane.stopButton, in: window)
+        _ = await waitUntil(timeout: 2) { busy.phase == .ready }
+        XCTAssertTrue(paneTranscriptText(controller).contains("Stopped before it started."))
+        XCTAssertEqual(slots.waiting.count, 0)
+        chat.cancel()
+        _ = await waitUntil(timeout: 3) { chat.phase == .ready }
+
+        // Memory pressure: nothing new starts, even with a free slot; it starts when memory eases.
+        slots.chosenLimit = 3
+        slots.setPressure(true)
+        try await paneSend("when there's room", controller: controller, window: window)
+        XCTAssertEqual(busy.phase, .waiting)
+        XCTAssertEqual(pane.statusLabel.stringValue, "waiting for memory")
+        slots.setPressure(false)
+        _ = await paneWaitTurn(controller)
+        XCTAssertTrue(paneTranscriptText(controller).contains("You said: when there's room"))
+    }
+
+    func testRunLimitFollowsThisMacsMemoryAndSettings() throws {
+        let slots = AgentRunSlots.shared
+        addTeardownBlock { MainActor.assumeIsolated { AgentRunSlots.shared.resetForTests() } }
+        let gb: UInt64 = 1_073_741_824
+        for (memory, expected) in [(8 * gb, 2), (16 * gb, 3), (24 * gb, 4), (32 * gb, 6), (64 * gb, 6)] {
+            slots.memoryOverride = memory
+            XCTAssertEqual(slots.automaticLimit, expected, "\(memory / gb) GB")
+        }
+        slots.memoryOverride = 16 * gb
+        XCTAssertEqual(slots.limit, 3)
+        slots.chosenLimit = 5
+        XCTAssertEqual(slots.limit, 5)
+        XCTAssertEqual(AereSettings.shared.defaults.integer(forKey: AgentRunSlots.limitKey), 5)
+        let section = AgentsPaneSection()
+        XCTAssertEqual(section.runLimitPicker.title, "5")
+        slots.chosenLimit = nil
+        section.refresh()
+        XCTAssertEqual(section.runLimitPicker.title, "Automatic (3)")
+        XCTAssertTrue(section.runLimitNote.stringValue.contains("wait their turn"))
+
+        // Slots go oldest first.
+        var order: [Int] = []
+        slots.chosenLimit = 1
+        let a = AgentRunSlots.Ticket { order.append(1) }
+        let b = AgentRunSlots.Ticket { order.append(2) }
+        let c = AgentRunSlots.Ticket { order.append(3) }
+        [a, b, c].forEach(slots.enqueue)
+        XCTAssertEqual(order, [1])
+        XCTAssertEqual(slots.position(of: c), 2)
+        slots.finish(b)  // taken back while waiting
+        slots.finish(a)
+        XCTAssertEqual(order, [1, 3])
+        slots.finish(c)
+        XCTAssertTrue(slots.running.isEmpty && slots.waiting.isEmpty)
+    }
+
+    // MARK: Resting
+
+    func testAnIdleChatRestsAndPicksUpWhereItLeftOff() async throws {
+        let rig = paneRig()
+        rig.launcher.historyByKind[.claude] = []  // it reopens its sessions
+        AgentPaneChat.restAfter = 0.3
+        let (controller, window) = try paneWindow()
+        let panes = controller.agentPaneController
+        let first = try await paneOpenChat(rig, in: controller, window: window)
+        let chat = try XCTUnwrap(panes.chat)
+
+        // Before its first message the agent has nothing on disk to reopen: it never rests.
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(chat.phase, .ready)
+        XCTAssertEqual(chat.restCount, 0)
+
+        try await paneSend("remember me", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        let sessionID = try XCTUnwrap(chat.openSessionID)
+        let agentSession = try XCTUnwrap(chat.agentSessionID)
+        let rested = await waitUntil(timeout: 3) { chat.phase == .resting }
+        XCTAssertTrue(rested, "idle past restAfter, it rests")
+        let closed = await waitUntil(timeout: 3) { first.closed }
+        XCTAssertTrue(closed, "its program closed")
+        XCTAssertTrue(rig.keys.revoked.contains(sessionID), "its MCP key went with it")
+        XCTAssertNotNil(AgentSessionManager.shared.sessions[sessionID], "its browser session (and tabs) stay")
+        let pane = try paneView(controller)
+        XCTAssertEqual(pane.statusLabel.stringValue, "resting")
+        XCTAssertTrue(pane.sendButton.isEnabled, "a resting chat takes a message")
+        await paneSnapshot(window, "agent-pane-resting-light")
+
+        // A message wakes it: a new program reopens the same session, the transcript isn't replayed twice.
+        rig.launcher.replay[agentSession] = [(user: "remember me", agent: "You said: remember me.")]
+        try await paneSend("again", controller: controller, window: window)
+        let woke = await waitUntil(timeout: 5) { rig.launcher.clients.count == 2 && rig.launcher.clients[1].loaded == [agentSession] }
+        XCTAssertTrue(woke)
+        _ = await waitUntil(timeout: 5) { chat.phase == .ready && rig.launcher.clients[1].prompts.count == 1 }
+        let text = paneTranscriptText(controller)
+        XCTAssertEqual(text.components(separatedBy: "U: remember me").count - 1, 1, text)
+        XCTAssertTrue(text.contains("You said: again"), text)
+        XCTAssertEqual(chat.wakeCount, 1)
+        XCTAssertNotNil(rig.keys.issued[sessionID], "a fresh key for the same session")
+
+        // Picking a resting chat in the strip wakes it too.
+        let rested2 = await waitUntil(timeout: 3) { chat.phase == .resting }
+        XCTAssertTrue(rested2)
+        paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
+        _ = await waitUntil(timeout: 3) { pane.mode == .chooser }
+        XCTAssertEqual((driver.findView(identifier: "aere.agentPane.chat.0", in: window))?.accessibilityValue() as? String, "resting")
+        paneClick(try paneFind("aere.agentPane.chat.0", in: window), in: window)
+        let back = await waitUntil(timeout: 5) { chat.phase == .ready && chat.wakeCount == 2 }
+        XCTAssertTrue(back)
+    }
+
+    // MARK: Folders
+
+    func testAChatWorksInTheFolderPickedInPlainLanguage() async throws {
+        let rig = paneRig()
+        let folder = try makePlainFolder("Notes Folder")
+        AgentPaneController.testFolderPanelResult = folder
+        let (controller, window) = try paneWindow()
+        let panes = controller.agentPaneController
+        XCTAssertTrue(panePressShortcut(in: window))
+        let pane = try paneView(controller)
+        _ = await waitUntil(timeout: 3) { pane.chooserButtons.contains { $0.choice.kind == .claude } }
+        let folderButton = try paneFind("aere.agentPane.workIn.folder", in: window)
+        XCTAssertEqual(folderButton.accessibilityValue() as? String, "none", "no folder until one is picked")
+
+        // Work in ▾ ▸ Choose a folder…
+        paneClick(folderButton, in: window)
+        let menu = try XCTUnwrap(driver.findView(identifier: "aere.agentPane.menu", in: window) as? AgentPaneMenuView)
+        XCTAssertEqual(menu.name, "workIn")
+        paneClick(try paneFind("aere.agentPane.workIn.choose", in: window), in: window)
+        _ = await waitUntil(timeout: 5) { !panes.workplacePickerIsChecking && panes.nextWorkplace.folder != nil }
+        XCTAssertEqual(panes.nextWorkplace, .sameFolder(folder))
+        XCTAssertEqual(folderButton.accessibilityValue() as? String, "Notes Folder")
+        XCTAssertTrue(pane.workplacePicker.ownCopyButton.isHidden, "not a git project: no copy offered")
+        XCTAssertTrue(pane.workplacePicker.note.stringValue.contains("right in this folder"))
+        await paneSnapshot(window, "agent-pane-work-in-folder-light")
+
+        paneClick(try paneFind("aere.agentPane.agent.claude", in: window), in: window)
+        _ = await waitUntil(timeout: 5) { panes.chat?.phase == .ready }
+        XCTAssertEqual(rig.launcher.folders.last, .some(folder.standardizedFileURL), "the agent works in the folder")
+        XCTAssertEqual(pane.workplaceLine, "Notes Folder · in this folder")
+        XCTAssertFalse(pane.workplaceButton.isHidden)
+        AgentPaneController.testRevealsInFinder = false
+        paneClick(pane.workplaceButton, in: window)
+        XCTAssertEqual(panes.revealedFolders, 1)
+
+        // Remembered for the next chat, and listed as a recent folder.
+        XCTAssertEqual(AgentWorkplaceMemory.folder?.standardizedFileURL, folder.standardizedFileURL)
+        XCTAssertEqual(AgentWorkplaceMemory.recentFolders.map(\.standardizedFileURL), [folder.standardizedFileURL])
+        paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
+        _ = await waitUntil(timeout: 3) { pane.mode == .chooser }
+        XCTAssertEqual(try paneFind("aere.agentPane.workIn.folder", in: window).accessibilityValue() as? String, "Notes Folder")
+
+        // No folder: an empty folder of its own, as before.
+        paneClick(try paneFind("aere.agentPane.workIn.folder", in: window), in: window)
+        XCTAssertNotNil(driver.findView(identifier: "aere.agentPane.workIn.recent.0", in: window))
+        paneClick(try paneFind("aere.agentPane.workIn.none", in: window), in: window)
+        XCTAssertEqual(panes.nextWorkplace, .none)
+        _ = await waitUntil(timeout: 3) { pane.chooserButtons.contains { $0.choice.kind == .claude } }
+        paneClick(try paneFind("aere.agentPane.agent.claude", in: window), in: window)
+        _ = await waitUntil(timeout: 5) { rig.launcher.folders.count == 2 && panes.chat?.phase == .ready }
+        XCTAssertEqual(rig.launcher.folders.last, .some(nil))
+        XCTAssertEqual(panes.chats.count, 1, "the folder chat had no message: New Chat ended it")
+        XCTAssertNil(pane.workplaceLine)
+
+        // A folder that's gone isn't offered again.
+        try FileManager.default.removeItem(at: folder)
+        XCTAssertTrue(AgentWorkplaceMemory.recentFolders.isEmpty)
+    }
+
+    func testOwnCopyIsAGitWorktreeThatGoesAwayWhenNothingChanged() async throws {
+        let rig = paneRig()
+        let project = try makeGitProject("site")
+        let copies = FileManager.default.temporaryDirectory.appendingPathComponent("aere-test-copies-\(UUID().uuidString)", isDirectory: true)
+        AgentWorktrees.rootOverride = copies
+        addTeardownBlock {
+            AgentWorktrees.rootOverride = nil
+            try? FileManager.default.removeItem(at: copies)
+        }
+        AgentPaneController.testFolderPanelResult = project
+        let (controller, window) = try paneWindow()
+        let panes = controller.agentPaneController
+        XCTAssertTrue(panePressShortcut(in: window))
+        let pane = try paneView(controller)
+        _ = await waitUntil(timeout: 3) { pane.chooserButtons.contains { $0.choice.kind == .claude } }
+        panes.chooseFolder()
+        _ = await waitUntil(timeout: 10) { !panes.workplacePickerIsChecking && panes.nextWorkplace.folder != nil }
+        XCTAssertFalse(pane.workplacePicker.ownCopyButton.isHidden, "a git project offers its own copy")
+        XCTAssertEqual(panes.nextWorkplace.mode, .ownCopy, "its own copy by default")
+        XCTAssertEqual(pane.workplacePicker.ownCopyButton.accessibilityValue() as? String, "on")
+        await paneSnapshot(window, "agent-pane-work-in-own-copy-light")
+        await paneSnapshot(window, "agent-pane-work-in-own-copy-dark")
+
+        // The chat starts in its own copy: a worktree on a new aere/… branch, outside the project.
+        paneClick(try paneFind("aere.agentPane.agent.claude", in: window), in: window)
+        let ready = await waitUntil(timeout: 20) { panes.chat?.phase == .ready }
+        XCTAssertTrue(ready, "\(String(describing: panes.chat?.phase))")
+        let chat = try XCTUnwrap(panes.chat)
+        let copy = try XCTUnwrap(chat.workplace.copy)
+        let branch = try XCTUnwrap(chat.workplace.branch)
+        XCTAssertTrue(branch.hasPrefix("aere/claude-code-"), branch)
+        XCTAssertTrue(copy.path.hasPrefix(copies.path), copy.path)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: copy.appendingPathComponent("README.md").path))
+        XCTAssertEqual(rig.launcher.folders.last, .some(copy))
+        XCTAssertTrue(try git(["worktree", "list"], in: project).contains(copy.path))
+        XCTAssertEqual(pane.workplaceLine, "site · own copy · \(branch)")
+        await paneSnapshot(window, "agent-pane-own-copy-chat-light")
+
+        // Nothing changed: closing the chat removes the copy and its branch.
+        AgentPaneController.testCopyAnswer = false
+        paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)  // an empty chat ends
+        let gone = await waitUntil(timeout: 10) { !FileManager.default.fileExists(atPath: copy.path) }
+        XCTAssertTrue(gone, "the unused copy went")
+        XCTAssertFalse(try git(["branch", "--list", branch], in: project).contains(branch), "its branch too")
+
+        // A copy with uncommitted changes is kept when the person says so.
+        _ = await waitUntil(timeout: 3) { pane.chooserButtons.contains { $0.choice.kind == .claude } }
+        paneClick(try paneFind("aere.agentPane.agent.claude", in: window), in: window)
+        _ = await waitUntil(timeout: 20) { panes.chat?.phase == .ready }
+        let second = try XCTUnwrap(panes.chat)
+        let copy2 = try XCTUnwrap(second.workplace.copy)
+        try "draft".write(to: copy2.appendingPathComponent("draft.txt"), atomically: true, encoding: .utf8)
+        try await paneSend("write a draft", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
+        _ = await waitUntil(timeout: 3) { pane.mode == .chooser }
+        paneClick(try paneFind("aere.agentPane.chat.0", in: window), in: window)
+        paneClick(try paneFind("aere.agentPane.chatClose", in: window), in: window)
+        let kept = await waitUntil(timeout: 10) { panes.keptCopies.contains(copy2) }
+        XCTAssertTrue(kept)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: copy2.appendingPathComponent("draft.txt").path))
+
+        // Commits stay on the branch when the copy goes.
+        var withCommit = second.workplace
+        _ = try git(["add", "-A"], in: copy2)
+        _ = try git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "Draft"], in: copy2)
+        let state = await AgentWorktrees.state(of: withCommit)
+        XCTAssertEqual(state, AgentWorktrees.CopyState(hasUncommittedChanges: false, hasCommits: true, exists: true))
+        try await AgentWorktrees.removeCopy(withCommit, discardChanges: false)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copy2.path))
+        XCTAssertTrue(try git(["branch", "--list", withCommit.branch ?? "-"], in: project).contains(withCommit.branch ?? "-"),
+                      "the branch with its commit stays")
+        withCommit.copy = project
+        XCTAssertFalse(AgentWorktrees.isAereCopy(project), "a folder outside the copies folder is never removed")
+    }
+
+    func testACopyIsOnlyOfferedWithGitAndAereOffersApplesInstaller() async throws {
+        let rig = paneRig()
+        _ = rig
+        let project = try makeGitProject("tools")
+        AgentWorktrees.pretendNoGit = true
+        AgentPaneController.testSkipsInstaller = true
+        AgentPaneController.testFolderPanelResult = project
+        let (controller, window) = try paneWindow()
+        let panes = controller.agentPaneController
+        XCTAssertTrue(panePressShortcut(in: window))
+        let pane = try paneView(controller)
+        panes.chooseFolder()
+        _ = await waitUntil(timeout: 5) { !panes.workplacePickerIsChecking && panes.nextWorkplace.folder != nil }
+        XCTAssertEqual(panes.nextWorkplace.mode, .sameFolder, "without git the chat works in the folder itself")
+        XCTAssertTrue(pane.workplacePicker.note.stringValue.contains("Apple's developer tools"))
+        let install = try paneFind("aere.agentPane.workIn.installTools", in: window)
+        XCTAssertFalse(install.isHiddenOrHasHiddenAncestor)
+        paneClick(install, in: window)
+        XCTAssertEqual(panes.installToolsPresses, 1)
+
+        // Plain helpers.
+        XCTAssertEqual(AgentWorktrees.slug("Claude Code", fallback: "x"), "claude-code")
+        XCTAssertEqual(AgentWorktrees.slug("  ../éé ", fallback: "x"), "x")
+        XCTAssertEqual(AgentWorktrees.shortHash("/a/b"), AgentWorktrees.shortHash("/a/b"))
+        XCTAssertNotEqual(AgentWorktrees.shortHash("/a/b"), AgentWorktrees.shortHash("/a/c"))
+        XCTAssertEqual(AgentPaneChatStatus.ordinal(2), "2nd")
+        XCTAssertEqual(AgentPaneChatStatus.ordinal(12), "12th")
+    }
+
+    // MARK: Helpers
+
+    private func makePlainFolder(_ name: String) throws -> URL {
+        let parent = FileManager.default.temporaryDirectory.appendingPathComponent("aere-test-folders-\(UUID().uuidString)", isDirectory: true)
+        let folder = parent.appendingPathComponent(name, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: parent) }
+        return folder.standardizedFileURL
+    }
+
+    private func makeGitProject(_ name: String) throws -> URL {
+        let folder = try makePlainFolder(name)
+        try "# \(name)\n".write(to: folder.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
+        _ = try git(["init", "-q", "-b", "main"], in: folder)
+        _ = try git(["add", "-A"], in: folder)
+        _ = try git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "First"], in: folder)
+        // `git rev-parse --show-toplevel` answers with the real path (/private/var/… for /var/…).
+        let top = try git(["rev-parse", "--show-toplevel"], in: folder).trimmingCharacters(in: .whitespacesAndNewlines)
+        return URL(fileURLWithPath: top, isDirectory: true).standardizedFileURL
+    }
+
+    @discardableResult
+    private func git(_ arguments: [String], in folder: URL) throws -> String {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        process.arguments = ["-C", folder.path] + arguments
+        process.environment = AgentWorktrees.environment
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        try process.run()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        let text = String(decoding: data, as: UTF8.self)
+        guard process.terminationStatus == 0 else { throw NSError(domain: "git", code: Int(process.terminationStatus),
+                                                                 userInfo: [NSLocalizedDescriptionKey: text]) }
+        return text
+    }
+}
