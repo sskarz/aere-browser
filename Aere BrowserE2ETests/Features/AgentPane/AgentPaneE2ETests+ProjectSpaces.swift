@@ -218,7 +218,9 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(rows.dropFirst().first?.subtitle.contains("did you mean @claude?") == true, rows.map(\.subtitle).description)
         XCTAssertEqual(AgentThreadCommand.nearRows(for: "@codx", inProject: true).first?.action, .startThread(.codex, task: ""))
         XCTAssertEqual(AgentThreadCommand.nearRows(for: "@copliot fix it", inProject: false).first?.action, .startThread(.copilot, task: "fix it"))
-        for text in ["@media query", "@claudia hello", "@xyz", "@cc", "github.com", "@antigravityyyy"] {
+        // "@cc" is Claude Code's own short name (an exact row, not a near one).
+        XCTAssertTrue(AgentThreadCommand.nearRows(for: "@cc", inProject: true).isEmpty)
+        for text in ["@media query", "@claudia hello", "@xyz", "github.com", "@antigravityyyy"] {
             XCTAssertTrue(AgentThreadCommand.nearRows(for: text, inProject: true).isEmpty, text)
             let plain = CommandBarSuggestion.suggestions(for: text, entries: [], spaces: [], history: [], searchTemplate: template)
             XCTAssertFalse(plain.contains { $0.kind == .agentThread }, text)
