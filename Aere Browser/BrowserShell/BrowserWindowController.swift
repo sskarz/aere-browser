@@ -373,7 +373,20 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             }
             tab.callInAereWorld("return window.__aereMedia.setMuted(\(!muted));")
         }
-        media.onPiP = { [weak self] in self?.enterPictureInPicture() }
+        // (Media controls 2026-12-13) Skips, the timeline and previous / next track act on the card's tab.
+        media.onSkip = { [weak self] delta in
+            guard let tab = self?.mediaTab else { return }
+            MediaTransport.skip(tab, by: delta)
+        }
+        media.onSeek = { [weak self] seconds in
+            guard let tab = self?.mediaTab else { return }
+            MediaTransport.seek(tab, to: seconds)
+        }
+        media.onChangeTrack = { [weak self] next in
+            guard let tab = self?.mediaTab else { return }
+            MediaTransport.changeTrack(tab, next: next)
+        }
+        media.onPiP = { [weak self] in self?.enterSystemPictureInPicture() }
         media.onExitPiP = { [weak self] in self?.exitPictureInPicture() }
 
         let header = rootView.header
@@ -1319,9 +1332,17 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         // (M13a QA, #201) The row's mute (WebKit's page mute) silences the tab too: show it as muted.
         var shown = media
         if tab.state.isAudioMuted { shown.isMuted = true }
-        controls.apply(title: tab.state.displayTitle, media: shown)
+        let heightBefore = controls.preferredHeight
+        controls.apply(title: tab.state.displayTitle, media: shown,
+                       pictureInPictureIsOurs: (tab as? WebKitTab).map {
+                           // Also just after ours ended, while the page's flag hasn't caught up (#965).
+                           autoPictureInPicture.miniplayer.ownsPictureInPicture(of: $0)
+                               || autoPictureInPicture.miniplayer.pictureInPictureIsOurs(of: $0)
+                       } ?? false)
         if controls.isHidden {
             controls.isHidden = false
+            rootView.sidebar.needsLayout = true
+        } else if controls.preferredHeight != heightBefore {
             rootView.sidebar.needsLayout = true
         }
     }
@@ -1398,6 +1419,18 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         guard let id = mediaItemID else { return }
         lastPictureInPictureResult = nil
         autoPictureInPicture.enterManual(itemID: id, workspace: workspace) { [weak self] result in
+            self?.lastPictureInPictureResult = result
+        }
+    }
+
+    /// (Media controls 2026-12-13, #1901) The media card's Picture in Picture button: Apple's own PiP window for the
+    /// card's video. When the miniplayer is showing that video it hands it over (the miniplayer's presentation ends
+    /// keeping the video playing, then the page is asked for picture in picture); the request is a dry run under the
+    /// test host unless real PiP was asked for (#241).
+    func enterSystemPictureInPicture() {
+        guard let id = mediaItemID else { return }
+        lastPictureInPictureResult = nil
+        autoPictureInPicture.enterSystemPictureInPicture(itemID: id, workspace: workspace) { [weak self] result in
             self?.lastPictureInPictureResult = result
         }
     }

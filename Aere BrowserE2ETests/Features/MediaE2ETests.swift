@@ -239,13 +239,16 @@ final class MediaE2ETests: AereE2ETestCase {
             let exited = await waitUntil(timeout: 8) { video.state.media?.isInPictureInPicture == false }
             XCTAssertTrue(exited, "closeAllMediaPresentations leaves PiP")
         } else {
-            // (PiP build 2026-12-08) The button opens the miniplayer: WebKit's picture-in-picture presentation shown
-            // in Aere's own panel (the page reports picture in picture); no system PiP window ever opens.
+            // (Media controls 2026-12-13, #1901) The button asks for Apple's own picture in picture (a dry run under the
+            // test host: the page picked the video and answered "ok"); it no longer opens the miniplayer.
             let miniplayer = browser.autoPictureInPicture.miniplayer
-            XCTAssertTrue(miniplayer.isPresented, "The PiP button opens the miniplayer")
-            let extra = Self.ownWindowNumbers().subtracting(windowsBefore).subtracting([miniplayer.panel.windowNumber])
-            XCTAssertEqual(Self.onScreen(extra), [], "No window other than the miniplayer panel appeared")
+            XCTAssertFalse(miniplayer.isPresented, "The PiP button asks for system picture in picture, not the miniplayer")
+            let candidate = await (video as? WebKitTab)?.evaluateInAereWorld("return window.__aereMedia.lastPiPCandidate || null;")
+            XCTAssertEqual(candidate as? String, "video", "The request picked the page's video")
+            let extra = Self.ownWindowNumbers().subtracting(windowsBefore)
+            XCTAssertEqual(Self.onScreen(extra), [], "No window appeared")
             XCTAssertFalse(NSApp.windows.contains { NSStringFromClass(type(of: $0)).contains("PIP") }, "No system PiP window")
+            XCTAssertFalse(bar.isHidden, "The media card stays")
         }
 
         // A video that disables PiP: no PiP button, and a request anyway is refused and reported.
@@ -347,7 +350,7 @@ final class MediaE2ETests: AereE2ETestCase {
 
         // Pause through the installed system handler (what a media key calls), then toggle and play directly.
         let handler = try XCTUnwrap(sink.handler, "Remote command handlers are installed")
-        XCTAssertEqual(handler(.pause), .success)
+        XCTAssertEqual(handler(.pause, nil), .success)
         let paused = await waitUntilAsync { await self.mediaStatus(tab) == "MEDIA-PAUSED" }
         XCTAssertTrue(paused, "Pause reaches the page")
         let pausedState = await waitUntil { sink.playbackState == .paused }
@@ -365,7 +368,7 @@ final class MediaE2ETests: AereE2ETestCase {
         XCTAssertEqual(stillPlaying, "MEDIA-PLAYING", "Play while playing changes nothing")
 
         // Next / previous: the page's Media Session handlers where WebKit exposes callActionHandler, else disabled.
-        let supportsActions = tab.state.media?.supportsSessionActions == true
+        let supportsActions = tab.state.media?.supportsSessionActions == true && tab.state.media?.offersTrackChange == true
         print("NOW-PLAYING: navigator.mediaSession.callActionHandler available = \(supportsActions)")
         if supportsActions {
             XCTAssertTrue(sink.enabledCommands.isSuperset(of: [.nextTrack, .previousTrack]))

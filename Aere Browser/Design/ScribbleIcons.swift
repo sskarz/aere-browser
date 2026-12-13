@@ -45,6 +45,8 @@ nonisolated enum ScribbleGlyph: String {
     case photo, screenshot
     // (2026-12-12) The Agent pane's chat history: a hand-drawn clock face with two hands.
     case clock
+    // (Media controls 2026-12-13) Previous / next track: a small triangle against a bar.
+    case previousTrack, nextTrack
 
     /// (2026-12-12) The agent nib's inked tip inside `rect` (matching `.agent`'s geometry), filled with the accent.
     static func agentTip(in rect: CGRect) -> CGPath {
@@ -340,6 +342,16 @@ nonisolated enum ScribbleGlyph: String {
             path.addLine(to: CGPoint(x: r.midX + s * 0.5, y: r.midY))
             path.addLine(to: CGPoint(x: r.midX - s * 0.36, y: r.midY + s / 2))
             path.closeSubpath()
+        case .previousTrack, .nextTrack:
+            let s = min(r.width, r.height) * 0.36
+            let dir: CGFloat = self == .nextTrack ? 1 : -1
+            let tip = CGPoint(x: r.midX + dir * s * 0.32, y: r.midY)
+            path.move(to: CGPoint(x: r.midX - dir * s * 0.5, y: r.midY - s / 2))
+            path.addLine(to: tip)
+            path.addLine(to: CGPoint(x: r.midX - dir * s * 0.5, y: r.midY + s / 2))
+            path.closeSubpath()
+            ScribblePen.stroke(path, CGPoint(x: tip.x + dir * s * 0.16, y: r.midY - s / 2),
+                               CGPoint(x: tip.x + dir * s * 0.16, y: r.midY + s / 2), seed: seed)
         case .pause:
             let s = min(r.width, r.height) * 0.4
             ScribblePen.stroke(path, CGPoint(x: r.midX - s * 0.25, y: r.midY - s / 2), CGPoint(x: r.midX - s * 0.25, y: r.midY + s / 2), seed: seed)

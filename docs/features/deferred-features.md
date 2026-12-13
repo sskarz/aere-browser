@@ -180,6 +180,13 @@ These drive the page through the isolated world (`WebKitTab.callInAereWorld`):
 | pause | `__aereMedia.pause()` |
 | togglePlayPause | `__aereMedia.toggle()` |
 | nextTrack / previousTrack | `__aereMedia.sessionAction('nexttrack' / 'previoustrack')` |
+| skipForward / skipBackward (2026-12-13) | `__aereMedia.skip(±10)` |
+| changePlaybackPosition (2026-12-13) | `__aereMedia.seekTo(positionTime)` |
+
+(2026-12-13, [media-controls-2026-12-13.md](media-controls-2026-12-13.md)) Next / previous are enabled only for a page
+that set Media Session metadata (`MediaState.offersTrackChange`, lesson #1900); skips with a seekable medium, the
+position slider with a finite timeline (never a live stream, which is published with `IsLiveStream`). The elapsed time
+is extrapolated from the last report (#1903).
 
 `sessionAction` calls `navigator.mediaSession.callActionHandler`. Probed on this WebKit, it **is** available from the `"aere"` world, so a page's own `setActionHandler('nexttrack', …)` runs.
 - Where `callActionHandler` is missing, next and previous are disabled and return `.commandFailed`.

@@ -58,6 +58,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [extension fixes](features/fixround-2026-12-08-extensions.md) ·
 [floating sidebar hide](features/fixround-2026-12-08-sidebar.md) ·
 [Zen-style PiP](features/pip-zen-2026-12-08.md) ·
+[media controls: skip, scrub, tracks, system PiP](features/media-controls-2026-12-13.md) ·
 [miniplayer gestures, removing extensions, address pill](features/miniplayer-extensions-pill-2026-12-09.md) ·
 [download activity + tooltips](features/download-activity-2026-12-10.md)
 
