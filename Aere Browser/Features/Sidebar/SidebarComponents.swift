@@ -4,7 +4,7 @@
 //
 //  AppKit building blocks of the sidebar: the address pill (with the untangling loading mark, security
 //  glyph and red progress line), section headers, the New Tab row, tab rows, folder rows, Favorites tiles,
-//  the profile selector and Space dots.
+//  and the Space dots.
 //  Everything is an NSView so E2E tests can find, press and capture it in-process.
 //
 
@@ -947,6 +947,10 @@ final class SpaceDotButton: ScribbleDrawnButton {
         setAccessibilityValue("")
         setAccessibilityHelp(entry.color == nil ? entry.theme.rawValue : "custom")
         toolTip = entry.name
+        if let initial = entry.profileInitial {
+            // (2026-12-13) Read with the name by VoiceOver: the identifier still names only the Space.
+            setAccessibilityLabel("\(entry.name), profile \(initial)")
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -976,6 +980,22 @@ final class SpaceDotButton: ScribbleDrawnButton {
             ctx.setLineWidth(AereTheme.marker * 0.8)
             ctx.setLineCap(.round)
             ctx.strokePath()
+        }
+        if let initial = entry.profileInitial, bounds.width >= 14 {
+            // (2026-12-13) The Space's profile, as a small ink badge at the bottom right (only with several profiles).
+            let side = min(11, bounds.width * 0.38)
+            let badge = CGRect(x: bounds.maxX - side - 0.5, y: bounds.maxY - side - 0.5, width: side, height: side)
+            ctx.addPath(ScribblePen.loop(in: badge, seed: seed &+ 23, extraTurn: 0.05, tilt: 0, drift: 0.02,
+                                         wobble: 0.03).cgPath)
+            ctx.setFillColor(AereTheme.Swatch.ink.cgColor(dark: dark))
+            ctx.fillPath()
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: AereTheme.nsBodyFont(size: side * 0.68, weight: .bold),
+                .foregroundColor: AereTheme.Swatch.onInk.resolved(dark: dark),
+            ]
+            let size = (initial as NSString).size(withAttributes: attributes)
+            (initial as NSString).draw(at: CGPoint(x: badge.midX - size.width / 2, y: badge.midY - size.height / 2),
+                                       withAttributes: attributes)
         }
     }
 }
@@ -1285,71 +1305,6 @@ final class FavoriteTileView: ScribbleDrawnView, SidebarDraggable {
         let size = (letter as NSString).size(withAttributes: attributes)
         (letter as NSString).draw(at: CGPoint(x: face.midX - size.width / 2, y: face.midY - size.height / 2),
                                   withAttributes: attributes)
-    }
-}
-
-// MARK: - Profile selector
-
-/// Footer pill naming the window's profile. Opens the profile switcher card.
-final class ProfileSelectorButton: ScribbleDrawnButton {
-    private(set) var profileName = ""
-    private(set) var isIncognito = false
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        isBordered = false
-        title = ""
-        setButtonType(.momentaryChange)
-        focusRingType = .none
-        ScribbleLabels.identify(self, "aere.profileSelector", label: "Profile")
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    override var isFlipped: Bool { true }
-    override var mouseDownCanMoveWindow: Bool { false }
-
-    func configure(name: String, isIncognito: Bool) {
-        guard name != profileName || isIncognito != self.isIncognito else { return }
-        profileName = name
-        self.isIncognito = isIncognito
-        setAccessibilityValue(name)
-        toolTip = isIncognito ? "Incognito window" : "Profile: \(name)"
-        needsDisplay = true
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        let seed = AereTheme.seed(for: "profileSelector")
-        let sink: CGFloat = isHighlighted ? 1 : 0
-        let face = bounds.insetBy(dx: 1, dy: 1).offsetBy(dx: sink, dy: sink)
-        let fill: AereTheme.Swatch = isIncognito ? .ink : .card
-        ScribbleCardPainter.drawCard(ctx, rect: face, seed: seed, dark: dark, radius: face.height / 2, offset: 0,
-                                     face: fill, lineWidth: AereTheme.hairline, wobble: 0.4)
-        let text = profileName.isEmpty ? "Profile" : profileName
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: AereTheme.nsBodyFont(size: 12, weight: .semibold),
-            .foregroundColor: (isIncognito ? AereTheme.Swatch.onInk : AereTheme.Swatch.ink).resolved(dark: dark),
-        ]
-        let initial = String(text.prefix(1)).uppercased()
-        let badge = CGRect(x: face.minX + 6, y: face.midY - 8, width: 16, height: 16)
-        ctx.addPath(ScribblePen.loop(in: badge, seed: seed, extraTurn: 0.1, tilt: 0, drift: 0.02, wobble: 0.03).cgPath)
-        ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
-        ctx.setLineWidth(1.3)
-        ctx.strokePath()
-        let small: [NSAttributedString.Key: Any] = [
-            .font: AereTheme.nsBodyFont(size: 9, weight: .bold),
-            .foregroundColor: attributes[.foregroundColor]!,
-        ]
-        let initialSize = (initial as NSString).size(withAttributes: small)
-        (initial as NSString).draw(at: CGPoint(x: badge.midX - initialSize.width / 2, y: badge.midY - initialSize.height / 2),
-                                   withAttributes: small)
-        let size = (text as NSString).size(withAttributes: attributes)
-        let rect = CGRect(x: badge.maxX + 6, y: face.midY - size.height / 2, width: face.maxX - badge.maxX - 12,
-                          height: size.height)
-        (text as NSString).draw(with: rect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
-                                attributes: attributes)
     }
 }
 

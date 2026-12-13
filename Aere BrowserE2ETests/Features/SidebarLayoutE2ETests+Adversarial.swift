@@ -575,9 +575,11 @@ extension SidebarLayoutE2ETests {
 
         typealias CardCase = (name: String, anchor: NSView?, open: () -> Void)
         let cases: [CardCase] = [
-            ("profiles", sidebar.profileSelector, { browser.showProfileSwitcher() }),
-            ("archive", sidebar.archiveButton, { browser.showArchiveDrawer() }),
-            ("downloads", sidebar.downloadsButton, { browser.showDownloads() }),
+            // (2026-12-13) The profile pill and the Archived Tabs button left the footer, and Downloads shows there
+            // only while something downloads: their cards open by the +, whose menu offers them.
+            ("profiles", sidebar.newSpaceButton, { browser.showProfileSwitcher() }),
+            ("archive", sidebar.newSpaceButton, { browser.showArchiveDrawer() }),
+            ("downloads", sidebar.newSpaceButton, { browser.showDownloads() }),
             ("site settings", sidebar.sitePermissionsButton, { browser.showSiteSettings() }),
             ("boosts", sidebar.sitePermissionsButton, { browser.showBoosts() }),
             ("space editor", nil, { browser.showSpaceEditor(editing: browser.currentSpaceID) }),

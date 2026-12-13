@@ -69,7 +69,7 @@ extension EaselsE2ETests {
         XCTAssertEqual(workspace.items[pinnedEasel.id]?.section, .pinned)
 
         // The fresher Easel still restores with its drawing.
-        XCTAssertTrue(driver.pressElement(identifier: "aere.archivedTabsButton", in: window))
+        XCTAssertTrue(driver.pressElement(identifier: "aere.newSpaceButton", in: window) && driver.pressElement(identifier: "aere.menu.archivedTabs", in: window), "+ ▸ Archived Tabs")
         let listed = await waitUntil { self.driver.findView(identifier: "aere.archivedRow.0", in: window) != nil }
         XCTAssertTrue(listed)
         let rows = (0..<2).compactMap { driver.findView(identifier: "aere.archivedRow.\($0)", in: window)?.accessibilityLabel() }
@@ -145,7 +145,7 @@ extension EaselsE2ETests {
         browser.closeTab(id: easel.id)
         let archived = await waitUntilAsync { await self.archivedIDs(workspace, browser).contains(easel.id) }
         XCTAssertTrue(archived)
-        XCTAssertTrue(driver.pressElement(identifier: "aere.archivedTabsButton", in: window))
+        XCTAssertTrue(driver.pressElement(identifier: "aere.newSpaceButton", in: window) && driver.pressElement(identifier: "aere.menu.archivedTabs", in: window), "+ ▸ Archived Tabs")
         let listed = await waitUntil { self.driver.findView(identifier: "aere.archivedRow.0", in: window) != nil }
         XCTAssertTrue(listed)
         let detail = try XCTUnwrap(driver.findView(identifier: "aere.archivedDetail.0", in: window)).accessibilityLabel() ?? ""
