@@ -238,7 +238,7 @@ final class ProjectSectionView: FlippedView {
         row.onSelect = { [weak self] in self?.onOpenThread?(key) }
         row.menuProvider = { [weak self] in self?.threadMenu?(key) }
         addSubview(row)
-        // (Flip side) A thread's tabs sit in the desk's "Its tabs" column; here only while one of them is in front, so
+        // (Flip side) A thread's tabs sit in the desk's "Pages it opened" column; here only while one of them is in front, so
         // the person sees where they are and the thread's row brings its chat back.
         for tab in thread.tabs where thread.showsTabs {
             let tabRow = ProjectTabRowView(tab: tab)
@@ -490,7 +490,7 @@ final class ProjectTabRowView: FlippedDrawnView {
     }
     private var trackingArea: NSTrackingArea?
 
-    /// `closes` false: no × (the desk's "Its tabs" column only shows the pages).
+    /// `closes` false: no × (the desk's "Pages it opened" column only shows the pages).
     private let closes: Bool
 
     init(tab: ProjectSectionModel.Tab, identifier: String? = nil, closes: Bool = true) {

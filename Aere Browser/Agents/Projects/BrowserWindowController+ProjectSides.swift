@@ -31,7 +31,7 @@ extension BrowserWindowController {
         refreshSelection()
     }
 
-    /// ⌘J (and View ▸ Project Tabs or Agents): the other side of a project Space. Elsewhere the menu item says what
+    /// ⌘J (and View ▸ Show Tabs or Agents): the other side of a project Space. Elsewhere the menu item says what
     /// it's for (the key itself goes on to the page: see `perform(_:)`).
     func flipProjectSide() {
         guard let side = projectSide else {
@@ -92,7 +92,7 @@ extension BrowserWindowController {
         return pane.isDesk || pane.chat?.projectSpaceID == currentSpace.id
     }
 
-    /// The pages the shown thread's agent opened ("Its tabs").
+    /// The pages the shown thread's agent opened ("Pages it opened").
     func projectDeskTabs() -> [ProjectSectionModel.Tab] {
         guard hasAgentPaneController, let chat = agentPaneController.chat, chat.projectSpaceID == currentSpace.id else { return [] }
         return ProjectSpaces.tabsOf(chat, space: currentSpace, in: self)

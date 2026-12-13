@@ -623,22 +623,20 @@ final class FilterListManager {
         return cleaned
     }
 
-    /// Attaches the rule lists unless blocking is off for `topURL`'s site (no recompile when a site is switched).
-    /// (Page speed) `filterShardHashes` (the plan hashes of `filterShards`, same order) lets a site-specific hiding shard
-    /// stay off a page none of its sites can match (`skippedSiteHidingShards`); without them every shard is attached.
-    /// Returns the shards left off (empty when blocking is off for the site).
-    @discardableResult
-    func applyBlocking(to controller: WKUserContentController, for tab: WebKitTab, topURL: URL?,
-                       baseList: WKContentRuleList, filterShards: [WKContentRuleList],
-                       filterShardHashes: [String] = []) -> Set<String> {
-        guard isSiteBlockingEnabled(for: tab, url: topURL) else { return [] }
-        controller.add(baseList)
+    /// The rule lists a page at `topURL` gets: none when blocking is off for its site, else the base list and the filter
+    /// shards (no recompile when a site is switched). (Page speed) `filterShardHashes` (the plan hashes of
+    /// `filterShards`, same order) lets a site-specific hiding shard stay off a page none of its sites can match
+    /// (`skipped`); without them every shard is attached.
+    func blockingLists(for tab: WebKitTab, topURL: URL?, baseList: WKContentRuleList, filterShards: [WKContentRuleList],
+                       filterShardHashes: [String] = []) -> (lists: [WKContentRuleList], skipped: Set<String>) {
+        guard isSiteBlockingEnabled(for: tab, url: topURL) else { return ([], []) }
+        var lists = [baseList]
         let skipped = skippedSiteHidingShards(filterShardHashes, topURL: topURL)
         for (index, shard) in filterShards.enumerated() {
             if index < filterShardHashes.count, skipped.contains(filterShardHashes[index]) { continue }
-            controller.add(shard)
+            lists.append(shard)
         }
-        return skipped
+        return (lists, skipped)
     }
 
     /// (Page speed) The shards among `hashes` that hold only site-specific hiding rules (`ShardPlan.siteHidingDomains`)

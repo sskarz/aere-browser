@@ -280,8 +280,9 @@ extension AgentSafety {
         guard isEnabled, let session = session(of: tab) else { return }
         let key = gateKey(tab, request)
         let note = gateNotes.removeValue(forKey: key)
-        // (WebContentServices clears every content rule list of a tab when a main-frame navigation starts; strict
-        // mode's list goes back through `AgentNavigationHooks.contentRuleListsDidReset`, in the same turn.)
+        // (WebContentServices re-checks a tab's content rule lists when a main-frame navigation starts and changes only
+        // its own lists; strict mode's list is re-added through `AgentNavigationHooks.contentRuleListsDidReset` each
+        // time, in the same turn, which keeps it on a new web view too.)
         var decision = note?.decision ?? (allowed ? "allowed" : "denied:blocked")
         if !allowed, request.isMainFrame, request.kind != .download {
             noteMainFrameDenial(tab, reason: decision.hasPrefix("denied:") ? String(decision.dropFirst("denied:".count)) : "the navigation was refused")
