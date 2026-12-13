@@ -1351,7 +1351,7 @@ final class CommandBarRowView: NSView {
     var onClick: (() -> Void)?
     private(set) var suggestion: CommandBarSuggestion?
     private(set) var isSelected = false
-    private let titleLabel = NSTextField(labelWithString: "")
+    let titleLabel = NSTextField(labelWithString: "")
     let subtitleLabel = NSTextField(labelWithString: "")
 
     init(index: Int) {
@@ -1513,8 +1513,9 @@ enum AgentThreadCommand {
         guard let (word, task) = parse(text) else { return nil }
         let matches = aliases.filter { agent in word.isEmpty || agent.words.contains { $0.hasPrefix(word) } }
         let noChat = noChatAgents.filter { agent in word.isEmpty || agent.words.contains { $0.hasPrefix(word) } }.map { agent in
-            CommandBarSuggestion(kind: .agentThread, title: agent.chatLimitation ?? "\(agent.displayName) can't chat here yet.",
-                                 subtitle: "\(agent.displayName) · use it in its own app", action: .agentCantChat(agent.chatLimitation ?? ""))
+            // (Play-test #74) Short enough to show whole in the bar; Return shows the full sentence as a notice.
+            CommandBarSuggestion(kind: .agentThread, title: "\(agent.displayName): Aere can't run its chats yet",
+                                 subtitle: "Use it in \(agent.displayName)", action: .agentCantChat(agent.chatLimitation ?? ""))
         }
         guard !matches.isEmpty else { return noChat.isEmpty ? nil : noChat }
         // A whole word with a task: only that agent.

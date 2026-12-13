@@ -305,7 +305,8 @@ without asking" only agents connected through Connect. `AgentSettingsE2ETests+Ag
 belongs to a roster agent.
 
 The onboarding agents step's "Not on this Mac" line, "@agent" in the Command Bar (`AgentThreadCommand.aliases` from the
-roster; "@cursor" gives one row saying Aere can't run Cursor's chats, action `.agentCantChat`), "Hand to" and "Add a
+roster; "@cursor" gives one row, "Cursor: Aere can't run its chats yet" / "Use it in Cursor", short enough to show whole
+in the bar; Return shows the full sentence as a notice, action `.agentCantChat`), "Hand to" and "Add a
 Lead" (a disabled Cursor line when Cursor was last seen on this Mac) read the roster too.
 
 Cursor's CLI (`cursor-agent`) was not installed on the build Mac, so whether it speaks a chat protocol Aere already

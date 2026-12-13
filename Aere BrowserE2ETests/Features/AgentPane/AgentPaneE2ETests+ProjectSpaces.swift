@@ -279,6 +279,7 @@ extension AgentPaneE2ETests {
         XCTAssertNil(AgentThreadCommand.rows(for: "@media queries", inProject: true), "no agent is called that")
         let all = AgentThreadCommand.rows(for: "@", inProject: true) ?? []
         XCTAssertEqual(all.count, 5, "the four agents Aere chats with, then Cursor saying it can't")
+        XCTAssertEqual(all.last?.title, "Cursor: Aere can't run its chats yet")
         XCTAssertEqual(all.last?.action, .agentCantChat("Cursor can browse with Aere, but Aere can't run its chats yet."))
         XCTAssertEqual(all.first?.title, "New thread with Claude Code")
         let codex = AgentThreadCommand.rows(for: "@codex fix the flaky test", inProject: true) ?? []

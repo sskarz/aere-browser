@@ -152,10 +152,25 @@ extension AgentPaneE2ETests {
     func testCursorIsListedWhereAgentsArePickedAndSaysWhyItCantChat() throws {
         let rows = AgentThreadCommand.rows(for: "@cursor fix it", inProject: false) ?? []
         XCTAssertEqual(rows.count, 1)
-        XCTAssertEqual(rows.first?.title, "Cursor can browse with Aere, but Aere can't run its chats yet.")
+        XCTAssertEqual(rows.first?.title, "Cursor: Aere can't run its chats yet")
+        XCTAssertEqual(rows.first?.subtitle, "Use it in Cursor")
         XCTAssertEqual(rows.first?.action, .agentCantChat("Cursor can browse with Aere, but Aere can't run its chats yet."))
         let all = AgentThreadCommand.rows(for: "@", inProject: true) ?? []
         XCTAssertEqual(all.count, AereAgent.allCases.count, "every agent of the roster")
+        // (Play-test #74) At the bar's usual width (a 600-pt bar's row) no "@" row is cut: not the title, not the note.
+        for (text, list) in [("@", all), ("@cursor fix it", rows)] {
+            for suggestion in list {
+                let row = CommandBarRowView(index: 1)
+                row.frame = NSRect(x: 0, y: 0, width: 584, height: 44)
+                row.configure(suggestion, selected: false)
+                row.layoutSubtreeIfNeeded()
+                row.layout()
+                XCTAssertGreaterThanOrEqual(row.titleLabel.frame.width + 0.5, row.titleLabel.fittingSize.width,
+                                            "\(text): title \"\(suggestion.title)\" is cut")
+                XCTAssertGreaterThanOrEqual(row.subtitleLabel.frame.width + 0.5, row.subtitleLabel.fittingSize.width,
+                                            "\(text): note \"\(suggestion.subtitle)\" is cut")
+            }
+        }
         XCTAssertEqual(AgentThreadCommand.aliases.map(\.name), ["Claude Code", "Codex", "Antigravity", "GitHub Copilot"])
 
         AereAgentRoster.lastSeen = AereAgentRoster.merge(choices: listChoices(), statuses: [
