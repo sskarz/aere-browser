@@ -26,8 +26,8 @@ final class AskAutoSubmitE2ETests: AereE2ETestCase {
     override func setUpWithError() throws {
         try super.setUpWithError()
         savedTiming = AskAutoSubmitter.timing
-        AskAutoSubmitter.timing = AskAutoSubmitter.Timing(interval: 0.2, deadline: 8, prefillGrace: 1, verifyWindow: 1.2,
-                                                          signInWait: 20, callDeadline: 2)
+        AskAutoSubmitter.timing = AskAutoSubmitter.Timing(interval: 0.2, deadline: 8, prefillGrace: 1, holdGrace: 1,
+                                                          watchHoldGrace: 2, verifyWindow: 1.5, signInWait: 20, callDeadline: 2)
         AskAutoSubmitter.resetLog()
     }
 
@@ -45,7 +45,7 @@ final class AskAutoSubmitE2ETests: AereE2ETestCase {
     nonisolated private static func chatPage(_ kind: String) -> String {
         let box: String
         switch kind {
-        case "pm", "enteronly", "lost", "modal":
+        case "pm", "enteronly", "lost", "modal", "smart":
             box = #"<div class="ProseMirror" contenteditable="true" role="textbox" aria-label="Write your prompt"><p><br></p></div>"#
         case "quill":
             box = #"<rich-textarea><div class="ql-editor ql-blank" contenteditable="true" data-placeholder="Ask Fixture"><p><br></p></div></rich-textarea>"#
@@ -57,7 +57,7 @@ final class AskAutoSubmitE2ETests: AereE2ETestCase {
         let button: String
         switch kind {
         case "enteronly": button = ""
-        case "pm", "quill", "lost", "modal": button = #"<button type="button" aria-label="Send message" disabled>↑</button>"#
+        case "pm", "quill", "lost", "modal", "smart": button = #"<button type="button" aria-label="Send message" disabled>↑</button>"#
         default: button = #"<button type="submit" aria-label="Send prompt" data-testid="send-button" disabled>↑</button>"#
         }
         return """
@@ -81,6 +81,15 @@ final class AskAutoSubmitE2ETests: AereE2ETestCase {
           const el = box(); const value = text(el).trim();
           if (!value) return;
           if (kind === 'lost' && !lostOnce) { lostOnce = true; clear(el); return; }  // a re-render drops it once
+          if (kind === 'slowsend') {
+            // The box clears at once; the bubble and the new address come a second later (the server's answer).
+            sends += 1; clear(el); fetch('/askfx/sent?q=' + encodeURIComponent(value));
+            setTimeout(() => {
+              const bubble = document.createElement('div'); bubble.className = 'bubble user'; bubble.textContent = value;
+              document.getElementById('thread').appendChild(bubble); history.pushState({}, '', '/askfx/c/1');
+            }, 1000);
+            return;
+          }
           sends += 1;
           const bubble = document.createElement('div'); bubble.className = 'bubble user'; bubble.textContent = value;
           document.getElementById('thread').appendChild(bubble);
@@ -93,6 +102,13 @@ final class AskAutoSubmitE2ETests: AereE2ETestCase {
             el.addEventListener('input', () => { el.value = ''; });
             return;
           }
+          if (kind === 'smart') {
+            // A markdown-ish editor that rewrites straight quotes as it goes.
+            el.addEventListener('input', () => {
+              if (/'/.test(el.innerText)) { el.innerHTML = '<p></p>'; el.firstChild.textContent = el.innerText.replace(/'/g, '\u2019'); }
+              refresh();
+            });
+          } else
           el.addEventListener('input', refresh);
           el.addEventListener('keydown', (e) => {
             if (e.key === 'Enter' && !e.shiftKey && kind !== 'buttononly') { e.preventDefault(); send(); }
@@ -122,6 +138,14 @@ final class AskAutoSubmitE2ETests: AereE2ETestCase {
             });
           }
           if (kind === 'autosend' && params.get('q')) { box().value = params.get('q'); refresh(); setTimeout(send, 300); }
+          // Sends by itself, but only after a check longer than the prefill hold (ChatGPT signed out).
+          if (kind === 'lateautosend' && params.get('q')) { box().value = params.get('q'); refresh(); setTimeout(send, 1500); }
+          if (kind === 'signinmodal') {
+            const m = document.createElement('form'); m.id = 'modal';
+            m.innerHTML = '<input type="text" placeholder="Enter your email"><button type="submit">Continue</button>';
+            m.addEventListener('submit', (e) => { e.preventDefault(); fetch('/askfx/modal-submit'); });
+            document.body.appendChild(m);
+          }
           refresh();
         }
         start();
@@ -131,10 +155,23 @@ final class AskAutoSubmitE2ETests: AereE2ETestCase {
 
     private func registerChatPages() {
         for kind in ["textarea", "pm", "quill", "enteronly", "disabledbutton", "buttononly", "slow", "draft", "prefill",
-                     "autosend", "refuse", "lost", "stays", "modal"] {
+                     "autosend", "refuse", "lost", "stays", "modal", "slowsend", "lateautosend", "smart", "signinmodal"] {
             fixtureServer.registerRoute("/askfx/\(kind)") { _ in .html(Self.chatPage(kind)) }
         }
         fixtureServer.registerRoute("/askfx/sent") { _ in .init(statusCode: 204, statusText: "No Content", body: Data()) }
+        fixtureServer.registerRoute("/askfx/modal-submit") { _ in .init(statusCode: 204, statusText: "No Content", body: Data()) }
+        // A search-style page: the address runs the search, and the box keeps the query afterwards.
+        fixtureServer.registerRoute("/askfx/keepsquery") { request in
+            let q = request.query.hasPrefix("q=") ? (String(request.query.dropFirst(2)).removingPercentEncoding ?? "") : ""
+            let safe = q.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: "\"", with: "&quot;")
+            return .html("""
+                <title>Results</title><form id=f><input type=search placeholder="Ask anything" value="\(safe)"><button type=submit aria-label="Ask">Ask</button></form>
+                <p class=results>Results for \(safe)</p>
+                <script>document.getElementById('f').addEventListener('submit', (e) => { e.preventDefault(); fetch('/askfx/sent?q=' + encodeURIComponent(document.querySelector('input').value)); });</script>
+                """)
+        }
+        // Somewhere unrelated, on the other host.
+        fixtureServer.registerRoute("/askfx/elsewhere") { _ in .html("<title>Elsewhere</title><p>news</p>") }
         fixtureServer.registerRoute("/askfx/c/1") { _ in .html(Self.chatPage("textarea")) }
         // Sign-in on another host (the OAuth case): the button goes back to the provider's page.
         let back = fixtureURL("/askfx/textarea").absoluteString
@@ -436,5 +473,96 @@ final class AskAutoSubmitE2ETests: AereE2ETestCase {
         let customLong = AskAI.destination(for: String(repeating: "word ", count: 900), provider: .custom,
                                            customTemplate: "https://ask.example.com/chat?q=%s")
         XCTAssertNil(customLong?.submit, "Aere never types into a custom site")
+    }
+
+    // MARK: Review round (never twice, never a sign-in form, never a custom site)
+
+    /// Real-world timing: the box clears at once but the bubble and address come a second later; an address that
+    /// sends after a longer check than the hold; a search page whose box keeps the query; an editor that rewrites the
+    /// text as it goes. Each ends sent with exactly one send.
+    func testSlowPagesAndRewritingEditorsNeverSendTwice() async throws {
+        start()
+        var outcome = try await ask(destination("/askfx/slowsend", mode: .fill))
+        XCTAssertEqual(outcome, .sent)
+        try? await Task.sleep(for: .seconds(2))
+        XCTAssertEqual(sentQuestions(), ["how do I start a garden?"], "The slow bubble is not read as a dropped send")
+
+        let question = "what is a cold frame?"
+        let encoded = question.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
+        fixtureServer.clearRequests()
+        outcome = try await ask(destination("/askfx/lateautosend?q=\(encoded)", mode: .watch, question: question))
+        XCTAssertEqual(outcome, .sent)
+        try? await Task.sleep(for: .seconds(2))
+        XCTAssertEqual(sentQuestions(), [question], "An address that sends after 1.5 s is not sent again")
+
+        fixtureServer.clearRequests()
+        outcome = try await ask(destination("/askfx/keepsquery?q=\(encoded)", mode: .watch, question: question))
+        XCTAssertEqual(outcome, .sent, "The results show the question: the address did it")
+        try? await Task.sleep(for: .seconds(2))
+        XCTAssertEqual(sentQuestions(), [], "A box that keeps the query is never resubmitted")
+
+        fixtureServer.clearRequests()
+        let quoted = "what's a cold frame's best spot?"
+        outcome = try await ask(destination("/askfx/smart", mode: .fill, question: quoted))
+        XCTAssertEqual(outcome, .sent, "Text the editor rewrote is still Aere's own, not someone's draft")
+        try? await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(sentQuestions(), [quoted.replacingOccurrences(of: "'", with: "\u{2019}")], "One copy, sent once")
+    }
+
+    /// A sign-in form next to a chat box (a modal with a plain text email field) is never typed into or submitted: Aere
+    /// waits, and sends once the form is gone. A custom site is never typed into, even after a sign-in. Esc on the page
+    /// while waiting goes to the page, not the card. Going somewhere unrelated stops it; closing the tab while waiting
+    /// leaves the plain copy card, never "Aere sends your question after".
+    func testSignInFormsCustomSitesEscAndLeaving() async throws {
+        let window = start()
+        let pending = Task { @MainActor in try await self.ask(self.destination("/askfx/signinmodal", mode: .fill), timeout: 25) }
+        _ = await waitUntil(timeout: 8) { (try? self.browser.askCopyCard) != nil }
+        XCTAssertEqual(hint(in: window)?.contains("Sign in"), true, hint(in: window) ?? "nil")
+        let tab = try XCTUnwrap(try browser.selectedTab)
+        try? await Task.sleep(for: .seconds(1))
+        let email = try await jsString("document.querySelector('#modal input').value", in: tab)
+        XCTAssertEqual(email, "", "The sign-in field is never typed into")
+        XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/askfx/modal-submit"), 0, "Nor submitted")
+        // Esc while waiting: the card and the wait stay.
+        driver.pressKey("\u{1b}", keyCode: 53, in: window)
+        XCTAssertNotNil(try browser.askCopyCard, "Esc goes to the page while Aere waits")
+        XCTAssertEqual(try browser.askSubmitter?.isWaitingForUser, true)
+        _ = try await js("document.getElementById('modal').remove(); 0", in: tab)
+        var outcome = try await pending.value
+        XCTAssertEqual(outcome, .sent)
+        XCTAssertEqual(sentQuestions(), ["how do I start a garden?"])
+
+        // Custom site (mayType false): after a sign-in, an empty box stays empty.
+        fixtureServer.clearRequests()
+        let custom = AskAIDestination(providerName: "Custom", url: fixtureURL("/askfx/login"), question: "custom q", needsPaste: false,
+                                      submit: AskSubmitPlan(mode: .watch, hosts: ["127.0.0.1"], mayType: false))
+        let browser = try browser
+        browser.askAI(custom)
+        _ = await waitUntil(timeout: 8) { browser.askSubmitter?.isWaitingForUser == true }
+        try XCTUnwrap(browser.selectedTab).load(fixtureURL("/askfx/textarea"))
+        try? await Task.sleep(for: .seconds(3))
+        let typed = try await jsString("document.querySelector('textarea').value", in: try XCTUnwrap(browser.selectedTab))
+        XCTAssertEqual(typed, "", "Aere never types into a custom site")
+        XCTAssertEqual(sentQuestions(), [])
+        browser.dismissAskCopyCard()
+
+        // Going somewhere unrelated while waiting stops it.
+        let before = AskAutoSubmitter.log.count
+        browser.askAI(destination("/askfx/login", mode: .fill))
+        _ = await waitUntil(timeout: 8) { browser.askSubmitter?.isWaitingForUser == true }
+        try XCTUnwrap(browser.selectedTab).load(fixtureURL("/askfx/elsewhere", secondary: true))
+        _ = await waitUntil(timeout: 8) { AskAutoSubmitter.log.count > before }
+        outcome = AskAutoSubmitter.log.last?.outcome
+        XCTAssertEqual(outcome, .cancelled, "The user went elsewhere")
+        XCTAssertFalse(hint(in: window)?.contains("sends your question after") ?? false, "No promise left on screen")
+
+        // Closing the tab while waiting: the plain copy card, not the waiting one.
+        browser.askAI(destination("/askfx/login", mode: .fill))
+        _ = await waitUntil(timeout: 8) { browser.askSubmitter?.isWaitingForUser == true }
+        try XCTUnwrap(browser.selectedTab).close()
+        _ = await waitUntil(timeout: 8) { browser.askSubmitter == nil }
+        XCTAssertNotNil(browser.askCopyCard)
+        XCTAssertEqual(hint(in: window), "Paste it into the box on the page.")
+        XCTAssertEqual(sentQuestions(), [])
     }
 }

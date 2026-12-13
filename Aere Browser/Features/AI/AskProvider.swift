@@ -166,7 +166,7 @@ nonisolated enum AskAI {
     static func submitPlan(for provider: AskProvider, url: URL, addressHasQuestion: Bool) -> AskSubmitPlan? {
         if provider == .custom {
             guard addressHasQuestion, let host = url.host(percentEncoded: false)?.lowercased() else { return nil }
-            return AskSubmitPlan(mode: .watch, hosts: [host])
+            return AskSubmitPlan(mode: .watch, hosts: [host], mayType: false)
         }
         guard var plan = provider.submitPlan else { return nil }
         if !addressHasQuestion { plan.mode = .fill }

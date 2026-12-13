@@ -170,7 +170,8 @@ extension BrowserWindowController {
             case .sent:
                 self.dismissAskCopyCard()
             case .unknown, .cancelled:
-                break
+                // A waiting card ("Aere sends your question after") must not outlive the wait: plain copy card.
+                if self.askCopyCard != nil { self.showAskCopyCard(destination) }
             case .filledNotSent:
                 self.showAskCopyCard(destination, hint: "It's in the box on the page. Press Return to send it.")
             case .signedOut:
@@ -204,6 +205,10 @@ extension BrowserWindowController {
     private func removeAskCopyCard() {
         askCopyCard?.removeFromSuperview()
     }
+
+    /// While Aere waits for the user (a sign-in, a dialog on the page), Esc belongs to the page (closing that dialog),
+    /// not to the card: only Close stops the wait.
+    var askCopyCardTakesEscape: Bool { askCopyCard != nil && askSubmitter?.isWaitingForUser != true }
 
     /// Closes the card (Close, Esc, a click elsewhere). Closing it while Aere waits for a sign-in also stops the wait.
     @discardableResult

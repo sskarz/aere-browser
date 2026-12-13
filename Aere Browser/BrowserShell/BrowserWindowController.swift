@@ -860,7 +860,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         if hasAgentPaneController, agentPaneController.handleEscape() { return true }
         // (M16d) A link preview card closes first.
         if linkPreviews.dismissOnEscape() { return true }
-        if dismissAskCopyCard() { return true }
+        if askCopyCardTakesEscape, dismissAskCopyCard() { return true }
         // (M16b) Esc stops a Tidy Tabs run.
         if tidy.isRunning {
             cancelTidy()
