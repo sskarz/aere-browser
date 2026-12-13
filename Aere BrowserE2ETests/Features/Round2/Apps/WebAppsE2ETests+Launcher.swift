@@ -86,6 +86,35 @@ extension WebAppsE2ETests {
             XCTAssertEqual(try dryRun(devLauncher, dirs: [system, user]), "/usr/bin/open -b \(dev) \(url)")
         }
 
+        // (Bundle fixes 2026-12-13) A Release build's launcher carries no test hooks: it reads nothing from its
+        // environment (no dry run, no fake folders, no "already running" answer), and is still a valid v2 script. A
+        // Release launcher written by beta 26 (with the hooks) counts as old for a Release build, never for a Dev one.
+        try scenario("a Release build writes no test hooks; an old hooked Release launcher is rewritten") {
+            let spec = WebAppLauncherSpec(appID: appID, profileID: UUID(), name: "Mail Shipped", hostBundleID: release, iconPNG: nil)
+            let shipped = try WebAppLauncherWriter.write(spec, root: roots.appendingPathComponent("shipped"), replacing: nil,
+                                                         sign: false, testHooks: false)
+            let executable = shipped.appendingPathComponent("Contents/MacOS/\(WebAppLauncherWriter.executableName)")
+            let script = try String(contentsOf: executable, encoding: .utf8)
+            for hook in WebAppLauncherWriter.testHookNames {
+                XCTAssertFalse(script.contains(hook), "No \(hook) in a Release launcher:\n\(script)")
+            }
+            XCTAssertTrue(script.contains(WebAppLauncherWriter.scriptMarker))
+            XCTAssertTrue(script.contains("dirs=\"/Applications:$HOME/Applications\""), script)
+            XCTAssertTrue(script.contains("url='\(url)'"))
+            // Never run (it would open the real app): /bin/sh only checks it parses.
+            let check = Process()
+            check.executableURL = URL(fileURLWithPath: "/bin/sh")
+            check.arguments = ["-n", executable.path]
+            try check.run()
+            check.waitUntilExit()
+            XCTAssertEqual(check.terminationStatus, 0, "The hook-free script is valid sh")
+            XCTAssertFalse(WebAppLauncherWriter.needsUpgrade(shipped, testHooks: false), "Nothing to rewrite")
+            XCTAssertFalse(WebAppLauncherWriter.needsUpgrade(releaseLauncher, testHooks: true), "A Dev build keeps hooked launchers")
+            XCTAssertTrue(WebAppLauncherWriter.needsUpgrade(releaseLauncher, testHooks: false),
+                          "A Release build rewrites a launcher that still reads the hooks (beta 26)")
+            XCTAssertTrue(WebAppLauncherWriter.writesTestHooks, "The test host is a Dev build")
+        }
+
         try await scenario("a launcher from before v2 is rewritten when the apps load; it still opens the same app") {
             let storageID = UUID()
             _ = relaunchSession(storageID: storageID)

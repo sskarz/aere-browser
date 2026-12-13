@@ -59,6 +59,13 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     private var restoreDidCommit = false
     /// The restore's own navigation is still on its way (not committed yet).
     private var isRestoreLoadPending: Bool { isRestoringSession && !restoreDidCommit }
+    /// (Bundle fixes 2026-12-13, review of #78) Tests: the restore's own navigation is still on its way.
+    var restoreLoadIsPending: Bool { isRestoreLoadPending }
+    /// (Bundle fixes 2026-12-13) Each wake starts a new restore; a decision of an older one never ends a newer one.
+    private var restoreSerial = 0
+    /// (Bundle fixes 2026-12-13) The decision below cancels the restore's navigation only to carry it on another way
+    /// (show the committed page instead of a download, an upgraded or cleaned address): the restore isn't over.
+    private var restoreContinuesAfterCancel = false
     /// (#518) The last addresses this tab's navigations handed to a download (newest last, at most 8).
     private(set) var downloadedNavigationURLs: [URL] = []
     /// Downloads started from WebKit's right-click menu (Download Image / Linked File / Video) in this tab.
@@ -125,13 +132,20 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     /// (Pages 2026-12-13) HTTP sign-in (WebKitTab+Challenges): challenges waiting while a saved login is looked up, a
     /// "Remember in Passwords" login waiting for the site's answer, the user name typed per protection space.
     var httpAuthLookup: (key: String, waiting: [(HTTPAuthPrompt.Answer) -> Void])?
-    var pendingHTTPLoginSave: (key: String, origin: String, username: String, password: String)?
+    var pendingHTTPLoginSave: HTTPLoginSave?
+    /// (Bundle fixes 2026-12-13) The last page and frame load addresses (and which of them were server redirects): a
+    /// challenge for one of them may offer "Remember in Passwords" (its answer reaches the navigation delegate).
+    var recentLoads: [(url: URL, at: Date)] = []
+    /// The main frame's current load: its address and the server redirects it followed, in order.
+    var mainFrameLoadChain: [URL] = []
     var lastHTTPAuthUsername: [String: String] = [:]
     /// Protection spaces the person cancelled: answered like Cancel until they load something themselves.
     var cancelledHTTPAuthSpaces: Set<String> = []
     /// Sign-in sheets shown, and challenges answered without asking after too many failures (tests).
     var httpAuthSheetsShown = 0
     var httpAuthGaveUp = 0
+    /// (Bundle fixes 2026-12-13) Restores ended because their first main-frame decision wasn't "allow" (tests).
+    private(set) var restoresEndedByDecision = 0
     /// (Pages 2026-12-13) Certificate failures read for the card's details (tests).
     private(set) var certificateChecks = 0
 
@@ -271,6 +285,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
             savedInteractionState = nil
             isRestoringSession = true
             restoreDidCommit = false
+            restoreSerial += 1
             webView?.interactionState = saved
         } else if let url = state.url {
             load(url)
@@ -444,6 +459,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
             swapWebViewIfExtensionOriginChanged(for: url)
         }
         guard let webView else { return }
+        endPendingRestoreForUsersNavigation()
         stopRequestedAt = nil
         // (#364) A new address answers a waiting "Resend the form?" with Cancel.
         if state.pendingPrompt?.kind == .formResubmission { cancelPendingPrompt() }
@@ -512,7 +528,17 @@ final class WebKitTab: NSObject, BrowserTabHandle {
 
     func cancelCommitNotice(_ token: UUID) { commitWaiters[token] = nil }
 
+    /// (Bundle fixes 2026-12-13) An address the person typed, or their Back / Forward, while a restore hasn't committed
+    /// yet replaces it: never treated as the restore (privacy decision, form resend, History). After the commit the
+    /// next real load ends it anyway (`didStartProvisionalNavigation`).
+    private func endPendingRestoreForUsersNavigation() {
+        guard isRestoreLoadPending else { return }
+        isRestoringSession = false
+        restoreDidCommit = false
+    }
+
     func goBack() {
+        endPendingRestoreForUsersNavigation()
         stopRequestedAt = nil
         abandonHTTPAuth()
         cancelledHTTPAuthSpaces.removeAll()
@@ -520,6 +546,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     }
 
     func goForward() {
+        endPendingRestoreForUsersNavigation()
         stopRequestedAt = nil
         abandonHTTPAuth()
         cancelledHTTPAuthSpaces.removeAll()
@@ -1179,7 +1206,15 @@ final class WebKitTab: NSObject, BrowserTabHandle {
 
 extension WebKitTab: WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
-                 decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+                 decisionHandler originalHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+        // (Bundle fixes 2026-12-13, review of #78) A restore whose first main-frame decision isn't "allow" (cancelled by
+        // a stop, the agent gate, a Peek, a download…) never starts, commits, fails or finishes, so nothing else would end
+        // it; and the person's own link or form is never the restore.
+        restoreContinuesAfterCancel = false
+        let decisionHandler = restoreAwareDecisionHandler(navigationAction, originalHandler)
+        // (Bundle fixes 2026-12-13) A page or frame load (HTTP sign-in: `noteLoadForHTTPAuth`).
+        noteLoadForHTTPAuth(navigationAction.request.url, mainFrame: navigationAction.targetFrame?.isMainFrame == true,
+                            redirect: AgentNavigationHooks.isRedirect(navigationAction))
         // (M18) An agent-controlled tab asks Agents/Sessions' gate first (every frame, every redirect); other tabs
         // go straight on.
         if AgentNavigationHooks.applies(to: self) {
@@ -1192,6 +1227,39 @@ extension WebKitTab: WKNavigationDelegate {
             return
         }
         decideNavigationActionPolicy(webView, navigationAction, decisionHandler)
+    }
+
+    /// The person's own navigation (a link they clicked, a form they sent): never the restore's.
+    private static func isUsersOwnNavigation(_ action: WKNavigationAction) -> Bool {
+        action.navigationType == .linkActivated || action.navigationType == .formSubmitted
+    }
+
+    /// (Bundle fixes 2026-12-13, review of #78) Wraps the decision of a main-frame navigation while a restore is on its
+    /// way: anything but `.allow` ends the restore (unless the decision carries it on itself), and the person's own link
+    /// or form ends it at once.
+    private func restoreAwareDecisionHandler(_ action: WKNavigationAction,
+                                             _ handler: @escaping @MainActor (WKNavigationActionPolicy) -> Void)
+        -> @MainActor (WKNavigationActionPolicy) -> Void {
+        guard isRestoreLoadPending, action.targetFrame?.isMainFrame ?? true else { return handler }
+        // (A link opening a new window, no target frame yet, leaves this tab's restore alone.)
+        if Self.isUsersOwnNavigation(action), action.targetFrame != nil {
+            isRestoringSession = false
+            restoreDidCommit = false
+            return handler
+        }
+        let serial = restoreSerial
+        return { [weak self] policy in
+            if let self {
+                let continues = self.restoreContinuesAfterCancel
+                self.restoreContinuesAfterCancel = false
+                if policy != .allow, !continues, self.restoreSerial == serial, self.isRestoreLoadPending {
+                    self.isRestoringSession = false
+                    self.restoreDidCommit = false
+                    self.restoresEndedByDecision += 1
+                }
+            }
+            handler(policy)
+        }
     }
 
     /// (M18) The gate's question for a navigation action of this (agent-controlled) tab.
@@ -1247,8 +1315,10 @@ extension WebKitTab: WKNavigationDelegate {
         if navigationAction.shouldPerformDownload { return decisionHandler(.download) }
         // (#518) A restored session's pending URL that became a download in the old tab: show the committed page.
         if isRestoreLoadPending, !restoreSkipsURLs.isEmpty, navigationAction.targetFrame?.isMainFrame ?? true,
+           !Self.isUsersOwnNavigation(navigationAction),
            let url = navigationAction.request.url, restoreSkipsURLs.contains(url) {
             restoreSkipsURLs = []
+            restoreContinuesAfterCancel = webView.backForwardList.currentItem != nil
             decisionHandler(.cancel)
             if let current = webView.backForwardList.currentItem { webView.go(to: current) } else { isRestoringSession = false }
             return
@@ -1261,7 +1331,7 @@ extension WebKitTab: WKNavigationDelegate {
         // with no page at all, so the request's method counts too.
         let resendsForm = navigationAction.navigationType == .formResubmitted
             || navigationAction.request.httpMethod?.uppercased() == "POST"
-        if isRestoreLoadPending, resendsForm,
+        if isRestoreLoadPending, resendsForm, !Self.isUsersOwnNavigation(navigationAction),
            navigationAction.targetFrame?.isMainFrame ?? true, let url = navigationAction.request.url {
             decisionHandler(.cancel)
             isRestoringSession = false
@@ -1340,6 +1410,15 @@ extension WebKitTab: WKNavigationDelegate {
                 pinnedLinkPeeks += 1
                 return
             }
+            // (Beta 26 review) A Peek opened from a pinned tab gives a navigation back to the pinned tab's own site
+            // (the end of a "Sign in with …" flow, a redirect included) to the pinned tab, before it is sent: a
+            // one-time sign-in code is used once, by the tab that should be signed in.
+            if isMainFrame, navigationAction.targetFrame != nil, ["http", "https"].contains(scheme), let host,
+               host.tab(self, takesMainFrameNavigationTo: url,
+                        method: (navigationAction.request.httpMethod ?? "GET").uppercased()) {
+                decisionHandler(.cancel)
+                return
+            }
             // Crossing into/out of a `webkit-extension://` origin requires swapping to the owning extension's
             // `WKWebExtensionContext.webViewConfiguration`.
             // (Security audit 2026-12-12) A web page may only take the tab to an extension page that extension
@@ -1364,7 +1443,8 @@ extension WebKitTab: WKNavigationDelegate {
             // Not a new-window action (no target frame yet): WebKit asks the opener first, and cancelling here would
             // load the page in the opener; the new tab's own first decision cleans / upgrades it.
             if isMainFrame, navigationAction.targetFrame != nil, ["http", "https"].contains(scheme) {
-                switch privacyNavigation.decide(navigationAction, url: url, tab: self, restoring: isRestoreLoadPending,
+                switch privacyNavigation.decide(navigationAction, url: url, tab: self,
+                                                restoring: isRestoreLoadPending && !Self.isUsersOwnNavigation(navigationAction),
                                                 removeParam: { [weak self] in
                                                     guard let self else { return nil }
                                                     return self.engine?.contentConfigurator?.cleanedNavigationURL(for: $0, in: self)
@@ -1372,6 +1452,8 @@ extension WebKitTab: WKNavigationDelegate {
                 case .proceed:
                     break
                 case .rewrite(let request):
+                    // The rewritten load (cleaned / upgraded address) is the restore's, carried on.
+                    restoreContinuesAfterCancel = isRestoreLoadPending
                     decisionHandler(.cancel)
                     privacyNavigation.perform(request, replacing: url, in: self)
                     return
@@ -1475,6 +1557,8 @@ extension WebKitTab: WKNavigationDelegate {
     /// (M18) A server redirect of an agent-controlled tab's main frame that WebKit didn't put through the policy
     /// callback (`_isRedirect`) is asked here; a refusal stops the load.
     func webView(_ webView: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!) {
+        // (Bundle fixes 2026-12-13) The main frame's redirect target is part of the same load (HTTP sign-in).
+        noteLoadForHTTPAuth(webView.url, mainFrame: true, redirect: true)
         guard AgentNavigationHooks.applies(to: self) else { return }
         let url = webView.url
         if let url, url == lastGatedRedirectURL { return }
@@ -1490,9 +1574,12 @@ extension WebKitTab: WKNavigationDelegate {
 
     private func decideNavigationResponsePolicy(_ navigationResponse: WKNavigationResponse,
                                                 _ decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
+        // (Pages 2026-12-13) A "Remember in Passwords" sign-in is saved once the site answers its load below 400.
+        // (Bundle fixes 2026-12-13) Before the download return: a download's 403 drops the save too.
+        noteResponseForHTTPLogin(navigationResponse.response, isForMainFrame: navigationResponse.isForMainFrame)
+        // (Bundle fixes 2026-12-13) A page or frame that asks to always be visited securely (HSTS).
+        noteStrictTransport(navigationResponse.response)
         if !navigationResponse.canShowMIMEType { return decisionHandler(.download) }
-        // (Pages 2026-12-13) A "Remember in Passwords" sign-in is saved once the site answers with anything but 401.
-        noteResponseForHTTPLogin(navigationResponse.response)
         if navigationResponse.isForMainFrame {
             // (M12e) The next document's Notification.permission, before it starts.
             prepareNotificationShim(for: navigationResponse.response.url)
@@ -1558,7 +1645,7 @@ extension WebKitTab: WKNavigationDelegate {
         abandonHTTPAuth()
         let committed = webView.url
         state.usesCertificateException = committed?.scheme?.lowercased() == "https"
-            && CertificateExceptions.hasException(profileID: profile.id, host: committed?.host())
+            && CertificateExceptions.hasException(profileID: profile.id, host: committed?.host(), port: committed?.port)
         // (Ink Nudge) A back / forward swipe's snapshot waits for this page.
         let commitWaiters = self.commitWaiters
         self.commitWaiters.removeAll()
@@ -1660,22 +1747,41 @@ extension WebKitTab: WKNavigationDelegate {
               let host = failure.failingURL?.host(), !host.isEmpty else { return }
         certificateChecks += 1
         let box = SendableTrust(trust: trust)
+        let port = failure.failingURL?.port ?? 443
         Task { [weak self] in
-            guard let problem = await CertificateInspector.inspect(box, host: host) else { return }
+            guard var problem = await CertificateInspector.inspect(box, host: host) else { return }
             guard let self, !self.isClosed, var shown = self.state.navigationFailure,
                   shown.failingURL == failure.failingURL, shown.code == failure.code else { return }
+            // (Bundle fixes 2026-12-13) Exceptions are per port; an HSTS host gets no "Visit anyway".
+            problem.port = port
+            problem.isStrictTransport = StrictTransportHosts.current.isStrict(host: host, profileID: self.profile.id)
             shown.certificate = problem
             self.state.navigationFailure = shown
         }
     }
 
     /// (Pages 2026-12-13) "Visit anyway (not safe)": this host's certificate (exactly the one shown) is accepted in this
-    /// profile until Aere quits, and the page loads again. Never for an agent's tab.
-    func visitDespiteCertificate() {
+    /// profile on this port until Aere quits, and the page loads again. Never for an agent's tab, a withdrawn certificate
+    /// or (Bundle fixes 2026-12-13) a host that must always be visited securely (HSTS, checked again here). Returns
+    /// whether it went ahead.
+    @discardableResult
+    func visitDespiteCertificate() -> Bool {
         guard !isAgentControlled, let failure = state.navigationFailure, let problem = failure.certificate,
-              let url = failure.failingURL else { return }
-        CertificateExceptions.allow(profileID: profile.id, host: problem.host, leafSHA256: problem.leafSHA256)
+              let url = failure.failingURL, problem.reason != .revoked, !problem.isStrictTransport,
+              !StrictTransportHosts.current.isStrict(host: problem.host, profileID: profile.id) else { return false }
+        CertificateExceptions.allow(profileID: profile.id, host: problem.host, port: url.port ?? problem.port,
+                                    leafSHA256: problem.leafSHA256)
         load(url)
+        return true
+    }
+
+    /// (Bundle fixes 2026-12-13) Records an https response's `Strict-Transport-Security` header, unless the connection
+    /// was one the person accepted despite its certificate (RFC 6797 §8.1: a header over a bad connection is ignored).
+    private func noteStrictTransport(_ response: URLResponse) {
+        guard let http = response as? HTTPURLResponse, let url = http.url, url.scheme?.lowercased() == "https",
+              let header = http.value(forHTTPHeaderField: "Strict-Transport-Security"),
+              !CertificateExceptions.hasException(profileID: profile.id, host: url.host(), port: url.port) else { return }
+        StrictTransportHosts.current.record(header: header, for: url, profileID: profile.id, persistent: !profile.isIncognito)
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

@@ -5178,6 +5178,54 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `Features/Workspace/TodayArchiveSetting.swift`, `Workspace.archiveSweep(now:)`, `Workspace.setArchiveClock(threshold:clockStart:)`, defaults `aere.tabs.archiveClockStart`.
 - **Fix / Mitigation:** When the time gets shorter, the moment is stored; the sweep measures from `max(lastActiveAt, clockStart)`. Lengthening never moves it.
 - **Verification:** `SpacesSidebarE2ETests/testArchiveTodayTabsAfterSettingDrivesTheSweepWithoutMassArchiving`.
+
+### Download Pause / Resume / Try Again (2026-12-13, #1800–#1804)
+
+- **#1800 `WKWebView.resumeDownload(fromResumeData:)` raises an Objective-C exception (`NSInvalidArgumentException`,
+  "Invalid resume data") on data it can't read, and writes to the file the data names.** WebKit unarchives the data with
+  `NSKeyedUnarchiver` and takes `NSURLSessionResumeInfoLocalPath` as the destination; it never asks the delegate for a
+  destination again. So saved or kept resume data is read first (`DownloadCenter.resumeLocalPath`) and used only when it
+  names the download's own file; anything else starts the address again. Found while building it: the first check read
+  the archive with Foundation's `NSKeyedArchiveRootObjectKey` constant, whose value is `"root"`, while WebKit archives
+  (and reads) under the literal string `"NSKeyedArchiveRootObjectKey"`; every check failed quietly and every Resume
+  started again from 0 (the files were still whole, so only a Range-request assertion caught it). Lesson: an SDK call
+  that raises can't be guarded with `try`; validate its input yourself before calling it, especially input that was on
+  disk, and read a private format with the exact keys its writer uses, checked against a real sample.
+- **#1801 A paused or failed download's bytes sit under the real file name.** WebKit writes a download straight to its
+  destination and leaves the bytes there on `cancel(resumeData)` and on a failure with resume data, so a paused file looked
+  complete in Finder (the same trap as #59's cut-off file). Fix: at Pause / failure the bytes move to a hidden
+  `.<name>.<id>.partial` next to the destination and move back just before `resumeDownload` (whose path must match).
+  Lesson: "stopped but keepable" needs its own place on disk, not just its own status in the list.
+- **#1802 Pausing a download a second time made a file with a hole.** The resume data WebKit hands back when a download
+  that was itself resumed is cancelled counts the first part twice: after pausing at 127,803 bytes, resuming and pausing
+  again at 206,987 bytes on disk, the next resume asked for `bytes=334790-` (206,987 + 127,803) and appended it, so the
+  "finished" file was 127,803 bytes short with no error anywhere. It happens with the file left in place too (checked),
+  so it is WebKit's / CFNetwork's, not the hidden partial file's. Fix: resume data is used only from a download WebKit
+  started itself; after that the rest is asked for by Aere with `Range: bytes=<bytes on disk>-` and `If-Range: <ETag or
+  Last-Modified>` into a hidden `.rest.partial` file, added to the kept bytes when it ends (a 200 answer means the server
+  ignores ranges or the file changed: the kept bytes go and the whole file is saved). The bytes on disk are also only
+  moved once their size has stopped changing after the cancel returns. Lesson: check a resumed download byte for byte,
+  through more than one pause; a size or "finished" check passes a file with a hole.
+- **#1803 A Try Again on an expired link saved the error page as the file.** Resume / Try Again only checked for a 206;
+  anything else counted as "the whole file again", so a 404 or 403 (an expired signed link, common for retries and after a
+  relaunch) deleted the kept bytes and saved the error page under the real name as a finished download. Fix: a restart
+  whose answer isn't 2xx writes nothing (`completionHandler(nil)`), keeps the bytes and fails with "The site didn’t send
+  the file (error N)"; a 416 for kept bytes that are already the whole file just finishes. The new E2E test then showed
+  the same through WebKit's own `resumeDownload(fromResumeData:)`, which never calls `decideDestination`, so Aere never
+  sees the answer and WebKit "finished" with the 404 page. Resume data is now used only when the server gave no ETag or
+  Last-Modified; otherwise Aere always asks for the rest itself. Lesson: a resumed request has three answers (206, 200,
+  error), not two, and a path that hides the answer can't tell them apart.
+- **#1804 Edges of joining the parts of a carried-on download (found in review).** (a) The finished parts were thrown
+  away when anything sat at the real name; with "replace" in the save panel the replaced file is always put back there
+  while paused, so pause → Resume over a range always failed. The joined file now takes the name the same way a restart
+  does (`placeAssembled`): the replaced file is set aside again, another file gets a numbered name. (b) A Pause landing
+  just as the rest finished deleted the joined bytes; an assembling download now ignores the late pause. (c) Pausing
+  a Resume before the server answered deleted the kept bytes; nothing was written yet, so they now stay as they were.
+  (d) Quitting within a moment of a pause, before the bytes were moved, left them under the real name; quitting now
+  settles at once. (e) The paused list was briefly 0644 after each save; it is now written 0600 and renamed over.
+  (f) Failed downloads' kept bytes stayed on disk when a private window closed or the row was removed mid-settle.
+  Lesson: list every callback that can arrive between "stop" and "stopped", and say who owns the item in each.
+
 ### Project Spaces: a "Needs you" pill with nothing behind it (2026-12-13, #1960)
 
 - **#1960 A new Project Space (with a Lead, no threads) showed a "Needs you" pill whose menu only said nothing needed
@@ -5189,3 +5237,82 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
   status badge whose zero state still looks like a call to action is a false alarm; hide it at zero, and keep any
   setting it carried reachable from somewhere that's always there. Tests:
   `AgentPaneE2ETests+ProjectSpaces.swift` `testTheNeedsYouPillShowsOnlyWhileSomethingWaits`.
+
+### Beta 26 review: imports, pinned-tab sign-in, agent-copy errors (2026-12-13, #1980–#1983)
+
+- **#1980 An import silently dropped real bookmarks.** `Workspace.importKey` was `PinnedHome.normalized`, which drops
+  the `#fragment` (right for a pinned tab's home, wrong for a bookmark), and `mergeImported` deduped against every row
+  in the folder, including rows the same import had just made. So `mail/u/0/#inbox` and `#sent`, or an app's `#/a` and
+  `#/b`, collided and the second vanished on a first import, uncounted. Fix: `importKey` keeps the fragment; a link is
+  skipped only against rows that were in the folder before the import started, once per such row (a multiset), and
+  each skip is counted. Lesson: a "same thing?" key borrowed from another feature carries that feature's idea of
+  sameness; dedupe only against what existed before the operation, or two real inputs become one.
+- **#1981 Imports merged folders by title.** Folders were reused with `folders[title.lowercased()]` and the top folder
+  with `pinnedFolder(named:)`, so two sibling source folders named "Work" became one (then the second's links were
+  "already there"), and a person's own "From Chrome" folder or a second bookmarks file's "Imported Bookmarks" was
+  merged into. Fix: `importedFolderOrigins` (meta `imported_folder_origins`) records which source made each folder and
+  where in that source (`work#0` / `work#1` path steps); only those are reused, and a new top folder takes a free name.
+  Each bookmarks file is its own source (`file/<path>`). `mergeImportedSpaces` also no longer reuses one Space for two
+  same-named entries. Lesson: reuse what you made by the id you recorded, never by a name anybody can also choose.
+- **#1982 A sign-in from a pinned tab finished inside Peek.** The pinned-tab rule sends a plain cross-site click to
+  Peek; a "Sign in with …" flow then redirected back to the pinned site inside the Peek, so the pinned tab stayed
+  signed out. Fix: a Peek opened by that rule for a sign-in start (the link names the pinned site as where to come back, e.g.
+  `redirect_uri`; `PeekSession.signInReturnSites`, so a Peek of an unrelated page whose own "Sign in with Google" goes
+  to the pinned Gmail tab's site is never taken) remembers the pinned tab's sites; a main-frame
+  GET back to one of them is cancelled before it is sent and loaded in the pinned tab
+  (`TabHost.tab(_:takesMainFrameNavigationTo:method:)`), a POST answered with a page makes the pinned tab load its
+  page again (a GET, not a reload) after the commit; the Peek closes and the tab is selected. Handing over at the policy decision, not after commit, keeps a
+  one-time code from being sent twice. Lesson: when you divert where a navigation starts, follow it to where it ends.
+- **#1983 A copy-remake failure blamed git and said "couldn't" twice.** Remake-only failures were thrown as
+  `Failure.git(...)`, whose description is "Git couldn't make the copy: …", and the pane prefixed "Couldn't make this
+  chat's own copy again: ", also carrying git's raw first line. Fix: `Failure.cannotRemakeHere` / `.remakeInProgress`
+  and `AgentWorktrees.remakeFailureMessage` (one plain sentence per cause; git's words to the log only). Lesson: an
+  error type's description is written for one context; a caller that adds its own lead-in must map causes, not concatenate.
+
+### Beta 26 review: safety fixes on page cards, suggestions and launchers (2026-12-13, #1990–#1994)
+
+- **#1990 A wrong HTTP sign-in password could be saved.** "Remember in Passwords" waited for "the next response for that
+  origin" through the navigation-response callback, which only sees page and frame loads. When the challenge came from
+  a page's `fetch` / XHR and the site answered the wrong password with 403 (not another 401, so no new challenge), the
+  waiting save stayed and the site's next 200 page saved the wrong login. Fix: the waiting save (`HTTPLoginSave`) holds
+  the challenged address; only the answer to that load (or its server redirect) below 400 saves it; any 400+ from the
+  site, a new challenge, or 60 s drops it; and "Remember" is offered only when the challenged address is a page or frame
+  load in flight (`recentLoadURLs`), never for a background request. Lesson: a deferred "save once it worked" must be
+  confirmed by the answer to the same request, through a channel that can see that answer; otherwise any later success
+  of the site confirms it. Tests: `PageSafetyE2ETests+BundleFixes.swift` `testWrongHTTPPasswordIsNeverSaved`.
+- **#1991 "Visit anyway" was offered for HSTS sites, and an exception covered every port of the host.** RFC 6797 §12.1
+  forbids clicking through a certificate error on a host that asked to always be visited securely, but WebKit doesn't
+  let apps read its HSTS list, so the card couldn't tell. Fix: Aere keeps its own (`StrictTransportHosts`): headers of
+  https page and frame responses, per profile, saved with the expiry (never for private windows), forgotten with the
+  site's data; the fully preloaded TLDs (.app .dev .page …) count too. Such a host's card shows the problem with a line
+  saying why and no button, `visitDespiteCertificate` refuses, and the trust callback won't answer an older exception.
+  `CertificateExceptions` is keyed by host and port. Lesson: when the engine hides a security fact you need, record it
+  yourself from what you can observe, and make every path that acts on it (button, method, challenge answer) check it,
+  not only the UI. Tests: `testStrictTransportHostsGetNoVisitAnyway`.
+- **#1992 Agent tasks typed in the Command Bar went to the search engine's suggestion address.** `SearchSuggestionPolicy`
+  judged "@claude fix the auth bug in login" a plain phrase and sent it while typing. Fix: a verdict `agentTask` for any
+  text starting with "@", whatever the Agents setting. Lesson: every new Command Bar mode that isn't a web search must
+  be excluded in the policy that decides what leaves the Mac, not only in the rows it draws. Tests:
+  `SearchSuggestionsE2ETests+AgentTasks.swift` `testAgentTasksAreNeverSentToTheSuggestionProvider`.
+- **#1993 Release web-app launchers carried test switches.** The v2 launcher script honoured `AERE_LAUNCHER_DIRS`,
+  `AERE_LAUNCHER_DRY_RUN` and `AERE_LAUNCHER_ASSUME_RUNNING` in every build. Fix: only Dev builds write them
+  (`WebAppLauncherWriter.writesTestHooks`); a Release build rewrites, once, a launcher that still names one. Lesson:
+  test hooks in a generated artefact ship with it; gate them on the build that writes it, and give old artefacts an
+  upgrade path. Tests: `WebAppsE2ETests+Launcher.swift`.
+- The content-blocking card's list note named servers and publishers ("uAssetsCDN, easylist.to, AdGuard, Peter Lowe");
+  it now says "from the public lists' publishers" (plain-language rule; `ContentBlockingE2ETests`).
+- **#1994 A woken tab whose restore was cancelled at its first decision turned the next form into a GET** (review of
+  #78). #78 ends a restore when the restored page commits, fails or finishes, or when the next real load starts after
+  the commit. A restore whose first main-frame decision isn't "allow" (⌘. right away, the agent gate, a Peek, a
+  download, an extension-page refusal) never reaches any of those, so `isRestoreLoadPending` stayed true: the person's
+  next main-frame POST was cancelled and loaded again as a GET (form data lost) and link cleaning / HTTPS-First ran with
+  `restoring: true`. Fix: while a restore is on its way, `WebKitTab` wraps the main-frame decision handler
+  (`restoreAwareDecisionHandler`): anything but `.allow` ends the restore, except the two cancels that carry it on
+  themselves (the #518 skip to the committed page, a privacy rewrite of the address); the person's own link or form
+  (`.linkActivated`, `.formSubmitted`) ends it at once and is never treated as the restore by `resendsForm`, the #518
+  skip or the privacy decision; an address the person types, or their Back / Forward, ends it too
+  (`endPendingRestoreForUsersNavigation`). Only before the restored page commits, so History still skips that page (#78). Lesson:
+  a state that "ends when the load starts / commits / fails / finishes" also needs an end for the load that never
+  starts; wrap the decision, not each cancel path. Tests: `ContentBlockingE2ETests+SiteLoadReliability.swift`
+  `testACancelledRestoreNeverTurnsTheNextFormIntoAGet` (a POST with its body right after the cancelled restore, then a
+  real click on a form's Send), with #78's two tests still passing.

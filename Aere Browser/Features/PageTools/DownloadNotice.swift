@@ -361,7 +361,28 @@ final class DownloadFlightView: FlippedDrawnView {
 final class DownloadTagView: FlippedDrawnView {
     static let identifier = "aere.downloadTag"
 
-    enum Phase: String { case running, done, failed }
+    enum Phase: String { case running, done, failed, paused }
+
+    /// (Decisions 2026-12-13) The tag's own button for one download: Pause (running), Resume (paused), Try Again (failed).
+    enum Action: String, Equatable {
+        case pause, resume, retry
+
+        var label: String {
+            switch self {
+            case .pause: "Pause"
+            case .resume: "Resume"
+            case .retry: "Try Again"
+            }
+        }
+
+        var glyph: ScribbleGlyph {
+            switch self {
+            case .pause: .pause
+            case .resume: .play
+            case .retry: .reload
+            }
+        }
+    }
 
     struct Content: Equatable {
         var phase: Phase
@@ -370,6 +391,9 @@ final class DownloadTagView: FlippedDrawnView {
         /// 0…1, nil = size unknown (running only).
         var progress: Double?
         var badge: String
+        /// (Decisions 2026-12-13) The button the tag offers, and the download it acts on (one download only).
+        var action: Action? = nil
+        var itemID: UUID? = nil
 
         /// What a window's running downloads show.
         static func running(_ items: [DownloadItem]) -> Content? {
@@ -377,8 +401,22 @@ final class DownloadTagView: FlippedDrawnView {
             let known = items.map(\.progress).filter { $0 >= 0 }
             let progress = known.isEmpty ? nil : min(1, max(0, known.reduce(0, +) / Double(known.count)))
             let detail = items.count == 1 ? first.displayName : items.map(\.displayName).joined(separator: ", ")
+            let pausable = items.count == 1 && first.canPause
             return Content(phase: .running, title: items.count == 1 ? "Downloading" : "Downloading \(items.count) files",
-                           detail: detail, progress: progress, badge: DownloadSlipPainter.badge(for: first.displayName))
+                           detail: detail, progress: progress, badge: DownloadSlipPainter.badge(for: first.displayName),
+                           action: pausable ? .pause : nil, itemID: pausable ? first.id : nil)
+        }
+
+        /// (Decisions 2026-12-13) A download paused from the tag (or the list) while the tag is out: "Paused", its
+        /// progress kept, and Resume.
+        static func paused(_ items: [DownloadItem]) -> Content? {
+            guard let last = items.last else { return nil }
+            let one = items.count == 1
+            return Content(phase: .paused, title: one ? "Paused" : "\(items.count) downloads paused",
+                           detail: one ? last.displayName : items.map(\.displayName).joined(separator: ", "),
+                           progress: one && last.progress > 0 ? last.progress : nil,
+                           badge: DownloadSlipPainter.badge(for: last.displayName),
+                           action: one ? .resume : nil, itemID: one ? last.id : nil)
         }
 
         /// What downloads that just finished show. (Play-test 2026-12-13) Names the folder the files went to:
@@ -395,8 +433,10 @@ final class DownloadTagView: FlippedDrawnView {
         static func failed(_ items: [DownloadItem]) -> Content? {
             guard let last = items.last else { return nil }
             let detail = items.count == 1 ? last.displayName : "\(items.count) files"
+            let retryable = items.count == 1 && last.canRetry
             return Content(phase: .failed, title: items.count == 1 ? "Download failed" : "Downloads failed",
-                           detail: detail, progress: nil, badge: DownloadSlipPainter.badge(for: last.displayName))
+                           detail: detail, progress: nil, badge: DownloadSlipPainter.badge(for: last.displayName),
+                           action: retryable ? .retry : nil, itemID: retryable ? last.id : nil)
         }
 
         static func savedTitle(_ items: [DownloadItem]) -> String {
@@ -408,7 +448,7 @@ final class DownloadTagView: FlippedDrawnView {
         }
 
         var percentText: String? {
-            guard phase == .running, let progress else { return nil }
+            guard phase == .running || phase == .paused, let progress else { return nil }
             return "\(Int((progress * 100).rounded())) %"
         }
 
@@ -438,6 +478,11 @@ final class DownloadTagView: FlippedDrawnView {
     static let chaseCycle: Double = 1.3
 
     var onOpen: (() -> Void)?
+    /// (Decisions 2026-12-13) The tag's button was pressed (`aere.downloadTagAction`).
+    var onAction: ((Action, UUID) -> Void)?
+    /// (Decisions 2026-12-13) Pause / Resume / Try Again for the one download the tag shows; hidden while the card
+    /// springs or folds (it would not follow the drawn motion).
+    let actionButton = ScribbleIconButton(glyph: .pause, identifier: "aere.downloadTagAction", label: "Pause")
     private(set) var content: Content?
     /// Out (or springing out); false once it starts folding.
     private(set) var isShown = false
@@ -468,6 +513,44 @@ final class DownloadTagView: FlippedDrawnView {
         setAccessibilityRole(.button)
         setAccessibilityValue("hidden")
         isHidden = true
+        actionButton.target = self
+        actionButton.action = #selector(actionPressed)
+        actionButton.isHidden = true
+        addSubview(actionButton)
+    }
+
+    @objc private func actionPressed() {
+        guard let action = content?.action, let id = content?.itemID else { return }
+        // Try Again turns the failure back into a download: the running progress may replace it now.
+        if action == .retry { content?.phase = .running }
+        holdWork?.cancel()
+        onAction?(action, id)
+        if isShown { scheduleFold(after: Self.doneHold) }
+    }
+
+    /// The card's face (without its checker shadow), in this view's coordinates.
+    private var faceRect: NSRect {
+        let off = AereTheme.compactShadowOffset
+        return NSRect(x: cardRect.minX + 1, y: cardRect.minY + 1, width: cardRect.width - off - 2,
+                      height: cardRect.height - off - 2)
+    }
+
+    static let actionSide: CGFloat = 24
+
+    /// Shows the button for the content's action once the card is at rest.
+    private func updateActionButton() {
+        let springing = elapsed(springStart).map { $0 < Self.springDuration } ?? false
+        let show = isShown && !isHidden && foldStart == nil && !springing && content?.action != nil
+        if let action = content?.action {
+            actionButton.glyph = action.glyph
+            let name = content?.detail ?? ""
+            ScribbleLabels.identify(actionButton, "aere.downloadTagAction", label: name.isEmpty ? action.label : "\(action.label) \(name)")
+            actionButton.setAccessibilityValue(action.rawValue)
+        }
+        let face = faceRect
+        actionButton.frame = NSRect(x: face.maxX - 8 - Self.actionSide, y: face.midY - Self.actionSide / 2 - 3,
+                                    width: Self.actionSide, height: Self.actionSide)
+        if actionButton.isHidden == show { actionButton.isHidden = !show }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -491,6 +574,7 @@ final class DownloadTagView: FlippedDrawnView {
         cardRect = localCard
         tip = localTip
         self.tail = tail
+        updateActionButton()
         needsDisplay = true
     }
 
@@ -517,6 +601,7 @@ final class DownloadTagView: FlippedDrawnView {
         refreshAccessibility()
         scheduleFold(after: content.phase == .running ? Self.runningHold : Self.doneHold)
         updateClock()
+        updateActionButton()
         needsDisplay = true
     }
 
@@ -528,6 +613,7 @@ final class DownloadTagView: FlippedDrawnView {
         if content.phase == .running, self.content?.phase == .failed { return }
         self.content = content
         refreshAccessibility()
+        updateActionButton()
         needsDisplay = true
     }
 
@@ -539,6 +625,7 @@ final class DownloadTagView: FlippedDrawnView {
         springStart = nil
         stampStart = nil
         refreshAccessibility()
+        updateActionButton()
         if DownloadNoticeMotion.allowed, DownloadNoticeMotion.isOnScreen(self) {
             foldStart = CACurrentMediaTime()
             updateClock()
@@ -550,6 +637,7 @@ final class DownloadTagView: FlippedDrawnView {
     private func finishFold() {
         foldStart = nil
         isHidden = true
+        updateActionButton()
         updateClock()
     }
 
@@ -586,6 +674,7 @@ final class DownloadTagView: FlippedDrawnView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard isShown, !isHidden, let superview else { return nil }
         let local = convert(point, from: superview)
+        if !actionButton.isHidden, actionButton.frame.contains(local) { return actionButton }
         return cardRect.insetBy(dx: -2, dy: -2).contains(local) ? self : nil
     }
 
@@ -659,6 +748,7 @@ final class DownloadTagView: FlippedDrawnView {
         if let t = elapsed(foldStart), t >= Self.foldDuration { return finishFold() }
         if let t = elapsed(springStart), t >= Self.springDuration { springStart = nil }
         if let t = elapsed(stampStart), t >= Self.stampDuration { stampStart = nil }
+        updateActionButton()
         needsDisplay = true
         updateClock()
     }
@@ -754,7 +844,8 @@ final class DownloadTagView: FlippedDrawnView {
 
         // Title, percentage, name.
         let textX = slip.maxX + 12
-        let right = face.maxX - 12
+        // (Decisions 2026-12-13) Room for the action button on the right.
+        let right = face.maxX - 12 - (content.action == nil ? 0 : Self.actionSide + 4)
         var titleRight = right
         if let percent = content.percentText {
             let text = NSAttributedString(string: percent, attributes: [
@@ -782,6 +873,8 @@ final class DownloadTagView: FlippedDrawnView {
         var from: CGFloat = 0, to: CGFloat = 1
         if content.phase == .failed {
             to = 0  // (Play-test 2026-12-13) no ink line: nothing came
+        } else if content.phase == .paused {
+            to = CGFloat(content.progress ?? 0)  // (Decisions 2026-12-13) stopped where it was
         } else if content.phase == .running {
             if let progress = content.progress {
                 to = CGFloat(progress)
@@ -796,7 +889,8 @@ final class DownloadTagView: FlippedDrawnView {
                                              to: CGPoint(x: textX + span * to, y: lineY), seed: seed &+ 13 &+ boil,
                                              wobble: 0.45, step: 3)
             ctx.addPath(ScribblePen.curve(through: ink).cgPath)
-            ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
+            ctx.setStrokeColor((content.phase == .paused ? AereTheme.Swatch.inkSecondary : AereTheme.Swatch.accent)
+                .cgColor(dark: dark))
             ctx.setLineWidth(2.4)
             ctx.strokePath()
         }
@@ -940,8 +1034,11 @@ extension BrowserWindowController {
         var landedItems = landed.compactMap { id in listed.first { $0.id == id } }
         // (Play-test 2026-12-13) A failure says so (a finished file in the same run still wins: it stamps done).
         let failedItems = failed.compactMap { id in listed.first { $0.id == id } }
+        // (Decisions 2026-12-13) With nothing running, an out tag that showed a download now paused says "Paused".
+        let paused = listed.filter { $0.status == .paused && $0.id == rootView.downloadTag.content?.itemID }
         let content = DownloadTagView.Content.done(landedItems)
             ?? DownloadTagView.Content.failed(failedItems) ?? DownloadTagView.Content.running(running)
+            ?? DownloadTagView.Content.paused(paused)
         if landedItems.isEmpty, !failedItems.isEmpty { landedItems = failedItems }
         let tag = rootView.downloadTag
         let isFront = AereAppController.shared.currentBrowser === self && rootView.overlay == nil

@@ -19,7 +19,7 @@ Rules for every tester
 |---|---|---|
 | A1 | ⌘T, type a URL, Return | New tab opens in Today, page loads, title + favicon in the row |
 | A2 | ⌘W, then ⇧⌘T three times | Tab closes; reopen brings tabs back in reverse order, same URL and back history |
-| A3 | ⌃Tab / ⌃⇧Tab, ⌘1…⌘9 | Cycles tabs; ⌘9 = last tab |
+| A3 | ⌃Tab / ⌃⇧Tab, ⌘1…⌘9 | ⌃Tab goes in most-recently-used order (decided 2026-12-13); ⌘1–⌘8 by sidebar place, ⌘9 = last tab |
 | A4 | Drag a tab into Pinned, then into Favorites, then back to Today | Moves each time; Pinned tab keeps its home URL; "Back to Pinned URL" returns there after navigating away |
 | A5 | Right-click a tab row: Duplicate, Mute, Close, Copy URL | Each does what it says; duplicate keeps back history |
 | A6 | Create a folder in Pinned, drag tabs in, rename, collapse, delete folder | Tabs move with the folder; delete asks what to do with tabs (see folder-delete.md) |
@@ -30,8 +30,8 @@ Rules for every tester
 | A11 | Toggle sidebar (⌘S), move it to the right, drag its width, Reset Sidebar Width | All work; width persists across relaunch |
 | A12 | Quit and relaunch | Windows, Spaces, tabs, split views restored |
 | A13 | Today auto-archive: Settings ▸ Browsing ▸ "Archive Today tabs after" (12 hours, 1 day, 1 week, 1 month, Never) | Old Today tabs archive after the chosen time; pinned tabs and Favorites never; Never never; making it shorter archives nothing at once (open tabs get the new time from the change); archived tabs findable in Library/History |
-| A14 | Peek: in a Pinned tab or Favorite, plain-click a link to another site; then a same-site link, ⌘-click, ⇧-click, a target=_blank link | Another site opens in a Peek card and the pinned tab stays; expand turns it into a Today tab; same-site links stay in the tab; ⌘-click / target=_blank still open tabs; ⇧-click is Peek as before; Today tabs follow links as before |
-| A15 | Little Arc equivalent (⇧⌘C / link from another app) | Small floating window; promote it into the main window |
+| A14 | Peek: in a Pinned tab or Favorite, plain-click a link to another site; then a same-site link, ⌘-click, ⇧-click, a target=_blank link | Another site opens in a Peek card and the pinned tab stays; expand turns it into a Today tab; same-site links stay in the tab; ⌘-click / target=_blank still open tabs; ⇧-click is Peek as before; Today tabs follow links as before. A "Sign in with …" link from a pinned tab: when the provider sends you back to the pinned site, the Peek closes and the pinned tab is signed in |
+| A15 | ⇧⌘C / link from another app | ⇧⌘C copies the page address (decided 2026-12-13); a link from another app opens as a tab in the front window |
 | A16 | Split View: side by side, stacked, grid; drag a tab onto the page edge | Panes resize, focus moves, remove pane (shortcut) works |
 | A17 | Share Space / Open Shared Space | Exported file reopens as the same tabs |
 | Edge | 200 tabs in one Space | Sidebar scrolls smoothly; memory stays sane (background tabs sleep) |
@@ -52,7 +52,7 @@ Rules for every tester
 | B5 | Site search keyword (e.g. `yt cats`) | First row "Search YouTube for cats"; Return searches that site (no Tab). `yt` alone still offers Press Tab |
 | B6 | Command Bar answers about your tabs / History (AI on) | Lists matching tabs/history, never invents |
 | B7 | ⇧⌘C copy URL; ⌘L then Escape | Copies; Escape restores the old URL |
-| B8 | Search suggestions setting off/on | Off by default sends nothing; on shows engine suggestions |
+| B8 | Search suggestions setting off/on; type `@claude fix the auth bug` | On by default (decided 2026-12-13); off sends nothing; on shows engine suggestions; an `@` agent task is never sent to the engine |
 | Edge | `javascript:alert(1)`, `data:` URL, `about:blank`, `chrome://`, 5,000-char paste, only spaces, Unicode IDN (`xn--`), `http://` site | Safe: no JS runs from the bar; long input doesn't freeze |
 | Edge | Type fast then Return before suggestions arrive | Goes where you typed, not a stale suggestion |
 | Edge | `node.js`, `readme.md`, `setup.py`, `foo.unknownword`; then `example.com`, `x.ai`, `localhost:3000`, `www.readme.md`, `readme.md/` | The first four search, with "Open https://…" one ↓ away; the rest open. A visited `readme.md` opens first |
@@ -77,9 +77,9 @@ Rules for every tester
 | C13 | Link preview (⇧-hover) | Preview card; Escape closes |
 | C14 | ⌘T and type Reader, Find on Page, Zoom In, Zoom Out, Actual Size, Web Inspector | Each runs like its key; none is offered on the start page, a Sketchbook or a note; Reader only on an article |
 | Edge | Pages with pop-ups (block & notify), downloads triggered by JS, `beforeunload` prompt, auth dialog (HTTP basic), self-signed cert, 404, DNS failure, offline | Each shows a clear Aere notice, no hang |
-| C14 | Site asking for a login (HTTP Basic, e.g. a router page): wrong password, right password with "Remember in Passwords", Cancel; come back later | Sheet on the tab names the host (warning on http); "That didn't work" after a wrong one, stops after 3; Cancel shows the site's 401 page; the saved login is typed in next time |
+| C14 | Site asking for a login (HTTP Basic, e.g. a router page): wrong password, right password with "Remember in Passwords", Cancel; come back later | Sheet on the tab names the host (warning on http); "That didn't work" after a wrong one, stops after 3; Cancel shows the site's 401 page; the saved login is typed in next time; a wrong password answered with 403 is never saved, and a page's background request's sheet has no Remember |
 | C15 | Type in a form on a page that warns before leaving, then ⌘W / ⌘R / type another address / close the window / quit | "Leave this page?" on that tab; Stay keeps everything, Leave goes on; an untouched page never asks |
-| C16 | Self-signed or expired https site: Show details, Visit anyway (not safe); quit and come back | Details say the problem in plain words, the issuer and the expiry; the page opens with "Not secure" in the address bar, until quit |
+| C16 | Self-signed or expired https site: Show details, Visit anyway (not safe); quit and come back | Details say the problem in plain words, the issuer and the expiry; the page opens with "Not secure" in the address bar, until quit, for that host and port only. A site that sent HSTS (or under .app / .dev / .page …) shows the problem but no Visit anyway, with a line saying why |
 | C17 | Wi-Fi off, then a server that drops the connection | "You're offline" vs "The connection was lost", both with Try Again |
 | Edge | Swipe back on a page with no history; swipe mid-load; swipe in split view | No blank page, no crash |
 
@@ -102,7 +102,7 @@ Rules for every tester
 | # | Do | Expect |
 |---|---|---|
 | E1 | Download a file | Download notice/activity shows progress, finishes, "Show in Finder" works |
-| E2 | Cancel, retry, pause/resume a big download | Each works |
+| E2 | Cancel, retry, pause/resume a big download (tag button, Downloads card, Library ▸ Downloads); quit while paused and relaunch | Each works; paused shows "Paused — N %", Downloads stays in the footer while paused, and nothing half-written under the real name; Resume after a relaunch carries on; Try Again on a cut-off download finishes it in the same folder |
 | E3 | Tidy Downloads (AI) + Keep Original Name | Renames sensibly or keeps name |
 | E4 | Library ▸ Downloads | Lists it; delete/open |
 | Edge | Same filename twice, file with no extension, 0-byte file, download from private window, server that lies about size | Unique names, no crash, private downloads not in history |
@@ -163,7 +163,7 @@ Rules for every tester
 | # | Do | Expect |
 |---|---|---|
 | J1 | Install an extension from Chrome Web Store ("Add to Aere"), use it, toolbar pill, remove | Works end to end |
-| J2 | Add to Dock (web app), open from Dock, Manage Web Apps, remove | Own window, slim strip; the Dock launcher opens the installed Aere (/Applications first), never a build in DerivedData or /tmp |
+| J2 | Add to Dock (web app), open from Dock, Manage Web Apps, remove | Own window, slim strip; the Dock launcher opens the installed Aere (/Applications first), never a build in DerivedData or /tmp; a Release launcher's script has no test switches |
 | J3 | Flight Paths: route links from another app by rule | Opens in chosen Space/Little window |
 | J4 | Default browser setting, open a link from Mail/Notes | Opens in Aere per Flight Paths |
 | J5 | Handoff / Share menu / Services | Works or not offered |
@@ -175,7 +175,7 @@ Rules for every tester
 | K1 | Open every Settings tab; change every control; relaunch | Each persists; labels plain-language; fits the window (no clipping) in Light and Dark |
 | K2 | Settings ▸ Shortcuts: rebind, conflict swap, unbind, reset | Menu bar follows; refuses ⌘Q etc. |
 | K3 | Replay Onboarding end to end (incl. agents step) | Each step works; skip works; agent set-up auto-installs safely |
-| K4 | Import from another browser (Safari/Chrome/Arc/Firefox/Zen if present), then import the same browser again | Imports bookmarks/history/Spaces. The second time it adds nothing and says "Nothing new to import from …. Already here: …". A bookmark removed in Aere comes back; renamed imported Spaces are reused |
+| K4 | Import from another browser (Safari/Chrome/Arc/Firefox/Zen if present), then import the same browser again | Imports bookmarks/history/Spaces. The second time it adds nothing and says "Nothing new to import from …. Already here: …". A bookmark removed in Aere comes back; renamed imported Spaces are reused. Bookmarks differing only by #fragment, two folders of the same name, and your own "From Chrome" folder are all kept apart; a second bookmarks file gets "Imported Bookmarks 2" |
 | K5 | Check for Updates / Preview Update Card | Card shows; no false update |
 | K6 | Every main-menu item once | Does something sensible, enabled state correct |
 | Edge | Settings window on ultrawide and a small window; VoiceOver labels on main controls; keyboard-only navigation of Settings | Usable |

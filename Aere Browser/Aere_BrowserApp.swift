@@ -370,6 +370,8 @@ final class AereAppController {
                                      faviconDirectory: options.isolatedStorageRoot.appendingPathComponent("Favicons", isDirectory: true))
         // (M12b) Read at each download, so a Settings change applies to the next one.
         engine.downloads.asksWhereToSave = { AereSettings.shared.askWhereToSaveDownloads }
+        // (Decisions 2026-12-13) Paused downloads come back after a relaunch (restored once the workspace is open).
+        engine.downloads.pausedStoreURL = options.isolatedStorageRoot.appendingPathComponent("Paused Downloads.json")
         // (M17 pass 2) Read for each new web view; open ones follow a change through `settingsObserver`.
         engine.matchesDisplayRefreshRate = { AereSettings.shared.matchDisplayRefreshRate }
         // (M12d) Apple's on-device Translation framework in the app; never under the test host or `--ui-testing`,
@@ -514,6 +516,7 @@ final class AereAppController {
             self.storeIssue = opened.issue
             self.store = opened.store
             self.workspace = self.makeWorkspace(store: opened.store, snapshot: opened.snapshot)
+            self.restorePausedDownloads()
             self.contentServices = self.makeContentServices()
             SystemServices.workspaceDidOpen(self, arguments: ProcessInfo.processInfo.arguments)
             WebAppCenter.shared.workspaceDidOpen()
@@ -551,8 +554,15 @@ final class AereAppController {
     }
 
     /// Saves and closes everything (app quit).
+    /// (Decisions 2026-12-13) The last session's paused downloads, in the profiles that still exist.
+    func restorePausedDownloads() {
+        guard let workspace else { return }
+        engine.downloads.restorePausedDownloads { [weak workspace] id in workspace?.profile(id)?.tabProfile }
+    }
+
     func prepareForTermination() {
         endAgentsForTermination()
+        engine.downloads.prepareForTermination()
         // (M14) Notes typed in the last half second are saved before the store closes.
         for controller in browserControllers { controller.flushNoteEdits() }
         saveWindowSession()
@@ -1067,6 +1077,7 @@ final class AereAppController {
             storeIssue = opened.issue
             store = opened.store
             workspace = makeWorkspace(store: opened.store, snapshot: opened.snapshot)
+            restorePausedDownloads()
             contentServices = makeContentServices()
             SystemServices.workspaceDidOpen(self, arguments: arguments)
             WebAppCenter.shared.workspaceDidOpen()

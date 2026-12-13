@@ -64,8 +64,9 @@ extension ImportersE2ETests {
         let space = controller.targetSpace
         // Already in Aere before the import: the notes page in "From Chrome" (written differently: upper-case host,
         // no trailing "/"), and the quokka page at the top of the pinned section (a different folder).
+        // (Beta 26 review) "From Chrome" is reused because an earlier import of the same Chrome profile made it.
         workspace.importBookmarks([ImportedBookmark(title: "Notes", url: URL(string: "https://NOTES.aere.example"))],
-                                  folderName: "From Chrome", into: space)
+                                  folderName: "From Chrome", source: "chrome/Default", into: space)
         workspace.importPinned([ImportedBookmark(title: "Quokka", url: URL(string: "https://quokka.example/facts"))],
                                into: space)
 
@@ -142,14 +143,181 @@ extension ImportersE2ETests {
         XCTAssertEqual(third, "Imported 1 Space with 1 pinned tab from Arc. Already here: 1 Space, 3 pinned tabs and 2 history entries.")
         XCTAssertEqual(workspace.spaces.count, spaceCount)
 
-        // Two same-named Spaces in one import stay two; the same address twice in one folder is added once and is
-        // not "already here".
+        // Two same-named Spaces in one import stay two. (Beta 26 review) An import only dedupes against what was here
+        // before it started: the same address twice in one source folder is two pinned tabs, none "already here".
         let link = ImportedBookmark(title: "Twice", url: URL(string: "https://twice.example/"))
         let twins = workspace.mergeImportedSpaces([ImportedSpace(name: "Twin", pinned: [link, link]),
                                                    ImportedSpace(name: "Twin", pinned: [link])],
                                                   profileID: controller.targetSpace.profileID, source: "test/Default")
         XCTAssertEqual(twins.made.map(\.name), ["Twin", "Twin 2"])
-        XCTAssertEqual(twins.pinned, Workspace.ImportCounts(added: 2, existing: 0))
-        XCTAssertEqual(twins.pinnedInNew, 2)
+        XCTAssertEqual(twins.pinned, Workspace.ImportCounts(added: 3, existing: 0))
+        XCTAssertEqual(twins.pinnedInNew, 3)
+        // Importing them again adds nothing, and each "Twin" goes back into its own Space (never both into the first).
+        let twinsAgain = workspace.mergeImportedSpaces([ImportedSpace(name: "Twin", pinned: [link, link]),
+                                                        ImportedSpace(name: "Twin", pinned: [link])],
+                                                       profileID: controller.targetSpace.profileID, source: "test/Default")
+        XCTAssertTrue(twinsAgain.made.isEmpty)
+        XCTAssertEqual(twinsAgain.reused.map(\.name), ["Twin", "Twin 2"])
+        XCTAssertEqual(twinsAgain.pinned, Workspace.ImportCounts(added: 0, existing: 3))
+        let twin = try XCTUnwrap(workspace.space(named: "Twin"))
+        let twin2 = try XCTUnwrap(workspace.space(named: "Twin 2"))
+        XCTAssertEqual(pinnedTitles(in: twin), ["Twice", "Twice"])
+        XCTAssertEqual(pinnedTitles(in: twin2), ["Twice"])
+    }
+
+    // MARK: Beta 26 review: an import never drops a real bookmark or merges folders it didn't make
+
+    /// A real click (mouse down + up through the window) in the middle of the control `identifier`.
+    private func clickControl(_ identifier: String, in window: NSWindow) throws {
+        window.layoutIfNeeded()
+        let view = try XCTUnwrap(driver.findView(identifier: identifier, in: window), "no \(identifier)")
+        driver.clickInWindow(at: view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil), in: window)
+    }
+
+    private func importFile(_ file: URL, _ controller: OnboardingWindowController, in window: NSWindow) async throws -> String {
+        controller.importFileResponder = { answer in answer(file) }
+        try clickControl("aere.onboarding.importFileButton", in: window)
+        return await waitForImport(controller)
+    }
+
+    private func writeBookmarks(_ name: String, in home: FakeBrowserHome, body: String) throws -> URL {
+        let url = home.root.appendingPathComponent(name)
+        try Data("""
+            <!DOCTYPE NETSCAPE-Bookmark-file-1>
+            <META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">
+            <TITLE>Bookmarks</TITLE>
+            <H1>Bookmarks</H1>
+            <DL><p>
+            \(body)
+            </DL><p>
+            """.utf8).write(to: url)
+        return url
+    }
+
+    /// Folders directly under `parent` (nil: the top of the pinned section) in sidebar order.
+    private func folders(in space: Space, parent: UUID?, in workspace: Workspace) -> [SidebarItem] {
+        workspace.items.values.filter { $0.spaceID == space.id && $0.section == .pinned && $0.parentID == parent && $0.kind == .folder }
+            .sorted { $0.sortOrder < $1.sortOrder }
+    }
+
+    private func urls(in folder: SidebarItem, of space: Space, in workspace: Workspace) -> [String] {
+        workspace.items.values.filter { $0.spaceID == space.id && $0.parentID == folder.id && $0.kind == .tab }
+            .sorted { $0.sortOrder < $1.sortOrder }.compactMap { $0.url?.absoluteString }
+    }
+
+    /// Fragments are part of the address (mail tabs, app routes), sibling folders of the same name stay two, the same
+    /// link twice in one folder is kept twice; importing the same file again adds nothing (also after a relaunch), and
+    /// a different file never merges into the first file's folder.
+    func partFragmentsSiblingFoldersAndTwoFiles() async throws {
+        let home = try makeHome { _ in }
+        let first = try writeBookmarks("work-bookmarks.html", in: home, body: """
+            <DT><H3>Work</H3>
+            <DL><p>
+                <DT><A HREF="https://mail.example/mail/u/0/#inbox">Inbox</A>
+                <DT><A HREF="https://mail.example/mail/u/0/#sent">Sent</A>
+            </DL><p>
+            <DT><H3>Work</H3>
+            <DL><p>
+                <DT><A HREF="https://mail.example/mail/u/0/#inbox">Inbox</A>
+                <DT><A HREF="https://app.example/#/a">Board A</A>
+                <DT><A HREF="https://app.example/#/b">Board B</A>
+            </DL><p>
+            <DT><A HREF="https://twice.example/">Twice</A>
+            <DT><A HREF="https://twice.example/">Twice</A>
+            """)
+        let storage = UUID()
+        let controller = try launchOnboarding(storageID: storage, scene: "import", extraArguments: [home.launchArgument])
+        let window = try onboardingWindow(controller)
+        _ = await waitForDetection(controller)
+        settle(controller)
+        let workspace = try XCTUnwrap(AereAppController.shared.workspace)
+        let space = controller.targetSpace
+
+        let status = try await importFile(first, controller, in: window)
+        XCTAssertEqual(status, "Imported 7 bookmarks from work-bookmarks.html.", "nothing is dropped on a first import")
+        let top = try XCTUnwrap(pinnedFolder("Imported Bookmarks", in: space))
+        XCTAssertEqual(pinnedTitles(in: space, parent: top.id), ["Work", "Work", "Twice", "Twice"])
+        let works = folders(in: space, parent: top.id, in: workspace)
+        XCTAssertEqual(works.count, 2, "two source folders called Work stay two")
+        XCTAssertEqual(urls(in: works[0], of: space, in: workspace),
+                       ["https://mail.example/mail/u/0/#inbox", "https://mail.example/mail/u/0/#sent"])
+        XCTAssertEqual(urls(in: works[1], of: space, in: workspace),
+                       ["https://mail.example/mail/u/0/#inbox", "https://app.example/#/a", "https://app.example/#/b"])
+        let pinnedCount = workspace.items.values.filter { $0.spaceID == space.id && $0.section == .pinned }.count
+
+        // The same file again: nothing new, and the same folders.
+        let again = try await importFile(first, controller, in: window)
+        XCTAssertEqual(again, "Nothing new to import from work-bookmarks.html. Already here: 7 bookmarks.")
+        XCTAssertEqual(workspace.items.values.filter { $0.spaceID == space.id && $0.section == .pinned }.count, pinnedCount)
+
+        // One of the two identical links removed: the next import puts back exactly one.
+        let twice = try XCTUnwrap(workspace.items.values.first { $0.parentID == top.id && $0.title == "Twice" })
+        workspace.remove([twice])
+        let restored = try await importFile(first, controller, in: window)
+        XCTAssertEqual(restored, "Imported 1 bookmark from work-bookmarks.html. Already here: 6 bookmarks.")
+        XCTAssertEqual(pinnedTitles(in: space, parent: top.id), ["Work", "Work", "Twice", "Twice"])
+        controller.shutDown()
+
+        // Which folders the file made survives a relaunch.
+        relaunchSession(storageID: storage, arguments: ["--skip-onboarding"])
+        let reopened = try launchOnboarding(storageID: storage, scene: "import", extraArguments: [home.launchArgument])
+        let reopenedWindow = try onboardingWindow(reopened)
+        _ = await waitForDetection(reopened)
+        settle(reopened)
+        let after = try XCTUnwrap(AereAppController.shared.workspace)
+        let afterSpace = reopened.targetSpace
+        let afterRelaunch = try await importFile(first, reopened, in: reopenedWindow)
+        XCTAssertEqual(afterRelaunch, "Nothing new to import from work-bookmarks.html. Already here: 7 bookmarks.")
+        XCTAssertEqual(folders(in: afterSpace, parent: nil, in: after).map(\.title), ["Imported Bookmarks"])
+
+        // Another file with a "Work" folder and the same inbox link: its own folder, everything in it new.
+        let second = try writeBookmarks("other-bookmarks.html", in: home, body: """
+            <DT><H3>Work</H3>
+            <DL><p>
+                <DT><A HREF="https://mail.example/mail/u/0/#inbox">Inbox</A>
+            </DL><p>
+            """)
+        let other = try await importFile(second, reopened, in: reopenedWindow)
+        XCTAssertEqual(other, "Imported 1 bookmark from other-bookmarks.html.")
+        XCTAssertEqual(folders(in: afterSpace, parent: nil, in: after).map(\.title), ["Imported Bookmarks", "Imported Bookmarks 2"])
+        let otherTop = try XCTUnwrap(pinnedFolder("Imported Bookmarks 2", in: afterSpace))
+        XCTAssertEqual(pinnedTitles(in: afterSpace, parent: otherTop.id), ["Work"])
+        let firstTop = try XCTUnwrap(pinnedFolder("Imported Bookmarks", in: afterSpace))
+        XCTAssertEqual(pinnedTitles(in: afterSpace, parent: firstTop.id), ["Work", "Work", "Twice", "Twice"])
+        reopened.shutDown()
+    }
+
+    /// A folder the person made called "From Chrome" (and the link in it) is never imported into: the import makes
+    /// "From Chrome 2", imports everything, and importing again reuses "From Chrome 2" even after it is renamed.
+    func partPersonsOwnFromChromeFolderIsLeftAlone() async throws {
+        let home = try makeHome { try $0.addChrome() }
+        let controller = try launchOnboarding(scene: "import", extraArguments: [home.launchArgument],
+                                              environment: ["AERE_SEARCH_URL_TEMPLATE": ""])
+        let window = try onboardingWindow(controller)
+        _ = await waitForDetection(controller)
+        settle(controller)
+        let workspace = try XCTUnwrap(AereAppController.shared.workspace)
+        let space = controller.targetSpace
+        let own = workspace.newFolder(in: space, name: "From Chrome")
+        workspace.importPinned([ImportedBookmark(title: "My notes", url: URL(string: "https://notes.aere.example/"))],
+                               into: space)
+        let notes = try XCTUnwrap(workspace.items.values.first { $0.spaceID == space.id && $0.title == "My notes" })
+        workspace.move(notes.id, to: .pinned, parentID: own.id, index: nil, in: space)
+        XCTAssertEqual(pinnedTitles(in: space, parent: own.id), ["My notes"])
+
+        try clickControl("aere.onboarding.importButton", in: window)
+        let first = await waitForImport(controller)
+        XCTAssertEqual(first, "Imported 4 bookmarks and 4 history entries from Chrome.")
+        XCTAssertEqual(pinnedTitles(in: space, parent: own.id), ["My notes"], "the person's folder is left alone")
+        let imported = try XCTUnwrap(pinnedFolder("From Chrome 2", in: space))
+        XCTAssertEqual(pinnedTitles(in: space, parent: imported.id), ["Aere Field Notes", "Marsupials", "Other Bookmarks"])
+
+        // Renamed by the person, still Chrome's: importing again finds it.
+        try workspace.renameFolder(imported.id, to: "Old Chrome")
+        try clickControl("aere.onboarding.importButton", in: window)
+        let second = await waitForImport(controller)
+        XCTAssertEqual(second, "Nothing new to import from Chrome. Already here: 4 bookmarks and 4 history entries.")
+        XCTAssertEqual(folders(in: space, parent: nil, in: workspace).map(\.title), ["From Chrome", "Old Chrome"])
+        XCTAssertEqual(pinnedTitles(in: space, parent: own.id), ["My notes"])
     }
 }

@@ -48,6 +48,12 @@ names in code; plain-language settings; anything missing is set up for the perso
   (`aere.agentPane.copyProjects`, paths only, newest 50): a chat reopened after its copy was removed ("Keep going" or
   the history) gets its copy made again at the same path, on its old `aere/…` branch when that still exists (Claude
   Code keeps a session under the folder it ran in; anywhere else it answers "Resource not found").
+  (Beta 26 review) When the copy can't be made again the chat starts without it and the pane says why in one plain
+  sentence per cause (`AgentWorktrees.remakeFailureMessage`): no developer tools, the project gone or without commits,
+  the old place not one Aere can use (`Failure.cannotRemakeHere`), another chat remaking it (`Failure.remakeInProgress`),
+  or "Aere couldn't make this chat's own copy again, so the chat starts without it." for anything git refused. Git's
+  own words go to the log (`agent-copies`, private), never into the pane. Test:
+  `AgentPaneE2ETests/testPlaytestACopyThatCantBeMadeAgainSaysSoPlainly` (the chat's branch checked out elsewhere).
 - **Quitting Aere** ends every agent program and what it runs (its process group: SIGTERM, ½ s, then SIGKILL;
   `AgentChatProcess.endAllNow` from `prepareForTermination`). Windows get no `windowWillClose` on quit, so this is the
   only end their chats get; copies left behind are tidied at the next launch.
