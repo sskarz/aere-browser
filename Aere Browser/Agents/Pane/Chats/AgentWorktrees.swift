@@ -292,7 +292,7 @@ nonisolated enum AgentWorktrees {
     /// copy with nothing uncommitted is removed, and its branch too unless it holds commits that aren't in the project
     /// (`git branch -d` refuses those, so work is never lost). A copy with uncommitted changes is kept, and so is any
     /// copy under `keeping` (the saved last chat works there). Only folders inside the copies folder are touched.
-    static func sweepLeftoverCopies(keeping: Set<String> = []) async -> SweepResult {
+    static func sweepLeftoverCopies(keeping: Set<String> = [], madeBefore: Date? = nil) async -> SweepResult {
         var result = SweepResult()
         let fm = FileManager.default
         guard await gitPath() != nil,
@@ -305,6 +305,14 @@ nonisolated enum AgentWorktrees {
                 if kept.contains(where: { $0 == path || $0.hasPrefix(path + "/") }) {
                     result.kept.append(copy)
                     continue
+                }
+                // (Review) A copy made since launch belongs to a chat that is starting (its copy isn't recorded yet).
+                if let madeBefore {
+                    let made = (try? copy.resourceValues(forKeys: [.creationDateKey]))?.creationDate
+                    if made.map({ $0 >= madeBefore }) ?? true {
+                        result.kept.append(copy)
+                        continue
+                    }
                 }
                 // A worktree has a `.git` file (not a folder) that points back at its project.
                 var isDirectory: ObjCBool = false
@@ -319,14 +327,24 @@ nonisolated enum AgentWorktrees {
                     result.kept.append(copy)
                     continue
                 }
-                let branch = try? await git(["symbolic-ref", "--quiet", "--short", "HEAD"], in: copy, timeout: 10)
+                // (Review) Only a copy on its own branch, with no rebase or merge left half-done: a detached HEAD's
+                // commits would go with the copy.
+                guard let branch = try? await git(["symbolic-ref", "--quiet", "--short", "HEAD"], in: copy, timeout: 10),
+                      !branch.isEmpty,
+                      let gitDir = try? await git(["rev-parse", "--path-format=absolute", "--git-dir"], in: copy, timeout: 10),
+                      !["rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD"].contains(where: {
+                          fm.fileExists(atPath: URL(fileURLWithPath: gitDir).appendingPathComponent($0).path)
+                      }) else {
+                    result.kept.append(copy)
+                    continue
+                }
                 do {
                     _ = try await git(["worktree", "remove", copy.path], in: project, timeout: 60)
                 } catch {
                     result.kept.append(copy)
                     continue
                 }
-                if let branch, branch.hasPrefix("aere/") {
+                if branch.hasPrefix("aere/") {
                     // Safe delete: refused (and the branch kept) when it has commits the project doesn't.
                     _ = try? await git(["branch", "-d", branch], in: project, timeout: 10)
                 }

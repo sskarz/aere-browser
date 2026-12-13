@@ -258,6 +258,13 @@ extension AgentPaneE2ETests {
         _ = try git(["add", "-A"], in: committedCopy)
         _ = try git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "Work"], in: committedCopy)
 
+        // (Review) A detached HEAD (its commits would go with the copy) is kept.
+        let detached = try await AgentWorktrees.makeCopy(of: project, agent: "Detached")
+        _ = try git(["checkout", "-q", "--detach"], in: try XCTUnwrap(detached.copy))
+        // (Review) Copies made after launch belong to chats still starting: all kept.
+        let early = await AgentWorktrees.sweepLeftoverCopies(keeping: [], madeBefore: Date.distantPast)
+        XCTAssertTrue(early.removed.isEmpty, "nothing made before launch: nothing removed")
+
         let result = await AgentWorktrees.sweepLeftoverCopies(keeping: [try XCTUnwrap(kept.copy).path])
         // The sweep may report /private/var/... for a copy made under /var/... (a symlink); the removed ones no longer
         // exist, so resolving can't help: drop the prefix instead.
@@ -269,6 +276,7 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(clean.copy).path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(dirty.copy).path), "uncommitted changes: kept")
         XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(kept.copy).path), "the last chat's folder: kept")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(detached.copy).path), "a detached HEAD: kept")
         let branches = try git(["branch", "--list", "aere/*"], in: project)
         XCTAssertFalse(branches.contains(try XCTUnwrap(clean.branch)), "an empty branch goes")
         XCTAssertTrue(branches.contains(try XCTUnwrap(committed.branch)), "a branch with commits stays")

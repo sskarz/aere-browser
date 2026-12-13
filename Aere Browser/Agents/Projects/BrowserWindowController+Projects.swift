@@ -173,11 +173,8 @@ extension BrowserWindowController {
             let line = item.kind == .review ? item.title : "\(item.title) · \(AgentAttentionCaption.singleLine(item.line, limit: 60))"
             menu.addAction("\(word): \(line)", "aere.menu.inbox.\(index)") { [weak self] in
                 guard let self else { return }
-                if let key = item.chat, ProjectSpaces.chat(key) != nil {
-                    self.openProjectThread(key)
-                } else {
-                    ProjectSpaces.markReportsRead(in: spaceID, of: item.chat)
-                }
+                if let report = item.reportID { ProjectSpaces.markReportsRead(in: spaceID, report: report) }
+                if let key = item.chat, ProjectSpaces.chat(key) != nil { self.openProjectThread(key) }
             }
         }
         menu.addItem(.separator())
@@ -222,7 +219,11 @@ extension BrowserWindowController {
                 let place = await ProjectSpaces.workplace(for: folder)
                 pane.startChat(choice, workplace: place, project: AgentProjectStart(spaceID: space.id, firstMessage: first))
             } else {
-                let chat = pane.startChat(choice, workplace: pane.nextWorkplace)
+                // (Review) The picker's folder, once it knows whether it's a git project (else an own copy could
+                // start right in the folder).
+                pane.leaveProjectFolderOutsideProjects()
+                for _ in 0..<100 where pane.workplacePickerIsChecking { try? await Task.sleep(for: .milliseconds(100)) }
+                let chat = pane.startChat(choice, workplace: pane.workplacePickerIsChecking ? .none : pane.nextWorkplace)
                 if let first { chat?.deliver(first.text, from: nil) }
             }
         }

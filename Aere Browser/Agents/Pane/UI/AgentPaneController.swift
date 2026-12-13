@@ -696,6 +696,9 @@ final class AgentPaneController {
             }
             return nil
         }
+        // (Review) The picker still shows a project's folder after a switch to an ordinary Space: go back to the
+        // remembered folder first, so a chat here never works in the project without being one of its threads.
+        if workplace == nil, resume == nil { leaveProjectFolderOutsideProjects() }
         // (Review) Picked while "Work in" is still looking at its folder: wait for the answer, so a chat meant to have
         // its own copy never starts in the project itself. (The mode is remembered only when the person presses it.)
         if workplace == nil, resume == nil, workplacePickerIsChecking, let folder = nextWorkplace.folder {
@@ -1081,6 +1084,13 @@ final class AgentPaneController {
     }
 
     /// Whether the picker has found out what its folder is (tests).
+    /// (Review) Outside a project Space, "Work in" goes back to the remembered folder if it still shows a project's.
+    func leaveProjectFolderOutsideProjects() {
+        guard pickerProjectSpaceID != nil, browser?.currentSpace.projectFolder == nil else { return }
+        pickerProjectSpaceID = nil
+        setNextFolder(AgentWorkplaceMemory.folder, mode: AgentWorkplaceMemory.mode, remember: false)
+    }
+
     var workplacePickerIsChecking: Bool { nextWorkplace.folder != nil && nextFolderKind == nil }
 
     /// "Its own copy" / "In this folder".
@@ -1861,9 +1871,10 @@ enum AgentPaneFeature {
         // (Project Spaces, step 1 follow-up) Copies a quit or crashed run left behind, once launch has settled. Not under
         // tests (they sweep their own copies folder on purpose).
         if !(AereLaunchOptions.current.isXCTestHost || AereLaunchOptions.current.isUITesting) {
+            let launched = Date()
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(8))
-                _ = await sweepLeftoverCopies()
+                _ = await sweepLeftoverCopies(madeBefore: launched)
             }
         }
         ProjectSpaces.install()
@@ -1878,13 +1889,19 @@ enum AgentPaneFeature {
 
     /// (Project Spaces, step 1 follow-up) Removes copies no chat uses (the saved last chat's folder is kept).
     @discardableResult
-    static func sweepLeftoverCopies() async -> AgentWorktrees.SweepResult {
+    static func sweepLeftoverCopies(madeBefore: Date? = nil) async -> AgentWorktrees.SweepResult {
         var keeping = Set<String>()
         if let cwd = AgentPaneLastChat.load()?.cwd { keeping.insert(cwd) }
+        // (Review) Every folder a chat works in: a chat reopened from history works in its old copy as "same folder".
         for controller in AgentPaneController.all {
-            for chat in controller.chats { if let copy = chat.workplace.copy { keeping.insert(copy.path) } }
+            for chat in controller.chats {
+                for folder in [chat.workplace.copy, chat.workplace.workingFolder, chat.workplace.folder].compactMap({ $0 }) {
+                    keeping.insert(folder.path)
+                }
+            }
         }
-        let result = await AgentWorktrees.sweepLeftoverCopies(keeping: keeping)
+        // (Review) Copies made after launch belong to chats still starting: `madeBefore` leaves them alone.
+        let result = await AgentWorktrees.sweepLeftoverCopies(keeping: keeping, madeBefore: madeBefore)
         if !result.removed.isEmpty {
             AgentPaneLog.notice("Removed \(result.removed.count) leftover copies; kept \(result.kept.count)")
         }

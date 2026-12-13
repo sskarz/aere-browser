@@ -162,6 +162,8 @@ enum ProjectSpaces {
         var kind: Kind
         /// The chat it is about (nil for a report whose thread has ended).
         var chat: ObjectIdentifier?
+        /// A report's own id (marks just that report read).
+        var reportID: UUID? = nil
         var title: String
         var line: String
         var at: Date
@@ -188,7 +190,8 @@ enum ProjectSpaces {
             }
         }
         for report in reports[spaceID] ?? [] where !report.isRead {
-            items.append(InboxItem(kind: .report, chat: report.chat, title: report.from, line: report.text, at: report.at))
+            let live = allChats.first { $0.projectKey == report.chatKey && $0.phase != .closed }.map(ObjectIdentifier.init)
+            items.append(InboxItem(kind: .report, chat: live, reportID: report.id, title: report.from, line: report.text, at: report.at))
         }
         let order: [InboxItem.Kind: Int] = [.needsYou: 0, .failed: 1, .review: 2, .report: 3]
         return items.sorted { a, b in
@@ -203,7 +206,9 @@ enum ProjectSpaces {
     // MARK: Reports (step 3)
 
     struct Report: Equatable {
-        var chat: ObjectIdentifier?
+        var id = UUID()
+        /// (Review) The sending chat's `projectKey` (an ObjectIdentifier could name a later chat at the same address).
+        var chatKey: UUID?
         /// "Onboarding tests · Codex".
         var from: String
         var text: String
@@ -220,16 +225,19 @@ enum ProjectSpaces {
         let clean = AgentAttentionCaption.singleLine(text, limit: maxReportCharacters)
         guard !clean.isEmpty else { return }
         var list = reports[space] ?? []
-        list.append(Report(chat: ObjectIdentifier(chat), from: "\(title(of: chat)) · \(chat.choice.displayName)", text: clean, at: Date()))
+        list.append(Report(chatKey: chat.projectKey, from: "\(title(of: chat)) · \(chat.choice.displayName)", text: clean, at: Date()))
         if list.count > maxReports { list.removeFirst(list.count - maxReports) }
         reports[space] = list
         changed()
     }
 
-    /// The person opened the inbox item of a report: it leaves the inbox.
-    static func markReportsRead(in spaceID: UUID, of chat: ObjectIdentifier?) {
+    /// The person opened a thread (every report it sent) or one report's inbox item: those leave the inbox.
+    static func markReportsRead(in spaceID: UUID, of chat: ObjectIdentifier? = nil, report: UUID? = nil) {
         guard var list = reports[spaceID] else { return }
-        for index in list.indices where list[index].chat == chat { list[index].isRead = true }
+        let key = chat.flatMap { self.chat($0) }?.projectKey
+        for index in list.indices where (key != nil && list[index].chatKey == key) || (report != nil && list[index].id == report) {
+            list[index].isRead = true
+        }
         reports[spaceID] = list
         changed()
     }
@@ -247,7 +255,8 @@ enum ProjectSpaces {
                                         folderMissing: !exists)
         model.inboxCount = inboxCount(in: space.id)
         model.isMuted = isMuted(space.id)
-        let shownChat = browser.agentPaneController.isOpen ? browser.agentPaneController.chat : nil
+        // (Review) Without creating a pane controller in every window that shows a project.
+        let shownChat = browser.isAgentPaneOpen ? browser.agentPaneController.chat : nil
         func row(_ chat: AgentPaneChat) -> ProjectSectionModel.Thread {
             let status = status(of: chat)
             var line = status.line
