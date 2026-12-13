@@ -802,3 +802,56 @@ final class NewProfileCard: OverlayCardView {
                                     height: cancel.height)
     }
 }
+
+/// (Playtest 2026-12-12) "Delete <Space>?" — Delete Space (the Space dot's menu, the Space editor) asks first when the
+/// Space holds anything, since its tabs, pinned tabs, folders, notes and Sketchbooks go with it for good; an empty Space
+/// is deleted at once. Laid out like `ExtensionRemoveCard`. `aere.spaceDeleteCard`; buttons `aere.spaceDeleteConfirm`
+/// / `aere.spaceDeleteCancel`.
+final class SpaceDeleteCard: OverlayCardView {
+    private let message: NSTextField
+    private(set) var deleteButton: ScribbleNSButton!
+    private(set) var cancelButton: ScribbleNSButton!
+    var onDelete: (() -> Void)?
+
+    init(name: String) {
+        message = ScribbleLabels.body("“\(name)” and everything in it (its tabs, pinned tabs, folders, notes and "
+                                      + "Sketchbooks) will be deleted. This can’t be undone.", size: 12.5)
+        message.maximumNumberOfLines = 4
+        message.lineBreakMode = .byWordWrapping
+        super.init(identifier: "aere.spaceDeleteCard", title: "Delete Space?")
+        deleteButton = .make("Delete", identifier: "aere.spaceDeleteConfirm", style: .primary, target: self,
+                             action: #selector(deleteClicked))
+        cancelButton = .make("Cancel", identifier: "aere.spaceDeleteCancel", target: self, action: #selector(cancelClicked))
+        [message, deleteButton, cancelButton].forEach(addSubview)
+        focus(self)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var acceptsFirstResponder: Bool { true }
+
+    @objc private func deleteClicked() { onDelete?() }
+    @objc private func cancelClicked() { onCancel?() }
+
+    private let width: CGFloat = 340
+
+    private var messageHeight: CGFloat {
+        let textWidth = width - 2 * Self.padding - AereTheme.shadowOffset - 2
+        return ceil(message.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: textWidth, height: 200)).height ?? 32)
+    }
+
+    override func preferredSize(maxWidth: CGFloat) -> NSSize {
+        let h = 16 + titleLabel.fittingSize.height + 14 + messageHeight + 16 + 34 + Self.padding + AereTheme.shadowOffset + 2
+        return NSSize(width: min(width, maxWidth), height: h)
+    }
+
+    override func layout() {
+        super.layout()
+        let r = contentRect
+        message.frame = NSRect(x: r.minX, y: r.minY, width: r.width, height: messageHeight)
+        let y = message.frame.maxY + 16
+        let delete = deleteButton.intrinsicContentSize.width + 12, cancel = cancelButton.intrinsicContentSize.width + 12
+        deleteButton.frame = NSRect(x: r.maxX - delete, y: y, width: delete, height: 34)
+        cancelButton.frame = NSRect(x: deleteButton.frame.minX - 10 - cancel, y: y, width: cancel, height: 34)
+    }
+}

@@ -478,15 +478,16 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         if item.kind == .note { releaseNoteEditor(id) }  // (M14) pending edits are saved before the note is archived
         // A tab in a folder remembers its spot so ⇧⌘T puts it back there.
         let spot = workspace.closedTabSpot(of: item)
-        let closedURL = item.kind == .tab && item.section == .today ? item.tab?.state.url ?? item.url : nil
+        // (2026-12-12) Not an agent's tab: ⇧⌘T would reopen its page with the person's cookies.
+        let reopenable = item.kind == .tab && item.section == .today && item.dataProfileID == nil
+        let closed = reopenable ? closedTabPage(of: item) : nil
         if selectedItemID == id {
             selectedItemID = fallbackSelection(closing: item)
             workspace.setSelectedItem(selectedItemID, in: currentSpace)
         }
         workspace.closeItem(id)
-        // (2026-12-12) Not an agent's tab: ⇧⌘T would reopen its page with the person's cookies.
-        if let url = closedURL, item.dataProfileID == nil {
-            closedItems.push(.tab(url: url, spot: spot), profileID: item.profileID)
+        if let closed {
+            closedItems.push(.tab(url: closed.url, spot: spot, history: closed.history), profileID: item.profileID)
         }
         if item.kind != .tab {
             // A Today Easel is in the archive now (restored with its drawing); a pinned one is only freed (its row
@@ -505,6 +506,35 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
         reloadSidebar()
         refreshSelection()
+    }
+
+    /// (Playtest 2026-12-12) Archive Tab (the row menu): the tab goes to the archive, and if it was selected the selection
+    /// moves as Close Tab's does (its opener, else its Today neighbour) and is saved.
+    func archiveTab(id: UUID) {
+        guard let item = workspace.items[id], item.section == .today, item.kind == .tab else { return }
+        if selectedItemID == id {
+            selectedItemID = fallbackSelection(closing: item)
+            workspace.setSelectedItem(selectedItemID, in: currentSpace)
+        }
+        workspace.archive(id)
+        if let selectedItemID {
+            workspace.noteActivity(selectedItemID)
+            selectedTab?.wake()
+        }
+        reloadSidebar()
+        refreshSelection()
+    }
+
+    /// (Playtest 2026-12-12) What ⇧⌘T brings back for a closed tab: the page it shows with its back / forward list (read
+    /// before the web view goes), as Duplicate Tab takes it. The list holds committed pages only, so while a navigation
+    /// is still pending (or nothing has committed) the history is dropped and the address it was going to loads plainly:
+    /// restoring the list alone would show the old page under the new address, or a blank page.
+    private func closedTabPage(of item: SidebarItem) -> (url: URL, history: Data?)? {
+        guard let tab = item.tab else { return item.url.map { ($0, item.interactionState) } }
+        if !tab.state.isLoading, let shown = Workspace.pageOnScreenURL(of: tab) {
+            return (shown, tab.captureInteractionState())
+        }
+        return (tab.state.url ?? item.url).map { ($0, nil) }
     }
 
     /// Delete Folder: the folder goes with everything in it (Today tabs close; pinned tabs, Easels and notes go to the
@@ -626,7 +656,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             guard let self else { return }
             var next: ClosedItem? = entry
             while let current = next {
-                if await self.reopen(current) { break }
+                if await self.reopen(current, profileID: profileID) { break }
                 next = self.closedItems.pop(profileID: profileID)
             }
             self.updatePageMenu()
@@ -640,14 +670,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
     /// Brings one closed item back; false when it can't (the caller tries the next entry). The case to extend for a
     /// new kind of item (see `ClosedItem`).
-    private func reopen(_ item: ClosedItem) async -> Bool {
+    private func reopen(_ item: ClosedItem, profileID: UUID) async -> Bool {
         switch item {
-        case .tab(let url, let spot):
-            guard spot != nil else {
-                openTab(url: url)
-                return true
-            }
-            let item = workspace.reopenTab(url: url, at: spot, in: currentSpace)
+        case .tab(let url, let spot, let history):
+            // (Playtest review) The Space in front may have changed since the entry was taken: its back / forward list
+            // only comes along into the profile it was closed in (as the archive's restore does).
+            let history = currentSpace.profileID == profileID ? history : nil
+            let item = workspace.reopenTab(url: url, at: spot, in: currentSpace, interactionState: history)
             selectTab(id: item.id)
             return true
         case .archivedEasel(let id):
@@ -2202,7 +2231,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             addProjectMenuItems(to: menu, space: space)  // (Project Spaces, step 2)
             if workspace.visibleSpaces.count > 1 {
                 menu.addAction("Delete Space", "aere.menu.deleteSpace") { [weak self] in
-                    try? self?.workspace.deleteSpace(space.id)
+                    self?.confirmDeleteSpace(space.id)
                 }
             }
         case .item(let id):
@@ -2271,6 +2300,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             addTidyTitleMenuItems(to: menu, for: item)
             if item.kind == .tab {
                 menu.addAction("Duplicate Tab", "aere.menu.duplicateTab") { [weak self] in self?.duplicateTab(id: id) }
+                // (Playtest 2026-12-12) The same copy as ⇧⌘C (Edit ▸ Copy URL), for this row's tab.
+                menu.addAction("Copy URL", "aere.menu.copyURL") { [weak self] in self?.copyURL(ofItem: id) }
                 addWebAppMenuItem(to: menu, for: item)  // (Apps 2026-12-10) web apps
             }
             // (2026-12-09) Clip to Easel moved here (and to the page's menu) from the address pill.
@@ -2338,7 +2369,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                 menu.addSubmenu("Move to Space", "aere.menu.moveToSpace", submenu)
             }
             if item.section == .today, workspace.store != nil, !isIncognito {
-                menu.addAction("Archive Tab", "aere.menu.archive") { [weak self] in self?.workspace.archive(id) }
+                menu.addAction("Archive Tab", "aere.menu.archive") { [weak self] in self?.archiveTab(id: id) }
             }
             menu.addItem(.separator())
             menu.addAction(item.section == .today ? "Close Tab" : "Unload Tab", "aere.menu.close") { [weak self] in
@@ -2420,10 +2451,29 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
         card.onDelete = { [weak self] in
             guard let self, let editing else { return }
-            try? self.workspace.deleteSpace(editing.id)
             self.dismissOverlay()
+            self.confirmDeleteSpace(editing.id)
         }
         presentCard(card, besides: spaceAnchor(spaceID))
+    }
+
+    /// (Playtest 2026-12-12) Delete Space: a Space that holds anything (tabs, pinned tabs, folders, notes, Sketchbooks)
+    /// is deleted only after `SpaceDeleteCard`'s Delete; an empty one goes at once.
+    func confirmDeleteSpace(_ id: UUID) {
+        guard !isIncognito, let space = workspace.space(id) else { return }
+        guard workspace.items.values.contains(where: { $0.spaceID == id }) else {
+            try? workspace.deleteSpace(id)
+            return
+        }
+        commandBar.dismiss()
+        let card = SpaceDeleteCard(name: space.name)
+        card.onDelete = { [weak self] in
+            guard let self else { return }
+            try? self.workspace.deleteSpace(id)
+            self.dismissOverlay()
+        }
+        card.onCancel = { [weak self] in self?.dismissOverlay() }
+        presentCard(card, .centered)
     }
 
     /// (Space colour) Arc's / Zen's theme colour picker for a Space: changes preview live on this window; a

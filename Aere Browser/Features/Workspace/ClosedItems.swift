@@ -24,8 +24,9 @@ import Foundation
 /// What can be reopened. Plain values (ids and addresses), so a stale entry can be skipped when it no longer applies.
 enum ClosedItem: Equatable {
     /// A Today tab: reopens as a new tab of that address at the top of Today, or, when it sat in a folder (`spot`),
-    /// back in that folder at the same place.
-    case tab(url: URL, spot: ClosedTabSpot? = nil)
+    /// back in that folder at the same place. (Playtest 2026-12-12) `history` is the tab's WebKit interaction state
+    /// (its back / forward list, as Duplicate and the archive keep it), so Back still works after ⇧⌘T.
+    case tab(url: URL, spot: ClosedTabSpot? = nil, history: Data? = nil)
     /// A Today Easel, archived when it closed: restored from the archive with its drawing, pictures and undo.
     case archivedEasel(id: UUID)
     /// A Pinned Easel closed in this window (its canvas freed; the row and the drawing stay): reopening selects it.
@@ -44,6 +45,9 @@ struct ClosedItemsStack: Equatable {
     /// another. Entries of the other profiles wait until you are back in theirs.
     private var entries: [(item: ClosedItem, profileID: UUID?)] = []
     static let limit = 50
+    /// (Playtest review) Only the newest closed tabs keep their back / forward list (it can be large); older ones keep
+    /// their address and reopen without it.
+    static let historyLimit = 10
 
     static func == (lhs: ClosedItemsStack, rhs: ClosedItemsStack) -> Bool {
         lhs.entries.count == rhs.entries.count
@@ -57,6 +61,12 @@ struct ClosedItemsStack: Equatable {
     mutating func push(_ item: ClosedItem, profileID: UUID? = nil) {
         entries.append((item, profileID))
         if entries.count > Self.limit { entries.removeFirst(entries.count - Self.limit) }
+        var kept = 0
+        for index in entries.indices.reversed() {
+            guard case .tab(let url, let spot, .some) = entries[index].item else { continue }
+            kept += 1
+            if kept > Self.historyLimit { entries[index].item = .tab(url: url, spot: spot, history: nil) }
+        }
     }
 
     /// The most recently closed entry of `profileID` (entries pushed without a profile belong to every profile),
@@ -68,7 +78,7 @@ struct ClosedItemsStack: Equatable {
 
     /// The web addresses of the closed tabs, oldest first.
     var tabURLs: [URL] {
-        items.compactMap { if case .tab(let url, _) = $0 { url } else { nil } }
+        items.compactMap { if case .tab(let url, _, _) = $0 { url } else { nil } }
     }
 }
 

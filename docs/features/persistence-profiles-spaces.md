@@ -128,11 +128,11 @@ tab hibernation, auto-archive and a Command Bar that searches history.
   - A duplicate name is shown in `aere.spaceEditorError`.
   - Switching Space swaps the sidebar contents and retints the window bezel with the Space theme.
 - **Context menus** are built by `BrowserWindowController.menu(for:)`. Every `NSMenuItem` carries an `aere.menu.*` identifier, which lets tests run them (`chooseMenuItem`). By target:
-  - **Today tab:** pin, addToFavorites, newFolder (puts the tab in a new pinned folder), moveToSpace.<name>, archive, close.
-  - **Pinned tab:** unpin, addToFavorites, moveToFolder.<title> or moveToFolder.top, moveToSpace.<name>, close.
+  - **Today tab:** pin, addToFavorites, newFolder (puts the tab in a new pinned folder), copyURL, moveToSpace.<name>, archive, close.
+  - **Pinned tab:** unpin, addToFavorites, copyURL, moveToFolder.<title> or moveToFolder.top, moveToSpace.<name> (stays pinned), close.
   - **Favorite:** removeFromFavorites, close.
   - **Folder:** renameFolder (rename card `aere.renameCard`), newSubfolder, ungroupFolder ("Remove Folder, Keep Tabs"), deleteFolder (deletes the contents too; `docs/features/folder-delete.md`).
-  - **Space dot:** editSpace, deleteSpace.
+  - **Space dot:** editSpace, deleteSpace (asks first unless the Space is empty).
 - **Folders.**
   - `aere.newFolderButton` sits in the Pinned header.
   - `aere.folderRow.<name>` toggles expansion. Its value is "expanded" or "collapsed", and the state is persisted in `is_expanded`.
@@ -143,6 +143,14 @@ tab hibernation, auto-archive and a Command Bar that searches history.
   - `aere.archiveClearButton` empties the profile's archive.
   - Archived rows expire 30 days after `archived_at` (`ArchivePolicy.retention`, `--archive-retention-seconds=N`): `AereStore.expireArchive(before:)` runs at launch and every 3 hours; archived Easels lose their document and picture folder too (see `docs/features/ui-fixes-easels-sidebar.md`).
 - **Not done:** drag-and-drop reordering. `Workspace.move(_:to:parentID:index:in:)` supports any reorder or reparent, but only menu commands call it so far.
+- **Playtest fixes (2026-12-12, area A).** Tests: `SpacesSidebarE2ETests+Playtest.swift`.
+  - **Delete Space asks first** when the Space holds anything (tabs, pinned tabs, folders, notes, Sketchbooks all go for good): `BrowserWindowController.confirmDeleteSpace` shows `SpaceDeleteCard` (`aere.spaceDeleteCard`, `aere.spaceDeleteConfirm` / `aere.spaceDeleteCancel`) from the dot's `aere.menu.deleteSpace` and the editor's `aere.spaceDeleteButton`. An empty Space is deleted at once, as before.
+  - **⇧⌘T keeps the back / forward list:** `ClosedItem.tab` carries the tab's WebKit interaction state (`history`), read in `closeTab` before the web view goes, and `Workspace.reopenTab(url:at:in:interactionState:)` restores it (loose or back in its Today folder), as Duplicate Tab and the archive do. The list holds committed pages only, so a tab closed while a navigation is pending (or before anything committed) reopens on the address it was going to, loaded plainly without the list. The list only comes back into the profile the tab was closed in, and only the newest 10 closed tabs keep one (`ClosedItemsStack.historyLimit`).
+  - **Move to Space keeps a pinned tab pinned:** it lands at the top of the target Space's Pinned, top level (its folder stays behind). A Today tab still goes to the top of Today. Favorites have no Move to Space item (they show in every Space of their profile); one dropped on a Space dot becomes a Today tab there, as before.
+  - **A Today folder emptied by a move goes:** Pin, Add to Favorites, Move to Space, Move to Folder and drags (`Workspace.pin` / `addToFavorites` / `move`) prune the Today folder the item left when it is now empty (`pruneTodayFolderIfEmpty`), as close and archive did. Only that folder: an empty folder made on purpose elsewhere stays. ⇧⌘T can still bring a closed tab back into it (`prunedTodayFolders`).
+  - **Tab row Copy URL** (`aere.menu.copyURL`, web tabs): the row's tab's page (an unloaded tab's saved address, without waking it), through the same `URLCopier` path, cleaning and toast as ⇧⌘C.
+  - **Folder names are cleaned like Space and profile names:** `renameFolder` uses `Workspace.cleanedName` and `maxNameLength` (60). A Live Folder's feed title is cleaned and cut to 60 instead of being refused.
+  - **Archive Tab from the row menu** (`BrowserWindowController.archiveTab`) moves the selection as Close Tab does (opener, else Today neighbour) and saves it; it used to fall to the first Today row unsaved.
 
 ---
 

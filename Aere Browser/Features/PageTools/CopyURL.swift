@@ -219,14 +219,27 @@ extension BrowserWindowController {
 
     /// ⇧⌘C / Edit ▸ Copy URL / the Command Bar.
     func copyURL() {
+        copyURL(urlToCopy, profile: profileToCopy)
+    }
+
+    /// (Playtest 2026-12-12) The tab row menu's Copy URL (`aere.menu.copyURL`): that row's page, selected or not (the
+    /// committed page; an unloaded tab's saved address, without waking it), copied and shown as ⇧⌘C does.
+    func copyURL(ofItem id: UUID) {
+        guard let item = workspace.items[id], item.kind == .tab else { return }
+        let tab = item.tab
+        let url = tab.flatMap(Workspace.pageOnScreenURL(of:)) ?? tab?.state.url ?? item.url
+        copyURL(url, profile: tab?.profile ?? workspace.profile(item.webDataProfileID)?.tabProfile)
+    }
+
+    private func copyURL(_ url: URL?, profile: TabProfile?) {
         let anchor = rootView.container.convert(rootView.container.cardRect, to: rootView)
-        guard let url = urlToCopy else {
+        guard let url else {
             AereSound.beep()
             CopiedToastView.show("Nothing to copy", detail: "This page has no address.", success: false, in: rootView,
                                  anchor: anchor)
             return
         }
-        let shared = URLCopier.copy(url, profile: profileToCopy)
+        let shared = URLCopier.copy(url, profile: profile)
         CopiedToastView.show("Copied", detail: shared.absoluteString, in: rootView, anchor: anchor)
     }
 
