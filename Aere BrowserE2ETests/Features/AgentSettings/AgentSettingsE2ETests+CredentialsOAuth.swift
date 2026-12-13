@@ -51,102 +51,62 @@ extension AgentSettingsE2ETests {
         try XCTUnwrap(AgentCredentials.shared.target(), "a browser window with a profile").id
     }
 
-    func testSignInWithChatGPTAgainstFixtureServer() async throws {
-        let fixture = makeFixture()
+    /// (2026-12-13) "Sign in with ChatGPT" is Codex's own sign-in: Aere opens exactly the address Codex gives, Codex
+    /// finishes it and keeps the account; Aere's Keychain stays empty.
+    func testSignInWithChatGPTRunsCodexsOwnSignIn() async throws {
+        _ = makeFixture()
         let profile = try profileID()
         let chatgpt = try option("chatgpt")
         let credentials = AgentCredentials.shared
 
-        try await scenario("full sign-in: PKCE, state, loopback callback, token exchange, tokens stored") {
-            credentials.openURL = followLikeBrowser(trace: BrowserTrace())
-            let problem = await credentials.connect(chatgpt, profileID: profile)
-            XCTAssertNil(problem)
-            let stored = await credentials.store.credential(provider: .chatgpt, account: "default", profileID: profile)
-            XCTAssertEqual(stored?.secret, "access-1")
-            XCTAssertEqual(stored?.refreshToken, AgentOAuthFixture.refreshToken0)
-            XCTAssertEqual(stored?.metadata["email"], "fixture@example.test")
-            let expires = try XCTUnwrap(stored?.expiresAt)
-            XCTAssertEqual(expires.timeIntervalSinceNow, 3600, accuracy: 60)
-            XCTAssertEqual(credentials.openedURLs.count, 1)
-
-            let query = try XCTUnwrap(fixture.authorizeQueries.first)
-            XCTAssertEqual(query["response_type"], "code")
-            XCTAssertEqual(query["code_challenge_method"], "S256")
-            XCTAssertGreaterThanOrEqual(query["state"]?.count ?? 0, 24)
-            XCTAssertTrue(query["redirect_uri"]?.hasPrefix("http://127.0.0.1:") == true)
-            XCTAssertEqual(query["scope"], "openid profile email offline_access")
-            let exchange = try XCTUnwrap(fixture.tokenRequests(grant: "authorization_code").first)
-            XCTAssertEqual(AgentPKCE.challenge(forVerifier: exchange["code_verifier"] ?? ""), query["code_challenge"])
-            XCTAssertEqual(exchange["redirect_uri"], query["redirect_uri"])
-            XCTAssertGreaterThanOrEqual(exchange["code_verifier"]?.count ?? 0, 43)
-        }
-
-        try await scenario("a callback with the wrong state is refused and the real one still works; a second callback finds nothing") {
-            let before = fixture.tokenRequests(grant: "authorization_code").count
-            let trace = BrowserTrace()
-            let forged = followLikeBrowser(trace: trace) { [self] url in
-                let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-                let redirect = items.first { $0.name == "redirect_uri" }?.value ?? ""
-                let forgedStatus = await status(of: URL(string: "\(redirect)?code=attacker&state=guess")!)
-                let wrongPath = await status(of: URL(string: "http://127.0.0.1:\(URL(string: redirect)?.port ?? 0)/elsewhere?code=x")!)
-                trace.recordStatus(forgedStatus ?? -1)
-                trace.recordStatus(wrongPath ?? -1)
-            }
-            credentials.openURL = forged
-            let problem = await credentials.connect(chatgpt, profileID: profile)
-            XCTAssertNil(problem, "the forged request did not end the wait")
-            XCTAssertEqual(trace.callbackStatuses, [400, 404])
-            XCTAssertEqual(fixture.tokenRequests(grant: "authorization_code").count, before + 1, "the forged code was never exchanged")
-            // The listener is gone after the one valid callback.
-            let redirect = try XCTUnwrap(URLComponents(url: trace.opened[0], resolvingAgainstBaseURL: false)?.queryItems?
-                .first { $0.name == "redirect_uri" }?.value)
-            let state = try XCTUnwrap(URLComponents(url: trace.opened[0], resolvingAgainstBaseURL: false)?.queryItems?
-                .first { $0.name == "state" }?.value)
-            let second = await status(of: URL(string: "\(redirect)?code=again&state=\(state)")!)
-            XCTAssertNil(second, "nothing listens after the first valid callback")
-        }
-
-        await scenario("a forged state from the provider side never reaches the token endpoint (times out)") {
-            fixture.mode = .wrongState
-            var config = fixture.chatGPTConfig
-            config.timeout = 1.0
-            credentials.chatGPTConfig = config
-            let before = fixture.tokenRequests(grant: "authorization_code").count
-            credentials.openURL = followLikeBrowser(trace: BrowserTrace())
-            let problem = await credentials.connect(chatgpt, profileID: profile)
-            XCTAssertEqual(problem, AgentCredentials.message(for: .timedOut))
-            XCTAssertEqual(fixture.tokenRequests(grant: "authorization_code").count, before)
-        }
-
-        try await scenario("timeout closes the listener") {
-            fixture.mode = .stall
-            var config = fixture.chatGPTConfig
-            config.timeout = 0.6
-            credentials.chatGPTConfig = config
+        try await scenario("Codex isn't set up: nothing opens and the line says so") {
+            credentials.codexLaunch = { nil }
             let trace = BrowserTrace()
             credentials.openURL = { url in trace.record(url) }
             let problem = await credentials.connect(chatgpt, profileID: profile)
-            XCTAssertEqual(problem, AgentCredentials.message(for: .timedOut))
-            let redirect = try XCTUnwrap(URLComponents(url: trace.opened[0], resolvingAgainstBaseURL: false)?.queryItems?
-                .first { $0.name == "redirect_uri" }?.value)
-            let after = await status(of: URL(string: "\(redirect)?code=late&state=x")!)
-            XCTAssertNil(after)
+            XCTAssertEqual(problem, "Set up Codex first, then sign in.")
+            XCTAssertTrue(trace.opened.isEmpty)
+            let lookup = await credentials.codexAccount()
+            XCTAssertEqual(lookup, .notInstalled)
         }
 
-        await scenario("denied in the browser stores nothing") {
-            fixture.mode = .deny
-            credentials.chatGPTConfig = fixture.chatGPTConfig
-            await credentials.removeAllAccounts(profileID: profile)
+        let file = try useFakeCodexAccount()
+
+        try await scenario("full sign-in: Codex's address opens unchanged, Codex keeps the account, Aere stores nothing") {
+            let before = await credentials.codexAccount()
+            XCTAssertEqual(before, .state(.signedOut))
             credentials.openURL = followLikeBrowser(trace: BrowserTrace())
             let problem = await credentials.connect(chatgpt, profileID: profile)
-            XCTAssertEqual(problem, AgentCredentials.message(for: .denied("access_denied")))
-            let accounts = await credentials.accounts(profileID: profile)
-            XCTAssertTrue(accounts.isEmpty)
+            XCTAssertNil(problem)
+            XCTAssertEqual(credentials.openedURLs.count, 1)
+            let opened = try XCTUnwrap(credentials.openedURLs.first)
+            XCTAssertEqual(opened.path, "/oauth/authorize")
+            XCTAssertEqual(opened.query, Self.fakeCodexAuthQuery, "the address is opened exactly as Codex gave it")
+            XCTAssertEqual(fakeCodexAccount(file)?["email"] as? String, "fixture@example.test")
+            let after = await credentials.codexAccount()
+            XCTAssertEqual(after, .state(.chatGPT(email: "fixture@example.test", plan: "plus")))
+            let stored = await credentials.store.credential(provider: .chatgpt, account: "default", profileID: profile)
+            XCTAssertNil(stored, "ChatGPT tokens stay with Codex")
         }
 
-        await scenario("cancelling while the browser is open ends the wait at once") {
-            fixture.mode = .stall
-            credentials.chatGPTConfig = fixture.chatGPTConfig
+        await scenario("Sign Out is Codex's own logout") {
+            let removed = await credentials.remove(chatgpt, profileID: profile)
+            XCTAssertTrue(removed)
+            XCTAssertNil(fakeCodexAccount(file))
+            let lookup = await credentials.codexAccount()
+            XCTAssertEqual(lookup, .state(.signedOut))
+        }
+
+        try await scenario("declined in the browser: Codex's reason is shown and nobody is signed in") {
+            try useFakeCodexAccount(login: "fail", accountFile: file)
+            credentials.openURL = followLikeBrowser(trace: BrowserTrace())
+            let problem = await credentials.connect(chatgpt, profileID: profile)
+            XCTAssertEqual(problem, "The sign-in didn't finish: access_denied")
+            XCTAssertNil(fakeCodexAccount(file))
+        }
+
+        try await scenario("cancelling while the browser is open ends the wait at once and tells Codex") {
+            try useFakeCodexAccount(accountFile: file)
             let trace = BrowserTrace()
             credentials.openURL = { url in trace.record(url) }
             let task = Task { await credentials.connect(chatgpt, profileID: profile) }
@@ -157,6 +117,28 @@ extension AgentSettingsE2ETests {
             let problem = await task.value
             XCTAssertEqual(problem, AgentCredentials.message(for: .cancelled))
             XCTAssertLessThan(Date().timeIntervalSince(started), 3)
+            // Codex's sign-in page is gone with it: opening the old address now finds nothing.
+            let late = await status(of: try XCTUnwrap(trace.opened.first))
+            XCTAssertNil(late)
+            XCTAssertNil(fakeCodexAccount(file))
+        }
+
+        await scenario("a sign-in nobody finishes times out and is cancelled") {
+            credentials.codexSignInTimeout = 0.8
+            credentials.openURL = { _ in }
+            let problem = await credentials.connect(chatgpt, profileID: profile)
+            XCTAssertEqual(problem, AgentCredentials.message(for: .timedOut))
+            credentials.codexSignInTimeout = CodexAccount.signInTimeout
+        }
+
+        await scenario("Codex that can't start gives a plain message") {
+            let broken = AgentChatLaunch(protocolKind: .codexAppServer, executable: URL(fileURLWithPath: "/nonexistent/codex"),
+                                         arguments: ["app-server"], environment: [:], workingDirectory: nil)
+            credentials.codexLaunch = { broken }
+            let problem = await credentials.connect(chatgpt, profileID: profile)
+            XCTAssertEqual(problem, "Codex couldn't be started. Try setting it up again.")
+            let lookup = await credentials.codexAccount()
+            if case .failed = lookup {} else { XCTFail("\(lookup)") }
         }
     }
 

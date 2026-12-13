@@ -69,7 +69,9 @@ extension AgentSettingsE2ETests {
         let credentials = AgentCredentials.shared
         let harness = openAccountsSection()
         let window = harness.window
-        defer { window.close() }
+        // Each refresh asks (the fake) Codex again, not at most every 5 s.
+        AgentAccountsSectionView.codexRefreshInterval = 0
+        defer { window.close(); AgentAccountsSectionView.codexRefreshInterval = 5 }
 
         let loaded = await waitUntil(timeout: 5) { self.statusText("anthropic", in: window) == "Not connected" }
         XCTAssertTrue(loaded)
@@ -181,42 +183,61 @@ extension AgentSettingsE2ETests {
             XCTAssertEqual(saved?.secret, "")
         }
 
-        await scenario("Sign in with ChatGPT from the button, through the browser and the fixture") {
+        try await scenario("Sign in with ChatGPT from the button runs Codex's own sign-in; Sign Out signs Codex out") {
+            let file = try useFakeCodexAccount()
+            harness.section.refresh()
+            let ready = await waitUntil(timeout: 10) { self.statusValue("chatgpt", in: window) == "notConnected" }
+            XCTAssertTrue(ready)
+            XCTAssertEqual(statusText("chatgpt", in: window), "Not signed in")
             credentials.openURL = { url in
                 let session = URLSession(configuration: .ephemeral)
                 Task.detached { _ = try? await session.data(from: url) }
             }
             XCTAssertTrue(press("chatgpt", "connect", in: window))
-            let waiting = await waitUntil(timeout: 5) {
-                self.statusValue("chatgpt", in: window) == "waiting" || self.statusValue("chatgpt", in: window) == "connected"
-            }
-            XCTAssertTrue(waiting)
             let signedIn = await waitUntil(timeout: 10) { self.statusValue("chatgpt", in: window) == "connected" }
             XCTAssertTrue(signedIn)
             XCTAssertEqual(statusText("chatgpt", in: window), "Signed in as fixture@example.test")
+            XCTAssertEqual(credentials.openedURLs.last?.query, Self.fakeCodexAuthQuery)
             let saved = await credentials.store.credential(provider: .chatgpt, account: "default", profileID: target.id)
-            XCTAssertEqual(saved?.refreshToken, AgentOAuthFixture.refreshToken0)
-            for text in exposedStrings(in: harness.section) {
-                XCTAssertFalse(text.contains("access-1"), "a view exposes the access token")
-                XCTAssertFalse(text.contains(AgentOAuthFixture.refreshToken0), "a view exposes the refresh token")
-            }
+            XCTAssertNil(saved, "nothing goes into Aere's Keychain")
+            let connect = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.account.chatgpt.connect", in: window) as? NSButton)
+            XCTAssertTrue(connect.isHidden, "Sign Out takes Sign In's place")
+            let signOut = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.account.chatgpt.remove", in: window) as? NSButton)
+            XCTAssertFalse(signOut.isHidden)
+            XCTAssertEqual(signOut.title, "Sign Out")
+            XCTAssertTrue(press("chatgpt", "remove", in: window))
+            XCTAssertEqual(signOut.title, "Press again to sign out")
+            XCTAssertTrue(press("chatgpt", "remove", in: window))
+            let out = await waitUntil(timeout: 10) { self.statusValue("chatgpt", in: window) == "notConnected" }
+            XCTAssertTrue(out)
+            XCTAssertNil(fakeCodexAccount(file))
+            XCTAssertFalse(connect.isHidden)
         }
 
         try await scenario("a sign-in the user walks away from can be cancelled with the same button") {
-            fixture.mode = .stall
-            await credentials.removeAllAccounts(profileID: target.id)
-            harness.section.refresh()
-            let cleared = await waitUntil(timeout: 5) { self.statusValue("chatgpt", in: window) == "notConnected" }
-            XCTAssertTrue(cleared)
+            credentials.openURL = { _ in }
+            let before = credentials.openedURLs.count
             XCTAssertTrue(press("chatgpt", "connect", in: window))
             let waiting = await waitUntil(timeout: 5) { self.statusValue("chatgpt", in: window) == "waiting" }
             XCTAssertTrue(waiting)
             let button = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.account.chatgpt.connect", in: window) as? NSButton)
             XCTAssertEqual(button.title, "Cancel")
+            let opened = await waitUntil(timeout: 10) { credentials.openedURLs.count == before + 1 }
+            XCTAssertTrue(opened)
             XCTAssertTrue(press("chatgpt", "connect", in: window))
-            let back = await waitUntil(timeout: 5) { self.statusValue("chatgpt", in: window) == "notConnected" }
+            let back = await waitUntil(timeout: 10) { self.statusValue("chatgpt", in: window) == "notConnected" }
             XCTAssertTrue(back)
             XCTAssertEqual(button.title, "Sign In")
+        }
+
+        try await scenario("Codex not set up: the line says so and Sign In waits") {
+            credentials.codexLaunch = { nil }
+            harness.section.refresh()
+            let shown = await waitUntil(timeout: 5) { self.statusValue("chatgpt", in: window) == "notInstalled" }
+            XCTAssertTrue(shown)
+            XCTAssertEqual(statusText("chatgpt", in: window), "Set up Codex first")
+            let button = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.account.chatgpt.connect", in: window) as? NSButton)
+            XCTAssertFalse(button.isEnabled)
         }
 
         await scenario("deleting the profile removes its accounts") {

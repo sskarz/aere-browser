@@ -191,6 +191,18 @@ final class AgentPaneLauncher: AgentPaneLaunching {
                                                 loginPath: detection.loginPath, detection: detection)
     }
 
+    /// (2026-12-13) `codex app-server` for Codex's own account calls (Settings' "ChatGPT plan" line): the `codex` program
+    /// the chat would run (on the login PATH, else the copy Aere installed) with the same full login environment, in the
+    /// home folder. Nil when Codex isn't set up.
+    func codexAccountLaunch() async -> AgentChatLaunch? {
+        let detection = await cachedDetection()
+        guard let codex = AgentAdapterInstaller.programPath("codex", detection) else { return nil }
+        let plan = Plan(kind: .codex, protocolKind: .codexAppServer, executable: URL(fileURLWithPath: codex),
+                        arguments: ["app-server"], keyVariable: nil, loginPath: detection.loginPath,
+                        environment: Self.agentEnvironment(login: loginEnvironment, loginPath: detection.loginPath))
+        return try? Self.launch(plan: plan, credential: nil, workingDirectory: URL(fileURLWithPath: NSHomeDirectory()))
+    }
+
     private func cachedDetection() async -> AgentDetection {
         if let detection { return detection }
         detectionRuns += 1

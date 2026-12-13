@@ -3,8 +3,9 @@
 //  Aere Browser
 //
 //  (M18 Phase 4) The app's one handle on agent credentials: picks the store (the login keychain only in the real app;
-//  in memory under the XCTest host / `--ui-testing`), runs the browser sign-ins through AereAgentKit, keeps ChatGPT
-//  tokens fresh and forgets a deleted profile's accounts. Provider names stay in AereAgentKit: this file works with
+//  in memory under the XCTest host / `--ui-testing`), runs the browser sign-ins through AereAgentKit and forgets a
+//  deleted profile's accounts. (2026-12-13) "Sign in with ChatGPT" is Codex's own sign-in (`CodexAccount`): Codex makes
+//  the address and keeps the account in its own `~/.codex`; Aere opens the address and shows the result. Provider names stay in AereAgentKit: this file works with
 //  `AgentAccountOption`s from its catalogue.
 //
 //  `AgentSettingsFeature.install()` sets `AgentProfileHooks.profileWasDeleted` to call `profileWasDeleted(_:)`.
@@ -45,6 +46,11 @@ final class AgentCredentials {
         set { chatGPTBox.withLock { $0 = newValue } }
     }
     var openRouterConfig: AgentOpenRouterConfig = .live
+    /// The `codex app-server` launch for Codex's own account calls (the program and environment the chat uses); nil when
+    /// Codex isn't set up. Tests point it at a fake; under the XCTest host / `--ui-testing` it is nil unless set.
+    var codexLaunch: @Sendable () async -> AgentChatLaunch? = AgentCredentials.realCodexLaunch
+    /// How long Codex's browser sign-in may take (tests shorten it).
+    var codexSignInTimeout: TimeInterval = CodexAccount.signInTimeout
     /// Addresses `openURL` was asked to open since the last reset (tests).
     private(set) var openedURLs: [URL] = []
 
@@ -70,11 +76,49 @@ final class AgentCredentials {
         box.withLock { $0 = .live }
         refresher = AgentOAuthRefresher(store: store, config: { box.withLock { $0 } })
         openRouterConfig = .live
+        codexLaunch = Self.realCodexLaunch
+        codexSignInTimeout = CodexAccount.signInTimeout
         openedURLs = []
         targetOverride = nil
         openURL = { url in
             guard AgentCredentials.isRealApp else { return }
             await MainActor.run { _ = NSWorkspace.shared.open(url) }
+        }
+    }
+
+    nonisolated static let realCodexLaunch: @Sendable () async -> AgentChatLaunch? = {
+        guard isRealApp else { return nil }
+        return await AgentPaneLauncher.shared.codexAccountLaunch()
+    }
+
+    // MARK: - Codex's own account (the "ChatGPT plan" line)
+
+    enum CodexAccountLookup: Equatable {
+        /// Codex isn't set up, so there is nothing to sign in to yet.
+        case notInstalled
+        case state(CodexAccountState)
+        /// Codex couldn't be asked (the text is for the person).
+        case failed(String)
+    }
+
+    /// Who Codex is signed in as (asks Codex itself).
+    func codexAccount() async -> CodexAccountLookup {
+        guard let launch = await codexLaunch() else { return .notInstalled }
+        do {
+            return .state(try await CodexAccount.read(launch: launch))
+        } catch {
+            return .failed("Aere couldn't ask Codex who is signed in.")
+        }
+    }
+
+    /// Signs Codex out of ChatGPT (`codex logout`); returns a message when it failed.
+    func signOutOfCodex() async -> String? {
+        guard let launch = await codexLaunch() else { return "Codex isn't set up yet." }
+        do {
+            try await CodexAccount.signOut(launch: launch)
+            return nil
+        } catch {
+            return "Codex couldn't sign out. Try again."
         }
     }
 
@@ -104,7 +148,8 @@ final class AgentCredentials {
 
     @discardableResult
     func remove(_ option: AgentAccountOption, profileID: UUID) async -> Bool {
-        await store.remove(provider: option.provider, account: AgentAccountCatalog.account(for: option), profileID: profileID)
+        if option.kind == .signInChatGPT { return await signOutOfCodex() == nil }
+        return await store.remove(provider: option.provider, account: AgentAccountCatalog.account(for: option), profileID: profileID)
     }
 
     /// Saves a pasted key after the light shape check; returns the problem text, or nil when saved.
@@ -127,8 +172,9 @@ final class AgentCredentials {
         return saved ? nil : "The address could not be saved."
     }
 
-    /// Runs the browser sign-in of `option` (`.signInChatGPT` or `.connectOpenRouter`) and stores the result. Returns a
-    /// message when it failed (never containing a token), nil when it worked.
+    /// Runs the browser sign-in of `option` and stores the result. `.signInChatGPT` is Codex's own sign-in (Codex keeps
+    /// the account); `.connectOpenRouter` stores its key here. Returns a message when it failed (never containing a
+    /// token), nil when it worked.
     func connect(_ option: AgentAccountOption, profileID: UUID) async -> String? {
         let open = openURL
         let opener: @Sendable (URL) async -> Void = { [weak self] url in
@@ -139,7 +185,13 @@ final class AgentCredentials {
             let credential: AgentCredential
             switch option.kind {
             case .signInChatGPT:
-                credential = try await AgentChatGPTSignIn.signIn(config: chatGPTConfig, openURL: opener)
+                guard let launch = await codexLaunch() else { return "Set up Codex first, then sign in." }
+                do {
+                    _ = try await CodexAccount.signInWithChatGPT(launch: launch, openURL: opener, timeout: codexSignInTimeout)
+                } catch AgentSignInError.denied(let text) {
+                    return "The sign-in didn't finish: \(text)"
+                }
+                return Task.isCancelled ? Self.message(for: .cancelled) : nil
             case .connectOpenRouter:
                 credential = try await AgentOpenRouterConnect.connect(config: openRouterConfig, openURL: opener)
             default:
@@ -152,6 +204,9 @@ final class AgentCredentials {
             return nil
         } catch let error as AgentSignInError {
             return Self.message(for: error)
+        } catch let error as AgentChatError {
+            if case .launchFailed = error { return "Codex couldn't be started. Try setting it up again." }
+            return "The sign-in did not finish."
         } catch {
             return "The sign-in did not finish."
         }

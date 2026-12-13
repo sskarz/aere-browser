@@ -4,6 +4,15 @@
 #   AgentPaneFakeACPAgent.py --acp   [--pidfile F] [--childpidfile F] [--no-embedded] [--auth-required] [--silent-exit CODE] [--stderr-line TEXT]
 #                                    [--images] [--config] [--legacy-models]
 #   AgentPaneFakeACPAgent.py --codex [--pidfile F] [--childpidfile F] [--auth-required] [--models]
+#                                    [--account-file F] [--login browser|fail]
+#
+# (Codex sign-in, 2026-12-13) --account-file F keeps Codex's account between runs (JSON {"account": {...} | null}; a
+# missing file = signed out) for account/read, account/login/start {type: chatgpt}, account/login/cancel and
+# account/logout. account/login/start answers {loginId, authUrl}: authUrl points at a little server this fake runs on
+# 127.0.0.1 (with the query codex would send: client_id, redirect_uri on localhost:1455, state, code_challenge). Opening
+# it is "the browser finishing the sign-in": with --login browser (default) the account becomes a ChatGPT one
+# (fixture@example.test) and account/login/completed {success: true} is sent; with --login fail it is {success: false,
+# error: "access_denied"}.
 #
 # (Chat redesign) --images advertises image prompts; --config advertises session config options (model with groups,
 # mode, thought_level, a boolean) and answers session/set_config_option; --legacy-models advertises the older
@@ -69,6 +78,11 @@ PAGE_SIZE = int(arg_value("--page-size") or "100")
 LAZY_SESSIONS = "--lazy-sessions" in args
 # --load-error TEXT: session/load always fails with this message (-32603), as an agent's own trouble would.
 LOAD_ERROR = arg_value("--load-error")
+ACCOUNT_FILE = arg_value("--account-file")
+LOGIN_MODE = arg_value("--login") or "browser"
+FAKE_AUTH_QUERY = ("response_type=code&client_id=app_fakeCodexClient&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback"
+                   "&scope=openid+profile+email+offline_access&code_challenge=fakeChallenge-123_abc&code_challenge_method=S256"
+                   "&id_token_add_organizations=true&codex_cli_simplified_flow=true&state=fakeState-XYZ_789&originator=codex_cli_rs")
 
 if PIDFILE:
     with open(PIDFILE, "w") as f:
@@ -701,6 +715,68 @@ def cx_thread(entry, with_turns):
             "createdAt": int(entry.get("updatedAt") or 0), "updatedAt": int(entry.get("updatedAt") or 0), "turns": turns}
 
 
+def cx_account():
+    if ACCOUNT_FILE:
+        try:
+            with open(ACCOUNT_FILE) as f:
+                return json.load(f).get("account")
+        except (OSError, ValueError):
+            return None
+    if AUTH_REQUIRED:
+        return None
+    return {"type": "apiKey"} if API_KEY_ACCOUNT else {"type": "chatgpt", "email": "x@example.com", "planType": "plus"}
+
+
+def cx_write_account(account):
+    if ACCOUNT_FILE:
+        with open(ACCOUNT_FILE, "w") as f:
+            json.dump({"account": account}, f)
+
+
+login = {"id": None, "server": None}
+
+
+def cx_finish_login(success, error):
+    login_id = login["id"]
+    if login_id is None:
+        return False
+    login["id"] = None
+    server = login["server"]
+    login["server"] = None
+    if server is not None:
+        threading.Thread(target=server.shutdown, daemon=True).start()
+    send({"method": "account/login/completed", "params": {"loginId": login_id, "success": success, "error": error}})
+    return True
+
+
+def cx_login_start(msg):
+    import http.server
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.end_headers()
+            self.wfile.write(b"signed in")
+            if not self.path.startswith("/oauth/authorize?"):
+                return
+            if LOGIN_MODE == "fail":
+                cx_finish_login(False, "access_denied")
+            else:
+                cx_write_account({"type": "chatgpt", "email": "fixture@example.test", "planType": "plus"})
+                cx_finish_login(True, None)
+
+        def log_message(self, *a):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    login["id"] = "login-" + uuid.uuid4().hex[:8]
+    login["server"] = server
+    url = "http://127.0.0.1:%d/oauth/authorize?%s" % (server.server_address[1], FAKE_AUTH_QUERY)
+    send({"id": msg["id"], "result": {"type": "chatgpt", "loginId": login["id"], "authUrl": url}})
+
+
 def codex_main():
     while True:
         msg = incoming.get()
@@ -710,8 +786,17 @@ def codex_main():
         if method == "initialize":
             send({"id": msg["id"], "result": {"userAgent": "aere/0.0.1 (fake)", "codexHome": "/nonexistent", "platformFamily": "unix", "platformOs": "macos"}})
         elif method == "account/read":
-            send({"id": msg["id"], "result": {"account": None if AUTH_REQUIRED else ({"type": "apiKey"} if API_KEY_ACCOUNT else {"type": "chatgpt", "email": "x@example.com", "planType": "plus"}),
-                                              "requiresOpenaiAuth": True}})
+            send({"id": msg["id"], "result": {"account": cx_account(), "requiresOpenaiAuth": True}})
+        elif method == "account/login/start" and (msg.get("params") or {}).get("type") == "chatgpt":
+            cx_login_start(msg)
+        elif method == "account/login/cancel":
+            found = login["id"] is not None and (msg.get("params") or {}).get("loginId") == login["id"]
+            if found:
+                cx_finish_login(False, "Login was not completed")
+            send({"id": msg["id"], "result": {"status": "canceled" if found else "notFound"}})
+        elif method == "account/logout":
+            cx_write_account(None)
+            send({"id": msg["id"], "result": {}})
         elif method == "thread/start":
             params = msg["params"]
             state["thread_params"] = params

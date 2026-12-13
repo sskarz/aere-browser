@@ -9,6 +9,10 @@
 //  Every endpoint, the client id and the port are configurable, so tests point them at a fixture server. Opening the
 //  authorization URL is a closure (the app opens the user's browser; tests follow the URL themselves).
 //
+//  (2026-12-13) The app no longer uses the ChatGPT part: Settings' "ChatGPT plan" line runs Codex's own sign-in
+//  (`CodexAccount`), because OpenAI refuses this hand-built address (`invalid_authorize_request`). The ChatGPT types stay
+//  only for the tests of the shared loopback / token / refresh code; remove them with those tests.
+//
 //  UNVERIFIED against the live providers (owner's rule: no real accounts in development): the ChatGPT client id
 //  `dynamic_agent_client` (from the plan), its authorize / token endpoints and the redirect port (1455 is the port
 //  OpenAI's own CLI uses), and whether OpenRouter's consent page honours `limit` / `expires_at` on its URL (its docs
