@@ -171,6 +171,8 @@ final class AgentPaneView: ScribbleDrawnView {
     /// (2026-12-11) Under the off note: switches Agents on right here (the same switch as Settings ▸ Agents).
     let turnOnButton = ScribbleNSButton(frame: .zero)
     let chooser = FlippedView()
+    /// (2026-12-13) Scrolls the chooser when its card and rows don't fit (a short window).
+    let chooserScroll = NSScrollView()
     let chooserTitle = AgentPaneRowView.label("Pick an agent", font: AereTheme.nsTitleFont(size: 16, weight: .bold), selectable: false)
     let chooserNote = AgentPaneRowView.label("Its pages show up as tabs in your sidebar. It asks before anything risky.",
                                              font: AereTheme.nsBodyFont(size: 11.5), swatch: .inkSecondary, selectable: false)
@@ -259,13 +261,19 @@ final class AgentPaneView: ScribbleDrawnView {
         ScribbleLabels.identify(turnOnButton, "aere.agentPane.turnOn", label: "Turn on Agents")
         ScribbleLabels.identify(chooser, "aere.agentPane.chooser", label: "Choose an agent")
         [chooserTitle, chooserNote, chooserHero, chooserSwitchCaption, chooserFootnote].forEach(chooser.addSubview)
+        chooserScroll.drawsBackground = false
+        chooserScroll.hasVerticalScroller = true
+        chooserScroll.autohidesScrollers = true
+        chooserScroll.scrollerStyle = .overlay
+        chooserScroll.borderType = .noBorder
+        chooserScroll.documentView = chooser
         chooserHero.isHidden = true
         chooserSwitchCaption.isHidden = true
         chooserFootnote.isHidden = true
         menuShield.onClick = { [weak self] in self?.closeMenu() }
 
         [headerLogo, titleLabel, statusLabel, historyButton, placementButton, newChatButton, closeButton, unavailableLabel, turnOnButton,
-         chooser, transcript, empty, plan, composerCard].forEach(addSubview)
+         chooserScroll, transcript, empty, plan, composerCard].forEach(addSubview)
         registerForDraggedTypes(AgentPaneAttachmentStore.pasteboardTypes)
     }
 
@@ -285,17 +293,15 @@ final class AgentPaneView: ScribbleDrawnView {
         var entries: [(choice: AgentPaneAgentChoice, button: ScribbleNSButton, reason: NSTextField?)] = []
         let heroChoice = last.flatMap { last in choices.first { $0.kind == last.kind && $0.isAvailable } }
         if let last, let heroChoice {
-            chooserHero.show(last, choice: heroChoice, signedOut: signedOut.contains(last.kind))
+            chooserHero.show(last, choice: heroChoice, signedOut: signedOut.contains(last.kind), canResume: resumeAction != nil)
             chooserHero.newChatButton.target = target
             chooserHero.newChatButton.action = action
             chooserHero.resumeButton.target = target
             chooserHero.resumeButton.action = resumeAction
-            if resumeAction == nil { chooserHero.resumeButton.isHidden = true }
-            chooserHero.isHidden = false
             let reason: NSTextField? = signedOut.contains(last.kind) ? chooserHero.detailLabel : nil
             entries.append((heroChoice, chooserHero.newChatButton, reason))
         } else {
-            chooserHero.isHidden = true
+            chooserHero.hide()
         }
         for choice in choices where choice.kind != heroChoice?.kind {
             let row = AgentPaneChooserRow(choice: choice, signedOut: signedOut.contains(choice.kind))
@@ -509,6 +515,7 @@ final class AgentPaneView: ScribbleDrawnView {
         transcript.isHidden = mode != .chat || showsEmpty
         empty.isHidden = mode != .chat || !showsEmpty
         chooser.isHidden = mode != .chooser
+        chooserScroll.isHidden = chooser.isHidden
         unavailableLabel.isHidden = mode != .unavailable
         turnOnButton.isHidden = unavailableLabel.isHidden || !offersTurnOn
         let middle = NSRect(x: left + pad - 6, y: y, width: inner + 12, height: max(0, bottom - y))
@@ -522,7 +529,7 @@ final class AgentPaneView: ScribbleDrawnView {
             }
         }
         if !chooser.isHidden {
-            chooser.frame = middle
+            chooserScroll.frame = middle
             var cy: CGFloat = 14
             let textWidth = middle.width - 12
             let th = AgentPaneRowView.textHeight(chooserTitle, width: textWidth)
@@ -548,7 +555,9 @@ final class AgentPaneView: ScribbleDrawnView {
             if !chooserFootnote.isHidden {
                 let fh = AgentPaneRowView.textHeight(chooserFootnote, width: textWidth)
                 chooserFootnote.frame = NSRect(x: 6, y: cy + 6, width: textWidth, height: fh)
+                cy += 6 + fh
             }
+            chooser.frame = NSRect(x: 0, y: 0, width: middle.width, height: max(middle.height, cy + 12))
         }
         if popUpMenu != nil {
             if composerCard.isHidden { closeMenu() } else { placeMenu() }

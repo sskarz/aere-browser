@@ -105,30 +105,59 @@ final class AgentPaneChooserHero: FlippedView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    func show(_ last: AgentPaneChooserLast, choice: AgentPaneAgentChoice, signedOut: Bool) {
+    func show(_ last: AgentPaneChooserLast, choice: AgentPaneAgentChoice, signedOut: Bool, canResume: Bool) {
         kind = last.kind
         logo.logo = AgentBrandLogo.forAgent(last.kind.rawValue)
         nameLabel.stringValue = choice.displayName
         detailLabel.stringValue = signedOut ? "Signed out. Sign in to keep going." : last.detail
         detailLabel.textColor = (signedOut ? AereTheme.Swatch.warningText : AereTheme.Swatch.inkSecondary).nsColor
-        resumeButton.isHidden = !last.canResume || signedOut
+        // Its identifier only while it explains trouble (tests look reasons up by kind).
+        if signedOut {
+            ScribbleLabels.identify(detailLabel, "aere.agentPane.agentReason.\(last.kind.rawValue)", label: detailLabel.stringValue)
+        } else {
+            clearIdentifier(detailLabel)
+            detailLabel.setAccessibilityLabel(detailLabel.stringValue)
+        }
+        resumeButton.isHidden = !(canResume && last.canResume) || signedOut
         newChatButton.title = signedOut ? "Sign in" : "New chat"
         newChatButton.style = resumeButton.isHidden ? .primary : .secondary
+        newChatButton.isEnabled = true
         newChatButton.seed = AereTheme.seed(for: "aere.agentPane.agent.\(last.kind.rawValue)")
         resumeButton.seed = AereTheme.seed(for: "aere.agentPane.resume.\(last.kind.rawValue)")
         ScribbleLabels.identify(newChatButton, "aere.agentPane.agent.\(last.kind.rawValue)",
                                 label: signedOut ? "Sign in to \(choice.displayName)" : "New chat with \(choice.displayName)")
         newChatButton.setAccessibilityValue("available")
+        isHidden = false
         needsLayout = true
         needsDisplay = true
     }
 
+    /// Hidden (no last agent): its buttons and line give up their agent identifiers, so tests find the rows.
+    func hide() {
+        isHidden = true
+        kind = nil
+        clearIdentifier(newChatButton)
+        clearIdentifier(detailLabel)
+    }
+
+    private func clearIdentifier(_ view: NSView) {
+        view.identifier = nil
+        view.setAccessibilityIdentifier(nil)
+    }
+
+    /// Left edge of the name and line, and their width, inside a card `width` wide (the same in measuring and layout).
+    private static func textMetrics(width: CGFloat) -> (x: CGFloat, width: CGFloat) {
+        let faceWidth = width - AereTheme.shadowOffset - 3
+        let x = 1.5 + 18 + 44 + 14
+        return (x, max(10, 1.5 + faceWidth - 18 - x))
+    }
+
     /// The card's height at `width` (the card face plus its shadow).
     func height(for width: CGFloat) -> CGFloat {
-        let text = width - 36 - 44 - 14
+        let text = Self.textMetrics(width: width).width
         let detail = max(14, AgentPaneRowView.textHeight(detailLabel, width: text))
         let title = max(24, AgentPaneRowView.textHeight(nameLabel, width: text))
-        return 18 + 14 + 12 + max(44, title + 2 + detail) + 14 + 34 + 18 + AereTheme.shadowOffset
+        return 1.5 + 18 + 14 + 12 + max(44, title + 2 + detail) + 14 + 34 + 18 + AereTheme.shadowOffset + 1.5
     }
 
     override func layout() {
@@ -139,8 +168,7 @@ final class AgentPaneChooserHero: FlippedView {
         let inner = face.width - 36
         caption.frame = NSRect(x: x, y: y, width: inner, height: 14)
         y += 14 + 12
-        let textX = x + 44 + 14
-        let textWidth = max(10, face.maxX - 18 - textX)
+        let (textX, textWidth) = Self.textMetrics(width: bounds.width)
         let th = max(24, AgentPaneRowView.textHeight(nameLabel, width: textWidth))
         let dh = max(14, AgentPaneRowView.textHeight(detailLabel, width: textWidth))
         let block = max(44, th + 2 + dh)
@@ -152,7 +180,7 @@ final class AgentPaneChooserHero: FlippedView {
         var bx = x
         for button in [resumeButton, newChatButton] where !button.isHidden {
             let size = button.intrinsicContentSize
-            let width = min(max(size.width + 24, 110), inner - (bx - x))
+            let width = max(0, min(max(size.width + 24, 110), inner - (bx - x)))
             button.frame = NSRect(x: bx, y: y, width: width, height: size.height)
             bx += width + 10
         }
@@ -219,7 +247,7 @@ final class AgentPaneChooserRow: ScribbleNSButton {
         case .setUp: "Set up"
         case .unavailable: "Unavailable:"
         }
-        setAccessibilityHelp("\(action) \(choice.displayName)")
+        setAccessibilityHelp("\(statusLabel.stringValue). \(action) \(choice.displayName)")
         needsLayout = true
         needsDisplay = true
     }
@@ -230,6 +258,7 @@ final class AgentPaneChooserRow: ScribbleNSButton {
         statusLabel.setAccessibilityLabel(text)
         statusLabel.textColor = AereTheme.Swatch.inkSecondary.nsColor
         statusLabel.font = AereTheme.nsBodyFont(size: 11.5)
+        setAccessibilityHelp(text)
         isEnabled = enabled
         needsLayout = true
         needsDisplay = true

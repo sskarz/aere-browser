@@ -511,6 +511,8 @@ final class AgentPaneChat {
     private func endTurn() {
         turnStartedAt = nil
         cancelAllPermissions(client)
+        // (2026-12-13) The chooser's "2 h ago" counts from the last turn, not the chat's start.
+        if let agentSessionID, let last = AgentPaneLastChat.load(), last.sessionID == agentSessionID { AgentPaneLastChat.save(last) }
         if phase == .running { setPhase(.ready) }
     }
 

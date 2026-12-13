@@ -493,16 +493,8 @@ final class AgentPaneController {
             return
         }
         guard match.choice.isAvailable else { return }
-        // (2026-12-13) Signed out last time: open the agent's own sign-in when Aere can, else just try again (the chat
-        // then says how to sign in).
-        if AgentPaneSignInMemory.load().contains(match.choice.kind) {
-            AgentPaneSignInMemory.set(match.choice.kind, needsSignIn: false)
-            if let launcher = AgentPaneServices.launcher, launcher.openSignIn(match.choice.kind) {
-                pane.setChoiceNote(match.choice.kind, "Finish signing in in the Terminal window Aere opened, then press here again.",
-                                   buttonEnabled: true)
-                return
-            }
-        }
+        // (2026-12-13) "Signed out" is only what the row says: pressing it starts the chat, and if the agent still isn't
+        // signed in, the chat's own failure opens its sign-in and says so.
         startChat(match.choice)
     }
 

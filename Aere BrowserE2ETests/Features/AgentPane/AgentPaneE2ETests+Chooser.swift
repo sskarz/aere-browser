@@ -64,22 +64,17 @@ extension AgentPaneE2ETests {
         await paneSnapshot(window, "agent-pane-chooser-b-light")
         await paneSnapshot(window, "agent-pane-chooser-b-dark")
 
-        // Signed out: a click on the row opens the agent's sign-in (when Aere can) instead of starting a chat.
-        rig.launcher.signInOpens = true
-        paneClick(try paneFind("aere.agentPane.agent.antigravity", in: window), in: window)
-        XCTAssertEqual(rig.launcher.signIns, [.antigravity])
-        XCTAssertTrue(rig.launcher.clients.isEmpty)
-        XCTAssertTrue(signedOut.stringValue.hasPrefix("Finish signing in"), signedOut.stringValue)
-        XCTAssertFalse(AgentPaneSignInMemory.load().contains(.antigravity))
-
-        // The next click starts it.
+        // Signed out is only what the row says: a click starts the chat (if it still isn't signed in, the chat's own
+        // failure opens the sign-in).
         paneClick(try paneFind("aere.agentPane.agent.antigravity", in: window), in: window)
         let started = await waitUntil(timeout: 3) { rig.launcher.clients.count == 1 }
         XCTAssertTrue(started)
         XCTAssertEqual(rig.launcher.clients.first?.kind, .antigravity)
+        XCTAssertTrue(rig.launcher.signIns.isEmpty)
         let ready = await waitUntil(timeout: 3) { controller.agentPaneController.statusValue == "ready" }
         XCTAssertTrue(ready)
         XCTAssertEqual(AgentPaneLastAgent.load(), .antigravity, "the agent whose chat started becomes the last one")
+        XCTAssertFalse(AgentPaneSignInMemory.load().contains(.antigravity), "a chat that starts clears Signed out")
     }
 
     func testChooserWithoutALastAgentShowsTheHeadingAndOnlyRows() async throws {
