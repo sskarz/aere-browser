@@ -12,6 +12,7 @@
 
 @testable import Aere_Browser
 import Foundation
+import WebKit
 import XCTest
 
 extension ContentBlockingE2ETests {
