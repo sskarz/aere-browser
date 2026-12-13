@@ -24,6 +24,8 @@
 //    - Modes: `.watch` (the address sends it, e.g. Perplexity's search: Aere only presses send if the question is still
 //      sitting in the box), `.prefill` (the address fills the box: Aere presses send; if the box stays empty after a
 //      grace period it fills it itself), `.fill` (Aere fills and sends).
+//    - A dialog over the page that hides the box (aria-hidden / inert around it, e.g. a terms dialog) is a wait like a
+//      sign-in: Aere never clicks behind it, and sends once the user has closed it.
 //    - Anything that fails (no box, the editor refuses the text, no way to send, deadline) ends with the existing copy
 //      card, worded for what happened ("It's in the box on the page. Press Return to send." when the text is there).
 //
@@ -178,7 +180,7 @@ final class AskAutoSubmitter {
             let now = Date()
             if now >= deadline {
                 switch lastState {
-                case "login", "challenge", "offsite", "maybeLogin": return finish(.signedOut)
+                case "login", "challenge", "offsite", "maybeLogin", "blocked": return finish(.signedOut)
                 case "busy": return finish(.composerBusy)
                 case "filled", "holding", "noSend", "stillThere": return finish(.filledNotSent)
                 default:
@@ -246,6 +248,9 @@ final class AskAutoSubmitter {
                 startWaiting("Sign in to \(destination.providerName). Aere sends your question after.")
             case "challenge":
                 startWaiting("Finish the check on the page. Aere sends your question after.")
+            case "blocked":
+                // A dialog over the page hides the box (Mistral's terms dialog signed out): never click behind it.
+                startWaiting("Close or finish what's open on the page. Aere sends your question after.")
             case "maybeLogin":
                 // No box, only a "Sign in" button (Copilot signed out): a sign-in wall once the page had time to load.
                 if now.timeIntervalSince(opened) >= timing.signInWallAfter {
@@ -359,14 +364,23 @@ final class AskAutoSubmitter {
         const composer = findComposer();
         const inBox = composer ? norm(textOf(composer)) : "";
         const holdsQuestion = !!composer && q.length > 0 && (inBox === q || inBox.includes(q));
-        // How often the question shows on the page outside the box.
+        // How often the question shows on the page outside any message box. Every rendered contenteditable box counts
+        // as a box, not only the one found: a box hidden behind a dialog (aria-hidden / inert) isn't "found" but its
+        // text is still in the page's innerText, and must not read as a sent question.
         const shown = (() => {
             if (!needle) return 0;
             const body = norm(document.body ? document.body.innerText : "");
             let n = body.split(needle).length - 1;
-            if (composer && !isField(composer)) n -= inBox.split(needle).length - 1;
+            const boxes = new Set(query('[contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"]').map(outermost));
+            if (composer && !isField(composer)) boxes.add(composer);
+            for (const el of boxes) if (el.getClientRects().length) n -= norm(el.innerText || "").split(needle).length - 1;
             return Math.max(0, n);
         })();
+        // A box that is on screen but hidden from the user by a dialog over the page (aria-hidden / inert around it).
+        const behindDialog = () => query('textarea, [contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"]').some(el => {
+            const r = el.getBoundingClientRect();
+            return r.width >= 4 && r.height >= 4 && editable(el) && !!el.closest('[aria-hidden="true"],[inert]');
+        });
         const out = (s) => ({s, path: here, count: shown, composer: !!composer});
         const strip = (p) => p.replace(/\\/+$/, "") || "/";
         const moved = () => basePath !== "" && strip(here) !== strip(basePath);
@@ -388,6 +402,7 @@ final class AskAutoSubmitter {
             if (!composer) {
                 if (challenge()) return out("challenge");
                 if (loginPage()) return out("login");
+                if (behindDialog()) return out("blocked");
                 const signIn = query('a, button, [role="button"]').find(el => visible(el) && /^\\s*(sign in|log in|sign up|continue with)/i.test(el.innerText || el.getAttribute("aria-label") || ""));
                 // The address sent it and the page moved on to the answer.
                 if (mayBeSent && shown > 0) return out("sent");

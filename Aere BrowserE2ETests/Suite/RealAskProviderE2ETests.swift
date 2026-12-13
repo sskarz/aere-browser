@@ -45,8 +45,7 @@ final class RealAskProviderE2ETests: AereE2ETestCase {
     }
 
     private func snapshotDirectory() -> URL {
-        let slot = ProcessInfo.processInfo.environment["AERE_E2E_SLOT"].map { "-slot\($0)" } ?? ""
-        let url = URL(fileURLWithPath: "/tmp/aere-e2e-snapshots\(slot)")
+        let url = E2EPaths.snapshotDirectory
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }
@@ -67,7 +66,9 @@ final class RealAskProviderE2ETests: AereE2ETestCase {
         var sawSignInCard = false
         let ended = await waitUntil(timeout: 75, pollIntervalMilliseconds: 200) {
             if let hint = (self.driver.findView(identifier: "aere.askAICopyHint", in: window) as? NSTextField)?.stringValue,
-               hint.contains("Sign in") || hint.contains("Finish the check") { sawSignInCard = true }
+               hint.contains("Sign in") || hint.contains("Finish the check") || hint.contains("open on the page") {
+                sawSignInCard = true
+            }
             return AskAutoSubmitter.log.count > before
         }
         let seconds = Date().timeIntervalSince(started)
@@ -90,7 +91,9 @@ final class RealAskProviderE2ETests: AereE2ETestCase {
             print("ASK-REAL \(provider.rawValue) sent, then the provider's own sign-in page (it keeps the question)")
         case .sent:
             let shown = try await evaluateJavaScript(
-                "document.body.innerText.replace(/\\s+/g, ' ').includes(\(String(reflecting: String(question.prefix(60)))))",
+                // Outside the message box: a question still sitting in a contenteditable box is in innerText too.
+                "(() => { const c = document.body.cloneNode(true); c.querySelectorAll('textarea, input, [contenteditable], script, style, noscript, template').forEach(e => e.remove()); "
+                    + "return c.textContent.replace(/\\s+/g, ' ').includes(\(String(reflecting: String(question.prefix(60))))); })()",
                 in: try webView(of: tab)) as? Bool
             XCTAssertEqual(shown, true, "\(provider): the question shows on the page after sending")
             XCTAssertNil(browser.askCopyCard, "\(provider): no copy card once sent")

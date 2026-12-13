@@ -42,10 +42,10 @@ final class AskAutoSubmitE2ETests: AereE2ETestCase {
 
     /// One page per kind of box. `send(text)` shows a user bubble, clears the box, reports `/askfx/sent?q=` and (unless
     /// `stays`) moves the address to `/askfx/c/1` like a real conversation.
-    private static func chatPage(_ kind: String) -> String {
+    nonisolated private static func chatPage(_ kind: String) -> String {
         let box: String
         switch kind {
-        case "pm", "enteronly", "lost":
+        case "pm", "enteronly", "lost", "modal":
             box = #"<div class="ProseMirror" contenteditable="true" role="textbox" aria-label="Write your prompt"><p><br></p></div>"#
         case "quill":
             box = #"<rich-textarea><div class="ql-editor ql-blank" contenteditable="true" data-placeholder="Ask Fixture"><p><br></p></div></rich-textarea>"#
@@ -57,7 +57,7 @@ final class AskAutoSubmitE2ETests: AereE2ETestCase {
         let button: String
         switch kind {
         case "enteronly": button = ""
-        case "pm", "quill", "lost": button = #"<button type="button" aria-label="Send message" disabled>↑</button>"#
+        case "pm", "quill", "lost", "modal": button = #"<button type="button" aria-label="Send message" disabled>↑</button>"#
         default: button = #"<button type="submit" aria-label="Send prompt" data-testid="send-button" disabled>↑</button>"#
         }
         return """
@@ -108,6 +108,19 @@ final class AskAutoSubmitE2ETests: AereE2ETestCase {
           const b = button(); if (b) b.addEventListener('click', send);
           if (kind === 'draft') { box().value = 'my unfinished draft'; refresh(); }
           if (kind === 'prefill' && params.get('q')) { box().value = params.get('q'); refresh(); }
+          if (kind === 'modal') {
+            // The address fills the box, then a terms dialog covers the page and hides the rest from the user.
+            if (params.get('q')) { box().innerHTML = '<p></p>'; box().firstChild.textContent = params.get('q'); }
+            for (const id of ['thread', 'composer']) document.getElementById(id).setAttribute('aria-hidden', 'true');
+            const d = document.createElement('div');
+            d.setAttribute('role', 'dialog'); d.setAttribute('aria-modal', 'true'); d.id = 'terms';
+            d.innerHTML = '<p>Terms of Service</p><button type="button" id="accept">Accept and continue</button>';
+            document.body.appendChild(d);
+            d.querySelector('#accept').addEventListener('click', () => {
+              d.remove();
+              for (const id of ['thread', 'composer']) document.getElementById(id).removeAttribute('aria-hidden');
+            });
+          }
           if (kind === 'autosend' && params.get('q')) { box().value = params.get('q'); refresh(); setTimeout(send, 300); }
           refresh();
         }
@@ -118,15 +131,16 @@ final class AskAutoSubmitE2ETests: AereE2ETestCase {
 
     private func registerChatPages() {
         for kind in ["textarea", "pm", "quill", "enteronly", "disabledbutton", "buttononly", "slow", "draft", "prefill",
-                     "autosend", "refuse", "lost", "stays"] {
+                     "autosend", "refuse", "lost", "stays", "modal"] {
             fixtureServer.registerRoute("/askfx/\(kind)") { _ in .html(Self.chatPage(kind)) }
         }
         fixtureServer.registerRoute("/askfx/sent") { _ in .init(statusCode: 204, statusText: "No Content", body: Data()) }
         fixtureServer.registerRoute("/askfx/c/1") { _ in .html(Self.chatPage("textarea")) }
         // Sign-in on another host (the OAuth case): the button goes back to the provider's page.
         let back = fixtureURL("/askfx/textarea").absoluteString
+        let signin = fixtureURL("/askfx/signin", secondary: true).absoluteString
         fixtureServer.registerRoute("/askfx/goto-signin") { _ in
-            .html("<title>Redirecting</title><script>location.replace('\(self.fixtureURL("/askfx/signin", secondary: true).absoluteString)');</script>")
+            .html("<title>Redirecting</title><script>location.replace('\(signin)');</script>")
         }
         fixtureServer.registerRoute("/askfx/signin") { _ in
             .html("<title>Sign in</title><form><input type=email name=email><input type=password name=password>"
@@ -322,6 +336,30 @@ final class AskAutoSubmitE2ETests: AereE2ETestCase {
         try XCTUnwrap(try browser.selectedTab).load(fixtureURL("/askfx/textarea"))
         try? await Task.sleep(for: .seconds(2))
         XCTAssertEqual(sentQuestions(), [], "Closed: nothing is sent afterwards")
+    }
+
+    /// A dialog over the page (a terms dialog, signed out) hides the prefilled box: the question sitting in that hidden
+    /// box never reads as sent, nothing is clicked behind the dialog, the card says to close it, and once the user has
+    /// closed it the question is sent once.
+    func testDialogOverTheBoxWaitsThenSends() async throws {
+        let window = start()
+        let question = "what is a cold frame?"
+        let encoded = question.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
+        let before = AskAutoSubmitter.log.count
+        let pending = Task { @MainActor in try await self.ask(self.destination("/askfx/modal?q=\(encoded)", mode: .prefill, question: question), timeout: 25) }
+        let waiting = await waitUntil(timeout: 8) { (try? self.browser.askCopyCard) != nil }
+        XCTAssertTrue(waiting, "The card shows while the dialog is open")
+        XCTAssertEqual(hint(in: window)?.contains("what's open on the page"), true, hint(in: window) ?? "nil")
+        try? await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(AskAutoSubmitter.log.count, before, "Still waiting: it didn't end as sent behind the dialog")
+        XCTAssertEqual(sentQuestions(), [], "Nothing is sent, or read as sent, behind the dialog")
+        let tab = try XCTUnwrap(try browser.selectedTab)
+        _ = try await js("document.getElementById('accept').click(); 0", in: tab)
+        let outcome = try await pending.value
+        XCTAssertEqual(outcome, .sent)
+        try? await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(sentQuestions(), [question], "Sent once, after the dialog closed")
+        XCTAssertNil(try browser.askCopyCard, "The card goes once it is sent")
     }
 
     /// The page can't steer it: the question goes in as an argument in Aere's own world (a page that defines globals or
