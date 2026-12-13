@@ -372,7 +372,7 @@ final class SpacesSidebarE2ETests: AereE2ETestCase {
         XCTAssertEqual(browser.selectedTabID, current.id)
 
         // The drawer lists it; Restore brings it back into Today, selected, with its history.
-        XCTAssertTrue(driver.pressElement(identifier: "aere.archivedTabsButton", in: window))
+        XCTAssertTrue(driver.pressElement(identifier: "aere.newSpaceButton", in: window) && driver.pressElement(identifier: "aere.menu.archivedTabs", in: window), "+ ▸ Archived Tabs")
         let drawerShown = await waitUntil { self.driver.findView(identifier: "aere.archiveDrawer", in: window) != nil }
         XCTAssertTrue(drawerShown)
         let drawer = try XCTUnwrap(driver.findView(identifier: "aere.archiveDrawer", in: window))
@@ -390,7 +390,7 @@ final class SpacesSidebarE2ETests: AereE2ETestCase {
 
         // Clear empties the archive.
         workspace.archive(current.id)
-        XCTAssertTrue(driver.pressElement(identifier: "aere.archivedTabsButton", in: window))
+        XCTAssertTrue(driver.pressElement(identifier: "aere.newSpaceButton", in: window) && driver.pressElement(identifier: "aere.menu.archivedTabs", in: window), "+ ▸ Archived Tabs")
         let listed = await waitUntil { self.driver.findView(identifier: "aere.archivedRow.0", in: window) != nil }
         XCTAssertTrue(listed)
         XCTAssertTrue(driver.pressElement(identifier: "aere.archiveClearButton", in: window))

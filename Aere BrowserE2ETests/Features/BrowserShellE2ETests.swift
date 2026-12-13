@@ -293,10 +293,12 @@ final class BrowserShellE2ETests: AereE2ETestCase {
                            "aere.minimizeWindowButton", "aere.zoomWindowButton", "aere.sidebarToggleButton",
                            "aere.navBackButton", "aere.navForwardButton", "aere.navReloadStopButton",
                            "aere.addressDisplay", "aere.securityIndicator", "aere.loadingIndicator",
-                           "aere.webContentContainer", "aere.todaySection", "aere.newTabButton", "aere.logoMark",
+                           "aere.webContentContainer", "aere.todaySection", "aere.newTabButton", "aere.agentPaneButton",
                            "aere.spaceSwitcher", "aere.spaceBezel", "aere.heroMark"] {
             XCTAssertNotNil(driver.findView(identifier: identifier, in: window), "Missing \(identifier)")
         }
+        // (2026-12-13, owner: "the logo on the bottom doesn't need to be there and does nothing") No sidebar logo.
+        XCTAssertNil(driver.findView(identifier: "aere.logoMark", in: window))
 
         // Full-size content window with the standard buttons replaced by ours.
         XCTAssertTrue(window.styleMask.contains(.fullSizeContentView))
@@ -313,7 +315,7 @@ final class BrowserShellE2ETests: AereE2ETestCase {
         // Nothing in the chrome overlaps the traffic lights.
         let lights = try XCTUnwrap(driver.findView(identifier: "aere.trafficLights", in: window))
         let lightsFrame = lights.convert(lights.bounds, to: nil)
-        for identifier in ["aere.logoMark", "aere.addressDisplay", "aere.sidebarToggleButton", "aere.webContentContainer"] {
+        for identifier in ["aere.heroMark", "aere.addressDisplay", "aere.sidebarToggleButton", "aere.webContentContainer"] {
             let view = try XCTUnwrap(driver.findView(identifier: identifier, in: window))
             XCTAssertFalse(view.convert(view.bounds, to: nil).intersects(lightsFrame), "\(identifier) overlaps the traffic lights")
         }
