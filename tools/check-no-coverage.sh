@@ -3,8 +3,8 @@
 #
 #   tools/check-no-coverage.sh "<path>/Aere Browser.app"
 #
-# (Real-input play-test 2026-12-13) Release builds came out instrumented: Xcode turns coverage on for scheme builds,
-# so the app, the `aere` helper and AereAgentKit all carried it. An instrumented program writes `default.profraw`
+# (Real-input play-test 2026-12-13) Release builds came out instrumented (Xcode's default; the scheme sets nothing):
+# the app, the `aere` helper and AereAgentKit all carried it. An instrumented program writes `default.profraw`
 # into its working folder when it exits, and the helper runs in the agent's folder, so every agent chat left that
 # file in the person's project (and Aere then saw "changes that aren't committed" in a copy the agent never touched).
 # The project turns coverage off for Release (ENABLE_CODE_COVERAGE[config=Release] = NO) and the build scripts pass
@@ -17,8 +17,10 @@ APP="${1:?usage: check-no-coverage.sh <app bundle>}"
 found=()
 while IFS= read -r -d '' file; do
   [[ "$(file -b "$file")" == *Mach-O* ]] || continue
-  # grep reads it all (no -q): an early exit would SIGPIPE otool and pipefail would hide the match.
-  if otool -l "$file" 2>/dev/null | grep '__llvm_prf_cnts' >/dev/null; then found+=("${file#$APP/}"); fi
+  # The whole output in a string (no pipe into grep -q, whose early exit would SIGPIPE otool); otool failing fails
+  # the check rather than passing the file.
+  out="$(otool -l "$file")" || { echo "error: otool failed on $file" >&2; exit 1; }
+  if [[ "$out" == *__llvm_prf_cnts* ]]; then found+=("${file#$APP/}"); fi
 done < <(find "$APP" -type f -print0)
 
 if (( ${#found} )); then
