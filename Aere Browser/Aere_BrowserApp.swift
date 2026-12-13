@@ -1436,11 +1436,8 @@ final class AereAppDelegate: NSObject, NSApplicationDelegate {
         guard !controller.launchOptions.isXCTestHost else {
             // (Decisions 2026-12-13) A test pressing ⌘Q gets the answer AppKit would have; the test host never quits.
             guard let hook = Self.quitAnswersForTests else { return .terminateNow }
-            switch controller.askPagesBeforeQuitting(reply: hook) {
-            case .terminateNow: hook(true)
-            case .terminateLater: break
-            default: hook(false)
-            }
+            // A second ⌘Q while the first is asking is refused; the first one still answers (no extra answer here).
+            if controller.askPagesBeforeQuitting(reply: hook) == .terminateNow { hook(true) }
             return .terminateCancel
         }
         return controller.askPagesBeforeQuitting { allowed in sender.reply(toApplicationShouldTerminate: allowed) }

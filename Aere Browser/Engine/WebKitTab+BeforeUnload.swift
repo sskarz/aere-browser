@@ -32,6 +32,8 @@ final class TabCloseRequest {
     /// (Decisions 2026-12-13) Others waiting on the same answer (a quit or a window close that came while this one
     /// waited): their reveal runs with the question, their completion with the answer.
     fileprivate var joined: [(reveal: () -> Void, completion: (Bool) -> Void)] = []
+    /// The answer, once given (nil while waiting).
+    private var answer: Bool?
     fileprivate var timeout: Task<Void, Never>?
     fileprivate(set) var askedPerson = false
 
@@ -45,6 +47,8 @@ final class TabCloseRequest {
 
     /// (Decisions 2026-12-13) Waits for this request's answer too. Already on screen: `reveal` brings it forward now.
     fileprivate func join(reveal: @escaping () -> Void, completion: @escaping (Bool) -> Void) {
+        // Already answered (a stale reference): answer at once rather than wait for nothing.
+        if let answer { return completion(answer) }
         joined.append((reveal, completion))
         if askedPerson { reveal() }
     }
@@ -55,6 +59,8 @@ final class TabCloseRequest {
     }
 
     fileprivate func finish(_ allowed: Bool) {
+        guard answer == nil else { return }
+        answer = allowed
         timeout?.cancel()
         timeout = nil
         let completion = completion

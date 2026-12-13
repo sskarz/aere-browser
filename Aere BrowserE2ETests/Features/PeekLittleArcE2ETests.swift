@@ -700,7 +700,7 @@ final class PeekLittleArcE2ETests: AereE2ETestCase {
         XCTAssertEqual(littleArc.targetSpaceID, incognito.currentSpaceID)
         let panel = try XCTUnwrap(littleArc.window)
         XCTAssertEqual((driver.findView(identifier: "aere.littleArcPromoteButton", in: panel) as? NSButton)?.title,
-                       "Open in Private")
+                       "Open in Private Window")
 
         // Opened into the incognito window (the live page), never the normal workspace.
         let promoted = littleArc.promote()

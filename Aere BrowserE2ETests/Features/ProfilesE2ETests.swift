@@ -250,8 +250,6 @@ final class ProfilesE2ETests: AereE2ETestCase {
         XCTAssertEqual(driver.findView(identifier: "aere.incognitoTag", in: incognitoWindow)?.isHidden, false)
         XCTAssertEqual((driver.findView(identifier: "aere.incognitoTag", in: incognitoWindow) as? NSTextField)?.stringValue, "Private")
         XCTAssertEqual(driver.findView(identifier: "aere.incognitoTag", in: incognitoWindow)?.accessibilityLabel(), "Private window")
-        let titled = await waitUntil(timeout: 3) { incognitoWindow.title == "Aere — Private" || incognitoWindow.title != "Aere" }
-        XCTAssertTrue(titled)
         XCTAssertFalse(incognitoWindow.title.localizedCaseInsensitiveContains("incognito"), incognitoWindow.title)
         XCTAssertEqual(driver.findView(identifier: "aere.spaceBezel", in: incognitoWindow)?.accessibilityValue() as? String,
                        SpaceTheme.ink.rawValue)

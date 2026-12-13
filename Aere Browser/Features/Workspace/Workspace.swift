@@ -2194,7 +2194,8 @@ final class Workspace {
     func renameProfile(_ id: UUID, to name: String) throws {
         guard let profile = profile(id) else { throw WorkspaceError.notFound }
         // (Decisions 2026-12-13) A profile that already has a reserved name (made before "Private" was reserved) keeps it.
-        let reserved = Self.reservedProfileNames.filter { $0.caseInsensitiveCompare(profile.name) != .orderedSame }
+        let current = Self.cleanedName(profile.name)
+        let reserved = Self.reservedProfileNames.filter { $0.caseInsensitiveCompare(current) != .orderedSame }
         let trimmed = try validatedName(name, taken: profiles.filter { $0 !== profile }.map(\.name) + reserved)
         profile.name = trimmed
         store?.saveProfile(profile.record)
