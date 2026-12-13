@@ -1598,7 +1598,7 @@ struct BrowserCommands: Commands {
             Button("Agent Pane") { perform(.toggleAgentPane) }
                 .keyboardShortcut(key(.toggleAgentPane))
             // (Project Spaces "Flip side") ⌘J (rebindable): a project Space's sidebar flips between Tabs and Agents.
-            Button("Project Tabs or Agents") { perform(.flipProjectSide) }
+            Button("Show Tabs or Agents") { perform(.flipProjectSide) }
                 .keyboardShortcut(key(.flipProjectSide))
             // (Round 2 2026-12-10) Listen to Page (pauses / resumes the page being read) and Highlights.
             Button("Listen to Page") { AereAppController.shared.currentBrowser?.run(.listenToPage) }

@@ -40,12 +40,17 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     var askSubmitter: AskAutoSubmitter?
     /// (Project Spaces, step 2) Watches threads and inboxes for the project section (BrowserWindowController+Projects).
     var projectObserver: NSObjectProtocol?
-    /// (Flip side) A thread's chat with its "Its tabs" column, filling the page card on a project's Agents side
+    /// (Flip side) A thread's chat with its "Pages it opened" column, filling the page card on a project's Agents side
     /// (BrowserWindowController+ProjectSides).
     var projectDeskStorage: ProjectDeskView?
     /// (Flip side) The Tabs side's "Agent tabs" folder: its row's id (never a workspace item) and whether it is open.
     let agentTabsFolderRowID = UUID()
-    var agentTabsFolderExpanded = false
+    /// The project Spaces whose "Agent tabs" folder is open in this window (each Space keeps its own).
+    var agentTabsFolderOpenIn: Set<UUID> = []
+    var agentTabsFolderExpanded: Bool {
+        get { agentTabsFolderOpenIn.contains(currentSpaceID) }
+        set { if newValue { agentTabsFolderOpenIn.insert(currentSpaceID) } else { agentTabsFolderOpenIn.remove(currentSpaceID) } }
+    }
     /// True while the page card shows the agent chat (selecting anything else, by any path, ends it).
     var isShowingAgentChat: Bool { agentChatTabOpen && agentChatIsFront && agentChatFrontOver == selectedItemID }
     let commandBar = CommandBarController()

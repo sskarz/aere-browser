@@ -69,6 +69,7 @@ extension AgentPaneE2ETests {
         let (controller, window) = try paneWindow()
         let space = controller.currentSpace
         controller.makeProject(space.id, folder: folder)
+        ProjectSides.set(.agents, for: space.id)  // (a Space with tabs keeps its Tabs side when it becomes a project)
         addTeardownBlock { MainActor.assumeIsolated { controller.workspace.setProjectFolder(space.id, folder: nil) } }
         return (controller, window, space, home)
     }

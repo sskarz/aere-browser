@@ -148,7 +148,7 @@ extension BrowserShortcut {
         case .recentTabsBackward: "Recent Tabs (Backward)"
         case .duplicateTab: "Duplicate Tab"
         case .toggleAgentPane: "Agent Pane"
-        case .flipProjectSide: "Project Tabs or Agents"
+        case .flipProjectSide: "Show Tabs or Agents"
         }
     }
 
@@ -181,7 +181,7 @@ extension BrowserShortcut {
         case .summarisePage: "Summarise Page"
         case .duplicateTab: "Duplicate Tab"
         case .toggleAgentPane: "Agent Pane"
-        case .flipProjectSide: "Project Tabs or Agents"
+        case .flipProjectSide: "Show Tabs or Agents"
         // View ▸ Switch to Space ▸ Space 1 … Last Space.
         case .selectSpace(let n): n == 9 ? "Last Space" : "Space \(n)"
         default: nil
