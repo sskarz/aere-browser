@@ -213,7 +213,8 @@ enum ProjectSpaces {
             case .failed:
                 items.append(InboxItem(kind: .failed, chat: key, title: title, line: status.line, at: chat.lastTurnEndedAt ?? Date()))
             default:
-                if chat.hasUnseenFinish {
+                // (Play-test) A thread that reported says so in its report; it isn't listed twice.
+                if chat.hasUnseenFinish, !(reports[spaceID] ?? []).contains(where: { !$0.isRead && $0.chatKey == chat.projectKey }) {
                     items.append(InboxItem(kind: .review, chat: key, title: title, line: "Ready to review",
                                            at: chat.lastTurnEndedAt ?? Date()))
                 }
@@ -297,7 +298,8 @@ enum ProjectSpaces {
                     line = status.kind == .starting ? status.line : place
                 }
             }
-            if chat.startedByLead, status.kind == .ready { line = "from the Lead · " + line }
+            // (Play-test) Said in every state, not only once it's done.
+            if chat.startedByLead { line = "from the Lead · " + line }
             var tabs: [ProjectSectionModel.Tab] = []
             if let id = chat.openSessionID, let session = AgentSessionManager.shared.sessions[id] {
                 for tabID in session.tabIDs {
