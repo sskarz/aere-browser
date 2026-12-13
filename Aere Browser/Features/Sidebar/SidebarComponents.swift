@@ -988,7 +988,7 @@ final class SpaceDotButton: ScribbleDrawnButton {
         if entry.isProject {
             // (Project Spaces, Front door) A project: a small folder tab on paper at the dot's lower right.
             // With a profile badge at the lower right, the folder sits at the lower left.
-            let markX = entry.profileInitial == nil ? bounds.maxX - 13 + sink : bounds.minX + 2 + sink
+            let markX = entry.profileInitial == nil || bounds.width < 14 ? bounds.maxX - 13 + sink : bounds.minX + 2 + sink
             let mark = CGRect(x: markX, y: bounds.maxY - 12 + sink, width: 11, height: 9)
             ctx.addPath(ScribblePen.roughRoundedRect(mark.insetBy(dx: -1.5, dy: -1.5), radius: 3, seed: seed &+ 5, wobble: 0.2,
                                                      outline: false).cgPath)
@@ -1098,8 +1098,16 @@ final class FolderRowView: ScribbleDrawnView, SidebarDraggable {
                 ceil((label.stringValue as NSString).size(withAttributes: [.font: label.font ?? NSFont.systemFont(ofSize: 13)]).width) + 4
             }
             let room = titleWidth
-            titleWidth = min(textWidth(titleLabel), room)
-            let detailWidth = max(0, min(textWidth(detailLabel), room - titleWidth - 6))
+            let detailWidth: CGFloat
+            if isVirtual {
+                // The "Agent tabs" name is short and always whole; its count gets what's left.
+                titleWidth = min(textWidth(titleLabel), room)
+                detailWidth = max(0, min(textWidth(detailLabel), room - titleWidth - 6))
+            } else {
+                // Other folders (a live folder's count) keep up to about half the row for their note.
+                detailWidth = min(textWidth(detailLabel), room * 0.55)
+                titleWidth = min(textWidth(titleLabel), room - detailWidth - 6)
+            }
             detailLabel.frame = NSRect(x: 50 + indent + titleWidth + 6, y: (bounds.height - 16) / 2 - 1, width: detailWidth, height: 16)
         }
         titleLabel.frame = NSRect(x: 50 + indent, y: (bounds.height - labelHeight) / 2 - 1,

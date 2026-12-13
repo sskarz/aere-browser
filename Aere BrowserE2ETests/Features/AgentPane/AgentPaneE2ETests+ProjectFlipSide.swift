@@ -126,8 +126,8 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(controller.workspace.spaces.count, count + 1)
         XCTAssertEqual(controller.currentSpace.projectFolder, other)
         // (Play-test) A folder that already has its project: the hint says so, and the drop goes there (no second one).
-        XCTAssertEqual(controller.rootView.sidebar.projectSpaceName(folder), space.name)
-        XCTAssertNil(controller.rootView.sidebar.projectSpaceName(try makePlainFolder("fresh-site")))
+        XCTAssertEqual(controller.rootView.sidebar.projectSpaceName(folder, nil), space.name)
+        XCTAssertNil(controller.rootView.sidebar.projectSpaceName(try makePlainFolder("fresh-site"), nil))
         let spaces = controller.workspace.spaces.count
         XCTAssertTrue(controller.dropProjectFolder(folder, on: nil))
         XCTAssertEqual(controller.workspace.spaces.count, spaces, "no second project for the same folder")
@@ -137,6 +137,19 @@ extension AgentPaneE2ETests {
                                                          profileID: space.profileID)
         controller.makeProject(plain.id, folder: folder)
         XCTAssertNil(plain.projectFolder)
+    }
+
+    /// (Play-test) A fresh `git init` (no commits) has nothing to copy: its threads work in the folder itself. A project
+    /// with a commit still gets its own copy.
+    func testAGitFolderWithNoCommitsWorksInTheFolderItself() async throws {
+        let fresh = try makePlainFolder("fresh-git")
+        try git(["init", "-q", "-b", "main"], in: fresh)
+        try "hello\n".write(to: fresh.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+        let freshPlace = await ProjectSpaces.workplace(for: fresh)
+        XCTAssertEqual(freshPlace.mode, .sameFolder, "no commits: nothing to copy")
+        let project = try makeGitProject("committed-git")
+        let projectPlace = await ProjectSpaces.workplace(for: project)
+        XCTAssertEqual(projectPlace.mode, .ownCopy, "a project with a commit gets its own copy")
     }
 
     // MARK: Flip side

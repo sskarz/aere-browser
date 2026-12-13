@@ -172,7 +172,7 @@ enum ProjectSpaces {
         guard AgentWorkplaceMemory.isFolder(folder.path) else { return .none }
         // (Play-test) A git project with no commits yet (just `git init`) has nothing to copy: the thread works in the
         // folder itself rather than stopping at once.
-        if ownCopy, case .project(let root) = await kind(of: folder), await AgentWorktrees.hasCommits(root) {
+        if ownCopy, case .project(let root) = await kind(of: folder), !(await AgentWorktrees.hasNoCommitsYet(root)) {
             return .ownCopy(of: root)
         }
         return .sameFolder(folder)

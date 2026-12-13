@@ -403,7 +403,7 @@ extension SidebarView: NSDraggingSource {
     /// (Front door) Shows where a dragged folder would go: a ring on a Space's dot, else the hint over the list.
     private func showProjectFolderDrop(_ folder: URL, at point: NSPoint) {
         let name = FileManager.default.displayName(atPath: folder.path)
-        if let existing = projectSpaceName(folder) {
+        if let existing = projectSpaceName(folder, spaceDot(atWindowPoint: point)?.entry.id) {
             // (Play-test) That folder already has its project: the drop shows it (it never makes a second one).
             dropIndicator.show(nil, target: nil)
             projectDropHint.show(title: "Drop to go to \(existing)", note: "\(name) is already the folder of the \(existing) project.")

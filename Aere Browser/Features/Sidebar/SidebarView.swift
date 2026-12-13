@@ -203,8 +203,9 @@ final class SidebarView: FlippedDrawnView {
     var onDropProjectFolder: ((URL, UUID?) -> Bool)?
     /// (Review) Whether a dropped folder can become a project here (not in a private window, Agents on).
     var acceptsProjectFolders: () -> Bool = { true }
-    /// (Play-test) The Space that already is the project of a folder (a drop then goes there).
-    var projectSpaceName: (URL) -> String? = { _ in nil }
+    /// (Play-test) The Space that already is the project of a folder, in the profile of the dot under the drag (nil:
+    /// the window's own), so a drop there goes to it.
+    var projectSpaceName: (URL, UUID?) -> String? = { _, _ in nil }
     /// The folder the drag in progress carries, looked up once per drag (nil inside: none).
     var projectDragFolder: URL??
     /// (Front door) "Drop to make <folder> a project", shown while a folder is dragged over the sidebar.

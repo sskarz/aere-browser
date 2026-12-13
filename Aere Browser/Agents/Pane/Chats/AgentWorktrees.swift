@@ -164,9 +164,11 @@ nonisolated enum AgentWorktrees {
         return .project(root: URL(fileURLWithPath: top, isDirectory: true).standardizedFileURL)
     }
 
-    /// Whether the git project at `root` has a commit to copy from (a fresh `git init` has none).
-    static func hasCommits(_ root: URL) async -> Bool {
-        (try? await git(["rev-parse", "--verify", "HEAD"], in: root, timeout: 10)) != nil
+    /// Whether the git project at `root` has no commit at all yet (a fresh `git init`). Any git failure answers false,
+    /// so making the copy then fails where the person sees it (an agent never lands in the real folder by accident).
+    static func hasNoCommitsYet(_ root: URL) async -> Bool {
+        guard let out = try? await git(["rev-list", "-n", "1", "--all"], in: root, timeout: 10) else { return false }
+        return out.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     // MARK: Making a copy

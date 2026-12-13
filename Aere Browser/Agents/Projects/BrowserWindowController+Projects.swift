@@ -221,7 +221,9 @@ extension BrowserWindowController {
     func dropProjectFolder(_ folder: URL, on spaceID: UUID?) -> Bool {
         guard !isIncognito else { return false }
         // A folder that already has its project: the drop goes there (createProject shows it).
-        if existingProject(for: folder, profileID: currentSpace.profileID) == nil,
+        // (Review) The dot's own profile: another profile's Space dot asks about that profile's projects.
+        let profile = spaceID.flatMap { workspace.space($0)?.profileID } ?? currentSpace.profileID
+        if existingProject(for: folder, profileID: profile) == nil,
            let spaceID, let space = workspace.space(spaceID), space.projectFolder == nil {
             makeProject(spaceID, folder: folder)
             guard space.projectFolder != nil else { return false }
