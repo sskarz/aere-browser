@@ -19,8 +19,10 @@
 //  `aere.agentPane.workIn.note`, `aere.agentPane.workIn.installTools`.
 //
 
+import AereAgentKit
 import AppKit
 import Foundation
+import SwiftUI
 
 /// A chat's state in one word, one mark and one line.
 struct AgentPaneChatStatus: Equatable {
