@@ -164,6 +164,11 @@ nonisolated enum AgentWorktrees {
         return .project(root: URL(fileURLWithPath: top, isDirectory: true).standardizedFileURL)
     }
 
+    /// Whether the git project at `root` has a commit to copy from (a fresh `git init` has none).
+    static func hasCommits(_ root: URL) async -> Bool {
+        (try? await git(["rev-parse", "--verify", "HEAD"], in: root, timeout: 10)) != nil
+    }
+
     // MARK: Making a copy
 
     /// Copies being made again right now (paths).

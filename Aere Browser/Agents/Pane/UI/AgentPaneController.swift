@@ -469,6 +469,9 @@ final class AgentPaneController {
             pane.transcript.reload(chat.entries, chat: ObjectIdentifier(chat))
             pane.plan.show(chat.plan)
             refreshEmpty()
+            // (Play-test) A pane made again (put away, then reopened by a thread's row or the answer card) shows the
+            // question its chat is waiting on: without this the chat said "waiting for you" with nothing to answer.
+            showPermissionCard()
         } else {
             pane.mode = .chooser
             pane.titleLabel.stringValue = "Agent"

@@ -23,6 +23,8 @@ harness runs; it only organizes chats.
   (`ProjectSpaces.availableKinds`, read live, no hard-coded agents), or "Set up an agent" when none is installed.
 - **Quieter section**: the Needs you pill shows only when something waits; LEAD and THREADS headings only when
   non-empty; the Lead is a plain "Add a Lead" link ("Want one agent to split the work?").
+- A git project with no commits yet (a fresh `git init`) has nothing to copy, so its threads work in the folder
+  itself instead of stopping.
 - Not built yet: the optional onboarding step that lists folders agents already worked in.
 
 ## Flip side
@@ -33,8 +35,7 @@ harness runs; it only organizes chats.
   a project made before this change (no entry) shows Tabs, so an update never hides anyone's tabs. Outside a project
   ⌘J isn't taken: the key goes on to the page or the text field.
 - **Agents side**: the project section (threads, Lead, inbox) and no tab lists.
-- **Tabs side**: the person's own tabs. Tabs agents opened sit in one virtual **"Agent tabs"** folder ("N from M
-  threads"), collapsed unless an agent tab is selected. Opening an own tab (new tab, ⌘1-9, next/previous, Command Bar
+- **Tabs side**: the person's own tabs. Tabs agents opened sit in one virtual **"Agent tabs"** folder ("3 tabs"), collapsed unless an agent tab is selected. Opening an own tab (new tab, ⌘1-9, next/previous, Command Bar
   jump) flips to Tabs.
 - **A thread fills the window** on the Agents side (`ProjectDeskView`, `aere.project.desk`): the chat in the middle
   and an **"Its tabs"** column on the right. This reuses chat-as-tab without saving that placement; leaving the Agents

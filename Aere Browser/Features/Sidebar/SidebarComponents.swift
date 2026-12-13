@@ -1054,8 +1054,10 @@ final class FolderRowView: ScribbleDrawnView, SidebarDraggable {
         let labelHeight = titleLabel.fittingSize.height
         var titleWidth = bounds.width - 56 - indent
         if !detailLabel.isHidden {
-            let detailWidth = min(ceil(detailLabel.intrinsicContentSize.width), titleWidth * 0.55)
-            titleWidth = min(ceil(titleLabel.intrinsicContentSize.width), titleWidth - detailWidth - 6)
+            // (Play-test) The name comes first; the note gets what's left.
+            let room = titleWidth
+            titleWidth = min(ceil(titleLabel.intrinsicContentSize.width), room)
+            let detailWidth = max(0, min(ceil(detailLabel.intrinsicContentSize.width), room - titleWidth - 6))
             detailLabel.frame = NSRect(x: 50 + indent + titleWidth + 6, y: (bounds.height - 16) / 2 - 1, width: detailWidth, height: 16)
         }
         titleLabel.frame = NSRect(x: 50 + indent, y: (bounds.height - labelHeight) / 2 - 1,

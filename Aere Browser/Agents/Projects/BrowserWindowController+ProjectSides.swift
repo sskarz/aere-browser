@@ -54,12 +54,12 @@ extension BrowserWindowController {
 
     /// The folder row and (when open) the agent tabs under it, for the Tabs side's Today. None when no agent opened a tab.
     func agentTabsFolderRows(for space: Space) -> [SidebarContent.PinnedRow] {
-        let (ids, threads) = ProjectSpaces.agentTabs(for: space, in: self)
+        let (ids, _) = ProjectSpaces.agentTabs(for: space, in: self)
         guard !ids.isEmpty else { return [] }
-        let threadsWord = threads == 1 ? "1 thread" : "\(threads) threads"
         var folder = SidebarContent.PinnedRow(id: agentTabsFolderRowID, kind: .folder(name: "Agent tabs", isExpanded: agentTabsFolderExpanded),
                                               depth: 0)
-        folder.detail = "\(ids.count) from \(threadsWord)"
+        // (Play-test) Short, so the name never gets cut off in a narrow sidebar.
+        folder.detail = ids.count == 1 ? "1 tab" : "\(ids.count) tabs"
         folder.isVirtual = true
         var rows = [folder]
         guard agentTabsFolderExpanded else { return rows }

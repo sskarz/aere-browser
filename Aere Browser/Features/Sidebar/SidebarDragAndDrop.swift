@@ -406,11 +406,13 @@ extension SidebarView: NSDraggingSource {
         if let dot = spaceDot(atWindowPoint: point) {
             let frame = dot.convert(dot.bounds, to: self)
             dropIndicator.show(.ring(frame.insetBy(dx: 1, dy: 1)), target: nil)
-            projectDropHint.show(title: dot.entry.isProject ? "Drop for a new project from \(name)" : "Drop to make \(dot.entry.name) a project",
-                                 note: dot.entry.isProject ? "\(dot.entry.name) is already a project." : "Agents in that Space work in \(name).")
+            // (Play-test) Short titles: the folder's name goes in the note, which wraps.
+            projectDropHint.show(title: dot.entry.isProject ? "Drop for a new project" : "Drop to make it a project",
+                                 note: dot.entry.isProject ? "\(dot.entry.name) is already a project. A new Space for \(name)."
+                                     : "Agents in \(dot.entry.name) will work in \(name).")
         } else {
             dropIndicator.show(nil, target: nil)
-            projectDropHint.show(title: "Drop to make \(name) a project", note: "A new Space for this folder. Your tabs stay where they are.")
+            projectDropHint.show(title: "Drop to make a project", note: "A new Space for \(name). Your tabs stay where they are.")
         }
         let width = scrollView.frame.width - 8
         let height = ProjectDropHint.height

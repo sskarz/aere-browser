@@ -216,7 +216,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(panes.chats.contains { $0 === chat }, "the thread goes on")
         window.layoutIfNeeded()
         let folderRow = try XCTUnwrap(driver.findView(identifier: "aere.project.agentTabsFolder", in: window))
-        XCTAssertEqual(folderRow.accessibilityHelp(), "1 from 1 thread")
+        XCTAssertEqual(folderRow.accessibilityHelp(), "1 tab")
         XCTAssertEqual(controller.selectedItemID, tab.id, "the agent's page that was in front stays in front")
         XCTAssertTrue(controller.rootView.sidebar.rows.contains { $0.tab.id == tab.id }, "so the folder opened to show it")
         await paneSnapshot(window, "project-flip-agent-tabs-folder-light")
@@ -253,6 +253,10 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 3) { controller.isShowingAgentChat }
         XCTAssertEqual(controller.projectSide, .agents)
         XCTAssertTrue(panes.chat === chat)
+        // (Play-test) The question it waits on is there to answer, in the pane made again for it.
+        let pane = try paneView(controller)
+        _ = await waitUntil(timeout: 2) { pane.permissionCard != nil }
+        XCTAssertNotNil(pane.permissionCard, "the waiting question shows with its buttons")
         chat.answerPermission(requestID: chat.pendingPermission?.id, optionID: "allow")
         _ = await paneWaitTurn(controller)
     }

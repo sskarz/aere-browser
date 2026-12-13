@@ -170,7 +170,11 @@ enum ProjectSpaces {
     /// the folder itself), else right in the folder.
     static func workplace(for folder: URL, ownCopy: Bool = true) async -> AgentChatWorkplace {
         guard AgentWorkplaceMemory.isFolder(folder.path) else { return .none }
-        if ownCopy, case .project(let root) = await kind(of: folder) { return .ownCopy(of: root) }
+        // (Play-test) A git project with no commits yet (just `git init`) has nothing to copy: the thread works in the
+        // folder itself rather than stopping at once.
+        if ownCopy, case .project(let root) = await kind(of: folder), await AgentWorktrees.hasCommits(root) {
+            return .ownCopy(of: root)
+        }
         return .sameFolder(folder)
     }
 
