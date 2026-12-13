@@ -58,6 +58,72 @@ extension SpacesSidebarE2ETests {
         XCTAssertTrue(againBack, "…with its back list")
     }
 
+    /// (Playtest review) A tab closed while a navigation is still pending comes back on the page it was going to (loaded
+    /// plainly, not a back / forward list that ends on the old page or holds nothing); the back / forward list only
+    /// follows into the profile it was closed in; only the newest closed tabs keep a list.
+    func testReopenClosedTabDuringAPendingNavigationAndAcrossProfiles() async throws {
+        _ = relaunchSession(storageID: nil, arguments: playtestLight)
+        let browser = try browser
+        let workspace = browser.workspace
+        fixtureServer.registerRoute("/playtest-slow") { _ in
+            LocalHTTPFixtureServer.HTTPResponse(body: Data("<!doctype html><title>Slow</title><h1>SLOW</h1>".utf8), delay: 2)
+        }
+        let slow = fixtureURL("/playtest-slow")
+
+        // A: on page A, a slow link is pending when the tab closes.
+        let tab = try await openTabAndWait(fixtureURL("/page-a"))
+        tab.load(slow)
+        let pending = await waitUntil { tab.state.isLoading && tab.state.url?.path == "/playtest-slow" }
+        XCTAssertTrue(pending, "Positive control: the navigation is still pending")
+        browser.closeTab(id: tab.id)
+        browser.reopenClosedTab()
+        await browser.waitForReopens()
+        let reopened = try XCTUnwrap(browser.selectedTab)
+        let onSlow = await waitUntil(timeout: 10) {
+            reopened.state.url?.path == "/playtest-slow" && !reopened.state.isLoading && reopened.state.title == "Slow"
+        }
+        XCTAssertTrue(onSlow, "It loads the page it was going to: \(String(describing: reopened.state.url)) \(reopened.state.title)")
+
+        // B: a new tab closed before anything committed.
+        let fresh = try browser.openTab(url: slow)
+        let freshPending = await waitUntil { fresh.state.isLoading }
+        XCTAssertTrue(freshPending)
+        browser.closeTab(id: fresh.id)
+        browser.reopenClosedTab()
+        await browser.waitForReopens()
+        let again = try XCTUnwrap(browser.selectedTab)
+        let notBlank = await waitUntil(timeout: 10) { again.state.title == "Slow" && !again.state.isLoading }
+        XCTAssertTrue(notBlank, "Not a blank page: \(String(describing: again.state.url)) \(again.state.title)")
+
+        // The back / forward list doesn't follow into another profile's Space switched to before the reopen runs.
+        let personal = browser.currentSpace
+        let made = try workspace.createProfileWithSpace(name: "Work")
+        browser.switchToSpace(personal.id)
+        let withHistory = try await openTabAndWait(fixtureURL("/page-a"))
+        withHistory.load(fixtureURL("/page-b"))
+        let onB = await waitUntil { withHistory.state.url?.path == "/page-b" && !withHistory.state.isLoading && withHistory.state.canGoBack }
+        XCTAssertTrue(onB)
+        browser.closeTab(id: withHistory.id)
+        browser.reopenClosedTab()  // takes Personal's entry; the reopen itself runs a turn later
+        browser.switchToSpace(made.space.id)
+        await browser.waitForReopens()
+        let crossed = try XCTUnwrap(workspace.todayItems(in: made.space).first)
+        XCTAssertEqual(crossed.profileID, made.profile.id)
+        let crossedTab = try XCTUnwrap(workspace.tab(for: crossed))
+        browser.selectTab(id: crossed.id)
+        let crossedLoaded = await waitUntil { crossedTab.state.url?.path == "/page-b" && !crossedTab.state.isLoading }
+        XCTAssertTrue(crossedLoaded)
+        XCTAssertFalse(crossedTab.state.canGoBack, "Personal's back list stays out of the Work profile")
+
+        // Only the newest closed tabs keep their back / forward list.
+        var stack = ClosedItemsStack()
+        for index in 0..<(ClosedItemsStack.historyLimit + 3) {
+            stack.push(.tab(url: URL(string: "https://example.com/\(index)")!, history: Data([UInt8(index)])))
+        }
+        let kept = stack.items.map { item -> Bool in if case .tab(_, _, let history) = item { history != nil } else { false } }
+        XCTAssertEqual(kept, Array(repeating: false, count: 3) + Array(repeating: true, count: ClosedItemsStack.historyLimit))
+    }
+
     /// Delete Space asks first when the Space holds anything (its pinned tabs, notes and Sketchbooks go with it);
     /// Cancel keeps it, Delete removes it. An empty Space goes at once. The Space editor's Delete asks the same way.
     func testDeleteSpaceAsksFirstWhenItHoldsItems() async throws {

@@ -45,6 +45,9 @@ struct ClosedItemsStack: Equatable {
     /// another. Entries of the other profiles wait until you are back in theirs.
     private var entries: [(item: ClosedItem, profileID: UUID?)] = []
     static let limit = 50
+    /// (Playtest review) Only the newest closed tabs keep their back / forward list (it can be large); older ones keep
+    /// their address and reopen without it.
+    static let historyLimit = 10
 
     static func == (lhs: ClosedItemsStack, rhs: ClosedItemsStack) -> Bool {
         lhs.entries.count == rhs.entries.count
@@ -58,6 +61,12 @@ struct ClosedItemsStack: Equatable {
     mutating func push(_ item: ClosedItem, profileID: UUID? = nil) {
         entries.append((item, profileID))
         if entries.count > Self.limit { entries.removeFirst(entries.count - Self.limit) }
+        var kept = 0
+        for index in entries.indices.reversed() {
+            guard case .tab(let url, let spot, .some) = entries[index].item else { continue }
+            kept += 1
+            if kept > Self.historyLimit { entries[index].item = .tab(url: url, spot: spot, history: nil) }
+        }
     }
 
     /// The most recently closed entry of `profileID` (entries pushed without a profile belong to every profile),
