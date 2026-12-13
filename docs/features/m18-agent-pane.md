@@ -381,8 +381,9 @@ lists the harness's OWN sessions and reopens one through the harness's own proto
 - **Fallback**: a failed load (unknown session, the agent's error) starts a new session in the same process and adds the
   notice "Couldn't reopen that chat: <the agent's reason>. This is a new one." (rows replayed before the failure stay
   above it). If the agent process is gone the chat fails as any start does. Exception: the saved last chat reopened on
-  its own when the pane opens (`resumeIsLastChat`) fails quietly: no notice, replayed rows dropped, and the stale entry
-  forgotten, so the pane just opens on a new chat (bug 2026-12-13, "Couldn't reopen that chat: Resource not found").
+  its own when the pane opens (`resumeIsLastChat`) and that the agent says no longer exists
+  (`AgentPaneChat.isMissingSession`: "not found", "no conversation found", "no rollout found") fails quietly: no notice,
+  replayed rows dropped, and the stale entry forgotten; any other failure keeps the entry and shows the notice, so the pane just opens on a new chat (bug 2026-12-13, "Couldn't reopen that chat: Resource not found").
 - **The last chat** (`AgentPaneLastChat`, Codable {kind, sessionID, cwd?, title?}, JSON in `AereSettings.shared.defaults`
   under `aere.agentPane.lastChat`, `load()` / `save(_:)` / `clear()`): saved for a reopened session as soon as it loads,
   and for a NEW session only when its first message is sent (Claude Code and Codex write a session to disk only with its
@@ -393,7 +394,7 @@ lists the harness's OWN sessions and reopens one through the harness's own proto
 - **No steering**: listing and loading send only the fields above; no prompt, instruction or policy is added.
 
 Tests (`AgentPaneE2ETests+SessionHistory.swift`, fake agent `--sessions FILE` [`--page-size N`] [`--no-history`]
-[`--no-turns`] [`--lazy-sessions`: a new session is stored only with its first prompt, like Claude Code]): parsing bounds; ACP list (a "terminal" session with a bidi, 400-character title; paging; dates), reopen
+[`--no-turns`] [`--lazy-sessions`: a new session is stored only with its first prompt, like Claude Code] [`--load-error TEXT`]): parsing bounds; ACP list (a "terminal" session with a bidi, 400-character title; paging; dates), reopen
 with the transcript in order (user rows joined, activity finished, settings read), the Aere chat folder made again vs
 another gone folder falling back, a failed reopen's notice and new session, an agent without history; Codex list (name
 vs preview, unix dates), resume replay (pictures and commands left out), `thread/resume` params carry the MCP server and

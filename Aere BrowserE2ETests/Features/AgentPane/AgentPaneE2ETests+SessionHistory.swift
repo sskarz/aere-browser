@@ -282,6 +282,30 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(AgentPaneLastChat.load()?.sessionID, id)
     }
 
+    func testOnlyAMissingSessionCountsAsAStaleLastChat() {
+        XCTAssertTrue(AgentPaneChat.isMissingSession(AgentChatError.agentError("Resource not found")), "Claude Code's adapter")
+        XCTAssertTrue(AgentPaneChat.isMissingSession(AgentChatError.protocolError("Resource not found")))
+        XCTAssertTrue(AgentPaneChat.isMissingSession(AgentChatError.agentError("Session not found: abc")))
+        XCTAssertTrue(AgentPaneChat.isMissingSession(AgentChatError.agentError("No conversation found with session ID abc")))
+        XCTAssertTrue(AgentPaneChat.isMissingSession(AgentChatError.agentError("no rollout found for thread id thr-1")), "Codex")
+        XCTAssertFalse(AgentPaneChat.isMissingSession(AgentChatError.protocolError("timed out")))
+        XCTAssertFalse(AgentPaneChat.isMissingSession(AgentChatError.agentError("Internal error")))
+        XCTAssertFalse(AgentPaneChat.isMissingSession(AgentChatError.notSignedIn("Sign in first")))
+        XCTAssertFalse(AgentPaneChat.isMissingSession(AgentChatError.closed))
+    }
+
+    /// Any other failure (here: the agent can't load in that folder) keeps the saved chat and says why.
+    func testALastChatThatFailsForAnotherReasonIsKeptWithANotice() async throws {
+        let scratch = try makeScratch()
+        let store = try writeHistory([], scratch: scratch)
+        try await historySetup(codex: false, ["--sessions", store, "--load-error", "The session store is busy"], scratch: scratch)
+        let saved = AgentPaneLastChat(kind: .claude, sessionID: "real-1", cwd: scratch.folder.path, title: "Kept")
+        AgentPaneLastChat.save(saved)
+        let chat = try await startHistoryChat(codex: false, resume: saved.resume, lastChat: true)
+        XCTAssertEqual(historyRows(chat), ["notice: Couldn't reopen that chat: The session store is busy. This is a new one."])
+        XCTAssertEqual(AgentPaneLastChat.load(), saved, "kept, to try again next time")
+    }
+
     func testAStaleLastChatOfAnAgentWithoutHistoryIsForgottenQuietly() async throws {
         let scratch = try makeScratch()
         try await historySetup(codex: false, ["--no-history"], scratch: scratch)

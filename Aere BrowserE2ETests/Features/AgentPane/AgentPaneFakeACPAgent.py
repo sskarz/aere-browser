@@ -67,6 +67,8 @@ PAGE_SIZE = int(arg_value("--page-size") or "100")
 # --lazy-sessions: like Claude Code, a new session is written to the store only with its first prompt (one that never
 # got a message can't be loaded or listed).
 LAZY_SESSIONS = "--lazy-sessions" in args
+# --load-error TEXT: session/load always fails with this message (-32603), as an agent's own trouble would.
+LOAD_ERROR = arg_value("--load-error")
 
 if PIDFILE:
     with open(PIDFILE, "w") as f:
@@ -469,6 +471,9 @@ def acp_list(msg):
 def acp_load(msg):
     params = msg.get("params") or {}
     sid, cwd = params.get("sessionId"), params.get("cwd")
+    if LOAD_ERROR:
+        send({"id": msg["id"], "error": {"code": -32603, "message": LOAD_ERROR}})
+        return
     entry = find_session(load_store(), sid)
     if entry is None:
         send({"id": msg["id"], "error": {"code": -32002, "message": "Session not found: %s" % sid}})

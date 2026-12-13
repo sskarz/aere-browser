@@ -296,6 +296,7 @@ final class AgentPaneChat {
             let options = AgentChatSessionOptions(mcpServer: server, projectFolder: nil, model: model)
             let id: String
             var reopened = false
+            var droppedStaleReplay = false
             if let resume, info.canLoadSessions {
                 do {
                     isReplayingHistory = true
@@ -309,15 +310,18 @@ final class AgentPaneChat {
                     if case .closed = error as? AgentChatError { throw error }
                     await waitForQuietEvents()
                     endReplay()
-                    if resumeIsLastChat {
+                    if resumeIsLastChat, Self.isMissingSession(error) {
                         // The saved last chat is gone (e.g. the agent never wrote it, or it was deleted): forget it and
                         // start fresh without a word, like opening the pane for the first time.
                         forgetLastChat(resume.id)
                         dropReplayedEntries()
+                        droppedStaleReplay = true
                     } else {
                         appendEntry(.notice(text: "Couldn't reopen that chat: \(Self.reopenReason(error)). This is a new one.", isProblem: true))
                     }
                     id = try await client.newSession(options)
+                    // A late row of the failed replay that came after the quiet wait goes too.
+                    if droppedStaleReplay { dropReplayedEntries() }
                 }
             } else {
                 if let resume {
@@ -339,7 +343,8 @@ final class AgentPaneChat {
                 guard phase == .starting else { return }
                 let last = AgentPaneLastChat(kind: choice.kind, sessionID: id, cwd: cwd, title: reopened ? resume?.title : nil)
                 if reopened { AgentPaneLastChat.save(last) } else { unsavedLastChat = last }
-            } else {
+            } else if AgentPaneLastChat.load()?.kind == choice.kind {
+                // This agent's chats can't be reopened; another agent's last chat (another window) stays.
                 AgentPaneLastChat.clear()
             }
             guard phase == .starting else { return }
@@ -368,9 +373,27 @@ final class AgentPaneChat {
         entries.removeAll()
         cappedReplies.removeAll()
         lastReplyLength = 0
+        droppedEntries = 0
         dirty.removeAll()
         needsReload = true
         scheduleFlush()
+        if !plan.isEmpty {
+            plan = []
+            onChange?(.plan)
+        }
+    }
+
+    /// The agent says the session doesn't exist (any more): ACP's `sessionNotFound` (-32002 "Resource not found",
+    /// Claude Code's adapter), "Session not found", Claude Code's "No conversation found", Codex's "no rollout found".
+    /// Only then is a saved last chat forgotten quietly; any other failure keeps it and says why.
+    static func isMissingSession(_ error: Error) -> Bool {
+        let text: String
+        switch error as? AgentChatError {
+        case .protocolError(let why), .agentError(let why): text = why.lowercased()
+        default: return false
+        }
+        return ["not found", "no conversation found", "no rollout found"]
+            .contains { text.contains($0) }
     }
 
     /// Why a session couldn't be reopened, as one plain clause.
