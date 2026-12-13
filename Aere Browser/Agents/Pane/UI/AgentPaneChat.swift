@@ -613,7 +613,8 @@ final class AgentPaneChat {
         }
         rememberTitle(text)
         if title == nil {
-            let line = AgentAttentionCaption.singleLine(text, limit: 80)
+            // Code marks (`cart.py`) read as noise in a title: agents, the Lead above all, write them a lot.
+            let line = AgentAttentionCaption.singleLine(text.replacingOccurrences(of: "`", with: ""), limit: 80)
             if !line.isEmpty { title = line }
         }
         appendEntry(.user(text: text, context: contextNames))
