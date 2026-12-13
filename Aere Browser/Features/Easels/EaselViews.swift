@@ -1893,6 +1893,7 @@ final class EaselClipCardView: EaselCardView {
     override func clicked() { onOpen?() }
 
     override func accessibilityPerformPress() -> Bool {
+        guard !isPageless else { return false }
         onOpen?()
         return true
     }

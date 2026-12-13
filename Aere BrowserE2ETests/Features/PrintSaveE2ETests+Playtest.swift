@@ -41,6 +41,22 @@ extension PrintSaveE2ETests {
         let second = try XCTUnwrap(downloads.items.last?.destination)
         let secondGone = await waitUntil(timeout: 3) { !FileManager.default.fileExists(atPath: second.path) }
         XCTAssertTrue(secondGone)
+
+        // A failure while another download keeps running stays up: the other one's progress doesn't wipe it.
+        browser.openTab(url: fixtureURL("/qa/good.bin?slow=1"))
+        let slowRunning = await waitUntil(timeout: 10) { downloads.items.last?.status == .inProgress }
+        XCTAssertTrue(slowRunning)
+        let slow = try XCTUnwrap(downloads.items.last)
+        let failuresBefore = downloads.items.filter { $0.status.isFailure }.count
+        browser.openTab(url: fixtureURL("/qa/fail.bin"))
+        let thirdFailed = await waitUntil(timeout: 15) { downloads.items.filter { $0.status.isFailure }.count == failuresBefore + 1 }
+        XCTAssertTrue(thirdFailed)
+        let shown = await waitUntil(timeout: 3) { tag.content?.title == "Download failed" }
+        XCTAssertTrue(shown, "\(String(describing: tag.content))")
+        try await Task.sleep(for: .milliseconds(800))
+        XCTAssertEqual(slow.status, .inProgress, "The slow one is still running")
+        XCTAssertEqual(tag.content?.title, "Download failed", "Still says so while the other one runs")
+        downloads.cancel(slow)
     }
 
     /// "Ask where to save" into another folder: the tag names that folder, not "Downloads".

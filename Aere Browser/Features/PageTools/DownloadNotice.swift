@@ -524,6 +524,8 @@ final class DownloadTagView: FlippedDrawnView {
     func update(_ content: Content) {
         guard isShown, content != self.content else { return }
         if content.phase == .done, self.content?.phase != .done { return present(content) }
+        // (Play-test review) A failure stays up for its hold: other downloads' progress doesn't wipe it at once.
+        if content.phase == .running, self.content?.phase == .failed { return }
         self.content = content
         refreshAccessibility()
         needsDisplay = true

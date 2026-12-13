@@ -141,9 +141,10 @@ final class DownloadCenter: NSObject {
 
     /// Removes what an unfinished download left at `url`: a regular file only, never a folder chosen as the
     /// destination (or anything else that isn't the download's own file).
-    nonisolated static func removePartialFile(at url: URL) {
-        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+    nonisolated static func removePartialFile(at url: URL, createdSince: Date? = nil) {
+        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .creationDateKey]),
               values.isRegularFile == true, values.isSymbolicLink != true else { return }
+        if let createdSince, let created = values.creationDate, created < createdSince.addingTimeInterval(-1) { return }
         try? FileManager.default.removeItem(at: url)
     }
 
@@ -480,7 +481,8 @@ extension DownloadCenter: WKDownloadDelegate {
                 Self.restore(replaced, to: destination)
             } else if let destination = item.destination {
                 // (Play-test 2026-12-13) Otherwise the cut-off file stayed under its real name, looking complete.
-                Self.removePartialFile(at: destination)
+                // Only a file made since this download started: never someone else's file at that path.
+                Self.removePartialFile(at: destination, createdSince: item.startedAt)
             }
         }
         itemsByDownload[ObjectIdentifier(download)] = nil
