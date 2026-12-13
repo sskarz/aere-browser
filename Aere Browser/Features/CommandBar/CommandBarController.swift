@@ -24,6 +24,8 @@ struct CommandBarSuggestion: Equatable {
         case tabAnswer = "answer.tab", historyAnswer = "answer.history"
         /// (Apps 2026-12-10) A search engine's suggestion for the typed text (Features/SearchSuggestions/).
         case searchSuggestion
+        /// (Project Spaces, step 2) "@codex fix the tests": start an agent thread with that task.
+        case agentThread = "agent.thread"
     }
     enum Action: Equatable {
         case open(URL)
@@ -36,6 +38,8 @@ struct CommandBarSuggestion: Equatable {
         case siteSearch(UUID)
         /// (M16d) "Ask <provider>": open the provider's page in a new tab with the question (never the first row).
         case askAI(AskAIDestination)
+        /// (Project Spaces, step 2) Start a thread with this agent; `task` is its first message (empty: just open it).
+        case startThread(AgentPaneAgentKind, task: String)
     }
 
     let kind: Kind
@@ -60,6 +64,9 @@ struct CommandBarSuggestion: Equatable {
     }
 
     static let maxRows = 9
+    /// (Project Spaces, step 2) The window's Space is a project ("New thread" instead of "New chat"). Set by the bar
+    /// before it asks for rows.
+    static var agentThreadsInProject = false
 
     /// Suggestions for `text`, in this order: matching app commands (M6), open the address (or the visited site the text
     /// starts), search the web, open tabs, pinned items and favorites, Spaces, the search engine's suggestions, then notes
@@ -72,6 +79,8 @@ struct CommandBarSuggestion: Equatable {
                             meaning: [HistoryHit] = [], answers: TabsHistoryAnswers? = nil,
                             webSuggestions: [String] = []) -> [CommandBarSuggestion] {
         let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // (Project Spaces, step 2) "@agent …" starts an agent thread: only those rows.
+        if let rows = AgentThreadCommand.rows(for: query, inProject: agentThreadsInProject) { return rows }
         if query.isEmpty {
             return entries.filter { $0.kind == .tab && $0.spaceName == nil }.prefix(6).map {
                 CommandBarSuggestion(kind: .tab, title: $0.title, subtitle: "Switch to Tab", action: .switchTab($0.id),
@@ -627,6 +636,8 @@ final class CommandBarController: NSObject {
     var spacesProvider: () -> [(id: UUID, name: String)] = { [] }
     /// (M6) App commands the window offers (Air Traffic Control, content blocking, …).
     var commandsProvider: () -> [AppCommand] = { [] }
+    /// (Project Spaces, step 2) Whether the window's Space is a project (the @agent rows say "thread").
+    var agentThreadsInProjectProvider: () -> Bool = { false }
     /// (M13b) Site-search keywords (Settings ▸ Site Search).
     var siteSearchProvider: () -> [SiteSearchEngine] = { AereSettings.shared.siteSearch.engines }
     /// (M13b) The site the bar searches while in "Search <site>" mode (nil: the normal bar).
@@ -942,6 +953,7 @@ final class CommandBarController: NSObject {
                                       subtitle: "Search \(siteSearch.name)", action: .open($0))]
             } ?? []
         } else {
+            CommandBarSuggestion.agentThreadsInProject = agentThreadsInProjectProvider()
             suggestions = CommandBarSuggestion.suggestions(for: text, entries: entriesProvider(), spaces: spacesProvider(),
                                                            history: history, searchTemplate: searchTemplate,
                                                            commands: commandsProvider(),
@@ -1299,6 +1311,7 @@ final class CommandBarRowView: NSView {
         case .tabAnswer: .sidebar
         case .historyAnswer: .back
         case .searchSuggestion: .reload
+        case .agentThread: .agent
         }
         let glyphRect = CGRect(x: 16, y: bounds.midY - 9, width: 18, height: 18)
         if let favicon {
@@ -1328,5 +1341,46 @@ final class CommandBarRowView: NSView {
         ctx.setLineCap(.round)
         ctx.setLineJoin(.round)
         ctx.strokePath()
+    }
+}
+
+/// (Project Spaces, step 2) "@claude fix the flaky test" in the Command Bar: one row per agent the word names (all of
+/// them for a bare "@"), whose task is the rest of the text. Aliases are the names people type, never model names.
+enum AgentThreadCommand {
+    static let aliases: [(kind: AgentPaneAgentKind, name: String, words: [String])] = [
+        (.claude, "Claude Code", ["claude", "claudecode", "claude-code", "cc"]),
+        (.codex, "Codex", ["codex"]),
+        (.antigravity, "Antigravity", ["antigravity", "agy", "gemini"]),
+        (.copilot, "GitHub Copilot", ["copilot", "github-copilot"]),
+    ]
+
+    /// The agent word and the task of "@word task" (nil when the text doesn't start with "@").
+    static func parse(_ text: String) -> (word: String, task: String)? {
+        let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard query.hasPrefix("@") else { return nil }
+        let body = query.dropFirst()
+        let word = body.prefix { !$0.isWhitespace }.lowercased()
+        let task = body.dropFirst(word.count).trimmingCharacters(in: .whitespacesAndNewlines)
+        return (word, task)
+    }
+
+    /// The rows for `text`, or nil when it isn't an @agent text (an "@" followed by something no agent matches is
+    /// left to the other rows, e.g. "@media query").
+    static func rows(for text: String, inProject: Bool) -> [CommandBarSuggestion]? {
+        guard let (word, task) = parse(text) else { return nil }
+        let matches = aliases.filter { agent in word.isEmpty || agent.words.contains { $0.hasPrefix(word) } }
+        guard !matches.isEmpty else { return nil }
+        // A whole word with a task: only that agent.
+        let exact = matches.filter { $0.words.contains(word) }
+        let shown = !task.isEmpty && !exact.isEmpty ? exact : matches
+        let noun = inProject ? "thread" : "chat"
+        return shown.map { agent in
+            if task.isEmpty {
+                return CommandBarSuggestion(kind: .agentThread, title: "New \(noun) with \(agent.name)",
+                                            subtitle: "Type what it should do", action: .startThread(agent.kind, task: ""))
+            }
+            return CommandBarSuggestion(kind: .agentThread, title: task, subtitle: "New \(noun) · \(agent.name)",
+                                        action: .startThread(agent.kind, task: task))
+        }
     }
 }

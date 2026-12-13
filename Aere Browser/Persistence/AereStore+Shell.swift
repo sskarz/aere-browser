@@ -27,4 +27,22 @@ extension AereStore {
             return result
         }
     }
+
+    /// (Project Spaces, step 2, schema v30) Saves a Space's project folder (nil = an ordinary Space again).
+    func setSpaceProjectFolder(spaceID: UUID, path: String?) {
+        write("setSpaceProjectFolder") { db in
+            try db.run("UPDATE spaces SET project_folder = ? WHERE id = ?", [.optionalText(path), .uuid(spaceID)])
+        }
+    }
+
+    /// Every stored project folder (Spaces without one are left out).
+    func spaceProjectFolders() async -> [UUID: String] {
+        await read([:]) { db in
+            var result: [UUID: String] = [:]
+            try db.query("SELECT id, project_folder FROM spaces WHERE project_folder IS NOT NULL") { row in
+                if let id = row.uuid(0), let path = row.string(1) { result[id] = path }
+            }
+            return result
+        }
+    }
 }

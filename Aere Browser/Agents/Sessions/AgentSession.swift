@@ -69,7 +69,10 @@ final class AgentSession: AgentSessionHandle, AgentSessionContext {
     // MARK: Tabs
 
     func adopt(_ tab: WebKitTab) {
-        if !tabIDs.contains(tab.id) { tabIDs.append(tab.id) }
+        if !tabIDs.contains(tab.id) {
+            tabIDs.append(tab.id)
+            ProjectSpaces.changed()  // (Project Spaces, step 2) the tab moves under its thread in a project's sidebar
+        }
         if tab.state.agentAwakeUntil == nil { refreshAwake(tab.id) }
     }
 

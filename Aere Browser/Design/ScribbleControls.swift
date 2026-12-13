@@ -24,6 +24,8 @@ class ScribbleNSButton: ScribbleDrawnButton {
     var faceSwatch: AereTheme.Swatch? { didSet { if faceSwatch != oldValue { needsDisplay = true } } }
     var labelSwatch: AereTheme.Swatch? { didSet { if labelSwatch != oldValue { needsDisplay = true } } }
     var seed = 1 { didSet { if seed != oldValue { needsDisplay = true } } }
+    /// Label size in points (13 by default; small pills such as a project's "Needs you" use less).
+    var titleSize: CGFloat = 13 { didSet { if titleSize != oldValue { needsDisplay = true; invalidateIntrinsicContentSize() } } }
 
     private var isHovering = false { didSet { if isHovering != oldValue { needsDisplay = true } } }
     private var trackingArea: NSTrackingArea?
@@ -47,7 +49,7 @@ class ScribbleNSButton: ScribbleDrawnButton {
         return NSSize(width: ceil(text.width) + 30 + AereTheme.shadowOffset, height: 30 + AereTheme.shadowOffset)
     }
 
-    private var titleFont: NSFont { AereTheme.nsBodyFont(size: 13, weight: style == .primary ? .semibold : .medium) }
+    private var titleFont: NSFont { AereTheme.nsBodyFont(size: titleSize, weight: style == .primary ? .semibold : .medium) }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()

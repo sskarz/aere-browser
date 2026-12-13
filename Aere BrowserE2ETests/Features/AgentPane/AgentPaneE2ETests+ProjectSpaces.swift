@@ -1,0 +1,322 @@
+@testable import Aere_Browser
+import AereAgentKit
+import AppKit
+import Foundation
+import XCTest
+
+/// (Project Spaces, step 2, 2026-12-13) A Space with a folder is a project: chats started there are its threads (in the
+/// folder, or their own copy of a git project), the sidebar's project section shows them with their state and the tabs
+/// their agents opened, "Needs you" lists what waits for the person, "@agent" in the Command Bar starts one, a project
+/// can be muted. Also step 1's follow-ups: a chat waiting on a permission frees its run slot, and copies left behind by
+/// a quit are swept at launch.
+extension AgentPaneE2ETests {
+    // MARK: Making a project
+
+    func testASpaceBecomesAProjectAndItsThreadsShowInTheSidebar() async throws {
+        let rig = paneRig()
+        addTeardownBlock { MainActor.assumeIsolated { ProjectSpaces.resetForTests() } }
+        let folder = try makePlainFolder("notes-site")
+        let (controller, window) = try paneWindow()
+        let space = controller.currentSpace
+        addTeardownBlock { MainActor.assumeIsolated { controller.workspace.setProjectFolder(space.id, folder: nil) } }
+
+        // The Space's menu makes it a project (the folder panel answers with `folder` under tests).
+        BrowserWindowController.testProjectFolderPanelResult = folder
+        addTeardownBlock { MainActor.assumeIsolated { BrowserWindowController.testProjectFolderPanelResult = nil } }
+        let menu = try XCTUnwrap(controller.menu(for: .space(space.id)))
+        let make = try XCTUnwrap(menu.item(withIdentifier: "aere.menu.makeProject"))
+        menu.performActionForItem(at: menu.index(of: make))
+        XCTAssertEqual(space.projectFolder, folder)
+        window.layoutIfNeeded()
+        let section = controller.rootView.sidebar.projectSection
+        XCTAssertFalse(section.isHidden, "a project Space shows its project section")
+        XCTAssertEqual(section.model?.name, "notes-site")
+        XCTAssertNotNil(driver.findView(identifier: "aere.project.empty", in: window), "no threads yet: a plain line says how to start one")
+
+        // A chat started here is a thread of the project, working right in the (plain) folder.
+        let client = try await paneOpenChat(rig, in: controller, window: window)
+        let chat = try XCTUnwrap(controller.agentPaneController.chat)
+        XCTAssertEqual(chat.projectSpaceID, space.id)
+        XCTAssertEqual(chat.workplace, .sameFolder(folder))
+        XCTAssertEqual(rig.launcher.folders.last, .some(folder))
+        try await paneSend("Fix the export button", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        _ = await waitUntil(timeout: 2) { section.threadRows.count == 1 }
+        window.layoutIfNeeded()
+        let row = try XCTUnwrap(driver.findView(identifier: "aere.project.thread.0", in: window))
+        XCTAssertEqual(row.accessibilityLabel(), "Fix the export button")
+        XCTAssertEqual(row.accessibilityValue() as? String, "ready")
+        XCTAssertFalse(client.closed)
+        await paneSnapshot(window, "project-space-sidebar-light")
+        await paneSnapshot(window, "project-space-sidebar-dark")
+
+        // A click on the thread shows it (after the pane was put away).
+        controller.agentPaneController.putAway(animated: false)
+        XCTAssertFalse(controller.agentPaneController.isOpen)
+        paneClick(row, in: window)
+        _ = await waitUntil(timeout: 3) { controller.agentPaneController.isOpen }
+        XCTAssertTrue(controller.agentPaneController.chat === chat)
+
+        // The project is remembered (schema v30).
+        let store = try XCTUnwrap(controller.workspace.store)
+        let stored = await store.spaceProjectFolders()
+        XCTAssertEqual(stored[space.id], folder.path)
+
+        // "Stop Being a Project": the section goes; the thread stays a chat of the window.
+        let again = try XCTUnwrap(controller.menu(for: .space(space.id)))
+        let stop = try XCTUnwrap(again.item(withIdentifier: "aere.menu.stopProject"))
+        again.performActionForItem(at: again.index(of: stop))
+        _ = await waitUntil(timeout: 2) { section.isHidden }
+        XCTAssertTrue(section.isHidden)
+        XCTAssertEqual(controller.agentPaneController.chats.count, 1)
+    }
+
+    /// (Play-test, 2026-12-13) The picker on screen follows the window's Space and its project: it used to keep the last
+    /// Space's folder until the pane was reopened (the chat still started in the right place, under the wrong label).
+    func testWorkInFollowsTheSpaceAndItsProject() async throws {
+        _ = paneRig()
+        addTeardownBlock { MainActor.assumeIsolated { ProjectSpaces.resetForTests() } }
+        let first = try makePlainFolder("first-site")
+        let second = try makePlainFolder("second-site")
+        let (controller, window) = try paneWindow()
+        let projectSpace = controller.currentSpace
+        let plain = try controller.workspace.createSpace(name: "Plain", theme: .blue)
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                controller.workspace.setProjectFolder(projectSpace.id, folder: nil)
+                controller.switchToSpace(projectSpace.id)
+                try? controller.workspace.deleteSpace(plain.id)
+            }
+        }
+        let panes = controller.agentPaneController
+        XCTAssertTrue(panePressShortcut(in: window))
+        _ = try paneView(controller)
+
+        controller.makeProject(projectSpace.id, folder: first)
+        _ = await waitUntil(timeout: 3) { panes.nextWorkplace.folder == first }
+        XCTAssertEqual(panes.nextWorkplace.folder, first, "the open picker shows the new project's folder")
+
+        controller.switchToSpace(plain.id)
+        _ = await waitUntil(timeout: 3) { panes.nextWorkplace.folder != first }
+        XCTAssertNotEqual(panes.nextWorkplace.folder, first, "an ordinary Space doesn't show the project's folder")
+
+        controller.switchToSpace(projectSpace.id)
+        _ = await waitUntil(timeout: 3) { panes.nextWorkplace.folder == first }
+        XCTAssertEqual(panes.nextWorkplace.folder, first, "back in the project Space")
+
+        controller.makeProject(projectSpace.id, folder: second)
+        _ = await waitUntil(timeout: 3) { panes.nextWorkplace.folder == second }
+        XCTAssertEqual(panes.nextWorkplace.folder, second, "a changed project folder shows at once")
+    }
+
+    func testAThreadOfAGitProjectGetsItsOwnCopy() async throws {
+        _ = paneRig()
+        addTeardownBlock { MainActor.assumeIsolated { ProjectSpaces.resetForTests() } }
+        let project = try makeGitProject("shop")
+        let copies = FileManager.default.temporaryDirectory.appendingPathComponent("aere-test-copies-\(UUID().uuidString)", isDirectory: true)
+        AgentWorktrees.rootOverride = copies
+        addTeardownBlock {
+            AgentWorktrees.rootOverride = nil
+            try? FileManager.default.removeItem(at: copies)
+        }
+        let (controller, window) = try paneWindow()
+        let space = controller.currentSpace
+        controller.makeProject(space.id, folder: project)
+        addTeardownBlock { MainActor.assumeIsolated { controller.workspace.setProjectFolder(space.id, folder: nil) } }
+        XCTAssertTrue(panePressShortcut(in: window))
+        let panes = controller.agentPaneController
+        let pane = try paneView(controller)
+        _ = await waitUntil(timeout: 10) { !panes.workplacePickerIsChecking && panes.nextWorkplace.folder != nil }
+        XCTAssertEqual(panes.nextWorkplace.folder?.lastPathComponent, "shop", "the picker shows the project's folder")
+        _ = await waitUntil(timeout: 3) { pane.chooserButtons.contains { $0.choice.kind == .claude } }
+        paneClick(try paneFind("aere.agentPane.agent.claude", in: window), in: window)
+        let ready = await waitUntil(timeout: 20) { panes.chat?.phase == .ready }
+        XCTAssertTrue(ready)
+        let chat = try XCTUnwrap(panes.chat)
+        XCTAssertEqual(chat.projectSpaceID, space.id)
+        XCTAssertEqual(chat.workplace.mode, .ownCopy)
+        let copy = try XCTUnwrap(chat.workplace.copy)
+        XCTAssertTrue(copy.path.hasPrefix(copies.path))
+        _ = await waitUntil(timeout: 2) { controller.rootView.sidebar.projectSection.threadRows.count == 1 }
+        let line = controller.rootView.sidebar.projectSection.threadRows.first?.thread.line ?? ""
+        XCTAssertTrue(line.hasPrefix("own copy · aere/"), line)
+        // The thread doesn't change the folder ordinary Spaces remember.
+        XCTAssertNil(AgentWorkplaceMemory.folder)
+        AgentPaneController.testCopyAnswer = true
+        panes.closeChat(chat, ask: true)
+        _ = await waitUntil(timeout: 10) { !FileManager.default.fileExists(atPath: copy.path) }
+    }
+
+    // MARK: Inbox
+
+    func testTheInboxListsWhatNeedsYouAndFinishedWork() async throws {
+        let rig = paneRig()
+        addTeardownBlock { MainActor.assumeIsolated { ProjectSpaces.resetForTests() } }
+        let folder = try makePlainFolder("inbox-site")
+        let (controller, window) = try paneWindow()
+        let space = controller.currentSpace
+        controller.makeProject(space.id, folder: folder)
+        addTeardownBlock { MainActor.assumeIsolated { controller.workspace.setProjectFolder(space.id, folder: nil) } }
+        let panes = controller.agentPaneController
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let asking = try XCTUnwrap(panes.chat)
+
+        // A question: "Needs you".
+        try await paneSend("[ask] may I", controller: controller, window: window)
+        _ = await waitUntil(timeout: 3) { asking.pendingPermission != nil }
+        var inbox = ProjectSpaces.inbox(in: space.id)
+        XCTAssertEqual(inbox.first?.kind, .needsYou)
+        _ = await waitUntil(timeout: 2) { controller.rootView.sidebar.projectSection.model?.inboxCount == 1 }
+        window.layoutIfNeeded()
+        let button = try XCTUnwrap(driver.findView(identifier: "aere.project.inbox", in: window))
+        XCTAssertEqual(button.accessibilityValue() as? String, "1")
+        let menu = controller.projectInboxMenu(for: space.id)
+        XCTAssertTrue(menu.items.contains { $0.title.hasPrefix("Needs you: may I") || $0.title.hasPrefix("Needs you:") })
+        await paneSnapshot(window, "project-space-needs-you-light")
+        asking.answerPermission(requestID: asking.pendingPermission?.id, optionID: "allow")
+        _ = await paneWaitTurn(controller)
+
+        // Work that finished while the person looked at another chat: "Ready to review" until they open it.
+        paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
+        let pane = try paneView(controller)
+        _ = await waitUntil(timeout: 3) { pane.chooserButtons.contains { $0.choice.kind == .claude } }
+        paneClick(try paneFind("aere.agentPane.agent.claude", in: window), in: window)
+        _ = await waitUntil(timeout: 5) { panes.chats.count == 2 && panes.chat?.phase == .ready }
+        XCTAssertTrue(asking.deliver("[slow] keep at it", from: nil))
+        _ = await waitUntil(timeout: 2) { asking.isRunning }
+        asking.cancel()
+        _ = await waitUntil(timeout: 3) { asking.phase == .ready }
+        XCTAssertTrue(asking.hasUnseenFinish, "it finished while another chat was on screen")
+        inbox = ProjectSpaces.inbox(in: space.id)
+        XCTAssertEqual(inbox.map(\.kind), [.review])
+        XCTAssertEqual(asking.projectSpaceID, space.id)
+        let inboxMenu = controller.projectInboxMenu(for: space.id)
+        let item = try XCTUnwrap(inboxMenu.item(withIdentifier: "aere.menu.inbox.0"))
+        inboxMenu.performActionForItem(at: inboxMenu.index(of: item))
+        _ = await waitUntil(timeout: 2) { panes.chat === asking }
+        XCTAssertFalse(asking.hasUnseenFinish, "opened: no longer waiting to be looked at")
+        XCTAssertTrue(ProjectSpaces.inbox(in: space.id).isEmpty)
+
+        // Muting: no system notification from its threads (the inbox still lists them).
+        ProjectSpaces.setMuted(space.id, true)
+        if let session = asking.openSessionID { XCTAssertTrue(AgentAttentionSignals.isMuted(session)) }
+        let muteItem = controller.projectInboxMenu(for: space.id).item(withIdentifier: "aere.menu.muteProject")
+        XCTAssertEqual(muteItem?.title, "Unmute This Project")
+    }
+
+    // MARK: "@agent" in the Command Bar
+
+    func testAtAgentRowsInTheCommandBar() {
+        XCTAssertNil(AgentThreadCommand.rows(for: "github.com", inProject: true))
+        XCTAssertNil(AgentThreadCommand.rows(for: "@media queries", inProject: true), "no agent is called that")
+        let all = AgentThreadCommand.rows(for: "@", inProject: true) ?? []
+        XCTAssertEqual(all.count, 4)
+        XCTAssertEqual(all.first?.title, "New thread with Claude Code")
+        let codex = AgentThreadCommand.rows(for: "@codex fix the flaky test", inProject: true) ?? []
+        XCTAssertEqual(codex.count, 1)
+        XCTAssertEqual(codex.first?.title, "fix the flaky test")
+        XCTAssertEqual(codex.first?.subtitle, "New thread · Codex")
+        XCTAssertEqual(codex.first?.action, .startThread(.codex, task: "fix the flaky test"))
+        let chat = AgentThreadCommand.rows(for: "@cl tidy up", inProject: false) ?? []
+        XCTAssertEqual(chat.first?.subtitle, "New chat · Claude Code")
+        // The Command Bar's own list returns only these rows for "@…".
+        let rows = CommandBarSuggestion.suggestions(for: "@agy research ACP", entries: [], spaces: [], history: [],
+                                                    searchTemplate: "https://duckduckgo.com/?q=%s")
+        XCTAssertEqual(rows.map(\.kind), [.agentThread])
+    }
+
+    func testAtAgentStartsAThreadWithItsTask() async throws {
+        let rig = paneRig()
+        addTeardownBlock { MainActor.assumeIsolated { ProjectSpaces.resetForTests() } }
+        let folder = try makePlainFolder("cli-tool")
+        let (controller, _) = try paneWindow()
+        let space = controller.currentSpace
+        controller.makeProject(space.id, folder: folder)
+        addTeardownBlock { MainActor.assumeIsolated { controller.workspace.setProjectFolder(space.id, folder: nil) } }
+        controller.startAgentThread(.claude, task: "add a --version flag")
+        let panes = controller.agentPaneController
+        let started = await waitUntil(timeout: 8) { rig.launcher.clients.last?.prompts.count == 1 }
+        XCTAssertTrue(started, "the task went to the agent as its first message")
+        let chat = try XCTUnwrap(panes.chats.last)
+        XCTAssertEqual(chat.projectSpaceID, space.id)
+        XCTAssertTrue(panes.isOpen)
+        _ = await waitUntil(timeout: 5) { chat.phase == .ready }
+        XCTAssertTrue(chat.entries.contains { if case .user(let text, _) = $0.kind { text == "add a --version flag" } else { false } })
+    }
+
+    // MARK: Step 1 follow-ups
+
+    func testAChatWaitingForAnAnswerFreesItsRunSlot() async throws {
+        let rig = paneRig()
+        let slots = AgentRunSlots.shared
+        slots.chosenLimit = 1
+        let (controller, window) = try paneWindow()
+        let panes = controller.agentPaneController
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let asking = try XCTUnwrap(panes.chat)
+        try await paneSend("[ask] may I", controller: controller, window: window)
+        _ = await waitUntil(timeout: 3) { asking.pendingPermission != nil }
+        XCTAssertEqual(slots.working, 0, "waiting for the person doesn't hold the slot")
+
+        // Another chat's message starts at once.
+        paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
+        let pane = try paneView(controller)
+        _ = await waitUntil(timeout: 3) { pane.chooserButtons.contains { $0.choice.kind == .claude } }
+        paneClick(try paneFind("aere.agentPane.agent.claude", in: window), in: window)
+        _ = await waitUntil(timeout: 5) { panes.chats.count == 2 && panes.chat?.phase == .ready }
+        let other = try XCTUnwrap(rig.launcher.clients.last)
+        try await paneSend("[slow] go ahead", controller: controller, window: window)
+        let ran = await waitUntil(timeout: 3) { other.prompts.count == 1 }
+        XCTAssertTrue(ran, "the slot was free")
+        XCTAssertEqual(slots.working, 1)
+
+        // The answer lets the first one go on (over the limit for a while; nothing new starts meanwhile).
+        asking.answerPermission(requestID: asking.pendingPermission?.id, optionID: "allow")
+        _ = await waitUntil(timeout: 3) { asking.phase == .ready }
+        panes.chat?.cancel()
+        _ = await waitUntil(timeout: 3) { slots.running.isEmpty }
+        XCTAssertTrue(slots.waiting.isEmpty)
+    }
+
+    func testLeftoverCopiesAreSweptAtLaunch() async throws {
+        let project = try makeGitProject("leftovers")
+        let copies = FileManager.default.temporaryDirectory.appendingPathComponent("aere-test-copies-\(UUID().uuidString)", isDirectory: true)
+        AgentWorktrees.rootOverride = copies
+        addTeardownBlock {
+            AgentWorktrees.rootOverride = nil
+            try? FileManager.default.removeItem(at: copies)
+        }
+        let clean = try await AgentWorktrees.makeCopy(of: project, agent: "Claude Code")
+        let dirty = try await AgentWorktrees.makeCopy(of: project, agent: "Codex")
+        let committed = try await AgentWorktrees.makeCopy(of: project, agent: "Antigravity")
+        let kept = try await AgentWorktrees.makeCopy(of: project, agent: "Copilot")
+        try "draft\n".write(to: try XCTUnwrap(dirty.copy).appendingPathComponent("draft.txt"), atomically: true, encoding: .utf8)
+        let committedCopy = try XCTUnwrap(committed.copy)
+        try "work\n".write(to: committedCopy.appendingPathComponent("work.txt"), atomically: true, encoding: .utf8)
+        _ = try git(["add", "-A"], in: committedCopy)
+        _ = try git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "Work"], in: committedCopy)
+
+        // (Review) A detached HEAD (its commits would go with the copy) is kept.
+        let detached = try await AgentWorktrees.makeCopy(of: project, agent: "Detached")
+        _ = try git(["checkout", "-q", "--detach"], in: try XCTUnwrap(detached.copy))
+        // (Review) Copies made after launch belong to chats still starting: all kept.
+        let early = await AgentWorktrees.sweepLeftoverCopies(keeping: [], madeBefore: Date.distantPast)
+        XCTAssertTrue(early.removed.isEmpty, "nothing made before launch: nothing removed")
+
+        let result = await AgentWorktrees.sweepLeftoverCopies(keeping: [try XCTUnwrap(kept.copy).path])
+        // The sweep may report /private/var/... for a copy made under /var/... (a symlink); the removed ones no longer
+        // exist, so resolving can't help: drop the prefix instead.
+        func plain(_ url: URL) -> String {
+            let path = url.standardizedFileURL.path
+            return path.hasPrefix("/private/") ? String(path.dropFirst("/private".count)) : path
+        }
+        XCTAssertEqual(Set(result.removed.map(plain)), Set([clean.copy, committed.copy].compactMap { $0.map(plain) }))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(clean.copy).path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(dirty.copy).path), "uncommitted changes: kept")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(kept.copy).path), "the last chat's folder: kept")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(detached.copy).path), "a detached HEAD: kept")
+        let branches = try git(["branch", "--list", "aere/*"], in: project)
+        XCTAssertFalse(branches.contains(try XCTUnwrap(clean.branch)), "an empty branch goes")
+        XCTAssertTrue(branches.contains(try XCTUnwrap(committed.branch)), "a branch with commits stays")
+    }
+}

@@ -416,7 +416,11 @@ extension AgentPaneE2ETests {
         paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)  // an empty chat ends
         let gone = await waitUntil(timeout: 10) { !FileManager.default.fileExists(atPath: copy.path) }
         XCTAssertTrue(gone, "the unused copy went")
-        XCTAssertFalse(try git(["branch", "--list", branch], in: project).contains(branch), "its branch too")
+        // The branch goes right after the folder (`git worktree remove`, then `git branch -d`): wait for it too.
+        let branchGone = await waitUntil(timeout: 10) {
+            !((try? self.git(["branch", "--list", branch], in: project))?.contains(branch) ?? true)
+        }
+        XCTAssertTrue(branchGone, "its branch too")
 
         // A copy with uncommitted changes is kept when the person says so.
         _ = await waitUntil(timeout: 3) { pane.chooserButtons.contains { $0.choice.kind == .claude } }
@@ -480,7 +484,7 @@ extension AgentPaneE2ETests {
 
     // MARK: Helpers
 
-    private func makePlainFolder(_ name: String) throws -> URL {
+    func makePlainFolder(_ name: String) throws -> URL {
         let parent = FileManager.default.temporaryDirectory.appendingPathComponent("aere-test-folders-\(UUID().uuidString)", isDirectory: true)
         let folder = parent.appendingPathComponent(name, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -488,7 +492,7 @@ extension AgentPaneE2ETests {
         return folder.standardizedFileURL
     }
 
-    private func makeGitProject(_ name: String) throws -> URL {
+    func makeGitProject(_ name: String) throws -> URL {
         let folder = try makePlainFolder(name)
         try "# \(name)\n".write(to: folder.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
         _ = try git(["init", "-q", "-b", "main"], in: folder)
@@ -500,7 +504,7 @@ extension AgentPaneE2ETests {
     }
 
     @discardableResult
-    private func git(_ arguments: [String], in folder: URL) throws -> String {
+    func git(_ arguments: [String], in folder: URL) throws -> String {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
         process.arguments = ["-C", folder.path] + arguments

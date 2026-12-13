@@ -39,6 +39,8 @@ struct AgentPaneEntry: Equatable {
     var kind: Kind
     /// (Chat redesign) Files that went with a `.user` message.
     var attachments: [AgentPaneAttachment] = []
+    /// (Project Spaces, step 3) Who sent a `.user` message when it wasn't the person ("From the Lead").
+    var from: String? = nil
 }
 
 /// A run of thoughts and tool calls ("Used 4 tools · thought 6 s"), expandable to every tool's title, input and output.
@@ -265,6 +267,58 @@ final class AgentPaneChat {
     var onChange: ((Change) -> Void)?
     /// (2026-12-12) The pane's window: the agent's pages open as tabs in its sidebar.
     weak var homeWindow: BrowserWindowController?
+
+    // MARK: Project Spaces (steps 2 and 3)
+
+    /// (Project Spaces, step 2) The project Space this chat is a thread of (nil: an ordinary chat). Set before it starts.
+    var projectSpaceID: UUID?
+    /// (Project Spaces, step 3) This chat is its project's Lead: it gets Aere's project tools (list, start, message and
+    /// read threads). A thread gets only `report`. Set before it starts (the agent reads its tools once).
+    var isLead = false
+    /// (Project Spaces, step 3) The thread was started by the Lead (shown in the sidebar and the inbox).
+    var startedByLead = false
+    /// (Review) A stable id for the project's records (reports) that outlive the chat object.
+    let projectKey = UUID()
+    /// (Project Spaces, step 2) A turn ended while the person wasn't looking at this chat ("Ready to review" in the
+    /// inbox) until they open it.
+    private(set) var hasUnseenFinish = false
+    /// (Project Spaces, step 2) When the last turn ended (the inbox sorts by it).
+    private(set) var lastTurnEndedAt: Date?
+    /// (Project Spaces, step 2) Says whether the person is looking at this chat now (set by the pane).
+    var isOnScreen: () -> Bool = { false }
+    /// (Project Spaces, step 3) Messages from the Lead (or a hand-off) waiting until the chat can take them, oldest first.
+    private(set) var queuedMessages: [(text: String, from: String?)] = []
+    static let maxQueuedMessages = 5
+
+    /// The person opened the chat: it no longer waits to be looked at.
+    func markSeen() {
+        guard hasUnseenFinish else { return }
+        hasUnseenFinish = false
+        onChange?(.phase)
+    }
+
+    /// (Project Spaces, step 3) Sends `text` now when the chat can take a message, else keeps it (at most
+    /// `maxQueuedMessages`) until the chat is ready. `from` labels the message in the transcript ("From the Lead").
+    /// Returns false when the chat can't take it at all (ended, failed, or too many waiting).
+    @discardableResult
+    func deliver(_ text: String, from: String?) -> Bool {
+        switch phase {
+        case .failed, .closed: return false
+        case .ready, .resting:
+            if queuedMessages.isEmpty { return send(text, context: [], contextNames: nil, from: from) }
+        case .idle, .starting, .waiting, .running: break
+        }
+        guard queuedMessages.count < Self.maxQueuedMessages else { return false }
+        queuedMessages.append((text, from))
+        return true
+    }
+
+    /// The chat is ready again: the oldest kept message goes.
+    private func sendQueuedMessage() {
+        guard phase == .ready, client != nil, !queuedMessages.isEmpty else { return }
+        let next = queuedMessages.removeFirst()
+        send(next.text, context: [], contextNames: nil, from: next.from)
+    }
 
     // Counters (tests).
     private(set) var flushCount = 0
@@ -543,8 +597,9 @@ final class AgentPaneChat {
     /// (Project Spaces, step 1) The turn takes a slot first (`AgentRunSlots`): with every slot taken the message waits
     /// (`.waiting`) and starts on its own. A resting chat wakes first.
     @discardableResult
-    func send(_ text: String, context: [AgentChatContent], contextNames: String?) -> Bool {
+    func send(_ text: String, context: [AgentChatContent], contextNames: String?, from: String? = nil) -> Bool {
         guard phase == .ready && client != nil || phase == .resting else { return false }
+        hasUnseenFinish = false
         let files = attachments.takePending()
         if var last = unsavedLastChat {
             // The agent writes the session with this first prompt: from now on it can be reopened.
@@ -560,6 +615,7 @@ final class AgentPaneChat {
         }
         appendEntry(.user(text: text, context: contextNames))
         entries[entries.count - 1].attachments = files
+        entries[entries.count - 1].from = from
         let content: [AgentChatContent] = [.text(text)] + files.map { $0.content() } + context
         if phase == .resting {
             contentAfterWake = content
@@ -652,6 +708,7 @@ final class AgentPaneChat {
         guard !permissionQueue.isEmpty else { return }
         let waiting = permissionQueue
         permissionQueue = []
+        if let ticket { AgentRunSlots.shared.setWaitingForPerson(ticket, false) }
         onChange?(.permission)
         if let client { Task { for request in waiting { await client.respond(to: request.id, with: .cancelled) } } }
     }
@@ -661,6 +718,7 @@ final class AgentPaneChat {
     func answerPermission(requestID: String?, optionID: String) {
         guard let request = permissionQueue.first, request.id == requestID, let client else { return }
         permissionQueue.removeFirst()
+        if permissionQueue.isEmpty, let ticket { AgentRunSlots.shared.setWaitingForPerson(ticket, false) }
         onChange?(.permission)
         Task { await client.respond(to: request.id, with: .selected(optionID: optionID)) }
     }
@@ -692,6 +750,8 @@ final class AgentPaneChat {
 
     private func endTurn() {
         turnStartedAt = nil
+        lastTurnEndedAt = Date()
+        if !isOnScreen() { hasUnseenFinish = true }
         releaseSlot()
         cancelAllPermissions(client)
         // (2026-12-13) The chooser's "2 h ago" counts from the last turn, not the chat's start.
@@ -918,7 +978,11 @@ final class AgentPaneChat {
                 return
             }
             permissionQueue.append(request)
-            if permissionQueue.count == 1 { onChange?(.permission) }
+            if permissionQueue.count == 1 {
+                // (Project Spaces, step 1 follow-up) While it waits for the person, its slot is free for another chat.
+                if let ticket { AgentRunSlots.shared.setWaitingForPerson(ticket, true) }
+                onChange?(.permission)
+            }
         case .configOptions(let list):
             configOptions = list
             onChange?(.options)
@@ -1161,6 +1225,10 @@ final class AgentPaneChat {
         self.phase = phase
         if phase == .ready { scheduleRest() } else { cancelRest() }
         onChange?(.phase)
+        // (Project Spaces, step 3) A message kept for later goes once the chat is ready (after this change is told).
+        if phase == .ready, !queuedMessages.isEmpty {
+            Task { @MainActor [weak self] in self?.sendQueuedMessage() }
+        }
     }
 
     private func setStartingNote(_ note: String?) {
@@ -1310,6 +1378,7 @@ final class AgentPaneChat {
         // The client's close answers every question it still holds `cancelled`.
         permissionQueue = []
         contentAfterWake = nil
+        queuedMessages = []
         releaseSlot()
         setPhase(.closed)
         shutDownAgent()

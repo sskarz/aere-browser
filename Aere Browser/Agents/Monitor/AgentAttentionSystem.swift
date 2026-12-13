@@ -103,6 +103,8 @@ enum AgentAttentionSignals {
     static var system: any AgentAttentionSystem = SystemAgentAttentionSystem()
     /// Tests pretend Aere is in front (true) or not.
     static var isAppActive: () -> Bool = { NSApp.isActive }
+    /// (Project Spaces, step 2) A muted project's sessions post no system notification (the badge still counts them).
+    static var isMuted: (AgentSessionID) -> Bool = { _ in false }
 
     private static var observer: NSObjectProtocol?
     /// What each session was last told about (its needs-you note + kind), so a transition notifies once.
@@ -135,7 +137,7 @@ enum AgentAttentionSignals {
             live.insert(entry.sessionID)
             if told[entry.sessionID] != need {
                 told[entry.sessionID] = need
-                if !isAppActive() {
+                if !isAppActive(), !isMuted(entry.sessionID) {
                     system.postNeedsYou(session: entry.sessionID, title: AgentAttentionCaption.singleLine("\(entry.agentName) needs you", limit: 60),
                                        body: AgentAttentionCaption.singleLine(need.note, limit: 60))
                 }

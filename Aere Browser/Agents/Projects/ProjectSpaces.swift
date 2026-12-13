@@ -1,0 +1,362 @@
+//
+//  ProjectSpaces.swift
+//  Aere Browser
+//
+//  (Project Spaces, step 2, 2026-12-13) A Space with a folder is a project. Agent chats started in it are its threads:
+//  each works in the project's folder or (in a git project, by default) its own copy of it. The project's sidebar shows
+//  the threads with their state and, under each, the tabs that agent opened; its inbox lists what needs the person.
+//  (Step 3) A project can have one Lead: an ordinary agent chat that also gets Aere's project tools.
+//
+//  Nothing here starts anything: chats live in their window's `AgentPaneController` as before; this only reads them,
+//  tells windows when something they show changed (`didChangeNotification`, at most once per run-loop turn) and keeps
+//  what the project itself remembers (muted projects, reports sent by threads, the hand-off privacy line).
+//
+//  Rules (owner): Aere provides only UI, skill and MCP; it never changes how a harness behaves, injects no prompts and
+//  hard-codes no model names. Threads only see what they're given; a thread never sees another project.
+//
+
+import AereAgentKit
+import AppKit
+import Foundation
+import os
+
+/// Log lines of the agent pane and projects (`log stream --predicate 'category == "agent-projects"'`).
+enum AgentPaneLog {
+    nonisolated static let logger = Logger(subsystem: "com.aere.browser", category: "agent-projects")
+    nonisolated static func notice(_ text: String) { logger.notice("\(text, privacy: .public)") }
+}
+
+@MainActor
+enum ProjectSpaces {
+    /// Posted (no object) when a thread, the Lead, the inbox or a project changed.
+    static let didChangeNotification = Notification.Name("aere.projectSpaces.didChange")
+    static let mutedKey = "aere.projects.muted"
+    static let handOffToldKey = "aere.projects.handOffTold"
+    /// At most this many threads per project at once (the Lead can't start more; the person can, as before, up to the
+    /// window's chat limit).
+    static var maxThreadsForLead = 6
+    /// Reports kept per project (newest last).
+    static let maxReports = 20
+
+    private static var scheduled = false
+    private static var observers: [NSObjectProtocol] = []
+
+    static func install() {
+        guard observers.isEmpty else { return }
+        observers.append(NotificationCenter.default.addObserver(forName: Workspace.projectsDidChangeNotification, object: nil,
+                                                                queue: .main) { _ in
+            MainActor.assumeIsolated {
+                kinds = [:]
+                changed()
+            }
+        })
+        observers.append(NotificationCenter.default.addObserver(forName: AgentRunSlots.didChangeNotification, object: nil,
+                                                                queue: .main) { _ in
+            MainActor.assumeIsolated { changed() }
+        })
+        // A muted project's threads don't post system notifications (the inbox still lists them).
+        AgentAttentionSignals.isMuted = { session in
+            guard let chat = chat(withSession: session), let space = chat.projectSpaceID else { return false }
+            return isMuted(space)
+        }
+    }
+
+    /// Something a project shows changed: windows refresh once, on the next turn of the run loop.
+    static func changed() {
+        guard !scheduled else { return }
+        scheduled = true
+        DispatchQueue.main.async {
+            scheduled = false
+            NotificationCenter.default.post(name: didChangeNotification, object: nil)
+        }
+    }
+
+    // MARK: Chats
+
+    /// Every chat of every window, in the order they started.
+    static var allChats: [AgentPaneChat] { AgentPaneController.all.flatMap(\.chats) }
+
+    static func controller(of chat: AgentPaneChat) -> AgentPaneController? {
+        AgentPaneController.all.first { $0.chats.contains { $0 === chat } }
+    }
+
+    static func chat(withSession id: AgentSessionID) -> AgentPaneChat? {
+        allChats.first { $0.openSessionID == id }
+    }
+
+    static func chat(_ key: ObjectIdentifier) -> AgentPaneChat? {
+        allChats.first { ObjectIdentifier($0) == key }
+    }
+
+    /// The project's threads (its Lead left out), oldest first. Ended ones are gone (their chat closed).
+    static func threads(in spaceID: UUID) -> [AgentPaneChat] {
+        allChats.filter { $0.projectSpaceID == spaceID && !$0.isLead && $0.phase != .closed }
+    }
+
+    /// The project's Lead, if it has one.
+    static func lead(in spaceID: UUID) -> AgentPaneChat? {
+        allChats.first { $0.projectSpaceID == spaceID && $0.isLead && $0.phase != .closed }
+    }
+
+    static func status(of chat: AgentPaneChat) -> AgentPaneChatStatus {
+        controller(of: chat)?.status(of: chat) ?? AgentPaneChatStatus.of(chat, needsYou: chat.pendingPermission != nil)
+    }
+
+    /// A chat's name: its first message, else its agent's name.
+    static func title(of chat: AgentPaneChat) -> String {
+        controller(of: chat)?.stripTitle(of: chat) ?? chat.title ?? chat.choice.displayName
+    }
+
+    // MARK: Projects
+
+    /// The project folder of `space`, when it is a project.
+    static func folder(of space: Space?) -> URL? { space?.projectFolder }
+
+    /// "aere-browser".
+    static func name(of folder: URL) -> String { FileManager.default.displayName(atPath: folder.path) }
+
+    /// What the project's folder is (a git project, a plain folder, no git), once looked at.
+    private(set) static var kinds: [String: AgentWorktrees.FolderKind] = [:]
+
+    static func kind(of folder: URL) async -> AgentWorktrees.FolderKind {
+        if let known = kinds[folder.path] { return known }
+        let found = await AgentWorktrees.kind(of: folder)
+        kinds[folder.path] = found
+        changed()
+        return found
+    }
+
+    /// Where a new thread of the project in `folder` works: its own copy in a git project (unless the person asked for
+    /// the folder itself), else right in the folder.
+    static func workplace(for folder: URL, ownCopy: Bool = true) async -> AgentChatWorkplace {
+        guard AgentWorkplaceMemory.isFolder(folder.path) else { return .none }
+        if ownCopy, case .project(let root) = await kind(of: folder) { return .ownCopy(of: root) }
+        return .sameFolder(folder)
+    }
+
+    /// "~/GitHub/aere-browser" (the home folder shortened), for the project's header.
+    static func shortPath(_ folder: URL) -> String {
+        let home = NSHomeDirectory()
+        let path = folder.path
+        return path == home ? "~" : path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
+    }
+
+    // MARK: Muting
+
+    static func isMuted(_ spaceID: UUID) -> Bool {
+        (AereSettings.shared.defaults.stringArray(forKey: mutedKey) ?? []).contains(spaceID.uuidString)
+    }
+
+    static func setMuted(_ spaceID: UUID, _ muted: Bool) {
+        var list = (AereSettings.shared.defaults.stringArray(forKey: mutedKey) ?? []).filter { $0 != spaceID.uuidString }
+        if muted { list.append(spaceID.uuidString) }
+        AereSettings.shared.defaults.set(list, forKey: mutedKey)
+        changed()
+    }
+
+    // MARK: Inbox
+
+    /// One thing in a project that waits for the person.
+    struct InboxItem: Equatable {
+        enum Kind: String { case needsYou = "needs you", review = "ready to review", failed, report }
+        var kind: Kind
+        /// The chat it is about (nil for a report whose thread has ended).
+        var chat: ObjectIdentifier?
+        /// A report's own id (marks just that report read).
+        var reportID: UUID? = nil
+        var title: String
+        var line: String
+        var at: Date
+    }
+
+    /// What needs the person in the project: questions first, then failures, finished work and reports, newest first.
+    static func inbox(in spaceID: UUID) -> [InboxItem] {
+        var items: [InboxItem] = []
+        let chats = threads(in: spaceID) + (lead(in: spaceID).map { [$0] } ?? [])
+        for chat in chats {
+            let status = status(of: chat)
+            let title = title(of: chat)
+            let key = ObjectIdentifier(chat)
+            switch status.kind {
+            case .needsYou:
+                items.append(InboxItem(kind: .needsYou, chat: key, title: title, line: status.line, at: Date()))
+            case .failed:
+                items.append(InboxItem(kind: .failed, chat: key, title: title, line: status.line, at: chat.lastTurnEndedAt ?? Date()))
+            default:
+                if chat.hasUnseenFinish {
+                    items.append(InboxItem(kind: .review, chat: key, title: title, line: "Ready to review",
+                                           at: chat.lastTurnEndedAt ?? Date()))
+                }
+            }
+        }
+        for report in reports[spaceID] ?? [] where !report.isRead {
+            let live = allChats.first { $0.projectKey == report.chatKey && $0.phase != .closed }.map(ObjectIdentifier.init)
+            items.append(InboxItem(kind: .report, chat: live, reportID: report.id, title: report.from, line: report.text, at: report.at))
+        }
+        let order: [InboxItem.Kind: Int] = [.needsYou: 0, .failed: 1, .review: 2, .report: 3]
+        return items.sorted { a, b in
+            let oa = order[a.kind] ?? 9, ob = order[b.kind] ?? 9
+            return oa != ob ? oa < ob : a.at > b.at
+        }
+    }
+
+    /// How many inbox items wait (the header's count).
+    static func inboxCount(in spaceID: UUID) -> Int { inbox(in: spaceID).count }
+
+    // MARK: Reports (step 3)
+
+    struct Report: Equatable {
+        var id = UUID()
+        /// (Review) The sending chat's `projectKey` (an ObjectIdentifier could name a later chat at the same address).
+        var chatKey: UUID?
+        /// "Onboarding tests · Codex".
+        var from: String
+        var text: String
+        var at: Date
+        var isRead = false
+    }
+
+    private(set) static var reports: [UUID: [Report]] = [:]
+    static let maxReportCharacters = 2_000
+
+    /// A thread (or the Lead) reports back to its project: the text goes to the inbox and to the Lead.
+    static func addReport(from chat: AgentPaneChat, text: String) {
+        guard let space = chat.projectSpaceID else { return }
+        let clean = AgentAttentionCaption.singleLine(text, limit: maxReportCharacters)
+        guard !clean.isEmpty else { return }
+        var list = reports[space] ?? []
+        list.append(Report(chatKey: chat.projectKey, from: "\(title(of: chat)) · \(chat.choice.displayName)", text: clean, at: Date()))
+        if list.count > maxReports { list.removeFirst(list.count - maxReports) }
+        reports[space] = list
+        changed()
+    }
+
+    /// The person opened a thread (every report it sent) or one report's inbox item: those leave the inbox.
+    static func markReportsRead(in spaceID: UUID, of chat: ObjectIdentifier? = nil, report: UUID? = nil) {
+        guard var list = reports[spaceID] else { return }
+        let key = chat.flatMap { self.chat($0) }?.projectKey
+        for index in list.indices where (key != nil && list[index].chatKey == key) || (report != nil && list[index].id == report) {
+            list[index].isRead = true
+        }
+        reports[spaceID] = list
+        changed()
+    }
+
+    static func allReports(in spaceID: UUID) -> [Report] { reports[spaceID] ?? [] }
+
+    // MARK: The sidebar's model
+
+    /// What one window's sidebar shows for a project Space (nil: an ordinary Space).
+    static func sectionModel(for space: Space, in browser: BrowserWindowController) -> ProjectSectionModel? {
+        guard let folder = space.projectFolder, !browser.isIncognito else { return nil }
+        let exists = AgentWorkplaceMemory.isFolder(folder.path)
+        var model = ProjectSectionModel(spaceID: space.id, name: name(of: folder),
+                                        folderLine: shortPath(folder),
+                                        folderMissing: !exists)
+        model.inboxCount = inboxCount(in: space.id)
+        model.isMuted = isMuted(space.id)
+        // (Review) Without creating a pane controller in every window that shows a project.
+        let shownChat = browser.isAgentPaneOpen ? browser.agentPaneController.chat : nil
+        func row(_ chat: AgentPaneChat) -> ProjectSectionModel.Thread {
+            let status = status(of: chat)
+            var line = status.line
+            if status.kind == .ready || status.kind == .starting {
+                if chat.hasUnseenFinish { line = "Ready to review" }
+                else if let place = chat.workplace.branch.map({ "own copy · \($0)" }) ?? (chat.workplace.mode == .sameFolder ? "in the project folder" : nil) {
+                    line = status.kind == .starting ? status.line : place
+                }
+            }
+            if chat.startedByLead, status.kind == .ready { line = "from the Lead · " + line }
+            var tabs: [ProjectSectionModel.Tab] = []
+            if let id = chat.openSessionID, let session = AgentSessionManager.shared.sessions[id] {
+                for tabID in session.tabIDs {
+                    guard let item = browser.workspace.items[tabID], item.kind == .tab,
+                          browser.workspace.isItem(item, visibleIn: space) else { continue }
+                    tabs.append(.init(id: tabID, title: item.displayTitle, isSelected: browser.selectedItemID == tabID && !browser.isShowingAgentChat))
+                }
+            }
+            return ProjectSectionModel.Thread(key: ObjectIdentifier(chat), kind: chat.choice.kind, title: title(of: chat), line: line,
+                                              status: status.kind, unseen: chat.hasUnseenFinish, isSelected: chat === shownChat,
+                                              tabs: tabs)
+        }
+        model.lead = lead(in: space.id).map(row)
+        model.threads = threads(in: space.id).map(row)
+        model.workingCount = model.threads.filter { $0.status == .working }.count
+        return model
+    }
+
+    /// The agent tabs a project's sidebar shows under their thread (Today leaves them out).
+    static func threadTabIDs(for space: Space, in browser: BrowserWindowController) -> Set<UUID> {
+        guard space.projectFolder != nil, !browser.isIncognito else { return [] }
+        var ids = Set<UUID>()
+        for chat in threads(in: space.id) + (lead(in: space.id).map { [$0] } ?? []) {
+            guard let id = chat.openSessionID, let session = AgentSessionManager.shared.sessions[id] else { continue }
+            ids.formUnion(session.tabIDs)
+        }
+        return ids
+    }
+
+    // MARK: Hand-off privacy line (step 3)
+
+    /// The first hand-off in a project says once that the note goes to the other agent's provider.
+    static func hasToldAboutHandOff(_ spaceID: UUID) -> Bool {
+        (AereSettings.shared.defaults.stringArray(forKey: handOffToldKey) ?? []).contains(spaceID.uuidString)
+    }
+
+    static func noteToldAboutHandOff(_ spaceID: UUID) {
+        var list = AereSettings.shared.defaults.stringArray(forKey: handOffToldKey) ?? []
+        guard !list.contains(spaceID.uuidString) else { return }
+        list.append(spaceID.uuidString)
+        AereSettings.shared.defaults.set(list, forKey: handOffToldKey)
+    }
+
+    // MARK: Tests
+
+    static func resetForTests() {
+        reports = [:]
+        kinds = [:]
+        maxThreadsForLead = 6
+        for key in [mutedKey, handOffToldKey] { AereSettings.shared.defaults.removeObject(forKey: key) }
+    }
+}
+
+/// (Project Spaces) How a chat starts as part of a project.
+struct AgentProjectStart {
+    var spaceID: UUID
+    var isLead = false
+    var startedByLead = false
+    /// Sent as soon as the agent is ready ("From the Lead" when `from` says so).
+    var firstMessage: (text: String, from: String?)? = nil
+}
+
+/// What a project Space's sidebar section draws.
+struct ProjectSectionModel: Equatable {
+    struct Tab: Equatable {
+        var id: UUID
+        var title: String
+        var isSelected: Bool
+    }
+
+    struct Thread: Equatable {
+        var key: ObjectIdentifier
+        var kind: AgentPaneAgentKind
+        var title: String
+        /// "Working", "Needs you · Run npm test?", "own copy · aere/claude-3f2a", "Ready to review".
+        var line: String
+        var status: AgentPaneChatStatus.Kind
+        var unseen: Bool
+        var isSelected: Bool
+        var tabs: [Tab]
+    }
+
+    var spaceID: UUID
+    var name: String
+    /// "~/GitHub/aere-browser".
+    var folderLine: String
+    var folderMissing: Bool
+    var inboxCount = 0
+    var isMuted = false
+    var lead: Thread?
+    var threads: [Thread] = []
+    var workingCount = 0
+}
