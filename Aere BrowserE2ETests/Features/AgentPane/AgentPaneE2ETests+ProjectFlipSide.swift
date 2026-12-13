@@ -187,7 +187,9 @@ extension AgentPaneE2ETests {
         let mine = try await openTabAndWait(fixtureURL("/pane/page"))
         let space = controller.currentSpace
         controller.makeProject(space.id, folder: folder)
-        ProjectSides.set(.agents, for: space.id)  // (a Space with tabs keeps its Tabs side when it becomes a project)
+        // A Space with tabs keeps its Tabs side when it becomes a project: the switch brings Agents in front (at once).
+        XCTAssertEqual(controller.projectSide, .tabs)
+        controller.setProjectSide(.agents)
         window.layoutIfNeeded()
         let sidebar = controller.rootView.sidebar
         XCTAssertEqual(controller.projectSide, .agents)
