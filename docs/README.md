@@ -60,7 +60,8 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [Zen-style PiP](features/pip-zen-2026-12-08.md) ·
 [media controls: skip, scrub, tracks, system PiP](features/media-controls-2026-12-13.md) ·
 [miniplayer gestures, removing extensions, address pill](features/miniplayer-extensions-pill-2026-12-09.md) ·
-[download activity + tooltips](features/download-activity-2026-12-10.md)
+[download activity + tooltips](features/download-activity-2026-12-10.md) ·
+[download pause, resume, try again](features/download-pause-retry-2026-12-13.md)
 
 **On-device AI**
 [design](features/m16-ai-draft.md) ·

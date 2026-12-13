@@ -24,6 +24,8 @@ When the run lands (the last download stops and one of them finished in it, the 
 
 (Play-test 2026-12-13) The title names the folder the files went to: **Saved to Downloads** for the Downloads folder, **Saved to <folder>** when "Ask where to save" put them somewhere else ("Saved" when they went to several folders). A download that was running and **fails** (the server hangs up, the disk is full) springs the tag out as `failed`: **Download failed** and the file's name, no tick, no ink line, folding after 4.5 s; a file finishing in the same run still wins and stamps `done`. A failed download's cut-off file is removed (only a regular file, never a folder), as a cancel's always was, so nothing incomplete is left under the real name. Tests: `PrintSaveE2ETests.testAFailedDownloadLeavesNoPartialFileAndSaysSo`, `testTheDownloadTagNamesTheFolderTheFileWentTo`.
 
+(2026-12-13) The tag also carries a button for one download: Pause while it runs, Resume once paused ("Paused"), Try Again after a failure; see `download-pause-retry-2026-12-13.md`.
+
 Clicking the tag (or VoiceOver's press) opens the Downloads card (`showDownloads()`), which folds the tag.
 
 With the sidebar collapsed and not slid in, the tag waits at the page card's **bottom corner on the sidebar's side** with its tail pointing at the window edge the sidebar comes from, and the slip flies there.

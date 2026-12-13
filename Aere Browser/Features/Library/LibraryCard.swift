@@ -29,6 +29,10 @@ struct LibraryActions {
     var revealDownload: (DownloadItem) -> Void = { _ in }
     var removeDownload: (DownloadItem) -> Void = { _ in }
     var cancelDownload: (DownloadItem) -> Void = { _ in }
+    /// (Decisions 2026-12-13) Pause / Resume / Try Again.
+    var pauseDownload: (DownloadItem) -> Void = { _ in }
+    var resumeDownload: (DownloadItem) -> Void = { _ in }
+    var retryDownload: (DownloadItem) -> Void = { _ in }
     /// (Tidy Downloads) Puts a renamed download's original file name back.
     var keepOriginalDownloadName: (DownloadItem) -> Void = { _ in }
     /// (2026-12-10 round 2) Reading List: open (marks it read), mark read / unread, delete (with its saved copy).
@@ -192,7 +196,7 @@ final class LibraryCard: OverlayCardView {
     private func downloadsChanged() {
         let items = downloadsProvider()
         // Read what rows show, so the observation re-runs when any of it changes.
-        let signature = items.map { "\($0.id)|\($0.displayName)|\(LibraryFormat.status(of: $0))|\($0.destination?.path ?? "")|\($0.originalFilename ?? "")" }
+        let signature = items.map { "\($0.id)|\($0.displayName)|\(LibraryFormat.status(of: $0))|\($0.canPause)\($0.canRetry)|\($0.destination?.path ?? "")|\($0.originalFilename ?? "")" }
             .joined(separator: "\n")
         guard signature != downloadsSignature else { return }
         downloadsSignature = signature
@@ -294,7 +298,17 @@ final class LibraryCard: OverlayCardView {
         let id = item.id.uuidString
         var buttons: [LibraryRowView.ButtonSpec] = []
         switch item.status {
-        case .inProgress:
+        case .inProgress, .paused:
+            // (Decisions 2026-12-13) Pause (running) / Resume (paused) beside Cancel.
+            if item.canPause {
+                buttons.append(.init(glyph: .pause, identifier: "aere.libraryPauseButton.downloads.\(id)", label: "Pause") { [weak self] in
+                    self?.actions.pauseDownload(item)
+                })
+            } else if item.status == .paused {
+                buttons.append(.init(glyph: .play, identifier: "aere.libraryResumeButton.downloads.\(id)", label: "Resume") { [weak self] in
+                    self?.actions.resumeDownload(item)
+                })
+            }
             buttons.append(.init(glyph: .close, identifier: "aere.libraryCancelButton.downloads.\(id)", label: "Cancel Download") { [weak self] in
                 self?.actions.cancelDownload(item)
             })
@@ -311,6 +325,12 @@ final class LibraryCard: OverlayCardView {
                 self?.actions.removeDownload(item)
             })
         default:
+            // (Decisions 2026-12-13) A failed download that can be asked for again offers Try Again.
+            if item.canRetry {
+                buttons.append(.init(glyph: .reload, identifier: "aere.libraryRetryButton.downloads.\(id)", label: "Try Again") { [weak self] in
+                    self?.actions.retryDownload(item)
+                })
+            }
             buttons.append(.init(glyph: .close, identifier: "aere.libraryRemoveButton.downloads.\(id)", label: "Remove from List") { [weak self] in
                 self?.actions.removeDownload(item)
             })

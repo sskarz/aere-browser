@@ -261,6 +261,7 @@ enum LibraryFormat {
         switch item.status {
         case .inProgress: item.progress < 0 ? "Downloading…" : "Downloading… \(Int((item.progress * 100).rounded())) %"
         case .finished: "Finished"
+        case .paused: item.pausedText
         case .cancelled: "Cancelled"
         case .failed: "Failed"
         }

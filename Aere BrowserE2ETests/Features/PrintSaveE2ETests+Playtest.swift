@@ -81,4 +81,33 @@ extension PrintSaveE2ETests {
         XCTAssertEqual(tag.content?.title, "Saved to \(folderName)", "Not \"Saved to Downloads\" for a file saved elsewhere")
         XCTAssertEqual(files(), ["chosen.bin"])
     }
+
+    /// (Decisions 2026-12-13) Try Again on a download saved through "Ask where to save" goes back to the folder and name
+    /// chosen in the panel, without asking again.
+    func testTryAgainKeepsTheChosenFolderAndName() async throws {
+        try freshOutputFolder()
+        _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        registerResumableDownloadRoutes()
+        let browser = try browser
+        let engine = try engine
+        let downloads = engine.downloads
+        AereSettings.shared.setAskWhereToSaveDownloads(true)
+        defer { AereSettings.shared.setAskWhereToSaveDownloads(false) }
+        answerPanels(engine) { _ in "picked.bin" }
+
+        browser.openTab(url: fixtureURL("/dl/drop.bin?name=offered.bin"))
+        let failed = await waitUntil(timeout: 15) { downloads.items.last?.status.isFailure == true }
+        XCTAssertTrue(failed)
+        let item = try XCTUnwrap(downloads.items.last)
+        XCTAssertEqual(item.destination?.deletingLastPathComponent().standardizedFileURL.path, outputFolder.standardizedFileURL.path)
+        let moved = await waitUntil(timeout: 4) { !self.files().contains("picked.bin") }
+        XCTAssertTrue(moved, "No cut-off file under the chosen name")
+        let panels = engine.savePanelRequests.count
+        downloads.retry(item)
+        let finished = await waitUntil(timeout: 20) { item.status == .finished }
+        XCTAssertTrue(finished, "\(item.status)")
+        XCTAssertEqual(engine.savePanelRequests.count, panels, "Try Again doesn't ask again")
+        XCTAssertEqual(files().filter { !$0.hasPrefix(".") }, ["picked.bin"], "Same folder, same name")
+        XCTAssertEqual(try Data(contentsOf: outputFolder.appendingPathComponent("picked.bin")), Self.resumableBody)
+    }
 }

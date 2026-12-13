@@ -686,7 +686,7 @@ final class SidebarView: FlippedDrawnView {
     @objc private func newSpaceClicked() { onNewSpace?() }
     @objc private func downloadsClicked() { onShowDownloads?() }
 
-    /// (2026-12-13) Downloads sits in the footer only while it has something to show (downloading, or finished files
+    /// (2026-12-13) Downloads sits in the footer only while it has something to show (downloading, paused, or finished files
     /// not yet seen). Laid out at once, so a download's flying slip lands on it in the same turn.
     private func refreshDownloadsShown() {
         let shown = downloadsButton.activity != .idle

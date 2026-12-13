@@ -5095,3 +5095,32 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `Features/Workspace/TodayArchiveSetting.swift`, `Workspace.archiveSweep(now:)`, `Workspace.setArchiveClock(threshold:clockStart:)`, defaults `aere.tabs.archiveClockStart`.
 - **Fix / Mitigation:** When the time gets shorter, the moment is stored; the sweep measures from `max(lastActiveAt, clockStart)`. Lengthening never moves it.
 - **Verification:** `SpacesSidebarE2ETests/testArchiveTodayTabsAfterSettingDrivesTheSweepWithoutMassArchiving`.
+
+### Download Pause / Resume / Try Again (2026-12-13, #1800–#1802)
+
+- **#1800 `WKWebView.resumeDownload(fromResumeData:)` raises an Objective-C exception (`NSInvalidArgumentException`,
+  "Invalid resume data") on data it can't read, and writes to the file the data names.** WebKit unarchives the data with
+  `NSKeyedUnarchiver` and takes `NSURLSessionResumeInfoLocalPath` as the destination; it never asks the delegate for a
+  destination again. So saved or kept resume data is read first (`DownloadCenter.resumeLocalPath`) and used only when it
+  names the download's own file; anything else starts the address again. Found while building it: the first check read
+  the archive with Foundation's `NSKeyedArchiveRootObjectKey` constant, whose value is `"root"`, while WebKit archives
+  (and reads) under the literal string `"NSKeyedArchiveRootObjectKey"`; every check failed quietly and every Resume
+  started again from 0 (the files were still whole, so only a Range-request assertion caught it). Lesson: an SDK call
+  that raises can't be guarded with `try`; validate its input yourself before calling it, especially input that was on
+  disk, and read a private format with the exact keys its writer uses, checked against a real sample.
+- **#1801 A paused or failed download's bytes sit under the real file name.** WebKit writes a download straight to its
+  destination and leaves the bytes there on `cancel(resumeData)` and on a failure with resume data, so a paused file looked
+  complete in Finder (the same trap as #59's cut-off file). Fix: at Pause / failure the bytes move to a hidden
+  `.<name>.<id>.partial` next to the destination and move back just before `resumeDownload` (whose path must match).
+  Lesson: "stopped but keepable" needs its own place on disk, not just its own status in the list.
+- **#1802 Pausing a download a second time made a file with a hole.** The resume data WebKit hands back when a download
+  that was itself resumed is cancelled counts the first part twice: after pausing at 127,803 bytes, resuming and pausing
+  again at 206,987 bytes on disk, the next resume asked for `bytes=334790-` (206,987 + 127,803) and appended it, so the
+  "finished" file was 127,803 bytes short with no error anywhere. It happens with the file left in place too (checked),
+  so it is WebKit's / CFNetwork's, not the hidden partial file's. Fix: resume data is used only from a download WebKit
+  started itself; after that the rest is asked for by Aere with `Range: bytes=<bytes on disk>-` and `If-Range: <ETag or
+  Last-Modified>` into a hidden `.rest.partial` file, added to the kept bytes when it ends (a 200 answer means the server
+  ignores ranges or the file changed: the kept bytes go and the whole file is saved). The bytes on disk are also only
+  moved once their size has stopped changing after the cancel returns. Lesson: check a resumed download byte for byte,
+  through more than one pause; a size or "finished" check passes a file with a hole.
+
