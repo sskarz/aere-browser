@@ -3,8 +3,10 @@
 //  Aere Browser
 //
 //  The vertical sidebar (AppKit): address pill, Favorites grid, Pinned section (tabs and nested folders),
-//  Today list with the New Tab row, and a footer with the profile selector, the Agent, Downloads and archive
-//  buttons, the Aere mark and the Space switcher. It sits directly on the window's paper; the web page is the card.
+//  Today list with the New Tab row, and a footer of one row: the Agent button, the Space switcher, Downloads (only
+//  while something downloads or waits to be seen) and the + menu (2026-12-13, owner: "cluttered and makes no sense":
+//  the profile pill, the Archived Tabs button and the Aere logo left it; they are in the + menu and the Command Bar).
+//  It sits directly on the window's paper; the web page is the card.
 //  The window header (traffic lights, toggle, back/forward/reload) is laid over its top by BrowserRootView.
 //
 
@@ -43,6 +45,9 @@ struct SidebarContent {
         var color: SpaceColor? = nil
         /// (2026-12-10) The Space's icon (`SpaceIcon`), drawn instead of the dot.
         var icon: String? = nil
+        /// (2026-12-13) With more than one profile, the first letter of the profile of a Space that isn't in the first
+        /// one (e.g. "W" for Work), drawn as a small badge on its dot. Nil with one profile.
+        var profileInitial: String? = nil
     }
 
     var favorites: [BrowserTabHandle] = []
@@ -89,8 +94,6 @@ final class SidebarView: FlippedDrawnView {
     /// (M16b) The broom was pressed / the cancel button while the model works.
     var onTidyTabs: (() -> Void)?
     var onCancelTidy: (() -> Void)?
-    var onShowArchive: (() -> Void)?
-    var onShowProfiles: (() -> Void)?
     var onShowDownloads: (() -> Void)?
     /// (2026-12-11) The footer's Agent button was pressed.
     var onToggleAgentPane: (() -> Void)?
@@ -113,7 +116,6 @@ final class SidebarView: FlippedDrawnView {
     let addressPill = AddressPillView()
     /// (2026-12-10) Developer mode: the port and the quick actions under the pill (hidden on other pages).
     let devModeBar = DevModeBarView()
-    let logoMark = AereBrowserMarkView()
     let favoritesGrid = FavoritesGridView()
     /// (M6) One button per enabled extension of the window's profile; hidden when there are none.
     let extensionsToolbar = ExtensionsToolbarView()
@@ -137,8 +139,9 @@ final class SidebarView: FlippedDrawnView {
     let listView = FlippedView()
     private let spaceSwitcher = NSView()
     let newSpaceButton = ScribbleIconButton(glyph: .plus, identifier: "aere.newSpaceButton", label: "New Space")
-    let archiveButton = ScribbleIconButton(glyph: .archive, identifier: "aere.archivedTabsButton", label: "Archived Tabs")
-    /// (2026-12-10) Draws this window's download activity around its arrow (`DownloadsActivityButton`).
+    /// (2026-12-10) Draws this window's download activity around its arrow (`DownloadsActivityButton`). (2026-12-13)
+    /// Shown only while its activity isn't idle (downloading, or finished files not yet seen); the + menu, the Command
+    /// Bar and the Library open Downloads at any time.
     let downloadsButton = DownloadsActivityButton()
     /// (2026-12-11) Opens / closes this window's Agent pane (as ⇧⌘A). Hidden in private windows.
     let agentButton = AgentPaneButton()
@@ -155,7 +158,8 @@ final class SidebarView: FlippedDrawnView {
     let aiButton = ScribbleIconButton(glyph: .sparkle, identifier: "aere.aiButton", label: "Summarise Page")
     private var translateOffered = false
     private var aiOffered = false
-    let profileSelector = ProfileSelectorButton()
+    /// (2026-12-13) In a private window the footer says so, where the profile pill used to (it read "Incognito").
+    let incognitoTag = ScribbleLabels.body("Incognito", size: 12, swatch: .inkSecondary)
     /// The mini-player (M5); hidden unless a tab you aren't looking at has media.
     let mediaControls = MediaControlsView()
     /// (2026-12-10) Aere's update card above the footer (and below the mini-player); hidden unless an update is on its way.
@@ -209,7 +213,8 @@ final class SidebarView: FlippedDrawnView {
     var dragPayload: ((UUID) -> (url: URL, title: String, profile: TabProfile?)?)?
 
     static let defaultWidth: CGFloat = SidebarWidth.default
-    static let footerHeight: CGFloat = 84
+    /// (2026-12-13) One row (it was two: the profile pill and tools, then the logo and the Spaces).
+    static let footerHeight: CGFloat = 40
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -244,14 +249,12 @@ final class SidebarView: FlippedDrawnView {
         tidyStatusLabel.isHidden = true
         newSpaceButton.target = self
         newSpaceButton.action = #selector(newSpaceClicked)
-        newSpaceButton.toolTip = "New Space or Profile"
-        archiveButton.target = self
-        archiveButton.action = #selector(archiveClicked)
-        archiveButton.toolTip = "Archived Tabs"
-        archiveButton.glyphColor = .inkSecondary
+        newSpaceButton.toolTip = "New Space, Profiles, Archived Tabs, Downloads"
         downloadsButton.target = self
         downloadsButton.action = #selector(downloadsClicked)
         downloadsButton.glyphColor = .inkSecondary
+        downloadsButton.isHidden = true
+        downloadsButton.onActivityChange = { [weak self] in self?.refreshDownloadsShown() }
         agentButton.target = self
         agentButton.action = #selector(agentClicked)
         readerModeButton.target = self
@@ -273,8 +276,8 @@ final class SidebarView: FlippedDrawnView {
         aiButton.setAccessibilityValue("hidden")
         addressPill.trailingInset = 25
         addressPill.onToolsVisibilityChange = { [weak self] mode in self?.setPageToolsVisible(mode) }
-        profileSelector.target = self
-        profileSelector.action = #selector(profileClicked)
+        ScribbleLabels.identify(incognitoTag, "aere.incognitoTag", label: "Incognito window")
+        incognitoTag.isHidden = true
         favoritesGrid.onSelect = { [weak self] id in self?.onSelectTab?(id) }
         favoritesGrid.onHover = { [weak self] tile in self?.onFavoriteHover?(tile) }
         favoritesGrid.menuProvider = { [weak self] id in self?.menuProvider?(.item(id)) }
@@ -289,11 +292,6 @@ final class SidebarView: FlippedDrawnView {
         scrollView.documentView = listView
         scrollView.contentView.drawsBackground = false
 
-        logoMark.mode = .still
-        logoMark.showsShadow = false
-        logoMark.identifier = NSUserInterfaceItemIdentifier("aere.logoMark")
-        logoMark.setAccessibilityIdentifier("aere.logoMark")
-
         ScribbleLabels.identify(spaceSwitcher, "aere.spaceSwitcher", label: "Spaces")
         spaceSwitcher.setAccessibilityElement(true)
         spaceSwitcher.setAccessibilityRole(.group)
@@ -303,8 +301,8 @@ final class SidebarView: FlippedDrawnView {
         [projectSection, pinnedSection, todaySection].forEach(listView.addSubview)
         projectSection.isHidden = true
         extensionsToolbar.isHidden = true
-        [addressPill, devModeBar, readerModeButton, sitePermissionsButton, translateButton, aiButton, extensionsToolbar, favoritesGrid, scrollView, profileSelector, archiveButton,
-         downloadsButton, agentButton, logoMark, spaceSwitcher, newSpaceButton, mediaControls, updateCard]
+        [addressPill, devModeBar, readerModeButton, sitePermissionsButton, translateButton, aiButton, extensionsToolbar, favoritesGrid, scrollView, incognitoTag,
+         downloadsButton, agentButton, spaceSwitcher, newSpaceButton, mediaControls, updateCard]
             .forEach(addSubview)
         mediaControls.isHidden = true
         addSubview(dropIndicator)
@@ -563,8 +561,7 @@ final class SidebarView: FlippedDrawnView {
         let goneStaples = syncStapleViews()
 
         setSpaces(content.spaces, current: content.currentSpaceID)
-        profileSelector.configure(name: content.profileName, isIncognito: content.isIncognito)
-        archiveButton.isHidden = content.isIncognito
+        incognitoTag.isHidden = !content.isIncognito
         agentButton.isHidden = content.isIncognito
         newSpaceButton.isHidden = content.isIncognito
         newFolderButton.isEnabled = true
@@ -687,9 +684,16 @@ final class SidebarView: FlippedDrawnView {
     }
 
     @objc private func newSpaceClicked() { onNewSpace?() }
-    @objc private func archiveClicked() { onShowArchive?() }
-    @objc private func profileClicked() { onShowProfiles?() }
     @objc private func downloadsClicked() { onShowDownloads?() }
+
+    /// (2026-12-13) Downloads sits in the footer only while it has something to show (downloading, or finished files
+    /// not yet seen). Laid out at once, so a download's flying slip lands on it in the same turn.
+    private func refreshDownloadsShown() {
+        let shown = downloadsButton.activity != .idle
+        guard downloadsButton.isHidden == shown else { return }
+        downloadsButton.isHidden = !shown
+        needsLayout = true
+    }
     @objc private func agentClicked() { onToggleAgentPane?() }
     @objc private func readerClicked() { onReader?() }
     @objc private func siteSettingsClicked() { onSiteSettings?() }
@@ -783,21 +787,26 @@ final class SidebarView: FlippedDrawnView {
         favoritesGrid.frame = NSRect(x: inset, y: extensionsToolbar.frame.maxY + (gridHeight > 0 ? 12 : 0), width: innerWidth,
                                      height: gridHeight)
 
-        // Footer: profile selector, then Agent, Downloads and Archive above; logo, Space dots and "+" below.
+        // (2026-12-13) Footer, one row: Agent (or "Incognito"), the Space icons, Downloads (while active) and "+".
+        // The Spaces are centred between the Agent button and Downloads' place, which is kept even while Downloads is
+        // hidden, so they don't jump when a download starts.
         let footerY = h - Self.footerHeight - 4
-        profileSelector.frame = NSRect(x: inset, y: footerY + 4, width: min(150, innerWidth - 104), height: 28)
-        archiveButton.frame = NSRect(x: w - inset - 28, y: footerY + 4, width: 28, height: 28)
-        downloadsButton.frame = archiveButton.frame.offsetBy(dx: -32, dy: 0)
-        agentButton.frame = downloadsButton.frame.offsetBy(dx: -32, dy: 0)
-        let bottomRowY = footerY + 44
-        logoMark.frame = NSRect(x: inset + 2, y: bottomRowY + 1, width: 38, height: 28)
+        let rowY = footerY + (Self.footerHeight - 30) / 2
         let plusSize: CGFloat = 28
-        newSpaceButton.frame = NSRect(x: w - inset - plusSize, y: bottomRowY + 1, width: plusSize, height: plusSize)
-        let available = newSpaceButton.frame.minX - logoMark.frame.maxX - 8
+        newSpaceButton.frame = NSRect(x: w - inset - plusSize, y: rowY + 1, width: plusSize, height: plusSize)
+        downloadsButton.frame = newSpaceButton.frame.offsetBy(dx: -30, dy: 0)
+        agentButton.frame = NSRect(x: inset, y: rowY + 1, width: 34, height: 28)
+        let tagSize = incognitoTag.fittingSize
+        incognitoTag.frame = NSRect(x: inset + 4, y: rowY + (30 - tagSize.height) / 2, width: tagSize.width,
+                                    height: tagSize.height)
+        let leading = !agentButton.isHidden ? agentButton.frame.maxX + 4
+            : (!incognitoTag.isHidden ? incognitoTag.frame.maxX + 8 : inset)
+        let trailing = downloadsButton.frame.minX - 4
+        let available = max(0, trailing - leading)
         let count = CGFloat(max(1, spaceDots.count))
         let dotSize = min(30, max(10, floor(available / count)))
         let dotsWidth = CGFloat(spaceDots.count) * dotSize
-        spaceSwitcher.frame = NSRect(x: newSpaceButton.frame.minX - 2 - dotsWidth, y: bottomRowY, width: dotsWidth, height: 30)
+        spaceSwitcher.frame = NSRect(x: leading + max(0, (available - dotsWidth) / 2), y: rowY, width: dotsWidth, height: 30)
         for (index, dot) in spaceDots.enumerated() {
             dot.frame = NSRect(x: CGFloat(index) * dotSize, y: (30 - dotSize) / 2, width: dotSize, height: dotSize)
         }

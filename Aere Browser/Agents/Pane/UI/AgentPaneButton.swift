@@ -3,13 +3,13 @@
 //  Aere Browser
 //
 //  (2026-12-11, owner: "there is no button that is obvious to me on how to spawn the ai agent stuff") The sidebar
-//  footer's Agent button (`aere.agentPaneButton`): a hand-drawn pen nib with a red-inked tip (2026-12-12, it replaced a
-//  speech bubble with a sparkle; the same nib is the agent's cursor in the page), beside Downloads and
-//  Archived Tabs. A click does what ⇧⌘A does. While the pane is open a red hand-drawn underline sits under it
-//  (accessibility value "open" / "closed").
+//  footer's Agent button (`aere.agentPaneButton`), at the left end of the footer's one row: Aere's "Ink tap" mark, a
+//  dot and the red wavy stroke it starts (2026-12-13 footer redesign; before that a pen nib, which stays as the
+//  agent's cursor in the page). A click does what ⇧⌘A does. While the pane is open a red hand-drawn underline sits
+//  under it (accessibility value "open" / "closed").
 //
 //  Until the pane has been opened once (`aere.agentPane.everOpened`), the button says hello once per launch, in the
-//  first window that shows it: the nib boils (its scribble is redrawn with a new seed a few times a second) and pops, for about
+//  first window that shows it: the mark boils (its scribble is redrawn with a new seed a few times a second) and pops, for about
 //  two seconds, then it goes still. Reduce Motion and the XCTest host never start it.
 //
 
@@ -99,7 +99,7 @@ final class AgentPaneButton: ScribbleIconButton {
         needsDisplay = true
     }
 
-    /// The nib's red tip, in the same box the glyph is drawn in (`ScribbleIconButton.draw`).
+    /// The mark's red stroke, in the same box the glyph is drawn in (`ScribbleIconButton.draw`).
     private func inkTip(_ ctx: CGContext) {
         let sink: CGFloat = isHighlighted ? 1 : 0
         let box = bounds.insetBy(dx: Self.glyphInset, dy: Self.glyphInset).offsetBy(dx: sink, dy: sink)
@@ -112,7 +112,7 @@ final class AgentPaneButton: ScribbleIconButton {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return super.draw(dirtyRect) }
         if let helloTimer, helloTimer.isValid {
-            // The nib pops: the whole glyph swells a little and settles (scale about the centre).
+            // The mark pops: the whole glyph swells a little and settles (scale about the centre).
             let t = CACurrentMediaTime() - helloStart
             let wave = sin(min(1, t / Self.helloDuration) * .pi * 3) * (1 - t / Self.helloDuration)
             let scale = 1 + 0.12 * CGFloat(max(0, wave))
