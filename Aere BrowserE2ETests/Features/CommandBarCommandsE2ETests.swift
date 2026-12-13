@@ -83,6 +83,23 @@ final class CommandBarCommandsE2ETests: AereE2ETestCase {
         XCTAssertTrue(list.contains { $0.kind == .search }, describe(list))
     }
 
+    /// (Review) With an Ask provider set, the Ask row sits between the commands and the open tabs; it still never
+    /// costs a matching open tab (or the search row) its place: one more command gives way instead.
+    func testCommandsNeverPushMatchingTabsOffWithTheAskRow() {
+        for typed in ["re", "s", "ca", "ne"] {
+            let tabs = (1...3).map { CommandBarSuggestion.Entry(id: UUID(), kind: .tab, title: "\(typed) page \($0)",
+                                                               url: URL(string: "https://tab\($0).test/")) }
+            let ask = AskAIDestination(providerName: "Fixture AI", url: URL(string: "https://ask.test/")!,
+                                       question: typed, needsPaste: true)
+            let list = CommandBarSuggestion.suggestions(for: typed, entries: tabs, spaces: [], history: [],
+                                                        searchTemplate: Self.template, commands: AppCommand.allCases,
+                                                        askDestination: ask)
+            XCTAssertLessThanOrEqual(list.count, CommandBarSuggestion.maxRows, describe(list))
+            XCTAssertTrue(list.contains { $0.kind == .search }, "\(typed): \(describe(list))")
+            XCTAssertEqual(list.filter { $0.kind == .tab }.count, 3, "\(typed): \(describe(list))")
+        }
+    }
+
     // MARK: Typed for real
 
     func searchedFor(_ tab: BrowserTabHandle) -> String? {

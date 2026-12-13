@@ -257,11 +257,12 @@ struct CommandBarSuggestion: Equatable {
         } ?? results.count
         // (Play-test 2026-12-12) Commands never push the address, the web search or a matching open tab off the card
         // (text matching nine commands used to show only commands): the lowest-ranked command rows give way first.
+        // (Review) Counted by position: whatever sits between (Ask AI, leading answers) also needs its slot.
         var lead = Array(results[..<tailStart])
-        let kept = lead.filter { [.address, .search, .tab].contains($0.kind) }.count
-        while lead.count > maxRows, lead.filter({ $0.kind == .command }).count > max(0, maxRows - kept),
-              let last = lead.lastIndex(where: { $0.kind == .command }) {
-            lead.remove(at: last)
+        while lead.count > maxRows,
+              let lastKept = lead.lastIndex(where: { [.address, .search, .tab].contains($0.kind) }), lastKept >= maxRows,
+              let cut = lead[..<lastKept].lastIndex(where: { $0.kind == .command }) {
+            lead.remove(at: cut)
         }
         let head = Array(lead.prefix(maxRows))
         let tail = Array(results[tailStart...])

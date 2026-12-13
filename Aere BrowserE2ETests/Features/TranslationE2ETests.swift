@@ -987,7 +987,10 @@ final class TranslationE2ETests: AereE2ETestCase {
                     // (Play-test 2026-12-12) The search row always keeps its place, so a prefix that fills the card with
                     // higher-ranked commands ("re") may leave a later one off; it is found by typing one more letter.
                     let list = found(prefix)
-                    if !list.contains(command), list.count < CommandBarSuggestion.maxRows - 1 {
+                    let others = CommandBarSuggestion.suggestions(for: prefix, entries: [], spaces: [], history: [],
+                                                                  searchTemplate: "https://example.test/?q=%s",
+                                                                  commands: AppCommand.allCases).count - list.count
+                    if !list.contains(command), list.count < CommandBarSuggestion.maxRows - others {
                         missing.append("\(command.rawValue) ← \"\(prefix)\"")
                     }
                 }
