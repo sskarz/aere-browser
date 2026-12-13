@@ -175,8 +175,18 @@ final class AgentPaneView: ScribbleDrawnView {
     let chooserNote = AgentPaneRowView.label("Its pages show up as tabs in your sidebar. It asks before anything risky.",
                                              font: AereTheme.nsBodyFont(size: 11.5), swatch: .inkSecondary, selectable: false)
     private(set) var chooserButtons: [(choice: AgentPaneAgentChoice, button: ScribbleNSButton, reason: NSTextField?)] = []
-    /// (2026-12-12) Each agent's hand-drawn logo, left of its button.
-    private var chooserLogos: [AgentPaneAgentKind: AgentBrandLogoView] = [:]
+    /// (2026-12-13, design B) The big card for the agent used last ("Keep going" / "New chat"); hidden when there is none.
+    let chooserHero = AgentPaneChooserHero(frame: .zero)
+    /// "OR SWITCH AGENT", above the rows when the big card shows.
+    let chooserSwitchCaption = AgentPaneRowView.label("OR SWITCH AGENT", font: AereTheme.nsBodyFont(size: 10.5, weight: .heavy),
+                                                      swatch: .inkSecondary, selectable: false)
+    /// Under the rows when an agent can be installed: Aere sets it up.
+    let chooserFootnote = AgentPaneRowView.label("Aere sets up missing agents for you. One time, no password needed.",
+                                                 font: AereTheme.nsBodyFont(size: 11), swatch: .inkSecondary, selectable: false)
+    /// Every agent but the one on the big card, one row each.
+    private(set) var chooserRows: [AgentPaneChooserRow] = []
+    /// "Keep going" (the big card's resume button).
+    var resumeLastButton: ScribbleNSButton { chooserHero.resumeButton }
     let transcript = AgentPaneTranscriptView(frame: .zero)
     let empty = AgentPaneEmptyView(frame: .zero)
     let plan = AgentPanePlanView(frame: .zero)
@@ -248,7 +258,10 @@ final class AgentPaneView: ScribbleDrawnView {
         turnOnButton.refusesFirstResponder = true
         ScribbleLabels.identify(turnOnButton, "aere.agentPane.turnOn", label: "Turn on Agents")
         ScribbleLabels.identify(chooser, "aere.agentPane.chooser", label: "Choose an agent")
-        [chooserTitle, chooserNote].forEach(chooser.addSubview)
+        [chooserTitle, chooserNote, chooserHero, chooserSwitchCaption, chooserFootnote].forEach(chooser.addSubview)
+        chooserHero.isHidden = true
+        chooserSwitchCaption.isHidden = true
+        chooserFootnote.isHidden = true
         menuShield.onClick = { [weak self] in self?.closeMenu() }
 
         [headerLogo, titleLabel, statusLabel, historyButton, placementButton, newChatButton, closeButton, unavailableLabel, turnOnButton,
@@ -263,48 +276,69 @@ final class AgentPaneView: ScribbleDrawnView {
 
     // MARK: Content
 
-    func setChoices(_ choices: [AgentPaneAgentChoice], target: AnyObject, action: Selector) {
-        chooserButtons.forEach { $0.button.removeFromSuperview(); $0.reason?.removeFromSuperview() }
-        chooserLogos.values.forEach { $0.removeFromSuperview() }
-        chooserLogos = [:]
-        chooserButtons = choices.map { choice in
-            let logo = AgentBrandLogoView(logo: AgentBrandLogo.forAgent(choice.kind.rawValue), size: 26)
-            ScribbleLabels.identify(logo, "aere.agentPane.agentLogo.\(choice.kind.rawValue)")
-            chooser.addSubview(logo)
-            chooserLogos[choice.kind] = logo
-            let button = ScribbleNSButton(frame: .zero)
-            button.title = choice.displayName
-            button.style = choice.isAvailable ? .primary : .secondary
-            // (Agent setup) An agent that one press sets up stays pressable.
-            button.isEnabled = choice.isAvailable || choice.needsSetup
-            button.seed = AereTheme.seed(for: "aere.agentPane.agent.\(choice.kind.rawValue)")
-            button.refusesFirstResponder = true
-            button.target = target
-            button.action = action
-            ScribbleLabels.identify(button, "aere.agentPane.agent.\(choice.kind.rawValue)", label: choice.displayName)
-            button.setAccessibilityValue(choice.isAvailable ? "available" : (choice.needsSetup ? "needsSetup" : "unavailable"))
-            chooser.addSubview(button)
-            var reason: NSTextField?
-            if !choice.isAvailable {
-                let field = AgentPaneRowView.label(choice.unavailableReason ?? "Not available", font: AereTheme.nsBodyFont(size: 11),
-                                                   swatch: .inkSecondary, selectable: false)
-                ScribbleLabels.identify(field, "aere.agentPane.agentReason.\(choice.kind.rawValue)", label: field.stringValue)
-                chooser.addSubview(field)
-                reason = field
-            }
-            return (choice, button, reason)
+    /// Shows the chooser: a big card for `last` (when its agent is ready), then a row for every other agent.
+    /// `signedOut`: agents that last failed to start because they weren't signed in.
+    func setChoices(_ choices: [AgentPaneAgentChoice], last: AgentPaneChooserLast? = nil,
+                    signedOut: Set<AgentPaneAgentKind> = [], target: AnyObject, action: Selector, resumeAction: Selector? = nil) {
+        chooserRows.forEach { $0.removeFromSuperview() }
+        chooserRows = []
+        var entries: [(choice: AgentPaneAgentChoice, button: ScribbleNSButton, reason: NSTextField?)] = []
+        let heroChoice = last.flatMap { last in choices.first { $0.kind == last.kind && $0.isAvailable } }
+        if let last, let heroChoice {
+            chooserHero.show(last, choice: heroChoice, signedOut: signedOut.contains(last.kind))
+            chooserHero.newChatButton.target = target
+            chooserHero.newChatButton.action = action
+            chooserHero.resumeButton.target = target
+            chooserHero.resumeButton.action = resumeAction
+            if resumeAction == nil { chooserHero.resumeButton.isHidden = true }
+            chooserHero.isHidden = false
+            let reason: NSTextField? = signedOut.contains(last.kind) ? chooserHero.detailLabel : nil
+            entries.append((heroChoice, chooserHero.newChatButton, reason))
+        } else {
+            chooserHero.isHidden = true
         }
+        for choice in choices where choice.kind != heroChoice?.kind {
+            let row = AgentPaneChooserRow(choice: choice, signedOut: signedOut.contains(choice.kind))
+            row.refusesFirstResponder = true
+            row.target = target
+            row.action = action
+            ScribbleLabels.identify(row, "aere.agentPane.agent.\(choice.kind.rawValue)", label: choice.displayName)
+            row.setAccessibilityValue(choice.isAvailable ? "available" : (choice.needsSetup ? "needsSetup" : "unavailable"))
+            if row.showsReason {
+                ScribbleLabels.identify(row.statusLabel, "aere.agentPane.agentReason.\(choice.kind.rawValue)", label: row.statusLabel.stringValue)
+            }
+            chooser.addSubview(row)
+            chooserRows.append(row)
+            entries.append((choice, row, row.showsReason ? row.statusLabel : nil))
+        }
+        chooserButtons = entries
+        let showsHero = !chooserHero.isHidden
+        chooserTitle.isHidden = showsHero
+        chooserNote.isHidden = showsHero
+        chooserSwitchCaption.isHidden = !showsHero || chooserRows.isEmpty
+        chooserFootnote.isHidden = !choices.contains { $0.setupInstallsAgent && !$0.isAvailable }
         needsLayout = true
     }
 
-    /// (Agent setup) Replaces the line under `kind`'s button ("Setting up…", or why the setup failed) and enables or
-    /// disables the button.
+    /// (Agent setup) Replaces the status line of `kind`'s row ("Setting up…", or why the setup failed) and enables or
+    /// disables its button.
     func setChoiceNote(_ kind: AgentPaneAgentKind, _ text: String, buttonEnabled: Bool) {
         guard let entry = chooserButtons.first(where: { $0.choice.kind == kind }) else { return }
-        entry.button.isEnabled = buttonEnabled
-        if let reason = entry.reason {
-            reason.stringValue = text
-            reason.setAccessibilityLabel(text)
+        if let row = entry.button as? AgentPaneChooserRow {
+            row.setNote(text, enabled: buttonEnabled)
+            ScribbleLabels.identify(row.statusLabel, "aere.agentPane.agentReason.\(kind.rawValue)", label: text)
+            if entry.reason == nil, let index = chooserButtons.firstIndex(where: { $0.choice.kind == kind }) {
+                chooserButtons[index].reason = row.statusLabel
+            }
+        } else {
+            entry.button.isEnabled = buttonEnabled
+            chooserHero.detailLabel.stringValue = text
+            chooserHero.detailLabel.setAccessibilityLabel(text)
+            ScribbleLabels.identify(chooserHero.detailLabel, "aere.agentPane.agentReason.\(kind.rawValue)", label: text)
+            if entry.reason == nil, let index = chooserButtons.firstIndex(where: { $0.choice.kind == kind }) {
+                chooserButtons[index].reason = chooserHero.detailLabel
+            }
+            chooserHero.needsLayout = true
         }
         needsLayout = true
     }
@@ -496,16 +530,24 @@ final class AgentPaneView: ScribbleDrawnView {
             cy += th + 2
             let nh = AgentPaneRowView.textHeight(chooserNote, width: textWidth)
             chooserNote.frame = NSRect(x: 6, y: cy, width: textWidth, height: nh)
-            cy += nh + 14
-            for (choice, button, reason) in chooserButtons {
-                chooserLogos[choice.kind]?.frame = NSRect(x: 6, y: cy + 3, width: 26, height: 26)
-                button.frame = NSRect(x: 40, y: cy, width: middle.width - 46, height: 34)
-                cy += 38
-                if let reason {
-                    let h = AgentPaneRowView.textHeight(reason, width: middle.width - 56)
-                    reason.frame = NSRect(x: 46, y: cy - 2, width: middle.width - 56, height: h)
-                    cy += h + 8
-                }
+            if !chooserTitle.isHidden { cy += nh + 14 } else { cy = 10 }
+            if !chooserHero.isHidden {
+                let hh = chooserHero.height(for: textWidth)
+                chooserHero.frame = NSRect(x: 6, y: cy, width: textWidth, height: hh)
+                cy += hh + 18
+            }
+            if !chooserSwitchCaption.isHidden {
+                chooserSwitchCaption.frame = NSRect(x: 6, y: cy, width: textWidth, height: 14)
+                cy += 14 + 10
+            }
+            for row in chooserRows {
+                let rh = row.height(for: textWidth)
+                row.frame = NSRect(x: 6, y: cy, width: textWidth, height: rh)
+                cy += rh + 10
+            }
+            if !chooserFootnote.isHidden {
+                let fh = AgentPaneRowView.textHeight(chooserFootnote, width: textWidth)
+                chooserFootnote.frame = NSRect(x: 6, y: cy + 6, width: textWidth, height: fh)
             }
         }
         if popUpMenu != nil {
