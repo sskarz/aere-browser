@@ -800,10 +800,10 @@ final class AgentPaneController {
                                       isSelected: chat === self.chat, detail: details.isEmpty ? nil : details.joined(separator: " · "))
     }
 
-    /// The strip shows once there is a second chat, or a chat and the picker for another.
+    /// The strip shows whenever the window has a chat (its × is how a chat ends; New Chat keeps it going).
     private func refreshStrip() {
         guard let pane = view else { return }
-        let shows = AereSettings.shared.agentsEnabled && (chats.count >= 2 || (!chats.isEmpty && chat == nil))
+        let shows = AereSettings.shared.agentsEnabled && !chats.isEmpty
         pane.showsChatStrip = shows
         if shows { pane.chatStrip.show(chats.map(chipModel)) }
     }

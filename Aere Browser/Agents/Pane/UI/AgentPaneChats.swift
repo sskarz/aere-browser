@@ -7,7 +7,7 @@
 //
 //    • `AgentPaneChatStrip` under the header: one chip per chat in this window (agent logo, the chat's name, a status
 //      mark), the chat on screen drawn as a card with its own ×, and "+N more" when they don't fit (it opens
-//      "Chats in this window"). Shown once there is a second chat, or a chat and the picker for a new one.
+//      "Chats in this window"). Shown whenever the window has a chat.
 //    • `AgentPaneWorkplacePicker` at the top of the agent picker: "Work in" a folder (recent ones, Choose a folder…,
 //      No folder) and, for a git project, "Its own copy" or "In this folder".
 //    • `AgentPaneChatStatus`: the one vocabulary for a chat's state (the chip's mark, the menu's line, the tests'
