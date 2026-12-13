@@ -57,6 +57,12 @@ final class WebContentServices: WebContentConfigurator {
     /// (Page speed) The site-hiding shards left off each web view (by its content controller) at its last attach, so a
     /// commit on another site than the one decided for (a redirect WebKit didn't ask about) attaches them again.
     private let siteHidingSkips = NSMapTable<WKUserContentController, NSSet>.weakToStrongObjects()
+    /// The base list and filter shards `applyBlocking` attached to each controller (other lists, like an agent session's
+    /// strict-mode list, are never in it and never removed here).
+    private let attachedRuleLists = NSMapTable<WKUserContentController, NSArray>.weakToStrongObjects()
+    /// `applyBlocking` calls that changed a controller's lists, and ones that found nothing to change (tests).
+    private(set) var ruleListChanges = 0
+    private(set) var unchangedRuleListApplies = 0
     /// The FilterListManager plan version that is compiled and active (0 = none).
     private(set) var activeFilterPlanVersion = 0
     /// Why the newest filter lists aren't active (the previous ones stay), nil when they are.
@@ -266,18 +272,38 @@ final class WebContentServices: WebContentConfigurator {
         return workspace.contentBlocking.isEnabled(inSpace: tab.spaceID)
     }
 
+    /// (2026-12-13, sites that stopped loading) Changes a controller's rule lists only where they differ from what is
+    /// attached. It used to take every list off and put them all back on each main-frame navigation decision (server
+    /// redirects included, e.g. claude.ai → /login, x.com → /home), so WebKit's network and web content processes swapped
+    /// 140 000+ rules in the middle of a page's own load. Each list is evaluated on its own (an `ignore-previous-rules`
+    /// only reaches rules of its own list), so the order they were added in doesn't matter and a diff is safe.
     private func applyBlocking(to controller: WKUserContentController, for tab: WebKitTab, topURL: URL? = nil) {
-        controller.removeAllContentRuleLists()
-        // (M18) An agent-controlled tab's strict-mode list is re-added after every rebuild, whichever way it ends.
+        // (M18) An agent-controlled tab's strict-mode list is (re-)added on every call, whether or not Aere's own lists
+        // change: a new web view (a woken tab) gets it even when it has no blocking lists. Adding it again is a no-op.
         defer { if tab.isAgentControlled { AgentNavigationHooks.contentRuleListsDidReset?(tab, controller) } }
-        guard isBlockingEnabled(for: tab), let list = profileLists[tab.profile.id] ?? sharedList else {
+        var wanted: [WKContentRuleList] = []
+        var skipped: Set<String>?
+        if isBlockingEnabled(for: tab), let list = profileLists[tab.profile.id] ?? sharedList {
+            let result = filterLists.blockingLists(for: tab, topURL: topURL ?? tab.webView?.url ?? tab.state.url,
+                                                   baseList: list, filterShards: sharedFilterLists,
+                                                   filterShardHashes: sharedFilterHashes)
+            wanted = result.lists
+            skipped = result.skipped
+        }
+        if let skipped { siteHidingSkips.setObject(skipped as NSSet, forKey: controller) } else {
             siteHidingSkips.removeObject(forKey: controller)
+        }
+        let attached = (attachedRuleLists.object(forKey: controller) as? [WKContentRuleList]) ?? []
+        let wantedIDs = Set(wanted.map(\.identifier))
+        let attachedIDs = Set(attached.map(\.identifier))
+        guard wantedIDs != attachedIDs || attached.count != wanted.count else {
+            unchangedRuleListApplies += 1
             return
         }
-        let skipped = filterLists.applyBlocking(to: controller, for: tab, topURL: topURL ?? tab.webView?.url ?? tab.state.url,
-                                                baseList: list, filterShards: sharedFilterLists,
-                                                filterShardHashes: sharedFilterHashes)
-        siteHidingSkips.setObject(skipped as NSSet, forKey: controller)
+        for list in attached where !wantedIDs.contains(list.identifier) { controller.remove(list) }
+        for list in wanted where !attachedIDs.contains(list.identifier) { controller.add(list) }
+        attachedRuleLists.setObject(wanted as NSArray, forKey: controller)
+        ruleListChanges += 1
     }
 
     /// (M9) The rule that switches the filter lists off on a profile's sites with blocking off (shards are compiled
