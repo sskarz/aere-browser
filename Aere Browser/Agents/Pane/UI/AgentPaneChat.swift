@@ -1182,7 +1182,7 @@ final class AgentPaneChat {
         cancelRest()
         guard canRest, permissionQueue.isEmpty, Self.restAfter > 0 else { return }
         restTimer = Timer.scheduledTimer(withTimeInterval: Self.restAfter, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated { self?.rest() }
+            MainActor.assumeIsolated { _ = self?.rest() }
         }
     }
 

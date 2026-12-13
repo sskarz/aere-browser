@@ -1,0 +1,77 @@
+# Several agent chats, in real folders (Project Spaces, step 1)
+
+2026-12-13. Sanskar picked direction B, "Project Spaces", for multi-agent work in Aere (research canvas: options A/B/C).
+B is built in three steps; this is **step 1**: the pane holds several chats at once, each works in a real folder (or
+its own copy of a git project), at most a few run at once, and idle chats rest. Step 2 (a Space with a folder, the
+threads in its sidebar, an inbox, `@agent` from the Command Bar) and step 3 (the Lead's MCP tools and skill, "Hand
+to…") come later and build on the pieces here.
+
+Rules this follows (owner): Aere provides only UI, skill and MCP and never changes how a harness behaves; no model
+names in code; plain-language settings; anything missing is set up for the person without a password.
+
+## What people see
+
+- **Chat strip** under the pane's header (`AgentPaneChatStrip`): one chip per chat in this window, with the agent's
+  logo, the chat's name (its first message), and a mark: a red dot while it works, a red `!` when it needs you, `…`
+  while its message waits for a slot, `z` while it rests, `×` when it stopped. The chat on screen is drawn as a card
+  with its own × (ends that chat). Chips that don't fit fold into "+N more", which opens "Chats in this window"
+  with each chat's state ("Working · 6 min", "Needs you · Run npm test", "Waiting for a free slot (2nd in line)",
+  "Resting · opens again when you pick it").
+- **New Chat** opens the picker for another chat; the chat on screen goes on in the strip (an empty chat that isn't
+  doing anything ends, as before). A window holds 8 chats at most.
+- **Work in** at the top of the picker (`AgentPaneWorkplacePicker`): a folder button (recent folders, "Choose a
+  folder…", "No folder"). For a git project, two choices: **Its own copy** (default) or **In this folder**. A plain
+  folder: the chat works in it. Without Apple's developer tools (no git), a git project can only be worked in
+  directly, and the picker offers Apple's own installer (`xcode-select --install`, no password). The last folder and
+  choice are remembered (`aere.agentPane.workFolder`, `.workMode`, `.recentFolders`: paths only).
+- **The folder line** under the strip ("aere-browser · own copy · aere/claude-code-3f2a"); a click shows the folder in
+  Finder.
+- **The pane's ×, ⇧⌘A and the chat tab's ×** put the pane away: chats that were talked in go on (and rest when idle);
+  empty ones end. Closing the window, switching Agents off, or `close(animated:)` ends every chat.
+- **Settings ▸ AI Agents ▸ Agent chat pane ▸ "Agents working at once"**: Automatic (by this Mac's memory) or 1–8.
+
+## How it works
+
+- `AgentChatWorkplace` (Agents/Pane/Chats): `none` (a fresh empty temporary folder, as before), `sameFolder(url)`, or
+  `ownCopy` (project folder, copy, branch, base commit). It only decides the agent's working folder: the process's
+  current directory and the folder in ACP `session/new` / codex `thread/start`. **Aere offers no file-system
+  capability for it** (`AgentPaneLauncher` makes the client with `projectFolder: nil`), so the agent reads and writes
+  with its own tools, exactly as in Terminal.
+- `AgentWorktrees`: `git worktree add -b aere/<agent>-<4 hex> <copy> HEAD` into `~/.aere/copies/<project>-<hash>/`
+  (`~/.aere-dev/` for Dev builds). Outside the project, and without spaces in the path (Application Support has one,
+  which trips some build tools). Git is Homebrew's when present, else Apple's once `xcode-select -p` finds the tools,
+  run with `GIT_TERMINAL_PROMPT=0`. When a chat ends: nothing changed → the copy and its branch go; commits only →
+  the copy goes, the branch stays (a notice names it); uncommitted changes → the chat strip's × asks "Keep this chat's
+  copy?" (Keep / Delete), every other end keeps it and says where. Only folders under the copies folder are ever
+  removed.
+- `AgentRunSlots` (app-wide): a turn takes a slot while it runs; a message sent with every slot taken waits
+  (`AgentPaneChat.Phase.waiting`) and starts, oldest first, when one frees. Automatic limit: 2 below 16 GB, 3 on 16 GB,
+  4 on 24 GB, 6 on 32 GB+. While macOS reports memory pressure (a `DispatchSource` memory-pressure watcher that exists
+  only while a chat is open) no new turn starts; a running one is never stopped. Stop takes a waiting message back.
+- **Resting** (`AgentPaneChat.rest()` / `wake()`): a ready chat idle for 10 minutes (`restAfter`) closes its agent's
+  program and MCP key; its transcript, browser session and agent tabs stay. Only agents that reopen sessions
+  (`canLoadSessions`), and only once the session is on the agent's disk (Claude Code and Codex write it with the first
+  prompt; until then the chat stays running). A message, or picking the chat in the strip, starts the program again
+  and reopens the session with ACP `session/load` / codex `thread/resume`; the replayed transcript is dropped (the chat
+  shows it already) and the chat's own picks (model, mode…) are set again. Events of a closed client are never
+  handled (a client generation number).
+- Memory per chat: the chip's tooltip shows "Uses about 180 MB" (the agent program's process group, from
+  `proc_pid_rusage`'s physical footprint; the pane starts each agent in its own group, so builds it runs count).
+
+## Fitting steps 2 and 3
+
+- A Project Space attaches a folder to a Space: its threads are chats whose `AgentChatWorkplace` comes from the Space
+  instead of the picker. Nothing in `Agents/Pane/Chats/` knows about windows or the pane.
+- The Lead's tools (step 3) start and message chats: `AgentPaneController.startChat(_:workplace:)` and
+  `AgentPaneChat.send` are the entry points, and `AgentRunSlots` already bounds what they can start.
+
+## Tests
+
+`AgentPaneE2ETests+SeveralChats.swift`: several chats side by side (strip, switching, a background chat working,
+the chat ×, the 8-chat cap), "+N more", the pane's × keeping talked-in chats, the run limit (waiting, starting when a
+slot frees, Stop on a waiting message, memory pressure), the automatic limit and Settings row, resting and waking (no
+rest before the first message, the transcript not replayed twice, a fresh key for the same session, waking from the
+strip), Work in a plain folder (menu, remembered, recent, gone folders), its own copy on a real git project
+(worktree, branch, removal when unused, kept with changes, commits kept on the branch), and no git (Apple's installer
+offered). Verified with fakes for the agents and the real `git`; the real-agent path (Claude Code in a copy) is listed
+in the PR.
