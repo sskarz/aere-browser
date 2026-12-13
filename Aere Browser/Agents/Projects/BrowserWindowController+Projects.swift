@@ -399,8 +399,10 @@ extension BrowserWindowController {
                     self.openAgentPaneForProject()
                 }
                 let (place, notice) = await ProjectSpaces.workplaceSaying(for: folder)
-                if let notice { self.rootView.pageNotice.show(notice, kind: .saved) }
-                pane.startChat(choice, workplace: place, project: AgentProjectStart(spaceID: space.id, firstMessage: first))
+                if pane.startChat(choice, workplace: place, project: AgentProjectStart(spaceID: space.id, firstMessage: first)) != nil,
+                   let notice {
+                    self.rootView.pageNotice.show(notice, kind: .saved)
+                }
             } else {
                 if !pane.isOpen { pane.open(animated: true) }
                 // (Review) The picker's folder, once it knows whether it's a git project (else an own copy could
@@ -522,6 +524,7 @@ extension BrowserWindowController {
             guard let note = await self.askForHandOffNote(Self.handOffNote(for: chat), to: choice, privacy: privacy) else { return }
             ProjectSpaces.noteToldAboutHandOff(spaceID)
             var place: AgentChatWorkplace
+            var notice: String?
             // (Review) A thread that ended meanwhile may be having its copy removed: start from the project instead.
             let sourceLives = ProjectSpaces.controller(of: chat) != nil
             if let folder = source.workingFolder, AgentWorkplaceMemory.isFolder(folder.path), sourceLives || source.mode != .ownCopy {
@@ -529,7 +532,7 @@ extension BrowserWindowController {
             } else if let folder = self.workspace.space(spaceID)?.projectFolder {
                 let found = await ProjectSpaces.workplaceSaying(for: folder)
                 place = found.place
-                if let notice = found.notice { self.rootView.pageNotice.show(notice, kind: .saved) }
+                notice = found.notice
             } else {
                 place = .none
             }
@@ -540,7 +543,9 @@ extension BrowserWindowController {
             guard !self.isClosingWindow else { return }
             let owner = ProjectSpaces.controller(of: chat).flatMap { $0.browser.map { !$0.isClosingWindow } == true ? $0 : nil }
                 ?? self.agentPaneController
-            owner.startChat(choice, workplace: place, project: start, shows: true)
+            if owner.startChat(choice, workplace: place, project: start, shows: true) != nil, let notice {
+                owner.browser?.rootView.pageNotice.show(notice, kind: .saved)  // in the window the thread starts in
+            }
         }
     }
 

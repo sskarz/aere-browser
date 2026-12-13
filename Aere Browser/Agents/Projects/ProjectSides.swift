@@ -29,8 +29,9 @@ enum ProjectSide: String {
 
 @MainActor
 enum ProjectSides {
-    /// [Space id: "tabs" / "agents"]. A Space becoming a project is set to Agents; one with no entry (a project made
-    /// before the switch existed) shows Tabs, so an update never hides the person's tabs. (Review)
+    /// [Space id: "tabs" / "agents"]. A new project, or an empty Space made one, is set to Agents; a Space with tabs of
+    /// its own keeps Tabs; one with no entry (a project made before the switch existed) shows Tabs, so an update never
+    /// hides the person's tabs. (Review)
     static let key = "aere.projects.side"
 
     static func side(of spaceID: UUID) -> ProjectSide {

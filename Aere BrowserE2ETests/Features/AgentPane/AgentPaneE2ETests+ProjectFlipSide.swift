@@ -136,7 +136,6 @@ extension AgentPaneE2ETests {
         let plain = try controller.workspace.createSpace(name: controller.workspace.uniqueSpaceName("Plain"), theme: .paper,
                                                          profileID: space.profileID)
         controller.makeProject(plain.id, folder: folder)
-        ProjectSides.set(.agents, for: plain.id)  // (a Space with tabs keeps its Tabs side when it becomes a project)
         XCTAssertNil(plain.projectFolder)
     }
 

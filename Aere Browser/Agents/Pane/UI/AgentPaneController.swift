@@ -767,8 +767,9 @@ final class AgentPaneController {
                     place = .sameFolder(pickedFolder)
                     notice = nil
                 }
-                if let notice { self?.browser?.rootView.pageNotice.show(notice, kind: .saved) }
-                self?.startChat(choice, model: model, workplace: place, project: start, shows: shows)
+                if self?.startChat(choice, model: model, workplace: place, project: start, shows: shows) != nil, let notice {
+                    self?.browser?.rootView.pageNotice.show(notice, kind: .saved)
+                }
             }
             return nil
         }
