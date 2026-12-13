@@ -44,6 +44,7 @@ xcodebuild -project "Aere Browser.xcodeproj" \
   AERE_FLAVOR=dev \
   AERE_BUNDLE_SUFFIX= \
   ONLY_ACTIVE_ARCH=YES \
+  ENABLE_CODE_COVERAGE=NO \
   build | tail -3
 
 APP="$DD/Build/Products/Release/$NAME.app"
@@ -56,6 +57,7 @@ if [[ "$id" != "$EXPECTED_ID" || "$flavor" != "dev" ]]; then
   echo "error: built app has bundle id '$id' and flavor '$flavor' (expected $EXPECTED_ID / dev)" >&2; exit 1
 fi
 codesign --verify --deep --strict "$APP"
+"$ROOT/tools/check-no-coverage.sh" "$APP"
 
 TARGET="$DEST/$NAME.app"
 if pgrep -f "$TARGET/Contents/MacOS/" >/dev/null 2>&1; then

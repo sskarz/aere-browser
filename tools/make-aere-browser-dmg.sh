@@ -91,6 +91,7 @@ xcodebuild -skipPackagePluginValidation \
   CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
   ONLY_ACTIVE_ARCH=NO \
   CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO \
+  ENABLE_CODE_COVERAGE=NO \
   build | tail -3
 
 APP="$DD/Build/Products/Release/Aere Browser.app"
@@ -106,6 +107,7 @@ fi
 if [[ "$VERSION" != "$MARKETING" || "$BUILD" != "$BUILD_NUMBER" ]]; then
   echo "error: built app is $VERSION ($BUILD), expected $MARKETING ($BUILD_NUMBER)" >&2; exit 1
 fi
+"$ROOT/tools/check-no-coverage.sh" "$APP"
 if [[ ! -d "$APP/Contents/Frameworks/Sparkle.framework" ]]; then
   echo "error: Sparkle.framework is not embedded in the app" >&2; exit 1
 fi
