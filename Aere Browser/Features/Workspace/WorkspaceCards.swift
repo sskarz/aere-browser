@@ -700,6 +700,9 @@ final class NewMenuCard: OverlayCardView {
     private(set) var spaceButton: ScribbleNSButton!
     private(set) var profileButton: ScribbleNSButton!
     private(set) var sharedButton: ScribbleNSButton!
+    /// (Project Spaces, Front door) "New Project from a Folder…".
+    private(set) var projectButton: ScribbleNSButton!
+    var onNewProject: (() -> Void)?
     /// (2026-12-13 footer redesign) What left the footer: Archived Tabs, Downloads (shown in the footer only while
     /// something downloads) and the profile switcher (the profile pill).
     private(set) var archiveButton: ScribbleNSButton!
@@ -722,13 +725,16 @@ final class NewMenuCard: OverlayCardView {
                               action: #selector(profileClicked))
         sharedButton = .make("Open Shared Space…", identifier: "aere.menu.openSharedSpace", target: self,
                              action: #selector(sharedClicked))
+        projectButton = .make("New Project from a Folder…", identifier: "aere.menu.newProject", target: self,
+                              action: #selector(projectClicked))
+        projectButton.toolTip = "Pick a folder: a new Space where agents work on it, side by side"
         archiveButton = .make("Archived Tabs", identifier: "aere.menu.archivedTabs", target: self,
                               action: #selector(archiveClicked))
         downloadsButton = .make("Downloads", identifier: "aere.menu.downloads", target: self,
                                 action: #selector(downloadsClicked))
         switchProfileButton = .make("Switch Profile…", identifier: "aere.menu.switchProfile", target: self,
                                     action: #selector(switchProfileClicked))
-        stack = [(spaceButton, 0), (profileButton, 8), (sharedButton, 8), (archiveButton, 16), (downloadsButton, 8),
+        stack = [(spaceButton, 0), (projectButton, 8), (profileButton, 8), (sharedButton, 8), (archiveButton, 16), (downloadsButton, 8),
                  (switchProfileButton, 8)]
         stack.forEach { addSubview($0.button) }
         focus(self)
@@ -747,11 +753,12 @@ final class NewMenuCard: OverlayCardView {
     @objc private func spaceClicked() { onNewSpace?() }
     @objc private func profileClicked() { onNewProfile?() }
     @objc private func sharedClicked() { onOpenShared?() }
+    @objc private func projectClicked() { onNewProject?() }
     @objc private func archiveClicked() { onShowArchive?() }
     @objc private func downloadsClicked() { onShowDownloads?() }
     @objc private func switchProfileClicked() { onSwitchProfile?() }
 
-    private let width: CGFloat = 230
+    private let width: CGFloat = 250
 
     override func preferredSize(maxWidth: CGFloat) -> NSSize {
         let buttons = stack.reduce(CGFloat(0)) { $0 + $1.gapAbove + $1.button.intrinsicContentSize.height }

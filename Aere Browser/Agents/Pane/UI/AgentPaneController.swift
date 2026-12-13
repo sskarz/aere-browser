@@ -45,6 +45,12 @@ final class AgentPaneController {
     private(set) var pickedSelection: AgentPanePickedSelection?
     /// (2026-12-12) The chat is a tab of the window (full width) instead of beside the page.
     private(set) var isInTab = false
+    /// (Project Spaces "Flip side") The chat fills the window because a project's Agents side asked for it (the "desk"),
+    /// not because the person placed it as a tab: where the pane opens next time is unchanged, and leaving the Agents
+    /// side puts it away.
+    private(set) var isDesk = false
+    /// The desk took the chat from beside the page: leaving the Agents side puts it back there (not away).
+    private var deskWasBeside = false
     /// The last chat was offered for reopening once since the pane opened (New Chat then shows the picker).
     private var offeredLastChat = false
     /// The agent's earlier chats listed in the history menu (menu row id → the chat).
@@ -128,7 +134,7 @@ final class AgentPaneController {
 
     /// Opens the pane (refused in a private window). Returns false when refused.
     @discardableResult
-    func open(animated: Bool) -> Bool {
+    func open(animated: Bool, asDesk: Bool = false) -> Bool {
         guard let browser else { return false }
         guard !browser.isIncognito else {
             refusedOpens += 1
@@ -143,8 +149,11 @@ final class AgentPaneController {
         view = pane
         AgentPaneButton.noteOpened()
         startObserving()
-        if AereSettings.shared.defaults.string(forKey: Self.placementKey) == "tab" {
+        let placedAsTab = AereSettings.shared.defaults.string(forKey: Self.placementKey) == "tab"
+        if placedAsTab || asDesk {
             isInTab = true
+            isDesk = asDesk && !placedAsTab
+            deskWasBeside = false
             pane.isInTab = true
             browser.rootView.sidebar.agentButton.isPaneOpen = true
             browser.showAgentChatTab()
@@ -160,7 +169,7 @@ final class AgentPaneController {
 
     /// (2026-12-12) The chat becomes a tab of this window (its row at the top of Today, full width in the page card).
     /// The chat goes on; nothing restarts.
-    func openAsTab() {
+    func openAsTab(remember: Bool = true) {
         guard let browser, let pane = view, !isInTab else { return }
         if pane.window.map({ $0.firstResponder.map { ($0 as? NSView)?.isDescendant(of: pane) ?? false } ?? false }) == true {
             browser.window?.makeFirstResponder(nil)
@@ -169,14 +178,53 @@ final class AgentPaneController {
         browser.rootView.setAgentPane(nil, animated: false)
         isInTab = true
         pane.isInTab = true
-        AereSettings.shared.defaults.set("tab", forKey: Self.placementKey)
+        if remember {
+            AereSettings.shared.defaults.set("tab", forKey: Self.placementKey)
+        } else {
+            isDesk = true
+            deskWasBeside = true
+        }
         browser.showAgentChatTab()
+    }
+
+    /// (Flip side) A project's Agents side shows a thread: the chat fills the page card (as a tab does), wherever the
+    /// pane is placed otherwise. Opens the pane if it is closed; a chat already in a tab just comes to the front.
+    func openAsDesk() {
+        guard let browser else { return }
+        if !isOpen {
+            open(animated: false, asDesk: true)
+        } else if !isInTab {
+            openAsTab(remember: false)
+        } else if !browser.isShowingAgentChat {
+            browser.showAgentChatTab()
+        }
+    }
+
+    /// (Flip side) The Agents side was left (the Tabs side, another Space): a chat shown there goes away (it keeps
+    /// working; its thread's row brings it back). A chat the person placed as a tab stays.
+    func leaveDesk() {
+        guard isDesk else { return }
+        guard deskWasBeside, let browser, let pane = view else { return dismissView(animated: false) }
+        // (Review) The pane was open beside the page before the desk took it: it goes back there.
+        isInTab = false
+        isDesk = false
+        deskWasBeside = false
+        pane.isInTab = false
+        if browser.window?.firstResponder.map({ ($0 as? NSView)?.isDescendant(of: pane) ?? false }) == true {
+            browser.window?.makeFirstResponder(nil)
+        }
+        browser.removeAgentChatTab()
+        let root = browser.rootView
+        root.agentPaneWidth = AereSettings.shared.agentPaneWidth
+        root.setAgentPane(pane, animated: false)
     }
 
     /// (2026-12-12) The chat goes back beside the page; its tab row goes away. The chat goes on.
     func moveToSide() {
         guard let browser, let pane = view, isInTab else { return }
         isInTab = false
+        isDesk = false
+        deskWasBeside = false
         pane.isInTab = false
         AereSettings.shared.defaults.removeObject(forKey: Self.placementKey)
         browser.removeAgentChatTab()
@@ -228,6 +276,8 @@ final class AgentPaneController {
         }
         if isInTab {
             isInTab = false
+            isDesk = false
+            deskWasBeside = false
             view?.isInTab = false
             view?.removeFromSuperview()
             browser.removeAgentChatTab()
@@ -419,6 +469,9 @@ final class AgentPaneController {
             pane.transcript.reload(chat.entries, chat: ObjectIdentifier(chat))
             pane.plan.show(chat.plan)
             refreshEmpty()
+            // (Play-test) A pane made again (put away, then reopened by a thread's row or the answer card) shows the
+            // question its chat is waiting on: without this the chat said "waiting for you" with nothing to answer.
+            showPermissionCard()
         } else {
             pane.mode = .chooser
             pane.titleLabel.stringValue = "Agent"
