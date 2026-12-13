@@ -16,7 +16,7 @@
 //  Ids (all AppKit, so tests find and press them):
 //    aere.settings.agents.accounts                    the section
 //    aere.settings.agents.accounts.caption            "Accounts for the profile “<name>”…" (accessibility help = profile name)
-//    aere.settings.agents.accounts.claudeNote / .copilotNote
+//    aere.settings.agents.accounts.claudeNote / .copilotNote / .openCodeNote
 //    aere.settings.agents.account.<option>            the row (<option>: chatgpt, openrouter, anthropic, openai, gemini,
 //                                                     openrouterKey, local)
 //      .title  .detail  .status (accessibility help = connected | notConnected | waiting; the ChatGPT line also
@@ -81,6 +81,8 @@ final class AgentAccountsSectionView: NSView, NSTextFieldDelegate {
     private let captionLabel = ScribbleLabels.body("", size: 12, swatch: .inkSecondary)
     private let claudeNote = ScribbleLabels.body(AgentAccountCatalog.claudeNote, size: 11.5, swatch: .inkSecondary)
     private let copilotNote = ScribbleLabels.body(AgentAccountCatalog.copilotNote, size: 11.5, swatch: .inkSecondary)
+    /// (2026-12-13) Who uses the keys and the local model below: OpenCode.
+    private let openCodeNote = ScribbleLabels.body(AgentAccountCatalog.openCodeNote, size: 11.5, swatch: .inkSecondary)
     private var rows: [Row] = []
     private var target: AgentCredentials.Target?
     private var accounts: [AgentAccountInfo] = []
@@ -114,11 +116,12 @@ final class AgentAccountsSectionView: NSView, NSTextFieldDelegate {
             ScribbleLabels.identify(captionLabel, "aere.settings.agents.accounts.caption")
             ScribbleLabels.identify(claudeNote, "aere.settings.agents.accounts.claudeNote")
             ScribbleLabels.identify(copilotNote, "aere.settings.agents.accounts.copilotNote")
-            for label in [captionLabel, claudeNote, copilotNote] {
+            ScribbleLabels.identify(openCodeNote, "aere.settings.agents.accounts.openCodeNote")
+            for label in [captionLabel, claudeNote, copilotNote, openCodeNote] {
                 label.lineBreakMode = .byWordWrapping
                 label.maximumNumberOfLines = 0
             }
-            [captionLabel, claudeNote, copilotNote].forEach(addSubview)
+            [captionLabel, claudeNote, copilotNote, openCodeNote].forEach(addSubview)
         }
         if part == .keys { addSubview(headerLabel) }
         for option in AgentAccountCatalog.options where Self.part(of: option) == part { buildRow(option) }
@@ -579,7 +582,7 @@ final class AgentAccountsSectionView: NSView, NSTextFieldDelegate {
             let captionHeight = wrapHeight(captionLabel, width: width)
             put(captionLabel, NSRect(x: 0, y: y, width: width, height: captionHeight))
             y += captionHeight + 6
-            for note in [claudeNote, copilotNote] {
+            for note in [claudeNote, copilotNote, openCodeNote] {
                 let height = wrapHeight(note, width: width)
                 put(note, NSRect(x: 0, y: y, width: width, height: height))
                 y += height + 3

@@ -7,7 +7,7 @@
 //  drawn the Aere way: each company's own mark (traced from its published logo, 24 × 24 units, absolute M / L / C / Z
 //  only) is filled in its own colour a touch off its line, like a marker that missed, and outlined in ink with a
 //  gentle wobble, so it reads as a sketch of the real thing rather than a new logo. Marks that are ink themselves
-//  (GitHub Copilot, Cursor, OpenAI) are just drawn in ink with the wobble.
+//  (GitHub Copilot, OpenCode, Cursor, OpenAI) are just drawn in ink with the wobble.
 //
 //    `AgentBrandLogo.draw(_:in:ctx:dark:)` draws one into a rect (any size; the outline goes below 22 pt).
 //    `AgentBrandLogoView` is an NSView that shows one (Settings rows, onboarding cards, the Agent pane).
@@ -20,7 +20,7 @@ import CoreGraphics
 import Foundation
 
 nonisolated enum AgentBrandLogo: String, CaseIterable, Sendable {
-    case claude, codex, antigravity, copilot, cursor, openai
+    case claude, codex, antigravity, copilot, opencode, cursor, openai
 
     /// The mark for each coding agent Aere works with.
     static func forAgent(_ name: String) -> AgentBrandLogo? {
@@ -29,6 +29,7 @@ nonisolated enum AgentBrandLogo: String, CaseIterable, Sendable {
         case "codex": .codex
         case "antigravity", "gemini", "geminicli": .antigravity
         case "copilot", "github copilot": .copilot
+        case "opencode": .opencode
         case "cursor": .cursor
         case "chatgpt", "openai": .openai
         default: nil
@@ -51,7 +52,7 @@ nonisolated enum AgentBrandLogo: String, CaseIterable, Sendable {
         // Google's Antigravity arch: green, blue, red and yellow at the top, blue down the right.
         case .antigravity: .gradient([(0, 0x00B95C), (0.28, 0x3186FF), (0.47, 0xFC413D), (0.6, 0xFBBC04), (0.8, 0x3186FF),
                                       (1, 0x749BFF)], from: CGPoint(x: 1, y: 18), to: CGPoint(x: 23, y: 12))
-        case .copilot, .cursor, .openai: .ink
+        case .copilot, .opencode, .cursor, .openai: .ink
         }
     }
 
@@ -134,6 +135,11 @@ nonisolated enum AgentBrandLogo: String, CaseIterable, Sendable {
             5L11.219 8.344C11.218 8.427 11.213 8.511 11.205 8.594 11.43 8.572 11.63 8.567 11.817 8.566L12.183 8.566C12.3\
             7 8.566 12.57 8.572 12.795 8.594 12.78 8.448 12.78 8.317 12.78 8.185 12.795 7.995 12.81 7.82 12.84 7.659 12.\
             561 7.632 12.281 7.617 12 7.615Z
+            """
+        case .opencode:
+            // The ACP registry's `opencode/icon.svg` (16 units) scaled by 1.5: a frame around an open window.
+            """
+            M19.5 21L4.5 21 4.5 3 19.5 3 19.5 21ZM15.75 6.6L8.25 6.6 8.25 17.4 15.75 17.4 15.75 6.6Z
             """
         case .cursor:
             """

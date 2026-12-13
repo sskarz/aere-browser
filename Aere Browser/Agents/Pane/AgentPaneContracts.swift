@@ -26,6 +26,8 @@ nonisolated enum AgentPaneAgentKind: String, Sendable, Codable, CaseIterable {
     case antigravity
     /// `copilot --acp --stdio`.
     case copilot
+    /// (2026-12-13) `opencode acp`: local models (Ollama, LM Studio) and API keys no other agent runs.
+    case opencode
 }
 
 extension AgentPaneAgentKind {
@@ -43,7 +45,7 @@ extension AgentPaneAgentKind {
 /// One row of the pane's agent picker.
 nonisolated struct AgentPaneAgentChoice: Sendable, Equatable, Identifiable {
     var kind: AgentPaneAgentKind
-    /// For people: "Claude Code", "Codex", "Antigravity", "GitHub Copilot".
+    /// For people: "Claude Code", "Codex", "Antigravity", "GitHub Copilot", "OpenCode".
     var displayName: String
     /// Ready to start (its program was found).
     var isAvailable: Bool

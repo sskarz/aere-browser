@@ -16,6 +16,9 @@
 //                                                         login PATH or in its installer's ~/.local/bin, else the official
 //                                                         build Aere downloads on Set up (`AgentAntigravityRuntime`).
 //    copilot  `copilot --acp --stdio`                     ACP; the sign-in of its own command line tool
+//    opencode `opencode acp`                              ACP; local models it finds itself, keys saved in Settings in
+//                                                         the variables it reads (`AgentOpenCodeEnvironment`), or its own
+//                                                         provider sign-ins (`opencode auth login`).
 //
 //  (Agent setup, beta 20) Each program is looked up on the login PATH first, then in Aere's own folder
 //  (`AgentAdapterInstaller`). An agent that is on neither is offered as "Press to install it": one press installs it there
@@ -100,6 +103,8 @@ final class AgentPaneLauncher: AgentPaneLaunching {
                 return AgentAntigravityRuntime.programPath(found) != nil ? Self.ready(kind, name) : Self.installChoice(kind, name)
             case .copilot:
                 return AgentAdapterInstaller.programPath("copilot", found) != nil ? Self.ready(kind, name) : Self.installChoice(kind, name)
+            case .opencode:
+                return AgentOpenCodeRuntime.programPath(found) != nil ? Self.ready(kind, name) : Self.installChoice(kind, name)
             }
         }
     }
@@ -184,6 +189,9 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         case .claude: detection.program("claude")?.path
         case .codex: detection.program("codex")?.path
         case .copilot: detection.program("copilot")?.path
+        // OpenCode needs no sign-in of its own (local models, or keys from Settings); its sign-in is only for a provider
+        // account, which the person's own copy already knows how to add.
+        case .opencode: detection.program(AgentOpenCodeRuntime.programName)?.path
         // Antigravity always signs in with `agy login` (a Google sign-in in the browser), whichever copy it is: people
         // who installed it themselves may never have signed in, and the chat can't start until they do.
         case .antigravity: nil
@@ -269,6 +277,8 @@ final class AgentPaneLauncher: AgentPaneLaunching {
             return AgentAntigravityRuntime.programPath(detection).map { Plan(kind: kind, protocolKind: .acp, executable: URL(fileURLWithPath: $0), arguments: AgentAntigravityRuntime.acpArguments, keyVariable: nil, loginPath: detection.loginPath) }
         case .copilot:
             return aere("copilot").map { Plan(kind: kind, protocolKind: .acp, executable: $0, arguments: ["--acp", "--stdio"], keyVariable: nil, loginPath: detection.loginPath) }
+        case .opencode:
+            return AgentOpenCodeRuntime.programPath(detection).map { Plan(kind: kind, protocolKind: .acp, executable: URL(fileURLWithPath: $0), arguments: AgentOpenCodeRuntime.acpArguments, keyVariable: nil, loginPath: detection.loginPath) }
         }
     }
 
@@ -282,6 +292,13 @@ final class AgentPaneLauncher: AgentPaneLaunching {
             throw AgentChatError.launchFailed("\(name) isn't installed (or the agent list hasn't been read yet).")
         }
         return track(AgentPaneDeferredClient {
+            var plan = plan
+            if plan.kind == .opencode {
+                // (OpenCode) The keys and local model saved in Settings, in the variables OpenCode reads itself.
+                let inherited = plan.environment ?? Self.baseEnvironment(loginPath: plan.loginPath)
+                let added = await Self.openCodeAdditions(inherited: inherited)
+                if !added.isEmpty { plan.environment = inherited.merging(added) { own, _ in own } }
+            }
             var credential: String?
             if let variable = plan.keyVariable {
                 // (No agent takes a key from Aere today: each signs in on its own. Kept for a plan that names one.)
@@ -303,6 +320,35 @@ final class AgentPaneLauncher: AgentPaneLaunching {
                 if isTemporary { try? FileManager.default.removeItem(at: folder) }
             }
         })
+    }
+
+    /// (OpenCode) What `AgentOpenCodeEnvironment` adds from the front profile's "Other AI services": a saved key only for
+    /// a variable `inherited` (the person's own environment) doesn't set, read from the Keychain only then (reading one
+    /// asks the person to confirm; one cancel stops the other reads, so a chat asks at most once), skipping a key that
+    /// has expired, and the local model's address when OpenCode wouldn't find it by itself.
+    nonisolated static func openCodeAdditions(inherited: [String: String]) async -> [String: String] {
+        let (store, profile) = await MainActor.run { (AgentCredentials.shared.store, AgentCredentials.shared.target()?.id) }
+        guard let profile else { return [:] }
+        let accounts = await store.accounts(profileID: profile)
+        var keys: [AgentProvider: String] = [:]
+        let now = Date()
+        reading: for provider in AgentOpenCodeEnvironment.missingKeyProviders(inherited: inherited) {
+            for account in AgentAccountCatalog.keyAccounts(for: provider) {
+                guard let info = accounts.first(where: { $0.provider == provider && $0.account == account }),
+                      info.expiresAt.map({ $0 > now }) ?? true else { continue }
+                // Listed but not readable: the person cancelled the confirmation (or the Keychain refused). Ask no more.
+                guard let credential = await store.credential(provider: provider, account: account, profileID: profile) else {
+                    break reading
+                }
+                if !credential.secret.isEmpty {
+                    keys[provider] = credential.secret
+                    break
+                }
+            }
+        }
+        let local = accounts.first { $0.provider == .localModel }?.metadata["baseURL"]
+            .flatMap { AgentAccountCatalog.normalizedLocalURL($0) }
+        return AgentOpenCodeEnvironment.additions(inherited: inherited, keys: keys, localModel: local)
     }
 
     nonisolated static func client(for launch: AgentChatLaunch, projectFolder: URL?) -> any AgentChatClient {
