@@ -710,10 +710,15 @@ final class TabPaneView: FlippedView {
                                   of: tab)
             if let prompt = state.pendingPrompt {
                 self.setNotice(.prompt(prompt), key: "prompt-\(prompt.id)")
+            } else if let auth = state.httpAuthPrompt {
+                // (Pages 2026-12-13) The site's sign-in sheet.
+                self.setNotice(.httpAuth(auth), key: "auth-\(auth.id)")
             } else if state.isCrashed {
                 self.setNotice(.crash, key: "crash")
             } else if let failure = state.navigationFailure {
-                self.setNotice(.failure(failure), key: "failure-\(failure.code)-\(failure.failingURL?.absoluteString ?? "")")
+                // (Pages 2026-12-13) A certificate failure's details arrive a moment later: the card is built again.
+                self.setNotice(.failure(failure), key: "failure-\(failure.code)-\(failure.failingURL?.absoluteString ?? "")"
+                               + (failure.certificate == nil ? "" : "-details"))
             } else {
                 self.setNotice(nil, key: nil)
             }
@@ -834,6 +839,7 @@ final class TabPaneView: FlippedView {
 
     private enum Notice {
         case prompt(TabPrompt)
+        case httpAuth(HTTPAuthPrompt)
         case crash
         case failure(NavigationFailure)
     }
@@ -858,14 +864,53 @@ final class TabPaneView: FlippedView {
                 self.onReloadAfterCrash?(tab)
             }
         case .failure(let failure):
+            // (Pages 2026-12-13) A bad certificate: "Show details" (issuer, expiry, the reason in plain words) and, under
+            // it, the one way past the warning for this host and this certificate, never in an agent's tab.
+            let isAgentTab = hostedTab?.state.agentControl != nil
+            let disclosure = failure.certificate.map { problem in
+                TabNoticeView.DisclosureSpec(
+                    show: .init(title: "Show details", identifier: "aere.certificateDetailsButton"),
+                    hideTitle: "Hide details", text: problem.detailText, textIdentifier: "aere.certificateDetails",
+                    // A withdrawn (revoked) certificate has no way past it.
+                    action: isAgentTab || problem.reason == .revoked ? nil : .init(title: "Visit anyway (not safe)",
+                                                     identifier: "aere.certificateVisitAnywayButton"))
+            }
             view = TabNoticeView(content: .init(
                 identifier: "aere.navigationErrorBanner", title: failure.title, message: failure.message,
                 detail: failure.failingURL?.absoluteString,
                 primary: .init(title: "Try Again", identifier: "aere.navigationErrorRetryButton"),
-                coversPage: true))
+                coversPage: true, disclosure: disclosure))
             view.onPrimary = { [weak self] _ in
                 guard let self, let tab = self.hostedTab else { return }
                 self.onRetryNavigation?(tab)
+            }
+            view.onDisclosureAction = { [weak self] in
+                (self?.hostedTab as? WebKitTab)?.visitDespiteCertificate()
+            }
+        case .httpAuth(let auth):
+            view = TabNoticeView(content: .init(
+                identifier: "aere.httpAuthSheet", title: auth.title, message: auth.message,
+                messageIdentifier: "aere.httpAuthMessage",
+                primary: .init(title: "Log In", identifier: "aere.httpAuthLogInButton"),
+                secondary: .init(title: "Cancel", identifier: "aere.httpAuthCancelButton"),
+                coversPage: false,
+                warning: auth.warning, warningIdentifier: "aere.httpAuthWarning",
+                note: auth.note, noteIdentifier: "aere.httpAuthFailedNote",
+                credentials: .init(username: auth.username, password: auth.password,
+                                   usernameIdentifier: "aere.httpAuthUsername", passwordIdentifier: "aere.httpAuthPassword",
+                                   remember: auth.canRemember ? .init(title: "Remember in Passwords",
+                                                                      identifier: "aere.httpAuthRemember") : nil,
+                                   rememberByDefault: auth.rememberByDefault)))
+            view.setAccessibilityValue(auth.displayHost)
+            view.onCredentials = { [weak self, weak auth] username, password, remember in
+                guard let auth else { return }
+                let tab = self?.hostedTab as? WebKitTab
+                if let tab { tab.answerHTTPAuth(auth, .logIn(username: username, password: password, remember: remember)) }
+                else { auth.resolve(.logIn(username: username, password: password, remember: remember)) }
+            }
+            view.onSecondary = { [weak self, weak auth] in
+                guard let auth else { return }
+                if let tab = self?.hostedTab as? WebKitTab { tab.answerHTTPAuth(auth, .cancel) } else { auth.resolve(.cancel) }
             }
         case .prompt(let prompt):
             view = TabNoticeView(content: Self.content(for: prompt))
@@ -918,6 +963,13 @@ final class TabPaneView: FlippedView {
                          primary: .init(title: "Allow", identifier: "aere.notificationAllowButton"),
                          secondary: .init(title: "Don't Allow", identifier: "aere.notificationDenyButton"),
                          coversPage: false, guardsAnswers: true)
+        case .beforeUnload:
+            // (Pages 2026-12-13) Asked because of the person's own ⌘W / ⌘R / link: Return leaves, Escape stays.
+            return .init(identifier: "aere.leavePagePrompt", title: prompt.title, message: prompt.message,
+                         messageIdentifier: "aere.leavePageMessage",
+                         primary: .init(title: "Leave", identifier: "aere.leavePageLeaveButton"),
+                         secondary: .init(title: "Stay", identifier: "aere.leavePageStayButton"),
+                         coversPage: false)
         case .formResubmission:
             // (#364) Guarded like the notification prompt: the Back / Reload press that caused it must not answer it.
             return .init(identifier: "aere.formResubmitPrompt", title: prompt.title, message: prompt.message,

@@ -319,7 +319,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
         let sidebar = rootView.sidebar
         sidebar.onSelectTab = { [weak self] id in self?.selectTab(id: id) }
-        sidebar.onCloseTab = { [weak self] id in self?.closeTab(id: id) }
+        sidebar.onCloseTab = { [weak self] id in self?.requestCloseTab(id: id) }
         sidebar.onGoHome = { [weak self] id in self?.backToPinnedURL(id) }
         sidebar.onToggleMute = { [weak self] id in self?.toggleMute(id) }
         sidebar.onNewTab = { [weak self] in self?.showCommandBar(.newTab) }
@@ -518,6 +518,47 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
         reloadSidebar()
         refreshSelection()
+    }
+
+    /// (Pages 2026-12-13) The person closes a tab (⌘W, the row's ×, Close Tab): a page with a `beforeunload` handler
+    /// is asked first ("Leave this page?"); Stay keeps the tab. Everything else closes at once, as `closeTab(id:)`.
+    func requestCloseTab(id: UUID) {
+        guard let tab = workspace.items[id]?.tab as? WebKitTab, workspace.items[id]?.kind == .tab else {
+            return closeTab(id: id)
+        }
+        tab.requestClose(reveal: { [weak self] in _ = self?.reveal(itemID: id) }) { [weak self, weak tab] allowed in
+            guard allowed, let self, let tab, !tab.isClosed, self.workspace.items[id]?.tab === tab else { return }
+            self.closeTab(id: id)
+        }
+    }
+
+    /// (Pages 2026-12-13) Live tabs whose pages unload when this window closes: all of its workspace's when no other
+    /// window shows that workspace (a private window's always), else none (the other window keeps them loaded).
+    func tabsUnloadedByClosing() -> [WebKitTab] {
+        let others = AereAppController.shared.browserControllers.contains { $0 !== self && $0.workspace === workspace }
+        guard !others else { return [] }
+        return LeavePageGate.tabsThatMayAsk(workspace.items.values.compactMap { $0.tab as? WebKitTab })
+    }
+
+    /// (Pages 2026-12-13) Set once every page agreed: the window closes without asking again.
+    private var leavingPagesConfirmed = false
+    private(set) var isAskingToLeavePages = false
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if leavingPagesConfirmed { return true }
+        let tabs = tabsUnloadedByClosing()
+        guard !tabs.isEmpty else { return true }
+        guard !isAskingToLeavePages else { return false }
+        isAskingToLeavePages = true
+        let entries = tabs.map { tab in (tab: tab, reveal: { [weak self] in _ = self?.reveal(itemID: tab.id) }) }
+        LeavePageGate.ask(entries) { [weak self, weak sender] allowed in
+            guard let self else { return }
+            self.isAskingToLeavePages = false
+            guard allowed, let sender, sender.isVisible || sender.isMiniaturized else { return }
+            self.leavingPagesConfirmed = true
+            sender.close()
+        }
+        return false
     }
 
     /// (Playtest 2026-12-12) Archive Tab (the row menu): the tab goes to the archive, and if it was selected the selection
@@ -2457,7 +2498,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             }
             menu.addItem(.separator())
             menu.addAction(item.section == .today ? "Close Tab" : "Unload Tab", "aere.menu.close") { [weak self] in
-                self?.closeTab(id: id)
+                self?.requestCloseTab(id: id)
             }
         }
         return menu
@@ -3040,6 +3081,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         if isIncognito {
             DevMode.forgetSession(profileID: currentSpace.profileID)
             PrivacyHousekeeping.profileRemoved(currentSpace.profileID)  // (2026-12-10) its answers and http fallbacks
+            CertificateExceptions.forget(profileID: currentSpace.profileID)  // (Pages 2026-12-13) "Visit anyway" too
         }
         commandBar.dismiss()
         endPageAI()
@@ -3119,7 +3161,7 @@ extension BrowserWindowController: BrowserShortcutHandling {
             if rootView.overlay != nil {
                 dismissOverlay()
             } else if let selectedItemID {
-                closeTab(id: selectedItemID)
+                requestCloseTab(id: selectedItemID)
             } else {
                 window?.performClose(nil)
             }
