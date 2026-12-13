@@ -35,10 +35,10 @@ Status legend:
 | A2 | FIXED #60 | ⇧⌘T now keeps back history (up to 10 entries) |
 | A3 | GAP | ⌃Tab is most-recently-used order, not sidebar order; ⌘1–9 fine |
 | A5 | FIXED #60 | Copy URL added to the tab menu |
-| A7 | GAP | No ⌃1–9 Space shortcut; swipe is NEEDS-REAL-INPUT |
+| A7 | BUILT (this PR) | ⌃1–⌃8 switch to Space N, ⌃9 to the last Space (rebindable, View ▸ Switch to Space); Settings ▸ Shortcuts warns when macOS Mission Control takes ⌃1–9. Swipe is still NEEDS-REAL-INPUT. `docs/features/space-keys-archive-pinned-peek.md` |
 | A8 | FIXED #60 | Delete Space asks first |
-| A13 | GAP | No auto-archive setting (fixed 12 h) |
-| A14 | GAP | A plain link click in a pinned tab doesn't Peek |
+| A13 | BUILT (this PR) | Settings ▸ Browsing ▸ "Archive Today tabs after": 12 hours (default), 1 day, 1 week, 1 month, Never. Shortening never archives open tabs at once (their clock restarts at the change) |
+| A14 | BUILT (this PR) | A plain click in a pinned tab or Favorite on a link to another site (registrable domain) opens Peek; same-site links, modifier clicks, target=_blank, scripts, redirects and forms unchanged |
 | A15 | GAP | ⇧⌘C is Copy URL, not a Little Arc window |
 | Edge 200 tabs, drag to Dock/desktop | NEEDS-REAL-INPUT | |
 | Edge long/RTL/emoji titles, ⌘W spam, last tab, delete only Space | CODE-READ | |
