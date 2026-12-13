@@ -165,7 +165,12 @@ extension AgentPaneE2ETests {
 
         // The chat's branch is now checked out somewhere else, so git refuses to make the copy again.
         let elsewhere = URL(fileURLWithPath: scratch.path("elsewhere"))
-        _ = try? git(["branch", branch], in: project)
+        // Closing removes the unused branch after the folder; wait for it, so this branch isn't deleted under us.
+        let branchGone = await waitUntil(timeout: 10) {
+            !((try? self.git(["branch", "--list", branch], in: project))?.contains(branch) ?? true)
+        }
+        XCTAssertTrue(branchGone)
+        _ = try git(["branch", branch], in: project)
         _ = try git(["worktree", "add", elsewhere.path, branch], in: project)
         defer { _ = try? git(["worktree", "remove", "--force", elsewhere.path], in: project) }
 
