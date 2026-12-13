@@ -149,7 +149,7 @@ Only overrides are stored. A shortcut set back to its defaults removes its entry
 
 **Which row is first: commands vs. search** (play-test 2026-12-12, `CommandBarSuggestion.suggestions`; tests in `CommandBarCommandsE2ETests`)
 - Matching commands are ranked, not listed in `AppCommand.allCases` order: the exact title (ignoring case and accents), then an exact keyword (or its plural), then a title the text starts, then a keyword the text starts; `allCases` order breaks ties. Every title and keyword typed exactly runs its own command ("Import Passwords", "Capture Whole Page", "New Feed Folder from GitHub" used to run Import from Another Browser, Capture Region, New Feed Folder).
-- Text that finds a command only as "keyword + more words" ("canvas login", "history of rome") puts the web search first; the command row sits right under it. A whole keyword ("canvas", "history", "github") still runs its command.
+- Text that finds a command only as "keyword + more words" still runs it first (deliberate: "air traffic control rules"); the web search is the row right under it. Whether ordinary searches like "canvas login" or "history of rome" should search first instead is left to the owner.
 - Commands never push the address, the web search or a matching open tab off the card: the lowest-ranked command rows give way.
 - "@word" while Agents are off or in a private window: the search row is first and the agent rows sit under it (Return searches instead of "Agents are switched off").
 

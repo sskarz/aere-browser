@@ -108,9 +108,8 @@ struct CommandBarSuggestion: Equatable {
         // (Play-test 2026-12-12) Ranked, not in `allCases` order: "Import Passwords" ran Import from Another Browser and
         // "Capture Whole Page" ran Capture Region, because an earlier command's keyword ("import", "capture") followed by
         // more words matched first. A command whose title is the text comes first, then one with that exact keyword, then its
-        // plural, then titles the text starts, then keywords it starts; `allCases` order breaks ties. A command found only
-        // by "keyword + more words" ("canvas login", "history of rome") goes below the web search (`loose`), so Return
-        // searches; choosing the row still runs it.
+        // plural, then titles the text starts, then keywords it starts, then a keyword + more words; `allCases` order
+        // breaks ties.
         let folded = query.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
         func rank(_ command: AppCommand) -> Int? {
             let title = command.title.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
@@ -128,8 +127,7 @@ struct CommandBarSuggestion: Equatable {
         func commandRow(_ command: AppCommand) -> CommandBarSuggestion {
             CommandBarSuggestion(kind: .command, title: command.title, subtitle: "Open", action: .command(command))
         }
-        results += ranked.filter { $0.1 < 5 }.map { commandRow($0.0) }
-        let loose = ranked.filter { $0.1 == 5 }.map { commandRow($0.0) }
+        results += ranked.map { commandRow($0.0) }
         // (2026-12-12) History is cleaned first (one row per page and per site + title; no "Redirecting…" pages or
         // link wrappers), and text that starts a visited site ("mess", "messenger.com") opens that site, with the
         // address the user visits it at, as the first row (Firefox's origin autofill; HistorySuggestions.swift).
@@ -150,7 +148,6 @@ struct CommandBarSuggestion: Equatable {
             results.append(CommandBarSuggestion(kind: .search, title: query, subtitle: "Search \(engine)",
                                                 action: .open(searchURL)))
         }
-        results += loose
         // (M13b) The text is exactly a site-search keyword: a row that says Tab searches that site (below the web
         // search, so Return still does what it did; Tab or choosing the row enters the mode).
         if let site = siteSearches.first(where: { $0.keyword == lowered }) {

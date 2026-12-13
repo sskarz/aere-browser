@@ -4,8 +4,8 @@ import Foundation
 import XCTest
 
 /// (Play-test 2026-12-12) Which row the Command Bar puts first for a command's name, and when ordinary searches stay
-/// searches: a command's exact title runs that command, "keyword + more words" ("canvas login") searches first, commands
-/// never push the search row off the card, and "@word" with Agents off searches (Features/CommandBar/CommandBarController.swift).
+/// searches: a command's exact title runs that command, commands never push the search row off the card, and "@word"
+/// with Agents off searches (Features/CommandBar/CommandBarController.swift).
 @MainActor
 final class CommandBarCommandsE2ETests: AereE2ETestCase {
     static let template = "https://search.test/?q=%s"
@@ -52,16 +52,16 @@ final class CommandBarCommandsE2ETests: AereE2ETestCase {
         }
     }
 
-    /// Text that only finds a command through "keyword + more words" searches first (the command stays on the card);
-    /// a whole keyword or title still runs its command.
-    func testKeywordPlusWordsSearchesFirst() {
-        for typed in ["canvas login", "history of rome", "import passwords from my bank", "print shop near me", "feed the cat"] {
+    /// "Keyword + more words" still runs the command (deliberate: "air traffic control rules"), but the web search is
+    /// right under it, never pushed off; a prefix, plural or whole keyword still runs its command.
+    func testKeywordPlusWordsKeepsTheSearchRowSecond() {
+        for (typed, expected) in [("canvas login", AppCommand.newEasel), ("history of rome", .showHistory),
+                                  ("air traffic control rules", .airTraffic)] {
             let list = rows(typed)
-            XCTAssertEqual(list.first?.kind, .search, "\(typed): \(describe(list))")
-            XCTAssertTrue(list.contains { $0.kind == .command }, "The command is still offered: \(typed)")
+            XCTAssertEqual(commandIn(list.first), expected, "\(typed): \(describe(list))")
+            XCTAssertEqual(list.dropFirst().first?.kind, .search, "\(typed): \(describe(list))")
         }
         XCTAssertEqual(commandIn(rows("canvas").first), .newEasel)
-        XCTAssertEqual(commandIn(rows("history").first), .showHistory)
         XCTAssertEqual(commandIn(rows("hist").first), .showHistory, "A prefix still runs it")
         XCTAssertEqual(commandIn(rows("easels").first), .newEasel, "A plural still runs it")
     }
@@ -101,12 +101,6 @@ final class CommandBarCommandsE2ETests: AereE2ETestCase {
         XCTAssertTrue(loaded, "\(typed) loaded \(String(describing: tab.state.url))")
         XCTAssertEqual(browser.workspace.easels.count, easels, "No Sketchbook was made")
     }
-
-    /// Before: a new Sketchbook.
-    func testCanvasLoginSearchesWhenTyped() async throws { try await assertSearches("canvas login") }
-
-    /// Before: the History card.
-    func testHistoryOfRomeSearchesWhenTyped() async throws { try await assertSearches("history of rome") }
 
     /// Before: "Agents are switched off…" (Agents are off by default).
     func testAtGithubSearchesWhileAgentsAreOff() async throws {
