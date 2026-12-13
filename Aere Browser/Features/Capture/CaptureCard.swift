@@ -6,7 +6,8 @@
 //  card (`OverlayCardView`), like every other card.
 //
 //  Ids: `aere.captureCard`, `aere.captureThumbnail`, `aere.captureCaption`, `aere.captureNotice` (a message under
-//  the picture: a cut page, "Copied", "Saved …", or why something failed; its value is the text),
+//  the picture: a cut page, "Copied", "Saved …", or why something failed; its value is the text; it wraps and the
+//  card grows, never cut with an ellipsis),
 //  `aere.captureCopyButton`, `aere.captureSaveButton`, `aere.captureEaselButton` (the Space's most recently used
 //  Easel, or a new one), `aere.captureEaselPicker` (a menu: New Easel, or one of this Space's Easels; items
 //  `aere.captureEaselPicker.new` / `.<easel id>`), `aere.captureDoneButton`.
@@ -57,7 +58,12 @@ final class CaptureCard: OverlayCardView {
         ScribbleLabels.identify(caption, "aere.captureCaption", label: "Size")
         caption.setAccessibilityValue(caption.stringValue)
         ScribbleLabels.identify(noticeLabel, "aere.captureNotice", label: "Notice")
-        noticeLabel.lineBreakMode = .byTruncatingMiddle
+        // (Polish 2026-12-13) The notice wraps onto as many lines as it needs and the card grows: cut in the middle it
+        // hid the part that matters ("…screens of about 78 were captured" without how many were kept).
+        noticeLabel.lineBreakMode = .byWordWrapping
+        noticeLabel.maximumNumberOfLines = 0
+        noticeLabel.cell?.wraps = true
+        noticeLabel.cell?.truncatesLastVisibleLine = false
         copyButton = .make("Copy", identifier: "aere.captureCopyButton", style: .primary, target: self, action: #selector(copyClicked))
         saveButton = .make("Save…", identifier: "aere.captureSaveButton", target: self, action: #selector(saveClicked))
         easelButton = .make("Add to Sketchbook", identifier: "aere.captureEaselButton", target: self, action: #selector(easelClicked))
@@ -79,6 +85,7 @@ final class CaptureCard: OverlayCardView {
         noticeLabel.setAccessibilityValue(text)
         noticeLabel.isHidden = text.isEmpty
         needsLayout = true
+        superview?.needsLayout = true   // the card's height follows the notice's lines
     }
 
     /// While a destination works the buttons rest (nothing is pressed twice).
@@ -118,10 +125,21 @@ final class CaptureCard: OverlayCardView {
     private let thumbnailHeight: CGFloat = 210
 
     override func preferredSize(maxWidth: CGFloat) -> NSSize {
-        let height = 16 + titleLabel.fittingSize.height + 14 + thumbnailHeight + 8 + 18 + 22 + 8 + 36 + Self.padding
-            + AereTheme.shadowOffset + 2
-        return NSSize(width: min(cardWidth, maxWidth), height: height)
+        let width = min(cardWidth, maxWidth)
+        let contentWidth = width - AereTheme.shadowOffset - 2 - 2 * Self.padding
+        let height = 16 + titleLabel.fittingSize.height + 14 + thumbnailHeight + 8 + 18 + noticeRowHeight(contentWidth)
+            + 8 + 36 + Self.padding + AereTheme.shadowOffset + 2
+        return NSSize(width: width, height: height)
     }
+
+    /// The notice's height when wrapped to `width` (one line's worth when there is no notice).
+    func noticeTextHeight(_ width: CGFloat) -> CGFloat {
+        guard !notice.isEmpty, width > 0, let cell = noticeLabel.cell else { return 18 }
+        let size = cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: .greatestFiniteMagnitude))
+        return max(18, ceil(size.height))
+    }
+
+    private func noticeRowHeight(_ width: CGFloat) -> CGFloat { noticeTextHeight(width) + 4 }
 
     override func layout() {
         super.layout()
@@ -131,8 +149,9 @@ final class CaptureCard: OverlayCardView {
         y += thumbnailHeight + 8
         caption.frame = NSRect(x: r.minX, y: y, width: r.width, height: 18)
         y += 18
-        noticeLabel.frame = NSRect(x: r.minX, y: y + 2, width: r.width, height: 18)
-        y += 22 + 8
+        let noticeHeight = noticeTextHeight(r.width)
+        noticeLabel.frame = NSRect(x: r.minX, y: y + 2, width: r.width, height: noticeHeight)
+        y += noticeHeight + 4 + 8
         let copy = copyButton.intrinsicContentSize, save = saveButton.intrinsicContentSize
         let easel = easelButton.intrinsicContentSize, done = doneButton.intrinsicContentSize
         let picker = easelPicker.intrinsicContentSize

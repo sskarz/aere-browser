@@ -44,6 +44,8 @@ nonisolated struct ParsedFeed: Sendable, Equatable {
     var title: String?
     /// Items skipped because their link was missing or not http(s).
     var skipped: Int
+    /// (Polish 2026-12-13) The feed was larger than `LiveFeedLimits.maxBytes`: only its first part was read.
+    var truncated = false
 }
 
 nonisolated enum FeedParseError: Error, Equatable, Sendable {
@@ -157,7 +159,9 @@ nonisolated enum LiveFeedText {
 
 nonisolated enum FeedParser {
     /// Parses RSS 2.0 or Atom. `base` resolves relative links (the address the feed was served from).
-    static func parse(_ data: Data, base: URL?) -> Result<ParsedFeed, FeedParseError> {
+    /// `truncated`: `data` is the first part of a larger feed, cut after a whole item (`FeedCut`), so the document
+    /// ends early; the items read up to there are the answer.
+    static func parse(_ data: Data, base: URL?, truncated: Bool = false) -> Result<ParsedFeed, FeedParseError> {
         // A fast refusal of any entity declaration (also what `FeedHandler` enforces for encodings this misses).
         let marker = "<!ENTITY"
         if data.range(of: Data(marker.utf8)) != nil
@@ -173,9 +177,14 @@ nonisolated enum FeedParser {
         parser.delegate = handler
         let completed = parser.parse()
         if let failure = handler.failure { return .failure(failure) }
-        if !completed && !handler.stoppedOnPurpose { return .failure(handler.sawRoot ? .malformed : .notAFeed) }
+        // A cut document always ends early; anything else that stops the parser is damage.
+        if !completed && !handler.stoppedOnPurpose && !(truncated && handler.sawFeedRoot) {
+            return .failure(handler.sawRoot ? .malformed : .notAFeed)
+        }
         guard handler.sawFeedRoot else { return .failure(.notAFeed) }
-        return .success(handler.result())
+        var feed = handler.result()
+        feed.truncated = truncated
+        return .success(feed)
     }
 
     /// The date formats feeds use: RFC 822 (RSS) and ISO 8601 (Atom).

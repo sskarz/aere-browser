@@ -31,6 +31,10 @@ struct LiveFolderStatus: Equatable {
     var lastError: String?
     var isRefreshing: Bool
     var unread: Int
+    /// (Polish 2026-12-13) The last fetch was larger than the cap, so only its first part was read.
+    var partial = false
+
+    static let partialNote = "The feed is very large, so only part of it was read."
 
     /// One line for the tooltip, the accessibility value and the menu.
     var summary: String {
@@ -39,7 +43,8 @@ struct LiveFolderStatus: Equatable {
         guard let lastRefreshAt else { return "Not refreshed yet" }
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .short
-        return "Refreshed " + formatter.localizedString(for: lastRefreshAt, relativeTo: Date())
+        let refreshed = "Refreshed " + formatter.localizedString(for: lastRefreshAt, relativeTo: Date())
+        return partial ? refreshed + ". " + Self.partialNote : refreshed
     }
 }
 
@@ -52,6 +57,8 @@ final class LiveFolderModel {
         var lastRefreshAt: Date?
         var lastError: String?
         var isRefreshing = false
+        /// (Polish 2026-12-13) The last feed read was cut at the size cap (kept for this launch; a 304 keeps it).
+        var partial = false
         /// Named after the feed once its first fetch succeeds (until the user renames it).
         var autoNamed = false
         /// (#1234) The profile a GitHub folder's token is saved under, kept so the token can follow a deleted profile.
@@ -135,7 +142,8 @@ final class LiveFolderModel {
     func status(for folderID: UUID) -> LiveFolderStatus? {
         guard isLiveFolder(folderID), let folder = folders[folderID] else { return nil }
         return LiveFolderStatus(feedURL: folder.feedURL, lastRefreshAt: folder.lastRefreshAt, lastError: folder.lastError,
-                                isRefreshing: folder.isRefreshing, unread: unreadCount(in: folderID))
+                                isRefreshing: folder.isRefreshing, unread: unreadCount(in: folderID),
+                                partial: folder.partial)
     }
 
     // MARK: Creating
@@ -359,6 +367,7 @@ final class LiveFolderModel {
             workspace.notify()
         case .updated(let feed, let etag, let lastModified):
             folder.lastError = nil
+            folder.partial = feed.truncated
             folder.lastRefreshAt = Date()
             folder.etag = etag
             folder.lastModified = lastModified

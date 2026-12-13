@@ -9,7 +9,8 @@
 //  • Clear Browsing Data also forgets the session's HTTPS-First fallbacks (hosts that fell back to http).
 //  • A deleted profile, or a closed incognito window's profile, drops its answers and fallbacks.
 //  • (2026-12-10 round 2) Pop-up answers: Forget This Site and a gone profile drop them. Privacy Report: Clear Browsing
-//    Data drops the profile's report, Forget This Site the site's rows, a gone profile its pending counts.
+//    Data drops the profile's report for its range (whole days, 2026-12-13), Forget This Site the site's rows only, a
+//    gone profile its pending counts.
 //
 
 import Foundation
@@ -25,14 +26,14 @@ enum PrivacyHousekeeping {
         PrivacyReportRecorder.shared.forgetSite(host, profileID: profileID)
     }
 
-    /// After Clear Browsing Data in `profileID` (nil: every profile).
-    static func browsingDataCleared(profileID: UUID?) {
+    /// After Clear Browsing Data in `profileID` (nil: every profile), for the range from `since` (nil: everything).
+    static func browsingDataCleared(profileID: UUID?, since: Date? = nil) {
         HTTPSUpgradePolicy.forgetFallbacks(profileID: profileID, host: nil)
         reloadAnswers()
         // (2026-12-10 round 2) The Privacy Report is a record of the sites visited: it goes with the history / site
-        // data (the hook carries no time range, so the whole report goes). Pop-up answers stay, like Safari's
-        // per-website settings.
-        PrivacyReportRecorder.shared.clear(profileID: profileID)
+        // data. Pop-up answers stay, like Safari's per-website settings.
+        // (Polish 2026-12-13) Only the range's days go; before, any range emptied the whole 30-day report.
+        PrivacyReportRecorder.shared.clear(profileID: profileID, since: since)
     }
 
     /// A profile was deleted, or an incognito window's profile ended.

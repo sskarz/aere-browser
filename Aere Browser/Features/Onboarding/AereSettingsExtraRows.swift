@@ -64,9 +64,13 @@ enum AereSettingsExtraRows {
                           selected: { AereSettings.shared.todayArchiveAfter.rawValue },
                           set: { raw in TodayArchiveAfter(rawValue: raw).map { AereSettings.shared.setTodayArchiveAfter($0) } })),
             // Shell (2026-12-10)
-            .toggle(.init(identifier: "aere.settings.devModeToggle", label: "Developer mode for local pages",
+            .toggle(.init(identifier: "aere.settings.devModeToggle", label: "Show a developer bar on sites running on this Mac",
                           group: .browsing, isOn: { AereSettings.shared.devModeEnabled },
                           set: { AereSettings.shared.setDevModeEnabled($0) })),
+            // (Polish 2026-12-13) What the switch does, in plain words (it was "Developer mode for local pages").
+            .note(.browsing, identifier: "aere.settings.devModeNote", text: {
+                "Sites on this Mac, like localhost, get a bar with quick tools: Web Inspector, Reload, Capture."
+            }),
             .toggle(.init(identifier: "aere.settings.handoffToggle", label: "Allow Handoff with your other devices",
                           group: .privacy, isOn: { AereSettings.shared.handoffEnabled },
                           set: { AereSettings.shared.setHandoffEnabled($0) })),
