@@ -491,7 +491,7 @@ extension MediaE2ETests {
         XCTAssertTrue(playing)
         XCTAssertEqual(panel.playPauseButton.accessibilityLabel(), "Pause")
 
-        // Skip +15s and Skip -15s adjust <video>.currentTime on 30 s video.
+        // Skip +10s and Skip -10s adjust <video>.currentTime on 30 s video (Media controls 2026-12-13: 10 s, was 15 s).
         _ = try await evaluateJavaScript("document.getElementById('long-video').currentTime = 2.0; 0", in: wv)
         let skipFwdCenter = hud.skipForwardButton.convert(
             NSPoint(x: hud.skipForwardButton.bounds.midX, y: hud.skipForwardButton.bounds.midY),
@@ -500,9 +500,9 @@ extension MediaE2ETests {
         driver.clickInWindow(at: skipFwdCenter, in: panel)
         let skippedForward = await waitUntilAsync(timeout: 5) {
             let t = (try? await self.evaluateJavaScript("document.getElementById('long-video').currentTime", in: wv) as? Double) ?? 0
-            return t >= 15.0 && t <= 22.0
+            return t >= 11.0 && t <= 17.0
         }
-        XCTAssertTrue(skippedForward, "+15s skip must advance currentTime by ~15s")
+        XCTAssertTrue(skippedForward, "+10s skip must advance currentTime by ~10s")
 
         let skipBackCenter = hud.skipBackButton.convert(
             NSPoint(x: hud.skipBackButton.bounds.midX, y: hud.skipBackButton.bounds.midY),
@@ -513,9 +513,9 @@ extension MediaE2ETests {
             let t = (try? await self.evaluateJavaScript("document.getElementById('long-video').currentTime", in: wv) as? Double) ?? 99
             return t < 6.0 && t >= 0
         }
-        XCTAssertTrue(skippedBack, "-15s skip must rewind currentTime toward 0")
+        XCTAssertTrue(skippedBack, "-10s skip must rewind currentTime toward 0")
 
-        // Clamping check: Skip -15s near start clamps >= 0; Skip +15s near end clamps <= duration.
+        // Clamping check: Skip -10s near start clamps >= 0; Skip +10s near end clamps <= duration.
         driver.clickInWindow(at: skipBackCenter, in: panel)
         let clampedZero = await waitUntilAsync(timeout: 5) {
             let t = (try? await self.evaluateJavaScript("document.getElementById('long-video').currentTime", in: wv) as? Double) ?? -1
@@ -1402,7 +1402,7 @@ extension MediaE2ETests {
         }
     }
 
-    private static let longSampleMP4: Data = {
+    static let longSampleMP4: Data = {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("aere-long-sample-\(UUID().uuidString).mp4")
         defer { try? FileManager.default.removeItem(at: url) }
         guard let writer = try? AVAssetWriter(outputURL: url, fileType: .mp4) else { return Data() }
@@ -1568,7 +1568,7 @@ extension MediaE2ETests {
         return (try? Data(contentsOf: url)) ?? Data()
     }()
 
-    private func registerLongVideoFixtureRoutes() {
+    func registerLongVideoFixtureRoutes() {
         fixtureServer.registerRoute("/media/long-sample.mp4") { request in
             LocalHTTPFixtureServer.ranged(
                 LocalHTTPFixtureServer.HTTPResponse(contentType: "video/mp4", body: Self.longSampleMP4),
@@ -1589,7 +1589,7 @@ extension MediaE2ETests {
         }
     }
 
-    private func startLongVideoPlayback(of tab: BrowserTabHandle) async throws {
+    func startLongVideoPlayback(of tab: BrowserTabHandle) async throws {
         let wv = try webView(of: tab)
         _ = try await evaluateJavaScript("document.querySelector('#play-long').click(); 0", in: wv)
         let playing = await waitUntilAsync(timeout: 8) {

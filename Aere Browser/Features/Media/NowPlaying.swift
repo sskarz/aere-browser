@@ -15,6 +15,12 @@
 //  expose `callActionHandler` (`MediaState.supportsSessionActions` false) they are disabled. Nothing is injected
 //  into the page world.
 //
+//  (Media controls 2026-12-13) Skip back / forward (10 s) and the position slider (`changePlaybackPosition`) move the
+//  page's media through `MediaTransport`; they are on while the media can seek (the slider only with a finite
+//  timeline: never for a live stream). The published elapsed time is the page's `currentTime` moved on by the time since
+//  its report (`MediaState.elapsed`), so a republish for another reason never sends a stale position. Next / previous
+//  are on only where the page offers track changes (`MediaState.offersTrackChange`).
+//
 //  Incognito tabs are never published (Now Playing shows on the lock screen and in Control Center).
 //
 //  Under the XCTest host the controller talks to a recording sink instead of the system center: tests must not
@@ -28,14 +34,19 @@ import MediaPlayer
 
 enum NowPlayingCommand: String, CaseIterable {
     case play, pause, togglePlayPause, nextTrack, previousTrack
+    /// (Media controls 2026-12-13) ±`MediaTransport.skipInterval`, and a seek to a position (seconds).
+    case skipForward, skipBackward, changePlaybackPosition
 }
+
+/// What the remote command handler is given: the command, and the position for `changePlaybackPosition`.
+typealias NowPlayingHandler = @MainActor (NowPlayingCommand, Double?) -> MPRemoteCommandHandlerStatus
 
 /// Where Now Playing goes: the system (app) or a recorder (tests).
 @MainActor
 protocol NowPlayingSink: AnyObject {
     func publish(_ info: [String: Any]?, state: MPNowPlayingPlaybackState)
     func setEnabled(_ commands: Set<NowPlayingCommand>)
-    func install(_ handler: @escaping @MainActor (NowPlayingCommand) -> MPRemoteCommandHandlerStatus)
+    func install(_ handler: @escaping NowPlayingHandler)
 }
 
 @MainActor
@@ -99,13 +110,17 @@ final class NowPlayingController {
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: media.sessionTitle.isEmpty ? state.displayTitle : media.sessionTitle,
             MPMediaItemPropertyArtist: media.sessionArtist.isEmpty ? state.displayHost : media.sessionArtist,
-            MPNowPlayingInfoPropertyPlaybackRate: media.isPlaying ? 1.0 : 0.0,
             MPNowPlayingInfoPropertyMediaType: NSNumber(value: (media.hasVideo ? MPNowPlayingInfoMediaType.video
                                                                 : .audio).rawValue),
         ]
         if !media.sessionAlbum.isEmpty { info[MPMediaItemPropertyAlbumTitle] = media.sessionAlbum }
-        if let elapsed = media.currentTime { info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed }
-        if let duration = media.duration { info[MPMediaItemPropertyPlaybackDuration] = duration }
+        if media.isLive {
+            info[MPNowPlayingInfoPropertyIsLiveStream] = true
+        } else {
+            if let elapsed = media.elapsed() { info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed }
+            if let duration = media.duration { info[MPMediaItemPropertyPlaybackDuration] = duration }
+        }
+        info[MPNowPlayingInfoPropertyPlaybackRate] = media.isPlaying ? media.playbackRate : 0.0
         if let favicon = state.favicon {
             info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: NSSize(width: 64, height: 64)) { _ in favicon }
         }
@@ -115,7 +130,9 @@ final class NowPlayingController {
     private func publish() {
         if !installed {
             installed = true
-            sink.install { [weak self] command in self?.perform(command) ?? .noActionableNowPlayingItem }
+            sink.install { [weak self] command, position in
+                self?.perform(command, position: position) ?? .noActionableNowPlayingItem
+            }
         }
         guard let tab = activeTab, let media = tab.state.media, let info = Self.info(for: tab) else {
             sink.publish(nil, state: .stopped)
@@ -124,7 +141,9 @@ final class NowPlayingController {
         }
         sink.publish(info, state: media.isPlaying ? .playing : .paused)
         var enabled: Set<NowPlayingCommand> = [.play, .pause, .togglePlayPause]
-        if media.supportsSessionActions { enabled.formUnion([.nextTrack, .previousTrack]) }
+        if media.supportsSessionActions, media.offersTrackChange { enabled.formUnion([.nextTrack, .previousTrack]) }
+        if media.canSeek { enabled.formUnion([.skipForward, .skipBackward]) }
+        if media.hasTimeline { enabled.insert(.changePlaybackPosition) }
         sink.setEnabled(enabled)
     }
 
@@ -132,7 +151,7 @@ final class NowPlayingController {
 
     /// Runs a remote command on the active media tab (what the system handlers call; tests call it directly).
     @discardableResult
-    func perform(_ command: NowPlayingCommand, completion: (@MainActor (String?) -> Void)? = nil)
+    func perform(_ command: NowPlayingCommand, position: Double? = nil, completion: (@MainActor (String?) -> Void)? = nil)
         -> MPRemoteCommandHandlerStatus {
         guard let tab = activeTab, let media = tab.state.media else {
             completion?(nil)
@@ -144,11 +163,27 @@ final class NowPlayingController {
         case .pause: script = "return window.__aereMedia.pause();"
         case .togglePlayPause: script = "return window.__aereMedia.toggle();"
         case .nextTrack, .previousTrack:
-            guard media.supportsSessionActions else {
+            guard media.supportsSessionActions, media.offersTrackChange else {
                 completion?("unsupported")
                 return .commandFailed
             }
-            script = "return window.__aereMedia.sessionAction('\(command == .nextTrack ? "nexttrack" : "previoustrack")');"
+            MediaTransport.changeTrack(tab, next: command == .nextTrack) { completion?($0) }
+            return .success
+        case .skipForward, .skipBackward:
+            guard media.canSeek else {
+                completion?("unseekable")
+                return .commandFailed
+            }
+            let delta = command == .skipForward ? MediaTransport.skipInterval : -MediaTransport.skipInterval
+            MediaTransport.skip(tab, by: delta) { completion?($0.map { String($0) }) }
+            return .success
+        case .changePlaybackPosition:
+            guard media.hasTimeline, let position, position.isFinite else {
+                completion?("unseekable")
+                return .commandFailed
+            }
+            MediaTransport.seek(tab, to: position) { completion?($0.map { String($0) }) }
+            return .success
         }
         tab.callInAereWorld(script) { result in
             completion?(result as? String)
@@ -162,7 +197,7 @@ final class NowPlayingController {
 /// The real thing: MPNowPlayingInfoCenter + MPRemoteCommandCenter.
 @MainActor
 final class SystemNowPlayingSink: NowPlayingSink {
-    private var handler: (@MainActor (NowPlayingCommand) -> MPRemoteCommandHandlerStatus)?
+    private var handler: NowPlayingHandler?
 
     func publish(_ info: [String: Any]?, state: MPNowPlayingPlaybackState) {
         let center = MPNowPlayingInfoCenter.default()
@@ -174,16 +209,20 @@ final class SystemNowPlayingSink: NowPlayingSink {
         for command in NowPlayingCommand.allCases { Self.remote(command).isEnabled = commands.contains(command) }
     }
 
-    func install(_ handler: @escaping @MainActor (NowPlayingCommand) -> MPRemoteCommandHandlerStatus) {
+    func install(_ handler: @escaping NowPlayingHandler) {
         self.handler = handler
+        let center = MPRemoteCommandCenter.shared()
+        center.skipForwardCommand.preferredIntervals = [NSNumber(value: MediaTransport.skipInterval)]
+        center.skipBackwardCommand.preferredIntervals = [NSNumber(value: MediaTransport.skipInterval)]
         for command in NowPlayingCommand.allCases {
-            Self.remote(command).addTarget { [weak self] _ in
+            Self.remote(command).addTarget { [weak self] event in
+                let position = (event as? MPChangePlaybackPositionCommandEvent)?.positionTime
                 // MediaPlayer calls handlers on the main thread; anything else is answered later.
                 guard Thread.isMainThread else {
-                    DispatchQueue.main.async { MainActor.assumeIsolated { _ = self?.handler?(command) } }
+                    DispatchQueue.main.async { MainActor.assumeIsolated { _ = self?.handler?(command, position) } }
                     return .success
                 }
-                return MainActor.assumeIsolated { self?.handler?(command) ?? .noActionableNowPlayingItem }
+                return MainActor.assumeIsolated { self?.handler?(command, position) ?? .noActionableNowPlayingItem }
             }
         }
     }
@@ -196,6 +235,9 @@ final class SystemNowPlayingSink: NowPlayingSink {
         case .togglePlayPause: return center.togglePlayPauseCommand
         case .nextTrack: return center.nextTrackCommand
         case .previousTrack: return center.previousTrackCommand
+        case .skipForward: return center.skipForwardCommand
+        case .skipBackward: return center.skipBackwardCommand
+        case .changePlaybackPosition: return center.changePlaybackPositionCommand
         }
     }
 }
@@ -207,7 +249,7 @@ final class RecordingNowPlayingSink: NowPlayingSink {
     private(set) var playbackState: MPNowPlayingPlaybackState = .unknown
     private(set) var enabledCommands: Set<NowPlayingCommand> = []
     private(set) var publishCount = 0
-    private(set) var handler: (@MainActor (NowPlayingCommand) -> MPRemoteCommandHandlerStatus)?
+    private(set) var handler: NowPlayingHandler?
 
     func publish(_ info: [String: Any]?, state: MPNowPlayingPlaybackState) {
         nowPlayingInfo = info
@@ -217,7 +259,7 @@ final class RecordingNowPlayingSink: NowPlayingSink {
 
     func setEnabled(_ commands: Set<NowPlayingCommand>) { enabledCommands = commands }
 
-    func install(_ handler: @escaping @MainActor (NowPlayingCommand) -> MPRemoteCommandHandlerStatus) {
+    func install(_ handler: @escaping NowPlayingHandler) {
         self.handler = handler
     }
 }

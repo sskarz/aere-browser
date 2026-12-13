@@ -41,13 +41,15 @@ extension DesignSystemE2ETests {
     func logoMarkAndChromeIdentifiersRenderInTheMainWindow() async throws {
         // Pin Light: under the user's dark mode the ink is chalk-white.
         let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
-        for identifier in ["aere.logoMark", "aere.loadingIndicator", "aere.sidebar", "aere.spaceSwitcher",
+        // (2026-12-13) The sidebar's logo is gone (it did nothing): the start page's hero mark carries the logo.
+        for identifier in ["aere.loadingIndicator", "aere.sidebar", "aere.spaceSwitcher",
                            "aere.spaceBezel", "aere.heroMark", "aere.spaceButton.Home", "aere.newSpaceButton"] {
             let found = await waitUntil { self.driver.findView(identifier: identifier, in: window) != nil }
             XCTAssertTrue(found, "Expected \(identifier) in the main window's view tree")
         }
 
-        let mark = try XCTUnwrap(driver.findView(identifier: "aere.logoMark", in: window))
+        XCTAssertNil(driver.findView(identifier: "aere.logoMark", in: window), "No logo in the sidebar footer")
+        let mark = try XCTUnwrap(driver.findView(identifier: "aere.heroMark", in: window))
         XCTAssertGreaterThan(mark.bounds.width, 20)
         XCTAssertEqual(mark.accessibilityRole(), .image)
         let bitmap = try XCTUnwrap(driver.captureBitmap(for: mark))
@@ -83,7 +85,9 @@ extension DesignSystemE2ETests {
         XCTAssertLessThan(darkLuma, 0.25, "Dark paper (#141413) should dominate")
 
         // The mark's red cursor switches to the lighter dark-mode red (#FF6B6B).
-        let mark = try XCTUnwrap(driver.findView(identifier: "aere.logoMark", in: dark))
+        let markShown = await waitUntil { self.driver.findView(identifier: "aere.heroMark", in: dark) != nil }
+        XCTAssertTrue(markShown)
+        let mark = try XCTUnwrap(driver.findView(identifier: "aere.heroMark", in: dark))
         let markBitmap = try XCTUnwrap(driver.captureBitmap(for: mark))
         XCTAssertGreaterThan(colorStats(markBitmap).lightRedFraction, 0.01)
         NSApp.appearance = nil

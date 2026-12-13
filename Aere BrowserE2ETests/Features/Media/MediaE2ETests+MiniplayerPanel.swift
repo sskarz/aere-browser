@@ -132,10 +132,11 @@ extension MediaE2ETests {
         }
         XCTAssertTrue(barShown)
         XCTAssertTrue(driver.pressElement(identifier: "aere.mediaPiPButton", in: window))
-        let manualPopped = await waitUntil(timeout: 8) {
-            auto.miniplayer.isPresented && browser.lastPictureInPictureResult == "ok"
-        }
-        XCTAssertTrue(manualPopped, "Manual sidebar PiP button opens MiniplayerPanel")
+        // (Media controls 2026-12-13, #1901) The card's button asks for Apple's picture in picture (the test host's dry
+        // run answers "ok"), not the miniplayer.
+        let manualAsked = await waitUntil(timeout: 8) { browser.lastPictureInPictureResult == "ok" }
+        XCTAssertTrue(manualAsked, "The media card's PiP button asks the page for picture in picture")
+        XCTAssertFalse(auto.miniplayer.isPresented, "…not the miniplayer")
         XCTAssertFalse(NSApp.isActive)
     }
 

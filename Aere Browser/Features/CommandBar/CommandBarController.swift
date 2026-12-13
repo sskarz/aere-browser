@@ -435,6 +435,11 @@ enum AppCommand: String, CaseIterable, Equatable {
     case showLibrary
     /// (Separate profiles) A new profile with its own first Space (not offered in incognito windows).
     case newProfile
+    /// (2026-12-13 footer redesign) The footer lost its Archived Tabs button and profile pill, and Downloads shows only
+    /// while something downloads: each is a command too (and in the + menu).
+    case showDownloads
+    case showArchivedTabs
+    case switchProfile
     /// (2026-12-10) A copy of the selected tab with its back / forward history, right after it.
     case duplicateTab
     /// (2026-12-10) Share the current Space as a web page, Markdown or a list of links (not offered in incognito windows).
@@ -526,6 +531,7 @@ enum AppCommand: String, CaseIterable, Equatable {
         switch self {
         case .passwords: return "Saved Passwords…"
         case .showLibrary: return "Library"
+        case .showDownloads, .showArchivedTabs: return title  // (2026-12-13) open a card, like Library
         case .tidyTabs: return title
         case .tidyTabTitles: return title
         case .duplicateTab, .developerMode, .darkAppearance: return title
@@ -580,6 +586,9 @@ enum AppCommand: String, CaseIterable, Equatable {
         case .markLiveFoldersRead: "Mark All Feed Folder Items Read"
         case .showLibrary: "Library"
         case .newProfile: "New Profile"
+        case .showDownloads: "Downloads"
+        case .showArchivedTabs: "Archived Tabs"
+        case .switchProfile: "Switch Profile"
         case .duplicateTab: "Duplicate Tab"
         case .shareSpace: "Share Space"
         case .openSharedSpace: "Open Shared Space"
@@ -666,7 +675,11 @@ enum AppCommand: String, CaseIterable, Equatable {
         case .refreshLiveFolders: ["refresh feed folders", "refresh live folders", "refresh feeds", "update feeds", "refresh rss", "reload feeds"]
         case .markLiveFoldersRead: ["mark all feed folder items read", "mark all live folder items read", "mark feeds read", "mark all read", "read all feeds"]
         case .showLibrary: ["library", "show library", "open library", "downloads", "captures", "screenshots", "my sketchbooks", "my easels", "my notes"]
-        case .newProfile: ["new profile", "add profile", "create profile", "profile", "profiles", "separate profile"]
+        // (2026-12-13) A bare "profile" now switches (the footer's pill is gone); making one says "new".
+        case .newProfile: ["new profile", "add profile", "create profile", "separate profile"]
+        case .showDownloads: ["downloads", "show downloads", "downloaded files", "download list", "my downloads"]
+        case .showArchivedTabs: ["archived tabs", "archive", "show archive", "closed tabs", "old tabs", "tab archive"]
+        case .switchProfile: ["switch profile", "change profile", "profiles", "profile", "other profile", "manage profiles"]
         case .duplicateTab: ["duplicate tab", "duplicate", "copy tab", "clone tab", "duplicate this tab"]
         case .shareSpace: ["share space", "share this space", "export space", "export this space", "share tabs", "send space"]
         case .developerMode: ["developer mode", "developer mode for this site", "dev mode", "dev tab", "dev tools"]
