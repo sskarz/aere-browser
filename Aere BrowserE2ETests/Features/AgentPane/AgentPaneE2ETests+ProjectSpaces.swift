@@ -204,6 +204,102 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(muteItem?.title, "Unmute This Project")
     }
 
+    /// (#1960, beta 25) A new project (with a Lead, no threads) showed a grey "Needs you" pill whose menu only said
+    /// nothing needed you. The pill now shows only while something waits ("Needs you · N", red), comes and goes live
+    /// with a short fade that moves nothing else, and Mute stays in the Space's menu.
+    func testTheNeedsYouPillShowsOnlyWhileSomethingWaits() async throws {
+        let rig = paneRig()
+        addTeardownBlock { MainActor.assumeIsolated { ProjectSpaces.resetForTests() } }
+        let folder = try makePlainFolder("pill-site")
+        let (controller, window) = try paneWindow()
+        let space = controller.currentSpace
+        addTeardownBlock { MainActor.assumeIsolated { controller.workspace.setProjectFolder(space.id, folder: nil) } }
+        BrowserWindowController.testProjectFolderPanelResult = folder
+        addTeardownBlock { MainActor.assumeIsolated { BrowserWindowController.testProjectFolderPanelResult = nil } }
+        let make = try XCTUnwrap(controller.menu(for: .space(space.id)))
+        make.performActionForItem(at: make.index(of: try XCTUnwrap(make.item(withIdentifier: "aere.menu.makeProject"))))
+        window.layoutIfNeeded()
+        let section = controller.rootView.sidebar.projectSection
+        let pill = section.inboxButton
+        XCTAssertFalse(section.isHidden)
+        XCTAssertEqual(section.model?.inboxCount, 0)
+        XCTAssertTrue(pill.isHiddenOrHasHiddenAncestor, "a new project: nothing needs you, no pill")
+        let nameWidth = try XCTUnwrap(driver.findView(identifier: "aere.project.name", in: window)).frame.width
+        await paneSnapshot(window, "project-space-no-pill-light")
+
+        // A Lead with no threads, idle, doesn't need you.
+        _ = rig
+        let found = await ProjectSpaces.availableChoice(.claude)
+        let choice = try XCTUnwrap(found)
+        let lead = try XCTUnwrap(controller.addLead(choice, to: space.id))
+        _ = await waitUntil(timeout: 5) { lead.phase == .ready && section.leadRow != nil }
+        window.layoutIfNeeded()
+        XCTAssertEqual(ProjectSpaces.inboxCount(in: space.id), 0)
+        XCTAssertTrue(pill.isHiddenOrHasHiddenAncestor, "a Lead with no threads isn't something that needs you")
+        let quietHeight = section.preferredHeight
+
+        // Mute is in the Space's menu while there's no pill.
+        let spaceMenu = try XCTUnwrap(controller.menu(for: .space(space.id)))
+        let mute = try XCTUnwrap(spaceMenu.item(withIdentifier: "aere.menu.muteProject"))
+        XCTAssertEqual(mute.title, "Mute This Project")
+        spaceMenu.performActionForItem(at: spaceMenu.index(of: mute))
+        XCTAssertTrue(ProjectSpaces.isMuted(space.id))
+        let unmute = try XCTUnwrap(controller.menu(for: .space(space.id))?.item(withIdentifier: "aere.menu.muteProject"))
+        XCTAssertEqual(unmute.title, "Unmute This Project")
+        ProjectSpaces.setMuted(space.id, false)
+
+        // A permission question (here the Lead's own): "Needs you · 1" appears, red.
+        XCTAssertTrue(controller.agentPaneController.chat === lead)
+        try await paneSend("[ask] may I", controller: controller, window: window)
+        let asking = lead
+        _ = await waitUntil(timeout: 3) { asking.pendingPermission != nil }
+        _ = await waitUntil(timeout: 3) { section.model?.inboxCount == 1 && !pill.isHidden }
+        window.layoutIfNeeded()
+        let shown = try XCTUnwrap(driver.findView(identifier: "aere.project.inbox", in: window))
+        XCTAssertFalse(shown.isHiddenOrHasHiddenAncestor, "something waits: the pill shows")
+        XCTAssertEqual(pill.title, "Needs you · 1")
+        XCTAssertEqual(pill.faceSwatch, .accent)
+        XCTAssertEqual(shown.accessibilityValue() as? String, "1")
+        XCTAssertEqual(section.preferredHeight, quietHeight, "the pill sits in the header: nothing below moves")
+        XCTAssertLessThan(try XCTUnwrap(driver.findView(identifier: "aere.project.name", in: window)).frame.width, nameWidth)
+        await paneSnapshot(window, "project-space-needs-you-pill-light")
+        await paneSnapshot(window, "project-space-needs-you-pill-dark")
+
+        // Answering it (a real click on the card): the pill goes again.
+        let allow = try paneFind("aere.agentPane.permission.allow_once", in: window)
+        try await Task.sleep(nanoseconds: 600_000_000) // the card ignores presses in its first half second
+        paneClick(allow, in: window)
+        _ = await paneWaitTurn(controller)
+        _ = await waitUntil(timeout: 3) { section.model?.inboxCount == 0 && pill.isHidden }
+        XCTAssertEqual(ProjectSpaces.inboxCount(in: space.id), 0)
+        XCTAssertTrue(pill.isHiddenOrHasHiddenAncestor, "answered: nothing waits, no pill")
+        XCTAssertEqual(section.preferredHeight, quietHeight)
+        await paneSnapshot(window, "project-space-no-pill-dark")
+
+        // With motion on, the pill fades in and out (AereMotion) instead of popping; it stays put until the fade ends.
+        XCTAssertTrue(window.isVisible)
+        AereMotion.durationOverride = 0.2
+        AereMotion.holdsClock = true
+        addTeardownBlock { MainActor.assumeIsolated {
+            AereMotion.finishAll()
+            AereMotion.durationOverride = nil
+            AereMotion.holdsClock = false
+        } }
+        try await paneSend("[ask] again", controller: controller, window: window)
+        _ = await waitUntil(timeout: 3) { section.showsInbox }
+        XCTAssertFalse(pill.isHidden)
+        XCTAssertEqual(pill.layer?.animation(forKey: "aere.motion.opacity") != nil, true, "it fades in")
+        AereMotion.finishAll()
+        asking.answerPermission(requestID: asking.pendingPermission?.id, optionID: "allow")
+        _ = await paneWaitTurn(controller)
+        _ = await waitUntil(timeout: 3) { !section.showsInbox }
+        XCTAssertFalse(pill.isHidden, "fading out")
+        XCTAssertFalse(pill.isEnabled, "not pressable while it fades out")
+        AereMotion.advanceAll(toFraction: 1)
+        XCTAssertTrue(pill.isHidden, "gone once the fade ends")
+        XCTAssertEqual(pill.layer?.opacity ?? 1, 1, "ready to show again")
+    }
+
     // MARK: "@agent" in the Command Bar
 
     /// (Play-test 2026-12-13) The near row's note was cut to "New chat · Claude Code · d" (150 pt cap, no ellipsis):

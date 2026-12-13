@@ -3,8 +3,9 @@
 //  Aere Browser
 //
 //  (Project Spaces, step 2, 2026-12-13) The top of a project Space's sidebar (design B "Project Spaces", Notebook
-//  style, light and dark): the project's name and folder, "Needs you" (the inbox) and + (a new thread), then the Lead
-//  (step 3), then the threads with their state, each with the tabs its agent opened right under it.
+//  style, light and dark): the project's name and folder, "Needs you · N" (the inbox, only while something waits) and
+//  + (a new thread), then the Lead (step 3), then the threads with their state, each with the tabs its agent opened
+//  right under it.
 //
 //    aere-browser                     [Needs you · 1] [+]
 //    ~/GitHub/aere-browser
@@ -16,7 +17,7 @@
 //    (logo) Settings copy             Needs you · Run npm test?     !
 //
 //  Identifiers (tests): the section `aere.project`, its name `aere.project.name`, folder line `aere.project.folder`,
-//  inbox `aere.project.inbox` (value = the count), + `aere.project.newThread`, the Lead button `aere.project.addLead`,
+//  inbox `aere.project.inbox` (value = the count; hidden at 0), + `aere.project.newThread`, the Lead button `aere.project.addLead`,
 //  thread rows `aere.project.thread.<n>` (value = the status word, help = the line), the Lead's row `aere.project.lead`,
 //  tab rows `aere.project.tab.<uuid>` and their × `aere.project.tabClose.<uuid>`, the empty note `aere.project.empty`.
 //
@@ -59,6 +60,9 @@ final class ProjectSectionView: FlippedView {
     private(set) var leadRow: ProjectThreadRowView?
     private(set) var threadRows: [ProjectThreadRowView] = []
     private(set) var tabRows: [ProjectTabRowView] = []
+    /// (#1960) Whether the "Needs you" pill shows: only while something waits (count > 0). Its fade, if one runs.
+    private(set) var showsInbox = false
+    private var inboxRun: AereMotion.Run?
     /// The height the section needs at the width it was last laid out at.
     private(set) var preferredHeight: CGFloat = 0
 
@@ -84,6 +88,9 @@ final class ProjectSectionView: FlippedView {
         inboxButton.title = "Needs you"
         inboxButton.titleSize = 11.5
         inboxButton.style = .primary
+        inboxButton.faceSwatch = .accent
+        inboxButton.labelSwatch = .onInk
+        inboxButton.isHidden = true
         inboxButton.target = self
         inboxButton.action = #selector(inboxPressed)
         ScribbleLabels.identify(inboxButton, "aere.project.inbox", label: "What needs you")
@@ -128,10 +135,18 @@ final class ProjectSectionView: FlippedView {
         guard model != self.model else { return }
         let rebuildsRows = model?.lead != self.model?.lead || model?.threads != self.model?.threads
             || model?.side != self.model?.side
+        // Another project (a Space switch) shows its own state at once: no fade carried over from the last one.
+        let sameProject = model?.spaceID == self.model?.spaceID && model?.side == self.model?.side
         self.model = model
         isHidden = model == nil
         guard let model else {
             preferredHeight = 0
+            // A later project starts with no pill (no fade left over from this one).
+            inboxRun?.finish()
+            showsInbox = false
+            inboxButton.isEnabled = false
+            inboxButton.isHidden = true
+            inboxButton.layer?.opacity = 1
             return
         }
         let title = SectionHeaderView(title: model.name)
@@ -141,9 +156,13 @@ final class ProjectSectionView: FlippedView {
         sideSwitch.apply(side: model.side, tabs: model.tabsCount, agents: model.threads.count + (model.lead == nil ? 0 : 1),
                          attention: model.inboxCount)
         folderButton.title = model.folderMissing ? "Folder not found. Right-click the Space to pick it again." : model.folderLine
-        // (Front door) The pill only when something waits: an empty project has nothing to show there.
-        inboxButton.title = "Needs you · \(model.inboxCount)"
+        // (#1960) Nothing waiting: no pill at all (it used to stay as a grey "Needs you" whose menu said nothing
+        // needed you). Mute lives in the Space menu too, so hiding it hides nothing else.
+        if model.inboxCount > 0 { inboxButton.title = "Needs you · \(model.inboxCount)" }
         inboxButton.setAccessibilityValue(String(model.inboxCount))
+        // (Flip side) Only on the Agents side: on the Tabs side the switch carries the count.
+        setInboxShown(model.side == .agents && model.inboxCount > 0, animated: sameProject)
+        threadsLabel.stringValue = ""
         let working = model.workingCount > 0 ? " · \(model.workingCount) WORKING" : ""
         threadsLabel.attributedStringValue = NSAttributedString(string: "THREADS" + working, attributes: [
             .font: AereTheme.nsBodyFont(size: 10.5, weight: .heavy), .kern: 0.8,
@@ -153,6 +172,38 @@ final class ProjectSectionView: FlippedView {
         answerCard.apply(model.side == .tabs ? model.attention : nil)
         if rebuildsRows { rebuild() }
         needsLayout = true
+    }
+
+    /// Shows or hides the pill with a short fade (AereMotion: instant when motion is off). Only the pill fades; the
+    /// header's other parts keep their places, so nothing below moves.
+    private func setInboxShown(_ shown: Bool, animated: Bool) {
+        guard shown != showsInbox else { return }
+        showsInbox = shown
+        // Fading out, it's no longer something to press (its menu would say nothing needs you).
+        inboxButton.isEnabled = shown
+        let from = inboxButton.isHidden ? Float(0) : (inboxButton.layer?.presentation()?.opacity ?? inboxButton.layer?.opacity ?? 1)
+        inboxRun?.finish()
+        inboxRun = nil
+        inboxButton.isHidden = false
+        guard animated, let plan = AereMotion.plan(.sidebarRows, window: window) else {
+            inboxButton.isHidden = !shown
+            inboxButton.layer?.opacity = 1
+            return
+        }
+        inboxButton.wantsLayer = true
+        guard let layer = inboxButton.layer else {
+            inboxButton.isHidden = !shown
+            return
+        }
+        let step = AereMotion.Step(layer: layer, keyPath: "opacity", from: from, to: Float(shown ? 1 : 0))
+        inboxRun = AereMotion.start(.sidebarRows, plan: plan, steps: [step]) { [weak self] in
+            guard let self else { return }
+            self.inboxRun = nil
+            if !self.showsInbox {
+                self.inboxButton.isHidden = true
+                self.inboxButton.layer?.opacity = 1
+            }
+        }
     }
 
     private var headerView: SectionHeaderView? {
@@ -219,9 +270,8 @@ final class ProjectSectionView: FlippedView {
         // The pill's own size (label + padding + shadow), a little shorter than a full button so the header stays one
         // line; tall enough that the label clears the outline. (Front door) Only on the Agents side, and only when
         // something waits (the switch carries the count on the Tabs side).
-        inboxButton.isHidden = !agents || model.inboxCount == 0
         var headerRight = newThreadButton.frame.minX - 8
-        if !inboxButton.isHidden {
+        if showsInbox {
             let inboxWidth = min(130, ceil(inboxButton.intrinsicContentSize.width) - 8)
             let inboxHeight = 21 + AereTheme.shadowOffset
             inboxButton.frame = NSRect(x: newThreadButton.frame.minX - 4 - inboxWidth, y: y + 12 - inboxHeight / 2,

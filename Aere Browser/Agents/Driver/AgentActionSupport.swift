@@ -169,6 +169,7 @@ extension TabPrompt {
         case .textInput: name = "prompt"
         case .permission, .notificationPermission: name = "permission"
         case .formResubmission: name = "form resubmission"
+        case .beforeUnload: name = "leave page"
         }
         let text = blocksPage ? message : title
         // (Review round) The page chose this text: one line, no control / bidi characters, so it can't forge Aere lines.

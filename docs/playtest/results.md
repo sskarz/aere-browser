@@ -62,8 +62,9 @@ Status legend:
 |---|---|---|
 | C2–C13 | COVERED | |
 | C1 swipe feel | NEEDS-REAL-INPUT | |
-| Edge | GAP | HTTP Basic auth prompt missing; `beforeunload` prompt missing; the certificate card has only "Try Again"; the offline message is shown for connection-lost; zoom is allowed on `file://` and agent tabs |
-| Edge (commands) | BUILT (this PR) | Reader, Find on Page, Zoom In, Zoom Out, Actual Size and Web Inspector are Command Bar commands, offered only with a web page in front (Reader only on an article) |
+| Edge | BUILT (this PR) | HTTP Basic / Digest sign-in sheet (Passwords prefill + Remember), "Leave this page?" for `beforeunload` (⌘W, reload, navigation, window close, quit), certificate card "Show details" + "Visit anyway (not safe)", "The connection was lost" distinct from "You're offline" (`docs/features/pages-2026-12-13.md`, `PageSafetyE2ETests`) |
+| Edge | GAP | zoom is allowed on `file://` and agent tabs |
+| Edge (commands) | BUILT (#70) | Reader, Find on Page, Zoom In, Zoom Out, Actual Size and Web Inspector are Command Bar commands, offered only with a web page in front (Reader only on an article) |
 
 ### D. Media
 
@@ -100,6 +101,7 @@ Status legend:
 | H8 | FIXED (#63) | |
 | Edge quit with running chats, timeouts, close while writing, Lead queue | FIXED (#63) | |
 | H4 live agents | NEEDS-REAL-INPUT | |
+| H9 Needs you pill on a new project (beta 25) | BUILT (this PR) | The pill shows only while something waits ("Needs you · N", red), fades in and out; Mute stays in the Space menu |
 
 ### I. Privacy, security
 
