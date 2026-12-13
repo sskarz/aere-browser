@@ -286,6 +286,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             commandBar.answersEnabled = { AereSettings.shared.aiFeatureEnabled(.askTabsHistory) }
         }
         commandBar.commandsProvider = { [weak self] in self?.availableCommands ?? [] }
+        commandBar.agentsAvailableProvider = { [weak self] in self?.isIncognito == false && AereSettings.shared.agentsEnabled }
         // (Apps 2026-12-10) Search suggestions never leave an incognito window.
         commandBar.webSuggestionsAllowed = { [weak self] in self?.isIncognito == false }
         // (Apps 2026-12-10) Private windows lock when the Mac locks or sleeps.

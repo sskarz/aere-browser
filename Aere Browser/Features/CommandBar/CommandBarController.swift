@@ -77,12 +77,15 @@ struct CommandBarSuggestion: Equatable {
                             commands: [AppCommand] = [], siteSearches: [SiteSearchEngine] = [],
                             notes: [NoteHit] = [], askDestination: AskAIDestination? = nil,
                             meaning: [HistoryHit] = [], answers: TabsHistoryAnswers? = nil,
-                            webSuggestions: [String] = []) -> [CommandBarSuggestion] {
+                            webSuggestions: [String] = [], agentsAvailable: Bool = true) -> [CommandBarSuggestion] {
         let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        // (Project Spaces, step 2) "@agent …" starts an agent thread: only those rows.
-        if let rows = AgentThreadCommand.rows(for: query, inProject: agentThreadsInProject) { return rows }
+        // (Project Spaces, step 2) "@agent …" starts an agent thread: only those rows. (Play-test 2026-12-12) Not while
+        // agents are off or in a private window, where those rows can only say so: "@github" + Return searches, and the
+        // agent rows wait under the search row.
+        let agentRows = AgentThreadCommand.rows(for: query, inProject: agentThreadsInProject)
+        if let agentRows, agentsAvailable { return agentRows }
         // (Play-test, beta 25) "@cluade fix it": the agent it was most likely meant for shows right under the search.
-        let near = AgentThreadCommand.nearRows(for: query, inProject: agentThreadsInProject)
+        let near = agentRows ?? AgentThreadCommand.nearRows(for: query, inProject: agentThreadsInProject)
         if query.isEmpty {
             return entries.filter { $0.kind == .tab && $0.spaceName == nil }.prefix(6).map {
                 CommandBarSuggestion(kind: .tab, title: $0.title, subtitle: "Switch to Tab", action: .switchTab($0.id),
@@ -102,10 +105,29 @@ struct CommandBarSuggestion: Equatable {
             if rest.first == "s" { rest = rest.dropFirst() }
             return rest.isEmpty || rest.first?.isWhitespace == true
         }
-        for command in commands where command.keywords.contains(where: { $0.hasPrefix(lowered) || startsWith($0) }) {
-            results.append(CommandBarSuggestion(kind: .command, title: command.title, subtitle: "Open",
-                                                action: .command(command)))
+        // (Play-test 2026-12-12) Ranked, not in `allCases` order: "Import Passwords" ran Import from Another Browser and
+        // "Capture Whole Page" ran Capture Region, because an earlier command's keyword ("import", "capture") followed by
+        // more words matched first. A command whose title is the text comes first, then one with that exact keyword, then its
+        // plural, then titles the text starts, then keywords it starts, then a keyword + more words; `allCases` order
+        // breaks ties.
+        let folded = query.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        func rank(_ command: AppCommand) -> Int? {
+            let title = command.title.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+            if title == folded { return 0 }
+            if command.keywords.contains(lowered) { return 1 }
+            // "captures" is Library's own keyword before it is Capture Region's "capture" + s.
+            if command.keywords.contains(where: { $0 + "s" == lowered }) { return 2 }
+            if title.hasPrefix(folded) { return 3 }
+            if command.keywords.contains(where: { $0.hasPrefix(lowered) }) { return 4 }
+            if command.keywords.contains(where: startsWith) { return 5 }
+            return nil
         }
+        let ranked = commands.enumerated().compactMap { index, command in rank(command).map { (command, $0, index) } }
+            .sorted { ($0.1, $0.2) < ($1.1, $1.2) }
+        func commandRow(_ command: AppCommand) -> CommandBarSuggestion {
+            CommandBarSuggestion(kind: .command, title: command.title, subtitle: "Open", action: .command(command))
+        }
+        results += ranked.map { commandRow($0.0) }
         // (2026-12-12) History is cleaned first (one row per page and per site + title; no "Redirecting…" pages or
         // link wrappers), and text that starts a visited site ("mess", "messenger.com") opens that site, with the
         // address the user visits it at, as the first row (Firefox's origin autofill; HistorySuggestions.swift).
@@ -233,7 +255,16 @@ struct CommandBarSuggestion: Equatable {
         let tailStart = results.firstIndex { row in
             [.note, .history].contains(row.kind) || (!leadingAnswers && [.tabAnswer, .historyAnswer].contains(row.kind))
         } ?? results.count
-        let head = Array(results[..<tailStart].prefix(maxRows))
+        // (Play-test 2026-12-12) Commands never push the address, the web search or a matching open tab off the card
+        // (text matching nine commands used to show only commands): the lowest-ranked command rows give way first.
+        // (Review) Counted by position: whatever sits between (Ask AI, leading answers) also needs its slot.
+        var lead = Array(results[..<tailStart])
+        while lead.count > maxRows,
+              let lastKept = lead.lastIndex(where: { [.address, .search, .tab].contains($0.kind) }), lastKept >= maxRows,
+              let cut = lead[..<lastKept].lastIndex(where: { $0.kind == .command }) {
+            lead.remove(at: cut)
+        }
+        let head = Array(lead.prefix(maxRows))
         let tail = Array(results[tailStart...])
         let room = maxRows - head.count
         // The near row goes second: Return still does what it did (the search), the row shows what was meant.
@@ -645,6 +676,9 @@ final class CommandBarController: NSObject {
     var commandsProvider: () -> [AppCommand] = { [] }
     /// (Project Spaces, step 2) Whether the window's Space is a project (the @agent rows say "thread").
     var agentThreadsInProjectProvider: () -> Bool = { false }
+    /// (Play-test 2026-12-12) Whether "@agent" rows can start anything (Agents on, not a private window); when not, "@…"
+    /// text searches first.
+    var agentsAvailableProvider: () -> Bool = { AereSettings.shared.agentsEnabled }
     /// (M13b) Site-search keywords (Settings ▸ Site Search).
     var siteSearchProvider: () -> [SiteSearchEngine] = { AereSettings.shared.siteSearch.engines }
     /// (M13b) The site the bar searches while in "Search <site>" mode (nil: the normal bar).
@@ -966,7 +1000,8 @@ final class CommandBarController: NSObject {
                                                            commands: commandsProvider(),
                                                            siteSearches: siteSearchProvider(), notes: noteHits,
                                                            askDestination: askProvider(text), meaning: meaningHits,
-                                                           answers: answers, webSuggestions: webSuggestions.results)
+                                                           answers: answers, webSuggestions: webSuggestions.results,
+                                                           agentsAvailable: agentsAvailableProvider())
         }
         // Late history rows append below; keep the cursor on the row the user had. New text starts at the top.
         if keepingSelection, let previous, let index = suggestions.firstIndex(of: previous) {
