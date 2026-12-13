@@ -58,12 +58,28 @@ enum CaptureWindowParts {
             }
             view = current.superview
         }
+        // The window's named regions around the point (the sidebar, the toolbar) count even where their empty space
+        // lets clicks through to what is behind; parts stay innermost (smallest) first.
+        for region in root.subviews where !region.isHidden && region.alphaValue > 0.01 && region !== picker {
+            guard let label = label(of: region), region is NSControl || isRegion(region),
+                  region.frame.contains(point) else { continue }
+            let rect = region.convert(region.visibleRect, to: root).intersection(root.bounds)
+            guard !rect.isNull, !parts.contains(where: { sameBox($0.rect, rect) }) else { continue }
+            parts.append(CaptureWindowPart(rect: rect, label: label))
+        }
+        parts.sort { $0.rect.width * $0.rect.height < $1.rect.width * $1.rect.height }
         // At most `maximumLevels`, always ending with the whole window.
         let window = CaptureWindowPart(rect: root.bounds, label: "window")
         parts.removeAll { sameBox($0.rect, window.rect) }
         if parts.count >= CaptureSnapRules.maximumLevels { parts = Array(parts.prefix(CaptureSnapRules.maximumLevels - 1)) }
         parts.append(window)
         return parts
+    }
+
+    /// A named view that is a region of the window, not a helper drawn over it (shadows, drop zones, handles).
+    private static func isRegion(_ view: NSView) -> Bool {
+        guard let identifier = view.identifier?.rawValue else { return false }
+        return !["Shadow", "Drop", "Indicator", "Handle", "Notice", "Tag", "Offer"].contains { identifier.contains($0) }
     }
 
     private static func webView(around view: NSView, below root: NSView) -> WKWebView? {
