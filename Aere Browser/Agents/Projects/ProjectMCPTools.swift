@@ -136,7 +136,9 @@ enum ProjectMCPTools {
         let workplace = chat.workplace
         switch workplace.mode {
         case .none: return nil
-        case .sameFolder: return workplace.folder.map { "the project folder (\($0.path))" }
+        case .sameFolder:
+            guard let folder = workplace.folder else { return nil }
+            return workplace.branch.map { "a copy handed over from another thread (\(folder.path), branch \($0))" } ?? "the project folder (\(folder.path))"
         case .ownCopy:
             guard let copy = workplace.copy else { return "its own copy (being made)" }
             return "its own copy \(copy.path)" + (workplace.branch.map { " on branch \($0)" } ?? "")
@@ -169,6 +171,11 @@ enum ProjectMCPTools {
         guard ProjectSpaces.threads(in: space).count < ProjectSpaces.maxThreadsForLead else {
             return error("This project already has \(ProjectSpaces.maxThreadsForLead) threads, the most at once.")
         }
+        // (Review) The call may have been cancelled, the Lead ended or the project changed while Aere looked.
+        guard !Task.isCancelled, lead.phase != .closed, ProjectSpaces.lead(in: space) === lead,
+              browser.workspace.space(space)?.projectFolder == folder else {
+            return error("The project changed while the thread was starting, so it wasn't started.")
+        }
         let start = AgentProjectStart(spaceID: space, startedByLead: true, firstMessage: (task, "the Lead"))
         guard let thread = owner.startChat(choice, workplace: place, project: start, shows: false),
               let id = ProjectSpaces.threadID(of: thread) else {
@@ -187,7 +194,7 @@ enum ProjectMCPTools {
         let message = (arguments["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !message.isEmpty else { return error("message_thread needs text.") }
         guard message.count <= maxMessageCharacters else { return error("The message is too long (at most \(maxMessageCharacters) characters).") }
-        let busy = thread.isBusy || thread.phase == .starting || thread.phase == .idle
+        let busy = !thread.queuedMessages.isEmpty || !(thread.phase == .ready || thread.phase == .resting)
         guard thread.deliver(message, from: "the Lead") else {
             if case .failed = thread.phase { return error("Thread \(id) has stopped; it can't take messages.") }
             if thread.phase == .closed { return error("Thread \(id) has stopped; it can't take messages.") }

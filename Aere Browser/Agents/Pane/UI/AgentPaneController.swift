@@ -683,7 +683,9 @@ final class AgentPaneController {
     func startChat(_ choice: AgentPaneAgentChoice, model: String? = nil, resume: AgentPaneResume? = nil,
                    resumeIsLastChat: Bool = false, workplace: AgentChatWorkplace? = nil,
                    project: AgentProjectStart? = nil, shows: Bool = true) -> AgentPaneChat? {
-        if shows, let current = chat, current.entries.isEmpty, !current.isBusy {
+        // (Review) Never a Lead or a project's thread, or a chat with messages waiting to go.
+        if shows, let current = chat, current.entries.isEmpty, !current.isBusy, current.queuedMessages.isEmpty,
+           !current.isLead, current.projectSpaceID == nil {
             closeChat(current, ask: false, reselect: false)
         }
         offeredLastChat = true

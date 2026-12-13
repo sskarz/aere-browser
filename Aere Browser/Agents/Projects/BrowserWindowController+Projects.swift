@@ -326,6 +326,7 @@ extension BrowserWindowController {
     /// "Hand to ▸ <agent>": starts `kind` on the thread's work, in the same folder (or copy), with an editable note as
     /// its first message. The first hand-off in a project says once that the note goes to that agent's provider.
     func handOff(_ chat: AgentPaneChat, to kind: AgentPaneAgentKind) {
+        guard !isIncognito, AereSettings.shared.agentsEnabled else { return }
         guard let spaceID = chat.projectSpaceID, let owner = ProjectSpaces.controller(of: chat) else { return }
         let title = ProjectSpaces.title(of: chat)
         let source = chat.workplace
@@ -342,7 +343,9 @@ extension BrowserWindowController {
             guard let note = await self.askForHandOffNote(Self.handOffNote(for: chat), to: choice, privacy: privacy) else { return }
             ProjectSpaces.noteToldAboutHandOff(spaceID)
             var place: AgentChatWorkplace
-            if let folder = source.workingFolder, AgentWorkplaceMemory.isFolder(folder.path) {
+            // (Review) A thread that ended meanwhile may be having its copy removed: start from the project instead.
+            let sourceLives = ProjectSpaces.controller(of: chat) != nil
+            if let folder = source.workingFolder, AgentWorkplaceMemory.isFolder(folder.path), sourceLives || source.mode != .ownCopy {
                 place = .sameFolder(folder)
             } else if let folder = self.workspace.space(spaceID)?.projectFolder {
                 place = await ProjectSpaces.workplace(for: folder)
