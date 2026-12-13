@@ -36,7 +36,11 @@ extension BrowserWindowController {
             MainActor.assumeIsolated {
                 guard let self, !self.isClosingWindow else { return }
                 // Only a project Space (or one that just stopped being one) shows any of it.
-                if self.currentSpace.projectFolder != nil || !self.rootView.sidebar.projectSection.isHidden { self.reloadSidebar() }
+                if self.currentSpace.projectFolder != nil || !self.rootView.sidebar.projectSection.isHidden {
+                    self.reloadSidebar()
+                    // A picker on screen follows a project made, changed or stopped here.
+                    if self.hasAgentPaneController { self.agentPaneController.projectContextChanged() }
+                }
             }
         }
     }
@@ -124,8 +128,7 @@ extension BrowserWindowController {
     /// + in the project's header: the pane's agent picker, for a new thread of this project.
     func newProjectThread() {
         let pane = agentPaneController
-        if !pane.isOpen { pane.open(animated: true) }
-        pane.select(nil)
+        pane.openForNewChat(animated: true)
         pane.focusComposer()
     }
 
@@ -170,7 +173,10 @@ extension BrowserWindowController {
             case .failed: "Stopped"
             case .report: "Report"
             }
-            let line = item.kind == .review ? item.title : "\(item.title) · \(AgentAttentionCaption.singleLine(item.line, limit: 60))"
+            // The row's status line starts with the same word ("Needs you · ls -la"): say it once.
+            var detail = AgentAttentionCaption.singleLine(item.line, limit: 60)
+            if detail.hasPrefix("\(word) · ") { detail.removeFirst(word.count + 3) }
+            let line = item.kind == .review || detail.isEmpty || detail == word ? item.title : "\(item.title) · \(detail)"
             menu.addAction("\(word): \(line)", "aere.menu.inbox.\(index)") { [weak self] in
                 guard let self else { return }
                 if let report = item.reportID { ProjectSpaces.markReportsRead(in: spaceID, report: report) }

@@ -38,6 +38,8 @@ final class AgentPaneController {
     private var folderCheckGeneration = 0
     /// (Project Spaces, step 2) The project Space whose folder the picker shows (nil: an ordinary Space's).
     private var pickerProjectSpaceID: UUID?
+    /// The project folder the picker was set to for `pickerProjectSpaceID` (a changed folder shows again).
+    private var pickerProjectFolder: URL?
     private(set) var chipsOn: Set<AgentPaneChipKind> = []
     /// Text picked on a page with the selection popup's agent button, sent with the next message.
     private(set) var pickedSelection: AgentPanePickedSelection?
@@ -194,6 +196,15 @@ final class AgentPaneController {
         guard !chats.isEmpty else { return close(animated: animated) }
         if chat == nil || !chats.contains(where: { $0 === chat }) { chat = chats.last }
         dismissView(animated: animated)
+    }
+
+    /// Opens the pane on the agent picker for a new chat (a project's +): the saved last chat isn't reopened by itself,
+    /// so the new chat is a thread of the project rather than the old chat in its old folder. (Play-test, 2026-12-13)
+    func openForNewChat(animated: Bool) {
+        offeredLastChat = true
+        if !isOpen { open(animated: animated) }
+        offeredLastChat = true
+        select(nil)
     }
 
     /// Puts the focus in the message field (when the chat shows one).
@@ -1017,13 +1028,15 @@ final class AgentPaneController {
         // the folder picked last again.
         let space = browser?.currentSpace
         if let space, let project = space.projectFolder, AgentWorkplaceMemory.isFolder(project.path) {
-            if pickerProjectSpaceID != space.id {
+            if pickerProjectSpaceID != space.id || pickerProjectFolder != project {
                 pickerProjectSpaceID = space.id
+                pickerProjectFolder = project
                 setNextFolder(project, mode: AgentWorkplaceMemory.mode, remember: false)
                 return
             }
         } else if pickerProjectSpaceID != nil {
             pickerProjectSpaceID = nil
+            pickerProjectFolder = nil
             setNextFolder(AgentWorkplaceMemory.folder, mode: AgentWorkplaceMemory.mode, remember: false)
             return
         }
@@ -1088,7 +1101,15 @@ final class AgentPaneController {
     func leaveProjectFolderOutsideProjects() {
         guard pickerProjectSpaceID != nil, browser?.currentSpace.projectFolder == nil else { return }
         pickerProjectSpaceID = nil
+        pickerProjectFolder = nil
         setNextFolder(AgentWorkplaceMemory.folder, mode: AgentWorkplaceMemory.mode, remember: false)
+    }
+
+    /// (Play-test) The window switched Space, or a Space became / stopped being / changed its project: a picker on
+    /// screen follows at once (it used to keep showing the last Space's folder until the pane was reopened).
+    func projectContextChanged() {
+        guard let pane = view, pane.mode == .chooser else { return }
+        refreshWorkplacePicker()
     }
 
     var workplacePickerIsChecking: Bool { nextWorkplace.folder != nil && nextFolderKind == nil }

@@ -71,6 +71,44 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(controller.agentPaneController.chats.count, 1)
     }
 
+    /// (Play-test, 2026-12-13) The picker on screen follows the window's Space and its project: it used to keep the last
+    /// Space's folder until the pane was reopened (the chat still started in the right place, under the wrong label).
+    func testWorkInFollowsTheSpaceAndItsProject() async throws {
+        _ = paneRig()
+        addTeardownBlock { MainActor.assumeIsolated { ProjectSpaces.resetForTests() } }
+        let first = try makePlainFolder("first-site")
+        let second = try makePlainFolder("second-site")
+        let (controller, window) = try paneWindow()
+        let projectSpace = controller.currentSpace
+        let plain = try controller.workspace.createSpace(name: "Plain", theme: .blue)
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                controller.workspace.setProjectFolder(projectSpace.id, folder: nil)
+                controller.switchToSpace(projectSpace.id)
+                try? controller.workspace.deleteSpace(plain.id)
+            }
+        }
+        let panes = controller.agentPaneController
+        XCTAssertTrue(panePressShortcut(in: window))
+        _ = try paneView(controller)
+
+        controller.makeProject(projectSpace.id, folder: first)
+        _ = await waitUntil(timeout: 3) { panes.nextWorkplace.folder == first }
+        XCTAssertEqual(panes.nextWorkplace.folder, first, "the open picker shows the new project's folder")
+
+        controller.switchToSpace(plain.id)
+        _ = await waitUntil(timeout: 3) { panes.nextWorkplace.folder != first }
+        XCTAssertNotEqual(panes.nextWorkplace.folder, first, "an ordinary Space doesn't show the project's folder")
+
+        controller.switchToSpace(projectSpace.id)
+        _ = await waitUntil(timeout: 3) { panes.nextWorkplace.folder == first }
+        XCTAssertEqual(panes.nextWorkplace.folder, first, "back in the project Space")
+
+        controller.makeProject(projectSpace.id, folder: second)
+        _ = await waitUntil(timeout: 3) { panes.nextWorkplace.folder == second }
+        XCTAssertEqual(panes.nextWorkplace.folder, second, "a changed project folder shows at once")
+    }
+
     func testAThreadOfAGitProjectGetsItsOwnCopy() async throws {
         _ = paneRig()
         addTeardownBlock { MainActor.assumeIsolated { ProjectSpaces.resetForTests() } }

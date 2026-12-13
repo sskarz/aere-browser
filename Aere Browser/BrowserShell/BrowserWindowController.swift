@@ -24,7 +24,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         agentPaneStorage = made
         return made
     }
-    private var hasAgentPaneController: Bool { agentPaneStorage != nil }
+    var hasAgentPaneController: Bool { agentPaneStorage != nil }
     /// (2026-12-12) The agent chat opened as a tab: its sidebar row's id (never a workspace item, never saved).
     let agentChatRowID = UUID()
     /// The chat's row is in the sidebar.
@@ -1147,6 +1147,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         reloadSidebar()
         refreshSelection()
         scheduleNeighbourWarming()
+        if hasAgentPaneController { agentPaneController.projectContextChanged() }  // (Project Spaces) "Work in" follows
     }
 
     private func toggleFolder(_ id: UUID) {
