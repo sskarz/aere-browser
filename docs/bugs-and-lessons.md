@@ -5037,6 +5037,30 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
   `tools/check-no-coverage.sh`, which fails the build if any Mach-O file in the app has a profile counters section.
   Lesson: check the shipped binary, not the build settings; a build setting in the project doesn't reach package targets.
 
+### Pages: sign-in, leave page, certificate details (2026-12-13, #1840–#1842)
+
+- **#1840 A dropped connection said "You're offline".** `NavigationFailure.from` mapped `NSURLErrorNotConnectedToInternet`
+  and `NSURLErrorNetworkConnectionLost` in one `case`, so a server hanging up part-way (the Mac fully online) told the
+  person to check their internet. Fix: separate cases, "The connection was lost" for -1005 (`TabWebState.swift`).
+  Lesson: map each error code you name to its own words; a shared case is a claim that the person should do the same
+  thing for both. Test: `PageSafetyE2ETests.testOfflineAndConnectionLostMessages` (a loopback server that reads the
+  request and closes).
+- **#1841 A tab closed while its page was being asked held a window close or a quit forever (found in review).** The
+  first cut dropped a waiting close request's completion when the tab went some other way (Archive Tab, an agent, another
+  window), so `LeavePageGate` never moved on: `windowShouldClose` kept refusing and `.terminateLater` was never answered.
+  Worse, the prompt being cancelled during `close()` answered the request as Stay. Fix (`WebKitTab+BeforeUnload.swift`,
+  `WebKitTab.close()`): a tab that went counts as "may go", and the request is finished before the prompt is cancelled;
+  a `_tryClose` WebKit hasn't answered is tracked (`awaitingTryClose`) so its late `webViewDidClose` never closes a tab
+  the person kept. Lesson: every waiter in a chain of async questions needs an answer on every exit path, including the
+  subject disappearing; "drop the callback" is never neutral.
+- **#1842 WebKit asks "Leave this page?" on `_tryClose` for a page nobody touched.** The brief assumed WebKit only lets a
+  page with user interaction run its `beforeunload` question; on the tab-close path (`-[WKWebView _tryClose]`) the
+  private panel callback was called for a page that had only loaded (`PageSafetyE2ETests`, "untouched page never asks":
+  1 ask, 0 presses). Fix (`WebKitTab+BeforeUnload.swift`): the panel answers Leave without showing unless the document
+  got a real mouse or key press (`AereWebView.lastUserInputAt`, reset at every commit). Lesson: a "the engine enforces
+  it" assumption about a private path needs a test with the precondition absent; SPI paths skip checks the public ones
+  make.
+
 ### Command Bar: file names opened as web addresses (2026-12-13, #1860)
 
 - **#1860 Typing `node.js`, `notes.txt` or `readme.md` in the Command Bar tried to open `https://node.js`.** `AddressResolver`

@@ -5,9 +5,9 @@
 //  (Privacy round 2026-12-10) The navigation delegate's authentication-challenge callback, so the HTTPS-First tests can
 //  serve a real https page from a loopback TLS fixture with a self-signed certificate made at test time.
 //
-//  Outside the XCTest host it does exactly what WebKit does when a delegate doesn't implement it (default handling
-//  for every challenge: server trust, HTTP auth, client certificates). Under the XCTest host a server-trust challenge
-//  is accepted only for a loopback host whose leaf certificate is byte for byte the one a test registered.
+//  Under the XCTest host a server-trust challenge is accepted only for a loopback host whose leaf certificate is byte for
+//  byte the one a test registered. The callback itself is `WebKitTab+Challenges.swift` (Pages 2026-12-13), which also
+//  answers HTTP sign-in and the certificates the user chose to visit anyway.
 //
 
 import Foundation
@@ -32,17 +32,5 @@ extension HTTPSUpgradePolicy {
               let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate], let leaf = chain.first,
               SecCertificateCopyData(leaf) as Data == trusted else { return nil }
         return URLCredential(trust: trust)
-    }
-}
-
-extension WebKitTab {
-    @objc(webView:didReceiveAuthenticationChallenge:completionHandler:)
-    func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
-                 completionHandler: @escaping @MainActor (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
-        if let credential = HTTPSUpgradePolicy.testCredential(for: challenge) {
-            completionHandler(.useCredential, credential)
-        } else {
-            completionHandler(.performDefaultHandling, nil)
-        }
     }
 }

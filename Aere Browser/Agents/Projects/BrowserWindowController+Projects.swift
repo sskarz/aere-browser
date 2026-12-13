@@ -26,7 +26,7 @@ extension BrowserWindowController {
         let section = rootView.sidebar.projectSection
         section.onOpenThread = { [weak self] key in self?.openProjectThread(key) }
         section.onSelectTab = { [weak self] id in self?.selectTab(id: id) }
-        section.onCloseTab = { [weak self] id in self?.closeTab(id: id) }
+        section.onCloseTab = { [weak self] id in self?.requestCloseTab(id: id) }
         section.onNewThread = { [weak self] _ in self?.newProjectThread() }
         section.onInbox = { [weak self] button in
             guard let self, self.currentSpace.projectFolder != nil else { return }
