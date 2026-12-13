@@ -18,6 +18,10 @@
 //  when Aere loads its web apps (`needsUpgrade`). `AERE_LAUNCHER_DIRS` (":"-separated folders) and
 //  `AERE_LAUNCHER_DRY_RUN` (print the command instead of running it) and `AERE_LAUNCHER_ASSUME_RUNNING` (0 / 1 instead of
 //  asking lsappinfo) let the tests run the real script on fake folders.
+//  (Bundle fixes 2026-12-13) Only Dev builds (the E2E test host, Xcode runs, install-dev) write those three test hooks
+//  into a script; a Release build writes a script that ignores the environment and searches only /Applications and
+//  ~/Applications. A Release launcher still carrying the hooks (written by beta 26) counts as old and is rewritten once
+//  when the apps load (same path, name and icon; the marker stays v2, so Dev launchers and hook-free ones are untouched).
 //
 //  Nothing user-supplied is spliced into the script: the bundle id is checked against [A-Za-z0-9.-] and the id is a
 //  UUID. The app's name only goes into the Info.plist (a property list, written by PropertyListSerialization) and the
@@ -83,26 +87,35 @@ nonisolated enum WebAppLauncherWriter {
         hostBundleID == AereBuildIdentity.releaseBundleIdentifier ? "Aere Browser.app" : "Aere Browser Dev.app"
     }
 
-    /// The script a launcher runs (see the file header for the search order).
-    static func script(appID: UUID, hostBundleID: String) -> String? {
+    /// The environment variables only a Dev build's launcher reads (tests run the real script on fake folders).
+    static let testHookNames = ["AERE_LAUNCHER_DRY_RUN", "AERE_LAUNCHER_ASSUME_RUNNING", "AERE_LAUNCHER_DIRS"]
+
+    /// Whether this build writes the test hooks into its launchers: Dev builds only, never Release.
+    static var writesTestHooks: Bool { AereBuildIdentity.current.isDev }
+
+    /// The script a launcher runs (see the file header for the search order). `testHooks` (Dev builds only) adds the
+    /// three environment variables the tests use; without them the script reads nothing from its environment but HOME.
+    static func script(appID: UUID, hostBundleID: String, testHooks: Bool = writesTestHooks) -> String? {
         guard isSafeBundleID(hostBundleID) else { return nil }
         let name = preferredAppName(forHost: hostBundleID)
+        let dryRun = testHooks ? "\n  if [ -n \"$AERE_LAUNCHER_DRY_RUN\" ]; then echo \"$@\"; exit 0; fi" : ""
+        let running = testHooks ? "running=\"${AERE_LAUNCHER_ASSUME_RUNNING-}\"" : "running="
+        let dirs = testHooks ? "dirs=\"${AERE_LAUNCHER_DIRS:-/Applications:$HOME/Applications}\"" : "dirs=\"/Applications:$HOME/Applications\""
         return """
         #!/bin/sh
         \(scriptMarker): opens the web app in the Aere that made it (found by its bundle id), then exits.
         id='\(hostBundleID)'
         url='\(launchURL(for: appID).absoluteString)'
-        run() {
-          if [ -n "$AERE_LAUNCHER_DRY_RUN" ]; then echo "$@"; exit 0; fi
+        run() {\(dryRun)
           exec "$@"
         }
         # Already running (from wherever it was started): hand the address to that copy, never start a second one.
-        running="${AERE_LAUNCHER_ASSUME_RUNNING-}"
+        \(running)
         if [ -z "$running" ]; then
           if /usr/bin/lsappinfo info -only pid -app "$id" 2>/dev/null | /usr/bin/grep -q '=[0-9]'; then running=1; else running=0; fi
         fi
         if [ "$running" = 1 ]; then run /usr/bin/open -b "$id" "$url"; fi
-        dirs="${AERE_LAUNCHER_DIRS:-/Applications:$HOME/Applications}"
+        \(dirs)
         old_ifs=$IFS
         IFS=:
         set -f
@@ -122,11 +135,14 @@ nonisolated enum WebAppLauncherWriter {
         """
     }
 
-    /// True when the launcher at `bundle` still runs a script from before v2 (it is rewritten).
-    static func needsUpgrade(_ bundle: URL) -> Bool {
+    /// True when the launcher at `bundle` still runs a script from before v2, or (a build that writes no test hooks) a
+    /// script that still reads them (it is rewritten).
+    static func needsUpgrade(_ bundle: URL, testHooks: Bool = writesTestHooks) -> Bool {
         let executable = bundle.appendingPathComponent("Contents/MacOS/\(executableName)")
         guard let data = try? Data(contentsOf: executable), data.count < 64 * 1024 else { return false }
-        return !String(decoding: data, as: UTF8.self).contains(scriptMarker)
+        let script = String(decoding: data, as: UTF8.self)
+        if !script.contains(scriptMarker) { return true }
+        return !testHooks && testHookNames.contains { script.contains($0) }
     }
 
     /// A folder name for `name`: no path separators, colons, control characters or leading dots; ≤ 60 characters.
@@ -157,8 +173,11 @@ nonisolated enum WebAppLauncherWriter {
     /// Writes (or rewrites) the launcher for `spec` under `root`, replacing `existing` (the app's old launcher) when it is
     /// inside the root and names the same app. Returns the bundle's URL. Another app's bundle with the same name is
     /// never touched: the name gets " 2", " 3", ….
-    static func write(_ spec: WebAppLauncherSpec, root: URL, replacing existing: URL?, sign: Bool = true) throws -> URL {
-        guard let script = script(appID: spec.appID, hostBundleID: spec.hostBundleID) else { throw Failure.badBundleID }
+    static func write(_ spec: WebAppLauncherSpec, root: URL, replacing existing: URL?, sign: Bool = true,
+                      testHooks: Bool = writesTestHooks) throws -> URL {
+        guard let script = script(appID: spec.appID, hostBundleID: spec.hostBundleID, testHooks: testHooks) else {
+            throw Failure.badBundleID
+        }
         let fm = FileManager.default
         do {
             try fm.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])

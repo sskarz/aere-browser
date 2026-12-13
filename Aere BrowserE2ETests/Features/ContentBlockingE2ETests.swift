@@ -851,7 +851,11 @@ final class ContentBlockingE2ETests: AereE2ETestCase {
         let browser = try browser
         browser.showContentBlocking()
         let note = try XCTUnwrap(driver.findView(identifier: "aere.contentBlockerFilterListsNote", in: window) as? NSTextField)
-        XCTAssertTrue(note.stringValue.contains("easylist.to"), "The note says where lists come from: \(note.stringValue)")
+        // (Bundle fixes 2026-12-13) Where lists come from, in plain words: no server or publisher names.
+        XCTAssertTrue(note.stringValue.contains("from the public lists' publishers"), "Where lists come from: \(note.stringValue)")
+        for jargon in ["uAssetsCDN", "easylist.to", "AdGuard", "Peter Lowe"] {
+            XCTAssertFalse(note.stringValue.contains(jargon), "No \(jargon) in the note: \(note.stringValue)")
+        }
         press("aere.contentBlockerFilterListsToggle", in: window)
         let active = await waitForActiveLists(services)
         XCTAssertTrue(active)

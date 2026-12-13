@@ -81,6 +81,9 @@ nonisolated enum SearchSuggestionPolicy {
         /// One word that looks like a password, token or key: 8+ characters mixing letters, digits and symbols other
         /// than word punctuation (`- . ' & + _`), or 16+ characters mixing letters and digits.
         case secretLike
+        /// (Bundle fixes 2026-12-13) Starts with "@": a task for an agent ("@claude fix the auth bug"), never a search,
+        /// whether or not agents are switched on (an "@" text that names no agent isn't sent either).
+        case agentTask
     }
 
     static let minimumLength = 2
@@ -91,6 +94,7 @@ nonisolated enum SearchSuggestionPolicy {
         let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if query.count < minimumLength { return .tooShort }
         if query.count > maximumLength { return .tooLong }
+        if query.hasPrefix("@") { return .agentTask }
         if looksLikeAddress(query) { return .address }
         if containsEmail(query) { return .email }
         if longestDigitRun(query) >= digitRunLimit { return .number }

@@ -53,6 +53,7 @@ Status legend:
 | B4 | FIXED (#61) | Every title and every keyword runs its own command (tested for all AppCommands) |
 | B5 | BUILT (#70) | `yt cats` makes "Search YouTube for cats" the first row, so Return searches the site; exact command titles/aliases still win, loose command matches come after (`CommandBarCommandsE2ETests+AddressBar`) |
 | B8 | DECIDED | Search suggestions stay ON by default (owner, 2026-12-13); `features/apps-2026-12-10.md` and the inventory now say so |
+| B8 (beta 26 review) | BUILT (this PR) | An `@` agent task ("@claude fix the auth bug") is never sent to the suggestion provider, Agents on or off (`SearchSuggestionsE2ETests+AgentTasks.swift`, #1992) |
 | Edge `@claude` with Agents off | FIXED (#61) | Searches |
 | Edge `javascript:`, `data:`, long paste, IDN | COVERED | |
 | Edge | BUILT (#70) | `node.js`, `notes.txt` (not a real TLD per the public suffix list) and bare `readme.md` / `setup.py` (file-type TLDs) search; the address is one ↓ away and a visited site of that name opens first |
@@ -65,6 +66,7 @@ Status legend:
 | C2–C13 | COVERED | |
 | C1 swipe feel | NEEDS-REAL-INPUT | |
 | Edge | BUILT (#76) | HTTP Basic / Digest sign-in sheet (Passwords prefill + Remember), "Leave this page?" for `beforeunload` (⌘W, reload, navigation, window close, quit), certificate card "Show details" + "Visit anyway (not safe)", "The connection was lost" distinct from "You're offline" (`docs/features/pages-2026-12-13.md`, `PageSafetyE2ETests`) |
+| C14, C16 (beta 26 review) | BUILT (this PR) | No "Visit anyway" for HSTS hosts (recorded per profile, saved with expiry, never for private windows, forgotten by Forget This Site / Clear Browsing Data) or preloaded TLDs, with a line saying why; exceptions per host and port; a wrong HTTP password (403, or a background request) is never saved (`PageSafetyE2ETests+BundleFixes.swift`, #1990, #1991) |
 | Edge | GAP | zoom is allowed on `file://` and agent tabs |
 | Edge (commands) | BUILT (#70) | Reader, Find on Page, Zoom In, Zoom Out, Actual Size and Web Inspector are Command Bar commands, offered only with a web page in front (Reader only on an article) |
 
@@ -122,7 +124,7 @@ Status legend:
 |---|---|---|
 | J3 | COVERED | |
 | J1, J5 | CODE-READ | |
-| J2 open from Dock, J4 default browser and links from Mail | NEEDS-REAL-INPUT | J2 launcher: BUILT (#68): it opens the installed Aere with its bundle id (/Applications, then ~/Applications, then LaunchServices), never a stray build; old launchers are rewritten (#1923). The Dock click itself still needs a person |
+| J2 open from Dock, J4 default browser and links from Mail | NEEDS-REAL-INPUT | J2 launcher: BUILT (#68): it opens the installed Aere with its bundle id (/Applications, then ~/Applications, then LaunchServices), never a stray build; old launchers are rewritten (#1923). Release launchers no longer carry the test switches (BUILT (this PR), #1993). The Dock click itself still needs a person |
 | K ChatGPT plan line | BUILT (#68) | "Checking…" forever: the check gives up after 10 s with "Couldn't check your plan" and Try Again (#1922) |
 
 ### K. Settings, onboarding, import, updates
