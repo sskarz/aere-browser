@@ -173,5 +173,5 @@ Rules for every tester
 ---
 
 ## Pure-logic property tests (tear trial, separate from play-testing)
-`tools/props/` SwiftPM package, tear pinned to an exact tag: AddressResolver, AgentRPCChannel (model test), JSON-RPC parsing / AgentChatText, SpaceColor JSON, version/appcast parsing, shortcut-binding rules, filter-list parsing.
+`tools/props/` SwiftPM package, tear pinned to an exact tag: AddressResolver, AgentRPCChannel (model test), JSON-RPC parsing / AgentChatText, SpaceColor JSON, KeyCombo storage and shortcut-binding rules. Version/appcast parsing (needs Sparkle) and filter-list parsing are not covered yet; see tools/props/README.md.
 Note: the AgentRPCChannel timeout bug from the tear evaluation is already fixed on main (commit 362eae2); the model test should now pass and stays as a guard.

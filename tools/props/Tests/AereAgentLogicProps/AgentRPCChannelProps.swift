@@ -260,7 +260,7 @@ func parseNeverCrashesAndNonObjectsAreInvalid() throws {
         let message = AgentRPCChannel.parse(data)
         let parsed = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
         if !(parsed is [String: Any]) {
-            guard case .invalid = message else { try cx.fail("non-object \(String(decoding: data, as: UTF8.self)) parsed as \(message)"); return }
+            guard case .invalid = message else { try cx.fail("non-object \(String(decoding: data, as: UTF8.self)) parsed as \(message)") }
         }
     }
 }
@@ -278,7 +278,7 @@ func responsesKeepTheirIdResultAndError() throws {
         if v.version { object["jsonrpc"] = "2.0" }
         if v.isError { object["error"] = ["code": v.code, "message": v.message] } else { object["result"] = v.body.any }
         let message = AgentRPCChannel.parse(AgentRPCChannel.encode(object))
-        guard case .response(let id, let result, let error) = message else { try cx.fail("parsed as \(message)"); return }
+        guard case .response(let id, let result, let error) = message else { try cx.fail("parsed as \(message)") }
         try cx.assert(id == v.id, "id \(id) != \(v.id)")
         if v.isError {
             try cx.assert(error == AgentRPCError(code: v.code, message: viaFoundation(v.message)), "error \(String(describing: error))")
@@ -308,12 +308,12 @@ func requestsAndNotificationsFromTheAgent() throws {
         let message = AgentRPCChannel.parse(encodeJSON(object))
         switch (v.hasID ? v.id : nil) {
         case nil, .null?:
-            guard case .notification(let method, _) = message else { try cx.fail("expected a notification, got \(message)"); return }
+            guard case .notification(let method, _) = message else { try cx.fail("expected a notification, got \(message)") }
             try cx.assert(method == viaFoundation(v.method), "method changed")
         case .bool?:
-            guard case .invalid = message else { try cx.fail("a boolean id gave \(message)"); return }
+            guard case .invalid = message else { try cx.fail("a boolean id gave \(message)") }
         default:
-            guard case .request(_, let method, _) = message else { try cx.fail("expected a request, got \(message)"); return }
+            guard case .request(_, let method, _) = message else { try cx.fail("expected a request, got \(message)") }
             try cx.assert(method == viaFoundation(v.method), "method changed")
         }
     }

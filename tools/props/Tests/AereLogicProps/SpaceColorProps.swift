@@ -63,7 +63,7 @@ func spaceColorJSONRoundTrips() throws {
     try checkProperty(RawColor.gen) { cx, raw in
         let color = raw.color
         try checkInvariants(color, cx)
-        guard let text = color.encoded else { try cx.fail("encoded is nil for \(color)"); return }
+        guard let text = color.encoded else { try cx.fail("encoded is nil for \(color)") }
         let back = SpaceColor.decode(text)
         try cx.assert(back == color, "decode(encoded) changed \(color) into \(String(describing: back)) via \(text)")
     }
@@ -74,7 +74,7 @@ func spaceColorJSONRoundTrips() throws {
 @Test(.tearProperty(maxRuns: 5000))
 func storedSpaceColorDecodesNormalized() throws {
     try checkProperty(RawColor.gen) { cx, raw in
-        guard let color = SpaceColor.decode(raw.json) else { try cx.fail("valid JSON rejected: \(raw.json)"); return }
+        guard let color = SpaceColor.decode(raw.json) else { try cx.fail("valid JSON rejected: \(raw.json)") }
         try checkInvariants(color, cx)
         let written = raw.stops.allSatisfy { $0.0 >= 0 && $0.0 < 1 }
         cx.collect(written ? "hues in 0..<1" : "other hues")

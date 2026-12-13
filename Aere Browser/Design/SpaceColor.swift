@@ -95,7 +95,7 @@ nonisolated struct SpaceColor: Codable, Hashable, Sendable {
             // remainder again drifted by one ulp for hues in (-1, 0)).
             var wrapped = hue.truncatingRemainder(dividingBy: 1)
             if wrapped < 0 { wrapped += 1 }
-            if wrapped >= 1 { wrapped = 0 }
+            if wrapped >= 1 || wrapped == 0 { wrapped = 0 }  // also -0.0 → 0
             self.hue = wrapped
             self.saturation = min(max(saturation, 0), 1)
         }

@@ -15,8 +15,9 @@ struct SpaceLook: Equatable {
 }
 
 /// The case list of `BrowserShortcut` from "Aere Browser/BrowserShell/BrowserWindow.swift" (that file is an NSWindow
-/// subclass, so it isn't linked here). ShortcutBindings.swift switches over these cases exhaustively, so a case
-/// added or removed in the app breaks this build until the list below is updated: copy the cases, nothing else.
+/// subclass, so it isn't linked here). `BrowserShortcut.all` in ShortcutBindings.swift names every case, so a case
+/// added there or removed from the app breaks this build until the list below is updated: copy the cases, nothing
+/// else. (A case added to the app enum but not to `.all` would not be noticed here.)
 enum BrowserShortcut: Hashable {
     case newTab, openLocation, closeTab, reopenClosedTab, toggleSidebar, reload, stop, back, forward
     case nextTab, previousTab, selectTab(Int)
