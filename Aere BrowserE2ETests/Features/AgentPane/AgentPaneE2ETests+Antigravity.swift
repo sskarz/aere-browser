@@ -104,7 +104,7 @@ extension AgentPaneE2ETests {
             }
         }
 
-        XCTAssertEqual(AgentPaneAgentKind.allCases, [.claude, .codex, .antigravity, .copilot])
+        XCTAssertEqual(AgentPaneAgentKind.allCases, [.claude, .codex, .antigravity, .copilot, .opencode])
         XCTAssertEqual(AgentPaneLauncher.displayNames[.antigravity], "Antigravity")
         XCTAssertEqual(AgentsPaneSection.name(of: .antigravity), "Antigravity")
         let choices = await AgentPaneLauncher.shared.choices()

@@ -10,13 +10,15 @@ import XCTest
 ///
 /// Guards: #1940, #1941.
 extension AgentPaneE2ETests {
-    /// The chat detection: Claude Code and Codex ready, Antigravity and GitHub Copilot not on this Mac (one press installs).
+    /// The chat detection: Claude Code and Codex ready, Antigravity, GitHub Copilot and OpenCode not on this Mac (one press
+    /// installs).
     private func listChoices() -> [AgentPaneAgentChoice] {
         [
             AgentPaneAgentChoice(kind: .claude, displayName: "Claude Code", isAvailable: true, unavailableReason: nil, models: []),
             AgentPaneAgentChoice(kind: .codex, displayName: "Codex", isAvailable: true, unavailableReason: nil, models: []),
             AgentPaneLauncher.installChoice(.antigravity, "Antigravity"),
             AgentPaneLauncher.installChoice(.copilot, "GitHub Copilot"),
+            AgentPaneLauncher.installChoice(.opencode, "OpenCode"),
         ]
     }
 
@@ -171,7 +173,7 @@ extension AgentPaneE2ETests {
                                             "\(text): note \"\(suggestion.subtitle)\" is cut")
             }
         }
-        XCTAssertEqual(AgentThreadCommand.aliases.map(\.name), ["Claude Code", "Codex", "Antigravity", "GitHub Copilot"])
+        XCTAssertEqual(AgentThreadCommand.aliases.map(\.name), ["Claude Code", "Codex", "Antigravity", "GitHub Copilot", "OpenCode"])
 
         AereAgentRoster.lastSeen = AereAgentRoster.merge(choices: listChoices(), statuses: [
             AgentConnectTargetStatus(target: .cursor, isInstalled: true, isConnected: true),

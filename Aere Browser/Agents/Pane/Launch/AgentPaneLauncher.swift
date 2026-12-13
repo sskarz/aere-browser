@@ -16,6 +16,9 @@
 //                                                         login PATH or in its installer's ~/.local/bin, else the official
 //                                                         build Aere downloads on Set up (`AgentAntigravityRuntime`).
 //    copilot  `copilot --acp --stdio`                     ACP; the sign-in of its own command line tool
+//    opencode `opencode acp`                              ACP; local models it finds itself, keys saved in Settings in
+//                                                         the variables it reads (`AgentOpenCodeEnvironment`), or its own
+//                                                         provider sign-ins (`opencode auth login`).
 //
 //  (Agent setup, beta 20) Each program is looked up on the login PATH first, then in Aere's own folder
 //  (`AgentAdapterInstaller`). An agent that is on neither is offered as "Press to install it": one press installs it there
@@ -289,6 +292,13 @@ final class AgentPaneLauncher: AgentPaneLaunching {
             throw AgentChatError.launchFailed("\(name) isn't installed (or the agent list hasn't been read yet).")
         }
         return track(AgentPaneDeferredClient {
+            var plan = plan
+            if plan.kind == .opencode {
+                // (OpenCode) The keys and local model saved in Settings, in the variables OpenCode reads itself.
+                let inherited = plan.environment ?? Self.baseEnvironment(loginPath: plan.loginPath)
+                let added = await Self.openCodeAdditions(inherited: inherited)
+                if !added.isEmpty { plan.environment = inherited.merging(added) { own, _ in own } }
+            }
             var credential: String?
             if let variable = plan.keyVariable {
                 // (No agent takes a key from Aere today: each signs in on its own. Kept for a plan that names one.)
@@ -310,6 +320,29 @@ final class AgentPaneLauncher: AgentPaneLaunching {
                 if isTemporary { try? FileManager.default.removeItem(at: folder) }
             }
         })
+    }
+
+    /// (OpenCode) What `AgentOpenCodeEnvironment` adds from the front profile's "Other AI services": a saved key only for
+    /// a variable `inherited` (the person's own environment) doesn't set, read from the Keychain only then (reading one
+    /// asks the person to confirm), and the local model's address when OpenCode wouldn't find it by itself.
+    nonisolated static func openCodeAdditions(inherited: [String: String]) async -> [String: String] {
+        let (store, profile) = await MainActor.run { (AgentCredentials.shared.store, AgentCredentials.shared.target()?.id) }
+        guard let profile else { return [:] }
+        let accounts = await store.accounts(profileID: profile)
+        var keys: [AgentProvider: String] = [:]
+        for provider in AgentOpenCodeEnvironment.missingKeyProviders(inherited: inherited) {
+            for account in AgentAccountCatalog.keyAccounts(for: provider)
+            where accounts.contains(where: { $0.provider == provider && $0.account == account }) {
+                if let secret = await store.credential(provider: provider, account: account, profileID: profile)?.secret,
+                   !secret.isEmpty {
+                    keys[provider] = secret
+                    break
+                }
+            }
+        }
+        let local = accounts.first { $0.provider == .localModel }?.metadata["baseURL"]
+            .flatMap { AgentAccountCatalog.normalizedLocalURL($0) }
+        return AgentOpenCodeEnvironment.additions(inherited: inherited, keys: keys, localModel: local)
     }
 
     nonisolated static func client(for launch: AgentChatLaunch, projectFolder: URL?) -> any AgentChatClient {
