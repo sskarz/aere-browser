@@ -62,8 +62,9 @@ Status legend:
 |---|---|---|
 | C2–C13 | COVERED | |
 | C1 swipe feel | NEEDS-REAL-INPUT | |
-| Edge | GAP | HTTP Basic auth prompt missing; `beforeunload` prompt missing; the certificate card has only "Try Again"; the offline message is shown for connection-lost; zoom is allowed on `file://` and agent tabs |
-| Edge (commands) | BUILT (this PR) | Reader, Find on Page, Zoom In, Zoom Out, Actual Size and Web Inspector are Command Bar commands, offered only with a web page in front (Reader only on an article) |
+| Edge | BUILT (this PR) | HTTP Basic / Digest sign-in sheet (Passwords prefill + Remember), "Leave this page?" for `beforeunload` (⌘W, reload, navigation, window close, quit), certificate card "Show details" + "Visit anyway (not safe)", "The connection was lost" distinct from "You're offline" (`docs/features/pages-2026-12-13.md`, `PageSafetyE2ETests`) |
+| Edge | GAP | zoom is allowed on `file://` and agent tabs |
+| Edge (commands) | BUILT (#70) | Reader, Find on Page, Zoom In, Zoom Out, Actual Size and Web Inspector are Command Bar commands, offered only with a web page in front (Reader only on an article) |
 
 ### D. Media
 
@@ -89,8 +90,8 @@ Status legend:
 |---|---|---|
 | F1–F4, G1–G4 | COVERED | |
 | F3 window → Sketchbook | FIXED #59 | |
-| G4 edge, feed over 5 MB | GAP | Refused rather than cut; the doc says it is cut |
-| Labels | GAP | "pt" in capture notes; "EaselImages" in the damaged-Sketchbook message |
+| G4 edge, feed over 5 MB | BUILT (this PR) | Cut at 5 MB while downloading, back to the last whole item; the 25 newest are kept and the folder's status says only part of the feed was read (#1920) |
+| Labels | BUILT (this PR) | Capture notes count screens ("only the top 19 screens of about 24 were captured"); the damaged-Sketchbook message names no folder or file |
 
 ### H. AI, agents, Project Spaces
 
@@ -100,13 +101,16 @@ Status legend:
 | H8 | FIXED (#63) | |
 | Edge quit with running chats, timeouts, close while writing, Lead queue | FIXED (#63) | |
 | H4 live agents | NEEDS-REAL-INPUT | |
+| H9 Needs you pill on a new project (beta 25) | BUILT (this PR) | The pill shows only while something waits ("Needs you · N", red), fades in and out; Mute stays in the Space menu |
 
 ### I. Privacy, security
 
 | Row | Status | Note |
 |---|---|---|
 | I1 | FIXED (#62) | Later Spaces |
-| I2–I5, I8, private window | COVERED | The privacy report is wiped wholesale by clear-site-data (GAP); "EasyList & EasyPrivacy" and "Developer mode for local pages" are jargon (GAP) |
+| I2–I5, I8, private window | COVERED | |
+| I3 privacy report on clear | BUILT (this PR) | Clear Browsing Data removes only its range's days from the Privacy Report (it emptied all 30 days); Forget This Site removes only that site's rows, proven by real clicks (#1921) |
+| Privacy labels | BUILT (this PR) | "Use extra ad and tracker lists" with a plain line naming EasyList and EasyPrivacy; "Show a developer bar on sites running on this Mac" with a line saying what it shows |
 | I6 camera/mic/location, I7 Touch ID | NEEDS-REAL-INPUT | The location prompt only exists on macOS 27 |
 
 ### J. Extensions, web apps, Flight Paths
@@ -115,7 +119,8 @@ Status legend:
 |---|---|---|
 | J3 | COVERED | |
 | J1, J5 | CODE-READ | |
-| J2 open from Dock, J4 default browser and links from Mail | NEEDS-REAL-INPUT | |
+| J2 open from Dock, J4 default browser and links from Mail | NEEDS-REAL-INPUT | J2 launcher: BUILT (this PR): it opens the installed Aere with its bundle id (/Applications, then ~/Applications, then LaunchServices), never a stray build; old launchers are rewritten (#1923). The Dock click itself still needs a person |
+| K ChatGPT plan line | BUILT (this PR) | "Checking…" forever: the check gives up after 10 s with "Couldn't check your plan" and Try Again (#1922) |
 
 ### K. Settings, onboarding, import, updates
 

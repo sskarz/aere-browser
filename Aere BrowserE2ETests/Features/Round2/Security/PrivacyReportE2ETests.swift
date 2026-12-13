@@ -220,6 +220,78 @@ final class PrivacyReportE2ETests: AereE2ETestCase {
         }
     }
 
+    /// (Polish 2026-12-13, I3 GAP) Story: I browse a news site and a shop, both with trackers, and visited both days
+    /// ago too. On the shop I open Site Settings and press Forget This Site twice (real clicks): the Privacy Report
+    /// loses the shop's rows only (today's and older), the news site's stay and the report card still shows them.
+    /// Then Clear Browsing Data for "Today" removes today's counts and keeps the older days (it used to empty the
+    /// whole 30-day report whatever the range).
+    func testForgetThisSiteKeepsOtherSitesAndARangeClearKeepsOlderDays() async throws {
+        try await launchAndWait(storageID: UUID())
+        let browser = try browser
+        let window = try XCTUnwrap(browser.window)
+        let profileID = browser.currentSpace.profileID
+        let store = try XCTUnwrap(try workspace.store)
+        _ = try await browseBothSites(in: browser)
+        recorder.flush()
+        let older = PrivacyReportRecorder.dayString(Date().addingTimeInterval(-5 * 86_400))
+        store.addPrivacyReportCounts([
+            PrivacyReportIncrement(profileID: profileID, day: older, site: "news.localhost", tracker: "olden.localhost"): 4,
+            PrivacyReportIncrement(profileID: profileID, day: older, site: "shop.localhost", tracker: "olden.localhost"): 2,
+        ])
+        let before = try await rows(profileID: profileID)
+        XCTAssertEqual(before.reduce(0) { $0 + $1.count }, 9, "\(before)")
+
+        try await scenario("Site Settings ▸ Forget This Site on the shop: only the shop's rows go") {
+            XCTAssertEqual(browser.selectedTab?.state.url?.host(), "shop.localhost")
+            browser.showSiteSettings()
+            window.layoutIfNeeded()
+            let forget = try XCTUnwrap(driver.findView(identifier: "aere.siteForgetButton", in: window) as? NSButton)
+            @MainActor func click() {
+                window.layoutIfNeeded()
+                driver.clickInWindow(at: forget.convert(NSPoint(x: forget.bounds.midX, y: forget.bounds.midY), to: nil), in: window)
+            }
+            click()
+            XCTAssertEqual(forget.accessibilityValue() as? String, "armed", "The first press asks")
+            click()
+            let done = await waitUntil(timeout: 10) { !browser.isForgettingSite }
+            XCTAssertTrue(done)
+            store.flush()
+            let stored = try await rows(profileID: profileID)
+            XCTAssertFalse(stored.contains { $0.site == "shop.localhost" || $0.tracker == "shop.localhost" }, "\(stored)")
+            XCTAssertEqual(Set(stored.map(\.site)), ["news.localhost"])
+            XCTAssertEqual(stored.reduce(0) { $0 + $1.count }, 6, "News today (2) and its older day (4) stay: \(stored)")
+            let summary = await PrivacyReport.summary(profileID: profileID)
+            XCTAssertEqual(summary.total, 6)
+            let card = try await openReportFromContentBlocking(in: browser)
+            XCTAssertEqual(value("aere.privacyReportTotal", in: card), "6", "The report still shows the other site")
+            browser.dismissOverlay()
+        }
+
+        try await scenario("Clear Browsing Data for Today keeps the older days") {
+            let today = Calendar.current.startOfDay(for: Date())
+            try await workspace.clearBrowsingData(profileID: profileID, since: today, history: true, siteData: true, cache: false)
+            store.flush()
+            let stored = try await rows(profileID: profileID)
+            XCTAssertEqual(stored.map(\.day), [older], "\(stored)")
+            XCTAssertEqual(stored.map(\.count), [4])
+        }
+
+        try await scenario("History alone for a range also clears those days; All History empties it") {
+            recorder.now = { Date() }
+            store.addPrivacyReportCounts([PrivacyReportIncrement(profileID: profileID, day: PrivacyReportRecorder.dayString(Date()),
+                                                                 site: "news.localhost", tracker: "fresh.localhost"): 1])
+            try await workspace.clearBrowsingData(profileID: profileID, since: Date().addingTimeInterval(-3600), history: true,
+                                              siteData: false, cache: false)
+            store.flush()
+            var stored = try await rows(profileID: profileID)
+            XCTAssertEqual(stored.map(\.tracker), ["olden.localhost"], "Last Hour removes today's counts, keeps the older day")
+            try await workspace.clearBrowsingData(profileID: profileID, since: nil, history: true, siteData: false, cache: false)
+            store.flush()
+            stored = try await rows(profileID: profileID)
+            XCTAssertTrue(stored.isEmpty, "\(stored)")
+        }
+    }
+
     /// Story: in a private window trackers are still blocked but nothing reaches the report, and the report card
     /// opened there says private windows keep none (it never shows the normal profile's report).
     func testPrivateWindowAddsNothingAndItsCardSaysSo() async throws {

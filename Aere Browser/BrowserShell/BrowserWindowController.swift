@@ -319,7 +319,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
         let sidebar = rootView.sidebar
         sidebar.onSelectTab = { [weak self] id in self?.selectTab(id: id) }
-        sidebar.onCloseTab = { [weak self] id in self?.closeTab(id: id) }
+        sidebar.onCloseTab = { [weak self] id in self?.requestCloseTab(id: id) }
         sidebar.onGoHome = { [weak self] id in self?.backToPinnedURL(id) }
         sidebar.onToggleMute = { [weak self] id in self?.toggleMute(id) }
         sidebar.onNewTab = { [weak self] in self?.showCommandBar(.newTab) }
@@ -333,8 +333,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         sidebar.onCancelTidy = { [weak self] in self?.cancelTidy() }
         observeTidySettings()
         beginTidyTitles()
-        sidebar.onShowArchive = { [weak self] in self?.showArchiveDrawer() }
-        sidebar.onShowProfiles = { [weak self] in self?.showProfileSwitcher() }
         sidebar.menuProvider = { [weak self] target in self?.menu(for: target) }
         sidebar.onShowDownloads = { [weak self] in self?.showDownloads() }
         sidebar.onToggleAgentPane = { [weak self] in _ = self?.toggleAgentPane() }
@@ -520,6 +518,47 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
         reloadSidebar()
         refreshSelection()
+    }
+
+    /// (Pages 2026-12-13) The person closes a tab (⌘W, the row's ×, Close Tab): a page with a `beforeunload` handler
+    /// is asked first ("Leave this page?"); Stay keeps the tab. Everything else closes at once, as `closeTab(id:)`.
+    func requestCloseTab(id: UUID) {
+        guard let tab = workspace.items[id]?.tab as? WebKitTab, workspace.items[id]?.kind == .tab else {
+            return closeTab(id: id)
+        }
+        tab.requestClose(reveal: { [weak self] in _ = self?.reveal(itemID: id) }) { [weak self, weak tab] allowed in
+            guard allowed, let self, let tab, !tab.isClosed, self.workspace.items[id]?.tab === tab else { return }
+            self.closeTab(id: id)
+        }
+    }
+
+    /// (Pages 2026-12-13) Live tabs whose pages unload when this window closes: all of its workspace's when no other
+    /// window shows that workspace (a private window's always), else none (the other window keeps them loaded).
+    func tabsUnloadedByClosing() -> [WebKitTab] {
+        let others = AereAppController.shared.browserControllers.contains { $0 !== self && $0.workspace === workspace }
+        guard !others else { return [] }
+        return LeavePageGate.tabsThatMayAsk(workspace.items.values.compactMap { $0.tab as? WebKitTab })
+    }
+
+    /// (Pages 2026-12-13) Set once every page agreed: the window closes without asking again.
+    private var leavingPagesConfirmed = false
+    private(set) var isAskingToLeavePages = false
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if leavingPagesConfirmed { return true }
+        let tabs = tabsUnloadedByClosing()
+        guard !tabs.isEmpty else { return true }
+        guard !isAskingToLeavePages else { return false }
+        isAskingToLeavePages = true
+        let entries = tabs.map { tab in (tab: tab, reveal: { [weak self] in _ = self?.reveal(itemID: tab.id) }) }
+        LeavePageGate.ask(entries) { [weak self, weak sender] allowed in
+            guard let self else { return }
+            self.isAskingToLeavePages = false
+            guard allowed, let sender, sender.isVisible || sender.isMiniaturized else { return }
+            self.leavingPagesConfirmed = true
+            sender.close()
+        }
+        return false
     }
 
     /// (Playtest 2026-12-12) Archive Tab (the row menu): the tab goes to the archive, and if it was selected the selection
@@ -1008,7 +1047,16 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         let card = DownloadsCard(center: engine.downloads) { [weak self] item in self?.listsDownload(item) ?? false }
         card.onSeen = { [weak self] ids in self?.markDownloadsSeen(ids) }
         rootView.downloadTag.fold()  // (2026-12-11) the card says it all now
-        presentCard(card, besides: rootView.sidebar.downloadsButton)
+        // (2026-12-13) The footer shows Downloads only while something downloads or waits to be seen; otherwise the
+        // card opens by the + (whose menu offers it).
+        let sidebar = rootView.sidebar
+        if !sidebar.downloadsButton.isHidden {
+            presentCard(card, besides: sidebar.downloadsButton)
+        } else if !sidebar.newSpaceButton.isHidden {
+            presentCard(card, besides: sidebar.newSpaceButton)
+        } else {
+            presentCard(card, .centered)  // a private window has no +
+        }
     }
 
     /// (2026-12-10) What the sidebar's Downloads button shows: running downloads (overall progress), else finished
@@ -1530,11 +1578,22 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         // (Split staples) Each split's tabs sit together in one card (presentation only: the stored order is kept).
         let splits = workspace.splitGroups.filter { $0.spaceID == space.id }.map { (id: $0.id, itemIDs: $0.itemIDs) }
         content.applySplitStaples(splits) { [workspace] in workspace.items[$0]?.parentID }
+        // (2026-12-13) The footer's profile pill is gone: with several profiles, a Space outside the first one wears
+        // its profile's initial.
+        let profiles = workspace.visibleProfiles
+        let initial: (Space) -> String? = { space in
+            guard profiles.count > 1, space.profileID != profiles.first?.id,
+                  let name = profiles.first(where: { $0.id == space.profileID })?.name,
+                  let letter = name.trimmingCharacters(in: .whitespaces).first else { return nil }
+            return String(letter).uppercased()
+        }
         content.spaces = workspace.visibleSpaces.map { space in
             if let preview = spaceColorPreview, preview.spaceID == space.id {
-                return .init(id: space.id, name: space.name, theme: preview.theme, color: preview.color, icon: space.icon)
+                return .init(id: space.id, name: space.name, theme: preview.theme, color: preview.color, icon: space.icon,
+                             profileInitial: initial(space))
             }
-            return .init(id: space.id, name: space.name, theme: space.theme, color: space.color, icon: space.icon)
+            return .init(id: space.id, name: space.name, theme: space.theme, color: space.color, icon: space.icon,
+                         profileInitial: initial(space))
         }
         content.currentSpaceID = space.id
         content.profileName = workspace.profile(space.profileID)?.name ?? ""
@@ -1731,7 +1790,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         // (M12b) Incognito windows offer only the page commands (they save files but record nothing). (M13a) And
         // the window commands (mute, pinned URL, layout), which record no browsing.
         let all = isIncognito ? AppCommand.pageCommands + AppCommand.windowCommands + AppCommand.pageToolCommands
-            + [.checkForUpdates, .showLibrary]
+            + [.checkForUpdates, .showLibrary, .showDownloads]
             : AppCommand.allCases.filter { $0 != .makeLiveFolder || discoveredFeedURL != nil }
         // (Easel canvas round) An Easel or a Note has no page: the commands about the page in front aren't offered.
         let offered = (hasNoPageSelected ? all.filter { !AppCommand.selectedPageCommands.contains($0) } : all)
@@ -1779,6 +1838,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         case .showHistory: showHistory()
         case .showLibrary: showLibrary()
         case .newProfile: showNewProfile()
+        case .showDownloads: showDownloads()
+        case .showArchivedTabs: showArchiveDrawer()
+        case .switchProfile: showProfileSwitcher()
         case .shareSpace: showShareSpace(spaceID: currentSpace.id)
         case .openSharedSpace: openSharedSpace()
         case .clearBrowsingData: showClearBrowsingData()
@@ -2434,7 +2496,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             }
             menu.addItem(.separator())
             menu.addAction(item.section == .today ? "Close Tab" : "Unload Tab", "aere.menu.close") { [weak self] in
-                self?.closeTab(id: id)
+                self?.requestCloseTab(id: id)
             }
         }
         return menu
@@ -2589,6 +2651,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         card.onNewSpace = { [weak self] in self?.showSpaceEditor(editing: nil) }
         card.onNewProfile = { [weak self] in self?.showNewProfile() }
         card.onOpenShared = { [weak self] in self?.openSharedSpace() }
+        card.onShowArchive = { [weak self] in self?.showArchiveDrawer() }
+        card.onShowDownloads = { [weak self] in self?.showDownloads() }
+        card.onSwitchProfile = { [weak self] in self?.showProfileSwitcher() }
         presentCard(card, besides: rootView.sidebar.newSpaceButton)
     }
 
@@ -2628,7 +2693,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             self?.dismissOverlay()
             AereAppController.shared.openIncognitoWindow()
         }
-        presentCard(card, besides: rootView.sidebar.profileSelector)
+        // (2026-12-13) The footer's profile pill is gone: the card opens by the +, whose menu offers it.
+        presentCard(card, besides: rootView.sidebar.newSpaceButton)
     }
 
     /// Jumps to the profile's first Space (creating one if it has none).
@@ -2696,7 +2762,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                 self.workspace.clearArchive(for: profileID)
                 self.dismissOverlay()
             }
-            self.presentCard(card, besides: self.rootView.sidebar.archiveButton)
+            // (2026-12-13) The footer's Archived Tabs button is gone: the card opens by the +, whose menu offers it.
+            self.presentCard(card, besides: self.rootView.sidebar.newSpaceButton)
         }
     }
 
@@ -3012,6 +3079,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         if isIncognito {
             DevMode.forgetSession(profileID: currentSpace.profileID)
             PrivacyHousekeeping.profileRemoved(currentSpace.profileID)  // (2026-12-10) its answers and http fallbacks
+            CertificateExceptions.forget(profileID: currentSpace.profileID)  // (Pages 2026-12-13) "Visit anyway" too
         }
         commandBar.dismiss()
         endPageAI()
@@ -3091,7 +3159,7 @@ extension BrowserWindowController: BrowserShortcutHandling {
             if rootView.overlay != nil {
                 dismissOverlay()
             } else if let selectedItemID {
-                closeTab(id: selectedItemID)
+                requestCloseTab(id: selectedItemID)
             } else {
                 window?.performClose(nil)
             }

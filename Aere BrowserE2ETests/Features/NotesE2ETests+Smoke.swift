@@ -457,7 +457,7 @@ extension NotesE2ETests {
             XCTAssertTrue(archived)
 
             // The drawer lists it; restoring brings it back with its content.
-            XCTAssertTrue(driver.pressElement(identifier: "aere.archivedTabsButton", in: window))
+            XCTAssertTrue(driver.pressElement(identifier: "aere.newSpaceButton", in: window) && driver.pressElement(identifier: "aere.menu.archivedTabs", in: window), "+ ▸ Archived Tabs")
             let drawer = await waitUntil { self.driver.findView(identifier: "aere.archivedRow.0", in: window) != nil }
             XCTAssertTrue(drawer)
             browser.dismissOverlay()

@@ -199,10 +199,22 @@ extension CaptureE2ETests {
         XCTAssertTrue(shown, "The card opens: \(String(describing: browser.capture.lastOutcome))")
         let picture = try XCTUnwrap(browser.capture.picture)
         let note = try XCTUnwrap(picture.cutNote)
-        XCTAssertTrue(note.contains("16,384"), note)
+        // (Polish 2026-12-13) Plain words: counted in screens, never "pt".
+        XCTAssertTrue(note.hasPrefix("The page is too long for one picture, so only the top "), note)
+        XCTAssertTrue(note.contains("screens of about"), note)
+        XCTAssertFalse(note.contains(" pt"), note)
         XCTAssertEqual(browser.capture.card?.notice, note)
         let notice = try XCTUnwrap(driver.findView(identifier: "aere.captureNotice", in: try XCTUnwrap(browser.window)))
         XCTAssertEqual(notice.accessibilityValue() as? String, note)
+        // (Polish 2026-12-13) The whole sentence shows: it wraps, the card grows, and it never meets the buttons.
+        let window = try XCTUnwrap(browser.window)
+        for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            window.appearance = NSAppearance(named: appearance)
+            window.contentView?.layoutSubtreeIfNeeded()
+            try assertCaptureNoticeShowsWhole(in: browser, name)
+            saveSnapshot(window: window, "polish-capture-cut-notice-\(name)")
+        }
+        window.appearance = nil
         let rep = try bitmap(of: picture.rendered.png)
         let width = Double(try webView(of: try XCTUnwrap(browser.selectedTab)).bounds.width)
         // The picture is at most the cap tall (points), and at most the pixel budget.
@@ -215,6 +227,28 @@ extension CaptureE2ETests {
         let topPixel = try rgb(rep, x: Int(100 * scale), y: Int(50 * scale))
         XCTAssertTrue(try pixel(rep, x: Int(100 * scale), y: Int(50 * scale), is: 0xE02020), "Top block: \(topPixel)")
         XCTAssertTrue(try pixel(rep, x: Int(100 * scale), y: Int(1050 * scale), is: 0x20A020), "Block 1,000 pt down")
+    }
+
+    /// The notice label is not cut: it wraps (no ellipsis), its frame holds the whole wrapped text, it sits inside the
+    /// card, and the buttons are below it.
+    @MainActor
+    private func assertCaptureNoticeShowsWhole(in browser: BrowserWindowController, _ name: String) throws {
+        let card = try XCTUnwrap(browser.capture.card)
+        card.layoutSubtreeIfNeeded()
+        let label = try XCTUnwrap(card.subviews.first { $0.identifier?.rawValue == "aere.captureNotice" } as? NSTextField)
+        XCTAssertNotEqual(label.lineBreakMode, NSLineBreakMode.byTruncatingMiddle, name)
+        XCTAssertNotEqual(label.lineBreakMode, NSLineBreakMode.byTruncatingTail, name)
+        XCTAssertEqual(label.maximumNumberOfLines, 0, name)
+        let needed = try XCTUnwrap(label.cell).cellSize(forBounds: NSRect(x: 0, y: 0, width: label.frame.width,
+                                                                          height: .greatestFiniteMagnitude))
+        XCTAssertLessThanOrEqual(ceil(needed.height), ceil(label.frame.height) + 0.5,
+                                 "\(name): the wrapped notice fits its frame (\(needed) in \(label.frame))")
+        XCTAssertGreaterThan(label.frame.height, 20, "\(name): this long notice takes more than one line")
+        XCTAssertTrue(card.bounds.contains(label.frame), "\(name): the notice is inside the card")
+        for button in [card.copyButton, card.saveButton, card.doneButton].compactMap({ $0 }) {
+            XCTAssertFalse(button.frame.intersects(label.frame), "\(name): the notice never overlaps \(button.title)")
+            XCTAssertTrue(card.bounds.contains(button.frame), "\(name): \(button.title) is still inside the card")
+        }
     }
 
 }

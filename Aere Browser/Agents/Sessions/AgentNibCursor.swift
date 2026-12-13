@@ -13,8 +13,8 @@
 //  the agent's last action, then fades (instant removal under Reduce Motion and the test host: no glide, no loop).
 //  Everything is Core Animation on shape layers, so the render server runs it at the display's rate.
 //
-//  `AgentNib` holds the cursor nib's geometry, also drawn by the monitor's cursor. The sidebar's agent icon
-//  (`ScribbleGlyph.agent`) is the same nib drawn upright in the glyph style.
+//  `AgentNib` holds the cursor nib's geometry, also drawn by the monitor's cursor. (2026-12-13) The sidebar's agent
+//  mark (`ScribbleGlyph.agent`) is no longer a nib: it is "Ink tap", the dot and stroke this pen leaves.
 //
 
 import AppKit

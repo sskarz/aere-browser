@@ -183,7 +183,8 @@ extension BrowserWindowController {
         zone.show(nil)
         guard let window else { return false }
         let screen = window.convertPoint(toScreen: point)
-        let other = otherBrowserWindows().first { $0.window?.frame.contains(screen) == true }
+        // (2026-12-13) Only a window on screen: a hidden or minimised one must not take a drop over where it was.
+        let other = otherBrowserWindows().first { $0.window.map { $0.isVisible && $0.frame.contains(screen) } == true }
         otherBrowserWindows().filter { $0 !== other }.forEach { $0.rootView.sidebar.cancelDrag() }
         guard let other else { return false }
         return other.acceptForeignSidebarDrag(itemID, atScreenPoint: screen, from: rootView.sidebar, drop: drop)

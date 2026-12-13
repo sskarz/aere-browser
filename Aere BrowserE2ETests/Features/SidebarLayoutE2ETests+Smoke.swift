@@ -328,7 +328,8 @@ extension SidebarLayoutE2ETests {
         let overlay = try XCTUnwrap(root.overlay)
         overlay.layoutSubtreeIfNeeded()
         let card = overlay.card.convert(overlay.card.bounds, to: root)
-        let anchor = root.sidebar.profileSelector.convert(root.sidebar.profileSelector.bounds, to: root)
+        // (2026-12-13) The profile pill is gone: the switcher opens by the + (its menu's Switch Profile…).
+        let anchor = root.sidebar.newSpaceButton.convert(root.sidebar.newSpaceButton.bounds, to: root)
         XCTAssertEqual(card.maxX, anchor.maxX, accuracy: 24, "Right-aligned to its control")
         XCTAssertTrue(root.bounds.contains(card), "Inside the window (card \(card))")
         saveSnapshot(window: window, "m13a-right-sidebar-overlay")

@@ -3,7 +3,8 @@ import AppKit
 import Foundation
 import XCTest
 
-/// (2026-12-13) The selection popup's Ask button wears Aere's agent mark: the same pen nib the sidebar's Agent button
+/// (2026-12-13) The selection popup's Ask button wears Aere's agent mark (since the footer redesign the "Ink tap": a
+/// dot and a red stroke, no longer a pen nib): the same mark the sidebar's Agent button
 /// draws, generated from `ScribbleGlyph.agent` (one source of truth), not the old speech bubble.
 extension HighlightsE2ETests {
     func testAskButtonUsesTheSidebarAgentNib() throws {
@@ -16,8 +17,8 @@ extension HighlightsE2ETests {
         XCTAssertEqual(box, ScribbleGlyph.agentMarkBox)
         let ink = ScribbleGlyph.svgPathData(ScribbleGlyph.agent.path(in: box, seed: button.seed))
         let tip = ScribbleGlyph.svgPathData(ScribbleGlyph.agentTip(in: box))
-        XCTAssertTrue(svg.contains("d=\"\(ink)\""), "The ink is the sidebar nib's own path")
-        XCTAssertTrue(svg.contains("d=\"\(tip)\""), "The red tip is the sidebar nib's own tip")
+        XCTAssertTrue(svg.contains("d=\"\(ink)\""), "The ink is the sidebar mark's own path")
+        XCTAssertTrue(svg.contains("d=\"\(tip)\""), "The red stroke is the sidebar mark's own")
         XCTAssertFalse(svg.contains("'"), "No single quotes: the markup sits in a single-quoted JS string")
         XCTAssertEqual(ScribbleGlyph.agentMarkSeed, button.seed, "Same seed as the sidebar's Agent button")
         XCTAssertTrue(svg.contains("stroke-width=\"\(ScribbleIconButton.defaultLineWidth)\""))

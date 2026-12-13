@@ -317,7 +317,8 @@ extension WebKitTab {
         let allowed = min(CaptureImage.maxPageHeight, (CaptureImage.pixelBudget / max(1, area.width)).rounded(.down))
         var cutNote: String?
         if area.height > allowed + 0.5 {
-            cutNote = "That part is taller than a capture can be: the top \(Int(allowed).formatted()) pt were captured."
+            cutNote = CaptureImage.cutNote(subject: "That part", captured: allowed, total: area.height,
+                                           screen: webView?.bounds.height ?? allowed)
             area.size.height = allowed
         }
         return PageCaptureResult(rendered: try await capturePDFArea(area, token: token), cutNote: cutNote)

@@ -1359,9 +1359,10 @@ final class Workspace {
             return "This Sketchbook couldn't be read, and a copy of it couldn't be kept, so your changes aren't being saved. "
                 + "The damaged Sketchbook is left as it was."
         }
-        if let backup = damage.backup {
-            return "This Sketchbook couldn't be read, so it started fresh. The damaged copy was kept as "
-                + "\(backup.lastPathComponent) in the Sketchbook's folder under EaselImages."
+        if damage.backup != nil {
+            // (Polish 2026-12-13) Plain words: no folder or file names ("EaselImages" leaked here before).
+            return "This Sketchbook's saved drawing couldn't be read, so it started fresh. Nothing was thrown away: "
+                + "a copy of the damaged Sketchbook was kept alongside its pictures."
         }
         return "This Sketchbook couldn't be read, so it opened empty. The damaged copy is kept as it is; your first change "
             + "keeps it in a file next to the Sketchbook's pictures."
@@ -2389,7 +2390,13 @@ final class Workspace {
         }
         // (2026-12-10 privacy) Site data or the whole history cleared: the session's http fallbacks are forgotten and
         // the stored answers re-read.
-        if siteData || (history && since == nil) { PrivacyHousekeeping.browsingDataCleared(profileID: profileID) }
+        if siteData || (history && since == nil) {
+            PrivacyHousekeeping.browsingDataCleared(profileID: profileID, since: since)
+        } else if history {
+            // (Polish 2026-12-13) History for a range: the Privacy Report (a record of the sites visited) loses the
+            // same days.
+            PrivacyReportRecorder.shared.clear(profileID: profileID, since: since)
+        }
     }
 
     /// "Forget This Site": the site's history (its host and subdomains) and every website data record of the
@@ -2647,7 +2654,7 @@ final class Workspace {
     /// A tab with an open JS dialog or permission prompt (notifications included), a password or address save
     /// banner waiting for an answer, playing audio, playing media or in picture in picture stays loaded.
     static func mayUnloadUnderPressure(_ state: TabWebState) -> Bool {
-        state.pendingPrompt == nil && state.passwordOffer == nil && state.addressOffer == nil && !state.isPlayingAudio
+        state.pendingPrompt == nil && state.httpAuthPrompt == nil && state.passwordOffer == nil && state.addressOffer == nil && !state.isPlayingAudio
             && state.media?.isPlaying != true && state.media?.isInPictureInPicture != true
             && state.agentAllowsSleep()  // (M18, #1696) not while an agent session holds it (a call, its current tab)
     }

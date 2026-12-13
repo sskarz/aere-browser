@@ -21,11 +21,15 @@ extension BrowserShellE2ETests {
         let button = try XCTUnwrap(driver.findView(identifier: "aere.downloadsButton", in: window) as? DownloadsActivityButton)
         XCTAssertEqual(button.accessibilityValue() as? String, "idle")
         XCTAssertEqual(button.toolTip, "Downloads")
+        XCTAssertTrue(button.isHidden, "(2026-12-13) Idle, Downloads isn't in the footer (the + menu has it)")
 
         // Running: the button says so (value, tooltip, VoiceOver label); under the test host it never ticks.
         browser.openTab(url: fixtureURL("/download/slow-large.bin"))
         let running = await waitUntil(timeout: 8) { button.accessibilityValue() as? String == "downloading" }
         XCTAssertTrue(running, "A running download shows on the Downloads button")
+        XCTAssertFalse(button.isHidden, "Downloading, the button is in the footer")
+        browser.rootView.layoutSubtreeIfNeeded()
+        XCTAssertLessThan(button.frame.maxX, browser.rootView.sidebar.newSpaceButton.frame.minX + 0.5, "just left of the +")
         XCTAssertTrue(button.toolTip?.hasPrefix("Downloading") == true, "tooltip: \(button.toolTip ?? "nil")")
         XCTAssertEqual(button.accessibilityLabel(), button.toolTip)
         XCTAssertFalse(button.isClockRunning, "No animation clock under the XCTest host")
@@ -53,6 +57,7 @@ extension BrowserShellE2ETests {
         XCTAssertTrue(driver.pressElement(identifier: "aere.downloadsButton", in: window))
         let seen = await waitUntil { button.accessibilityValue() as? String == "idle" }
         XCTAssertTrue(seen, "Opening the Downloads card clears the dot")
+        XCTAssertTrue(button.isHidden, "Nothing left to show: the button leaves the footer")
         let reveal = try XCTUnwrap(driver.findView(identifier: "aere.downloadRevealButton.aere-sample.txt", in: window))
         XCTAssertEqual(reveal.toolTip, "Show in Finder", "A finished download never offers to cancel on hover")
         XCTAssertEqual(reveal.accessibilityLabel(), "Show in Finder")

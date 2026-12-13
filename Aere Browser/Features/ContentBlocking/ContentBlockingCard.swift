@@ -41,12 +41,12 @@ final class ContentBlockingCard: OverlayCardView {
 
     // Filter lists.
     let filterToggle: ScribbleToggle
-    private let filterLabel = ScribbleLabels.body("Use Filter Lists", size: 13, swatch: .ink, weight: .medium)
+    private let filterLabel = ScribbleLabels.body("Use extra ad and tracker lists", size: 13, swatch: .ink, weight: .medium)
     let filterStatus = ScribbleLabels.body("", size: 11.5)
     let runtimeStatus = ScribbleLabels.body("", size: 11.5, swatch: .ink, weight: .medium)
     private let filterNote = ScribbleLabels.body(
-        "Downloaded at runtime from uAssetsCDN, easylist.to, AdGuard and Peter Lowe when switched on; "
-            + "Quick Fixes update every 24h and other lists weekly. Never bundled with Aere.", size: 10.5)
+        "Downloaded only when switched on, from the lists' publishers (uAssetsCDN, easylist.to, AdGuard, Peter Lowe), "
+            + "and kept up to date automatically. Never bundled with Aere.", size: 10.5)
     let filterBanner = ScribbleBanner(identifier: "aere.contentBlockerFilterListsBanner")
     // (2026-12-09) Generic element hiding (off by default: it slows every page; see ContentBlockingSettings.genericHidingKey).
     let genericToggle: ScribbleToggle
@@ -84,7 +84,7 @@ final class ContentBlockingCard: OverlayCardView {
                                      isOn: settings.isEnabled(inSpace: space.id))
         spaceLabel = ScribbleLabels.body("Block ads and trackers in \(space.name)", size: 13, swatch: .ink, weight: .medium)
         filterToggle = ScribbleToggle(identifier: "aere.contentBlockerFilterListsToggle",
-                                      label: "Use Filter Lists",
+                                      label: "Use extra ad and tracker lists",
                                       isOn: settings.filterListsEnabled)
         genericToggle = ScribbleToggle(identifier: "aere.contentBlockerGenericHidingToggle",
                                        label: "Hide ad boxes on every site",

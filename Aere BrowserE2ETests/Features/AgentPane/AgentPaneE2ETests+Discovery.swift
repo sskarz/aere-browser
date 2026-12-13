@@ -17,7 +17,9 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(button.frame.isEmpty)
         let sidebar = controller.rootView.sidebar
         XCTAssertFalse(button.frame.intersects(sidebar.downloadsButton.frame), "beside Downloads, not over it")
-        XCTAssertFalse(button.frame.intersects(sidebar.profileSelector.frame), "the profile selector makes room")
+        // (2026-12-13) The footer's one row: Agent at the left end, then the Spaces, Downloads' place and "+".
+        XCTAssertLessThan(button.frame.midX, sidebar.newSpaceButton.frame.minX, "left of the +")
+        XCTAssertEqual(button.frame.midY, sidebar.newSpaceButton.frame.midY, accuracy: 0.5, "on the +'s row")
         XCTAssertEqual(button.accessibilityValue() as? String, "closed")
         XCTAssertFalse(button.isSayingHello, "no hello under tests")
 
