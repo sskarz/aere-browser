@@ -109,8 +109,43 @@ final class CaptureOverlayView: ScribbleDrawnView {
     /// The outline of the selection (an accessibility element of its own, so tests read its value).
     let selectionView = CaptureSelectionView()
 
+    /// Pickers that exist (weakly held), so the window's own views can tell one is up.
+    private static let pickers = NSHashTable<CaptureOverlayView>.weakObjects()
+
+    /// Whether a picker is up in `window`: the window's own views (tab rows, the address pill) don't light up on hover
+    /// under the veil, so the outline isn't fighting their redraws and a captured row looks as it does at rest.
+    static func isPicking(in window: NSWindow?) -> Bool {
+        guard let window else { return false }
+        return pickers.allObjects.contains { $0.pickWindow === window && (!$0.isFinished || $0.holdsHover) }
+    }
+
+    /// The window the picker is up in (kept once it fades out of it).
+    private weak var pickWindow: NSWindow?
+    /// Set while a part of the window is being drawn after the picker ended: the window's views stay unlit until then
+    /// (a clicked tab row is captured as it is at rest, not with its hover highlight and close button).
+    var holdsHover = false
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let window { pickWindow = window }
+    }
+
+    /// The window's own views that light up on hover (tab rows, the address pill, icon buttons, …) look again at whether
+    /// they should: not while a picker is up in their window (the row the pointer was on when it came up included), and
+    /// again once it is gone (the row still under the pointer lights back up).
+    static func refreshHover(in view: NSView) {
+        for subview in view.subviews {
+            (subview as? CaptureHoverQuieting)?.refreshHoverForCapture()
+            refreshHover(in: subview)
+        }
+    }
+
+    /// Whether the outline on screen is of a part of the window (it then moves to another window part at once).
+    private var shownIsWindow = false
+
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        Self.pickers.add(self)
         ScribbleLabels.identify(self, Self.identifier)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
@@ -274,9 +309,20 @@ final class CaptureOverlayView: ScribbleDrawnView {
     }
 
     /// Whether the outlined part `previous` should stay with `chain` newly found at `point` (page points).
-    private static func sticks(_ previous: CaptureSnap, to chain: CaptureSnapChain, base: Int, at point: CGPoint) -> Bool {
-        // The window's parts (the page as shown, the whole window) are big boxes: they never hold over the page.
-        guard !previous.isWindow, previous.visible.insetBy(dx: -stickiness, dy: -stickiness).contains(point) else { return false }
+    static func sticks(_ previous: CaptureSnap, to chain: CaptureSnapChain, base: Int, at point: CGPoint) -> Bool {
+        guard previous.visible.insetBy(dx: -stickiness, dy: -stickiness).contains(point) else { return false }
+        if previous.isWindow {
+            // The page as shown and the whole window are big boxes: they never hold.
+            guard !["page", "window"].contains(previous.label) else { return false }
+            // A part of the window (a tab row, a button) holds against the window's bigger parts around it (its section,
+            // the sidebar) in the gaps between rows, so the outline doesn't swing out to the section and back at every
+            // gap. A page part, another row, or bare page under the pointer replaces it (a click on bare page keeps
+            // picking).
+            guard chain.parts.indices.contains(base) else { return false }
+            let next = chain.parts[base]
+            return next.isWindow && !sameBox(next.frame, previous.frame)
+                && next.frame.insetBy(dx: -1, dy: -1).contains(previous.frame)
+        }
         guard chain.parts.indices.contains(base) else { return true }
         let next = chain.parts[base]
         if sameBox(next.frame, previous.frame) { return false }
@@ -286,7 +332,7 @@ final class CaptureOverlayView: ScribbleDrawnView {
         return !next.frame.contains(point)
     }
 
-    private static func sameBox(_ a: CGRect, _ b: CGRect) -> Bool {
+    static func sameBox(_ a: CGRect, _ b: CGRect) -> Bool {
         abs(a.minX - b.minX) < 1 && abs(a.minY - b.minY) < 1 && abs(a.width - b.width) < 1 && abs(a.height - b.height) < 1
     }
 
@@ -330,6 +376,8 @@ final class CaptureOverlayView: ScribbleDrawnView {
         isDragging = true
         selection = CGRect(origin: anchor!, size: .zero)
         selectionView.setAccessibilityValue("")
+        // The hint goes and the outline may now reach past the page.
+        redrawOutline()
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -355,6 +403,7 @@ final class CaptureOverlayView: ScribbleDrawnView {
             self.selection = nil
             selectionView.setAccessibilityValue("")
             outlineChanged()
+            redrawOutline()
             // A click (the pointer barely moved): the part under it. A thin drag: start over.
             if let anchor, hypot(selection.width, selection.height) < min { clickPart(at: anchor) }
             return
@@ -483,16 +532,22 @@ final class CaptureOverlayView: ScribbleDrawnView {
             selectionView.isHidden = true
             selectionView.setAccessibilityValue("")
             needsLayout = true
-            needsDisplay = true
+            redrawOutline()
             return
         }
         // (Nightly review) Hovering inside the same part: nothing to redraw, and a glide already on its way there goes on
         // (starting it again each mouse move made it lag behind).
-        if let glide, Self.sameBox(glide.to, goal) { return }
-        if glide == nil, !selectionView.isHidden, let shownRect, Self.sameBox(shownRect, goal) { return }
+        if let glide, Self.sameBox(glide.to, goal) { return redrawOutline() }
+        if glide == nil, !selectionView.isHidden, let shownRect, Self.sameBox(shownRect, goal) { return redrawOutline() }
         selectionView.setAccessibilityValue(Self.value(of: goal))
         selectionView.isHidden = false
-        if let from = shownRect, !Self.sameBox(from, goal), let plan = AereMotion.plan(.captureSnap, window: window), !plan.reduced {
+        // From one part of the window to another (row to row, row to its section) the outline moves at once: the
+        // window's parts sit edge to edge, so a sweep across the sidebar crosses a new one every frame or two, and a
+        // glide each time kept the outline behind the pointer (and redrawing) all the way.
+        let windowToWindow = shownIsWindow && snapped?.isWindow == true
+        shownIsWindow = snapped?.isWindow == true
+        if let from = shownRect, !Self.sameBox(from, goal), !windowToWindow,
+           let plan = AereMotion.plan(.captureSnap, window: window), !plan.reduced {
             glide = (from, goal, CACurrentMediaTime(), plan.duration)
             if glideLink == nil {
                 let link = displayLink(target: self, selector: #selector(glideTick(_:)))
@@ -504,7 +559,7 @@ final class CaptureOverlayView: ScribbleDrawnView {
             shownRect = goal
         }
         needsLayout = true
-        needsDisplay = true
+        redrawOutline()
     }
 
     @objc private func glideTick(_ link: CADisplayLink) {
@@ -519,7 +574,7 @@ final class CaptureOverlayView: ScribbleDrawnView {
                            width: mix(glide.from.width, glide.to.width), height: mix(glide.from.height, glide.to.height))
         if t >= 1 { stopGlide() }
         needsLayout = true
-        needsDisplay = true
+        redrawOutline()
     }
 
     private func stopGlide() {
@@ -564,67 +619,141 @@ final class CaptureOverlayView: ScribbleDrawnView {
 
     // MARK: Drawing
 
+    /// What the veil shows besides the dimming (this view's coordinates): the clear outline, its size tag and the hint.
+    struct Painted: Equatable {
+        var outline: NSRect?
+        var sizeTag: NSRect?
+        /// The size tag's text ("412 × 260"): it can change while its box doesn't.
+        var sizeText: String?
+        var hint: NSRect?
+    }
+
+    /// Where the outline, its size tag and the hint are drawn now.
+    private var painted: Painted {
+        let page = targetRect
+        guard !bounds.isEmpty, !page.isEmpty else { return Painted() }
+        var outline = selectionView.isHidden ? nil : shownRectInView?.intersection(outlineClip)
+        if let rect = outline, rect.isNull || rect.isEmpty { outline = nil }
+        var result = Painted(outline: outline)
+        if !isDragging, selection == nil { result.hint = Self.hintBox(within: page, avoiding: outline) }
+        if let outline, let whole = shownRectInView {
+            let tag = Self.sizeTag(for: whole, visible: outline, within: bounds)
+            result.sizeTag = tag.box
+            result.sizeText = tag.text.string
+        }
+        return result
+    }
+
+    /// What the last drawing showed (set by `draw`): the changes since are what needs drawing again.
+    private var onScreen = Painted()
+
+    /// Redraws only what the outline changed since it was last drawn: the old and new outline with their size tags,
+    /// and the hint where it moved. The veil is as big as the window: redrawing all of it on every glide frame (and
+    /// every part change over the sidebar) is what made the picker lag over the window's own parts.
+    private func redrawOutline() {
+        let before = onScreen
+        let after = painted
+        guard after != before else { return }
+        var dirty = NSRect.null
+        for rect in [before.outline, after.outline, before.sizeTag, after.sizeTag].compactMap({ $0 }) {
+            dirty = dirty.union(rect)
+        }
+        if before.hint != after.hint {
+            for rect in [before.hint, after.hint].compactMap({ $0 }) { dirty = dirty.union(rect) }
+        }
+        guard !dirty.isNull else { return }
+        // A little past the edges: anti-aliasing and the tags' hand-drawn strokes.
+        setNeedsDisplay(dirty.insetBy(dx: -4, dy: -4).intersection(bounds))
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        let page = targetRect
         let area = bounds
-        guard !area.isEmpty, !page.isEmpty else { return }
-        let outline = selectionView.isHidden ? nil : shownRectInView?.intersection(outlineClip)
+        let painted = painted
+        onScreen = painted
+        guard !area.isEmpty, !targetRect.isEmpty else { return }
         // A flat veil of ink (never a blur or a gradient) over the page, with the selection left clear.
         ctx.saveGState()
         let path = CGMutablePath()
         path.addRect(area)
-        if let outline, !outline.isNull, !outline.isEmpty { path.addRect(outline) }
+        if let outline = painted.outline { path.addRect(outline) }
         ctx.addPath(path)
         ctx.setFillColor(AereTheme.Swatch.ink.cgColor(dark: false).copy(alpha: 0.22) ?? CGColor(gray: 0, alpha: 0.22))
         ctx.fillPath(using: .evenOdd)
         ctx.restoreGState()
 
-        if !isDragging, selection == nil { drawHint(ctx, within: page, avoiding: outline, dark: dark) }
-        guard let rect = shownRectInView, let outline, !outline.isNull, !outline.isEmpty else { return }
-        drawSizeLabel(ctx, for: rect, visible: outline, within: area, dark: dark)
+        // The tags are drawn only where they need it (a glide frame redraws only around the outline).
+        if let box = painted.hint, box.intersects(dirtyRect) { drawHint(ctx, in: box, dark: dark) }
+        if let outline = painted.outline, let whole = shownRectInView {
+            let tag = Self.sizeTag(for: whole, visible: outline, within: area)
+            if tag.box.intersects(dirtyRect) { drawSizeTag(ctx, tag.text, in: tag.box, dark: dark) }
+        }
     }
 
-    /// The hint, on a paper tag at the bottom middle of the page (at the top when the outline is down there).
-    private func drawHint(_ ctx: CGContext, within area: NSRect, avoiding outline: NSRect?, dark: Bool) {
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: AereTheme.nsBodyFont(size: 12, weight: .medium),
-            .foregroundColor: AereTheme.Swatch.ink.nsColor,
-        ]
-        let string = NSAttributedString(string: Self.hint, attributes: attributes)
-        let size = string.size()
-        let tag = NSSize(width: ceil(size.width) + 24, height: ceil(size.height) + 12)
-        guard tag.width < area.width - 16, tag.height * 3 < area.height else { return }
+    private static var hintAttributes: [NSAttributedString.Key: Any] {
+        [.font: AereTheme.nsBodyFont(size: 12, weight: .medium), .foregroundColor: AereTheme.Swatch.ink.nsColor]
+    }
+
+    private static var sizeTagAttributes: [NSAttributedString.Key: Any] {
+        [.font: AereTheme.nsBodyFont(size: 12, weight: .semibold), .foregroundColor: AereTheme.Swatch.ink.nsColor]
+    }
+
+    /// The hint's size (measured once: its text never changes).
+    private static let hintSize = NSAttributedString(string: hint, attributes: hintAttributes).size()
+
+    /// The hint's paper tag: at the bottom middle of the page (at the top when the outline is down there), or nil when
+    /// the page is too small for it.
+    private static func hintBox(within area: NSRect, avoiding outline: NSRect?) -> NSRect? {
+        let tag = NSSize(width: ceil(hintSize.width) + 24, height: ceil(hintSize.height) + 12)
+        guard tag.width < area.width - 16, tag.height * 3 < area.height else { return nil }
         var box = NSRect(x: area.midX - tag.width / 2, y: area.maxY - tag.height - 16, width: tag.width, height: tag.height)
         if let outline, outline.intersects(box.insetBy(dx: -4, dy: -4)) { box.origin.y = area.minY + 16 }
+        return box
+    }
+
+    private func drawHint(_ ctx: CGContext, in box: NSRect, dark: Bool) {
         ScribbleCardPainter.drawCard(ctx, rect: box, seed: AereTheme.seed(for: "captureHint"), dark: dark,
                                      radius: AereTheme.compactCornerRadius, offset: 0, lineWidth: AereTheme.hairline)
-        string.draw(at: NSPoint(x: box.minX + 12, y: box.minY + 6))
+        NSAttributedString(string: Self.hint, attributes: Self.hintAttributes).draw(at: NSPoint(x: box.minX + 12, y: box.minY + 6))
     }
 
     /// "412 × 260" on a small paper tag at the selection's lower right (inside the page; above it when there is no
     /// room). The size is the whole selection's, even where a part runs past the screen.
-    private func drawSizeLabel(_ ctx: CGContext, for whole: NSRect, visible rect: NSRect, within area: NSRect, dark: Bool) {
+    private static func sizeTag(for whole: NSRect, visible rect: NSRect, within area: NSRect) -> (text: NSAttributedString, box: NSRect) {
         let text = "\(Int(whole.width.rounded())) × \(Int(whole.height.rounded()))"
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: AereTheme.nsBodyFont(size: 12, weight: .semibold),
-            .foregroundColor: AereTheme.Swatch.ink.nsColor,
-        ]
-        let string = NSAttributedString(string: text, attributes: attributes)
+        let string = NSAttributedString(string: text, attributes: sizeTagAttributes)
         let size = string.size()
         let tag = NSSize(width: ceil(size.width) + 16, height: ceil(size.height) + 8)
         var origin = NSPoint(x: rect.maxX - tag.width, y: rect.maxY + 6)
         if origin.y + tag.height > area.maxY - 2 { origin.y = rect.minY - tag.height - 6 }
         if origin.y < area.minY + 2 { origin.y = rect.maxY - tag.height - 6 }
         origin.x = min(max(origin.x, area.minX + 2), area.maxX - tag.width - 2)
-        let box = NSRect(origin: origin, size: tag)
+        return (string, NSRect(origin: origin, size: tag))
+    }
+
+    private func drawSizeTag(_ ctx: CGContext, _ string: NSAttributedString, in box: NSRect, dark: Bool) {
         let seed = AereTheme.seed(for: "captureSizeLabel")
         ScribbleCardPainter.drawCard(ctx, rect: box, seed: seed, dark: dark, radius: AereTheme.compactCornerRadius,
                                      offset: 0, lineWidth: AereTheme.hairline)
         string.draw(at: NSPoint(x: box.minX + 8, y: box.minY + 4))
     }
 }
+
+/// A view of the window that lights up on hover, and doesn't under a capture picker's veil.
+@MainActor
+protocol CaptureHoverQuieting: AnyObject {
+    func refreshHoverForCapture()
+}
+
+extension TabRowView: CaptureHoverQuieting {}
+extension AddressPillView: CaptureHoverQuieting {}
+extension NewTabRowButton: CaptureHoverQuieting {}
+extension PressableRowView: CaptureHoverQuieting {}
+extension ScribbleIconButton: CaptureHoverQuieting {}
+extension PinnedHomeButton: CaptureHoverQuieting {}
+extension ProjectThreadRowView: CaptureHoverQuieting {}
+extension ProjectTabRowView: CaptureHoverQuieting {}
 
 /// Holds the outline and clips it to the page. Takes no clicks.
 final class CaptureClipView: NSView {

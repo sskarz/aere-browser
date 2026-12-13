@@ -57,6 +57,7 @@ final class AereSettingsPaneView: NSView {
         case toggle(ScribbleToggle, NSTextField, AereSettingsExtraToggle)
         case buttons([ScribbleNSButton], [AereSettingsExtraButton])
         case note(NSTextField, @MainActor () -> String)
+        case picker(NSTextField, ScribbleMenuButton, AereSettingsExtraPicker)
     }
 
     private var extraViews: [ExtraViews] = []
@@ -204,6 +205,11 @@ final class AereSettingsPaneView: NSView {
                     let label = ScribbleLabels.body("", size: 12)
                     ScribbleLabels.identify(label, identifier)
                     extraViews.append(.note(label, text))
+                case let .picker(spec):
+                    let button = ScribbleMenuButton(identifier: spec.identifier, title: "")
+                    button.button.setAccessibilityLabel(spec.label)
+                    button.menuProvider = { [weak self] in self?.extraPickerMenu(spec) ?? NSMenu() }
+                    extraViews.append(.picker(AereSettingsPaneView.rowLabel(spec.label), button, spec))
                 }
             }
         }
@@ -225,6 +231,7 @@ final class AereSettingsPaneView: NSView {
                 case let .toggle(toggle, label, _): [toggle, label].forEach(addSubview)
                 case let .buttons(buttons, _): buttons.forEach(addSubview)
                 case let .note(label, _): addSubview(label)
+                case let .picker(label, button, _): [label, button].forEach(addSubview)
                 }
             }
         }
@@ -333,6 +340,10 @@ final class AereSettingsPaneView: NSView {
                 toggle.isEnabled = spec.isEnabled()
             case .buttons: break
             case let .note(label, text): label.stringValue = text()
+            case let .picker(_, button, spec):
+                let selected = spec.selected()
+                button.title = "\(spec.choices.first { $0.id == selected }?.title ?? selected)  ▾"
+                button.button.setAccessibilityValue(selected)
             }
         }
         needsLayout = true
@@ -348,6 +359,21 @@ final class AereSettingsPaneView: NSView {
             if let index = buttons.firstIndex(where: { $0 === sender }) { specs[index].action() }
         }
         refresh()
+    }
+
+    /// (2026-12-13) The menu of an extra picker row: its choices, the selected one checked.
+    private func extraPickerMenu(_ spec: AereSettingsExtraPicker) -> NSMenu {
+        let menu = NSMenu()
+        let selected = spec.selected()
+        for choice in spec.choices {
+            let item = ClosureMenuItem(title: choice.title, identifier: "\(spec.identifier).\(choice.id)") { [weak self] in
+                spec.set(choice.id)
+                self?.refresh()
+            }
+            item.state = choice.id == selected ? .on : .off
+            menu.addItem(item)
+        }
+        return menu
     }
 
     private func searchMenu() -> NSMenu {
@@ -499,6 +525,12 @@ final class AereSettingsPaneView: NSView {
                         put(button, NSRect(x: bx, y: y, width: button.intrinsicContentSize.width + 6, height: 34))
                         bx = button.frame.maxX + 12
                     }
+                    y += 34 + 14
+                case let .picker(label, button, _):
+                    let labelWidth = max(0, min(label.fittingSize.width + 4, bounds.width - 2 * x - 160))
+                    let labelHeight = label.fittingSize.height
+                    put(label, NSRect(x: x, y: y + (34 - labelHeight) / 2, width: labelWidth, height: labelHeight))
+                    put(button, NSRect(x: x + labelWidth + 10, y: y, width: max(130, button.intrinsicContentSize.width + 8), height: 34))
                     y += 34 + 14
                 case let .note(label, _):
                     guard !label.stringValue.isEmpty || reservingNote else { break }

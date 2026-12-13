@@ -294,6 +294,9 @@ protocol WorkspaceObserver: AnyObject {
     func workspace(_ workspace: Workspace, closeRequestedFor itemID: UUID)
     /// A page shown in this window asked to Peek a link (⇧-click / context menu).
     func workspace(_ workspace: Workspace, peek url: URL, from itemID: UUID)
+    /// (2026-12-13) A pinned tab's plain click on another site: show it in Peek. False = nothing was shown (the tab
+    /// then follows the link as before).
+    func workspace(_ workspace: Workspace, peekPinnedLink url: URL, from itemID: UUID) -> Bool
     /// A tab's media state changed (mini-player); cheaper than a full workspaceDidChange.
     func workspace(_ workspace: Workspace, mediaDidChangeFor itemID: UUID)
     /// (M16d) The pointer is over a link (nil: none) in a tab this window shows, with these modifier keys.
@@ -307,6 +310,7 @@ protocol WorkspaceObserver: AnyObject {
 }
 
 extension WorkspaceObserver {
+    func workspace(_ workspace: Workspace, peekPinnedLink url: URL, from itemID: UUID) -> Bool { false }
     func workspace(_ workspace: Workspace, linkHover url: URL?, modifiers: NSEvent.ModifierFlags, from itemID: UUID) {}
     func workspace(_ workspace: Workspace, previewLink url: URL, from itemID: UUID) {}
     func workspace(_ workspace: Workspace, easelDidChange id: UUID) {}
@@ -320,6 +324,8 @@ enum ArchivePolicy {
     static let sweepInterval: TimeInterval = 3 * 60 * 60
     /// The drawer shows "expires in N days" once this little is left.
     static let warningWindow: TimeInterval = 3 * 24 * 60 * 60
+    /// (2026-12-13) The default "Archive Today tabs after" (12 hours); paces the archive sweep when archiving is off.
+    static let defaultThreshold: TimeInterval = 12 * 60 * 60
 }
 
 @MainActor
@@ -328,7 +334,12 @@ final class Workspace {
     let engine: TabEngine
     let isIncognito: Bool
     let hibernationThreshold: TimeInterval
-    let archiveThreshold: TimeInterval
+    /// Idle time before a Today item is archived (0 = never). The launch's value (12 h, `--archive-threshold-seconds`)
+    /// until the app applies Settings ▸ Browsing ▸ "Archive Today tabs after" (`setArchiveClock`).
+    private(set) var archiveThreshold: TimeInterval
+    /// (2026-12-13) When the archive time was last shortened: items last used before it count from it instead (no mass
+    /// archive when the time is shortened; `TodayArchiveSetting.swift`).
+    private(set) var archiveClockStart: Date?
     /// How long an archived tab or Easel stays restorable (`ArchivePolicy.retention`, `--archive-retention-seconds=N`).
     let archiveRetention: TimeInterval
 
@@ -2555,8 +2566,11 @@ final class Workspace {
             let interval = min(60, max(0.25, hibernationThreshold / 4))
             schedule(every: interval) { $0.hibernationSweep() }
         }
-        if archiveThreshold > 0, store != nil {
-            let interval = min(300, max(0.25, archiveThreshold / 4))
+        // (2026-12-13) Always for a saved, non-private workspace: the setting may turn archiving on later (Never → a
+        // time). A sweep with archiving off does nothing. The pace is set here from the launch value (every 5 min for
+        // 12 h); every choice is 12 h or longer, so a later choice never needs a faster sweep.
+        if store != nil, !isIncognito {
+            let interval = min(300, max(0.25, (archiveThreshold > 0 ? archiveThreshold : ArchivePolicy.defaultThreshold) / 4))
             schedule(every: interval) { $0.archiveSweep() }
         }
     }
@@ -2665,9 +2679,10 @@ final class Workspace {
     func archiveSweep(now: Date = Date()) {
         guard !isIncognito, archiveThreshold > 0 else { return }
         let selected = selectedItemIDs
+        let clockStart = archiveClockStart ?? .distantPast
         let stale = items.values.filter { item in
             item.section == .today && (item.kind == .tab || item.kind == .easel || item.kind == .note) && !selected.contains(item.id)
-                && now.timeIntervalSince(item.lastActiveAt) >= archiveThreshold
+                && now.timeIntervalSince(max(item.lastActiveAt, clockStart)) >= archiveThreshold
         }
         for item in stale {
             if let tab = item.tab, tab.isLoaded {
@@ -2679,6 +2694,14 @@ final class Workspace {
                 archive(item.id)
             }
         }
+    }
+
+    /// (2026-12-13) Settings ▸ Browsing ▸ "Archive Today tabs after": the threshold (0 = never) and the moment it was
+    /// last shortened. Applies from the next sweep. Never for a private workspace (it never archives).
+    func setArchiveClock(threshold: TimeInterval, clockStart: Date?) {
+        guard !isIncognito, threshold.isFinite, threshold >= 0 else { return }
+        archiveThreshold = threshold
+        archiveClockStart = clockStart
     }
 
     // MARK: Session
@@ -3097,6 +3120,16 @@ extension Workspace: TabHost {
 
     func tab(_ tab: BrowserTabHandle, didRequestLinkPreview url: URL) {
         windowShowing(tab)?.workspace(self, previewLink: url, from: tab.id)
+    }
+
+    /// (2026-12-13) A pinned tab or Favorite (not a Today tab, not an agent's tab) shows a link to another site in Peek,
+    /// in the window showing it (Features/Peek/PinnedLinkPeek.swift). A link back to the tab's own pinned address's site
+    /// stays in the tab (a sign-in page on another site linking back to the app).
+    func tab(_ tab: BrowserTabHandle, peeksCrossSiteLinkTo url: URL) -> Bool {
+        guard let item = items[tab.id], item.tab === tab, item.kind == .tab, item.section != .today,
+              tab.state.agentControl == nil, let window = windowShowing(tab) else { return false }
+        if let home = item.url, !SiteIdentity.isCrossSite(url, from: home) { return false }
+        return window.workspace(self, peekPinnedLink: url, from: tab.id)
     }
 
     func tabDidCommitNavigation(_ tab: BrowserTabHandle) {

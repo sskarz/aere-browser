@@ -24,18 +24,32 @@ struct AereSettingsExtraButton {
     let action: @MainActor () -> Void
 }
 
+/// (2026-12-13) A label and a menu button of choices (`<identifier>` the button, `<identifier>.<choice id>` each item).
+struct AereSettingsExtraPicker {
+    let identifier: String
+    let label: String
+    let group: AereSettingsPaneView.Group
+    /// (id, title) in menu order.
+    let choices: [(id: String, title: String)]
+    let selected: @MainActor () -> String
+    let set: @MainActor (String) -> Void
+}
+
 enum AereSettingsExtraRow {
     case toggle(AereSettingsExtraToggle)
     /// Buttons side by side on one line.
     case buttons(AereSettingsPaneView.Group, [AereSettingsExtraButton])
     /// A secondary line of text (empty hides it).
     case note(AereSettingsPaneView.Group, identifier: String, text: @MainActor () -> String)
+    /// A label and a menu of choices.
+    case picker(AereSettingsExtraPicker)
 
     var group: AereSettingsPaneView.Group {
         switch self {
         case let .toggle(toggle): toggle.group
         case let .buttons(group, _): group
         case let .note(group, _, _): group
+        case let .picker(picker): picker.group
         }
     }
 }
@@ -44,6 +58,11 @@ enum AereSettingsExtraRows {
     /// Every extra row, in page order within each tab.
     static var all: [AereSettingsExtraRow] {
         [
+            // (2026-12-13) Tabs: how long an unused Today tab stays before it is archived (TodayArchiveSetting.swift).
+            .picker(.init(identifier: "aere.settings.archiveTodayAfter", label: "Archive Today tabs after", group: .browsing,
+                          choices: TodayArchiveAfter.allCases.map { ($0.rawValue, $0.label) },
+                          selected: { AereSettings.shared.todayArchiveAfter.rawValue },
+                          set: { raw in TodayArchiveAfter(rawValue: raw).map { AereSettings.shared.setTodayArchiveAfter($0) } })),
             // Shell (2026-12-10)
             .toggle(.init(identifier: "aere.settings.devModeToggle", label: "Show a developer bar on sites running on this Mac",
                           group: .browsing, isOn: { AereSettings.shared.devModeEnabled },

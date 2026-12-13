@@ -5082,3 +5082,19 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
   card grows, buttons below it. Lesson: a label that can carry a sentence wraps; middle truncation is for paths and
   names, never for a sentence whose point is at the end. Test: `partAPageOverTheCapIsCutAndTheNoticeSaysSo` (Light and
   Dark: wrapped text fits its frame, inside the card, no overlap with the buttons).
+
+### 1820. A package the app ships is not a package the app can import (2026-12-13, pinned-tab Peek)
+- **Area:** Xcode / SwiftPM
+- **Symptom:** The pinned-tab Peek needed the Public Suffix List. `swift-psl_PublicSuffixList.bundle` is already inside every shipped app and `swift-psl` is in `Package.resolved`, so it looked like a dependency, but the app target only links `ContentBlockerConverter` (SafariConverterLib), which uses it internally.
+- **Root Cause:** A transitive package's module is built and its resources embedded, but the app target has no product dependency on it; an `import PublicSuffixList` would only compile by accident of the build order (implicit module), and could break with any change to SafariConverterLib.
+- **Files / Symbols:** `Aere Browser.xcodeproj/project.xcproj` (`packages`: `https://github.com/ameshkov/swift-psl` up to next major from 1.1.0; `package-product-members`: `PublicSuffixList`), `Features/Peek/PinnedLinkPeek.swift` (`SiteIdentity`).
+- **Fix / Mitigation:** Declared swift-psl as a direct package of the project, with a range that contains the version SafariConverterLib already resolves (no new download, `Package.resolved` unchanged), and linked its product to the app target.
+- **Verification:** `tools/e2e.sh --slot 9 --build-only`; `PeekLittleArcE2ETests/testSiteIdentityUsesRegistrableDomains` (bbc.co.uk, github.io as a public suffix).
+
+### 1821. Shortening the Today archive time must not archive everything at once (2026-12-13, decision)
+- **Area:** Workspace
+- **Symptom (avoided):** With the archive time read straight from a new setting, going from Never (or 1 week) to 12 hours would archive every Today tab older than 12 hours at the next sweep, within 5 minutes of the change.
+- **Root Cause:** The sweep measures `now - lastActiveAt`; a tab's age is not "time since the rule applied to it".
+- **Files / Symbols:** `Features/Workspace/TodayArchiveSetting.swift`, `Workspace.archiveSweep(now:)`, `Workspace.setArchiveClock(threshold:clockStart:)`, defaults `aere.tabs.archiveClockStart`.
+- **Fix / Mitigation:** When the time gets shorter, the moment is stored; the sweep measures from `max(lastActiveAt, clockStart)`. Lengthening never moves it.
+- **Verification:** `SpacesSidebarE2ETests/testArchiveTodayTabsAfterSettingDrivesTheSweepWithoutMassArchiving`.
