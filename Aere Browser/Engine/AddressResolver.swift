@@ -94,16 +94,23 @@ nonisolated enum AddressResolver {
         }
         let labels = host.split(separator: ".", omittingEmptySubsequences: false)
         guard labels.count >= 2, labels.allSatisfy({ !$0.isEmpty }),
-              let tld = labels.last, tld.count >= 2, tld.allSatisfy(\.isLetter),
+              let tld = labels.last, tld.count >= 2, tld.first?.isLetter == true,
+              tld.allSatisfy({ $0.isLetter || $0.isNumber }),
               host.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "." }) else {
             return .search
         }
+        // (Decisions 2026-12-13) A last word with digits (`grafana.k8s`) is never a public top-level domain: typed bare it
+        // is searched with an "Open" row under it, like `jira.acme`; with anything more it stays a search, as before.
+        let tldHasDigits = !tld.allSatisfy(\.isLetter)
         if let port = hostPart.port, Int(port) == nil { return .search }
         // (Privacy 2026-12-10) No scheme was typed: https first, and the tab may fall back to http if https fails
         // (`SchemelessAddresses`, `PrivacyNavigation.userDidLoad`).
         guard let url = URL(string: "https://\(text)") else { return .search }
         // (2026-12-13) Only the bare name is read as maybe-a-word: a path, port, query, fragment or `www.` says "address".
         let bare = !text.contains(where: { "/:?#".contains($0) }) && !host.hasPrefix("www.")
+        if tldHasDigits {
+            return bare ? .searchFirst(URL(string: "https://\(host)") ?? url) : .search
+        }
         if bare, !isRealTopLevelDomain(String(tld)) || fileLikeTLDs.contains(String(tld)) {
             // Bare, so the text is the host: shown and opened lower-case ("README.MD" → https://readme.md).
             return .searchFirst(URL(string: "https://\(host)") ?? url)

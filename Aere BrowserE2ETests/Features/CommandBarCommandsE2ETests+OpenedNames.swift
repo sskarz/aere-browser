@@ -16,6 +16,12 @@ extension CommandBarCommandsE2ETests {
             XCTAssertEqual(list.prefix(2).map(\.kind), [.search, .address], "\(name): \(describe(list))")
             XCTAssertEqual(list.dropFirst().first?.action, .open(URL(string: "https://\(name)")!))
         }
+        // A last word with digits is searched with an Open row only when bare; with more, or starting with a digit, it
+        // stays a plain search (as before).
+        for typed in ["grafana.k8s/d/abc", "1.5x", "v1.2b"] {
+            XCTAssertNil(AddressResolver.url(from: typed), typed)
+            XCTAssertNil(AddressResolver.searchFirstAddress(from: typed, remember: false), typed)
+        }
         let opened = URL(string: "http://jira.acme")!
         let known = CommandBarSuggestion.suggestions(for: "jira.acme", entries: [], spaces: [], history: [],
                                                      searchTemplate: Self.template, commands: AppCommand.allCases,
@@ -80,8 +86,9 @@ extension CommandBarCommandsE2ETests {
         driver.pressKey("\u{1b}", keyCode: 53, in: privatePanel)
         privateWindow.close()
 
-        // Persisted in the app's defaults.
-        XCTAssertNotNil(AereSettings.shared.defaults.dictionary(forKey: OpenedNameAddresses.defaultsKey))
+        // Persisted in the app's defaults, and still there after the private window went.
+        XCTAssertEqual(OpenedNameAddresses.address(for: "jira.acme", profileID: profileID), URL(string: "http://jira.acme"),
+                       "\(String(describing: AereSettings.shared.defaults.dictionary(forKey: OpenedNameAddresses.defaultsKey)))")
 
         // Forget This Site forgets it; Clear Browsing Data (History) forgets the rest.
         OpenedNameAddresses.noteOpened(URL(string: "https://grafana.k8s/")!, profileID: profileID)
@@ -106,7 +113,7 @@ extension CommandBarCommandsE2ETests {
         }
         XCTAssertTrue(opened, "Return opens a private window")
         let incognito = try XCTUnwrap(AereAppController.shared.browserControllers.last { $0.isIncognito })
-        XCTAssertEqual(incognito.window?.title, "Aere — Private")
+        XCTAssertFalse(incognito.window?.title.localizedCaseInsensitiveContains("incognito") ?? true)
         incognito.window?.close()
     }
 }

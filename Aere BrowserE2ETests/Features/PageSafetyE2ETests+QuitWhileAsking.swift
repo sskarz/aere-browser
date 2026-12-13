@@ -98,14 +98,28 @@ extension PageSafetyE2ETests {
         let stayed = await waitUntil(timeout: 5) { answers.values == [false] }
         XCTAssertTrue(stayed, "Stay cancels the quit (\(answers.values))")
 
+        // The first question's card fades out; the next one must be the page's new question, not that card.
+        let cleared = await waitUntil(timeout: 3) { !self.promptShown(in: window) && tab.state.pendingPrompt == nil }
+        XCTAssertTrue(cleared)
         answers.values.removeAll()
         driver.sendKeyEquivalent(characters: "r", modifierFlags: .command, keyCode: 15, in: window)
-        let again = await waitUntil(timeout: 5) { self.promptShown(in: window) }
+        let again = await waitUntil(timeout: 5) { tab.state.pendingPrompt?.kind == .beforeUnload && self.promptShown(in: window) }
         XCTAssertTrue(again)
         try pressQuit(in: window)
+        XCTAssertTrue(AereAppController.shared.isAskingPagesBeforeQuitting, "The quit waits (answers \(answers.values), "
+                      + "prompt \(String(describing: tab.state.pendingPrompt?.kind)), waiters \(tab.leaveAnswerWaiters.count), "
+                      + "request \(tab.pendingCloseRequest != nil))")
         try realPress("aere.leavePageLeaveButton", in: window)
         let quit = await waitUntil(timeout: 5) { answers.values == [true] }
-        XCTAssertTrue(quit, "Leave lets the quit go on (\(answers.values))")
+        let tabs = AereAppController.shared.browserControllers.flatMap { browser in
+            browser.workspace.items.values.compactMap { $0.tab as? WebKitTab }.map { other in
+                (other.state.url?.path ?? "-") + " prompt=\(other.state.pendingPrompt != nil) req=\(other.pendingCloseRequest != nil)"
+            }
+        }
+        XCTAssertTrue(quit, "Leave lets the quit go on (\(answers.values), asking \(AereAppController.shared.isAskingPagesBeforeQuitting), "
+                      + "prompt \(String(describing: tab.state.pendingPrompt?.kind)), waiters \(tab.leaveAnswerWaiters.count), "
+                      + "request \(tab.pendingCloseRequest != nil), asks \(tab.beforeUnloadAsks), closeAsks \(tab.closeRequestsAsked), "
+                      + "awaiting \(tab.awaitingTryClose), tabs \(tabs))")
     }
 
     // MARK: Helpers
