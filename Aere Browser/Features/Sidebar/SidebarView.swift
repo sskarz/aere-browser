@@ -693,6 +693,9 @@ final class SidebarView: FlippedDrawnView {
         guard downloadsButton.isHidden == shown else { return }
         downloadsButton.isHidden = !shown
         needsLayout = true
+        // The window places the download tag and the slip's target from the button (`BrowserRootView.layout`), so it
+        // lays out again too: the flight that follows in this turn lays the window out before it starts.
+        superview?.needsLayout = true
     }
     @objc private func agentClicked() { onToggleAgentPane?() }
     @objc private func readerClicked() { onReader?() }
@@ -801,10 +804,12 @@ final class SidebarView: FlippedDrawnView {
                                     height: tagSize.height)
         let leading = !agentButton.isHidden ? agentButton.frame.maxX + 4
             : (!incognitoTag.isHidden ? incognitoTag.frame.maxX + 8 : inset)
-        let trailing = downloadsButton.frame.minX - 4
-        let available = max(0, trailing - leading)
         let count = CGFloat(max(1, spaceDots.count))
-        let dotSize = min(30, max(10, floor(available / count)))
+        // Many Spaces in a narrow sidebar may also use Downloads' place while it is hidden; they never overflow.
+        var trailing = downloadsButton.frame.minX - 4
+        if downloadsButton.isHidden, (trailing - leading) / count < 24 { trailing = newSpaceButton.frame.minX - 4 }
+        let available = max(0, trailing - leading)
+        let dotSize = max(1, min(30, floor(available / count)))
         let dotsWidth = CGFloat(spaceDots.count) * dotSize
         spaceSwitcher.frame = NSRect(x: leading + max(0, (available - dotsWidth) / 2), y: rowY, width: dotsWidth, height: 30)
         for (index, dot) in spaceDots.enumerated() {

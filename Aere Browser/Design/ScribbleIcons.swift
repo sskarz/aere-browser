@@ -48,24 +48,26 @@ nonisolated enum ScribbleGlyph: String {
 
     /// (2026-12-13) The Ink tap mark's stroke inside `rect`: a short wave leaving the dot, in a 24-unit grid centred
     /// on `rect` (y-down). The `.agent` glyph strokes it in ink; `agentTip(in:)` is its red ink.
-    static func agentWave(in rect: CGRect) -> CGPath {
+    /// `seed` gives the hand a little wobble (the Agent button's hello redraws it with new seeds: the line boils).
+    static func agentWave(in rect: CGRect, seed: Int = agentMarkSeed) -> CGPath {
         let u = min(rect.width, rect.height) / 24
+        let j = CGFloat(((seed % 5) + 5) % 5 - 2) * 0.3
         func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.midX + x * u, y: rect.midY + y * u) }
         let path = CGMutablePath()
         path.move(to: p(-2.2, 1.2))
-        path.addCurve(to: p(3.9, 0.8), control1: p(0.0, -2.6), control2: p(2.0, -2.6))
-        path.addCurve(to: p(10.6, 0.0), control1: p(5.8, 4.2), control2: p(8.0, 4.2))
+        path.addCurve(to: p(3.9, 0.8), control1: p(0.0, -2.6 + j), control2: p(2.0, -2.6 - j))
+        path.addCurve(to: p(10.6, 0.0), control1: p(5.8, 4.2 - j), control2: p(8.0, 4.2 + j))
         return path
     }
 
     /// (2026-12-13) The Ink tap's red stroke inside `rect` as a filled shape (the wave stroked at a marker's weight),
     /// filled with the accent by the Agent button and the page's Ask button.
-    static func agentTip(in rect: CGRect) -> CGPath {
+    static func agentTip(in rect: CGRect, seed: Int = agentMarkSeed) -> CGPath {
         let u = min(rect.width, rect.height) / 24
-        return agentWave(in: rect).copy(strokingWithWidth: 3.0 * u, lineCap: .round, lineJoin: .round, miterLimit: 4)
+        return agentWave(in: rect, seed: seed).copy(strokingWithWidth: 3.0 * u, lineCap: .round, lineJoin: .round, miterLimit: 4)
     }
 
-    /// The seed the sidebar's Agent button draws its nib with (`ScribbleIconButton` seeds from its identifier).
+    /// The seed the sidebar's Agent button draws its mark with (`ScribbleIconButton` seeds from its identifier).
     static var agentMarkSeed: Int { AereTheme.seed(for: "aere.agentPaneButton") }
 
     /// The box the sidebar's Agent button draws its glyph in: its 28 pt frame inset by `ScribbleIconButton.glyphInset`.
@@ -517,7 +519,7 @@ nonisolated enum ScribbleGlyph: String {
                 path.addEllipse(in: CGRect(x: r.midX + (-8 - radius) * u, y: r.midY + (0.3 - radius) * u,
                                            width: 2 * radius * u, height: 2 * radius * u))
             }
-            path.addPath(ScribbleGlyph.agentWave(in: r))
+            path.addPath(ScribbleGlyph.agentWave(in: r, seed: seed))
         case .photo:
             let s = min(r.width, r.height)
             let frame = CGRect(x: r.midX - s * 0.34, y: r.midY - s * 0.26, width: s * 0.68, height: s * 0.52)

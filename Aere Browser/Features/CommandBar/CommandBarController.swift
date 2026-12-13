@@ -656,7 +656,8 @@ enum AppCommand: String, CaseIterable, Equatable {
         case .refreshLiveFolders: ["refresh feed folders", "refresh live folders", "refresh feeds", "update feeds", "refresh rss", "reload feeds"]
         case .markLiveFoldersRead: ["mark all feed folder items read", "mark all live folder items read", "mark feeds read", "mark all read", "read all feeds"]
         case .showLibrary: ["library", "show library", "open library", "downloads", "captures", "screenshots", "my sketchbooks", "my easels", "my notes"]
-        case .newProfile: ["new profile", "add profile", "create profile", "profile", "profiles", "separate profile"]
+        // (2026-12-13) A bare "profile" now switches (the footer's pill is gone); making one says "new".
+        case .newProfile: ["new profile", "add profile", "create profile", "separate profile"]
         case .showDownloads: ["downloads", "show downloads", "downloaded files", "download list", "my downloads"]
         case .showArchivedTabs: ["archived tabs", "archive", "show archive", "closed tabs", "old tabs", "tab archive"]
         case .switchProfile: ["switch profile", "change profile", "profiles", "profile", "other profile", "manage profiles"]

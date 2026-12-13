@@ -969,7 +969,7 @@ final class SpaceDotButton: ScribbleDrawnButton {
             ctx.setLineCap(.round)
             ctx.strokePath()
         }
-        if let initial = entry.profileInitial, bounds.width >= 18 {
+        if let initial = entry.profileInitial, bounds.width >= 14 {
             // (2026-12-13) The Space's profile, as a small ink badge at the bottom right (only with several profiles).
             let side = min(11, bounds.width * 0.38)
             let badge = CGRect(x: bounds.maxX - side - 0.5, y: bounds.maxY - side - 0.5, width: side, height: side)

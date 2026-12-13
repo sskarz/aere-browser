@@ -996,7 +996,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         // (2026-12-13) The footer shows Downloads only while something downloads or waits to be seen; otherwise the
         // card opens by the + (whose menu offers it).
         let sidebar = rootView.sidebar
-        presentCard(card, besides: sidebar.downloadsButton.isHidden ? sidebar.newSpaceButton : sidebar.downloadsButton)
+        if !sidebar.downloadsButton.isHidden {
+            presentCard(card, besides: sidebar.downloadsButton)
+        } else if !sidebar.newSpaceButton.isHidden {
+            presentCard(card, besides: sidebar.newSpaceButton)
+        } else {
+            presentCard(card, .centered)  // a private window has no +
+        }
     }
 
     /// (2026-12-10) What the sidebar's Downloads button shows: running downloads (overall progress), else finished

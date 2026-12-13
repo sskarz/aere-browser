@@ -682,6 +682,7 @@ final class RenameCard: OverlayCardView {
 /// (Separate profiles) What the sidebar's + offers: a new Space, or a new Profile. `aere.newMenuCard`; the items are
 /// `aere.menu.newSpace` and `aere.menu.newProfile`. An in-window card rather than an `NSMenu`, so tests press the same
 /// buttons a person does.
+/// (2026-12-13) It also holds what left the sidebar footer: Archived Tabs, Downloads and Switch Profile….
 final class NewMenuCard: OverlayCardView {
     private(set) var spaceButton: ScribbleNSButton!
     private(set) var profileButton: ScribbleNSButton!
