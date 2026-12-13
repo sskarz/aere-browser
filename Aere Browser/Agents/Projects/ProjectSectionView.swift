@@ -285,8 +285,12 @@ final class ProjectThreadRowView: FlippedDrawnView {
         trackingArea = area
     }
 
-    override func mouseEntered(with event: NSEvent) { hovering = true }
-    override func mouseExited(with event: NSEvent) { hovering = false }
+    /// The pointer is over the view, whether or not it lights up (it doesn't under a capture picker's veil).
+    private var pointerInside = false
+    override func mouseEntered(with event: NSEvent) { pointerInside = true; refreshHoverForCapture() }
+    override func mouseExited(with event: NSEvent) { pointerInside = false; refreshHoverForCapture() }
+    /// Lights up while the pointer is over it, except while a capture picker is up in its window.
+    func refreshHoverForCapture() { hovering = pointerInside && !CaptureOverlayView.isPicking(in: window) }
     override func mouseUp(with event: NSEvent) {
         guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
         onSelect?()
@@ -406,8 +410,12 @@ final class ProjectTabRowView: FlippedDrawnView {
         trackingArea = area
     }
 
-    override func mouseEntered(with event: NSEvent) { hovering = true }
-    override func mouseExited(with event: NSEvent) { hovering = false }
+    /// The pointer is over the view, whether or not it lights up (it doesn't under a capture picker's veil).
+    private var pointerInside = false
+    override func mouseEntered(with event: NSEvent) { pointerInside = true; refreshHoverForCapture() }
+    override func mouseExited(with event: NSEvent) { pointerInside = false; refreshHoverForCapture() }
+    /// Lights up while the pointer is over it, except while a capture picker is up in its window.
+    func refreshHoverForCapture() { hovering = pointerInside && !CaptureOverlayView.isPicking(in: window) }
     override func mouseUp(with event: NSEvent) {
         guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
         onSelect?()
