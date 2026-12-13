@@ -911,6 +911,16 @@ final class AereAppController {
     func browserWindowWillClose(_ controller: BrowserWindowController) {
         saveWindowSession(closing: controller)
         browserControllers.removeAll { $0 === controller }
+        // (Play-test 2026-12-13) The menu bar follows the window now in front; with none left, the page items
+        // (Reload, Print, Copy URL…) are off instead of staying on and doing nothing, and a last private window
+        // closing no longer leaves New Note switched off.
+        if let next = currentBrowser {
+            next.updatePageMenu()
+            next.updateNotesMenu()
+        } else {
+            PageMenuModel.shared.apply(pageActionsEnabled: false)
+            if NotesMenuModel.shared.isIncognito { NotesMenuModel.shared.isIncognito = false }
+        }
         if activeMainWindow === controller.window {
             activeMainWindow = browserControllers.last { !$0.isIncognito }?.window
         }
@@ -934,6 +944,18 @@ final class AereAppController {
     func noteActiveBrowser(_ controller: BrowserWindowController) {
         lastActiveBrowser = controller
         if !launchOptions.isXCTestHost, !controller.isIncognito { activeMainWindow = controller.window }
+    }
+
+    /// (Play-test 2026-12-13) File ▸ Close Tab (⌘W). With Settings, the replayed Onboarding or another window of
+    /// Aere's own in front, it closes that window; before, it closed a tab in the browser window behind it (and
+    /// Settings stayed open). Browser windows, and windows that handle ⌘W themselves, are unchanged.
+    func closeTabOrFrontWindow(keyWindow: NSWindow?) {
+        if let keyWindow, keyWindow.isVisible, keyWindow.styleMask.contains(.closable),
+           !browserControllers.contains(where: { $0.window === keyWindow }), !(keyWindow is NSPanel) {
+            keyWindow.performClose(nil)
+            return
+        }
+        perform(.closeTab)
     }
 
     /// Menu-bar entry point for browser shortcuts (the window handles them first when it is key).
@@ -1433,7 +1455,7 @@ struct BrowserCommands: Commands {
                 .keyboardShortcut(key(.reopenClosedTab))
         }
         CommandGroup(replacing: .saveItem) {
-            Button("Close Tab") { perform(.closeTab) }
+            Button("Close Tab") { AereAppController.shared.closeTabOrFrontWindow(keyWindow: NSApp.keyWindow) }
                 .keyboardShortcut(key(.closeTab))
             Button("Close Window") { NSApp.keyWindow?.performClose(nil) }
                 .keyboardShortcut(key(.closeWindow))

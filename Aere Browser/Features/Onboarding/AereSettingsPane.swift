@@ -363,7 +363,7 @@ final class AereSettingsPaneView: NSView {
 
     @objc private func blockingToggled() {
         guard let workspace = AereAppController.shared.workspace, let blocking = workspace.contentBlocking else { return }
-        for space in workspace.spaces { blocking.setEnabled(contentBlockingToggle.isOn, inSpace: space.id) }
+        blocking.setEnabledEverywhere(contentBlockingToggle.isOn, spaces: workspace.spaces.map(\.id))
         refresh()
     }
 

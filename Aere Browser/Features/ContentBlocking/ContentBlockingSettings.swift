@@ -14,6 +14,9 @@ import Foundation
 final class ContentBlockingSettings {
     static let customRulesKey = "content_blocking_custom_rules"
     static let disabledSpacesKey = "content_blocking_off_spaces"
+    /// (Play-test 2026-12-13) "1" = blocking was switched off everywhere (Settings or Onboarding): Spaces made
+    /// afterwards start with it off too. A Space's own switch doesn't touch it.
+    static let newSpacesOffKey = "content_blocking_new_spaces_off"
     /// Runtime filter lists (enabled by default in the app, off by default under XCTest host).
     static let filterListsKey = "content_blocking_filter_lists"
     static let listOverridesKey = "content_blocking_list_overrides"
@@ -54,6 +57,8 @@ final class ContentBlockingSettings {
     /// User rules in WebKit content-blocker JSON (an array). Empty = none.
     private(set) var customRulesJSON: String
     private(set) var disabledSpaceIDs: Set<UUID>
+    /// Whether a new Space starts with blocking off (see `newSpacesOffKey`).
+    private(set) var newSpacesStartOff: Bool
     /// Runtime filter lists, fetched over HTTPS only when enabled.
     private(set) var filterListsEnabled: Bool
     private(set) var listOverrides: [String: Bool]
@@ -71,6 +76,7 @@ final class ContentBlockingSettings {
         customRulesJSON = meta[Self.customRulesKey] ?? ""
         disabledSpaceIDs = Set((meta[Self.disabledSpacesKey] ?? "").split(separator: ",")
             .compactMap { UUID(uuidString: String($0)) })
+        newSpacesStartOff = meta[Self.newSpacesOffKey] == "1"
         switch meta[Self.filterListsKey] {
         case "1": filterListsEnabled = true
         case "0": filterListsEnabled = false
@@ -216,6 +222,15 @@ final class ContentBlockingSettings {
 
     func isEnabled(inSpace spaceID: UUID?) -> Bool {
         spaceID.map { !disabledSpaceIDs.contains($0) } ?? true
+    }
+
+    /// (Play-test 2026-12-13) The everywhere switch (Settings, Onboarding): every given Space, and Spaces made later.
+    func setEnabledEverywhere(_ enabled: Bool, spaces: [UUID]) {
+        if newSpacesStartOff == enabled {
+            newSpacesStartOff = !enabled
+            store?.setMeta(Self.newSpacesOffKey, enabled ? nil : "1")
+        }
+        for id in spaces { setEnabled(enabled, inSpace: id) }
     }
 
     func setEnabled(_ enabled: Bool, inSpace spaceID: UUID) {

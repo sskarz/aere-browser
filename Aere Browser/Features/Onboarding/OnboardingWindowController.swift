@@ -738,7 +738,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
 
     private func setContentBlocking(_ on: Bool) {
         guard let settings = workspace.contentBlocking else { return }
-        for space in workspace.spaces { settings.setEnabled(on, inSpace: space.id) }
+        settings.setEnabledEverywhere(on, spaces: workspace.spaces.map(\.id))
         // (M9) The lists only make sense with blocking on.
         if !on { settings.setFilterListsEnabled(false) }
         refreshCustomize()

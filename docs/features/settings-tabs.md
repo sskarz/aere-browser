@@ -103,3 +103,10 @@ Asked by the owner: the window was too tall and narrow, and Settings ▸ Agents 
   - **Sites agents can use**, unchanged.
   - **What agents can do** (`aere.settings.agents.permissions`): the signed-in sessions switch (consent card unchanged), history in the agent chat, the floating monitor — one column, the sections' own headers hidden (`AgentsSectionView.showsHeader`), one short note each.
   - **Show advanced settings** → **Other AI services** (`aere.settings.agents.apiKeys`, part `.keys`: the profile caption and Claude / Copilot notes, Connect OpenRouter, the API keys, the local model), then Developer tools, Agent programs on this Mac, Running now, Agents that connect without asking, Activity log.
+
+## Play-test fixes (2026-12-13)
+
+- **⌘W with Settings in front** (or the replayed Onboarding, or another closable window of Aere's own that isn't a browser window) closes that window. Before, File ▸ Close Tab went to the browser window behind it and closed a tab, and Settings stayed open (`AereAppController.closeTabOrFrontWindow(keyWindow:)`).
+- **"Block ads and trackers" switched off** in Settings or Onboarding now also covers Spaces made afterwards (`ContentBlockingSettings.setEnabledEverywhere`, meta key `content_blocking_new_spaces_off`). A Space's own switch is still per Space and doesn't change what new Spaces get.
+- **Menu bar with no browser window:** the page items (Reload, Print, Copy URL, Split…) are off once the last browser window closes, and a closing private window no longer leaves New Note switched off. The window in front afterwards sets them again.
+- Tests: `SettingsTabsE2ETests.testCloseTabWithSettingsInFrontClosesSettingsNotATab`, `testBlockingSwitchedOffCoversSpacesMadeLater`, `testPageMenuItemsAreOffWithNoBrowserWindow`.

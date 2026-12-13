@@ -2051,6 +2051,9 @@ final class Workspace {
                                               sortOrder: (spaces.map(\.sortOrder).max() ?? -1) + 1, selectedItemID: nil,
                                               createdAt: Date()))
         spaces.append(space)
+        // (Play-test 2026-12-13) Settings' "Block ads and trackers" switched off turns blocking off everywhere; a
+        // Space made afterwards follows it instead of quietly blocking again (and the switch reading Off).
+        if contentBlocking?.newSpacesStartOff == true { contentBlocking?.setEnabled(false, inSpace: space.id) }
         store?.saveSpace(space.record)
         notify()
         return space
