@@ -660,7 +660,12 @@ final class WebKitTab: NSObject, BrowserTabHandle {
                                 sessionAlbum: text("sessionAlbum"),
                                 supportsSessionActions: body["sessionActions"] as? Bool ?? false,
                                 currentTime: seconds("currentTime"), duration: seconds("duration"),
-                                canAutoPictureInPicture: body["autoPiP"] as? Bool ?? false))
+                                canAutoPictureInPicture: body["autoPiP"] as? Bool ?? false,
+                                isLive: body["live"] as? Bool ?? false,
+                                canSeek: body["canSeek"] as? Bool ?? false,
+                                playbackRate: (body["rate"] as? Double).map { $0.isFinite ? min(16, max(0, $0)) : 1 } ?? 1,
+                                offersTrackChange: body["sessionTracks"] as? Bool ?? false,
+                                reportedAt: ProcessInfo.processInfo.systemUptime))
         default:
             break
         }
