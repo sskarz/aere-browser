@@ -5,6 +5,61 @@
         <link>https://raw.githubusercontent.com/sskarz/aere-browser/main/appcast.xml</link>
         <language>en</language>
         <item>
+            <title>Aere Browser 1.0.0 (v1.0.0-beta.26)</title>
+            <pubDate>Sun, 13 Dec 2026 23:21:35 +0000</pubDate>
+            <sparkle:version>861</sparkle:version>
+            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.26</link>
+            <description sparkle:format="markdown"><![CDATA[## Downloads
+- **Pause and Resume.** Pause a download from its tag, the Downloads card or Library ▸ Downloads, and Resume carries on from where it stopped, even after you quit and reopen Aere.
+- **Try Again.** A download that fails gets a Try Again button. It carries on from the bytes you already have when the site allows it, into the same folder under the same name.
+- **Nothing half-finished under the real name.** Unfinished bytes wait in a hidden file next to the download; an expired link's error page is never saved as your file.
+- **A failed download says so** ("Download failed"), and the tag names the folder it saved to.
+
+## Pages
+- **Sites that ask for a password** (HTTP sign-in) show a sign-in sheet, with Remember in Passwords. A wrong password is never saved.
+- **"Leave this page?"** Pages with unsaved work ask before you close or reload them. Pressing ⌘Q while one is asking brings it forward: Leave carries on quitting, Stay cancels.
+- **Certificate details.** "This connection isn't private" explains the problem (who issued it, until when) and offers Visit anyway, for that address and port only. Sites that insist on a secure connection never offer it.
+- **Offline or connection lost** each get their own plain page with Try Again.
+- **Fixed:** sites such as claude.ai and x.com that sometimes stopped loading, also after a reload or relaunch.
+- **Fixed:** signing in on a tab right after it woke up no longer sends you back to the form.
+
+## Spaces and tabs
+- **⌃1–⌃9 switch Spaces.** (If macOS uses those keys for desktops, Settings ▸ Shortcuts says so.)
+- **Choose when Today tabs archive.** Settings ▸ Browsing ▸ "Archive Today tabs after": 12 hours, 1 day, 1 week, 1 month or Never.
+- **Pinned tabs stay put.** A link to another site from a pinned tab or Favorite opens in Peek, and a "Sign in with…" that comes back to the pinned site finishes in the pinned tab.
+- **Private windows** are now called Private everywhere (typing "incognito" still finds them).
+- ⇧⌘T keeps the reopened tab's back and forward history; Delete Space asks first when the Space has anything in it; Move to Space keeps a pinned tab pinned; Copy URL is in the tab's menu.
+
+## Command Bar
+- **node.js, docs.rs and similar** search unless you've visited them; "Open node.js" is one row down. Names like jira.acme work the same way, and open directly once you've opened them.
+- **"yt cats"** searches YouTube; page tools (Reader, Print, Capture…) run as commands.
+- Exact command names run their command, and the search row and open tabs are never pushed off.
+
+## Media
+- **Skip back and forward 10 seconds, scrub the timeline,** and switch tracks from the media card; live streams say Live.
+- **Picture in Picture** from the media card opens the real system Picture in Picture.
+- The miniplayer is easier to grab and resize.
+
+## Projects and agents
+- **One list of agents everywhere.** Settings, the Agent pane, "@" in the Command Bar, Hand to and Add a Lead all show the same five agents with the same words; agents that can't do something say so plainly.
+- **Project Spaces have a front door,** and ⌘J flips a project between its Tabs and its Agents.
+- **"Needs you"** shows only while something is waiting.
+- Quitting Aere ends every agent it started; a chat whose own copy was removed reopens in a fresh copy; timeouts and copy errors are plain sentences.
+- "@" agent tasks typed in the Command Bar are never sent to the search-suggestion service.
+
+## Import
+- **Importing again skips what's already here,** keeps bookmarks that differ only after "#" (like Gmail's inbox and sent), and never merges folders that only share a name.
+
+## Polish
+- Plainer labels across Settings and menus; large news feeds (over 5 MB) load; Privacy Report can clear one site; the ChatGPT plan check stops waiting after a while; web apps added to the Dock open reliably.
+- The sidebar footer is one tidy row: the Agent mark (tap it), Home, and Downloads only while something is downloading or paused.
+- Capture (⇧⌘2) moves smoothly over the sidebar and toolbar.
+]]></description>
+            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.26/Aere-Browser-1.0.0-861.dmg" length="20353616" type="application/octet-stream" sparkle:edSignature="TTmK7KpwMjkYBwj/irsvtzpgQJTZysvW8KYFLTL6E6hybTEAUuvfhbjm5XvmRJ8Uz+2OJr6MgQgWhI5SfkNIDQ=="/>
+        </item>
+        <item>
             <title>Aere Browser 1.0.0 (v1.0.0-beta.25)</title>
             <pubDate>Sun, 13 Dec 2026 05:19:00 +0000</pubDate>
             <sparkle:version>830</sparkle:version>
@@ -151,17 +206,6 @@
 - Miniplayer pinch follows your fingers both ways.
 ]]></description>
             <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.17/Aere-Browser-1.0.0-618.dmg" length="21214119" type="application/octet-stream" sparkle:edSignature="JSD1yIPb9LuH4n79FxAq2WxieJ8OXQjFY/u55UwMez7v87rOKMEBlOUMp58QEXtZWcP3x6Eb/H/YdR4KvD/IAw=="/>
-        </item>
-        <item>
-            <title>Aere Browser 1.0.0 (v1.0.0-beta.16)</title>
-            <pubDate>Fri, 11 Dec 2026 17:01:07 +0000</pubDate>
-            <sparkle:version>616</sparkle:version>
-            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.16</link>
-            <description sparkle:format="markdown"><![CDATA[- Open local HTML files from Finder (Open With ▸ Aere Browser) as tabs.
-]]></description>
-            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.16/Aere-Browser-1.0.0-616.dmg" length="19240644" type="application/octet-stream" sparkle:edSignature="FX0yaAXW+WzfVHiJhH2UESzKuU8b1UewFjA7qHOqpHF14aEfhYQCnGaU/lU02lqp0Tj7BoBDl+XVw8lYPKdBBA=="/>
         </item>
     </channel>
 </rss>
