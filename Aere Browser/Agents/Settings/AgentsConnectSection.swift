@@ -179,9 +179,11 @@ final class AgentsConnectSection: AgentsSectionView {
             let list = await connectors.targets()
             guard let self, self.agentsOn else { return }
             self.statuses = Dictionary(list.map { ($0.target, $0) }, uniquingKeysWith: { $1 })
+            AereAgentRoster.lastStatuses = list
+            // Both detections before the rows are drawn, so a row's words don't flip from one to the other.
+            await self.readChatSetup()
             self.render()
             await self.installMissingSkills(connectors)
-            await self.readChatSetup()
             self.connectFoundAgents()
         }
     }
@@ -270,7 +272,9 @@ final class AgentsConnectSection: AgentsSectionView {
 
     /// Runs `agent`'s setup. Returns a problem in one sentence, or nil when it worked.
     private func runChatSetup(_ agent: AereAgent) async -> String? {
-        guard let kind = agent.paneKind, let launcher = AgentPaneServices.launcher else { return nil }
+        guard let kind = agent.paneKind, let launcher = AgentPaneServices.launcher else {
+            return "Aere can't set up \(agent.displayName) here. Install it yourself, then press Check again."
+        }
         Self.autoChatSetupTried.insert(agent)   // A press counts: the page doesn't start another by itself this launch.
         do {
             try await launcher.setUp(kind) { [weak self] line in
@@ -290,14 +294,18 @@ final class AgentsConnectSection: AgentsSectionView {
 
     @objc private func connectPressed(_ sender: NSButton) {
         guard let agent = Self.agent(at: sender.tag) else { return }
-        let state = listing(agent)
-        if state.presence == .notOnMac || (state.presence == .needsSetup && agent.connectTarget == nil)
-            || (state.presence == .needsSetup && choice(agent)?.setupInstallsAgent == true) {
+        // The button the row shows now (its state may have changed since it was drawn).
+        switch state(of: agent).button {
+        case .setUp?:
             guard agentsOn, working == nil else { return }
-            startChatSetup(agent)
-            return
+            if agent.connectTarget != nil, statuses[agent.connectTarget!]?.isConnected == true, chatSetupNeeded.contains(agent) {
+                connect(agent)   // connected: finishes the chat setup
+            } else {
+                startChatSetup(agent)
+            }
+        case .connect?: connect(agent)
+        case nil: return
         }
-        connect(agent)
     }
 
     @objc private func autoToggled() {
@@ -410,9 +418,10 @@ final class AgentsConnectSection: AgentsSectionView {
             // "notInstalled": its settings are here (Codex's config folder kept after it was removed), its program isn't.
             return (state.line, status?.isInstalled == true ? "notInstalled" : "notFound", state.canInstall ? .setUp : nil)
         case .needsSetup:
-            if agent.connectTarget == nil || choice(agent)?.setupInstallsAgent == true { return (state.line, "needsSetup", .setUp) }
+            if agent.connectTarget == nil { return (state.line, "needsSetup", .setUp) }
             if state.connected == true { return (state.line, "connectedNeedsSetup", .setUp) }
-            return (state.line, "notConnected", .connect)
+            // Here but not connected: Connect first (it finishes the setup too, when that's only a missing part).
+            return (state.line, "notConnected", status?.isInstalled == true ? .connect : .setUp)
         case .onMac:
             if agent.connectTarget == nil { return (state.line, "ready", nil) }
             if state.connected == true { return (state.line, "connected", nil) }

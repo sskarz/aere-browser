@@ -111,7 +111,8 @@ final class AgentsOnboardingStep: NSObject, OnboardingAgentsStep {
             ?? statuses.filter { !$0.isInstalled }.map(\.target.displayName)
         // Here, but not something this step can connect (GitHub Copilot): say what it does instead.
         let notes = (listings ?? []).filter { $0.state.isHere && $0.agent.connectTarget == nil }.compactMap(\.agent.browseLimitation)
-        panel.setMissing(statuses.isEmpty ? nil : missing, nothingFound: !statuses.isEmpty && found.isEmpty, notes: notes)
+        let nothingHere = listings.map { !$0.contains { $0.state.isHere } } ?? found.isEmpty
+        panel.setMissing(statuses.isEmpty ? nil : missing, nothingFound: !statuses.isEmpty && found.isEmpty && nothingHere, notes: notes)
     }
 
     // MARK: Next

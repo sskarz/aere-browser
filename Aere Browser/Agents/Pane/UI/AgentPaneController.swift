@@ -449,6 +449,7 @@ final class AgentPaneController {
             // (2026-12-13, agent lists) The roster's states (the connector's too), so the rows say what Settings says.
             let listings = await AereAgentRoster.load(choices: list)
             guard let self, self.choicesGeneration == generation else { return }
+            AereAgentRoster.lastSeen = listings
             self.applyChoices(list, listings: listings)
         }
     }
@@ -467,7 +468,7 @@ final class AgentPaneController {
                 return
             }
         }
-        let listings = listings ?? AereAgentRoster.merge(choices: list, statuses: nil)
+        let listings = listings ?? AereAgentRoster.mergeWithLastStatuses(list)
         pane.setChoices(list, listings: listings, last: chooserLast(in: list), signedOut: AgentPaneSignInMemory.load(), target: self,
                         action: #selector(agentPicked(_:)), resumeAction: #selector(resumeLastPicked(_:)))
         if let settingUp, let name = list.first(where: { $0.kind == settingUp })?.displayName {
@@ -658,9 +659,12 @@ final class AgentPaneController {
                 self.refreshPhase()
                 return
             }
+            self.choicesGeneration += 1
+            let generation = self.choicesGeneration
             let list = await launcher.choices()
             let listings = await AereAgentRoster.load(choices: list)
-            guard self.chat == nil else { return }
+            guard self.chat == nil, self.choicesGeneration == generation else { return }
+            AereAgentRoster.lastSeen = listings
             self.applyChoices(list, listings: listings)
             let now = list.first { $0.kind == choice.kind }
             if let now, now.isAvailable {

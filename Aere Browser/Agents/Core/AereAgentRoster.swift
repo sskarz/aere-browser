@@ -159,8 +159,9 @@ enum AereAgentRoster {
                     state.presence = .needsSetup
                 } else {
                     state.canInstall = choice.needsSetup && choice.setupInstallsAgent
-                    // Its app is here and connected (Antigravity without its `agy` program): here, the chat needs setup.
-                    state.presence = connected == true && agent.browsesWithoutItsProgram ? .needsSetup : .notOnMac
+                    // Its app is here (Antigravity without its `agy` program): here, the chat needs setup.
+                    let appHere = connected == true || status?.isInstalled == true
+                    state.presence = appHere && agent.browsesWithoutItsProgram ? .needsSetup : .notOnMac
                 }
             } else if let status {
                 state.presence = status.isInstalled ? .onMac : .notOnMac
@@ -171,6 +172,8 @@ enum AereAgentRoster {
 
     /// The last merged list any place read (menus built at once show what was last seen).
     @MainActor static var lastSeen: [AereAgentListing]?
+    /// The connector's statuses as last read (a list drawn before its own read uses them, so its words don't flip).
+    @MainActor static var lastStatuses: [AgentConnectTargetStatus]?
 
     @MainActor static func lastSeenState(_ agent: AereAgent) -> AereAgentState? {
         lastSeen?.first { $0.agent == agent }?.state
@@ -186,6 +189,11 @@ enum AereAgentRoster {
     /// Tests: take the real launcher's detection as true (it was given a fake PATH).
     @MainActor static var trustsRealLauncherInTests = false
 
+    /// `list` merged with the connector's statuses as last read (no new read).
+    @MainActor static func mergeWithLastStatuses(_ list: [AgentPaneAgentChoice]) -> [AereAgentListing] {
+        merge(choices: list, statuses: AgentServices.shared.connectors == nil ? nil : lastStatuses)
+    }
+
     /// Reads both detections (the chat one only when `choices` isn't given) and merges them. Runs nothing while Agents
     /// are off.
     @MainActor static func load(choices given: [AgentPaneAgentChoice]? = nil) async -> [AereAgentListing] {
@@ -200,8 +208,8 @@ enum AereAgentRoster {
             }
         }
         let statuses = await AgentServices.shared.connectors?.targets()
-        let list = merge(choices: choices, statuses: statuses, trustsChoices: given != nil || trustsChoices(from: launcher))
-        lastSeen = list
-        return list
+        if let statuses { lastStatuses = statuses }
+        // The caller keeps it as `lastSeen` once it knows the answer isn't stale.
+        return merge(choices: choices, statuses: statuses, trustsChoices: given != nil || trustsChoices(from: launcher))
     }
 }
