@@ -142,6 +142,64 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 10) { !FileManager.default.fileExists(atPath: copy.path) }
     }
 
+    // MARK: 1b. (Beta 26 review) A copy that can't be made again says so in one plain sentence
+
+    func testPlaytestACopyThatCantBeMadeAgainSaysSoPlainly() async throws {
+        let scratch = try makeScratch()
+        let store = scratch.path("sessions.json")
+        try Data(#"{"sessions": []}"#.utf8).write(to: URL(fileURLWithPath: store))
+        try await playtestSetup(scratch: scratch, ["--sessions", store, "--lazy-sessions"])
+        let project = try makeGitProject("cafe")
+        let (controller, window) = try paneWindow()
+        let panes = controller.agentPaneController
+
+        let first = try await playtestOpenCopyChat(project: project, controller: controller, window: window)
+        let copy = try XCTUnwrap(first.workplace.copy)
+        let branch = try XCTUnwrap(first.workplace.branch)
+        try await paneSend("stream please", controller: controller, window: window)
+        _ = await paneWaitTurn(controller, timeout: 10)
+        let sessionID = try XCTUnwrap(first.agentSessionID)
+        paneClick(try paneFind("aere.agentPane.chatClose", in: window), in: window)
+        let gone = await waitUntil(timeout: 10) { !FileManager.default.fileExists(atPath: copy.path) }
+        XCTAssertTrue(gone)
+
+        // The chat's branch is now checked out somewhere else, so git refuses to make the copy again.
+        let elsewhere = URL(fileURLWithPath: scratch.path("elsewhere"))
+        // Closing removes the unused branch after the folder; wait for it, so this branch isn't deleted under us.
+        let branchGone = await waitUntil(timeout: 10) {
+            !((try? self.git(["branch", "--list", branch], in: project))?.contains(branch) ?? true)
+        }
+        XCTAssertTrue(branchGone)
+        _ = try git(["branch", branch], in: project)
+        _ = try git(["worktree", "add", elsewhere.path, branch], in: project)
+        defer { _ = try? git(["worktree", "remove", "--force", elsewhere.path], in: project) }
+
+        let pane = try paneView(controller)
+        _ = await waitUntil(timeout: 5) { pane.mode == .chooser }
+        let choice = try XCTUnwrap(pane.chooserButtons.first { $0.choice.kind == .claude }?.choice)
+        let reopened = try XCTUnwrap(panes.startChat(choice, resume: AgentPaneResume(id: sessionID, cwd: copy.path,
+                                                                                      title: "stream please")))
+        let ready = await waitUntil(timeout: 20) { reopened.phase == .ready }
+        XCTAssertTrue(ready, "\(reopened.phase)")
+        let notices = playtestRows(reopened).filter { $0.hasPrefix("notice:") }
+        XCTAssertEqual(notices, ["notice: Aere couldn't make this chat's own copy again, so the chat starts without it."],
+                       "one plain sentence, no git output: \(playtestRows(reopened))")
+        XCTAssertNil(reopened.workplace.copy)
+
+        // Every other cause has its own sentence; none blames git or says "couldn't" twice.
+        let messages: [AgentWorktrees.Failure] = [.needsDeveloperTools, .noCommits, .cannotRemakeHere, .remakeInProgress,
+                                                  .git("fatal: 'aere/x' is already used by worktree at '/tmp/y'")]
+        let texts = messages.map { AgentWorktrees.remakeFailureMessage($0) }
+        XCTAssertEqual(Set(texts).count, texts.count)
+        for text in texts {
+            XCTAssertFalse(text.lowercased().contains("git"), text)
+            XCTAssertFalse(text.contains("fatal"), text)
+            XCTAssertLessThanOrEqual(text.components(separatedBy: "couldn't").count - 1, 1, text)
+            XCTAssertEqual(text.filter { $0 == "." }.count, 1, "one sentence: \(text)")
+        }
+        paneClick(try paneFind("aere.agentPane.chatClose", in: window), in: window)
+    }
+
     // MARK: 2. Quitting ends the agents
 
     func testPlaytestQuittingEndsEveryAgentProgramAndWhatItRuns() async throws {

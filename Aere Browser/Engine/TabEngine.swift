@@ -103,6 +103,10 @@ protocol TabHost: AnyObject {
     /// (2026-12-13) A plain click in `tab` on a link to another site. True = the host showed it in Peek (the tab is
     /// pinned or a Favorite) and the tab must not follow it.
     func tab(_ tab: BrowserTabHandle, peeksCrossSiteLinkTo url: URL) -> Bool
+    /// (Beta 26 review) The main frame of `tab` is about to load `url` with `method` (any navigation: a link, a server
+    /// redirect, a script). True = the host took it elsewhere and the tab must not load it: a Peek opened from a pinned
+    /// tab hands a way back to that tab's own site (a sign-in finishing) over to the pinned tab.
+    func tab(_ tab: BrowserTabHandle, takesMainFrameNavigationTo url: URL, method: String) -> Bool
 }
 
 extension TabHost {
@@ -115,6 +119,7 @@ extension TabHost {
     func tab(_ tab: BrowserTabHandle, didHoverLink url: URL?, modifiers: NSEvent.ModifierFlags) {}
     func tab(_ tab: BrowserTabHandle, didRequestLinkPreview url: URL) {}
     func tab(_ tab: BrowserTabHandle, peeksCrossSiteLinkTo url: URL) -> Bool { false }
+    func tab(_ tab: BrowserTabHandle, takesMainFrameNavigationTo url: URL, method: String) -> Bool { false }
 }
 
 @MainActor

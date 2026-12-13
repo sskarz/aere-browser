@@ -5238,3 +5238,33 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
   setting it carried reachable from somewhere that's always there. Tests:
   `AgentPaneE2ETests+ProjectSpaces.swift` `testTheNeedsYouPillShowsOnlyWhileSomethingWaits`.
 
+### Beta 26 review: imports, pinned-tab sign-in, agent-copy errors (2026-12-13, #1980–#1983)
+
+- **#1980 An import silently dropped real bookmarks.** `Workspace.importKey` was `PinnedHome.normalized`, which drops
+  the `#fragment` (right for a pinned tab's home, wrong for a bookmark), and `mergeImported` deduped against every row
+  in the folder, including rows the same import had just made. So `mail/u/0/#inbox` and `#sent`, or an app's `#/a` and
+  `#/b`, collided and the second vanished on a first import, uncounted. Fix: `importKey` keeps the fragment; a link is
+  skipped only against rows that were in the folder before the import started, once per such row (a multiset), and
+  each skip is counted. Lesson: a "same thing?" key borrowed from another feature carries that feature's idea of
+  sameness; dedupe only against what existed before the operation, or two real inputs become one.
+- **#1981 Imports merged folders by title.** Folders were reused with `folders[title.lowercased()]` and the top folder
+  with `pinnedFolder(named:)`, so two sibling source folders named "Work" became one (then the second's links were
+  "already there"), and a person's own "From Chrome" folder or a second bookmarks file's "Imported Bookmarks" was
+  merged into. Fix: `importedFolderOrigins` (meta `imported_folder_origins`) records which source made each folder and
+  where in that source (`work#0` / `work#1` path steps); only those are reused, and a new top folder takes a free name.
+  Each bookmarks file is its own source (`file/<path>`). `mergeImportedSpaces` also no longer reuses one Space for two
+  same-named entries. Lesson: reuse what you made by the id you recorded, never by a name anybody can also choose.
+- **#1982 A sign-in from a pinned tab finished inside Peek.** The pinned-tab rule sends a plain cross-site click to
+  Peek; a "Sign in with …" flow then redirected back to the pinned site inside the Peek, so the pinned tab stayed
+  signed out. Fix: a Peek opened by that rule for a sign-in start (the link names the pinned site as where to come back, e.g.
+  `redirect_uri`; `PeekSession.signInReturnSites`, so a Peek of an unrelated page whose own "Sign in with Google" goes
+  to the pinned Gmail tab's site is never taken) remembers the pinned tab's sites; a main-frame
+  GET back to one of them is cancelled before it is sent and loaded in the pinned tab
+  (`TabHost.tab(_:takesMainFrameNavigationTo:method:)`), a POST answered with a page makes the pinned tab load its
+  page again (a GET, not a reload) after the commit; the Peek closes and the tab is selected. Handing over at the policy decision, not after commit, keeps a
+  one-time code from being sent twice. Lesson: when you divert where a navigation starts, follow it to where it ends.
+- **#1983 A copy-remake failure blamed git and said "couldn't" twice.** Remake-only failures were thrown as
+  `Failure.git(...)`, whose description is "Git couldn't make the copy: …", and the pane prefixed "Couldn't make this
+  chat's own copy again: ", also carrying git's raw first line. Fix: `Failure.cannotRemakeHere` / `.remakeInProgress`
+  and `AgentWorktrees.remakeFailureMessage` (one plain sentence per cause; git's words to the log only). Lesson: an
+  error type's description is written for one context; a caller that adds its own lead-in must map causes, not concatenate.

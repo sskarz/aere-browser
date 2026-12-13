@@ -40,7 +40,7 @@ Status legend:
 | A7 | BUILT (#69) | ⌃1–⌃8 switch to Space N, ⌃9 to the last Space (rebindable, View ▸ Switch to Space); Settings ▸ Shortcuts warns when macOS Mission Control takes ⌃1–9. Swipe is still NEEDS-REAL-INPUT. `docs/features/space-keys-archive-pinned-peek.md` |
 | A8 | FIXED #60 | Delete Space asks first |
 | A13 | BUILT (#69) | Settings ▸ Browsing ▸ "Archive Today tabs after": 12 hours (default), 1 day, 1 week, 1 month, Never. Shortening never archives open tabs at once (their clock restarts at the change) |
-| A14 | BUILT (#69) | A plain click in a pinned tab or Favorite on a link to another site (registrable domain) opens Peek; same-site links, modifier clicks, target=_blank, scripts, redirects and forms unchanged |
+| A14 | BUILT (#69, sign-in hand-back #82) | A plain click in a pinned tab or Favorite on a link to another site (registrable domain) opens Peek; same-site links, modifier clicks, target=_blank, scripts, redirects and forms unchanged. (Beta 26 review) A sign-in in that Peek that heads back to the pinned site finishes in the pinned tab (Peek closes, tab selected) |
 | A15 | DECIDED | ⇧⌘C stays Copy URL (owner, 2026-12-13); documented in `features/m13b-shortcuts-search-pip.md` and the inventory |
 | Edge 200 tabs, drag to Dock/desktop | NEEDS-REAL-INPUT | |
 | Edge long/RTL/emoji titles, ⌘W spam, last tab, delete only Space | CODE-READ | |
@@ -84,7 +84,7 @@ Status legend:
 |---|---|---|
 | E1, E3, E4 | COVERED | |
 | Edge failure | FIXED #59 | |
-| E2 | BUILT (this PR) | Pause / Resume (kept across a relaunch) and Try Again in the download tag, the Downloads card and the Library; `docs/features/download-pause-retry-2026-12-13.md` |
+| E2 | BUILT (#81) | Pause / Resume (kept across a relaunch) and Try Again in the download tag, the Downloads card and the Library; `docs/features/download-pause-retry-2026-12-13.md` |
 
 ### F. Capture, G. Sketchbooks / Notes / Library / Feeds
 
@@ -131,7 +131,7 @@ Status legend:
 |---|---|---|
 | K1–K3, K5 | COVERED | |
 | K6 | FIXED (#62) | Menus with no window |
-| K4 | BUILT (#67) | The owner decided to dedupe. Re-import reuses "From <browser>" and same-named folders, skips the same address in the same folder, reuses Spaces it made (even renamed) and never doubles history. The summary says "Already here: …" |
+| K4 | BUILT (#67, folders by origin #82) | The owner decided to dedupe. Re-import reuses the folders that source made (tracked by id, never by title), skips links that were already in the same folder before the import, reuses Spaces it made (even renamed) and never doubles history. The summary says "Already here: …". (Beta 26 review) Fragments count, sibling same-named folders stay two, a person's own "From Chrome" or another file's folder is never merged into |
 | Edge VoiceOver, ultrawide | NEEDS-REAL-INPUT | |
 
 ## NEEDS-REAL-INPUT (for a person or computer use)
