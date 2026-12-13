@@ -92,6 +92,26 @@ final class WebKitTabEngine: TabEngine {
             guard let self else { return completion(nil) }
             self.presentSavePanel(request, for: window, completion: completion)
         }
+        // (Decisions 2026-12-13) Try Again / Resume start the download from the profile's own data store.
+        downloads.webViewProvider = { [weak self] profile in
+            guard let self, let profile else { return nil }
+            return self.downloadWebView(for: profile)
+        }
+    }
+
+    /// (Decisions 2026-12-13) One hidden web view per profile that starts downloads again (Try Again) and carries paused
+    /// ones on (Resume): the profile's website data store (its cookies, its private session) and Aere's user agent, no
+    /// page ever loaded in it. Dropped with the profile (`releaseProfile`), so it never holds a data store open.
+    private var downloadWebViews: [UUID: WKWebView] = [:]
+
+    func downloadWebView(for profile: TabProfile) -> WKWebView {
+        if let cached = downloadWebViews[profile.id] { return cached }
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = dataStore(for: profile)
+        configuration.applicationNameForUserAgent = Self.safariApplicationName
+        let webView = WKWebView(frame: .zero, configuration: configuration)
+        downloadWebViews[profile.id] = webView
+        return webView
     }
 
     // MARK: Data stores
@@ -141,12 +161,14 @@ final class WebKitTabEngine: TabEngine {
 
     func releaseProfile(_ profileID: UUID) {
         dataStores[profileID] = nil
+        downloadWebViews[profileID] = nil
     }
 
     /// Removes a persistent profile's data store from disk. WebKit refuses while a WKWebView or the store
     /// object is still alive, and web views are released a moment after their tab closes, so it retries a
     /// few times (every 0.25 s for up to ~5 s) before reporting the error.
     func removeWebsiteData(for profile: TabProfile, completion: @escaping @MainActor (Error?) -> Void) {
+        downloads.forgetProfile(profile.id)
         guard let identifier = Self.persistentStoreID(of: profile) else { return completion(nil) }
         releaseProfile(profile.id)
         favicons.removeAll(for: profile.id)

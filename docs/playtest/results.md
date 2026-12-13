@@ -82,7 +82,7 @@ Status legend:
 |---|---|---|
 | E1, E3, E4 | COVERED | |
 | Edge failure | FIXED #59 | |
-| E2 | GAP | Retry, pause and resume aren't built |
+| E2 | BUILT (this PR) | Pause / Resume (kept across a relaunch) and Try Again in the download tag, the Downloads card and the Library; `docs/features/download-pause-retry-2026-12-13.md` |
 
 ### F. Capture, G. Sketchbooks / Notes / Library / Feeds
 
