@@ -368,7 +368,8 @@ final class LiveFolderModel {
             if folders[folderID]?.autoNamed == true, let title = feed.title,
                workspace.items[folderID]?.title == LiveFolderPolicy.folderPlaceholderName
                 || workspace.items[folderID]?.title.hasPrefix(LiveFolderPolicy.folderPlaceholderName + " ") == true {
-                try? workspace.renameFolder(folderID, to: title)
+                // (Playtest 2026-12-12) Folder names are capped now: a long feed title is cut, not refused.
+                try? workspace.renameFolder(folderID, to: String(Workspace.cleanedName(title).prefix(Workspace.maxNameLength)))
                 folders[folderID]?.autoNamed = false
             }
             workspace.notify()

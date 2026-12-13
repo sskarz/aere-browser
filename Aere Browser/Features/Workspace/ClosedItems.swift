@@ -24,8 +24,9 @@ import Foundation
 /// What can be reopened. Plain values (ids and addresses), so a stale entry can be skipped when it no longer applies.
 enum ClosedItem: Equatable {
     /// A Today tab: reopens as a new tab of that address at the top of Today, or, when it sat in a folder (`spot`),
-    /// back in that folder at the same place.
-    case tab(url: URL, spot: ClosedTabSpot? = nil)
+    /// back in that folder at the same place. (Playtest 2026-12-12) `history` is the tab's WebKit interaction state
+    /// (its back / forward list, as Duplicate and the archive keep it), so Back still works after ⇧⌘T.
+    case tab(url: URL, spot: ClosedTabSpot? = nil, history: Data? = nil)
     /// A Today Easel, archived when it closed: restored from the archive with its drawing, pictures and undo.
     case archivedEasel(id: UUID)
     /// A Pinned Easel closed in this window (its canvas freed; the row and the drawing stay): reopening selects it.
@@ -68,7 +69,7 @@ struct ClosedItemsStack: Equatable {
 
     /// The web addresses of the closed tabs, oldest first.
     var tabURLs: [URL] {
-        items.compactMap { if case .tab(let url, _) = $0 { url } else { nil } }
+        items.compactMap { if case .tab(let url, _, _) = $0 { url } else { nil } }
     }
 }
 

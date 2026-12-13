@@ -814,9 +814,10 @@ final class Workspace {
     /// since (Delete Folder, "Remove Folder, Keep Tabs"), or ⇧⌘T pressed in another Space than the one it closed in
     /// (it opens loose in the Space in front).
     @discardableResult
-    func reopenTab(url: URL, at spot: ClosedTabSpot?, in space: Space) -> SidebarItem {
+    /// (Playtest 2026-12-12) `interactionState`: the closed tab's back / forward list, restored with it.
+    func reopenTab(url: URL, at spot: ClosedTabSpot?, in space: Space, interactionState: Data? = nil) -> SidebarItem {
         guard let spot, spot.spaceID == space.id, let folder = folderForReopen(spot, in: space) else {
-            return openTab(url: url, in: space)
+            return openTab(url: url, in: space, interactionState: interactionState)
         }
         // Under its old id (unless that is taken again), so the spots of its neighbours closed after it still find it.
         let item = SidebarItem(id: items[spot.itemID] == nil ? spot.itemID : UUID(), profileID: space.profileID,
@@ -828,7 +829,8 @@ final class Workspace {
             ?? spot.index
         list.insert(item, at: min(index, list.count))
         renumber(list)
-        return attachNewTab(to: item, url: url, in: space)
+        item.interactionState = interactionState
+        return attachNewTab(to: item, url: url, in: space, interactionState: interactionState)
     }
 
     /// The Today folder a closed tab goes back into: the folder if it is still a Today folder of `space`, else the
@@ -1113,11 +1115,13 @@ final class Workspace {
               let spaceID = item.spaceID else { return }
         // (2026-12-12) An agent's tab the person keeps becomes theirs (rows on the Agent profile's data aren't saved).
         if item.dataProfileID != nil { keepShownPage(item); rebind(item, to: item.profileID) }
+        let oldParentID = item.parentID
         item.section = .pinned
         item.parentID = nil
         item.spaceID = spaceID
         keepShownPage(item)
         place(item, at: nil)
+        pruneTodayFolderIfEmpty(oldParentID, notifying: false)
         notify()
     }
 
@@ -1137,11 +1141,13 @@ final class Workspace {
         guard let item = items[id], item.kind == .tab, item.section != .favorite else { return }
         // (Review) Like `pin`: an agent's tab the person keeps becomes theirs.
         if item.dataProfileID != nil { keepShownPage(item); rebind(item, to: item.profileID) }
+        let oldParentID = item.parentID
         item.section = .favorite
         item.parentID = nil
         item.spaceID = nil
         keepShownPage(item)
         place(item, at: nil)
+        pruneTodayFolderIfEmpty(oldParentID, notifying: false)
         notify()
     }
 
@@ -1468,10 +1474,24 @@ final class Workspace {
         notify()
     }
 
+    /// (Playtest 2026-12-12) The Today folder an item just left (Pin, Add to Favorites, Move to Space, Move to Folder, a
+    /// drag) goes when that left it empty, as after a close or an archive. Only that folder: an empty one made on purpose
+    /// elsewhere (a fresh "New Folder", Tidy Tabs filling folders) is left alone.
+    private func pruneTodayFolderIfEmpty(_ folderID: UUID?, notifying: Bool = true) {
+        guard let folderID, let folder = items[folderID], folder.kind == .folder, folder.section == .today,
+              !items.values.contains(where: { $0.parentID == folderID }) else { return }
+        items[folderID] = nil
+        notePrunedTodayFolder(folder.record)
+        store?.deleteItems([folderID])
+        if notifying { notify() }
+    }
+
     func renameFolder(_ id: UUID, to name: String) throws {
         guard let folder = items[id], folder.kind == .folder else { throw WorkspaceError.notFound }
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        // (Playtest 2026-12-12) Cleaned and capped like Space and profile names (#655): no control or bidi characters.
+        let trimmed = Self.cleanedName(name)
         guard !trimmed.isEmpty else { throw WorkspaceError.emptyName }
+        guard trimmed.count <= Self.maxNameLength else { throw WorkspaceError.nameTooLong }
         folder.title = trimmed
         liveFolders.renamedByUser(id)
         save([folder])
@@ -1718,6 +1738,7 @@ final class Workspace {
         if item.dataProfileID != nil, section != .today { keepShownPage(item); rebind(item, to: space.profileID) }
         // (M9) A Today tab that becomes pinned or a favorite keeps the page it is showing now (as `pin()` does).
         if item.section == .today, section != .today, item.kind == .tab { keepShownPage(item) }
+        let oldParentID = item.parentID
         item.section = section
         item.parentID = parentID
         item.spaceID = section == .favorite ? nil : space.id
@@ -1725,6 +1746,7 @@ final class Workspace {
         if item.kind == .folder { moveDescendants(of: item, to: space) }
         // (#803) The container it left keeps its gap (the order of the rest is unchanged).
         place(item, at: index)
+        if oldParentID != parentID { pruneTodayFolderIfEmpty(oldParentID, notifying: false) }
         if notifying { notify() }
     }
 
@@ -1826,10 +1848,13 @@ final class Workspace {
         }
     }
 
-    /// Moves a tab to the top of another Space's Today list.
+    /// Moves a tab to another Space: (Playtest 2026-12-12) a pinned tab stays pinned, at the top of that Space's Pinned
+    /// (top level: its folder stays behind); a Today tab goes to the top of its Today. A favorite (shown in every Space
+    /// of its profile, so it has no Space to leave) dropped on a Space's dot becomes a Today tab there, as before.
     func moveToSpace(_ id: UUID, spaceID: UUID) {
         guard let item = items[id], let target = space(spaceID), item.kind == .tab else { return }
-        move(id, to: .today, parentID: nil, index: 0, in: target)
+        let section: SidebarSection = item.section == .pinned ? .pinned : .today
+        move(id, to: section, parentID: nil, index: 0, in: target)
     }
 
     /// A tab changing profile can't keep its web view (different data store): keep its back/forward list
