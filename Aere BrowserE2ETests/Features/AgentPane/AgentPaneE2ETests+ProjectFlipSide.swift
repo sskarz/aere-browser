@@ -125,6 +125,18 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(controller.dropProjectFolder(other, on: space.id))
         XCTAssertEqual(controller.workspace.spaces.count, count + 1)
         XCTAssertEqual(controller.currentSpace.projectFolder, other)
+        // (Play-test) A folder that already has its project: the hint says so, and the drop goes there (no second one).
+        XCTAssertEqual(controller.rootView.sidebar.projectSpaceName(folder), space.name)
+        XCTAssertNil(controller.rootView.sidebar.projectSpaceName(try makePlainFolder("fresh-site")))
+        let spaces = controller.workspace.spaces.count
+        XCTAssertTrue(controller.dropProjectFolder(folder, on: nil))
+        XCTAssertEqual(controller.workspace.spaces.count, spaces, "no second project for the same folder")
+        XCTAssertEqual(controller.currentSpace.id, space.id, "the drop went to the folder's project")
+        // Making another Space that folder's project is refused too.
+        let plain = try controller.workspace.createSpace(name: controller.workspace.uniqueSpaceName("Plain"), theme: .paper,
+                                                         profileID: space.profileID)
+        controller.makeProject(plain.id, folder: folder)
+        XCTAssertNil(plain.projectFolder)
     }
 
     // MARK: Flip side
