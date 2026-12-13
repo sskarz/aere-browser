@@ -42,7 +42,22 @@ extension ContentBlockingE2ETests {
         _ = driver.pressElement(identifier: "aere.contentBlockerToggle", in: window)
         XCTAssertTrue(workspace.isContentBlockingEnabled(origin: origin, profileID: browser.currentSpace.profileID),
                       "A press on the disabled switch changes nothing")
+        XCTAssertFalse(blocker.isOn, "The disabled switch stays off")
         browser.dismissOverlay()
+
+        // A favorite belongs to no Space and is blocked whatever a Space says: the card shows the site's answer.
+        workspace.addToFavorites(tab.id)
+        let unspaced = await waitUntil(timeout: 5) { tab.spaceID == nil }
+        XCTAssertTrue(unspaced, "A favorite's tab has no Space")
+        browser.showSiteSettings()
+        blocker = try toggle("aere.contentBlockerToggle", in: window)
+        XCTAssertTrue(blocker.isOn, "A favorite is blocked even while its window's Space has blocking off")
+        XCTAssertTrue(blocker.isEnabled)
+        XCTAssertEqual(try textField("aere.contentBlockerLabel", in: window).stringValue, "Block ads and trackers")
+        browser.dismissOverlay()
+        workspace.removeFromFavorites(tab.id, to: browser.currentSpace)
+        let spaced = await waitUntil(timeout: 5) { tab.spaceID == spaceID }
+        XCTAssertTrue(spaced)
 
         // Back on: the card follows.
         workspace.contentBlocking.setEnabled(true, inSpace: spaceID)

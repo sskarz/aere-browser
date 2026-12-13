@@ -1085,7 +1085,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
         if !isIncognito {
             // (Play-test 2026-12-13) What applies: a Space with blocking off blocks nothing, whatever the site's answer.
-            let spaceOn = workspace.contentBlocking.isEnabled(inSpace: workspace.items[tab.id]?.spaceID ?? currentSpace.id)
+            // The tab's own Space, as the blocker reads it (a favorite has none: blocking applies to it).
+            let spaceOn = workspace.contentBlocking.isEnabled(inSpace: tab.spaceID)
             card.setBlocking(isOn: workspace.isContentBlockingEnabled(origin: origin, profileID: profileID),
                              offInSpace: !spaceOn)
             card.onToggleBlocking = { [weak self, weak tab] isOn in
