@@ -38,6 +38,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     private(set) var isClosingWindow = false
     /// (Ask auto-submit) The running "Ask <provider>" send, if any (`AskAutoSubmit.swift`); one per window.
     var askSubmitter: AskAutoSubmitter?
+    /// (Project Spaces, step 2) Watches threads and inboxes for the project section (BrowserWindowController+Projects).
+    var projectObserver: NSObjectProtocol?
     /// True while the page card shows the agent chat (selecting anything else, by any path, ends it).
     var isShowingAgentChat: Bool { agentChatTabOpen && agentChatIsFront && agentChatFrontOver == selectedItemID }
     let commandBar = CommandBarController()
@@ -333,6 +335,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         sidebar.menuProvider = { [weak self] target in self?.menu(for: target) }
         sidebar.onShowDownloads = { [weak self] in self?.showDownloads() }
         sidebar.onToggleAgentPane = { [weak self] in _ = self?.toggleAgentPane() }
+        installProjectSection()  // (Project Spaces, step 2) BrowserWindowController+Projects.swift
         rootView.downloadTag.onOpen = { [weak self] in self?.showDownloads() }
         downloadActivityBinding = ObservationLoop { [weak self] in self?.refreshDownloadActivity() }
         sidebar.onReader = { [weak self] in self?.showReader() }
@@ -1426,8 +1429,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         if agentChatTabOpen, hasAgentPaneController {
             content.today.append(.init(id: agentChatRowID, kind: .agentChat(name: agentPaneController.tabTitle), depth: 0))
         }
+        // (Project Spaces, step 2) A project's agent tabs sit under their thread in the project section, not in Today.
+        content.project = ProjectSpaces.sectionModel(for: space, in: self)
+        let threadTabs = content.project == nil ? [] : ProjectSpaces.threadTabIDs(for: space, in: self)
         content.today += workspace.todayTree(in: space).compactMap { entry in
             let item = entry.item
+            if item.kind == .tab, item.dataProfileID != nil, threadTabs.contains(item.id) { return nil }
             switch item.kind {
             case .easel: return .init(id: item.id, kind: .easel(name: item.title), depth: entry.depth)
             case .note: return .init(id: item.id, kind: .note(name: item.title), depth: entry.depth)
@@ -1620,6 +1627,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             break  // (M13b) Handled inside the Command Bar (it enters "Search <site>" mode).
         case .askAI(let destination):
             askAI(destination)
+        case .startThread(let kind, let task):
+            startAgentThread(kind, task: task)  // (Project Spaces, step 2) "@codex fix the tests"
         case .open(let url):
             if mode == .currentTab, let selectedTab {
                 // (M18) The user chose this address for an agent-controlled tab: Agents/Sessions grants read on it.
@@ -2180,6 +2189,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                 self?.showSpaceColorPicker(for: space.id)
             }
             menu.addAction("Share Space…", "aere.menu.shareSpace") { [weak self] in self?.showShareSpace(spaceID: space.id) }
+            addProjectMenuItems(to: menu, space: space)  // (Project Spaces, step 2)
             if workspace.visibleSpaces.count > 1 {
                 menu.addAction("Delete Space", "aere.menu.deleteSpace") { [weak self] in
                     try? self?.workspace.deleteSpace(space.id)
@@ -2866,6 +2876,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         if hasAgentPaneController { agentPaneController.windowWillClose() }
         askSubmitter?.cancel()
         askSubmitter = nil
+        if let projectObserver { NotificationCenter.default.removeObserver(projectObserver) }
+        projectObserver = nil
         downloadActivityBinding?.cancel()
         downloadActivityBinding = nil
         // (M15b) Extensions hear windows.onRemoved.

@@ -480,7 +480,7 @@ extension AgentPaneE2ETests {
 
     // MARK: Helpers
 
-    private func makePlainFolder(_ name: String) throws -> URL {
+    func makePlainFolder(_ name: String) throws -> URL {
         let parent = FileManager.default.temporaryDirectory.appendingPathComponent("aere-test-folders-\(UUID().uuidString)", isDirectory: true)
         let folder = parent.appendingPathComponent(name, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -488,7 +488,7 @@ extension AgentPaneE2ETests {
         return folder.standardizedFileURL
     }
 
-    private func makeGitProject(_ name: String) throws -> URL {
+    func makeGitProject(_ name: String) throws -> URL {
         let folder = try makePlainFolder(name)
         try "# \(name)\n".write(to: folder.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
         _ = try git(["init", "-q", "-b", "main"], in: folder)
@@ -500,7 +500,7 @@ extension AgentPaneE2ETests {
     }
 
     @discardableResult
-    private func git(_ arguments: [String], in folder: URL) throws -> String {
+    func git(_ arguments: [String], in folder: URL) throws -> String {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
         process.arguments = ["-C", folder.path] + arguments

@@ -25,6 +25,9 @@ final class AgentRunSlots {
     final class Ticket {
         fileprivate let start: () -> Void
         fileprivate(set) var isRunning = false
+        /// (Project Spaces, step 1 follow-up) The turn waits for the person's answer to a permission question: its slot
+        /// counts as free meanwhile (an agent waiting for the person costs nothing).
+        fileprivate(set) var isWaitingForPerson = false
         let queuedAt = Date()
         init(start: @escaping () -> Void) { self.start = start }
     }
@@ -95,13 +98,26 @@ final class AgentRunSlots {
         changed()
     }
 
+    /// (Project Spaces, step 1 follow-up) A running turn waits for the person (true) or goes on (false). While it waits,
+    /// its slot goes to the next in line; when it goes on it keeps running even if that puts one over the limit for a
+    /// while (a running turn is never stopped), and nothing new starts until the count is under the limit again.
+    func setWaitingForPerson(_ ticket: Ticket, _ waiting: Bool) {
+        guard ticket.isRunning, running.contains(where: { $0 === ticket }), ticket.isWaitingForPerson != waiting else { return }
+        ticket.isWaitingForPerson = waiting
+        pump()
+        changed()
+    }
+
+    /// Turns that hold a slot now (running, not waiting for the person).
+    var working: Int { running.filter { !$0.isWaitingForPerson }.count }
+
     /// Where `ticket` stands in line (1 = next), nil when it runs or is gone.
     func position(of ticket: Ticket) -> Int? {
         waiting.firstIndex { $0 === ticket }.map { $0 + 1 }
     }
 
     private func pump() {
-        while !isUnderPressure, running.count < limit, !waiting.isEmpty {
+        while !isUnderPressure, working < limit, !waiting.isEmpty {
             let next = waiting.removeFirst()
             next.isRunning = true
             running.append(next)
@@ -116,7 +132,7 @@ final class AgentRunSlots {
     /// Why a waiting message waits, in one line.
     var waitingReason: String {
         if isUnderPressure { return "Waiting for memory to free up. This Mac is low on memory." }
-        return "Waiting for a free slot. \(limit) can work at once on this Mac, and a chat waiting for your answer keeps its slot."
+        return "Waiting for a free slot. \(limit) can work at once on this Mac. A chat waiting for your answer doesn't count."
     }
 
     // MARK: Memory pressure

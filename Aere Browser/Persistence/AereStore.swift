@@ -769,6 +769,15 @@ nonisolated final class AereStore: @unchecked Sendable {
             CREATE INDEX IF NOT EXISTS agent_audit_at ON agent_audit(at);
             """)
         },
+        // v30 (Project Spaces, step 2): a Space's project folder (an absolute path; NULL = an ordinary Space). Agents
+        // started in that Space work in the folder (or their own copy of it).
+        { db in
+            var existing = Set<String>()
+            try db.query("SELECT name FROM pragma_table_info('spaces')") { row in
+                if let name = row.string(0) { existing.insert(name) }
+            }
+            if !existing.contains("project_folder") { try db.execute("ALTER TABLE spaces ADD COLUMN project_folder TEXT;") }
+        },
     ]
 
     private static func migrate(_ db: SQLiteConnection) throws {

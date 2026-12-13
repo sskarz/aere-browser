@@ -58,6 +58,8 @@ struct SidebarContent {
     var splitIDs: Set<UUID> = []
     /// (Split staples) The cards that hold each split's tabs (`applySplitStaples`, SplitStaples.swift).
     var staples: [SidebarStaple] = []
+    /// (Project Spaces, step 2) The project section at the top of a project Space (nil: an ordinary Space).
+    var project: ProjectSectionModel? = nil
 }
 
 /// Something in the sidebar that has a context menu.
@@ -115,6 +117,8 @@ final class SidebarView: FlippedDrawnView {
     let favoritesGrid = FavoritesGridView()
     /// (M6) One button per enabled extension of the window's profile; hidden when there are none.
     let extensionsToolbar = ExtensionsToolbarView()
+    /// (Project Spaces, step 2) A project Space's threads, inbox and Lead, above Pinned.
+    let projectSection = ProjectSectionView()
     let pinnedSection = FlippedView()
     private let pinnedHeader = SectionHeaderView(title: "Pinned")
     let newFolderButton = ScribbleIconButton(glyph: .folder, identifier: "aere.newFolderButton", label: "New Folder")
@@ -296,7 +300,8 @@ final class SidebarView: FlippedDrawnView {
 
         [pinnedHeader, newFolderButton, pinnedPlaceholder].forEach(pinnedSection.addSubview)
         [todayHeader, newEaselButton, tidyTabsButton, tidyCancelButton, tidyStatusLabel, newTabButton].forEach(todaySection.addSubview)
-        [pinnedSection, todaySection].forEach(listView.addSubview)
+        [projectSection, pinnedSection, todaySection].forEach(listView.addSubview)
+        projectSection.isHidden = true
         extensionsToolbar.isHidden = true
         [addressPill, devModeBar, readerModeButton, sitePermissionsButton, translateButton, aiButton, extensionsToolbar, favoritesGrid, scrollView, profileSelector, archiveButton,
          downloadsButton, agentButton, logoMark, spaceSwitcher, newSpaceButton, mediaControls, updateCard]
@@ -451,6 +456,7 @@ final class SidebarView: FlippedDrawnView {
         } ?? false
         self.content = content
         favoritesGrid.setTiles(content.favorites, selectedID: content.selectedID)
+        projectSection.apply(content.project)
 
         // Rows are reused by tab identity, so their ObservationLoops survive unrelated changes.
         var existingTabs: [ObjectIdentifier: TabRowView] = [:]
@@ -895,6 +901,13 @@ final class SidebarView: FlippedDrawnView {
     private func layoutList() {
         let width = scrollView.contentSize.width
         let spacing: CGFloat = 3
+        // (Project Spaces, step 2) The project section, when this Space is a project.
+        var top: CGFloat = 0
+        if !projectSection.isHidden {
+            let height = projectSection.layout(width: width)
+            projectSection.frame = NSRect(x: 0, y: 0, width: width, height: height)
+            top = height + 14
+        }
         // Pinned
         var y: CGFloat = 0
         pinnedHeader.frame = NSRect(x: 2, y: 0, width: width - 32, height: 24)
@@ -908,7 +921,7 @@ final class SidebarView: FlippedDrawnView {
             view.frame = NSRect(x: 0, y: y, width: width, height: TabRowView.height)
             y += TabRowView.height + spacing
         }
-        pinnedSection.frame = NSRect(x: 0, y: 0, width: width, height: y)
+        pinnedSection.frame = NSRect(x: 0, y: top, width: width, height: y)
 
         // Today
         let todayTop = pinnedSection.frame.maxY + 14

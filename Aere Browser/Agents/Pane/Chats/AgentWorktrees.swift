@@ -279,4 +279,61 @@ nonisolated enum AgentWorktrees {
         }
         return true
     }
+
+    // MARK: Leftovers (Project Spaces, step 1 follow-up)
+
+    /// What the launch sweep did.
+    struct SweepResult: Equatable, Sendable {
+        var removed: [URL] = []
+        var kept: [URL] = []
+    }
+
+    /// At launch no chat holds a copy yet, so copies left behind (Aere quit or crashed with chats open) are tidied: a
+    /// copy with nothing uncommitted is removed, and its branch too unless it holds commits that aren't in the project
+    /// (`git branch -d` refuses those, so work is never lost). A copy with uncommitted changes is kept, and so is any
+    /// copy under `keeping` (the saved last chat works there). Only folders inside the copies folder are touched.
+    static func sweepLeftoverCopies(keeping: Set<String> = []) async -> SweepResult {
+        var result = SweepResult()
+        let fm = FileManager.default
+        guard await gitPath() != nil,
+              let holders = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey]) else { return result }
+        let kept = Set(keeping.map { URL(fileURLWithPath: $0, isDirectory: true).standardizedFileURL.path })
+        for holder in holders where isAereCopy(holder) {
+            guard let copies = try? fm.contentsOfDirectory(at: holder, includingPropertiesForKeys: [.isDirectoryKey]) else { continue }
+            for copy in copies where isAereCopy(copy) {
+                let path = copy.standardizedFileURL.path
+                if kept.contains(where: { $0 == path || $0.hasPrefix(path + "/") }) {
+                    result.kept.append(copy)
+                    continue
+                }
+                // A worktree has a `.git` file (not a folder) that points back at its project.
+                var isDirectory: ObjCBool = false
+                guard fm.fileExists(atPath: copy.appendingPathComponent(".git").path, isDirectory: &isDirectory), !isDirectory.boolValue,
+                      let common = try? await git(["rev-parse", "--path-format=absolute", "--git-common-dir"], in: copy, timeout: 10),
+                      common.hasPrefix("/") else {
+                    result.kept.append(copy)
+                    continue
+                }
+                let project = URL(fileURLWithPath: common, isDirectory: true).deletingLastPathComponent()
+                guard let status = try? await git(["status", "--porcelain", "--untracked-files=normal"], in: copy), status.isEmpty else {
+                    result.kept.append(copy)
+                    continue
+                }
+                let branch = try? await git(["symbolic-ref", "--quiet", "--short", "HEAD"], in: copy, timeout: 10)
+                do {
+                    _ = try await git(["worktree", "remove", copy.path], in: project, timeout: 60)
+                } catch {
+                    result.kept.append(copy)
+                    continue
+                }
+                if let branch, branch.hasPrefix("aere/") {
+                    // Safe delete: refused (and the branch kept) when it has commits the project doesn't.
+                    _ = try? await git(["branch", "-d", branch], in: project, timeout: 10)
+                }
+                result.removed.append(copy)
+            }
+            if (try? fm.contentsOfDirectory(atPath: holder.path))?.isEmpty == true { try? fm.removeItem(at: holder) }
+        }
+        return result
+    }
 }

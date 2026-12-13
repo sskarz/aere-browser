@@ -36,6 +36,8 @@ final class AgentPaneController {
     /// What the picker found out about its folder (a git project, a plain folder, no git).
     private var nextFolderKind: AgentWorktrees.FolderKind?
     private var folderCheckGeneration = 0
+    /// (Project Spaces, step 2) The project Space whose folder the picker shows (nil: an ordinary Space's).
+    private var pickerProjectSpaceID: UUID?
     private(set) var chipsOn: Set<AgentPaneChipKind> = []
     /// Text picked on a page with the selection popup's agent button, sent with the next message.
     private(set) var pickedSelection: AgentPanePickedSelection?
@@ -666,13 +668,33 @@ final class AgentPaneController {
     /// chat on screen that isn't doing anything gives way. `workplace`: where it works (nil: the picker's "Work in" for
     /// a new chat, or the reopened session's own folder).
     /// `resumeIsLastChat`: `resume` is the saved last chat, reopened on its own (a stale one quietly starts a new chat).
+    @discardableResult
     func startChat(_ choice: AgentPaneAgentChoice, model: String? = nil, resume: AgentPaneResume? = nil,
-                   resumeIsLastChat: Bool = false, workplace: AgentChatWorkplace? = nil) {
-        if let current = chat, current.entries.isEmpty, !current.isBusy { closeChat(current, ask: false, reselect: false) }
+                   resumeIsLastChat: Bool = false, workplace: AgentChatWorkplace? = nil,
+                   project: AgentProjectStart? = nil, shows: Bool = true) -> AgentPaneChat? {
+        if shows, let current = chat, current.entries.isEmpty, !current.isBusy {
+            closeChat(current, ask: false, reselect: false)
+        }
         offeredLastChat = true
         guard chats.count < Self.maxChats else {
             browser?.rootView.pageNotice.show("A window holds \(Self.maxChats) chats at most. Close one to start another.", kind: .problem)
-            return
+            return nil
+        }
+        // (Project Spaces, step 2) A new chat in a project Space is a thread of the project: it works in the project's
+        // folder, or (a git project, unless the picker says "In this folder") its own copy of it.
+        if project == nil, resume == nil, workplace == nil, let space = browser?.currentSpace, let folder = space.projectFolder,
+           AgentWorkplaceMemory.isFolder(folder.path) {
+            // The picker's "In this folder" counts once it knows the folder (while it still looks, the project's default).
+            let picked = workplacePickerIsChecking || pickerProjectSpaceID != space.id ? nil : nextWorkplace
+            let start = AgentProjectStart(spaceID: space.id)
+            Task { [weak self] in
+                var place = await ProjectSpaces.workplace(for: folder, ownCopy: picked?.mode != .sameFolder)
+                if let picked, picked.mode == .sameFolder, let pickedFolder = picked.folder {
+                    place = .sameFolder(pickedFolder)
+                }
+                self?.startChat(choice, model: model, workplace: place, project: start, shows: shows)
+            }
+            return nil
         }
         // (Review) Picked while "Work in" is still looking at its folder: wait for the answer, so a chat meant to have
         // its own copy never starts in the project itself. (The mode is remembered only when the person presses it.)
@@ -691,14 +713,46 @@ final class AgentPaneController {
         let chat = AgentPaneChat(choice: choice, model: model ?? choice.models.first, resume: resume,
                                  resumeIsLastChat: resumeIsLastChat, workplace: place)
         chat.homeWindow = browser
+        if let project {
+            chat.projectSpaceID = project.spaceID
+            chat.isLead = project.isLead
+            chat.startedByLead = project.startedByLead
+            if let first = project.firstMessage { chat.deliver(first.text, from: first.from) }
+        }
+        chat.isOnScreen = { [weak self, weak chat] in
+            guard let self, let chat else { return false }
+            return chat === self.chat && self.isOpen && (self.browser?.window?.isVisible ?? false)
+                && (!self.isInTab || (self.browser?.isShowingAgentChat ?? false))
+        }
         chats.append(chat)
         chat.onChange = { [weak self, weak chat] change in
             guard let self, let chat else { return }
             if chat === self.chat { self.chatChanged(change) } else { self.otherChatChanged(chat, change) }
+            if case .phase = change { ProjectSpaces.changed() } else if case .permission = change { ProjectSpaces.changed() }
         }
-        select(chat)
-        view.map { browserWindowFocus($0.composer) }
+        if shows {
+            select(chat)
+            view.map { browserWindowFocus($0.composer) }
+        } else {
+            refreshStrip()
+        }
+        ProjectSpaces.changed()
         Task { await chat.start() }
+        return chat
+    }
+
+    /// (Project Spaces, step 2) Shows `chat` in this window's pane (opening it, or its tab), waking it if it rests.
+    func show(_ chat: AgentPaneChat) {
+        guard chats.contains(where: { $0 === chat }) else { return }
+        if isInTab, let browser {
+            if !browser.isShowingAgentChat { browser.showAgentChatTab() }
+        } else if !isOpen {
+            open(animated: true)
+        }
+        if chat !== self.chat { select(chat) }
+        chat.markSeen()
+        if chat.phase == .resting { chat.wake() }
+        focusComposer()
     }
 
     /// A reopened session works where it ran: its folder when that is a real one (not an Aere chat's temporary folder).
@@ -726,6 +780,8 @@ final class AgentPaneController {
         }
         refreshAll()
         showPermissionCard()
+        if let chat, isOpen { chat.markSeen() }
+        ProjectSpaces.changed()
     }
 
     /// A chip in the strip was pressed: that chat shows; a resting one picks up where it left off.
@@ -777,6 +833,7 @@ final class AgentPaneController {
             refreshStrip()
         }
         refreshSessions()
+        ProjectSpaces.changed()
     }
 
     /// Ends every chat of this window (the window closes, the pane closes, Agents are switched off).
@@ -952,6 +1009,21 @@ final class AgentPaneController {
     /// The picker shows the folder the next chat works in (the last one picked, when it is still there).
     private func refreshWorkplacePicker() {
         guard let pane = view else { return }
+        // (Project Spaces, step 2) In a project Space new chats are its threads: the picker shows the project's folder
+        // (once per Space it is shown for; the person can still pick another mode). Back in an ordinary Space it shows
+        // the folder picked last again.
+        let space = browser?.currentSpace
+        if let space, let project = space.projectFolder, AgentWorkplaceMemory.isFolder(project.path) {
+            if pickerProjectSpaceID != space.id {
+                pickerProjectSpaceID = space.id
+                setNextFolder(project, mode: AgentWorkplaceMemory.mode, remember: false)
+                return
+            }
+        } else if pickerProjectSpaceID != nil {
+            pickerProjectSpaceID = nil
+            setNextFolder(AgentWorkplaceMemory.folder, mode: AgentWorkplaceMemory.mode, remember: false)
+            return
+        }
         if nextWorkplace.folder == nil || !AgentWorkplaceMemory.isFolder(nextWorkplace.folder?.path ?? "") {
             if let remembered = AgentWorkplaceMemory.folder {
                 setNextFolder(remembered, mode: AgentWorkplaceMemory.mode)
@@ -981,19 +1053,19 @@ final class AgentPaneController {
     }
 
     /// Picks the folder (nil: no folder) the next chat works in; finds out whether it is a git project.
-    func setNextFolder(_ folder: URL?, mode: AgentChatWorkplace.Mode? = nil) {
+    func setNextFolder(_ folder: URL?, mode: AgentChatWorkplace.Mode? = nil, remember: Bool = true) {
         folderCheckGeneration += 1
         guard let folder else {
             nextWorkplace = .none
             nextFolderKind = nil
-            AgentWorkplaceMemory.remember(folder: nil, mode: nil)
+            if remember { AgentWorkplaceMemory.remember(folder: nil, mode: nil) }
             refreshWorkplacePicker()
             return
         }
         let wanted = mode ?? AgentWorkplaceMemory.mode
         nextWorkplace = .sameFolder(folder)
         nextFolderKind = nil
-        AgentWorkplaceMemory.remember(folder: folder, mode: nil)
+        if remember { AgentWorkplaceMemory.remember(folder: folder, mode: nil) }
         refreshWorkplacePicker()
         let generation = folderCheckGeneration
         Task { [weak self] in
@@ -1786,6 +1858,15 @@ enum AgentPaneFeature {
         guard observer == nil else { return }
         // Files a crashed or force-quit run left behind for its chats.
         AgentPaneAttachmentStore.removeLeftovers()
+        // (Project Spaces, step 1 follow-up) Copies a quit or crashed run left behind, once launch has settled. Not under
+        // tests (they sweep their own copies folder on purpose).
+        if !(AereLaunchOptions.current.isXCTestHost || AereLaunchOptions.current.isUITesting) {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(8))
+                _ = await sweepLeftoverCopies()
+            }
+        }
+        ProjectSpaces.install()
         observer = NotificationCenter.default.addObserver(forName: AereSettings.agentsEnabledDidChange, object: nil,
                                                           queue: .main) { note in
             let on = (note.userInfo?["enabled"] as? Bool) ?? AereSettings.shared.agentsEnabled
@@ -1793,6 +1874,21 @@ enum AgentPaneFeature {
                 for controller in AgentPaneController.all { controller.agentsEnabledChanged(on) }
             }
         }
+    }
+
+    /// (Project Spaces, step 1 follow-up) Removes copies no chat uses (the saved last chat's folder is kept).
+    @discardableResult
+    static func sweepLeftoverCopies() async -> AgentWorktrees.SweepResult {
+        var keeping = Set<String>()
+        if let cwd = AgentPaneLastChat.load()?.cwd { keeping.insert(cwd) }
+        for controller in AgentPaneController.all {
+            for chat in controller.chats { if let copy = chat.workplace.copy { keeping.insert(copy.path) } }
+        }
+        let result = await AgentWorktrees.sweepLeftoverCopies(keeping: keeping)
+        if !result.removed.isEmpty {
+            AgentPaneLog.notice("Removed \(result.removed.count) leftover copies; kept \(result.kept.count)")
+        }
+        return result
     }
 
     /// Tests: closes every pane and resets the hooks.
