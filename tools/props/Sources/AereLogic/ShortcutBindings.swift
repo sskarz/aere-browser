@@ -1,0 +1,1 @@
+../../../../Aere Browser/Features/Shortcuts/ShortcutBindings.swift
