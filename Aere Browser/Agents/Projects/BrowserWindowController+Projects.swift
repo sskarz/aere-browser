@@ -4,7 +4,7 @@
 //
 //  (Project Spaces, step 2, 2026-12-13) A window's side of Project Spaces: the Space menu's "Make This a Project…",
 //  the project section's buttons (a thread opens in the pane, its tabs select, + starts a thread, "Needs you" lists the
-//  inbox), the thread menu, and "@agent" from the Command Bar.
+//  inbox), the thread menu, and "@agent" from the Command Bar. (Step 3) "Add a Lead…" and the thread menu's "Hand to".
 //
 
 import AppKit
@@ -15,6 +15,10 @@ extension BrowserWindowController {
     static var testProjectFolderPanelResult: URL?
     /// (Tests) The last menu the project section popped up (it isn't shown under tests).
     static var lastProjectMenu: NSMenu?
+    /// (Tests) The hand-off sheet's answer: gets the note Aere wrote and returns the note to send (nil = Cancel).
+    static var testHandOffAnswer: ((String) -> String?)?
+    /// (Tests) The privacy line the last hand-off sheet showed (nil: it didn't).
+    static var lastHandOffPrivacyLine: String?
 
     // MARK: Wiring
 
@@ -29,6 +33,8 @@ extension BrowserWindowController {
             self.popUpProjectMenu(self.projectInboxMenu(for: self.currentSpace.id), from: button)
         }
         section.onFolder = { [weak self] in self?.revealProjectFolder() }
+        section.offersLead = true
+        section.onAddLead = { [weak self] button in self?.showLeadMenu(from: button) }
         section.threadMenu = { [weak self] key in self?.projectThreadMenu(key) }
         commandBar.agentThreadsInProjectProvider = { [weak self] in self?.currentSpace.projectFolder != nil }
         projectObserver = NotificationCenter.default.addObserver(forName: ProjectSpaces.didChangeNotification, object: nil,
@@ -145,6 +151,17 @@ extension BrowserWindowController {
                 if AgentPaneController.testRevealsInFinder { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
             }
         }
+        if !chat.isLead {
+            let handTo = NSMenu()
+            handTo.autoenablesItems = false
+            for agent in AgentThreadCommand.aliases {
+                handTo.addAction(agent.name, "aere.menu.handTo.\(agent.kind.rawValue)") { [weak self, weak chat] in
+                    guard let self, let chat else { return }
+                    self.handOff(chat, to: agent.kind)
+                }
+            }
+            menu.addSubmenu("Hand to", "aere.menu.handTo", handTo)
+        }
         menu.addItem(.separator())
         menu.addAction(chat.isLead ? "End the Lead" : "End Thread", "aere.menu.endThread") { [weak owner, weak chat] in
             guard let owner, let chat else { return }
@@ -206,14 +223,9 @@ extension BrowserWindowController {
         let pane = agentPaneController
         let space = currentSpace
         Task { [weak self] in
-            let list: [AgentPaneAgentChoice]
-            if let override = AgentPaneServices.testChoicesOverride {
-                list = override
-            } else {
-                list = await AgentPaneServices.launcher?.choices() ?? []
-            }
+            let found = await ProjectSpaces.availableChoice(kind)
             guard let self else { return }
-            guard let choice = list.first(where: { $0.kind == kind }), choice.isAvailable else {
+            guard let choice = found else {
                 let name = AgentThreadCommand.aliases.first { $0.kind == kind }?.name ?? "That agent"
                 self.rootView.pageNotice.show("\(name) isn't set up yet. Open the Agent pane to set it up.", kind: .problem)
                 if !pane.isOpen { pane.open(animated: true) }
@@ -233,5 +245,148 @@ extension BrowserWindowController {
                 if let first { chat?.deliver(first.text, from: nil) }
             }
         }
+    }
+
+    // MARK: The Lead (step 3)
+
+    /// "Add a Lead…": the agents set up on this Mac.
+    func showLeadMenu(from view: NSView) {
+        let space = currentSpace
+        guard space.projectFolder != nil, ProjectSpaces.lead(in: space.id) == nil else { return }
+        Task { [weak self] in
+            var available: [AgentPaneAgentChoice] = []
+            for agent in AgentThreadCommand.aliases {
+                if let choice = await ProjectSpaces.availableChoice(agent.kind) { available.append(choice) }
+            }
+            guard let self else { return }
+            let menu = NSMenu()
+            menu.autoenablesItems = false
+            let heading = NSMenuItem(title: available.isEmpty ? "No agent is set up yet. Open the Agent pane to set one up."
+                                                              : "Which agent leads this project?", action: nil, keyEquivalent: "")
+            heading.isEnabled = false
+            menu.addItem(heading)
+            for choice in available {
+                menu.addAction(choice.displayName, "aere.menu.lead.\(choice.kind.rawValue)") { [weak self] in
+                    self?.addLead(choice, to: space.id)
+                }
+            }
+            self.popUpProjectMenu(menu, from: view)
+        }
+    }
+
+    /// Starts `choice` as the Lead of the project in Space `spaceID`: an ordinary chat in the project folder that also
+    /// gets the project tools, with the "Aere projects" skill in its skills folder.
+    @discardableResult
+    func addLead(_ choice: AgentPaneAgentChoice, to spaceID: UUID) -> AgentPaneChat? {
+        guard !isIncognito, AereSettings.shared.agentsEnabled else { return nil }
+        guard let folder = workspace.space(spaceID)?.projectFolder, AgentWorkplaceMemory.isFolder(folder.path) else {
+            rootView.pageNotice.show("The project's folder isn't there any more. Pick it again from the Space's menu.", kind: .problem)
+            return nil
+        }
+        if let lead = ProjectSpaces.lead(in: spaceID) {
+            openProjectThread(ObjectIdentifier(lead))
+            return lead
+        }
+        ProjectSkill.install(for: choice.kind)
+        let pane = agentPaneController
+        if !pane.isOpen { pane.open(animated: true) }
+        let lead = pane.startChat(choice, workplace: .sameFolder(folder), project: AgentProjectStart(spaceID: spaceID, isLead: true))
+        if lead != nil {
+            // Short enough for the notice bar (a longer one is cut in the middle); the Lead's row and docs say the rest.
+            rootView.pageNotice.show("\(choice.displayName) now leads this project.", kind: .saved)
+        }
+        return lead
+    }
+
+    // MARK: Hand to (step 3)
+
+    /// The note a hand-off starts with: what the thread was asked, where it works and where it got to.
+    static func handOffNote(for chat: AgentPaneChat) -> String {
+        var parts = ["Picking up from \"\(ProjectSpaces.title(of: chat))\" (\(chat.choice.displayName))."]
+        if let folder = chat.workplace.workingFolder {
+            parts.append("Work in \(folder.path)" + (chat.workplace.branch.map { " (branch \($0))" } ?? "") + ".")
+        }
+        func clip(_ text: String, _ limit: Int) -> String {
+            text.count > limit ? String(text.prefix(limit)) + "…" : text
+        }
+        if let asked = chat.entries.lazy.compactMap({ entry -> String? in
+            if case .user(let text, _) = entry.kind { return text } else { return nil }
+        }).first {
+            parts.append("What it was asked:\n" + clip(asked, 800))
+        }
+        if let answer = chat.entries.reversed().lazy.compactMap({ entry -> String? in
+            if case .agent(let text) = entry.kind, !text.isEmpty { return text } else { return nil }
+        }).first {
+            parts.append("Where it got to:\n" + clip(answer, 1_500))
+        }
+        parts.append("Please carry on from here.")
+        return parts.joined(separator: "\n\n")
+    }
+
+    /// "Hand to ▸ <agent>": starts `kind` on the thread's work, in the same folder (or copy), with an editable note as
+    /// its first message. The first hand-off in a project says once that the note goes to that agent's provider.
+    func handOff(_ chat: AgentPaneChat, to kind: AgentPaneAgentKind) {
+        guard !isIncognito, AereSettings.shared.agentsEnabled else { return }
+        guard let spaceID = chat.projectSpaceID, let owner = ProjectSpaces.controller(of: chat) else { return }
+        let title = ProjectSpaces.title(of: chat)
+        let source = chat.workplace
+        Task { [weak self] in
+            guard let self else { return }
+            guard let choice = await ProjectSpaces.availableChoice(kind) else {
+                let name = AgentThreadCommand.aliases.first { $0.kind == kind }?.name ?? "That agent"
+                self.rootView.pageNotice.show("\(name) isn't set up yet. Open the Agent pane to set it up.", kind: .problem)
+                return
+            }
+            let privacy = ProjectSpaces.hasToldAboutHandOff(spaceID) ? nil
+                : "The note goes to \(choice.displayName), and so to its provider, like anything you send it."
+            Self.lastHandOffPrivacyLine = privacy
+            guard let note = await self.askForHandOffNote(Self.handOffNote(for: chat), to: choice, privacy: privacy) else { return }
+            ProjectSpaces.noteToldAboutHandOff(spaceID)
+            var place: AgentChatWorkplace
+            // (Review) A thread that ended meanwhile may be having its copy removed: start from the project instead.
+            let sourceLives = ProjectSpaces.controller(of: chat) != nil
+            if let folder = source.workingFolder, AgentWorkplaceMemory.isFolder(folder.path), sourceLives || source.mode != .ownCopy {
+                place = .sameFolder(folder)
+            } else if let folder = self.workspace.space(spaceID)?.projectFolder {
+                place = await ProjectSpaces.workplace(for: folder)
+            } else {
+                place = .none
+            }
+            if source.mode == .ownCopy, place.mode == .sameFolder { place.branch = source.branch }
+            let start = AgentProjectStart(spaceID: spaceID, firstMessage: (note, "\(title) (hand-off)"))
+            owner.startChat(choice, workplace: place, project: start, shows: true)
+        }
+    }
+
+    private func askForHandOffNote(_ note: String, to choice: AgentPaneAgentChoice, privacy: String?) async -> String? {
+        if let answer = Self.testHandOffAnswer { return answer(note) }
+        if isTesting { return note }
+        guard let window else { return nil }
+        let alert = NSAlert()
+        alert.messageText = "Hand to \(choice.displayName)"
+        var info = "\(choice.displayName) starts with this note as its first message, in the same folder. Edit it as you like."
+        if let privacy { info += "\n\n" + privacy }
+        alert.informativeText = info
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 440, height: 200))
+        scroll.hasVerticalScroller = true
+        scroll.borderType = .bezelBorder
+        let text = NSTextView(frame: scroll.bounds)
+        text.isRichText = false
+        text.font = AereTheme.nsBodyFont(size: 12)
+        text.string = note
+        text.autoresizingMask = [.width]
+        text.isVerticallyResizable = true
+        text.textContainer?.widthTracksTextView = true
+        text.setAccessibilityIdentifier("aere.handOff.note")
+        scroll.documentView = text
+        alert.accessoryView = scroll
+        alert.addButton(withTitle: "Hand Off")
+        alert.addButton(withTitle: "Cancel")
+        let response: NSApplication.ModalResponse = await withCheckedContinuation { continuation in
+            alert.beginSheetModal(for: window) { continuation.resume(returning: $0) }
+        }
+        guard response == .alertFirstButtonReturn else { return nil }
+        let edited = text.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        return edited.isEmpty ? nil : edited
     }
 }

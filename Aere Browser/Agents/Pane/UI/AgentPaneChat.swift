@@ -279,6 +279,9 @@ final class AgentPaneChat {
     var startedByLead = false
     /// (Review) A stable id for the project's records (reports) that outlive the chat object.
     let projectKey = UUID()
+    /// (Project Spaces, step 3) The thread's number in its project ("t3" to the Lead's tools); nil for the Lead and
+    /// chats outside a project.
+    var projectThreadNumber: Int?
     /// (Project Spaces, step 2) A turn ended while the person wasn't looking at this chat ("Ready to review" in the
     /// inbox) until they open it.
     private(set) var hasUnseenFinish = false
@@ -610,7 +613,8 @@ final class AgentPaneChat {
         }
         rememberTitle(text)
         if title == nil {
-            let line = AgentAttentionCaption.singleLine(text, limit: 80)
+            // Code marks (`cart.py`) read as noise in a title: agents, the Lead above all, write them a lot.
+            let line = AgentAttentionCaption.singleLine(text.replacingOccurrences(of: "`", with: ""), limit: 80)
             if !line.isEmpty { title = line }
         }
         appendEntry(.user(text: text, context: contextNames))
