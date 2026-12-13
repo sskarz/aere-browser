@@ -49,12 +49,13 @@ Rules for every tester
 | B2 | Type a search with spaces, Return | Searches with the default engine |
 | B3 | Type `example.com`, `localhost:3000`, `192.168.1.1`, `file:///` path | Navigates (or a clear error), never searches for them |
 | B4 | ⌘T and type a command name ("new note", "split grid", "privacy report", every command in AppCommand) | Each command is found by its name and its aliases and runs |
-| B5 | Site search keyword (e.g. `yt cats`) | Searches that site |
+| B5 | Site search keyword (e.g. `yt cats`) | First row "Search YouTube for cats"; Return searches that site (no Tab). `yt` alone still offers Press Tab |
 | B6 | Command Bar answers about your tabs / History (AI on) | Lists matching tabs/history, never invents |
 | B7 | ⇧⌘C copy URL; ⌘L then Escape | Copies; Escape restores the old URL |
 | B8 | Search suggestions setting off/on | Off by default sends nothing; on shows engine suggestions |
 | Edge | `javascript:alert(1)`, `data:` URL, `about:blank`, `chrome://`, 5,000-char paste, only spaces, Unicode IDN (`xn--`), `http://` site | Safe: no JS runs from the bar; long input doesn't freeze |
 | Edge | Type fast then Return before suggestions arrive | Goes where you typed, not a stale suggestion |
+| Edge | `node.js`, `readme.md`, `setup.py`, `foo.unknownword`; then `example.com`, `x.ai`, `localhost:3000`, `www.readme.md`, `readme.md/` | The first four search, with "Open https://…" one ↓ away; the rest open. A visited `readme.md` opens first |
 | Edge | `@claude …` outside a project and inside one | "New chat" vs "New thread", starts the right agent |
 
 ## C. Pages: navigation, find, zoom, Reader, page tools
@@ -74,6 +75,7 @@ Rules for every tester
 | C11 | Highlights: select text, Highlight Selection, add note, Show Highlights | Highlight survives reload; Library lists it |
 | C12 | Add to Reading List, go offline, open it | Offline copy shown |
 | C13 | Link preview (⇧-hover) | Preview card; Escape closes |
+| C14 | ⌘T and type Reader, Find on Page, Zoom In, Zoom Out, Actual Size, Web Inspector | Each runs like its key; none is offered on the start page, a Sketchbook or a note; Reader only on an article |
 | Edge | Pages with pop-ups (block & notify), downloads triggered by JS, `beforeunload` prompt, auth dialog (HTTP basic), self-signed cert, 404, DNS failure, offline | Each shows a clear Aere notice, no hang |
 | Edge | Swipe back on a page with no history; swipe mid-load; swipe in split view | No blank page, no crash |
 
@@ -168,7 +170,7 @@ Rules for every tester
 | K1 | Open every Settings tab; change every control; relaunch | Each persists; labels plain-language; fits the window (no clipping) in Light and Dark |
 | K2 | Settings ▸ Shortcuts: rebind, conflict swap, unbind, reset | Menu bar follows; refuses ⌘Q etc. |
 | K3 | Replay Onboarding end to end (incl. agents step) | Each step works; skip works; agent set-up auto-installs safely |
-| K4 | Import from another browser (Safari/Chrome/Arc/Firefox/Zen if present) | Imports bookmarks/history; no duplicates on re-import |
+| K4 | Import from another browser (Safari/Chrome/Arc/Firefox/Zen if present), then import the same browser again | Imports bookmarks/history/Spaces. The second time it adds nothing and says "Nothing new to import from …. Already here: …". A bookmark removed in Aere comes back; renamed imported Spaces are reused |
 | K5 | Check for Updates / Preview Update Card | Card shows; no false update |
 | K6 | Every main-menu item once | Does something sensible, enabled state correct |
 | Edge | Settings window on ultrawide and a small window; VoiceOver labels on main controls; keyboard-only navigation of Settings | Usable |

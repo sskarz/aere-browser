@@ -117,6 +117,15 @@ struct CommandBarSuggestion: Equatable {
             if command.keywords.contains(lowered) { return 1 }
             // "captures" is Library's own keyword before it is Capture Region's "capture" + s.
             if command.keywords.contains(where: { $0 + "s" == lowered }) { return 2 }
+            // (2026-12-13) The page tools' names start with everyday words ("zoom", "find", "web", "actual"): typed alone,
+            // or followed by other words, those are searches. They match while typed only once the text goes past the first
+            // word ("zoom i", "find o"), and never as "alias + more words".
+            if AppCommand.pageToolCommands.contains(command) {
+                guard lowered.contains(where: \.isWhitespace) else { return nil }
+                if title.hasPrefix(folded) { return 3 }
+                if command.keywords.contains(where: { $0.hasPrefix(lowered) }) { return 4 }
+                return nil
+            }
             if title.hasPrefix(folded) { return 3 }
             if command.keywords.contains(where: { $0.hasPrefix(lowered) }) { return 4 }
             if command.keywords.contains(where: startsWith) { return 5 }
@@ -127,13 +136,29 @@ struct CommandBarSuggestion: Equatable {
         func commandRow(_ command: AppCommand) -> CommandBarSuggestion {
             CommandBarSuggestion(kind: .command, title: command.title, subtitle: "Open", action: .command(command))
         }
-        results += ranked.map { commandRow($0.0) }
+        // (2026-12-13) "yt cats": a site-search keyword, a space and words searches that site straight away (no Tab).
+        // It goes above the commands the text matches loosely ("w" + words is not Write a Note), but below a command whose
+        // exact title or exact alias is the whole text, which still runs.
+        if let row = siteSearchRow(for: query, in: siteSearches) {
+            results += ranked.filter { $0.1 <= 1 }.map { commandRow($0.0) }
+            results.append(row)
+            results += ranked.filter { $0.1 > 1 }.map { commandRow($0.0) }
+        } else {
+            results += ranked.map { commandRow($0.0) }
+        }
         // (2026-12-12) History is cleaned first (one row per page and per site + title; no "Redirecting…" pages or
         // link wrappers), and text that starts a visited site ("mess", "messenger.com") opens that site, with the
         // address the user visits it at, as the first row (Firefox's origin autofill; HistorySuggestions.swift).
         let pages = HistorySuggestions.clean(history)
         var offered = Set<String>()
-        if let top = HistorySuggestions.topSite(for: query, in: pages) {
+        // (2026-12-13) A word searched first (`deploy.sh`) opens first only when History has that exact site, never one
+        // it merely starts (deploy.shop).
+        let searchFirst = AddressResolver.searchFirstAddress(from: query, remember: false)
+        let top = HistorySuggestions.topSite(for: query, in: pages).flatMap { top -> HistorySuggestions.TopSite? in
+            guard let searchFirst else { return top }
+            return HistorySuggestions.site(of: top.url) == HistorySuggestions.site(of: searchFirst) ? top : nil
+        }
+        if let top {
             var address = top.url.absoluteString
             if address.hasSuffix("/") { address.removeLast() }
             results.append(CommandBarSuggestion(kind: .address, title: address, subtitle: "Open",
@@ -147,6 +172,12 @@ struct CommandBarSuggestion: Equatable {
             let engine = searchURL.host()?.replacingOccurrences(of: "www.", with: "") ?? "the web"
             results.append(CommandBarSuggestion(kind: .search, title: query, subtitle: "Search \(engine)",
                                                 action: .open(searchURL)))
+        }
+        // (2026-12-13) A word like `readme.md` or `node.js` is searched first; the address it could also be is one row
+        // down. A visited site of that exact name is the top site instead (above), so it opens.
+        if top == nil, let address = searchFirst {
+            results.append(CommandBarSuggestion(kind: .address, title: address.absoluteString, subtitle: "Open",
+                                                action: .open(address)))
         }
         // (M13b) The text is exactly a site-search keyword: a row that says Tab searches that site (below the web
         // search, so Return still does what it did; Tab or choosing the row enters the mode).
@@ -214,7 +245,8 @@ struct CommandBarSuggestion: Equatable {
         }
         // (AI extras) Answers about the user's own tabs / History: above everything for a clear question with a confident
         // answer, else just above the history rows. A row the bar already shows (same tab, same page) is not shown twice.
-        if let answers, !answers.rows.isEmpty, siteSearches.allSatisfy({ $0.keyword != lowered }) {
+        if let answers, !answers.rows.isEmpty, siteSearches.allSatisfy({ $0.keyword != lowered }),
+           siteSearchRow(for: query, in: siteSearches) == nil {
             let ids = Set(answers.rows.compactMap { row -> UUID? in
                 if case .switchTab(let id) = row.action { return id }
                 return nil
@@ -278,6 +310,18 @@ struct CommandBarSuggestion: Equatable {
         let webCount = min(web.count, max(room - tail.count,
                                           tail.isEmpty ? room : min(maxWebSuggestionRows, room - tailShare)))
         return withNear(head + web.prefix(webCount) + tail.prefix(room - webCount))
+    }
+
+    /// (2026-12-13) "keyword words" for a site-search keyword: "Search <site> for <words>", which opens that site's search.
+    /// Nil unless the first word is exactly a keyword and something follows it.
+    static func siteSearchRow(for query: String, in siteSearches: [SiteSearchEngine]) -> CommandBarSuggestion? {
+        guard let space = query.firstIndex(where: \.isWhitespace) else { return nil }
+        let keyword = query[..<space].lowercased()
+        let words = query[space...].trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty, let site = siteSearches.first(where: { $0.keyword == keyword }),
+              let url = site.url(for: words) else { return nil }
+        return CommandBarSuggestion(kind: .search, title: "Search \(site.name) for \(words)", subtitle: site.name,
+                                    action: .open(url), pageURL: url)
     }
 
     /// Most rows the search engine's suggestions take while History has enough rows to fill the rest of the card.
@@ -403,6 +447,30 @@ enum AppCommand: String, CaseIterable, Equatable {
     case addToReadingList
     case showHighlights
     case highlightSelection
+    // (2026-12-13) The page tools that had only a shortcut: they run what the key runs (BrowserShortcut).
+    case reader
+    case findOnPage
+    case zoomIn
+    case zoomOut
+    case actualSize
+    case webInspector
+
+    /// (2026-12-13) Page tools with a shortcut and no menu item: offered only while a web page is in front (Reader only
+    /// when the page has an article), never in the Tools menu.
+    static let pageToolCommands: [AppCommand] = [.reader, .findOnPage, .zoomIn, .zoomOut, .actualSize, .webInspector]
+
+    /// The key the command runs the same way as.
+    var pageToolShortcut: BrowserShortcut? {
+        switch self {
+        case .reader: .reader
+        case .findOnPage: .find
+        case .zoomIn: .zoomIn
+        case .zoomOut: .zoomOut
+        case .actualSize: .zoomReset
+        case .webInspector: .toggleInspector
+        default: nil
+        }
+    }
 
     /// (M12b) Commands about the page itself (File and View menus; also offered in incognito windows). (M12d)
     /// Translate Page translates on this Mac and records nothing, so incognito windows offer it too.
@@ -427,7 +495,7 @@ enum AppCommand: String, CaseIterable, Equatable {
         allCases.filter {
             ![.showHistory, .clearBrowsingData, .checkForUpdates, .previewUpdateCard, .showLibrary, .tidyTabs, .addToDock, .lockPrivateWindows,
               .addToReadingList].contains($0) && !pageCommands.contains($0) && !windowCommands.contains($0)
-                && !captureMenuCommands.contains($0)
+                && !captureMenuCommands.contains($0) && !pageToolCommands.contains($0)
         }
     }
 
@@ -512,6 +580,12 @@ enum AppCommand: String, CaseIterable, Equatable {
         case .addToReadingList: "Add to Reading List"
         case .showHighlights: "Show Highlights"
         case .highlightSelection: "Highlight Selection"
+        case .reader: "Reader"
+        case .findOnPage: "Find on Page"
+        case .zoomIn: "Zoom In"
+        case .zoomOut: "Zoom Out"
+        case .actualSize: "Actual Size"
+        case .webInspector: "Web Inspector"
         }
     }
 
@@ -595,6 +669,17 @@ enum AppCommand: String, CaseIterable, Equatable {
         case .addToReadingList: ["add to reading list", "reading list", "read later", "save for later"]
         case .showHighlights: ["show highlights", "highlights", "my highlights"]
         case .highlightSelection: ["highlight selection", "highlight text", "mark text"]
+        // (2026-12-13) No bare everyday word that also starts searches ("find", "zoom", "console", "inspector"); and the
+        // page tools never match as "alias + more words" or by a single unfinished word (see `rank`), so "zoom",
+        // "find flights" and "100% cotton" stay searches while "zoom i" or "find o" already find the command.
+        case .reader: ["reader mode", "reader view", "reading mode", "reading view", "article view"]
+        case .findOnPage: ["find on page", "find in page", "find on this page", "find in this page", "search this page",
+                           "search in page"]
+        case .zoomIn: ["zoom in", "make text bigger", "bigger text", "larger text", "enlarge page"]
+        case .zoomOut: ["zoom out", "make text smaller", "smaller text", "shrink page"]
+        case .actualSize: ["actual size", "reset zoom", "zoom reset", "default zoom", "normal size"]
+        case .webInspector: ["web inspector", "inspect element", "developer tools", "devtools",
+                             "javascript console", "show console"]
         }
     }
 }
@@ -1029,6 +1114,12 @@ final class CommandBarController: NSObject {
         if case .siteSearch(let id) = suggestion.action {
             if let engine = siteSearchProvider().first(where: { $0.id == id }) { enterSiteSearch(engine) }
             return
+        }
+        // (2026-12-13) The "Open" row under a searched-first word was typed without a scheme: like any typed address it may
+        // fall back to http (noted only when chosen, so words typed in passing don't crowd out real typed addresses).
+        if suggestion.kind == .address, case .open(let url) = suggestion.action,
+           AddressResolver.searchFirstAddress(from: input.stringValue, remember: false) == url {
+            SchemelessAddresses.note(url)
         }
         let mode = self.mode
         dismiss()

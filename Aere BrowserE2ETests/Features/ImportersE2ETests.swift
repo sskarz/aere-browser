@@ -195,13 +195,21 @@ final class ImportersE2ETests: AereE2ETestCase {
         try await scenario("AdversarialImportersQAE2ETests.testReplayedImportListFromTheRunningBrowserShowsEveryIcon") { try await self.partReplayedImportListFromTheRunningBrowserShowsEveryIcon() }
     }
 
-    /// Import runs: importing Zen twice and relaunching keeps everything once, closing onboarding mid-import applies nothing and does not crash, a second press while an import runs is ignored.
+    /// Import runs: importing Zen twice (and again after a relaunch) adds nothing the second time, closing onboarding mid-import applies nothing and does not crash, a second press while an import runs is ignored.
     ///
     /// Merged from: AdversarialImportersQAE2ETests.testImportingZenTwiceAndRelaunchKeepsEverythingOnce, AdversarialImportersQAE2ETests.testClosingOnboardingMidImportAppliesNothingAndDoesNotCrash, AdversarialImportersQAE2ETests.testSecondPressWhileAnImportRunsIsIgnored.
     func testImportRunsAreIdempotentSurviveClosingOnboardingAndIgnoreASecondPress() async throws {
         try await scenario("AdversarialImportersQAE2ETests.testImportingZenTwiceAndRelaunchKeepsEverythingOnce") { try await self.partImportingZenTwiceAndRelaunchKeepsEverythingOnce() }
         try await scenario("AdversarialImportersQAE2ETests.testClosingOnboardingMidImportAppliesNothingAndDoesNotCrash") { try await self.partClosingOnboardingMidImportAppliesNothingAndDoesNotCrash() }
         try await scenario("AdversarialImportersQAE2ETests.testSecondPressWhileAnImportRunsIsIgnored") { try await self.partSecondPressWhileAnImportRunsIsIgnored() }
+    }
+
+    /// Importing again (K4, the owner's call: dedupe): Chrome twice adds nothing, reuses "From Chrome" and its folders,
+    /// never doubles visit counts and puts back only a removed bookmark; Arc twice reuses its Spaces (even renamed),
+    /// leaves a same-named Space of the person's own alone, restores a removed pinned tab and remakes a deleted Space.
+    func testImportingAgainSkipsWhatIsAlreadyHere() async throws {
+        try await scenario("Chrome twice") { try await self.partChromeTwiceAddsNothingAndKeepsTheSameFolder() }
+        try await scenario("Arc twice") { try await self.partArcTwiceReusesItsSpacesEvenRenamed() }
     }
 
 }

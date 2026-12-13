@@ -235,7 +235,8 @@ final class OnboardingImportPanel: NSView {
         let cardHeight = permissionCard.height(forWidth: statusWidth)
         permissionCard.frame = NSRect(x: (width - statusWidth) / 2, y: y, width: statusWidth, height: cardHeight)
         // The result area: the progress bar / summary, then earlier imports listed underneath.
-        let statusHeight: CGFloat = 64 + 22 * 3
+        // (K4 play-test) Tall enough for what it shows: a long summary wraps and pushes the earlier rows down.
+        let statusHeight = max(64 + 22 * 3, status.height(forWidth: statusWidth))
         status.frame = NSRect(x: (width - statusWidth) / 2, y: y, width: statusWidth, height: statusHeight)
         placed += [permissionCard, status]
         y += max(cardHeight, statusHeight)
