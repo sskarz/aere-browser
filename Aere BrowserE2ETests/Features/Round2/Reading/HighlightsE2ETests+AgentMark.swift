@@ -8,13 +8,19 @@ import XCTest
 extension HighlightsE2ETests {
     func testAskButtonUsesTheSidebarAgentNib() throws {
         let svg = ScribbleGlyph.agentMarkSVG()
-        let box = CGRect(x: 0, y: 0, width: 30, height: 30)
-        let ink = ScribbleGlyph.svgPathData(ScribbleGlyph.agent.path(in: box, seed: ScribbleGlyph.agentMarkSeed))
+        // The box the sidebar's Agent button really draws its glyph in, from its live frame.
+        let button = AgentPaneButton()
+        XCTAssertEqual(button.lineWidth, ScribbleIconButton.defaultLineWidth, "Same stroke as the sidebar button")
+        let inset = button.bounds.insetBy(dx: ScribbleIconButton.glyphInset, dy: ScribbleIconButton.glyphInset)
+        let box = CGRect(origin: .zero, size: inset.size)
+        XCTAssertEqual(box, ScribbleGlyph.agentMarkBox)
+        let ink = ScribbleGlyph.svgPathData(ScribbleGlyph.agent.path(in: box, seed: button.seed))
         let tip = ScribbleGlyph.svgPathData(ScribbleGlyph.agentTip(in: box))
         XCTAssertTrue(svg.contains("d=\"\(ink)\""), "The ink is the sidebar nib's own path")
         XCTAssertTrue(svg.contains("d=\"\(tip)\""), "The red tip is the sidebar nib's own tip")
         XCTAssertFalse(svg.contains("'"), "No single quotes: the markup sits in a single-quoted JS string")
-        XCTAssertEqual(ScribbleGlyph.agentMarkSeed, AgentPaneButton().seed, "Same seed as the sidebar's Agent button")
+        XCTAssertEqual(ScribbleGlyph.agentMarkSeed, button.seed, "Same seed as the sidebar's Agent button")
+        XCTAssertTrue(svg.contains("stroke-width=\"\(ScribbleIconButton.defaultLineWidth)\""))
 
         let source = HighlightsScript.source
         XCTAssertTrue(source.contains(svg), "The page script carries the generated mark")
