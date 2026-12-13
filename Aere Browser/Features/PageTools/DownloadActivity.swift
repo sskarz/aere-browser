@@ -24,6 +24,9 @@ nonisolated enum DownloadActivity: Equatable, Sendable {
     case downloading(count: Int, progress: Double?)
     /// Downloads that finished since the Downloads card was last opened.
     case unseen(count: Int)
+    /// (2026-12-13) Nothing running, but downloads wait paused: the button stays in the footer (plain arrow) so
+    /// Resume is a click away, and the tag at the button does not jump to the page's corner.
+    case paused(count: Int)
 
     /// The summary of a window's listed downloads. `seenIDs` are the finished ones already shown in the card.
     @MainActor
@@ -35,7 +38,9 @@ nonisolated enum DownloadActivity: Equatable, Sendable {
             return .downloading(count: running.count, progress: progress)
         }
         let unseen = items.filter { $0.status == .finished && !seenIDs.contains($0.id) }.count
-        return unseen > 0 ? .unseen(count: unseen) : .idle
+        if unseen > 0 { return .unseen(count: unseen) }
+        let paused = items.filter { $0.status == .paused }.count
+        return paused > 0 ? .paused(count: paused) : .idle
     }
 
     /// Read by VoiceOver and shown as the tooltip.
@@ -49,6 +54,8 @@ nonisolated enum DownloadActivity: Equatable, Sendable {
             return "\(what) — \(Int((progress * 100).rounded())) %"
         case .unseen(let count):
             return count == 1 ? "Downloads — 1 new file" : "Downloads — \(count) new files"
+        case .paused(let count):
+            return count == 1 ? "Downloads — 1 paused" : "Downloads — \(count) paused"
         }
     }
 
@@ -56,7 +63,7 @@ nonisolated enum DownloadActivity: Equatable, Sendable {
 }
 
 /// The sidebar's Downloads button with its activity drawn around the arrow (`aere.downloadsButton`, value =
-/// `idle` / `downloading` / `unseen`).
+/// `idle` / `downloading` / `unseen` / `paused`).
 final class DownloadsActivityButton: ScribbleIconButton {
     /// Seconds for one drop of the arrow into its tray.
     static let dropCycle: CFTimeInterval = 0.9
@@ -164,6 +171,7 @@ final class DownloadsActivityButton: ScribbleIconButton {
         case .idle: setAccessibilityValue("idle")
         case .downloading: setAccessibilityValue("downloading")
         case .unseen: setAccessibilityValue("unseen")
+        case .paused: setAccessibilityValue("paused")
         }
     }
 
@@ -265,7 +273,7 @@ final class DownloadsActivityButton: ScribbleIconButton {
             }
             let drop = moving ? CGFloat((t / Self.dropCycle).truncatingRemainder(dividingBy: 1)) : 0.35
             drawArrow(ctx, center: center, drop: drop, dark: dark)
-        case .unseen, .idle:
+        case .unseen, .idle, .paused:
             drawArrow(ctx, center: center, drop: 0.35, dark: dark)
             if let landingStart, moving {
                 let f = min(1, (CACurrentMediaTime() - landingStart) / Self.landDuration)

@@ -356,6 +356,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         sidebar.onToggleAgentPane = { [weak self] in _ = self?.toggleAgentPane() }
         installProjectSection()  // (Project Spaces, step 2) BrowserWindowController+Projects.swift
         rootView.downloadTag.onOpen = { [weak self] in self?.showDownloads() }
+        // (Decisions 2026-12-13) The tag's Pause / Resume / Try Again.
+        rootView.downloadTag.onAction = { [weak self] action, id in
+            guard let self, let item = self.engine.downloads.items.first(where: { $0.id == id }) else { return }
+            switch action {
+            case .pause: self.engine.downloads.pause(item)
+            case .resume: self.engine.downloads.resume(item)
+            case .retry: self.engine.downloads.retry(item)
+            }
+        }
         downloadActivityBinding = ObservationLoop { [weak self] in self?.refreshDownloadActivity() }
         sidebar.onReader = { [weak self] in self?.showReader() }
         sidebar.onSiteSettings = { [weak self] in self?.showSiteSettings() }

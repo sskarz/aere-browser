@@ -5178,6 +5178,54 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `Features/Workspace/TodayArchiveSetting.swift`, `Workspace.archiveSweep(now:)`, `Workspace.setArchiveClock(threshold:clockStart:)`, defaults `aere.tabs.archiveClockStart`.
 - **Fix / Mitigation:** When the time gets shorter, the moment is stored; the sweep measures from `max(lastActiveAt, clockStart)`. Lengthening never moves it.
 - **Verification:** `SpacesSidebarE2ETests/testArchiveTodayTabsAfterSettingDrivesTheSweepWithoutMassArchiving`.
+
+### Download Pause / Resume / Try Again (2026-12-13, #1800–#1804)
+
+- **#1800 `WKWebView.resumeDownload(fromResumeData:)` raises an Objective-C exception (`NSInvalidArgumentException`,
+  "Invalid resume data") on data it can't read, and writes to the file the data names.** WebKit unarchives the data with
+  `NSKeyedUnarchiver` and takes `NSURLSessionResumeInfoLocalPath` as the destination; it never asks the delegate for a
+  destination again. So saved or kept resume data is read first (`DownloadCenter.resumeLocalPath`) and used only when it
+  names the download's own file; anything else starts the address again. Found while building it: the first check read
+  the archive with Foundation's `NSKeyedArchiveRootObjectKey` constant, whose value is `"root"`, while WebKit archives
+  (and reads) under the literal string `"NSKeyedArchiveRootObjectKey"`; every check failed quietly and every Resume
+  started again from 0 (the files were still whole, so only a Range-request assertion caught it). Lesson: an SDK call
+  that raises can't be guarded with `try`; validate its input yourself before calling it, especially input that was on
+  disk, and read a private format with the exact keys its writer uses, checked against a real sample.
+- **#1801 A paused or failed download's bytes sit under the real file name.** WebKit writes a download straight to its
+  destination and leaves the bytes there on `cancel(resumeData)` and on a failure with resume data, so a paused file looked
+  complete in Finder (the same trap as #59's cut-off file). Fix: at Pause / failure the bytes move to a hidden
+  `.<name>.<id>.partial` next to the destination and move back just before `resumeDownload` (whose path must match).
+  Lesson: "stopped but keepable" needs its own place on disk, not just its own status in the list.
+- **#1802 Pausing a download a second time made a file with a hole.** The resume data WebKit hands back when a download
+  that was itself resumed is cancelled counts the first part twice: after pausing at 127,803 bytes, resuming and pausing
+  again at 206,987 bytes on disk, the next resume asked for `bytes=334790-` (206,987 + 127,803) and appended it, so the
+  "finished" file was 127,803 bytes short with no error anywhere. It happens with the file left in place too (checked),
+  so it is WebKit's / CFNetwork's, not the hidden partial file's. Fix: resume data is used only from a download WebKit
+  started itself; after that the rest is asked for by Aere with `Range: bytes=<bytes on disk>-` and `If-Range: <ETag or
+  Last-Modified>` into a hidden `.rest.partial` file, added to the kept bytes when it ends (a 200 answer means the server
+  ignores ranges or the file changed: the kept bytes go and the whole file is saved). The bytes on disk are also only
+  moved once their size has stopped changing after the cancel returns. Lesson: check a resumed download byte for byte,
+  through more than one pause; a size or "finished" check passes a file with a hole.
+- **#1803 A Try Again on an expired link saved the error page as the file.** Resume / Try Again only checked for a 206;
+  anything else counted as "the whole file again", so a 404 or 403 (an expired signed link, common for retries and after a
+  relaunch) deleted the kept bytes and saved the error page under the real name as a finished download. Fix: a restart
+  whose answer isn't 2xx writes nothing (`completionHandler(nil)`), keeps the bytes and fails with "The site didn’t send
+  the file (error N)"; a 416 for kept bytes that are already the whole file just finishes. The new E2E test then showed
+  the same through WebKit's own `resumeDownload(fromResumeData:)`, which never calls `decideDestination`, so Aere never
+  sees the answer and WebKit "finished" with the 404 page. Resume data is now used only when the server gave no ETag or
+  Last-Modified; otherwise Aere always asks for the rest itself. Lesson: a resumed request has three answers (206, 200,
+  error), not two, and a path that hides the answer can't tell them apart.
+- **#1804 Edges of joining the parts of a carried-on download (found in review).** (a) The finished parts were thrown
+  away when anything sat at the real name; with "replace" in the save panel the replaced file is always put back there
+  while paused, so pause → Resume over a range always failed. The joined file now takes the name the same way a restart
+  does (`placeAssembled`): the replaced file is set aside again, another file gets a numbered name. (b) A Pause landing
+  just as the rest finished deleted the joined bytes; an assembling download now ignores the late pause. (c) Pausing
+  a Resume before the server answered deleted the kept bytes; nothing was written yet, so they now stay as they were.
+  (d) Quitting within a moment of a pause, before the bytes were moved, left them under the real name; quitting now
+  settles at once. (e) The paused list was briefly 0644 after each save; it is now written 0600 and renamed over.
+  (f) Failed downloads' kept bytes stayed on disk when a private window closed or the row was removed mid-settle.
+  Lesson: list every callback that can arrive between "stop" and "stopped", and say who owns the item in each.
+
 ### Project Spaces: a "Needs you" pill with nothing behind it (2026-12-13, #1960)
 
 - **#1960 A new Project Space (with a Lead, no threads) showed a "Needs you" pill whose menu only said nothing needed
@@ -5189,3 +5237,4 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
   status badge whose zero state still looks like a call to action is a false alarm; hide it at zero, and keep any
   setting it carried reachable from somewhere that's always there. Tests:
   `AgentPaneE2ETests+ProjectSpaces.swift` `testTheNeedsYouPillShowsOnlyWhileSomethingWaits`.
+
