@@ -1,6 +1,7 @@
 @testable import Aere_Browser
 import AereAgentKit
 import Foundation
+import os
 import XCTest
 
 /// (2026-12-13, OpenCode) Local models (Ollama, LM Studio) and the API keys saved in Settings had no agent to run them.
@@ -188,6 +189,9 @@ extension AgentPaneE2ETests {
                        "the person's own OPENAI_API_KEY wins; nothing else is added")
         XCTAssertEqual(AgentOpenCodeEnvironment.missingKeyProviders(inherited: ["GEMINI_API_KEY": "own", "ANTHROPIC_API_KEY": " "]),
                        [.anthropic, .openai, .openrouter], "a blank variable counts as unset")
+        XCTAssertEqual(AgentOpenCodeEnvironment.missingKeyProviders(inherited: ["GOOGLE_GENERATIVE_AI_API_KEY": "own"]),
+                       [.anthropic, .openai, .openrouter], "any of the names OpenCode reads for Gemini counts")
+        XCTAssertEqual(AgentOpenCodeEnvironment.additions(inherited: ["GOOGLE_API_KEY": "own"], keys: [.gemini: "saved"], localModel: nil), [:])
 
         // Ollama and LM Studio on their usual addresses: OpenCode finds them, so nothing is added.
         for raw in ["http://127.0.0.1:11434", "http://localhost:11434/v1", "http://127.0.0.1:1234"] {
@@ -201,8 +205,9 @@ extension AgentPaneE2ETests {
         let studio = try XCTUnwrap(AgentAccountCatalog.normalizedLocalURL("http://studio.local:1234/v1"))
         XCTAssertEqual(AgentOpenCodeEnvironment.additions(inherited: [:], keys: [:], localModel: studio)["OPENCODE_CONFIG_CONTENT"],
                        #"{"providers":{"lmstudio":{"settings":{"baseURL":"http://studio.local:1234/v1"}}}}"#)
-        // The person's own inline config is left alone.
+        // The person's own inline config, or their own config file named in OPENCODE_CONFIG, is left alone.
         XCTAssertEqual(AgentOpenCodeEnvironment.additions(inherited: ["OPENCODE_CONFIG_CONTENT": "{}"], keys: [:], localModel: lan), [:])
+        XCTAssertEqual(AgentOpenCodeEnvironment.additions(inherited: ["OPENCODE_CONFIG": "/x.json"], keys: [:], localModel: lan), [:])
         XCTAssertEqual(AgentAccountCatalog.keyAccounts(for: .openrouter), ["default", "key"])
         XCTAssertEqual(AgentAccountCatalog.keyAccounts(for: .anthropic), ["default"])
     }
@@ -238,5 +243,30 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(launch.environment["OPENAI_API_KEY"], "sk-own")
         XCTAssertEqual(launch.environment["ANTHROPIC_API_KEY"], "sk-ant-saved-0000000000")
         XCTAssertEqual(launch.arguments, ["acp"], "a key is never an argument")
+
+        // An expired OpenRouter Connect key is skipped (no read) for the pasted one.
+        _ = await store.save(AgentCredential(secret: "sk-or-expired-000000", expiresAt: Date(timeIntervalSinceNow: -60)),
+                             provider: .openrouter, account: "default", profileID: profile)
+        let later = await AgentPaneLauncher.openCodeAdditions(inherited: inherited)
+        XCTAssertEqual(later["OPENROUTER_API_KEY"], "sk-or-typed-0000000000")
+    }
+
+    /// Cancelling the Keychain confirmation once stops every other read for that chat (one prompt, not one per key).
+    func testOpenCodeStopsReadingKeysWhenTheConfirmationIsCancelled() async throws {
+        nonisolated final class Refusing: AgentSecretAuthorizer, @unchecked Sendable {
+            let asked = OSAllocatedUnfairLock<Int>(initialState: 0)
+            func authorize(reason: String) async -> Bool { asked.withLock { $0 += 1 }; return false }
+        }
+        let refusing = Refusing()
+        let store = InMemoryAgentCredentialStore(authorizer: refusing)
+        AgentCredentials.shared.resetForTests(store: store)
+        let profile = UUID()
+        AgentCredentials.shared.targetOverride = .init(id: profile, name: "Test")
+        addTeardownBlock { MainActor.assumeIsolated { AgentCredentials.shared.resetForTests() } }
+        _ = await store.save(AgentCredential(secret: "sk-ant-saved-0000000000"), provider: .anthropic, account: "default", profileID: profile)
+        _ = await store.save(AgentCredential(secret: "sk-saved-00000000000000"), provider: .openai, account: "default", profileID: profile)
+        let added = await AgentPaneLauncher.openCodeAdditions(inherited: [:])
+        XCTAssertEqual(added, [:])
+        XCTAssertEqual(refusing.asked.withLock { $0 }, 1, "asked once, not once per key")
     }
 }

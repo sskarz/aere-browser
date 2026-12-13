@@ -8,7 +8,8 @@
 //
 //  Owner's rule: Aere provides the UI, the skill and the MCP server, and never changes how the harness behaves. So the
 //  launch is `opencode acp` and nothing more (no model, permission or config flags), models and modes are read live
-//  over ACP, and Aere never edits OpenCode's own settings (~/.config/opencode). OpenCode finds Ollama and LM Studio on
+//  over ACP (its `configOptions`), and Aere never edits OpenCode's settings files (it only adds its skill to OpenCode's
+//  skills folder, as for every agent: `ProjectSkill`). OpenCode finds Ollama and LM Studio on
 //  their usual ports by itself, and reads the API keys from the variables it documents (ANTHROPIC_API_KEY, …): see
 //  `AgentPaneLauncher.openCodeEnvironment`.
 //
@@ -24,6 +25,7 @@
 //  - Pinned: the release the ACP registry lists (`version`), from OpenCode's own GitHub releases.
 //  - Verified: the archive's SHA-256 must equal the value compiled in here before anything is unpacked (copied from the
 //    registry entry `opencode/agent.json`, and re-checked by downloading both archives). A mismatch deletes it and stops.
+//    The program inside is signed by Anomaly Innovations' Developer ID (team 5NZ4Q7NXJ4), checked on the Mac mini.
 //  - Private: nothing outside Aere's folder changes. No sudo, no ~/.opencode, no shell profile edits (unlike OpenCode's
 //    installer). The person's own `opencode` always wins over Aere's copy.
 //  - Atomic: unpacked into a staging folder and moved into place in one rename.
@@ -154,7 +156,7 @@ nonisolated enum AgentOpenCodeRuntime {
               (try? manager.destinationOfSymbolicLink(atPath: program.path)) == nil else {
             throw Failure.unpackFailed("the program wasn't in the archive")
         }
-        // The release's zip may not carry the executable bit: set it on the verified file (owner only, plus read for all).
+        // Set the executable bit on the verified file in case an archive ever comes without it (rwxr-xr-x, as released).
         guard (try? manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)) != nil,
               manager.isExecutableFile(atPath: program.path) else {
             throw Failure.unpackFailed("the program couldn't be made runnable")

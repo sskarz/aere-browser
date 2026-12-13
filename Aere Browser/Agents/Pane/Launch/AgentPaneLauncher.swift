@@ -324,18 +324,24 @@ final class AgentPaneLauncher: AgentPaneLaunching {
 
     /// (OpenCode) What `AgentOpenCodeEnvironment` adds from the front profile's "Other AI services": a saved key only for
     /// a variable `inherited` (the person's own environment) doesn't set, read from the Keychain only then (reading one
-    /// asks the person to confirm), and the local model's address when OpenCode wouldn't find it by itself.
+    /// asks the person to confirm; one cancel stops the other reads, so a chat asks at most once), skipping a key that
+    /// has expired, and the local model's address when OpenCode wouldn't find it by itself.
     nonisolated static func openCodeAdditions(inherited: [String: String]) async -> [String: String] {
         let (store, profile) = await MainActor.run { (AgentCredentials.shared.store, AgentCredentials.shared.target()?.id) }
         guard let profile else { return [:] }
         let accounts = await store.accounts(profileID: profile)
         var keys: [AgentProvider: String] = [:]
-        for provider in AgentOpenCodeEnvironment.missingKeyProviders(inherited: inherited) {
-            for account in AgentAccountCatalog.keyAccounts(for: provider)
-            where accounts.contains(where: { $0.provider == provider && $0.account == account }) {
-                if let secret = await store.credential(provider: provider, account: account, profileID: profile)?.secret,
-                   !secret.isEmpty {
-                    keys[provider] = secret
+        let now = Date()
+        reading: for provider in AgentOpenCodeEnvironment.missingKeyProviders(inherited: inherited) {
+            for account in AgentAccountCatalog.keyAccounts(for: provider) {
+                guard let info = accounts.first(where: { $0.provider == provider && $0.account == account }),
+                      info.expiresAt.map({ $0 > now }) ?? true else { continue }
+                // Listed but not readable: the person cancelled the confirmation (or the Keychain refused). Ask no more.
+                guard let credential = await store.credential(provider: provider, account: account, profileID: profile) else {
+                    break reading
+                }
+                if !credential.secret.isEmpty {
+                    keys[provider] = credential.secret
                     break
                 }
             }

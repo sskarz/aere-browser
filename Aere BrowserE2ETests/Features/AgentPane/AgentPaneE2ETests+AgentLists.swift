@@ -91,10 +91,10 @@ extension AgentPaneE2ETests {
         let cards = pane.chooserCards
         XCTAssertEqual(settings.map(\.agent), AereAgent.allCases)
         XCTAssertEqual(cards.map(\.agent), AereAgent.allCases)
-        XCTAssertEqual(settings.map(\.name), ["Claude Code", "Codex", "Antigravity", "GitHub Copilot", "Cursor"])
+        XCTAssertEqual(settings.map(\.name), ["Claude Code", "Codex", "Antigravity", "GitHub Copilot", "OpenCode", "Cursor"])
         XCTAssertEqual(cards.map(\.displayName), settings.map(\.name))
         XCTAssertEqual(cards.map { $0.agentState?.value ?? "-" }, settings.map(\.state))
-        XCTAssertEqual(settings.map(\.state), ["connected", "notConnected", "notOnMac", "notOnMac", "connected"])
+        XCTAssertEqual(settings.map(\.state), ["connected", "notConnected", "notOnMac", "notOnMac", "notOnMac", "connected"])
         for (row, card) in zip(settings, cards) {
             XCTAssertTrue(card.statusLabel.stringValue.hasPrefix(row.line), "\(row.agent): pane \"\(card.statusLabel.stringValue)\" vs settings \"\(row.line)\"")
             let logo = driver.findView(identifier: "aere.settings.agents.logo.\(row.agent.rawValue)", in: settingsWindow) as? AgentBrandLogoView
