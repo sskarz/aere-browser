@@ -401,7 +401,7 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(historyRows(chat), ["notice: Couldn't reopen that chat: no rollout found for thread id thr-gone. This is a new one."])
         let id = try XCTUnwrap(chat.agentSessionID)
         XCTAssertNotEqual(id, "thr-gone")
-        XCTAssertNil(AgentPaneLastChat.load(), "remembered only with its first message")
+        XCTAssertEqual(AgentPaneLastChat.load()?.sessionID, "thr-1", "the new thread is remembered only with its first message")
         await historySend(chat, "stream", expect: "Hello, world")
         XCTAssertEqual(AgentPaneLastChat.load()?.sessionID, id)
     }
