@@ -1,0 +1,122 @@
+//
+//  AgentOpenCodeEnvironment.swift
+//  AereAgentKit
+//
+//  (2026-12-13, OpenCode) What Aere adds to OpenCode's environment so the keys and the local model saved in Settings ▸
+//  AI Agents ▸ Advanced ▸ "Other AI services" reach it, using only what OpenCode itself documents:
+//
+//    • API keys: OpenCode reads each provider's own variable (ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY,
+//      OPENROUTER_API_KEY; the names models.dev lists for those providers). A key saved in Aere is added only when the
+//      person's own environment doesn't already set that variable: what their Terminal has always wins (1:1 parity).
+//    • Local model: OpenCode finds Ollama (127.0.0.1:11434) and LM Studio (127.0.0.1:1234) on their usual addresses by
+//      itself, so those need nothing. Another address is handed over in OPENCODE_CONFIG_CONTENT, OpenCode's documented
+//      "inline config" variable, as that provider's base URL only (Sanskar's pick, 2026-12-13: at launch, no files).
+//      Nothing is written to disk and the rest of OpenCode's own config still applies. OpenCode merges inline config
+//      last, so it would win over a base URL in the person's own files: when they set OPENCODE_CONFIG_CONTENT or
+//      OPENCODE_CONFIG themselves, Aere adds nothing. (A base URL only in ~/.config/opencode is overridden for chats
+//      started in Aere, which is what saving an address in Aere asks for.)
+//
+//  The keys are in OpenCode's environment, so the commands it runs can read them too, exactly like a key exported in
+//  the person's shell profile; Settings says so (`AgentAccountCatalog.openCodeNote`).
+//
+//  Never a flag, a prompt, a model name or a file: the owner's rule (Aere is only the UI) holds.
+//
+
+import Foundation
+
+nonisolated public enum AgentOpenCodeEnvironment {
+    /// The variable OpenCode reads inline config from.
+    public static let inlineConfigVariable = "OPENCODE_CONFIG_CONTENT"
+
+    /// The local servers OpenCode knows by name.
+    public enum LocalServer: String, Sendable, Equatable {
+        case ollama
+        case lmstudio
+
+        /// The address OpenCode looks at by itself.
+        public var defaultPort: Int {
+            switch self {
+            case .ollama: 11434
+            case .lmstudio: 1234
+            }
+        }
+
+        /// The server a saved address is most likely to be, from its port (Ollama's is the common one to move, onto
+        /// another Mac on the network, so anything not LM Studio's port is read as Ollama).
+        public static func guess(for url: URL) -> LocalServer {
+            url.port == LocalServer.lmstudio.defaultPort ? .lmstudio : .ollama
+        }
+    }
+
+    /// Providers whose saved key OpenCode can use, in the order they are read.
+    public static let keyProviders: [AgentProvider] = [.anthropic, .openai, .gemini, .openrouter]
+
+    /// Every variable OpenCode reads `provider`'s key from (models.dev's list): any of them set means the person's own
+    /// key is there. Aere's saved key goes in the first.
+    public static func keyVariables(for provider: AgentProvider) -> [String] {
+        switch provider {
+        case .gemini: ["GEMINI_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY", "GOOGLE_API_KEY"]
+        default: provider.apiKeyEnvironmentVariable.map { [$0] } ?? []
+        }
+    }
+
+    /// Variables that point OpenCode at the person's own config, which a local address from Aere must not override
+    /// (inline config is merged last, over their files).
+    public static let ownConfigVariables = [inlineConfigVariable, "OPENCODE_CONFIG"]
+
+    /// The variables to add: `keys` (provider → saved key) for each provider whose variable `inherited` doesn't set,
+    /// and the local model's address when OpenCode wouldn't find it by itself. `inherited` is never changed.
+    public static func additions(inherited: [String: String], keys: [AgentProvider: String], localModel: URL?,
+                                 server: LocalServer? = nil) -> [String: String] {
+        var added: [String: String] = [:]
+        for provider in missingKeyProviders(inherited: inherited) {
+            guard let name = keyVariables(for: provider).first,
+                  let key = keys[provider]?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty,
+                  !key.contains("\0") else { continue }
+            added[name] = key
+        }
+        if let localModel, ownConfigVariables.allSatisfy({ isUnset(inherited[$0]) }),
+           let config = inlineConfig(for: localModel, server: server ?? LocalServer.guess(for: localModel)) {
+            added[inlineConfigVariable] = config
+        }
+        return added
+    }
+
+    /// Variables Aere needs the saved keys for (the ones `inherited` doesn't set already): reading a key from the
+    /// Keychain asks the person to confirm, so only these are read.
+    public static func missingKeyProviders(inherited: [String: String]) -> [AgentProvider] {
+        keyProviders.filter { provider in
+            let names = keyVariables(for: provider)
+            return !names.isEmpty && names.allSatisfy { isUnset(inherited[$0]) }
+        }
+    }
+
+    /// Whether OpenCode finds `url` by itself (its usual address on this Mac).
+    public static func isFoundByOpenCode(_ url: URL, server: LocalServer) -> Bool {
+        let host = url.host(percentEncoded: false)?.lowercased() ?? ""
+        let local = ["127.0.0.1", "localhost", "::1", "[::1]"].contains(host)
+        let path = url.path(percentEncoded: false)
+        return local && url.scheme?.lowercased() == "http" && url.port == server.defaultPort
+            && (path.isEmpty || path == "/" || path == "/v1" || path == "/v1/")
+    }
+
+    /// The inline config that points `server` at `url` (nil when OpenCode finds it by itself). The base URL ends in
+    /// "/v1", as OpenCode's docs show it ("/v1" is added to whatever path was saved; Ollama and LM Studio both serve
+    /// their OpenAI-style API there). The key shape, `providers.<id>.settings.baseURL`, is OpenCode 2.5.1's own (checked
+    /// with `opencode debug config`, 2026-12-13).
+    public static func inlineConfig(for url: URL, server: LocalServer) -> String? {
+        guard !isFoundByOpenCode(url, server: server) else { return nil }
+        var base = url.absoluteString
+        while base.hasSuffix("/") { base.removeLast() }
+        if !base.hasSuffix("/v1") { base += "/v1" }
+        let config: [String: Any] = ["providers": [server.rawValue: ["settings": ["baseURL": base]]]]
+        guard let data = try? JSONSerialization.data(withJSONObject: config, options: [.sortedKeys, .withoutEscapingSlashes]) else {
+            return nil
+        }
+        return String(data: data, encoding: .utf8)
+    }
+
+    private static func isUnset(_ value: String?) -> Bool {
+        value?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true
+    }
+}

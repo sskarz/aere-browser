@@ -25,7 +25,7 @@ import Foundation
 
 /// A coding agent Aere knows. Raw values are the Settings identifiers (`aere.settings.agents.connectStatus.<raw>`).
 nonisolated enum AereAgent: String, CaseIterable, Sendable {
-    case claudeCode, codex, antigravity, copilot, cursor
+    case claudeCode, codex, antigravity, copilot, opencode, cursor
 
     var displayName: String {
         switch self {
@@ -33,6 +33,7 @@ nonisolated enum AereAgent: String, CaseIterable, Sendable {
         case .codex: "Codex"
         case .antigravity: "Antigravity"
         case .copilot: "GitHub Copilot"
+        case .opencode: "OpenCode"
         case .cursor: "Cursor"
         }
     }
@@ -43,7 +44,7 @@ nonisolated enum AereAgent: String, CaseIterable, Sendable {
         case .claudeCode: .claudeCode
         case .codex: .codex
         case .antigravity: .antigravity
-        case .copilot: nil
+        case .copilot, .opencode: nil
         case .cursor: .cursor
         }
     }
@@ -55,6 +56,7 @@ nonisolated enum AereAgent: String, CaseIterable, Sendable {
         case .codex: .codex
         case .antigravity: .antigravity
         case .copilot: .copilot
+        case .opencode: .opencode
         case .cursor: nil
         }
     }
@@ -77,6 +79,7 @@ nonisolated enum AereAgent: String, CaseIterable, Sendable {
         case .codex: ["codex"]
         case .antigravity: ["antigravity", "agy", "gemini"]
         case .copilot: ["copilot", "github-copilot"]
+        case .opencode: ["opencode", "open-code"]
         case .cursor: ["cursor", "cursor-agent"]
         }
     }

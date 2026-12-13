@@ -3,7 +3,7 @@
 //  Aere Browser
 //
 //  (M18 Phase 4, settings-ui) Finds the coding-agent programs on this Mac for Settings ▸ Agents ▸ Installed agents:
-//  `claude`, `codex`, `agy` (Antigravity), `copilot`, `claude-agent-acp`, `codex-acp`.
+//  `claude`, `codex`, `agy` (Antigravity), `copilot`, `opencode`, `claude-agent-acp`, `codex-acp`.
 //
 //  A Finder-launched app has launchd's short PATH, not the one the user's terminal has, so the search path is read from
 //  the user's LOGIN shell (`$SHELL -l -c 'printf "%s\n" "$PATH"'`, ≤ 5 s, killed after). Each program found is run once
@@ -46,7 +46,8 @@ nonisolated struct AgentDetection: Sendable, Equatable {
 }
 
 nonisolated enum AgentDetector {
-    static let programNames = ["claude", "codex", AgentAntigravityRuntime.programName, "copilot", "claude-agent-acp", "codex-acp"]
+    static let programNames = ["claude", "codex", AgentAntigravityRuntime.programName, "copilot", AgentOpenCodeRuntime.programName,
+                               "claude-agent-acp", "codex-acp"]
 
     struct Environment: Sendable {
         /// The login shell's path; nil → `$SHELL`, else /bin/zsh.
@@ -69,6 +70,7 @@ nonisolated enum AgentDetector {
             return Environment(shell: ProcessInfo.processInfo.environment["SHELL"], home: home,
                                fallbackDirectories: ["/opt/homebrew/bin", "/usr/local/bin", home + "/.local/bin"],
                                alsoSearched: AgentAntigravityRuntime.knownDirectories(home: home)
+                                   + AgentOpenCodeRuntime.knownDirectories(home: home)
                                    + [home + "/.npm-global/bin", home + "/.bun/bin", home + "/.volta/bin", home + "/bin"])
         }
     }

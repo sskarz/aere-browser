@@ -10,13 +10,15 @@ import XCTest
 ///
 /// Guards: #1940, #1941.
 extension AgentPaneE2ETests {
-    /// The chat detection: Claude Code and Codex ready, Antigravity and GitHub Copilot not on this Mac (one press installs).
+    /// The chat detection: Claude Code and Codex ready, Antigravity, GitHub Copilot and OpenCode not on this Mac (one press
+    /// installs).
     private func listChoices() -> [AgentPaneAgentChoice] {
         [
             AgentPaneAgentChoice(kind: .claude, displayName: "Claude Code", isAvailable: true, unavailableReason: nil, models: []),
             AgentPaneAgentChoice(kind: .codex, displayName: "Codex", isAvailable: true, unavailableReason: nil, models: []),
             AgentPaneLauncher.installChoice(.antigravity, "Antigravity"),
             AgentPaneLauncher.installChoice(.copilot, "GitHub Copilot"),
+            AgentPaneLauncher.installChoice(.opencode, "OpenCode"),
         ]
     }
 
@@ -89,10 +91,10 @@ extension AgentPaneE2ETests {
         let cards = pane.chooserCards
         XCTAssertEqual(settings.map(\.agent), AereAgent.allCases)
         XCTAssertEqual(cards.map(\.agent), AereAgent.allCases)
-        XCTAssertEqual(settings.map(\.name), ["Claude Code", "Codex", "Antigravity", "GitHub Copilot", "Cursor"])
+        XCTAssertEqual(settings.map(\.name), ["Claude Code", "Codex", "Antigravity", "GitHub Copilot", "OpenCode", "Cursor"])
         XCTAssertEqual(cards.map(\.displayName), settings.map(\.name))
         XCTAssertEqual(cards.map { $0.agentState?.value ?? "-" }, settings.map(\.state))
-        XCTAssertEqual(settings.map(\.state), ["connected", "notConnected", "notOnMac", "notOnMac", "connected"])
+        XCTAssertEqual(settings.map(\.state), ["connected", "notConnected", "notOnMac", "notOnMac", "notOnMac", "connected"])
         for (row, card) in zip(settings, cards) {
             XCTAssertTrue(card.statusLabel.stringValue.hasPrefix(row.line), "\(row.agent): pane \"\(card.statusLabel.stringValue)\" vs settings \"\(row.line)\"")
             let logo = driver.findView(identifier: "aere.settings.agents.logo.\(row.agent.rawValue)", in: settingsWindow) as? AgentBrandLogoView
@@ -171,7 +173,7 @@ extension AgentPaneE2ETests {
                                             "\(text): note \"\(suggestion.subtitle)\" is cut")
             }
         }
-        XCTAssertEqual(AgentThreadCommand.aliases.map(\.name), ["Claude Code", "Codex", "Antigravity", "GitHub Copilot"])
+        XCTAssertEqual(AgentThreadCommand.aliases.map(\.name), ["Claude Code", "Codex", "Antigravity", "GitHub Copilot", "OpenCode"])
 
         AereAgentRoster.lastSeen = AereAgentRoster.merge(choices: listChoices(), statuses: [
             AgentConnectTargetStatus(target: .cursor, isInstalled: true, isConnected: true),
