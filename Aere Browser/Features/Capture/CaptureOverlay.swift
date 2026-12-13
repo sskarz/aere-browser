@@ -129,7 +129,11 @@ final class CaptureOverlayView: ScribbleDrawnView {
     override var mouseDownCanMoveWindow: Bool { false }
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { isFinished ? nil : (frame.contains(point) ? self : nil) }
+    /// Set for a moment while the picker asks which of the window's views is under a point (it is above them all).
+    var passesHitTests = false
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        isFinished || passesHitTests ? nil : (frame.contains(point) ? self : nil)
+    }
 
     // MARK: Geometry
 

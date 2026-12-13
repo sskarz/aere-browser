@@ -116,6 +116,7 @@ extension CaptureE2ETests {
             overlay.hover(at: overlay.convert(point, from: root))
             let part = try XCTUnwrap(overlay.snapped, "Something of the sidebar is outlined")
             XCTAssertTrue(part.isWindow)
+            XCTAssertNotEqual(part.label, "window", "A part of the sidebar, not the whole window")
             let inView = part.frame.offsetBy(dx: page.minX, dy: page.minY)
             XCTAssertTrue(inView.contains(point), "The part is under the pointer: \(inView) \(part.label)")
             window.layoutIfNeeded()

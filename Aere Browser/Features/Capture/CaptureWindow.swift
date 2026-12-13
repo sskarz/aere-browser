@@ -36,17 +36,13 @@ enum CaptureWindowParts {
     static let snapshotTimeout: TimeInterval = 1.5
 
     /// The parts of the window at `point` (root view coordinates), innermost first, ending with the whole window.
-    /// Views in `skipping` (the picker itself) are never hit.
-    static func parts(at point: NSPoint, in root: NSView, skipping: [NSView]) -> [CaptureWindowPart] {
+    /// The view under the point is the one a click would reach (the window's own hit testing, with `picker` letting
+    /// it through).
+    static func parts(at point: NSPoint, in root: NSView, skipping picker: CaptureOverlayView?) -> [CaptureWindowPart] {
         guard root.bounds.contains(point) else { return [] }
-        var hit: NSView?
-        for view in root.subviews.reversed() where !skipping.contains(where: { $0 === view }) {
-            guard !view.isHidden, view.alphaValue > 0.01 else { continue }
-            if let found = view.hitTest(point) {
-                hit = found
-                break
-            }
-        }
+        picker?.passesHitTests = true
+        let hit = root.hitTest(root.superview.map { root.convert(point, to: $0) } ?? point)
+        picker?.passesHitTests = false
         var parts: [CaptureWindowPart] = []
         var view = hit
         // Inside a web view: the web view (its own views are WebKit's).

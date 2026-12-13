@@ -168,7 +168,7 @@ extension BrowserWindowController {
         overlay.findParts = { [weak tab] point in await tab?.captureSnapChain(at: point) ?? .empty }
         overlay.findWindowParts = { [weak self, weak overlay] point in
             guard let self, let overlay else { return [] }
-            return CaptureWindowParts.parts(at: self.rootView.convert(point, from: overlay), in: self.rootView, skipping: [overlay])
+            return CaptureWindowParts.parts(at: self.rootView.convert(point, from: overlay), in: self.rootView, skipping: overlay)
                 .map { CaptureWindowPart(rect: overlay.convert($0.rect, from: self.rootView), label: $0.label) }
         }
         overlay.scrollTarget = { [weak self, weak tab, weak overlay] point in
@@ -177,12 +177,13 @@ extension BrowserWindowController {
                 return tab.webView
             }
             // Over the window's own parts: whatever scrolls there (the sidebar's list).
-            let rootPoint = self.rootView.convert(point, from: overlay)
-            for view in self.rootView.subviews.reversed() where view !== overlay && !view.isHidden {
-                // Only a list that scrolls (never the window's own swipe between Spaces).
-                if let hit = view.hitTest(rootPoint) { return hit as? NSScrollView ?? hit.enclosingScrollView }
-            }
-            return nil
+            let root = self.rootView
+            let rootPoint = root.convert(point, from: overlay)
+            overlay.passesHitTests = true
+            let hit = root.hitTest(root.superview.map { root.convert(rootPoint, to: $0) } ?? rootPoint)
+            overlay.passesHitTests = false
+            // Only a list that scrolls (never the window's own swipe between Spaces).
+            return hit.flatMap { $0 as? NSScrollView ?? $0.enclosingScrollView }
         }
         overlay.onCancel = { [weak self] in _ = self?.cancelCapture() }
         rootView.addSubview(overlay)
