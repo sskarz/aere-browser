@@ -105,7 +105,8 @@ final class AskAutoSubmitE2ETests: AereE2ETestCase {
           if (kind === 'smart') {
             // A markdown-ish editor that rewrites straight quotes as it goes.
             el.addEventListener('input', () => {
-              if (/'/.test(el.innerText)) { el.innerHTML = '<p></p>'; el.firstChild.textContent = el.innerText.replace(/'/g, '\u2019'); }
+              const t = el.innerText;
+              if (/'/.test(t)) { el.innerHTML = '<p></p>'; el.firstChild.textContent = t.replace(/'/g, '\\u2019'); }
               refresh();
             });
           } else
