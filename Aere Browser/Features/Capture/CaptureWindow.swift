@@ -130,8 +130,8 @@ enum CaptureWindowParts {
         func walk(_ view: NSView) {
             guard !view.isHidden else { return }
             if let web = view as? WKWebView {
-                let shown = shown(web, in: root)
-                if web.bounds.width > 1, web.bounds.height > 1, shown.intersects(area) { webViews.append(web) }
+                let onScreen = shown(web, in: root)
+                if web.bounds.width > 1, web.bounds.height > 1, onScreen.intersects(area) { webViews.append(web) }
                 return
             }
             view.subviews.forEach(walk)
