@@ -104,7 +104,8 @@ nonisolated public final class AgentRPCChannel: @unchecked Sendable {
             }
             return .notification(method: method, params: params)
         }
-        if let id = object["id"] as? Int {
+        // (tear, 2026-12-13) A boolean id is not a number: `true` used to answer request 1 and `false` request 0.
+        if let raw = object["id"] as? NSNumber, CFGetTypeID(raw) != CFBooleanGetTypeID(), let id = object["id"] as? Int {
             if let error = object["error"] as? [String: Any] {
                 let code = (error["code"] as? Int) ?? -32603
                 let message = (error["message"] as? String) ?? "The agent answered with an error."
@@ -202,7 +203,10 @@ nonisolated enum AgentChatText {
             return Character(scalar)
         }
         let folded = String(scalars).split(whereSeparator: { $0 == " " || $0 == "\t" }).joined(separator: " ")
-        return String(folded.prefix(300))
+        // (tear, 2026-12-13) A cut just after a word left a trailing space.
+        var line = String(folded.prefix(300))
+        while line.hasSuffix(" ") { line.removeLast() }
+        return line
     }
 
     /// `value` as compact JSON text, capped.

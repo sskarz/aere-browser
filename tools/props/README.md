@@ -27,10 +27,11 @@ The first build fetches tear and takes about a minute. After that a run takes se
 | `Design/SpaceColor.swift` | Stored JSON round-trips. Decoding any numbers gives a normalised colour. Junk never crashes. |
 | `Features/Shortcuts/KeyCombo.swift`, `ShortcutBindings.swift` | A combo from any key event survives storage. After any sequence of bind, swap, unbind and reset edits, no combo belongs to two shortcuts, none is reserved or missing ⌘/⌃, and a relaunch reads back the same bindings. |
 
-Three properties wrap app bugs they found in `withKnownIssue`, so the suite stays green: boolean response
-ids in `parse`, a trailing space after `AgentChatText.line`'s 300-character cut, and `SpaceColor.Stop` hue
-normalisation drifting by one ulp. Each test's comment explains its bug. Once the app is fixed, Swift Testing
-reports the known issue as missing. Remove the wrapper then.
+Three properties found real app bugs on their first run, all fixed in the same change and kept as their
+guards: a boolean response id in `parse` answered request 0 or 1, `AgentChatText.line` could end in a space
+after its 300-character cut, and `SpaceColor.Stop` hue normalisation drifted by one ulp on a second pass. Each
+test's comment explains its bug. A new bug a property finds can be parked with Swift Testing's
+`withKnownIssue` (with the shrunk counterexample in a comment) until the app is fixed.
 
 Some code is left out on purpose because it is AppKit, WebKit or MainActor UI, or needs Sparkle: the updater
 and appcast code, drawing, windows and `AgentChatProcess` itself. To add a file, symlink it into the matching

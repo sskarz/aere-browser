@@ -84,21 +84,18 @@ func storedSpaceColorDecodesNormalized() throws {
     }
 }
 
-/// KNOWN ISSUE (found by this property, not fixed in the app): `Stop(hue:)` folds a hue into 0..<1 with
+/// FOUND AND FIXED (2026-12-13; this property is now its guard): `Stop(hue:)` folded a hue into 0..<1 with
 /// `(h mod 1 + 1) mod 1`, which is not idempotent for hues in (-1, 0). The first pass leaves e.g. -0.5009741967045739
 /// as 0.4990258032954261; a second pass rounds `h + 1` again and moves it one ulp (0.49902580329542606). So a
 /// colour normalised once and saved can load back unequal (`!=`) to itself. `SpaceColor.init` happens to normalise
 /// twice, so colours the app builds are stable; a Stop made directly (SpaceColorPicker.movePrimary adds `dh`, which
 /// can be negative) and compared before `init` is the only exposure. Cosmetic: a 1e-16 hue difference.
-/// When this starts passing, `withKnownIssue` reports it: drop the wrapper then.
 @Test(.tearProperty(maxRuns: 2000))
 func stopNormalisationIsIdempotent() throws {
-    withKnownIssue("Stop(hue:) drifts by one ulp on a second pass for hues in (-1, 0)") {
-        try checkProperty(RawColor.unit) { cx, hue in
-            let once = SpaceColor.Stop(hue: hue, saturation: 0.5)
-            let twice = SpaceColor.Stop(hue: once.hue, saturation: once.saturation)
-            try cx.assert(once == twice, "hue \(hue) -> \(once.hue) -> \(twice.hue)")
-        }
+    try checkProperty(RawColor.unit) { cx, hue in
+        let once = SpaceColor.Stop(hue: hue, saturation: 0.5)
+        let twice = SpaceColor.Stop(hue: once.hue, saturation: once.saturation)
+        try cx.assert(once == twice, "hue \(hue) -> \(once.hue) -> \(twice.hue)")
     }
 }
 

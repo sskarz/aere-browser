@@ -91,7 +91,12 @@ nonisolated struct SpaceColor: Codable, Hashable, Sendable {
         var saturation: Double
 
         init(hue: Double, saturation: Double) {
-            self.hue = (hue.truncatingRemainder(dividingBy: 1) + 1).truncatingRemainder(dividingBy: 1)
+            // (tear, 2026-12-13) Idempotent: a hue already in 0..<1 is kept bit for bit (adding 1 and taking the
+            // remainder again drifted by one ulp for hues in (-1, 0)).
+            var wrapped = hue.truncatingRemainder(dividingBy: 1)
+            if wrapped < 0 { wrapped += 1 }
+            if wrapped >= 1 { wrapped = 0 }
+            self.hue = wrapped
             self.saturation = min(max(saturation, 0), 1)
         }
     }

@@ -319,22 +319,19 @@ func requestsAndNotificationsFromTheAgent() throws {
     }
 }
 
-/// KNOWN ISSUE (found by this property, not fixed in the app): a response must name its request by number, but
-/// `parse` reads the id with `object["id"] as? Int`, and Foundation bridges a JSON boolean to Int. So
+/// FOUND AND FIXED (2026-12-13; this property is now its guard): a response must name its request by number, but
+/// `parse` read the id with `object["id"] as? Int`, and Foundation bridges a JSON boolean to Int. So
 /// `{"id":true,"result":…}` resolves request 1 and `{"id":false,…}` request 0. The request branch already rejects
 /// boolean ids (CFBooleanGetTypeID); the response branch doesn't. Shrunk counterexample: `{"id":false,"result":1}`
 /// parsed as `.response(id: 0)`. Low severity: it needs an agent that sends a boolean id.
-/// When this starts passing, `withKnownIssue` reports it: drop the wrapper then.
 @Test(.tearProperty(maxRuns: 500))
 func responseIdsAreNeverBooleans() throws {
-    withKnownIssue("AgentRPCChannel.parse accepts a boolean response id") {
-        try checkProperty(Gen.record { d in (try d.draw(Gen.bool()), try d.draw(Gen.bool())) }) { cx, v in
-            let (flag, isError) = v
-            let object: [String: Any] = isError ? ["id": flag, "error": ["code": 1, "message": "x"]] : ["id": flag, "result": 1]
-            let line = encodeJSON(object)
-            if case .response(let id, _, _) = AgentRPCChannel.parse(line) {
-                try cx.fail("\(String(decoding: line, as: UTF8.self)) parsed as a response to request \(id)")
-            }
+    try checkProperty(Gen.record { d in (try d.draw(Gen.bool()), try d.draw(Gen.bool())) }) { cx, v in
+        let (flag, isError) = v
+        let object: [String: Any] = isError ? ["id": flag, "error": ["code": 1, "message": "x"]] : ["id": flag, "result": 1]
+        let line = encodeJSON(object)
+        if case .response(let id, _, _) = AgentRPCChannel.parse(line) {
+            try cx.fail("\(String(decoding: line, as: UTF8.self)) parsed as a response to request \(id)")
         }
     }
 }
@@ -365,19 +362,16 @@ func chatLineIsOneCleanShortLine() throws {
 let longWords = Gen.array(Gen.string(minLength: 1, maxLength: 12, charset: .alphanumeric), minLength: 25, maxLength: 80)
     .map { $0.joined(separator: " \n") }
 
-/// KNOWN ISSUE (found by this property, not fixed in the app): `AgentChatText.line` folds whitespace and then cuts
+/// FOUND AND FIXED (2026-12-13; this property is now its guard): `AgentChatText.line` folded whitespace and then cuts
 /// to 300 characters, so when the cut lands just after a word the line ends in a space, and cleaning it again
 /// changes it. Smallest case: 299 × "a" + " b" gives 299 × "a" + " " (300 characters). The shrunk counterexample
 /// tear printed was ~40 short words joined by " \n". Cosmetic: a trailing space in a failure message.
-/// When this starts passing, `withKnownIssue` reports it: drop the wrapper then.
 @Test(.tearProperty(maxRuns: 1000))
 func chatLineNeverEndsInASpace() throws {
-    withKnownIssue("AgentChatText.line can end in a space after the 300-character cut") {
-        try checkProperty(longWords) { cx, text in
-            let line = AgentChatText.line(text)
-            try cx.assert(!line.hasSuffix(" "), "ends in a space: \(escaped(line))")
-            try cx.assert(AgentChatText.line(line) == line, "not idempotent: \(escaped(line))")
-        }
+    try checkProperty(longWords) { cx, text in
+        let line = AgentChatText.line(text)
+        try cx.assert(!line.hasSuffix(" "), "ends in a space: \(escaped(line))")
+        try cx.assert(AgentChatText.line(line) == line, "not idempotent: \(escaped(line))")
     }
 }
 
