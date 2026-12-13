@@ -194,9 +194,11 @@ done
 # --no-build reuses the products in $dd; a stamp written after each build says which sources and slot they came
 # from, so a run never tests code older than the tree it's started from.
 fingerprint() {
+  local head
+  head="$(git rev-parse HEAD 2>/dev/null)" || return 0    # not a usable checkout: empty fingerprint, never matches
   {
-    git rev-parse HEAD
-    git diff HEAD -- "Aere Browser" "Aere AgentKit" "Aere BrowserE2ETests" "Aere Browser.xcodeproj" aere
+    echo "$head"
+    git diff --binary --no-ext-diff HEAD -- "Aere Browser" "Aere AgentKit" "Aere BrowserE2ETests" "Aere Browser.xcodeproj" aere
     git ls-files -o --exclude-standard -z -- "Aere Browser" "Aere AgentKit" "Aere BrowserE2ETests" "Aere Browser.xcodeproj" aere \
       | xargs -0 shasum 2>/dev/null
   } | shasum | cut -d' ' -f1
@@ -212,7 +214,7 @@ if (( no_build )); then
   if [[ "$built_suffix" != "$suffix" ]]; then
     echo "error: $dd was built for slot '${built_suffix:-default}', not '$name'; build this slot with --build-only" >&2; exit 66
   fi
-  if [[ "$built_tree" != "$tree" ]]; then
+  if [[ -z "$tree" || "$built_tree" != "$tree" ]]; then
     echo "error: the sources changed since the build in $dd; run --build-only again (or drop --no-build)" >&2; exit 66
   fi
 fi
@@ -240,22 +242,48 @@ echo "    log: $log"
 # --workers: tests that need the pointer, the key window or full screen to themselves (tools/e2e-solo.txt) are
 # skipped in the parallel pass and run afterwards on one worker, on the same build.
 solo=()
+passthrough=()     # the caller's arguments without their test selection, for the solo pass
 if (( workers > 1 )); then
   only_values=()
-  next_is_value=0
+  skip_values=()
+  next=""
   for a in "${args[@]}"; do
-    if (( next_is_value )); then only_values+=("$a"); next_is_value=0; continue; fi
+    if [[ -n "$next" ]]; then
+      [[ "$next" == only ]] && only_values+=("$a") || skip_values+=("$a")
+      next=""; continue
+    fi
     case "$a" in
-      -only-testing) next_is_value=1 ;;
+      -only-testing) next=only ;;
       -only-testing:*) only_values+=("${a#-only-testing:}") ;;
+      -skip-testing) next=skip ;;
+      -skip-testing:*) skip_values+=("${a#-skip-testing:}") ;;
     esac
   done
+  # Everything but -only-testing (with its value) goes to the solo pass too: the caller's -skip-testing,
+  # retries, timeouts, settings.
+  next=""
+  for a in "${args[@]}"; do
+    if [[ "$next" == only ]]; then next=""; continue; fi
+    if [[ "$next" == skip ]]; then passthrough+=("$a"); next=""; continue; fi
+    case "$a" in
+      -only-testing) next=only ;;
+      -only-testing:*) ;;
+      -skip-testing) next=skip; passthrough+=("$a") ;;
+      *) passthrough+=("$a") ;;
+    esac
+  done
+  covered() {   # covered <full test id> <selector values...>: is the test inside any of the selectors?
+    local full="$1"; shift
+    local v
+    for v in "$@"; do [[ "$full" == "$v" || "$full" == "$v/"* ]] && return 0; done
+    return 1
+  }
   for id in ${(f)"$(sed -e 's/#.*//' -e 's/[[:space:]]*$//' "$ROOT/tools/e2e-solo.txt" 2>/dev/null)"}; do
     [[ -z "$id" ]] && continue
     full="Aere BrowserE2ETests/$id"
-    for v in "${only_values[@]}"; do
-      if [[ "$full" == "$v" || "$full" == "$v/"* ]]; then solo+=("$id"); break; fi
-    done
+    covered "$full" "${only_values[@]}" || continue
+    covered "$full" "${skip_values[@]}" && continue     # the caller skipped it
+    solo+=("$id")
   done
   # A run of nothing but solo tests just runs them, on one pass.
   only_solo=1
@@ -264,25 +292,14 @@ if (( workers > 1 )); then
   for id in "${solo[@]}"; do args+=("-skip-testing:Aere BrowserE2ETests/$id"); done
 fi
 
-action=test
-(( build_only )) && action=build-for-testing
-(( no_build )) && action=test-without-building
 (( workers > 1 )) && echo "    workers: $workers copies of the test host (XCTest parallel testing)"
-echo "    action: $action"
 
-cmd=(xcodebuild $action
-  -skipPackagePluginValidation
+base=(-skipPackagePluginValidation
   -project "Aere Browser.xcodeproj"
   -scheme "Aere Browser"
   -destination "platform=macOS"
   -derivedDataPath "$dd"
-  -resultBundlePath "$result"
-  "AERE_BUNDLE_SUFFIX=$suffix"
-  "${args[@]}")
-# The scheme keeps parallel testing off; --workers turns it on for this run only. Classes are the unit XCTest
-# hands out, so a slow class still runs on one worker.
-(( workers > 1 )) && cmd+=(-parallel-testing-enabled YES -parallel-testing-worker-count "$workers"
-                           -maximum-parallel-testing-workers "$workers")
+  "AERE_BUNDLE_SUFFIX=$suffix")
 
 # --real-sites: the opt-in real-website tests (RealSitesE2ETests, RealSiteRenderingE2ETests) load public pages.
 # xcodebuild passes TEST_RUNNER_* variables to the test host as the same name without the prefix.
@@ -310,22 +327,45 @@ run_xcodebuild() {
   fi
 }
 
+# Build (unless --no-build), then test on that build: build-for-testing, then test-without-building. The stamp
+# for --no-build goes away before compiling starts and comes back only when the build succeeded, so an
+# interrupted or failed build never leaves a stamp next to half-built products.
+rc=0
+if (( ! no_build )); then
+  rm -f "$build_stamp"
+  build_log="$log"
+  (( build_only )) || build_log="$dd/Logs/e2e/e2e-$stamp-build.log"
+  echo "    building (build-for-testing)"
+  run_xcodebuild "$build_log" xcodebuild build-for-testing "${base[@]}" -resultBundlePath "$dd/Logs/e2e/e2e-$stamp-build.xcresult" "${args[@]}"
+  if (( rc == 0 )) && grep -qE '^\*\* TEST BUILD SUCCEEDED \*\*' "$build_log"; then
+    printf 'suffix=%s\ntree=%s\nbuilt=%s\n' "$suffix" "$tree" "$stamp" > "$build_stamp"
+  else
+    (( rc == 0 )) && rc=65
+    echo "==> Build failed ($name): see $build_log"
+    exit $rc
+  fi
+fi
+
+if (( build_only )); then
+  elapsed=$SECONDS
+  echo "==> Built ($name) in $(( elapsed / 60 )) min $(( elapsed % 60 )) s; run tests on it with tools/e2e.sh${slot:+ --slot $slot} --no-build ..."
+  exit 0
+fi
+
+cmd=(xcodebuild test-without-building "${base[@]}" -resultBundlePath "$result" "${args[@]}")
+# The scheme keeps parallel testing off; --workers turns it on for this run only. Classes are the unit XCTest
+# hands out, so a slow class still runs on one worker.
+(( workers > 1 )) && cmd+=(-parallel-testing-enabled YES -parallel-testing-worker-count "$workers"
+                           -maximum-parallel-testing-workers "$workers")
 run_xcodebuild "$log" "${cmd[@]}"
 results=("$result")
 
-if (( ${#solo} )) && grep -qE '^\*\* TEST (SUCCEEDED|FAILED) \*\*' "$log"; then
+if (( ${#solo} )); then
   main_rc=$rc
   solo_result="$dd/Logs/e2e/e2e-$stamp-solo.xcresult"
   solo_log="$dd/Logs/e2e/e2e-$stamp-solo.log"
   echo "==> ${#solo} tests that need the pointer or the screen to themselves, on one worker (tools/e2e-solo.txt)"
-  solo_cmd=(xcodebuild test-without-building
-    -skipPackagePluginValidation
-    -project "Aere Browser.xcodeproj"
-    -scheme "Aere Browser"
-    -destination "platform=macOS"
-    -derivedDataPath "$dd"
-    -resultBundlePath "$solo_result"
-    "AERE_BUNDLE_SUFFIX=$suffix")
+  solo_cmd=(xcodebuild test-without-building "${base[@]}" -resultBundlePath "$solo_result" "${passthrough[@]}")
   for id in "${solo[@]}"; do solo_cmd+=("-only-testing:Aere BrowserE2ETests/$id"); done
   run_xcodebuild "$solo_log" "${solo_cmd[@]}"
   (( main_rc != 0 )) && rc=$main_rc
@@ -335,22 +375,7 @@ fi
 elapsed=$SECONDS
 swap_after="$(swap_used_mb)"
 
-# Remember what this build was made from, for --no-build. Any action that compiled and got as far as the tests
-# (or finished compiling, for --build-only) leaves usable products.
-if [[ "$action" != test-without-building ]]; then
-  if grep -qE '^\*\* (BUILD SUCCEEDED|TEST BUILD SUCCEEDED|TEST SUCCEEDED|TEST FAILED) \*\*' "$log"; then
-    printf 'suffix=%s\ntree=%s\nbuilt=%s\n' "$suffix" "$tree" "$stamp" > "$build_stamp"
-  else
-    rm -f "$build_stamp"
-  fi
-fi
-
 echo "==> Result ($name): $(( elapsed / 60 )) min $(( elapsed % 60 )) s; swap ${swap_before:-?} -> ${swap_after:-?} MB"
-if (( build_only )); then
-  (( rc == 0 )) && echo "    built; run tests on it with tools/e2e.sh${slot:+ --slot $slot} --no-build ..." \
-                || echo "    build failed; see $log"
-  exit $rc
-fi
 for result in "${results[@]}"; do
 (( ${#results} > 1 )) && echo "    ${result:t}:"
 if [[ -d "$result" ]]; then
@@ -380,11 +405,20 @@ def secs(n):
     d = n.get("durationInSeconds")
     if isinstance(d, (int, float)):
         return float(d)
-    d = str(n.get("duration", "")).strip()
-    try:
-        return float(d.rstrip("s")) if d.endswith("s") and not d.endswith("ms") else 0.0
-    except ValueError:
-        return 0.0
+    total = 0.0
+    for part in str(n.get("duration", "")).split():      # "0.42s", "1m 5s", "120ms"
+        try:
+            if part.endswith("ms"):
+                total += float(part[:-2]) / 1000
+            elif part.endswith("s"):
+                total += float(part[:-1])
+            elif part.endswith("m"):
+                total += float(part[:-1]) * 60
+            elif part.endswith("h"):
+                total += float(part[:-1]) * 3600
+        except ValueError:
+            pass
+    return total
 classes, tests = {}, []
 def walk(n, cls=None):
     kind = n.get("nodeType", "")
@@ -410,7 +444,7 @@ for t, n in sorted(tests, reverse=True)[:10]:
   fi
   echo "    result bundle: $result"
 else
-  echo "    no result bundle (the build probably failed; see $log)"
+  echo "    no result bundle (xcodebuild stopped before testing; see ${result%.xcresult}.log)"
 fi
 done
 

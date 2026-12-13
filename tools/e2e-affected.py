@@ -115,7 +115,8 @@ def main():
     for f in files:
         if f.startswith(ALL_PREFIXES):
             return need_all(f"{f} is shared plumbing")
-        if f in IGNORED_FILES or f.startswith(IGNORED_PREFIXES) or f.endswith(IGNORED_SUFFIXES):
+        in_code = f.startswith(APP_DIRS) or f.startswith(TEST_DIR)
+        if f in IGNORED_FILES or f.startswith(IGNORED_PREFIXES) or (f.endswith(IGNORED_SUFFIXES) and not in_code):
             continue
         if f.startswith(TEST_DIR):
             classes = file_classes.get(f) or {c for c in TEST_CLASS.findall(read(f)) if c in all_classes}
@@ -161,7 +162,7 @@ def main():
                 hits |= {c for c in all_classes if c.lower().startswith(area)}
             if f.startswith("Aere AgentKit/") or f.startswith("Aere Browser/Agents/"):
                 # Agent plumbing (harness clients, the driver, the bridge) is exercised by the Agent* classes.
-                hits = {c for c in all_classes if c.startswith("Agent")}
+                hits |= {c for c in all_classes if c.startswith("Agent")}
             if not hits:
                 return need_all(f"{f} maps to no test class")
             pick(hits, f"app file {f}")
