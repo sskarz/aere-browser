@@ -292,8 +292,8 @@ extension BrowserWindowController {
         if !pane.isOpen { pane.open(animated: true) }
         let lead = pane.startChat(choice, workplace: .sameFolder(folder), project: AgentProjectStart(spaceID: spaceID, isLead: true))
         if lead != nil {
-            rootView.pageNotice.show("\(choice.displayName) leads this project. It can start up to \(ProjectSpaces.maxThreadsForLead) "
-                                     + "threads and read them; only you answer their questions.", kind: .saved)
+            // Short enough for the notice bar (a longer one is cut in the middle); the Lead's row and docs say the rest.
+            rootView.pageNotice.show("\(choice.displayName) now leads this project.", kind: .saved)
         }
         return lead
     }

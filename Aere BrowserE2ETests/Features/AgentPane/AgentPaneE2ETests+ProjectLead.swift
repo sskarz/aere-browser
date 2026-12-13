@@ -182,8 +182,12 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(plainNames.allSatisfy { !ProjectMCPTools.leadTools.contains($0) }, "\(plainNames)")
         let outside = await projectCall(plainMCP, "list_threads")
         XCTAssertTrue(outside.isError)
+        // Talked in, so it stays when the Lead starts (an untouched empty chat gives way to a new one).
+        try await paneSend("hello", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
 
-        let choice = try XCTUnwrap(await ProjectSpaces.availableChoice(.claude))
+        let available = await ProjectSpaces.availableChoice(.claude)
+        let choice = try XCTUnwrap(available)
         let lead = try XCTUnwrap(controller.addLead(choice, to: space.id))
         _ = await waitUntil(timeout: 8) { lead.phase == .ready }
         XCTAssertTrue(controller.addLead(choice, to: space.id) === lead, "a second Lead isn't started")

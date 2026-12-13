@@ -189,7 +189,8 @@ enum ProjectMCPTools {
         guard message.count <= maxMessageCharacters else { return error("The message is too long (at most \(maxMessageCharacters) characters).") }
         let busy = thread.isBusy || thread.phase == .starting || thread.phase == .idle
         guard thread.deliver(message, from: "the Lead") else {
-            if thread.phase == .failed || thread.phase == .closed { return error("Thread \(id) has stopped; it can't take messages.") }
+            if case .failed = thread.phase { return error("Thread \(id) has stopped; it can't take messages.") }
+            if thread.phase == .closed { return error("Thread \(id) has stopped; it can't take messages.") }
             return error("Thread \(id) already has \(AgentPaneChat.maxQueuedMessages) messages waiting. Try again when it's done.")
         }
         ProjectSpaces.changed()
