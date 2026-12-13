@@ -126,7 +126,7 @@ final class AgentPaneChatChip: ScribbleNSButton {
     /// The width it wants (logo, title up to `maxTitle`, mark).
     func preferredWidth(maxTitle: CGFloat) -> CGFloat {
         let text = min(maxTitle, ceil((model.title as NSString).size(withAttributes: [.font: Self.titleFont]).width))
-        let mark = model.status.mark == nil ? 0 : 16
+        let mark = model.status.mark != nil ? 16 : (model.status.kind == .working ? 12 : 0)
         return 8 + 16 + 6 + text + CGFloat(mark) + (model.isSelected ? 22 : 10)
     }
 
@@ -160,7 +160,8 @@ final class AgentPaneChatChip: ScribbleNSButton {
             ctx.restoreGState()
         }
         x += 16 + 6
-        let markWidth: CGFloat = model.status.mark == nil ? 0 : 16
+        // Room for the mark, or for the working dot, so neither sits on the title.
+        let markWidth: CGFloat = model.status.mark != nil ? 16 : (model.status.kind == .working ? 12 : 0)
         let right = bounds.width - (model.isSelected ? 22 : 8) - markWidth
         let swatch: AereTheme.Swatch = model.isSelected ? .ink : .inkSecondary
         let attributes: [NSAttributedString.Key: Any] = [.font: Self.titleFont, .foregroundColor: swatch.resolved(dark: dark)]
@@ -175,7 +176,7 @@ final class AgentPaneChatChip: ScribbleNSButton {
                                     withAttributes: markAttributes)
         } else if model.status.kind == .working {
             // A small red dot: this chat is working.
-            let dot = CGRect(x: right - 9, y: bounds.midY - 3, width: 6, height: 6)
+            let dot = CGRect(x: right + (markWidth - 6) / 2, y: bounds.midY - 3, width: 6, height: 6)
             ctx.setFillColor(AereTheme.Swatch.accent.cgColor(dark: dark))
             ctx.fillEllipse(in: dot)
         }
