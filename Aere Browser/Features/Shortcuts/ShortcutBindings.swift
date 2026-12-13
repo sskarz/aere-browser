@@ -30,6 +30,8 @@ extension BrowserShortcut {
         .reopenClosedTab, .nextTab, .previousTab, .recentTabs, .recentTabsBackward, .duplicateTab, .showLibrary,
         .selectTab(1), .selectTab(2), .selectTab(3), .selectTab(4), .selectTab(5), .selectTab(6), .selectTab(7),
         .selectTab(8), .selectTab(9),
+        .selectSpace(1), .selectSpace(2), .selectSpace(3), .selectSpace(4), .selectSpace(5), .selectSpace(6),
+        .selectSpace(7), .selectSpace(8), .selectSpace(9),
         .back, .forward, .reload, .stop, .copyURL, .captureRegion, .summarisePage, .showHistory, .print, .savePageAs, .reader, .toggleInspector,
         .find, .findNext, .findPrevious, .zoomIn, .zoomOut, .zoomReset,
         .toggleSidebar, .addSplitPane, .removeSplitPane, .toggleAgentPane,
@@ -38,6 +40,7 @@ extension BrowserShortcut {
     enum Section: String, CaseIterable {
         case tabsAndWindows = "Tabs and Windows"
         case selectTab = "Select a Tab"
+        case selectSpace = "Switch to a Space"
         case page = "Page"
         case findAndZoom = "Find and Zoom"
         case layout = "Sidebar and Split View"
@@ -48,6 +51,7 @@ extension BrowserShortcut {
         case .newTab, .newNote, .tidyTabs, .newWindow, .newIncognitoWindow, .newLittleArc, .openLocation, .closeTab, .closeWindow,
              .reopenClosedTab, .nextTab, .previousTab, .recentTabs, .recentTabsBackward, .duplicateTab, .showLibrary: .tabsAndWindows
         case .selectTab: .selectTab
+        case .selectSpace: .selectSpace
         case .back, .forward, .reload, .stop, .copyURL, .captureRegion, .summarisePage, .showHistory, .print, .savePageAs, .reader, .toggleInspector: .page
         case .find, .findNext, .findPrevious, .zoomIn, .zoomOut, .zoomReset: .findAndZoom
         case .toggleSidebar, .addSplitPane, .removeSplitPane, .toggleAgentPane: .layout
@@ -73,6 +77,7 @@ extension BrowserShortcut {
         case .nextTab: "nextTab"
         case .previousTab: "previousTab"
         case .selectTab(let n): "selectTab\(n)"
+        case .selectSpace(let n): "selectSpace\(n)"
         case .newIncognitoWindow: "newIncognitoWindow"
         case .newLittleArc: "newLittleArc"
         case .find: "find"
@@ -118,6 +123,7 @@ extension BrowserShortcut {
         case .nextTab: "Next Tab"
         case .previousTab: "Previous Tab"
         case .selectTab(let n): n == 9 ? "Last Tab" : "Tab \(n)"
+        case .selectSpace(let n): n == 9 ? "Last Space" : "Space \(n)"
         case .newIncognitoWindow: "New Incognito Window"
         case .newLittleArc: "New Paper Plane Window"
         case .find: "Find on Page"
@@ -173,6 +179,8 @@ extension BrowserShortcut {
         case .summarisePage: "Summarise Page"
         case .duplicateTab: "Duplicate Tab"
         case .toggleAgentPane: "Agent Pane"
+        // View ▸ Switch to Space ▸ Space 1 … Last Space.
+        case .selectSpace(let n): n == 9 ? "Last Space" : "Space \(n)"
         default: nil
         }
     }
@@ -222,6 +230,9 @@ extension BrowserShortcut {
         case .addSplitPane: return [KeyCombo("=", [.control, .shift])]
         case .removeSplitPane: return [KeyCombo("-", [.control, .shift])]
         case .selectTab(let n): return [KeyCombo("\(n)", cmd)]
+        // macOS's "Switch to Desktop N" (Mission Control) uses the same keys when it is on (off by default); the
+        // editor says so next to the shortcut (`MacSystemShortcuts`).
+        case .selectSpace(let n): return [KeyCombo("\(n)", .control)]
         }
     }
 }

@@ -47,6 +47,8 @@ enum BrowserShortcut: Hashable {
     case duplicateTab
     /// (M18 Phase 5) ⇧⌘A: show / hide the Agent pane.
     case toggleAgentPane
+    /// (2026-12-13) ⌃1–⌃8 switch this window to Space N, ⌃9 to the last Space (like ⌘1–⌘9 for tabs).
+    case selectSpace(Int)
 
     /// (Easel canvas round) Shortcuts that act on the page of the selected tab. While an Easel is selected they do
     /// nothing (quietly) and their menu items are disabled.
