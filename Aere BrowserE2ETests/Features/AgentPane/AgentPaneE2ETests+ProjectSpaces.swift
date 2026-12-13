@@ -418,6 +418,28 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(chat.entries.contains { if case .user(let text, _) = $0.kind { text == "add a --version flag" } else { false } })
     }
 
+    /// (Beta 26 review) A thread started in a git folder with no commits works right in it, and a plain notice (not a
+    /// "saved" tick) says so in its window.
+    func testAThreadInAFolderWithNoCommitsSaysItWorksRightThere() async throws {
+        let rig = paneRig()
+        addTeardownBlock { MainActor.assumeIsolated { ProjectSpaces.resetForTests() } }
+        let folder = try makePlainFolder("fresh-tool")
+        try git(["init", "-q", "-b", "main"], in: folder)
+        let (controller, _) = try paneWindow()
+        let space = controller.currentSpace
+        controller.makeProject(space.id, folder: folder)
+        ProjectSides.set(.agents, for: space.id)
+        addTeardownBlock { MainActor.assumeIsolated { controller.workspace.setProjectFolder(space.id, folder: nil) } }
+        controller.startAgentThread(.claude, task: "add a readme")
+        let started = await waitUntil(timeout: 8) { rig.launcher.clients.last?.prompts.count == 1 }
+        XCTAssertTrue(started)
+        let chat = try XCTUnwrap(controller.agentPaneController.chats.last)
+        XCTAssertEqual(chat.workplace.mode, .sameFolder, "nothing to copy: it works right in the folder")
+        let notice = controller.rootView.pageNotice
+        XCTAssertEqual(notice.message, ProjectSpaces.worksInPlaceNotice)
+        XCTAssertEqual(notice.kind, .info)
+    }
+
     // MARK: Step 1 follow-ups
 
     func testAChatWaitingForAnAnswerFreesItsRunSlot() async throws {

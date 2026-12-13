@@ -15,13 +15,19 @@ import SwiftUI
 
 /// One download: name, status / progress, and Cancel (running) or Show in Finder (finished). (AI extras) A finished
 /// file that Tidy Downloads renamed also offers "Keep Original Name" (`aere.downloadKeepOriginal.<name>`).
+/// (Decisions 2026-12-13) A second button left of it: Pause (running, `aere.downloadPauseButton.<name>`), Resume
+/// (paused, `aere.downloadResumeButton.<name>`) or Try Again (failed, `aere.downloadRetryButton.<name>`).
 final class DownloadRowView: FlippedView {
     let item: DownloadItem
     let nameLabel: NSTextField
     let statusLabel = ScribbleLabels.body("", size: 11)
     let actionButton: ScribbleIconButton
     let keepOriginalButton: ScribbleIconButton
+    let controlButton: ScribbleIconButton
     private var binding: ObservationLoop?
+    var onPause: ((DownloadItem) -> Void)?
+    var onResume: ((DownloadItem) -> Void)?
+    var onRetry: ((DownloadItem) -> Void)?
     var onCancel: ((DownloadItem) -> Void)?
     var onReveal: ((DownloadItem) -> Void)?
     var onKeepOriginal: ((DownloadItem) -> Void)?
@@ -35,13 +41,17 @@ final class DownloadRowView: FlippedView {
                                           label: "Cancel Download")
         keepOriginalButton = ScribbleIconButton(glyph: .undo, identifier: "aere.downloadKeepOriginal.\(item.displayName)",
                                                 label: "Keep Original Name")
+        controlButton = ScribbleIconButton(glyph: .pause, identifier: "aere.downloadPauseButton.\(item.displayName)",
+                                           label: "Pause")
         super.init(frame: .zero)
+        controlButton.target = self
+        controlButton.action = #selector(controlClicked)
         nameLabel.lineBreakMode = .byTruncatingMiddle
         actionButton.target = self
         actionButton.action = #selector(actionClicked)
         keepOriginalButton.target = self
         keepOriginalButton.action = #selector(keepOriginalClicked)
-        [nameLabel, statusLabel, actionButton, keepOriginalButton].forEach(addSubview)
+        [nameLabel, statusLabel, actionButton, keepOriginalButton, controlButton].forEach(addSubview)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         binding = ObservationLoop { [weak self] in self?.update() }
@@ -63,12 +73,28 @@ final class DownloadRowView: FlippedView {
             status = "Done"
             actionButton.glyph = .folder
             ScribbleLabels.identify(actionButton, "aere.downloadRevealButton.\(name)", label: "Show in Finder")
+        case .paused:
+            status = item.pausedText
+            actionButton.glyph = .close
+            ScribbleLabels.identify(actionButton, "aere.downloadCancelButton.\(name)", label: "Cancel Download")
         case .cancelled:
             status = "Cancelled"
         case .failed(let message):
             status = "Failed — \(message)"
         }
-        actionButton.isHidden = !(item.status == .inProgress || item.status == .finished)
+        actionButton.isHidden = !(item.status.isActive || item.status == .finished)
+        // (Decisions 2026-12-13) Pause / Resume / Try Again.
+        if item.canPause {
+            controlButton.glyph = .pause
+            ScribbleLabels.identify(controlButton, "aere.downloadPauseButton.\(name)", label: "Pause")
+        } else if item.status == .paused {
+            controlButton.glyph = .play
+            ScribbleLabels.identify(controlButton, "aere.downloadResumeButton.\(name)", label: "Resume")
+        } else if item.canRetry {
+            controlButton.glyph = .reload
+            ScribbleLabels.identify(controlButton, "aere.downloadRetryButton.\(name)", label: "Try Again")
+        }
+        controlButton.isHidden = !(item.canPause || item.status == .paused || item.canRetry)
         let offersOriginal = item.status == .finished && item.originalFilename != nil
         keepOriginalButton.isHidden = !offersOriginal
         if offersOriginal {
@@ -81,7 +107,17 @@ final class DownloadRowView: FlippedView {
     }
 
     @objc private func actionClicked() {
-        if item.status == .inProgress { onCancel?(item) } else if item.status == .finished { onReveal?(item) }
+        if item.status.isActive { onCancel?(item) } else if item.status == .finished { onReveal?(item) }
+    }
+
+    @objc private func controlClicked() {
+        if item.status == .inProgress {
+            onPause?(item)
+        } else if item.status == .paused {
+            onResume?(item)
+        } else if item.status.isFailure {
+            onRetry?(item)
+        }
     }
 
     @objc private func keepOriginalClicked() {
@@ -90,9 +126,14 @@ final class DownloadRowView: FlippedView {
 
     override func layout() {
         super.layout()
-        actionButton.frame = NSRect(x: bounds.width - 28, y: 8, width: 28, height: 28)
-        keepOriginalButton.frame = NSRect(x: actionButton.frame.minX - 32, y: 8, width: 28, height: 28)
-        let width = (keepOriginalButton.isHidden ? actionButton.frame.minX : keepOriginalButton.frame.minX) - 8
+        // Visible buttons from the right edge: the action (Cancel / Show in Finder), then Pause / Resume / Try Again, then
+        // Keep Original Name.
+        var x = bounds.width
+        for button in [actionButton, controlButton, keepOriginalButton] where !button.isHidden {
+            button.frame = NSRect(x: x - 28, y: 8, width: 28, height: 28)
+            x -= 32
+        }
+        let width = x + 4 - 8
         nameLabel.frame = NSRect(x: 0, y: 4, width: width, height: nameLabel.fittingSize.height)
         statusLabel.frame = NSRect(x: 0, y: nameLabel.frame.maxY + 1, width: width, height: statusLabel.fittingSize.height)
     }
@@ -100,9 +141,10 @@ final class DownloadRowView: FlippedView {
     /// The progress line: the red cursor ink, like the address pill's loading line, over a faint hand-drawn track
     /// (2026-12-10: the track shows the whole length, so an unknown size still reads as "downloading").
     override func draw(_ dirtyRect: NSRect) {
-        guard item.status == .inProgress, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        guard item.status.isActive, let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        let full = actionButton.frame.minX - 8
+        let leftmost = [actionButton, controlButton].filter { !$0.isHidden }.map(\.frame.minX).min() ?? bounds.width
+        let full = leftmost - 8
         let y = bounds.height - 4
         let seed = AereTheme.seed(for: item.displayName)
         ctx.setLineCap(.round)
@@ -117,7 +159,8 @@ final class DownloadRowView: FlippedView {
         let points = ScribblePen.linePoints(from: CGPoint(x: 0, y: y), to: CGPoint(x: max(4, width), y: y),
                                             seed: seed, wobble: 0.4, step: 6)
         ctx.addPath(ScribblePen.curve(through: points).cgPath)
-        ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
+        // (Decisions 2026-12-13) A paused download's line stays where it stopped, in quieter ink.
+        ctx.setStrokeColor((item.status == .paused ? AereTheme.Swatch.inkSecondary : AereTheme.Swatch.accent).cgColor(dark: dark))
         ctx.setLineWidth(2)
         ctx.strokePath()
     }
@@ -166,6 +209,9 @@ final class DownloadsCard: OverlayCardView {
         rows = items.map { item in
             let row = DownloadRowView(item: item)
             row.onCancel = { [weak self] item in self?.center.cancel(item) }
+            row.onPause = { [weak self] item in self?.center.pause(item) }
+            row.onResume = { [weak self] item in self?.center.resume(item) }
+            row.onRetry = { [weak self] item in self?.center.retry(item) }
             row.onReveal = { [weak self] item in self?.center.reveal(item) }
             row.onKeepOriginal = { [weak self] item in self?.center.restoreOriginalName(item) }
             list.addSubview(row)

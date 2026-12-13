@@ -294,6 +294,9 @@ extension BrowserWindowController {
         actions.revealDownload = { [weak self] item in self?.engine.downloads.reveal(item) }
         actions.removeDownload = { [weak self] item in self?.engine.downloads.remove(item) }
         actions.cancelDownload = { [weak self] item in self?.engine.downloads.cancel(item) }
+        actions.pauseDownload = { [weak self] item in self?.engine.downloads.pause(item) }
+        actions.resumeDownload = { [weak self] item in self?.engine.downloads.resume(item) }
+        actions.retryDownload = { [weak self] item in self?.engine.downloads.retry(item) }
         actions.keepOriginalDownloadName = { [weak self] item in self?.engine.downloads.restoreOriginalName(item) }
         actions.openReadingItem = { [weak self] entry in
             guard let self else { return }

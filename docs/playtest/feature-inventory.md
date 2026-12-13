@@ -102,7 +102,7 @@ Rules for every tester
 | # | Do | Expect |
 |---|---|---|
 | E1 | Download a file | Download notice/activity shows progress, finishes, "Show in Finder" works |
-| E2 | Cancel, retry, pause/resume a big download | Each works |
+| E2 | Cancel, retry, pause/resume a big download (tag button, Downloads card, Library ▸ Downloads); quit while paused and relaunch | Each works; paused shows "Paused — N %", Downloads stays in the footer while paused, and nothing half-written under the real name; Resume after a relaunch carries on; Try Again on a cut-off download finishes it in the same folder |
 | E3 | Tidy Downloads (AI) + Keep Original Name | Renames sensibly or keeps name |
 | E4 | Library ▸ Downloads | Lists it; delete/open |
 | Edge | Same filename twice, file with no extension, 0-byte file, download from private window, server that lies about size | Unique names, no crash, private downloads not in history |
