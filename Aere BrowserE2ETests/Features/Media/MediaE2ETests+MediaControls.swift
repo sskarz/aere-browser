@@ -61,6 +61,8 @@ extension MediaE2ETests {
         _ = try await evaluateJavaScript(
             "(() => { const v = document.getElementById('long-video'); v.pause(); v.currentTime = \(seconds); return 0; })()",
             in: wv)
+        // A background tab's paused video may not finish the seek (no 'seeked') until shown: ask for a report.
+        _ = await (tab as? WebKitTab)?.evaluateInAereWorld("return window.__aereMedia.report();")
         let settled = await waitUntil(timeout: 5) {
             guard let media = tab.state.media, !media.isPlaying, let time = media.currentTime else { return false }
             return abs(time - seconds) < 0.3
