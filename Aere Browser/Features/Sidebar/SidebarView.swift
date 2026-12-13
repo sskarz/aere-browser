@@ -208,6 +208,8 @@ final class SidebarView: FlippedDrawnView {
     var projectSpaceName: (URL, UUID?) -> String? = { _, _ in nil }
     /// `projectSpaceName` answers for the drag in progress, by the dot under it (nil: the list); "" when none.
     var projectDragNames: [UUID?: String] = [:]
+    /// The dragged folder's shown name, read once per drag.
+    var projectDragFolderName: String?
     /// The folder the drag in progress carries, looked up once per drag (nil inside: none).
     var projectDragFolder: URL??
     /// (Front door) "Drop to make <folder> a project", shown while a folder is dragged over the sidebar.

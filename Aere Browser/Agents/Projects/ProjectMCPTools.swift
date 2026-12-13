@@ -187,7 +187,7 @@ enum ProjectMCPTools {
         let where_ = place.mode == .ownCopy ? "its own copy of the project"
             : notice != nil ? "the project folder itself (the project has no commits yet, so there's nothing to copy)"
             : "the project folder"
-        if let notice { browser.rootView.pageNotice.show(notice, kind: .saved) }
+        if let notice { browser.rootView.pageNotice.show(notice, kind: .info) }
         return text("Started thread \(id) with \(choice.displayName). It works in \(where_); its task is its first message. "
                     + "Check on it with read_thread or list_threads.")
     }

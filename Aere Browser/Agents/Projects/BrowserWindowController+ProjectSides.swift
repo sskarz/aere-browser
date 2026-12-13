@@ -56,13 +56,15 @@ extension BrowserWindowController {
     func agentTabsFolderRows(for space: Space) -> [SidebarContent.PinnedRow] {
         let (ids, _) = ProjectSpaces.agentTabs(for: space, in: self)
         guard !ids.isEmpty else { return [] }
-        var folder = SidebarContent.PinnedRow(id: agentTabsFolderRowID, kind: .folder(name: "Agent tabs", isExpanded: agentTabsFolderExpanded),
+        // (Review) That Space's own state: the swipe preview builds a neighbouring Space's rows too.
+        let expanded = agentTabsFolderOpenIn.contains(space.id)
+        var folder = SidebarContent.PinnedRow(id: agentTabsFolderRowID, kind: .folder(name: "Agent tabs", isExpanded: expanded),
                                               depth: 0)
         // (Play-test) Short, so the name never gets cut off in a narrow sidebar.
         folder.detail = ids.count == 1 ? "1 tab" : "\(ids.count) tabs"
         folder.isVirtual = true
         var rows = [folder]
-        guard agentTabsFolderExpanded else { return rows }
+        guard expanded else { return rows }
         for id in ids {
             guard let item = workspace.items[id], let tab = workspace.tab(for: item) else { continue }
             rows.append(.init(id: id, kind: .tab(tab), depth: 1))
