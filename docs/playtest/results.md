@@ -62,7 +62,8 @@ Status legend:
 |---|---|---|
 | C2–C13 | COVERED | |
 | C1 swipe feel | NEEDS-REAL-INPUT | |
-| Edge | GAP | HTTP Basic auth prompt missing; `beforeunload` prompt missing; the certificate card has only "Try Again"; the offline message is shown for connection-lost; zoom is allowed on `file://` and agent tabs; Reader, Inspector, Find and Zoom aren't Command Bar commands |
+| Edge | BUILT (this PR) | HTTP Basic / Digest sign-in sheet (Passwords prefill + Remember), "Leave this page?" for `beforeunload` (⌘W, reload, navigation, window close, quit), certificate card "Show details" + "Visit anyway (not safe)", "The connection was lost" distinct from "You're offline" (`docs/features/pages-2026-12-13.md`, `PageSafetyE2ETests`) |
+| Edge | GAP | zoom is allowed on `file://` and agent tabs; Reader, Inspector, Find and Zoom aren't Command Bar commands |
 
 ### D. Media
 

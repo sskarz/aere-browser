@@ -161,7 +161,7 @@ This is how AppKit views bind to `@Observable` state without SwiftUI and without
 
 - **The card:** a Scribble card (checker shadow + wobbly outline, `CardOutlineView`). Inside it, a `clipView` with `layer.cornerRadius` + `masksToBounds` holds exactly one tab's `WKWebView`, or the SwiftUI start page when there are no tabs.
 - **`show(tab:)`:** removes the old WebView from the clip view (without destroying it) and adds the new one with autoresizing.
-- **Notices:** bound per tab via `ObservationLoop`. When several apply, the highest priority wins: prompt > crash > navigation failure.
+- **Notices:** bound per tab via `ObservationLoop`. When several apply, the highest priority wins: prompt > sign-in sheet > crash > navigation failure.
 
 | Notice | Ids | Look |
 |---|---|---|
@@ -169,6 +169,9 @@ This is how AppKit views bind to `@Observable` state without SwiftUI and without
 | Navigation error | `aere.navigationErrorBanner`, `aere.navigationErrorRetryButton` | Paper cover; title, friendly message, the failed URL, "Try Again". |
 | JS dialog | `aere.jsDialogSheet`, `aere.jsDialogMessage`, `aere.jsDialogConfirmButton`, `aere.jsDialogCancelButton`, `aere.jsDialogPromptInput` | A 0.78 paper scrim over the page (still visible); card with the page's host as the title. Return confirms, Esc cancels. |
 | Permission | `aere.permissionPrompt`, `aere.permissionAllowButton`, `aere.permissionDenyButton` | Same scrim + card. |
+| Sign-in (Pages 2026-12-13) | `aere.httpAuthSheet`, `aere.httpAuthUsername`, `aere.httpAuthPassword`, `aere.httpAuthRemember`, `aere.httpAuthLogInButton`, `aere.httpAuthCancelButton`, `aere.httpAuthWarning`, `aere.httpAuthFailedNote` | Same scrim + card: "Log in to <host>", fields, "Remember in Passwords". `docs/features/pages-2026-12-13.md`. |
+| Leave this page? (Pages 2026-12-13) | `aere.leavePagePrompt`, `aere.leavePageLeaveButton`, `aere.leavePageStayButton` | Same scrim + card. Return leaves, Esc stays. |
+| Certificate details (Pages 2026-12-13) | `aere.certificateDetailsButton`, `aere.certificateDetails`, `aere.certificateVisitAnywayButton` | On the navigation error card of a bad certificate: Show details, then "Visit anyway (not safe)". |
 
 ---
 

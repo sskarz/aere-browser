@@ -40,6 +40,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     }
 
     private weak var engine: WebKitTabEngine?
+    /// (Pages 2026-12-13) Saved logins, for the HTTP sign-in sheet.
+    var passwordManager: PasswordManager? { engine?.passwords }
     private var observations: [NSKeyValueObservation] = []
     /// (M13a) WebKit's `_isPlayingAudio` for the live web view (nil without one, or without that property).
     private var playingAudioObserver: PlayingAudioObserver?
@@ -102,6 +104,28 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     /// (M7) JavaScript dialogs shown by the current page, and whether the user blocked the rest.
     private(set) var dialogsShownOnPage = 0
     private(set) var dialogsBlocked = false
+    /// (Pages 2026-12-13) A close of this tab waiting for the page's `beforeunload` answer (WebKitTab+BeforeUnload).
+    var pendingCloseRequest: TabCloseRequest?
+    /// A `_tryClose` WebKit hasn't answered yet: its `webViewDidClose` is that answer, never the page's window.close(),
+    /// even when the request already ended (timed out, or answered by "Leave").
+    var awaitingTryClose = false
+    /// Close requests the page had to answer, and "Leave this page?" questions WebKit asked (tests).
+    var closeRequestsAsked = 0
+    var beforeUnloadAsks = 0
+    /// Questions let through without asking because nobody pressed or typed in the page (tests).
+    var beforeUnloadSkippedWithoutInput = 0
+    /// (Pages 2026-12-13) HTTP sign-in (WebKitTab+Challenges): challenges waiting while a saved login is looked up, a
+    /// "Remember in Passwords" login waiting for the site's answer, the user name typed per protection space.
+    var httpAuthLookup: (key: String, waiting: [(HTTPAuthPrompt.Answer) -> Void])?
+    var pendingHTTPLoginSave: (key: String, origin: String, username: String, password: String)?
+    var lastHTTPAuthUsername: [String: String] = [:]
+    /// Protection spaces the person cancelled: answered like Cancel until they load something themselves.
+    var cancelledHTTPAuthSpaces: Set<String> = []
+    /// Sign-in sheets shown, and challenges answered without asking after too many failures (tests).
+    var httpAuthSheetsShown = 0
+    var httpAuthGaveUp = 0
+    /// (Pages 2026-12-13) Certificate failures read for the card's details (tests).
+    private(set) var certificateChecks = 0
 
     /// At most this many popups per `popupBurstInterval` seconds per tab. WebKit already refuses window.open
     /// without a user gesture (`javaScriptCanOpenWindowsAutomatically = false`), but one gesture (or script run
@@ -346,6 +370,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     /// `closingPage`: the tab itself is closing (not hibernating or swapping web views), so WebKit is told to close
     /// the page at once instead of whenever the web view is finally freed.
     private func tearDownWebView(closingPage: Bool = false) {
+        // (Pages 2026-12-13) A sign-in sheet's challenge goes with its page (hibernation included).
+        abandonHTTPAuth()
         privacyNavigation.reset()
         popupNotice = nil
         openOncePopup = nil
@@ -409,6 +435,10 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         stopRequestedAt = nil
         // (#364) A new address answers a waiting "Resend the form?" with Cancel.
         if state.pendingPrompt?.kind == .formResubmission { cancelPendingPrompt() }
+        // (Pages 2026-12-13) And a sign-in sheet is left: its challenge is cancelled.
+        abandonHTTPAuth()
+        pendingHTTPLoginSave = nil
+        cancelledHTTPAuthSpaces.removeAll()
         userInitiatedURL = url
         state.navigationFailure = nil
         if url.isFileURL {
@@ -472,16 +502,22 @@ final class WebKitTab: NSObject, BrowserTabHandle {
 
     func goBack() {
         stopRequestedAt = nil
+        abandonHTTPAuth()
+        cancelledHTTPAuthSpaces.removeAll()
         if webView?.canGoBack == true { webView?.goBack() }
     }
 
     func goForward() {
         stopRequestedAt = nil
+        abandonHTTPAuth()
+        cancelledHTTPAuthSpaces.removeAll()
         if webView?.canGoForward == true { webView?.goForward() }
     }
 
     func reload() {
         stopRequestedAt = nil
+        abandonHTTPAuth()
+        cancelledHTTPAuthSpaces.removeAll()
         guard let webView else { return wake() }
         if state.isCrashed {
             recoverFromCrash()
@@ -500,6 +536,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     private var stopRequestedAt: Date?
 
     func stopLoading() {
+        abandonHTTPAuth()
         guard let webView else { return }
         stopRequestedAt = webView.isLoading ? Date() : nil
         privacyNavigation.userStopped()   // (Privacy QA #1163) ⌘. ends an HTTPS-First attempt: no fallback load afterwards
@@ -520,7 +557,15 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     func close() {
         guard !isClosed else { return }
         isClosed = true
+        // (Pages 2026-12-13) A close request waiting on the page: the tab went, so it may go (a window-close or quit
+        // waiting on it moves on). Before the prompt is cancelled, so that doesn't count as Stay.
+        let closeRequest = pendingCloseRequest
+        pendingCloseRequest = nil
+        closeRequest?.drop()
         cancelPendingPrompt()
+        // A sign-in sheet's challenge is cancelled.
+        abandonHTTPAuth()
+        pendingHTTPLoginSave = nil
         // (M12c) An unanswered "Save password?" goes with the tab (nothing saved).
         state.passwordOffer?.respond(.dismissed)
         state.passwordOffer = nil
@@ -1091,7 +1136,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         if state[keyPath: keyPath] != value { state[keyPath: keyPath] = value }
     }
 
-    private func present(_ prompt: TabPrompt) {
+    func present(_ prompt: TabPrompt) {
         state.pendingPrompt?.resolve(accepted: false)
         state.pendingPrompt = prompt
     }
@@ -1102,7 +1147,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         state.pendingPrompt = nil
     }
 
-    fileprivate func finishPrompt(_ prompt: TabPrompt) {
+    func finishPrompt(_ prompt: TabPrompt) {
         if state.pendingPrompt === prompt { state.pendingPrompt = nil }
     }
 
@@ -1419,6 +1464,8 @@ extension WebKitTab: WKNavigationDelegate {
     private func decideNavigationResponsePolicy(_ navigationResponse: WKNavigationResponse,
                                                 _ decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
         if !navigationResponse.canShowMIMEType { return decisionHandler(.download) }
+        // (Pages 2026-12-13) A "Remember in Passwords" sign-in is saved once the site answers with anything but 401.
+        noteResponseForHTTPLogin(navigationResponse.response)
         if navigationResponse.isForMainFrame {
             // (M12e) The next document's Notification.permission, before it starts.
             prepareNotificationShim(for: navigationResponse.response.url)
@@ -1470,6 +1517,12 @@ extension WebKitTab: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         state.navigationFailure = nil
+        // (Pages 2026-12-13) A sign-in sheet still up belongs to a load that is over; a host whose certificate the
+        // person accepted anyway is "Not secure" in the address bar.
+        abandonHTTPAuth()
+        let committed = webView.url
+        state.usesCertificateException = committed?.scheme?.lowercased() == "https"
+            && CertificateExceptions.hasException(profileID: profile.id, host: committed?.host())
         // (Ink Nudge) A back / forward swipe's snapshot waits for this page.
         let commitWaiters = self.commitWaiters
         self.commitWaiters.removeAll()
@@ -1543,6 +1596,7 @@ extension WebKitTab: WKNavigationDelegate {
         ForceDark.navigationEndedWithoutCommit(self)
         // (Privacy) An upgraded https load that failed falls back to http instead of showing the error.
         if privacyNavigation.didFailProvisional(navigation, error: error, tab: self) { return }
+        abandonHTTPAuth()
         handleFailure(error)
     }
 
@@ -1555,7 +1609,33 @@ extension WebKitTab: WKNavigationDelegate {
         syncState()
         if let failure = NavigationFailure.from(error, url: userInitiatedURL ?? webView?.url) {
             state.navigationFailure = failure
+            if failure.isCertificateFailure { inspectCertificate(of: error, for: failure) }
         }
+    }
+
+    /// (Pages 2026-12-13) Reads what is wrong with the certificate of a failed load (off the main thread) and adds it to
+    /// the card, if the card still shows that failure. Not in an agent's tab (no "Visit anyway" there).
+    private func inspectCertificate(of error: Error, for failure: NavigationFailure) {
+        guard !isAgentControlled, let trust = CertificateInspector.trust(in: error),
+              let host = failure.failingURL?.host(), !host.isEmpty else { return }
+        certificateChecks += 1
+        let box = SendableTrust(trust: trust)
+        Task { [weak self] in
+            guard let problem = await CertificateInspector.inspect(box, host: host) else { return }
+            guard let self, !self.isClosed, var shown = self.state.navigationFailure,
+                  shown.failingURL == failure.failingURL, shown.code == failure.code else { return }
+            shown.certificate = problem
+            self.state.navigationFailure = shown
+        }
+    }
+
+    /// (Pages 2026-12-13) "Visit anyway (not safe)": this host's certificate (exactly the one shown) is accepted in this
+    /// profile until Aere quits, and the page loads again. Never for an agent's tab.
+    func visitDespiteCertificate() {
+        guard !isAgentControlled, let failure = state.navigationFailure, let problem = failure.certificate,
+              let url = failure.failingURL else { return }
+        CertificateExceptions.allow(profileID: profile.id, host: problem.host, leafSHA256: problem.leafSHA256)
+        load(url)
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
@@ -1743,6 +1823,8 @@ extension WebKitTab: WKUIDelegate {
     }
 
     func webViewDidClose(_ webView: WKWebView) {
+        // (Pages 2026-12-13) The answer to `requestClose` (`_tryClose`), not the page calling window.close().
+        if closeRequestDidSucceed() { return }
         host?.tabDidRequestClose(self)
     }
 
