@@ -353,7 +353,12 @@ extension SidebarLayoutE2ETests {
             for button in buttons { XCTAssertLessThanOrEqual(button.frame.maxX, header.bounds.width + 0.5, label) }
             // (2026-12-13) The footer is one row: Agent, Space dots, Downloads' place and "+", without overlap.
             XCTAssertLessThanOrEqual(sidebar.agentButton.frame.maxX, spaceSwitcher.frame.minX + 0.5, "\(label): agent vs dots")
-            XCTAssertLessThanOrEqual(spaceSwitcher.frame.maxX, sidebar.downloadsButton.frame.minX + 0.5, "\(label): dots vs downloads")
+            // Many Spaces in a narrow sidebar may use Downloads' place while it is hidden, never the "+".
+            if sidebar.downloadsButton.isHidden {
+                XCTAssertLessThanOrEqual(spaceSwitcher.frame.maxX, sidebar.newSpaceButton.frame.minX + 0.5, "\(label): dots vs +")
+            } else {
+                XCTAssertLessThanOrEqual(spaceSwitcher.frame.maxX, sidebar.downloadsButton.frame.minX + 0.5, "\(label): dots vs downloads")
+            }
             XCTAssertLessThanOrEqual(sidebar.downloadsButton.frame.maxX, sidebar.newSpaceButton.frame.minX + 0.5, "\(label): downloads vs +")
             XCTAssertEqual(sidebar.agentButton.frame.midY, sidebar.newSpaceButton.frame.midY, accuracy: 0.5, "\(label): one row")
         }
