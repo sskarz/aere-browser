@@ -102,6 +102,7 @@ Status legend:
 | Edge quit with running chats, timeouts, close while writing, Lead queue | FIXED (#63) | |
 | H4 live agents | NEEDS-REAL-INPUT | |
 | H4/H10 agent lists disagree (Settings had Cursor, not Copilot; the pane had Copilot, not Cursor) | BUILT (this PR) | One roster (`AereAgentRoster`) for Settings, the pane, onboarding, @agent, Hand to, Add a Lead; same order, names, logos, states; Cursor's pane row and Copilot's Settings row say what Aere can't do; Copilot has Set up in Settings. `AgentPaneE2ETests+AgentLists` |
+| H9 Needs you pill on a new project (beta 25) | BUILT (this PR) | The pill shows only while something waits ("Needs you · N", red), fades in and out; Mute stays in the Space menu |
 
 ### I. Privacy, security
 
