@@ -36,6 +36,7 @@ enum BrowserShortcut: Hashable {
     case recentTabs, recentTabsBackward
     case duplicateTab
     case toggleAgentPane
+    case selectSpace(Int)
 }
 
 /// "Aere Browser/Features/Onboarding/AereSettings.swift": only what ShortcutMenuModel and AereTheme read. The

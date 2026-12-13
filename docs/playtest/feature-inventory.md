@@ -23,14 +23,14 @@ Rules for every tester
 | A4 | Drag a tab into Pinned, then into Favorites, then back to Today | Moves each time; Pinned tab keeps its home URL; "Back to Pinned URL" returns there after navigating away |
 | A5 | Right-click a tab row: Duplicate, Mute, Close, Copy URL | Each does what it says; duplicate keeps back history |
 | A6 | Create a folder in Pinned, drag tabs in, rename, collapse, delete folder | Tabs move with the folder; delete asks what to do with tabs (see folder-delete.md) |
-| A7 | New Space, pick a colour and icon, switch Spaces with ⌃1/⌃2 and a two-finger swipe on the sidebar | Instant switch, colour applies to window, swipe wraps around |
+| A7 | New Space, pick a colour and icon, switch Spaces with ⌃1/⌃2/⌃9 (also View ▸ Switch to Space) and a two-finger swipe on the sidebar | Same slide as clicking a Space dot, colour applies to window, ⌃9 = last Space, a number past the last Space does nothing (no beep), swipe wraps around. Edge: with Mission Control's "Switch to Desktop N" on, macOS takes ⌃1–9 and Settings ▸ Shortcuts says so next to each Space shortcut |
 | A8 | Rename and delete a Space with tabs in it | Confirms; tabs go where the doc says; no orphan tabs |
 | A9 | New Profile, assign a Space to it, sign in to a site in one profile | Other profile is signed out (separate cookies) |
 | A10 | ⌘N new window, ⇧⌘N private window | Private window looks different, leaves no history after closing |
 | A11 | Toggle sidebar (⌘S), move it to the right, drag its width, Reset Sidebar Width | All work; width persists across relaunch |
 | A12 | Quit and relaunch | Windows, Spaces, tabs, split views restored |
-| A13 | Today auto-archive (Settings) | Old Today tabs archive after the chosen time; archived tabs findable in Library/History |
-| A14 | Peek: open a link from a Pinned tab | Opens in a Peek card; expand turns it into a tab |
+| A13 | Today auto-archive: Settings ▸ Browsing ▸ "Archive Today tabs after" (12 hours, 1 day, 1 week, 1 month, Never) | Old Today tabs archive after the chosen time; pinned tabs and Favorites never; Never never; making it shorter archives nothing at once (open tabs get the new time from the change); archived tabs findable in Library/History |
+| A14 | Peek: in a Pinned tab or Favorite, plain-click a link to another site; then a same-site link, ⌘-click, ⇧-click, a target=_blank link | Another site opens in a Peek card and the pinned tab stays; expand turns it into a Today tab; same-site links stay in the tab; ⌘-click / target=_blank still open tabs; ⇧-click is Peek as before; Today tabs follow links as before |
 | A15 | Little Arc equivalent (⇧⌘C / link from another app) | Small floating window; promote it into the main window |
 | A16 | Split View: side by side, stacked, grid; drag a tab onto the page edge | Panes resize, focus moves, remove pane (shortcut) works |
 | A17 | Share Space / Open Shared Space | Exported file reopens as the same tabs |

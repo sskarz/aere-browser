@@ -847,8 +847,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     // MARK: Peek
 
     /// Opens `url` in a Peek card on the current Space's profile (replacing any open Peek).
-    func showPeek(_ url: URL, from itemID: UUID? = nil) {
-        guard let profile = currentProfile else { return }
+    @discardableResult
+    func showPeek(_ url: URL, from itemID: UUID? = nil) -> Bool {
+        guard let profile = currentProfile else { return false }
         commandBar.dismiss()
         // (M14 Capture QA) A region picker over the page under the Peek would veil and capture a page the Peek hides.
         cancelCapture()
@@ -873,6 +874,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         updatePageAIControls()
         updatePageMenu()  // (QA) a Peek is a page: the page items are enabled while it is open, even over an Easel
         if let content = tab.contentView { window?.makeFirstResponder(content) }
+        return true
     }
 
     /// "Expand to Tab": the Peek's live web view becomes a Today tab right after the page it came from.
@@ -1249,6 +1251,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     }
 
     func workspace(_ workspace: Workspace, peek url: URL, from itemID: UUID) {
+        showPeek(url, from: itemID)
+    }
+
+    func workspace(_ workspace: Workspace, peekPinnedLink url: URL, from itemID: UUID) -> Bool {
         showPeek(url, from: itemID)
     }
 
@@ -3115,6 +3121,14 @@ extension BrowserWindowController: BrowserShortcutHandling {
             // ⌘9 is always the last tab, like Safari.
             let index = number == 9 ? order.count - 1 : number - 1
             if order.indices.contains(index) { selectTab(id: order[index].id) }
+        case .selectSpace(let number):
+            // (2026-12-13) ⌃1–⌃8: the Nth Space of the sidebar's Space dots; ⌃9 is always the last Space (like ⌘9).
+            // The same path as a click on a dot (the slide, the live page preview, Reduce Motion). A number past the
+            // last Space, or the Space already shown, does nothing (no beep: the key is still taken).
+            let spaces = workspace.visibleSpaces
+            let index = number == 9 ? spaces.count - 1 : number - 1
+            guard spaces.indices.contains(index), spaces[index].id != currentSpaceID else { return true }
+            switchToSpace(spaces[index].id, animated: true)
         }
         return true
     }

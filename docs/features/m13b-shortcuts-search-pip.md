@@ -74,6 +74,7 @@ Only overrides are stored. A shortcut set back to its defaults removes its entry
 **`BrowserShortcut`**
 - Gained `copyURL`, `newWindow` (⌘N) and `closeWindow` (⇧⌘W). Before this, the last two lived only on the File menu; now they can be rebound and conflict-checked like the rest.
 - `BrowserShortcut.all` lists every shortcut in editor order, in 5 sections (Tabs and Windows, Select a Tab, Page, Find and Zoom, Sidebar and Split View).
+  - (2026-12-13) A sixth section, Switch to a Space: `selectSpace(1…9)`, ⌃1–⌃9 (⌃9 = last Space), also View ▸ Switch to Space. Rows whose key macOS's Mission Control takes ("Switch to Desktop N", when on) show a note under them saying so and where to turn it off (`MacSystemShortcuts`). See `space-keys-archive-pinned-peek.md`.
 - Each shortcut has an id, a title, a `menuTitle` and `defaultCombos`. Zoom In is ⌘= or ⇧⌘=. Next Tab is ⌥⌘↓ or ⌃⇥. Previous Tab is ⌥⌘↑ or ⌃⇧⇥.
 
 **`ShortcutBindings`** (`ShortcutBindings.swift`; owned by `AereSettings.shortcuts`, one per defaults suite)
