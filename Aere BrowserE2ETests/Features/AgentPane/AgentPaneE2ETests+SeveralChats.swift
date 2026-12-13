@@ -416,7 +416,11 @@ extension AgentPaneE2ETests {
         paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)  // an empty chat ends
         let gone = await waitUntil(timeout: 10) { !FileManager.default.fileExists(atPath: copy.path) }
         XCTAssertTrue(gone, "the unused copy went")
-        XCTAssertFalse(try git(["branch", "--list", branch], in: project).contains(branch), "its branch too")
+        // The branch goes right after the folder (`git worktree remove`, then `git branch -d`): wait for it too.
+        let branchGone = await waitUntil(timeout: 10) {
+            !((try? self.git(["branch", "--list", branch], in: project))?.contains(branch) ?? true)
+        }
+        XCTAssertTrue(branchGone, "its branch too")
 
         // A copy with uncommitted changes is kept when the person says so.
         _ = await waitUntil(timeout: 3) { pane.chooserButtons.contains { $0.choice.kind == .claude } }
