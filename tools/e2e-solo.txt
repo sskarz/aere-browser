@@ -1,0 +1,11 @@
+# Tests that need the pointer, the key window or full screen to themselves. With tools/e2e.sh --workers 2 or 3
+# they are skipped in the parallel pass and run afterwards on one worker (same build). One per line:
+# <Class>/<testMethod>, or a whole <Class>. Measured on the Mac mini 2026-12-12: each of these failed with 2 or
+# 3 workers (another host moved the shared pointer or took the screen) and passed alone.
+MediaE2ETests/testMiniplayerGestureModeMinimizeAndButtons
+MediaE2ETests/testMiniplayerPointerHidesOverThePanelLikeArc
+MediaE2ETests/testMiniplayerQAAWindowAboveThePanelKeepsItsOwnGestures
+MediaE2ETests/testMiniplayerQAVideoElementChangesWhilePresented
+MediaE2ETests/testMiniplayerScribbleHoverHUDAndPlaybackControls
+MediaE2ETests/testVideoFullscreenStaysInFullscreen
+ListenToPageE2ETests/testQAReaderCardOnAnotherTabReopenAndPlayerFollowsTheCard

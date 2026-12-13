@@ -237,6 +237,33 @@ echo "==> E2E slot '$name': bundle id $bundle_id, derived data $dd"
 echo "    tests: ${(j: :)${(@M)args:#-only-testing*}}"
 echo "    log: $log"
 
+# --workers: tests that need the pointer, the key window or full screen to themselves (tools/e2e-solo.txt) are
+# skipped in the parallel pass and run afterwards on one worker, on the same build.
+solo=()
+if (( workers > 1 )); then
+  only_values=()
+  next_is_value=0
+  for a in "${args[@]}"; do
+    if (( next_is_value )); then only_values+=("$a"); next_is_value=0; continue; fi
+    case "$a" in
+      -only-testing) next_is_value=1 ;;
+      -only-testing:*) only_values+=("${a#-only-testing:}") ;;
+    esac
+  done
+  for id in ${(f)"$(sed -e 's/#.*//' -e 's/[[:space:]]*$//' "$ROOT/tools/e2e-solo.txt" 2>/dev/null)"}; do
+    [[ -z "$id" ]] && continue
+    full="Aere BrowserE2ETests/$id"
+    for v in "${only_values[@]}"; do
+      if [[ "$full" == "$v" || "$full" == "$v/"* ]]; then solo+=("$id"); break; fi
+    done
+  done
+  # A run of nothing but solo tests just runs them, on one pass.
+  only_solo=1
+  for v in "${only_values[@]}"; do (( ${solo[(Ie)${v#Aere BrowserE2ETests/}]} )) || { only_solo=0; break; }; done
+  (( only_solo )) && solo=()
+  for id in "${solo[@]}"; do args+=("-skip-testing:Aere BrowserE2ETests/$id"); done
+fi
+
 action=test
 (( build_only )) && action=build-for-testing
 (( no_build )) && action=test-without-building
@@ -270,13 +297,39 @@ cmd=(xcodebuild $action
 # downloads a model or shows a prompt; it skips when the model isn't available. Invented text only; M16-METRIC lines.
 (( real_ai )) && export TEST_RUNNER_AERE_REAL_AI=1 && echo "    real AI: ON (TEST_RUNNER_AERE_REAL_AI=1; Apple's on-device model on this Mac, invented text only)"
 
-if (( verbose )); then
-  "${cmd[@]}" 2>&1 | tee "$log"
-  rc=${pipestatus[1]}
-else
-  # Show failures and the final verdict as they happen, not the whole log.
-  "${cmd[@]}" 2>&1 | tee "$log" | grep --line-buffered -E 'REAL-IMPORT |M16-METRIC |\.swift:[0-9]+(:[0-9]+)?: error: |^error: |^xcodebuild: error|Test Case .* failed|^\*\* (TEST|BUILD) |^Testing failed|^Test session results' 
-  rc=${pipestatus[1]}
+# run_xcodebuild <log> <command...>: sets rc to xcodebuild's exit status.
+run_xcodebuild() {
+  local out="$1"; shift
+  if (( verbose )); then
+    "$@" 2>&1 | tee "$out"
+    rc=${pipestatus[1]}
+  else
+    # Show failures and the final verdict as they happen, not the whole log.
+    "$@" 2>&1 | tee "$out" | grep --line-buffered -E 'REAL-IMPORT |M16-METRIC |\.swift:[0-9]+(:[0-9]+)?: error: |^error: |^xcodebuild: error|Test Case .* failed|^\*\* (TEST|BUILD) |^Testing failed|^Test session results'
+    rc=${pipestatus[1]}
+  fi
+}
+
+run_xcodebuild "$log" "${cmd[@]}"
+results=("$result")
+
+if (( ${#solo} )) && grep -qE '^\*\* TEST (SUCCEEDED|FAILED) \*\*' "$log"; then
+  main_rc=$rc
+  solo_result="$dd/Logs/e2e/e2e-$stamp-solo.xcresult"
+  solo_log="$dd/Logs/e2e/e2e-$stamp-solo.log"
+  echo "==> ${#solo} tests that need the pointer or the screen to themselves, on one worker (tools/e2e-solo.txt)"
+  solo_cmd=(xcodebuild test-without-building
+    -skipPackagePluginValidation
+    -project "Aere Browser.xcodeproj"
+    -scheme "Aere Browser"
+    -destination "platform=macOS"
+    -derivedDataPath "$dd"
+    -resultBundlePath "$solo_result"
+    "AERE_BUNDLE_SUFFIX=$suffix")
+  for id in "${solo[@]}"; do solo_cmd+=("-only-testing:Aere BrowserE2ETests/$id"); done
+  run_xcodebuild "$solo_log" "${solo_cmd[@]}"
+  (( main_rc != 0 )) && rc=$main_rc
+  results+=("$solo_result")
 fi
 
 elapsed=$SECONDS
@@ -298,6 +351,8 @@ if (( build_only )); then
                 || echo "    build failed; see $log"
   exit $rc
 fi
+for result in "${results[@]}"; do
+(( ${#results} > 1 )) && echo "    ${result:t}:"
 if [[ -d "$result" ]]; then
   xcrun xcresulttool get test-results summary --path "$result" --compact 2>/dev/null | /usr/bin/python3 -I -c '
 import json, sys
@@ -357,6 +412,7 @@ for t, n in sorted(tests, reverse=True)[:10]:
 else
   echo "    no result bundle (the build probably failed; see $log)"
 fi
+done
 
 # cfprefsd writes a test session's emptied defaults suite back as an empty plist after the session deleted it
 # (#185); the harness removes those older than 2 min at each class start, so the last ones of a run stay behind.

@@ -12,6 +12,7 @@ How a class is picked (the full suite still runs before every release):
   - a changed test file picks the classes it declares or extends;
   - a changed app or AgentKit file picks every class whose test files name a type the file declares or
     extends, and every class named after the file's feature folder (Features/Notes -> NotesE2ETests);
+    agent plumbing (Aere AgentKit, Aere Browser/Agents) that names nothing a test uses picks the Agent* classes;
   - shared plumbing (project, scheme, Info.plist, entitlements, build identity, the test harness, tools/e2e.sh)
     and any app file that maps to no class at all pick ALL, so a change never runs zero tests by accident;
   - types most classes touch (the window controller, the store) don't select by themselves;
@@ -118,6 +119,11 @@ def main():
             continue
         if f.startswith(TEST_DIR):
             classes = file_classes.get(f) or {c for c in TEST_CLASS.findall(read(f)) if c in all_classes}
+            if not classes:
+                # Foo+Bar.swift holds Foo's tests even when it only declares helpers.
+                m = re.match(r"([A-Za-z0-9_]+E2ETests)\+", os.path.basename(f))
+                if m and m.group(1) in all_classes:
+                    classes = {m.group(1)}
             if not classes and not f.endswith(".swift"):
                 # A fixture (page, script, hostile agent) belongs to the classes in its folder.
                 folder = os.path.dirname(f) + "/"
@@ -153,6 +159,9 @@ def main():
             if "Features" in parts and parts.index("Features") + 1 < len(parts) - 1:
                 area = parts[parts.index("Features") + 1].lower()
                 hits |= {c for c in all_classes if c.lower().startswith(area)}
+            if not hits and (f.startswith("Aere AgentKit/") or f.startswith("Aere Browser/Agents/")):
+                # Agent plumbing (harness clients, the driver, the bridge) is exercised by the Agent* classes.
+                hits = {c for c in all_classes if c.startswith("Agent")}
             if not hits:
                 return need_all(f"{f} maps to no test class")
             pick(hits, f"app file {f}")
