@@ -55,6 +55,13 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: path)[.modificationDate] as? Date, written, "unchanged: not rewritten")
         XCTAssertTrue(ProjectSkill.text.hasPrefix("---\nname: aere-projects\n"))
         XCTAssertFalse(ProjectSkill.text.contains("AERE_CLIENT_TOKEN"))
+        // (Coordinator delegation) The skill loads for any request in a project chat and says to split the work.
+        XCTAssertTrue(ProjectSkill.text.contains("Use for every request in an Aere project chat"))
+        XCTAssertTrue(ProjectSkill.text.contains("**Split the work.**"))
+        XCTAssertFalse(ProjectSkill.text.contains("start few threads"))
+        XCTAssertNil(ProjectMCPTools.roleInstructions(for: nil), "no role outside a project")
+        XCTAssertEqual(AgentMCPServer.instructions(for: nil), AgentMCPServer.instructions)
+        XCTAssertFalse(ProjectMCPTools.threadRole.contains("start_thread"))
         // (Agents redesign PR 4) Copilot CLI reads ~/.copilot/skills.
         XCTAssertEqual(ProjectSkill.install(for: .copilot, home: home), home.appendingPathComponent(".copilot/skills/aere-projects/SKILL.md").path)
         XCTAssertNotNil(ProjectSkill.install(for: .antigravity, home: home))
