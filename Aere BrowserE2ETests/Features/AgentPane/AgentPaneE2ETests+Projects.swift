@@ -393,6 +393,7 @@ extension AgentPaneE2ETests {
         let project = controller.createProject(ProjectSheetResult(name: "Mode app", icon: .stamp(.bolt, .ochre),
                                                                   folders: [paneFolder(git, ownCopy: false)], coordinator: nil))
         remember(project.id)
+        controller.agentPaneController.threadBoxRequested = true  // (PR 4) the page is the coordinator; + asks for a thread
         _ = try await paneOpenChat(rig, in: controller, window: window)
         let panes = controller.agentPaneController
         XCTAssertEqual(panes.chat?.workplace.mode, .sameFolder)
@@ -406,6 +407,7 @@ extension AgentPaneE2ETests {
 
         // And back: a new chat box works right in the folder again.
         AereProjects.edit(project.id) { $0.folders[0].mode = .inPlace }
+        panes.threadBoxRequested = true  // (PR 4) a new thread box, not the coordinator page
         paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
         let inPlace = await waitUntil(timeout: 10) { panes.chat?.isNewChat == true && panes.chat?.workplace.mode == .sameFolder }
         XCTAssertTrue(inPlace, "\(String(describing: panes.chat?.workplace.mode))")
@@ -423,6 +425,7 @@ extension AgentPaneE2ETests {
         let project = controller.createProject(ProjectSheetResult(name: "Handed bench", icon: .stamp(.flag, .red),
                                                                   folders: [paneFolder(git), paneFolder(plain)], coordinator: nil))
         remember(project.id)
+        controller.agentPaneController.threadBoxRequested = true  // (PR 4) the page is the coordinator; + asks for a thread
         _ = try await paneOpenChat(rig, in: controller, window: window)
         let panes = controller.agentPaneController
         let source = try XCTUnwrap(panes.chat)
@@ -465,6 +468,7 @@ extension AgentPaneE2ETests {
         let project = controller.createProject(ProjectSheetResult(name: "Switch bench", icon: .stamp(.leaf, .moss),
                                                                   folders: [paneFolder(git), paneFolder(plain)], coordinator: nil))
         remember(project.id)
+        controller.agentPaneController.threadBoxRequested = true  // (PR 4) the page is the coordinator; + asks for a thread
         _ = try await paneOpenChat(rig, in: controller, window: window)
         let panes = controller.agentPaneController
         let old = try XCTUnwrap(panes.chat)

@@ -66,6 +66,7 @@ extension AgentPaneE2ETests {
         let projectSpace = controller.currentSpace
         paneMakeProject(controller, projectSpace.id, folder: folder)
         let panes = controller.agentPaneController
+        panes.threadBoxRequested = true  // (PR 4) the page is the coordinator; + asks for a thread
         XCTAssertTrue(panePressShortcut(in: window))
         _ = try paneView(controller)
         let started = await waitUntil(timeout: 5) { panes.chat?.isNewChat == true && panes.chat?.phase == .ready }
