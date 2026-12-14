@@ -446,18 +446,22 @@ final class WebKitTab: NSObject, BrowserTabHandle {
 
     /// Web views of gone tabs that WebKit is still taking out of element fullscreen, kept until it has.
     private static var webViewsLeavingFullscreen: [ObjectIdentifier: NSKeyValueObservation] = [:]
+    /// Gone pages that are out of fullscreen while macOS still moves back from the full-screen Space.
+    private static var settlingFullscreenExits = 0
 
     /// How long a gone tab's page may take to leave fullscreen before it is removed anyway (the exit animation
-    /// takes about half a second).
+    /// takes about half a second), and how long after that macOS may take to come back to the browser's Space.
     static var fullscreenExitTimeout: TimeInterval = 3
+    static var fullscreenSpaceReturnTimeout: TimeInterval = 2
 
-    /// Whether a gone tab's page is still leaving element fullscreen: until it has, macOS is still on (or moving
-    /// back from) the full-screen window's Space, and the browser window is not "away from the screen".
-    static var isClosedPageLeavingFullscreen: Bool { !webViewsLeavingFullscreen.isEmpty }
+    /// Whether a gone tab's page is still leaving element fullscreen, or macOS is still coming back from its Space:
+    /// until then the browser window is not "away from the screen" (else the next tab's video would pop into the
+    /// miniplayer for a moment).
+    static var isClosedPageLeavingFullscreen: Bool { !webViewsLeavingFullscreen.isEmpty || settlingFullscreenExits > 0 }
 
     /// Waits for `webView` (already silenced, cut off from its tab, `closeAllMediaPresentations` sent) to be out of
     /// element fullscreen, then takes it out of the card and closes its page. `simulated`: a test's forced fullscreen
-    /// (the real web view never left the card), which only the timeout ends.
+    /// (the real web view never entered WebKit's window), which only the timeout ends.
     private static func finishTeardownAfterLeavingFullscreen(_ webView: WKWebView, closingPage: Bool, simulated: Bool) {
         let key = ObjectIdentifier(webView)
         guard webViewsLeavingFullscreen[key] == nil else { return }
@@ -465,22 +469,48 @@ final class WebKitTab: NSObject, BrowserTabHandle {
             guard let observation = webViewsLeavingFullscreen.removeValue(forKey: key) else { return }
             observation.invalidate()
             webView.removeFromSuperview()
+            webView.isHidden = false
             if closingPage { closePage(of: webView) }
-            // The browser window re-reads its place on the screen (it may now really be away).
-            NotificationCenter.default.post(name: elementFullscreenDidChange, object: nil)
+            waitForSpaceReturn()
+        }
+        // On the next turn: WebKit may report the state before it has put the web view back in place of its
+        // placeholder in the card. Hidden at once, so the gone page never shows over the next tab meanwhile.
+        let finishSoon: @MainActor () -> Void = {
+            webView.isHidden = true
+            DispatchQueue.main.async { MainActor.assumeIsolated { finish() } }
         }
         webViewsLeavingFullscreen[key] = webView.observe(\.fullscreenState, options: [.new]) { webView, _ in
-            // On the next turn: WebKit may report the state before it has put the web view back in the card.
             MainActor.assumeIsolated {
-                guard webView.fullscreenState == .notInFullscreen else { return }
-                DispatchQueue.main.async { MainActor.assumeIsolated { finish() } }
+                if webView.fullscreenState == .notInFullscreen { finishSoon() }
             }
         }
-        // Already out (WebKit finished before the observation started).
-        if !simulated, webView.fullscreenState == .notInFullscreen { return finish() }
-        // `finish` keeps the web view alive until the page is out (or the timeout).
+        // Already out (WebKit's close can end fullscreen at once).
+        if !simulated, webView.fullscreenState == .notInFullscreen { return finishSoon() }
         DispatchQueue.main.asyncAfter(deadline: .now() + fullscreenExitTimeout) {
             MainActor.assumeIsolated { finish() }
+        }
+    }
+
+    /// Keeps `isClosedPageLeavingFullscreen` until macOS has switched back from the full-screen Space (or a short
+    /// timeout), then lets browser windows re-read their place on the screen.
+    private static func waitForSpaceReturn() {
+        settlingFullscreenExits += 1
+        var token: NSObjectProtocol?
+        var settled = false
+        let settle: @MainActor () -> Void = {
+            guard !settled else { return }
+            settled = true
+            if let token { NSWorkspace.shared.notificationCenter.removeObserver(token) }
+            settlingFullscreenExits -= 1
+            NotificationCenter.default.post(name: elementFullscreenDidChange, object: nil)
+        }
+        token = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { settle() }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + fullscreenSpaceReturnTimeout) {
+            MainActor.assumeIsolated { settle() }
         }
     }
 
