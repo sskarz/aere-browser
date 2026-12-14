@@ -172,11 +172,14 @@ protocol AgentAuditReading: AnyObject {
 /// A coding agent Aere can be added to (one-click setup in Settings ▸ Agents ▸ Connect).
 nonisolated enum AgentConnectTarget: String, Codable, Sendable, CaseIterable {
     /// `geminiCLI` stays for decoding and for files written before Antigravity replaced it; it is no longer listed.
-    case claudeCode, codex, geminiCLI, antigravity, cursor
+    /// (Agents redesign PR 1) Cursor is gone. Nothing decodes a target from storage (a Connect key keeps its target as a
+    /// plain string), so a key Aere once wrote into `~/.cursor/mcp.json` stays a harmless, known client: Aere never
+    /// writes, reads or lists Cursor's files again, and that client still meets the consent card like any other.
+    case claudeCode, codex, geminiCLI, antigravity
 
     /// (Antigravity, beta 21) The agents Settings lists. Gemini CLI is deprecated (Google moved it to Antigravity), so it
     /// isn't offered any more; Antigravity takes its place.
-    static var allCases: [AgentConnectTarget] { [.claudeCode, .codex, .antigravity, .cursor] }
+    static var allCases: [AgentConnectTarget] { [.claudeCode, .codex, .antigravity] }
 
     /// The roster's name (`AereAgent`), so every list says the same; Gemini CLI is only in old files.
     var displayName: String {
@@ -217,14 +220,4 @@ protocol AgentConnecting: AnyObject {
     /// Whether Aere's skill (and its `aere` wrapper) is already in `target`'s skills folder. Settings ▸ Agents installs it
     /// by itself for a connected agent that lacks it, so nobody has to press "Install skill".
     func hasSkill(for target: AgentConnectTarget) async -> Bool
-}
-
-extension AgentConnectTarget {
-    /// The agent has a skills folder Aere writes its skill to (Claude Code, Codex, Antigravity).
-    var takesSkill: Bool {
-        switch self {
-        case .claudeCode, .codex, .geminiCLI, .antigravity: true
-        case .cursor: false
-        }
-    }
 }

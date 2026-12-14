@@ -15,6 +15,8 @@ import Foundation
 @MainActor
 enum AgentsLayout {
     static let inset: CGFloat = 28
+    /// A section's load older than this is read again when the page is shown (the many settings notifications reuse it).
+    static var staleAfter: TimeInterval = 30
 
     static func wrap(_ label: NSTextField) {
         label.lineBreakMode = .byWordWrapping

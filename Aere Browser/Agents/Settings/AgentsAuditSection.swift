@@ -93,7 +93,7 @@ final class AgentsAuditSection: AgentsSectionView {
 
     override func refresh() {
         guard agentsOn, window != nil, source != nil else { render(); return }
-        if hasLoaded, let loadedAt, Date().timeIntervalSince(loadedAt) < AgentsInstalledSection.staleAfter { return }
+        if hasLoaded, let loadedAt, Date().timeIntervalSince(loadedAt) < AgentsLayout.staleAfter { return }
         reload()
     }
 

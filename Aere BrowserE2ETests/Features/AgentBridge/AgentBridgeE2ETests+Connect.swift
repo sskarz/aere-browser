@@ -112,10 +112,10 @@ extension AgentBridgeE2ETests {
     /// No trailing comma: the previous member gets one, a comment after it stays with it.
     func testConnectJSONAddsCommaAfterLastMemberWithComment() async throws {
         let home = try connectTempHome()
-        try connectWrite(home, ".cursor/mcp.json",
+        try connectWrite(home, ".gemini/settings.json",
                          "{\n    \"mcpServers\": {\n        \"a\": { \"command\": \"a\" } // the a server\n    }\n}\n")
-        _ = try await connectApply(connectConnector(home), .cursor)
-        let result = try connectRead(home, ".cursor/mcp.json")
+        _ = try await connectApply(connectConnector(home), .geminiCLI)
+        let result = try connectRead(home, ".gemini/settings.json")
         XCTAssertTrue(result.contains("\"a\": { \"command\": \"a\" }, // the a server\n"), result)
         XCTAssertTrue(result.contains("        \"aere\": {\n            \"command\""), "four-space indentation:\n\(result)")
         XCTAssertEqual(try connectEntry(result).command, Self.connectHelper)
@@ -124,9 +124,9 @@ extension AgentBridgeE2ETests {
     func testConnectJSONKeepsCRLFBOMAndUnicode() async throws {
         let home = try connectTempHome()
         let original = "\u{FEFF}{\r\n  \"note\": \"caf\u{E9} \u{1F600}\",\r\n  \"mcpServers\": {}\r\n}\r\n"
-        try connectWrite(home, ".cursor/mcp.json", original)
-        _ = try await connectApply(connectConnector(home), .cursor)
-        let data = try Data(contentsOf: home.appendingPathComponent(".cursor/mcp.json"))
+        try connectWrite(home, ".gemini/settings.json", original)
+        _ = try await connectApply(connectConnector(home), .geminiCLI)
+        let data = try Data(contentsOf: home.appendingPathComponent(".gemini/settings.json"))
         XCTAssertEqual(Array(data.prefix(3)), [0xEF, 0xBB, 0xBF], "BOM kept")
         let result = String(decoding: data, as: UTF8.self)
         XCTAssertTrue(result.contains("caf\u{E9} \u{1F600}"))
@@ -156,12 +156,12 @@ extension AgentBridgeE2ETests {
     func testConnectAlreadyConnectedIsANoOp() async throws {
         let home = try connectTempHome()
         let connector = connectConnector(home)
-        _ = try await connectApply(connector, .cursor)
-        let file = home.appendingPathComponent(".cursor/mcp.json")
+        _ = try await connectApply(connector, .geminiCLI)
+        let file = home.appendingPathComponent(".gemini/settings.json")
         let past = Date(timeIntervalSince1970: 1_700_000_000)
         try FileManager.default.setAttributes([.modificationDate: past], ofItemAtPath: file.path)
         let before = try Data(contentsOf: file)
-        let preview = try await connector.preview(.cursor)
+        let preview = try await connector.preview(.geminiCLI)
         XCTAssertTrue(preview.isAlreadyConnected)
         try await connector.apply(preview)
         XCTAssertEqual(try Data(contentsOf: file), before)
@@ -189,17 +189,17 @@ extension AgentBridgeE2ETests {
         ]
         let connector = connectConnector(home)
         for (text, name) in cases {
-            let url = try connectWrite(home, ".cursor/mcp.json", text)
-            await connectExpectError(.invalidArguments) { _ = try await connector.preview(.cursor) }
+            let url = try connectWrite(home, ".gemini/settings.json", text)
+            await connectExpectError(.invalidArguments) { _ = try await connector.preview(.geminiCLI) }
             await connectExpectError(.invalidArguments) { try await connector.apply(AgentConnectPreview(
-                target: .cursor, filePath: url.path, command: nil, changeText: "", isAlreadyConnected: false)) }
-            XCTAssertEqual(try connectRead(home, ".cursor/mcp.json"), text, "untouched: \(name)")
+                target: .geminiCLI, filePath: url.path, command: nil, changeText: "", isAlreadyConnected: false)) }
+            XCTAssertEqual(try connectRead(home, ".gemini/settings.json"), text, "untouched: \(name)")
             XCTAssertFalse(FileManager.default.fileExists(atPath: url.path + ".aere-backup"), name)
         }
         let error = try await { () async throws -> AgentError? in
-            do { _ = try await connector.preview(.cursor); return nil } catch let error as AgentError { return error }
+            do { _ = try await connector.preview(.geminiCLI); return nil } catch let error as AgentError { return error }
         }()
-        XCTAssertTrue(error?.message.contains("mcp.json") ?? false, "the sentence names the file")
+        XCTAssertTrue(error?.message.contains("settings.json") ?? false, "the sentence names the file")
     }
 
     /// A missing file and folder are created, 0700 folders / 0600 file.
@@ -224,14 +224,14 @@ extension AgentBridgeE2ETests {
     /// An existing file keeps its permissions; a symlinked config is written through and stays a link.
     func testConnectKeepsPermissionsAndWritesThroughSymlink() async throws {
         let home = try connectTempHome()
-        let real = try connectWrite(home, "dotfiles/cursor-mcp.json", "{ \"mcpServers\": {} }\n")
+        let real = try connectWrite(home, "dotfiles/gemini-settings.json", "{ \"mcpServers\": {} }\n")
         try FileManager.default.setAttributes([.posixPermissions: 0o640], ofItemAtPath: real.path)
-        try FileManager.default.createDirectory(at: home.appendingPathComponent(".cursor"), withIntermediateDirectories: true)
-        let link = home.appendingPathComponent(".cursor/mcp.json")
-        try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: "../dotfiles/cursor-mcp.json")
-        _ = try await connectApply(connectConnector(home), .cursor)
-        XCTAssertEqual((try FileManager.default.destinationOfSymbolicLink(atPath: link.path)), "../dotfiles/cursor-mcp.json")
-        XCTAssertEqual(try connectEntry(try connectRead(home, "dotfiles/cursor-mcp.json")).command, Self.connectHelper)
+        try FileManager.default.createDirectory(at: home.appendingPathComponent(".gemini"), withIntermediateDirectories: true)
+        let link = home.appendingPathComponent(".gemini/settings.json")
+        try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: "../dotfiles/gemini-settings.json")
+        _ = try await connectApply(connectConnector(home), .geminiCLI)
+        XCTAssertEqual((try FileManager.default.destinationOfSymbolicLink(atPath: link.path)), "../dotfiles/gemini-settings.json")
+        XCTAssertEqual(try connectEntry(try connectRead(home, "dotfiles/gemini-settings.json")).command, Self.connectHelper)
         XCTAssertEqual(try connectPermissions(real), 0o640)
         XCTAssertTrue(FileManager.default.fileExists(atPath: real.path + ".aere-backup"), "backup sits next to the real file")
     }
@@ -268,14 +268,14 @@ extension AgentBridgeE2ETests {
     /// A file that changes between preview and apply is refused; so is applying without a preview.
     func testConnectRefusesAFileChangedSincePreview() async throws {
         let home = try connectTempHome()
-        let file = try connectWrite(home, ".cursor/mcp.json", "{ \"a\": 1 }\n")
+        let file = try connectWrite(home, ".gemini/settings.json", "{ \"a\": 1 }\n")
         let connector = connectConnector(home)
-        let preview = try await connector.preview(.cursor)
+        let preview = try await connector.preview(.geminiCLI)
         try Data("{ \"a\": 2 }\n".utf8).write(to: file)
         await connectExpectError(.invalidArguments) { try await connector.apply(preview) }
-        XCTAssertEqual(try connectRead(home, ".cursor/mcp.json"), "{ \"a\": 2 }\n")
+        XCTAssertEqual(try connectRead(home, ".gemini/settings.json"), "{ \"a\": 2 }\n")
         // A fresh preview works; a second apply of the same preview (a double click) is a quiet no-op.
-        let again = try await connector.preview(.cursor)
+        let again = try await connector.preview(.geminiCLI)
         try await connector.apply(again)
         try await connector.apply(again)
         // A file created after a "missing" preview is refused too.
@@ -290,14 +290,15 @@ extension AgentBridgeE2ETests {
         let helper = "/Users/a b/Aere \"Dev\" \\ caf\u{E9}/Aere Browser Dev.app/Contents/Helpers/aere"
         let home = try connectTempHome()
         let connector = connectConnector(home, helper: helper)
-        _ = try await connectApply(connector, .cursor)
-        let entry = try connectEntry(try connectRead(home, ".cursor/mcp.json"))
+        _ = try await connectApply(connector, .geminiCLI)
+        let entry = try connectEntry(try connectRead(home, ".gemini/settings.json"))
         XCTAssertEqual(entry.command, helper)
         _ = try await connectApply(connector, .codex)
         let toml = try connectRead(home, ".codex/config.toml")
         XCTAssertTrue(toml.contains("command = \"/Users/a b/Aere \\\"Dev\\\" \\\\ caf\u{E9}/Aere Browser Dev.app/Contents/Helpers/aere\""), toml)
         let statuses = await connector.targets()
-        XCTAssertTrue(statuses.first { $0.target == .cursor }?.isConnected ?? false)
+        let geminiPreview = try await connector.preview(.geminiCLI)
+        XCTAssertTrue(geminiPreview.isAlreadyConnected)
         XCTAssertTrue(statuses.first { $0.target == .codex }?.isConnected ?? false, "TOML escapes parse back")
     }
 
@@ -446,7 +447,6 @@ extension AgentBridgeE2ETests {
         XCTAssertTrue(status(.claudeCode).isInstalled && status(.claudeCode).isConnected)
         XCTAssertTrue(status(.codex).isInstalled && !status(.codex).isConnected)
         XCTAssertTrue(status(.antigravity).isInstalled && !status(.antigravity).isConnected, "another command isn't connected")
-        XCTAssertFalse(status(.cursor).isInstalled)
         XCTAssertFalse(statuses.contains { $0.target == .geminiCLI }, "Gemini CLI is no longer listed")
         _ = try await connectApply(connector, .antigravity)
         statuses = await connector.targets()
@@ -475,17 +475,18 @@ extension AgentBridgeE2ETests {
     func testConnectConcurrentApplies() async throws {
         let home = try connectTempHome()
         let connector = connectConnector(home)
-        try connectWrite(home, ".cursor/mcp.json", "{ \"mcpServers\": { \"z\": {} } }\n")
-        async let a = connectApply(connector, .cursor)
+        try connectWrite(home, ".gemini/settings.json", "{ \"mcpServers\": { \"z\": {} } }\n")
         async let b = connectApply(connector, .codex)
         async let c = connectApply(connector, .geminiCLI)
         async let d = connectApply(connector, .antigravity)
-        _ = try await (a, b, c, d)
+        _ = try await (b, c, d)
         let statuses = await connector.targets()
-        for target in [AgentConnectTarget.cursor, .codex, .antigravity] {
+        for target in [AgentConnectTarget.codex, .antigravity] {
             XCTAssertTrue(statuses.first { $0.target == target }?.isConnected ?? false, "\(target)")
         }
-        XCTAssertTrue(try connectRead(home, ".cursor/mcp.json").contains("\"z\": {}"))
+        let geminiPreview = try await connector.preview(.geminiCLI)
+        XCTAssertTrue(geminiPreview.isAlreadyConnected, "geminiCLI")
+        XCTAssertTrue(try connectRead(home, ".gemini/settings.json").contains("\"z\": {}"))
     }
 
     func testConnectInstallSkill() async throws {
@@ -529,7 +530,6 @@ extension AgentBridgeE2ETests {
         try connectWrite(home, ".claude/skills/other/SKILL.md", "mine")
         _ = try await connector.installSkill(for: .claudeCode)
         XCTAssertEqual(try connectRead(home, ".claude/skills/other/SKILL.md"), "mine")
-        await connectExpectError(.unsupported) { _ = try await connector.installSkill(for: .cursor) }
     }
 
     /// Under the test host the default connector lives in the session's storage, with no Claude CLI.
@@ -545,9 +545,9 @@ extension AgentBridgeE2ETests {
         XCTAssertFalse(connector.home.standardizedFileURL.path.hasPrefix(real + "/.claude"))
         // It works end to end inside that folder, then removes it.
         addTeardownBlock { try? FileManager.default.removeItem(at: connector.home) }
-        let preview = try await connectApply(connector, .cursor)
+        let preview = try await connectApply(connector, .geminiCLI)
         XCTAssertTrue(preview.filePath?.hasPrefix(storage) ?? false)
-        let after = try await connector.preview(.cursor)
+        let after = try await connector.preview(.geminiCLI)
         XCTAssertTrue(after.isAlreadyConnected)
     }
 }

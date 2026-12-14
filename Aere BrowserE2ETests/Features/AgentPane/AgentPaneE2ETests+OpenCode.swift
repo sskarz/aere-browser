@@ -52,18 +52,16 @@ extension AgentPaneE2ETests {
     /// isn't connected for browsing outside Aere.
     func testOpenCodeIsInEveryAgentList() {
         XCTAssertEqual(AgentPaneAgentKind.allCases, [.claude, .codex, .antigravity, .copilot, .opencode])
-        XCTAssertEqual(AereAgent.allCases, [.claudeCode, .codex, .antigravity, .copilot, .opencode, .cursor])
+        XCTAssertEqual(AereAgent.allCases, [.claudeCode, .codex, .antigravity, .copilot, .opencode])
         XCTAssertEqual(AereAgent(kind: .opencode), .opencode)
         XCTAssertEqual(AereAgent.opencode.displayName, "OpenCode")
         XCTAssertEqual(AgentPaneLauncher.displayNames[.opencode], "OpenCode")
         XCTAssertEqual(AereAgent.opencode.words.first, "opencode")
-        XCTAssertNil(AereAgent.opencode.chatLimitation)
         XCTAssertNotNil(AereAgent.opencode.browseLimitation)
         XCTAssertNil(AereAgent.opencode.connectTarget)
         XCTAssertEqual(AereAgent.opencode.logo, .opencode)
         XCTAssertEqual(AgentBrandLogo.forAgent("OpenCode"), .opencode)
         XCTAssertTrue(AgentDetector.programNames.contains("opencode"))
-        XCTAssertEqual(AgentsInstalledSection.displayNames["opencode"], "OpenCode")
         XCTAssertEqual(ProjectSkill.relativeFolder(for: .opencode), ".config/opencode/skills/aere-projects",
                        "OpenCode's own global skills folder")
         XCTAssertEqual(try JSONDecoder().decode(AgentPaneAgentKind.self, from: Data(#""opencode""#.utf8)), .opencode)

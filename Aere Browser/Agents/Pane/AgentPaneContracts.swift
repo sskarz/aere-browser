@@ -81,12 +81,16 @@ protocol AgentPaneLaunching: AnyObject {
     /// Aere's MCP server entry for a chat whose session is `sessionID`: the embedded `aere` helper with that chat's
     /// key (`AgentPaneSessionKeying.issueKey`) in `AERE_CLIENT_TOKEN`.
     func mcpServer(for sessionID: AgentSessionID) throws -> AgentChatMCPServer
+    /// (Agents redesign, PR 1) Forgets the cached detection (a default does nothing).
+    func forgetDetection()
 }
 
 extension AgentPaneLaunching {
     func setUp(_ kind: AgentPaneAgentKind, progress: @escaping @MainActor (String) -> Void) async throws {
         try await setUp(kind)
     }
+    /// (Agents redesign, PR 1) Settings ▸ AI Agents ▸ "Check again": the next `choices()` looks for the agents again.
+    func forgetDetection() {}
 
     func openSignIn(_ kind: AgentPaneAgentKind) -> Bool { false }
 

@@ -93,16 +93,6 @@ extension AgentSettingsE2ETests {
         XCTAssertEqual(detection.program("claude-agent-acp")?.path, "\(spaced.path)/claude-agent-acp", "A PATH folder with spaces works")
         XCTAssertLessThanOrEqual(try XCTUnwrap(detection.program("codex-acp")?.version).count, 80)
 
-        // On the page: a long version never makes a row taller than a few lines, and control characters never reach a label.
-        AgentSettingsHooks.detectorEnvironment = cli.environment(shell: shell, versionTimeout: 2, shellTimeout: 10)
-        AereSettings.shared.setAgentsEnabled(true)
-        let (window, _) = openAgentsSettings(dark: true)
-        let done = await waitUntil(timeout: 20) { self.agentValue("aere.settings.agents.detectStatus", in: window) == "done" }
-        XCTAssertTrue(done)
-        for name in AgentDetector.programNames {
-            let text = try XCTUnwrap(agentText("aere.settings.agents.detected.\(name)", in: window))
-            XCTAssertFalse(text.unicodeScalars.contains { $0.properties.generalCategory == .control }, "\(name): \(text.debugDescription)")
-        }
     }
 
     /// A hanging `--version` is killed (no orphan), "Check again" pressed five times while a check runs starts ONE shell,
@@ -115,38 +105,37 @@ extension AgentSettingsE2ETests {
         try cli.installPidHanging("agy")
         try cli.install("claude")
         let shell = try cli.countingShell(path: cli.bin.path, delay: 0.6)
-        AgentSettingsHooks.detectorEnvironment = cli.environment(shell: shell, versionTimeout: 0.5, shellTimeout: 5)
-        AereSettings.shared.setAgentsEnabled(true)
-        let (window, _) = openAgentsSettings()
-        XCTAssertEqual(agentValue("aere.settings.agents.detectStatus", in: window), "checking")
-        // The button is enabled (agents are on) but a second check while one runs is ignored.
-        for _ in 0..<5 { press("aere.settings.agents.detectRefresh", in: window) }
-        let done = await waitUntil(timeout: 15) { self.agentValue("aere.settings.agents.detectStatus", in: window) == "done" }
-        XCTAssertTrue(done)
-        XCTAssertEqual(cli.shellRunCount, 1, "Rapid presses while checking started \(cli.shellRunCount) shells")
-        // The hung program was killed, not left behind.
+        let environment = cli.environment(shell: shell, versionTimeout: 0.5, shellTimeout: 5)
+        // The detector on its own: the hung program is killed, not left behind.
+        let found = await AgentDetector.detect(environment)
+        XCTAssertNotNil(found.program("claude")?.path)
         let pid = try XCTUnwrap(cli.recordedPID("agy"))
         let gone = await waitUntil(timeout: 5) { kill(pid, 0) != 0 }
         XCTAssertTrue(gone, "pid \(pid) of the hung --version is still alive")
-        // After it finished, one more press is one more check.
-        press("aere.settings.agents.detectRefresh", in: window)
-        let again = await waitUntil(timeout: 10) { cli.shellRunCount == 2 }
-        XCTAssertTrue(again)
-        _ = await waitUntil(timeout: 15) { self.agentValue("aere.settings.agents.detectStatus", in: window) == "done" }
 
-        // Off / on / off during a check: the old answers never land; the page ends in the state of the last switch.
-        press("aere.settings.agents.detectRefresh", in: window)
-        XCTAssertEqual(agentValue("aere.settings.agents.detectStatus", in: window), "checking")
-        AereSettings.shared.setAgentsEnabled(false)
+        // (Agents redesign PR 1) "Check again" on "Your agents": pressed five times while a check runs, it starts ONE
+        // more detection; after it finished, one more press is one more.
+        AgentSettingsHooks.detectorEnvironment = environment
+        AgentServices.shared.connectors = FakeAgentConnector()
+        AgentConnectFlow.autoConnect = false
+        let saved = AgentPaneServices.launcher
+        AgentPaneLauncher.shared.resetForTests()
+        AgentPaneServices.launcher = AgentPaneLauncher.shared
+        defer { AgentPaneServices.launcher = saved; AgentPaneLauncher.shared.resetForTests() }
         AereSettings.shared.setAgentsEnabled(true)
-        AereSettings.shared.setAgentsEnabled(false)
-        await pause(2.2)
-        XCTAssertEqual(agentValue("aere.settings.agents.detectStatus", in: window), "idle")
-        XCTAssertEqual(agentValue("aere.settings.agents.detected.claude", in: window), "unknown")
-        await agents(true)
-        let back = await waitUntil(timeout: 15) { self.agentValue("aere.settings.agents.detectStatus", in: window) == "done" }
-        XCTAssertTrue(back)
-        XCTAssertTrue(agentValue("aere.settings.agents.detected.claude", in: window)?.hasPrefix("found:") == true)
+        let (window, _) = openAgentsSettings()
+        let first = await waitUntil(timeout: 15) {
+            AgentPaneLauncher.shared.detectionRuns == 1 && !((try? self.page(in: window))?.connect.isLoading ?? true)
+        }
+        XCTAssertTrue(first, "runs: \(AgentPaneLauncher.shared.detectionRuns)")
+        press("aere.settings.agents.detectRefresh", in: window)
+        for _ in 0..<4 { _ = driver.pressElement(identifier: "aere.settings.agents.detectRefresh", in: window) }
+        let settled = await waitUntil(timeout: 15) { !((try? self.page(in: window))?.connect.isLoading ?? true) }
+        XCTAssertTrue(settled)
+        XCTAssertEqual(AgentPaneLauncher.shared.detectionRuns, 2, "rapid presses while checking started one detection")
+        press("aere.settings.agents.detectRefresh", in: window)
+        let again = await waitUntil(timeout: 15) { AgentPaneLauncher.shared.detectionRuns == 3 }
+        XCTAssertTrue(again)
     }
 
     // MARK: Connect

@@ -239,17 +239,18 @@ final class FakeGrantsSource: AgentGrantEditing, AgentAuditReading {
     }
 }
 
-/// (Settings redesign 2026-12-11) Both parts of Accounts — the ChatGPT line on the Codex row and the advanced "Other AI
-/// services" — stacked in one view, so the credentials UI tests drive every row as before.
+/// (Settings redesign 2026-12-11; Agents redesign PR 1) The ChatGPT line of the Codex row and "Your own keys" stacked in
+/// one view, so the credentials UI tests drive both as the page shows them (Agents on).
 @MainActor
 final class AccountsBothPartsView: NSView {
     let signIns: AgentAccountsSectionView
-    let keys: AgentAccountsSectionView
+    let keys: AgentKeysSectionView
 
     override init(frame frameRect: NSRect) {
-        signIns = AgentAccountsSectionView(frame: .zero, part: .chatGPT)
-        keys = AgentAccountsSectionView(frame: .zero, part: .keys)
+        signIns = AgentAccountsSectionView(frame: .zero)
+        keys = AgentKeysSectionView()
         super.init(frame: frameRect)
+        keys.setAgentsOn(true)
         [signIns, keys].forEach(addSubview)
     }
 
@@ -262,7 +263,7 @@ final class AccountsBothPartsView: NSView {
         set { signIns.onNeedsRelayout = newValue; keys.onNeedsRelayout = newValue }
     }
 
-    func refresh() { signIns.refresh(); keys.refresh() }
+    func refresh() { signIns.refresh(); keys.reload() }
 
     func height(forWidth width: CGFloat) -> CGFloat {
         signIns.height(forWidth: width) + 24 + keys.height(forWidth: width)

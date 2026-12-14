@@ -237,7 +237,7 @@ extension AgentPaneE2ETests {
         slots.chosenLimit = 5
         XCTAssertEqual(slots.limit, 5)
         XCTAssertEqual(AereSettings.shared.defaults.integer(forKey: AgentRunSlots.limitKey), 5)
-        let section = AgentsPaneSection()
+        let section = AgentsRunLimitSection()
         XCTAssertEqual(section.runLimitPicker.title, "5")
         slots.chosenLimit = nil
         section.refresh()

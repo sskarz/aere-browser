@@ -46,6 +46,11 @@ final class AgentCredentials {
         set { chatGPTBox.withLock { $0 = newValue } }
     }
     var openRouterConfig: AgentOpenRouterConfig = .live
+    /// (Agents redesign PR 1) Where "Your own keys" checks a key or an address. Under the XCTest host / `--ui-testing` the
+    /// live services are never asked: a test points this at its fixture server.
+    var serviceCheckConfig: AgentServiceCheckConfig = .live
+    /// Tests: where Ollama / LM Studio are looked for instead of their usual addresses.
+    var localServerAddresses: [AgentLocalServer: String] = [:]
     /// The `codex app-server` launch for Codex's own account calls (the program and environment the chat uses); nil when
     /// Codex isn't set up. Tests point it at a fake; under the XCTest host / `--ui-testing` it is nil unless set.
     var codexLaunch: @Sendable () async -> AgentChatLaunch? = AgentCredentials.realCodexLaunch
@@ -76,6 +81,8 @@ final class AgentCredentials {
         box.withLock { $0 = .live }
         refresher = AgentOAuthRefresher(store: store, config: { box.withLock { $0 } })
         openRouterConfig = .live
+        serviceCheckConfig = .live
+        localServerAddresses = [:]
         codexLaunch = Self.realCodexLaunch
         codexSignInTimeout = CodexAccount.signInTimeout
         openedURLs = []
@@ -195,7 +202,12 @@ final class AgentCredentials {
                 }
                 return Task.isCancelled ? Self.message(for: .cancelled) : nil
             case .connectOpenRouter:
-                credential = try await AgentOpenRouterConnect.connect(config: openRouterConfig, openURL: opener)
+                var minted = try await AgentOpenRouterConnect.connect(config: openRouterConfig, openURL: opener)
+                // (Agents redesign PR 1) Checked before it is saved, like a pasted key.
+                let result = await check(key: minted.secret, for: .openrouter)
+                guard result.isUsable else { return Self.message(for: result, service: .openrouter) }
+                minted.metadata["check"] = result.storedValue
+                credential = minted
             default:
                 return nil
             }
@@ -225,6 +237,121 @@ final class AgentCredentials {
         case .noRefreshToken: "There is no sign-in to refresh."
         case .secretInArguments: "A credential cannot be passed on the command line."
         }
+    }
+
+    // MARK: - Your own keys (Agents redesign PR 1)
+
+    /// One row of "Your own keys": a stored account, no secret.
+    struct KeyRow: Equatable {
+        var service: AgentKeyService
+        var info: AgentAccountInfo
+        /// What the row shows in "Key or address": "sk-ant-…4f2a", "Connected" (OpenRouter's sign-in) or the address.
+        var shown: String {
+            switch service {
+            case .openrouter: "Connected"
+            case .local: info.metadata["baseURL"] ?? ""
+            default: service.masked(hint: info.metadata["hint"])
+            }
+        }
+        /// The last check, as the listing keeps it (nil: never checked).
+        var lastCheck: AgentServiceCheckResult? { AgentServiceCheckResult(storedValue: info.metadata["check"]) }
+        /// Ollama / LM Studio / another server, for an address.
+        var serverTitle: String {
+            if let label = info.metadata["label"], let server = AgentLocalServer(rawValue: label) { return server.title }
+            if info.metadata["label"] == "other" { return "OpenAI-style server" }
+            let url = info.metadata["baseURL"].flatMap(URL.init(string:))
+            return url.flatMap(AgentLocalServer.matching)?.title ?? "Local model"
+        }
+    }
+
+    /// The rows for `profileID`'s stored accounts, in the menu's order. Only what the person added has a row.
+    func keyRows(profileID: UUID) async -> [KeyRow] {
+        let list = await accounts(profileID: profileID)
+        return AgentKeyService.allCases.compactMap { service in
+            info(for: service.option, in: list).map { KeyRow(service: service, info: $0) }
+        }
+    }
+
+    /// The services "+ Add a service" offers: those without a row yet (one address in all: OpenCode gets one).
+    static func addable(existing: [KeyRow]) -> [AgentKeyService] {
+        let have = Set(existing.map(\.service))
+        return [AgentKeyService.openrouter, .anthropic, .openai, .gemini, .local].filter { !have.contains($0) }
+    }
+
+    /// Checks a key with its service (never the live services under tests unless a test asked for them).
+    func check(key: String, for service: AgentKeyService) async -> AgentServiceCheckResult {
+        let config = serviceCheckConfig
+        if !Self.isRealApp, config == .live { return .problem("Aere doesn't check keys with the real services in tests.") }
+        return await AgentServiceCheck.check(key: key, for: service, config: config)
+    }
+
+    func check(address: URL) async -> AgentServiceCheckResult {
+        await AgentServiceCheck.check(address: address, config: serviceCheckConfig)
+    }
+
+    /// Ollama and LM Studio answering on this Mac right now.
+    func runningLocalServers() async -> [AgentLocalServer] {
+        await AgentServiceCheck.runningLocalServers(config: serviceCheckConfig, addresses: localServerAddresses)
+    }
+
+    /// Where `server` is looked for (its usual address, or a test's).
+    func address(of server: AgentLocalServer) -> String { localServerAddresses[server] ?? server.address }
+
+    /// Why a check means the row isn't saved, in one sentence.
+    static func message(for result: AgentServiceCheckResult, service: AgentKeyService) -> String {
+        switch result {
+        case .works, .models: ""
+        case .refused: "\(service.provider.displayName) refused this key, so it wasn't saved. Check that you copied all of it."
+        case .notRunning: "Nothing answers at that address yet. Start the server, then try again."
+        case .problem(let text): text.isEmpty ? "The check didn't finish. Try again." : text
+        }
+    }
+
+    /// Adds (or replaces) `service`'s key: the shape check, then the service itself; saved only when it works.
+    /// Returns the problem in one sentence, or nil when saved.
+    func addKey(_ raw: String, service: AgentKeyService, profileID: UUID) async -> String? {
+        if let problem = AgentAccountCatalog.problem(withKey: raw, for: service.provider) { return problem }
+        let key = AgentAccountCatalog.cleanedKey(raw)
+        let result = await check(key: key, for: service)
+        guard result.isUsable else { return Self.message(for: result, service: service) }
+        let credential = AgentCredential(secret: key, metadata: ["hint": AgentAccountCatalog.hint(forKey: key),
+                                                                  "check": result.storedValue])
+        let saved = await store.save(credential, provider: service.provider, account: AgentAccountCatalog.account(for: service.option),
+                                     profileID: profileID)
+        return saved ? nil : "The key could not be saved to your Keychain."
+    }
+
+    /// Adds (or replaces) the local / OpenAI-style address: saved only when a server answers there with its models.
+    /// `label`: ollama, lmstudio or other (shown as the row's name; OpenCode never reads it).
+    func addAddress(_ raw: String, label: String, profileID: UUID) async -> String? {
+        guard let url = AgentAccountCatalog.normalizedLocalURL(raw) else {
+            return "Use an address that starts with http:// or https://, like http://127.0.0.1:11434."
+        }
+        let result = await check(address: url)
+        guard result.isUsable else { return Self.message(for: result, service: .local) }
+        let credential = AgentCredential(secret: "", metadata: ["baseURL": url.absoluteString, "label": label,
+                                                                 "check": result.storedValue])
+        let saved = await store.save(credential, provider: .localModel, account: AgentAccountCatalog.defaultAccount,
+                                     profileID: profileID)
+        return saved ? nil : "The address could not be saved."
+    }
+
+    /// Checks a saved row again. An address is asked at once (nothing secret is read); a key is read from the Keychain
+    /// (which may ask the person to confirm) and its new result is kept in its listing. Nil: nothing could be checked
+    /// (the key couldn't be read).
+    func recheck(_ row: KeyRow, profileID: UUID) async -> AgentServiceCheckResult? {
+        if row.service == .local {
+            guard let url = row.info.metadata["baseURL"].flatMap(AgentAccountCatalog.normalizedLocalURL) else { return .notRunning }
+            return await check(address: url)
+        }
+        let account = AgentAccountCatalog.account(for: row.service.option)
+        guard var credential = await store.credential(provider: row.service.provider, account: account, profileID: profileID)
+        else { return nil }
+        let result = await check(key: credential.secret, for: row.service)
+        if case .problem = result { return result }   // Offline or busy: the key's last real answer stays.
+        credential.metadata["check"] = result.storedValue
+        _ = await store.save(credential, provider: row.service.provider, account: account, profileID: profileID)
+        return result
     }
 
     /// Deleting a profile removes its accounts.

@@ -74,6 +74,9 @@ final class AgentPaneLauncher: AgentPaneLaunching {
 
     private init() {}
 
+    /// "Check again" in Settings: the next `choices()` runs detection again (an agent installed since is found).
+    func forgetDetection() { detection = nil }
+
     func resetForTests() {
         detection = nil
         loginEnvironment = nil

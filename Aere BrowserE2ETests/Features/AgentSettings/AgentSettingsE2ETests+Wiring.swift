@@ -114,7 +114,7 @@ extension AgentSettingsE2ETests {
         XCTAssertTrue(rows)
         settle(controller)
         XCTAssertFalse(try XCTUnwrap(driver.findView(identifier: "aere.onboarding.agents", in: window)).isHiddenOrHasHiddenAncestor)
-        XCTAssertNil(driver.findView(identifier: "aere.onboarding.agents.row.cursor", in: window), "only agents on this Mac get a row")
+        XCTAssertNil(driver.findView(identifier: "aere.onboarding.agents.row.cursor", in: window), "Cursor is gone")
         XCTAssertEqual(agentValue("aere.onboarding.agents.mode.all", in: window), "selected")
         XCTAssertEqual(driver.findView(identifier: "aere.onboarding.progress", in: window)?.accessibilityValue() as? String, "8 of 9")
         saveSnapshot(window: window, "onboarding-agents-step")
@@ -163,7 +163,8 @@ extension AgentSettingsE2ETests {
         XCTAssertTrue(loaded)
         settle(controller)
         let missing = try XCTUnwrap(agentText("aere.onboarding.agents.missing", in: window))
-        XCTAssertEqual(missing, "Not on this Mac: Codex, Antigravity, GitHub Copilot, Cursor. You can add them later from the Agent pane.")
+        XCTAssertEqual(missing, "Not on this Mac: Codex, Antigravity, GitHub Copilot. You can set them up later in Settings ▸ AI Agents.")
+        XCTAssertFalse(missing.contains("Cursor"), "Cursor is gone from onboarding")
         XCTAssertNil(driver.findView(identifier: "aere.onboarding.agents.row.codex", in: window), "Codex isn't both missing and found")
         XCTAssertNotNil(driver.findView(identifier: "aere.onboarding.agents.row.claudeCode", in: window),
                         "Claude Code is on this Mac (no config folder yet): it still gets its row")
@@ -172,7 +173,7 @@ extension AgentSettingsE2ETests {
             let inLine = missing.contains(agent.displayName)
             XCTAssertFalse(inRow && inLine, "\(agent.displayName) is shown once")
         }
-        XCTAssertEqual(AereAgentRoster.lastSeenState(.codex)?.presence, .notOnMac, "the same state the other lists read")
+        XCTAssertEqual(AereAgentRoster.lastSeen?.first { $0.agent == .codex }?.state.presence, .notOnMac, "the same state the other lists read")
         controller.skip()
         _ = try await completeExit(controller)
     }

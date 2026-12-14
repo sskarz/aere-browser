@@ -4,8 +4,9 @@
 //
 //  (M18 Phase 3, connect-setup) The one-click setup behind Settings ▸ Agents ▸ Connect (`AgentConnecting`). It adds
 //  `aere mcp` to Claude Code (through its own `claude mcp add`), Codex (`~/.codex/config.toml`), Gemini CLI (no longer listed)
-//  (`~/.gemini/settings.json`), Antigravity (`~/.gemini/config/mcp_config.json`) and Cursor (`~/.cursor/mcp.json`),
-//  after a preview, keeping everything else in those files byte for byte.
+//  (`~/.gemini/settings.json`) and Antigravity (`~/.gemini/config/mcp_config.json`), after a preview, keeping everything
+//  else in those files byte for byte. (Agents redesign PR 1) Cursor (`~/.cursor/mcp.json`) is no longer a target; an
+//  entry Aere wrote there before is left alone.
 //
 //  (#1660) Every entry carries the agent's own key: `env.AERE_CLIENT_TOKEN` (JSON / TOML, or `claude mcp add -e`), a new
 //  one at each apply (`AgentClientTokens.newToken`), registered with Aere (hash only) after the file was written; the
@@ -157,7 +158,8 @@ final class AgentConnector: AgentConnecting {
 
     /// The live MCP keys of every target (client ids), read on the main actor for the checks that run off it.
     private func knownKeys() -> [AgentConnectTarget: Set<String>] {
-        Dictionary(uniqueKeysWithValues: AgentConnectTarget.allCases.map {
+        // Gemini CLI isn't listed any more, but a file Aere connected for it still holds one of Aere's keys.
+        Dictionary(uniqueKeysWithValues: (AgentConnectTarget.allCases + [.geminiCLI]).map {
             ($0, AgentClientTokens.shared.clientIDs(target: $0.rawValue, via: "mcp"))
         })
     }
@@ -233,7 +235,6 @@ final class AgentConnector: AgentConnecting {
         case .codex: ".agents/skills/aere"
         // Antigravity's CLI and app both read skills from ~/.gemini/skills (the folder Gemini CLI used).
         case .geminiCLI, .antigravity: ".gemini/skills/aere"
-        case .cursor: nil
         }
     }
 
@@ -326,9 +327,6 @@ final class AgentConnector: AgentConnecting {
                     }
                     || AgentAntigravityRuntime.installedProgram() != nil
                 connected = fileConnected(target, home: home, helper: helper, known: known[target] ?? [])
-            case .cursor:
-                installed = AgentConnectFiles.exists(home.appendingPathComponent(".cursor"))
-                connected = fileConnected(target, home: home, helper: helper, known: known[target] ?? [])
             }
             return AgentConnectTargetStatus(target: target, isInstalled: installed, isConnected: connected)
         }
@@ -352,7 +350,6 @@ final class AgentConnector: AgentConnecting {
         case .codex: home.appendingPathComponent(".codex/config.toml")
         case .geminiCLI: home.appendingPathComponent(".gemini/settings.json")
         case .antigravity: home.appendingPathComponent(".gemini/config/mcp_config.json")
-        case .cursor: home.appendingPathComponent(".cursor/mcp.json")
         }
     }
 

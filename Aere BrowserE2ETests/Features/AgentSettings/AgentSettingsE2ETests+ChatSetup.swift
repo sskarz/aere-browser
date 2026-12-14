@@ -64,10 +64,10 @@ extension AgentSettingsE2ETests {
         let id = "aere.settings.agents.connectStatus.claudeCode"
         let flagged = await waitUntil(timeout: 5) { self.agentValue(id, in: window) == "connectedNeedsSetup" && launcher.setUps.count == 1 }
         XCTAssertTrue(flagged, "value: \(agentValue(id, in: window) ?? "nil")")
-        XCTAssertEqual(agentText(id, in: window), "✓ Connected · chat needs setup")
+        XCTAssertEqual(agentText(id, in: window), "On this Mac · needs a one-time setup")
         XCTAssertTrue((agentValue("aere.settings.agents.connectMessage", in: window) ?? "").contains("didn't match"))
         let button = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.connect.claudeCode", in: window) as? NSButton)
-        XCTAssertEqual(button.title, "Set up")
+        XCTAssertEqual(button.title, "Set it up")
 
         launcher.setUpError = nil
         press("aere.settings.agents.connect.claudeCode", in: window)
@@ -141,7 +141,7 @@ extension AgentSettingsE2ETests {
         AgentConnectFlow.resetForTests()
         AgentConnectFlow.autoConnect = false
         connector.statuses = AgentConnectTarget.allCases.map {
-            AgentConnectTargetStatus(target: $0, isInstalled: $0 != .cursor, isConnected: $0 == .claudeCode || $0 == .codex)
+            AgentConnectTargetStatus(target: $0, isInstalled: true, isConnected: $0 == .claudeCode || $0 == .codex)
         }
         let (second, _) = openAgentsSettings()
         _ = await waitUntil(timeout: 5) { self.isShown("aere.settings.agents.connect.antigravity", in: second) }
