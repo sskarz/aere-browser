@@ -61,8 +61,10 @@ guard !argv.isEmpty else { fail("usage: ptool <command> … (see the header of t
 let command = argv.removeFirst()
 
 /// Removes `--name` (and its value when `takesValue`) from argv; returns the value, "" for a bare flag, nil if absent.
+/// Options are only looked for before a `--`, so `type -- --any-app` types the words.
 func option(_ name: String, takesValue: Bool = true) -> String? {
-    guard let i = argv.firstIndex(of: name) else { return nil }
+    let end = argv.firstIndex(of: "--") ?? argv.endIndex
+    guard let i = argv[..<end].firstIndex(of: name) else { return nil }
     if takesValue {
         guard argv.indices.contains(i + 1) else { fail("\(name) needs a value", code: 64) }
         let v = argv[i + 1]
@@ -75,6 +77,13 @@ func option(_ name: String, takesValue: Bool = true) -> String? {
 
 func flag(_ name: String) -> Bool { option(name, takesValue: false) != nil }
 
+/// The arguments left once options are taken, without the `--` that ended them.
+func positional() -> [String] {
+    var a = argv
+    if let i = a.firstIndex(of: "--") { a.remove(at: i) }
+    return a
+}
+
 let anyApp = flag("--any-app")
 let pidOption = option("--pid")
 
@@ -83,8 +92,12 @@ func targetPID() -> pid_t {
     guard let raw, let pid = pid_t(raw), pid > 0 else { fail("no target: pass --pid or set AERE_PLAYTEST_PID (tools/playtest/pt does)", code: 64) }
     guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else { fail("pid \(pid) is not running", code: 3) }
     let bundle = app.bundleIdentifier ?? ""
-    if !anyApp && !bundle.hasPrefix("com.sanskarthapa.Aere-Browser.dev") {
-        fail("pid \(pid) is \(bundle.isEmpty ? "not an app" : bundle), not a Dev Aere; refusing to send input (use --any-app on purpose)", code: 3)
+    // tools/playtest/pt names its own copy exactly; otherwise only a play-test copy (…dev.playtest…), never the
+    // person's Dev app or another thread's test host.
+    let expected = ProcessInfo.processInfo.environment["AERE_PLAYTEST_BUNDLE"]
+    let allowed = expected.map { bundle == $0 } ?? bundle.hasPrefix("com.sanskarthapa.Aere-Browser.dev.playtest")
+    if !anyApp && !allowed {
+        fail("pid \(pid) is \(bundle.isEmpty ? "not an app" : bundle), not the play-test copy\(expected.map { " (\($0))" } ?? ""); refusing (use --any-app on purpose)", code: 3)
     }
     return pid
 }
@@ -327,6 +340,9 @@ func ownerAt(_ point: CGPoint) -> (pid: pid_t, name: String)? {
 
 /// The app that receives keys now. Asked of the accessibility system each time: NSWorkspace's frontmostApplication is
 /// only refreshed by a run loop, which this tool doesn't run, so it can be stale.
+/// (isTerminated is refreshed by a run loop this tool doesn't run: ask the kernel.)
+func processExists(_ pid: pid_t) -> Bool { kill(pid, 0) == 0 || errno != ESRCH }
+
 func frontmostPID() -> pid_t {
     let system = AXUIElementCreateSystemWide()
     AXUIElementSetMessagingTimeout(system, 2)
@@ -372,8 +388,9 @@ func requireFront(_ pid: pid_t) {
 /// while the target is frontmost: its menus live there).
 func requireOwns(_ pid: pid_t, _ point: CGPoint, force: Bool) {
     if force { return }
-    let menuBarHeight = NSScreen.screens.first.map { $0.frame.height - $0.visibleFrame.height - $0.visibleFrame.minY + $0.frame.minY } ?? 24
-    if point.y >= 0, point.y < max(menuBarHeight, 24), frontmostPID() == pid { return }
+    // The target's own menu bar titles (not other apps' status items on the right).
+    if frontmostPID() == pid, let bar = attribute(appElement(pid), kAXMenuBarAttribute),
+       children(bar as! AXUIElement).contains(where: { frame(of: $0)?.contains(point) ?? false }) { return }
     guard let owner = ownerAt(point) else { fail("nothing of the play-test app at (\(Int(point.x)), \(Int(point.y))); no input sent (--force to send anyway)", code: 6) }
     guard owner.pid == pid else {
         fail("(\(Int(point.x)), \(Int(point.y))) is covered by \(owner.name) (pid \(owner.pid)); no input sent (--force to send anyway)", code: 6)
@@ -386,6 +403,14 @@ func requireOwns(_ pid: pid_t, _ point: CGPoint, force: Bool) {
 /// in another app that took the front mid-command (another thread's Dev Aere, a dialog).
 var focusTarget: pid_t = 0
 var eventsSent = 0
+/// Set by pointer commands: checked again right before each press and release (a window can appear over the target
+/// during the move).
+var pointerForce = false
+
+func guardPoint(_ p: CGPoint) {
+    guard focusTarget != 0 else { return }
+    requireOwns(focusTarget, p, force: pointerForce)
+}
 
 func guardFocus(_ what: String) {
     guard focusTarget != 0 else { return }
@@ -444,6 +469,7 @@ func click(at p: CGPoint, right: Bool, count: Int, flags: CGEventFlags) {
     let up: CGEventType = right ? .rightMouseUp : .leftMouseUp
     for n in 1...count {
         for type in [down, up] {
+            guardPoint(p)
             let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: button)
             e?.setIntegerValueField(.mouseEventClickState, value: Int64(n))
             e?.flags = flags
@@ -474,11 +500,34 @@ func pressKey(_ combo: String) {
     if keyName.isEmpty, combo.hasSuffix("+") { keyName = "="; parts = parts.filter { !$0.isEmpty }; parts.append("shift") }
     let flags = modifierFlags(parts.joined(separator: ","))
     guard let code = keyCodes[keyName] else { fail("unknown key '\(keyName)' in '\(combo)'", code: 64) }
+    // Modifier keys go down and up for real around the key, as a hand does (some paths read the live modifier
+    // state, not the event's flags): ⌘ 55, ⇧ 56, ⌥ 58, ⌃ 59, fn 63.
+    let modifierKeys: [(CGEventFlags, CGKeyCode)] = [(.maskCommand, 55), (.maskShift, 56), (.maskAlternate, 58),
+                                                    (.maskControl, 59), (.maskSecondaryFn, 63)]
+    var held: CGEventFlags = []
+    var pressed: [(CGEventFlags, CGKeyCode)] = []
+    for (mask, key) in modifierKeys where flags.contains(mask) {
+        held.insert(mask)
+        let e = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: true)
+        e?.type = .flagsChanged
+        e?.flags = held
+        post(e, "'\(combo)'")
+        pressed.append((mask, key))
+        usleep(15000)
+    }
     for down in [true, false] {
         let e = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down)
         e?.flags = flags
-        post(e)
+        post(e, "'\(combo)'")
         usleep(down ? 40000 : 30000)
+    }
+    for (mask, key) in pressed.reversed() {
+        held.remove(mask)
+        let e = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false)
+        e?.type = .flagsChanged
+        e?.flags = held
+        post(e, "'\(combo)'")
+        usleep(15000)
     }
 }
 
@@ -504,8 +553,10 @@ func scroll(dx: Int32, dy: Int32, at point: CGPoint?, gesture: Bool, steps: Int)
         // 2 changed, 4 ended), continuous (pixel) deltas.
         for i in 0...(n + 1) {
             let phase: Int64 = i == 0 ? 1 : (i == n + 1 ? 4 : 2)
-            let sx = (phase == 2) ? dx / Int32(n) : 0
-            let sy = (phase == 2) ? dy / Int32(n) : 0
+            // The last changed step carries the remainder, so the whole distance is scrolled.
+            let last = i == n
+            let sx = (phase == 2) ? dx / Int32(n) + (last ? dx % Int32(n) : 0) : 0
+            let sy = (phase == 2) ? dy / Int32(n) + (last ? dy % Int32(n) : 0) : 0
             let e = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: sy, wheel2: sx, wheel3: 0)
             e?.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
             e?.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
@@ -513,9 +564,11 @@ func scroll(dx: Int32, dy: Int32, at point: CGPoint?, gesture: Bool, steps: Int)
             usleep(16000)
         }
     } else {
-        for _ in 0..<n {
-            post(CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: dy / Int32(n),
-                         wheel2: dx / Int32(n), wheel3: 0))
+        for i in 0..<n {
+            let last = i == n - 1
+            post(CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2,
+                         wheel1: dy / Int32(n) + (last ? dy % Int32(n) : 0),
+                         wheel2: dx / Int32(n) + (last ? dx % Int32(n) : 0), wheel3: 0))
             usleep(16000)
         }
     }
@@ -539,20 +592,23 @@ case "launch":
     guard !argv.isEmpty else { fail("usage: ptool launch <app> [args…]", code: 64) }
     let url = URL(fileURLWithPath: argv.removeFirst())
     guard let bundle = Bundle(url: url), let id = bundle.bundleIdentifier else { fail("\(url.path) is not an app", code: 64) }
-    if !anyApp && !id.hasPrefix("com.sanskarthapa.Aere-Browser.dev") { fail("\(id) is not a Dev Aere; refusing to launch it", code: 3) }
+    let expected = ProcessInfo.processInfo.environment["AERE_PLAYTEST_BUNDLE"]
+    if !anyApp && !(expected.map { id == $0 } ?? id.hasPrefix("com.sanskarthapa.Aere-Browser.dev.playtest")) {
+        fail("\(id) is not the play-test copy; refusing to launch it", code: 3)
+    }
     let config = NSWorkspace.OpenConfiguration()
     config.arguments = argv
     config.createsNewApplicationInstance = true
     config.activates = true
     config.addsToRecentItems = false
+    final class Result: @unchecked Sendable { var app: NSRunningApplication?; var error: Error? }
     let done = DispatchSemaphore(value: 0)
-    var launched: NSRunningApplication?
-    var launchError: Error?
+    let result = Result()
     NSWorkspace.shared.openApplication(at: url, configuration: config) { app, error in
-        launched = app; launchError = error; done.signal()
+        result.app = app; result.error = error; done.signal()
     }
     _ = done.wait(timeout: .now() + 60)
-    guard let app = launched else { fail("launch failed: \(launchError?.localizedDescription ?? "timed out")", code: 1) }
+    guard let app = result.app else { fail("launch failed: \(result.error?.localizedDescription ?? "timed out")", code: 1) }
     emit(["pid": Int(app.processIdentifier), "bundleId": id])
 
 case "alive":
@@ -568,10 +624,11 @@ case "quit":
         // A normal quit (the same Apple Event as ⌘Q, so the app saves its session), forced only if it hangs.
         if !app.terminate() { _ = app.forceTerminate() }
         let deadline = Date().addingTimeInterval(15)
-        while !app.isTerminated && Date() < deadline { Thread.sleep(forTimeInterval: 0.1) }
+        while processExists(pid) && Date() < deadline { Thread.sleep(forTimeInterval: 0.1) }
     }
-    if !app.isTerminated { _ = app.forceTerminate(); Thread.sleep(forTimeInterval: 1) }
-    emit(["quit": app.isTerminated, "forced": force])
+    var forced = force
+    if processExists(pid) { forced = true; kill(pid, SIGKILL); Thread.sleep(forTimeInterval: 0.5) }
+    emit(["quit": !processExists(pid), "forced": forced])
 
 case "front":
     let pid = targetPID()
@@ -600,7 +657,7 @@ case "tree":
 case "find":
     let pid = targetPID()
     let all = flag("--all")
-    let raw = argv.joined(separator: " ")
+    let raw = positional().joined(separator: " ")
     guard !raw.isEmpty else { fail("usage: ptool find <query> [--all]", code: 64) }
     let found = search(pid, raw, limit: all ? 500 : 30)
     emit(["count": found.count, "matches": found.map(\.json)])
@@ -609,7 +666,7 @@ case "wait":
     let pid = targetPID()
     let timeout = option("--timeout").flatMap(Double.init) ?? 10
     let gone = flag("--gone")
-    let raw = argv.joined(separator: " ")
+    let raw = positional().joined(separator: " ")
     guard !raw.isEmpty else { fail("usage: ptool wait <query> [--timeout S] [--gone]", code: 64) }
     let start = Date()
     while true {
@@ -648,8 +705,9 @@ case "click", "move":
     let double = flag("--double")
     let mods = modifierFlags(option("--mods"))
     let force = flag("--force")
+    pointerForce = force
     requireFront(pid)
-    let (point, element) = resolvePoint(pid, argv, index: index)
+    let (point, element) = resolvePoint(pid, positional(), index: index)
     requireOwns(pid, point, force: force)
     if command == "move" {
         moveMouse(to: point)
@@ -667,12 +725,15 @@ case "drag":
     let hold = option("--hold").flatMap(UInt32.init) ?? 150
     let mods = modifierFlags(option("--mods"))
     let force = flag("--force")
-    let n = argv.compactMap(Double.init)
+    let n = positional().compactMap(Double.init)
     guard n.count == 4 else { fail("usage: ptool drag x1 y1 x2 y2 [--steps N] [--hold MS] [--mods …]", code: 64) }
     let from = CGPoint(x: n[0], y: n[1]), to = CGPoint(x: n[2], y: n[3])
     requireFront(pid)
+    pointerForce = force
     requireOwns(pid, from, force: force)
+    requireOwns(pid, to, force: force)   // the drop point too
     moveMouse(to: from)
+    guardPoint(from)
     usleep(60000)
     let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: from, mouseButton: .left)
     down?.flags = mods
@@ -680,6 +741,7 @@ case "drag":
     usleep(hold * 1000)   // a press-and-hold, so drag sources start their drag
     moveMouse(to: to, steps: steps, button: .left, flags: mods)
     usleep(120000)
+    guardPoint(to)
     let up = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: to, mouseButton: .left)
     up?.flags = mods
     post(up)
@@ -697,7 +759,7 @@ case "scroll":
     let gesture = flag("--gesture")
     let steps = option("--steps").flatMap(Int.init) ?? 10
     let force = flag("--force")
-    let n = argv.compactMap(Int32.init)
+    let n = positional().compactMap(Int32.init)
     guard n.count == 2 else { fail("usage: ptool scroll dx dy [--at x y] [--gesture] [--steps N]", code: 64) }
     requireFront(pid)
     requireOwns(pid, at ?? currentPointer(), force: force)
@@ -719,7 +781,7 @@ case "key":
 
 case "type":
     let pid = targetPID()
-    let text = argv.joined(separator: " ")
+    let text = positional().joined(separator: " ")
     guard !text.isEmpty else { fail("usage: ptool type <text>", code: 64) }
     requireFront(pid)
     typeText(text)
@@ -729,7 +791,7 @@ case "type":
 case "press":
     let pid = targetPID()
     let index = option("--index").flatMap(Int.init) ?? 0
-    let raw = argv.joined(separator: " ")
+    let raw = positional().joined(separator: " ")
     let found = search(pid, raw)
     guard found.indices.contains(index) else { fail("nothing matches \"\(raw)\" at index \(index)", code: 2) }
     let ok = AXUIElementPerformAction(found[index].element, kAXPressAction as CFString) == .success

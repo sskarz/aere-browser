@@ -18,7 +18,7 @@ the owner ticks **Claude** in System Settings ▸ Privacy & Security ▸ Accessi
 
 ```sh
 cd /tmp/<your worktree>
-tools/playtest/pt build                 # Debug build, bundle id com.sanskarthapa.Aere-Browser.dev.playtest
+tools/playtest/pt build                 # Debug build of this checkout's own copy (bundle id …dev.playtest<checkout>)
 tools/playtest/pt start                 # fresh data, onboarding skipped, window in front
 tools/playtest/pt key cmd+t
 tools/playtest/pt type "example.com"
@@ -44,9 +44,11 @@ Queries match title, description, value, help, placeholder or identifier (case-i
 ## Modes
 
 - **real** (default): the app as a person gets it: its own Application Support folder ("Aere Browser Dev
-  playtest"), WebKit data, UserDefaults and caches under its own bundle id, real network, real agents (read-only:
-  a copy in /tmp never writes `~/.claude.json`, skills or other agent settings, PR 101). Downloads go to the session
-  folder, not `~/Downloads`. Wiped on `start` and `stop`.
+  playtest<checkout>"), WebKit data, UserDefaults and caches under its own bundle id (one per checkout, so two
+  threads never share or wipe each other's data), real network, real agents (read-only: a copy in /tmp never writes
+  `~/.claude.json`, skills or other agent settings, PR 101). Downloads go to the session folder, not `~/Downloads`.
+  Wiped on `start` and `stop`, except Keychain items (saved passwords, agent keys) under the copy's own bundle id:
+  don't save real secrets in a play-test.
 - **--test**: a `--ui-testing` session (storage in `/tmp/aere-uitest-playtest-<checkout>/`, fakes, fixture hooks;
   pass `-- --seed-fixture=…` and other launch switches after `--`).
 - `--keep` / `pt restart`: keep the data across a quit and relaunch (session restore, settings that must stick).
@@ -60,12 +62,16 @@ Queries match title, description, value, help, placeholder or identifier (case-i
   (another thread's Dev Aere launched by hand, a system dialog), it stops with exit status 5 and "lost the front",
   never reporting success for input that may have gone elsewhere. `pt start` warns about other Aere copies running
   (`pt others` lists them). Launching a Dev build by hand takes no lock, so threads that do should use `pt` instead.
-- It refuses any target that isn't a Dev Aere bundle id (`--any-app` on purpose only, e.g. comparing with Safari).
+- It only ever launches or targets this checkout's play-test copy (exact bundle id; never the person's own Dev app,
+  another thread's copy or a test host). `pt` doesn't pass `--pid` or `--any-app` through; use `ptool` directly
+  on purpose (e.g. comparing with Safari). Clicks re-check, right before each press and release, that the target owns
+  the window under the pointer (drags check the drop point too); menu bar clicks only hit the target's own menus.
 - One play-test per Mac at a time (one pointer): `pt start` takes `/tmp/aere-playtest-<user>/input.lock`;
   `--wait[=MIN]` queues behind another checkout's play-test. A lock whose app has gone is taken over.
-- Play-tests and E2E runs never overlap: real input steals focus and moves the pointer, which flakes pointer and focus
-  tests. `pt start` waits for running `tools/e2e.sh` runs (fails at once without `--wait`; `--with-e2e` overlaps on
-  purpose), and `tools/e2e.sh` waits up to 20 min for a running play-test before it starts its tests.
+- Play-tests and E2E runs wait for each other: real input steals focus and moves the pointer, which flakes pointer
+  and focus tests. `pt start` waits for running `tools/e2e.sh` test runs (not `--build-only`; fails at once without
+  `--wait`; `--with-e2e` overlaps on purpose), and `tools/e2e.sh` waits up to 20 min for a running play-test, then
+  runs anyway with a warning. A Dev build launched by hand takes no lock: launch through `pt` instead.
 - `pt stop` parks the pointer top-left: Miniplayer E2E tests fail with it parked bottom-right.
 
 ## What still needs a person (queue for the daily hand-test session)

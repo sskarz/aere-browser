@@ -262,6 +262,8 @@ while ! mkdir "$lock" 2>/dev/null; do
   rm -rf "$lock"
 done
 echo $$ > "$lock/pid"
+# (A build-only run never touches the pointer: tools/playtest/pt doesn't wait for it.)
+(( build_only )) && : > "$lock/build-only"
 # INT/TERM must end the script: a zsh trap without `exit` runs and then carries on, which would start the next
 # xcodebuild pass after the lock was already released.
 trap 'rm -rf "$lock"' EXIT     # replaced below once the run's helpers exist
@@ -281,7 +283,7 @@ count_other_runs() {   # live E2E runs in other slots (a slot lock whose owner i
 # flake under it. Wait for it (play-tests are short); after 20 min run anyway with a warning.
 playtest_lock="/tmp/aere-playtest-$(id -un)/input.lock"
 pt_waited=0
-while [[ -f "$playtest_lock/owner" ]]; do
+while (( ! build_only )) && [[ -f "$playtest_lock/owner" ]]; do
   pt_pid="$(cut -d' ' -f2 "$playtest_lock/owner" 2>/dev/null || true)"
   [[ -n "$pt_pid" ]] && kill -0 "$pt_pid" 2>/dev/null || break
   if (( pt_waited >= 1200 )); then

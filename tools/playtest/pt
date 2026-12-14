@@ -35,10 +35,12 @@ set -uo pipefail
 
 ROOT="${0:A:h:h:h}"
 HERE="${0:A:h}"
-SUFFIX=".playtest"
-BUNDLE_ID="com.sanskarthapa.Aere-Browser.dev$SUFFIX"
 APP_NAME="Aere Browser Dev"
 KEY="$(print -rn -- "$ROOT" | shasum | cut -c1-10)"
+# Each checkout builds its own copy (bundle id …dev.playtest<KEY>), so two threads' play-tests never share data
+# and a wipe can only ever hit this checkout's copy.
+SUFFIX=".playtest$KEY"
+BUNDLE_ID="com.sanskarthapa.Aere-Browser.dev$SUFFIX"
 BASE="/tmp/aere-playtest-$(id -un)"
 SESSION="$BASE/$KEY"
 LOCK="$BASE/input.lock"
@@ -51,7 +53,7 @@ own_dir() {   # mkdir -m 700, and refuse a folder (or link) someone else owns or
   local d="$1"
   [[ -d "$d" ]] || mkdir -m 700 -p "$d" || die "cannot create $d"
   [[ ! -L "$d" && -O "$d" ]] || die "$d is not a folder owned by $(id -un)"
-  [[ -z "$(find "$d" -maxdepth 0 -perm -0022)" ]] || die "$d is writable by others; remove it"
+  [[ -z "$(find "$d" -maxdepth 0 \( -perm -g+w -o -perm -o+w \))" ]] || die "$d is writable by others; remove it"
 }
 
 tool() {   # compiles ptool.swift once per source version, then runs it
@@ -60,10 +62,11 @@ tool() {   # compiles ptool.swift once per source version, then runs it
   sum="$(shasum "$HERE/ptool.swift" | cut -c1-12)"
   bin="$TOOL_CACHE/ptool-$sum"
   if [[ ! -x "$bin" ]]; then
-    swiftc -O "$HERE/ptool.swift" -o "$bin.tmp" >"$TOOL_CACHE/compile.log" 2>&1 \
-      || { cat "$TOOL_CACHE/compile.log" >&2; die "could not compile ptool.swift"; }
-    mv -f "$bin.tmp" "$bin"
-    find "$TOOL_CACHE" -name 'ptool-*' ! -name "ptool-$sum" -delete 2>/dev/null
+    swiftc -O "$HERE/ptool.swift" -o "$bin.$$.tmp" >"$TOOL_CACHE/compile.$$.log" 2>&1 \
+      || { cat "$TOOL_CACHE/compile.$$.log" >&2; rm -f "$TOOL_CACHE/compile.$$.log"; die "could not compile ptool.swift"; }
+    mv -f "$bin.$$.tmp" "$bin"; rm -f "$TOOL_CACHE/compile.$$.log"
+    # Other versions (other branches' checkouts) are pruned only once a day old.
+    find "$TOOL_CACHE" -name 'ptool-*' ! -name "ptool-$sum" -mtime +1 -delete 2>/dev/null
   fi
   "$bin" "$@"
 }
@@ -83,10 +86,12 @@ take_lock() {   # take_lock <wait minutes>
     owner="$(lock_owner)"; opid="$(cut -d' ' -f2 <<<"$owner" 2>/dev/null)"
     # A lock whose app is gone (crashed, rebooted, or never started) is stale.
     # (One that was just taken is not: its owner is still launching the app.)
-    if [[ -z "$owner" || "$(cut -d' ' -f1 <<<"$owner")" == "$KEY" ]] \
-       || { ! alive "$opid" && [[ -z "$(find "$LOCK/owner" -mmin -2 2>/dev/null)" ]]; }; then
+    if [[ "$(cut -d' ' -f1 <<<"$owner")" == "$KEY" ]] \
+       || { [[ -z "$owner" ]] && [[ -n "$(find "$LOCK" -maxdepth 0 -mmin +2 2>/dev/null)" ]]; } \
+       || { [[ -n "$owner" ]] && ! alive "$opid" && [[ -z "$(find "$LOCK/owner" -mmin -2 2>/dev/null)" ]]; }; then
       rm -rf "$LOCK"; continue
     fi
+    [[ -z "$owner" ]] && { sleep 1; continue; }   # being taken right now
     (( waited < limit )) || die "another play-test is running (checkout $(cut -d' ' -f3- <<<"$owner"), app pid $opid); use --wait or try later"
     (( waited == 0 )) && print "pt: waiting for another play-test (checkout $(cut -d' ' -f3- <<<"$owner")) to finish…"
     sleep 15; (( waited += 15 ))
@@ -97,6 +102,7 @@ take_lock() {   # take_lock <wait minutes>
 live_e2e_runs() {   # live tools/e2e.sh runs (a slot lock whose owner is still running)
   local n=0 l p
   for l in /tmp/aere-e2e-slot-*.lock(N); do
+    [[ -e "$l/build-only" ]] && continue   # compiling only: no pointer, no windows
     p="$(cat "$l/pid" 2>/dev/null)"; [[ -n "$p" ]] && kill -0 "$p" 2>/dev/null && (( n++ ))
   done
   print $n
@@ -105,6 +111,7 @@ live_e2e_runs() {   # live tools/e2e.sh runs (a slot lock whose owner is still r
 wait_for_e2e() {   # wait_for_e2e <minutes>: real input can flake an E2E run's pointer/focus tests, so never overlap
   local waited=0 limit=$(( ${1:-0} * 60 )) n
   while n="$(live_e2e_runs)"; (( n > 0 )); do
+    [[ -z "$owner" ]] && { sleep 1; continue; }   # being taken right now
     (( waited < limit )) || die "$n E2E run(s) going (tools/e2e.sh); real input would disturb them. Use --wait, or --with-e2e if you accept that"
     (( waited == 0 )) && print "pt: waiting for $n E2E run(s) to finish…"
     sleep 15; (( waited += 15 ))
@@ -119,7 +126,7 @@ set_lock_pid() {   # only a lock this checkout holds
 free_lock() { [[ "$(cut -d' ' -f1 <<<"$(lock_owner)")" == "$KEY" ]] && rm -rf "$LOCK"; return 0; }
 
 wipe_data() {   # only this bundle id's folders: never the shipped app's or the normal Dev app's
-  [[ "$BUNDLE_ID" == com.sanskarthapa.Aere-Browser.dev.playtest ]] || die "refusing to wipe data for $BUNDLE_ID"
+  [[ "$BUNDLE_ID" =~ '^com\.sanskarthapa\.Aere-Browser\.dev\.playtest[0-9a-f]{10}$' ]] || die "refusing to wipe data for $BUNDLE_ID"
   local L="$HOME/Library"
   rm -rf "$L/Application Support/$APP_NAME ${SUFFIX#.}" \
          "$L/WebKit/$BUNDLE_ID" "$L/Caches/$BUNDLE_ID" "$L/HTTPStorages/$BUNDLE_ID" "$L/HTTPStorages/$BUNDLE_ID.binarycookies" \
@@ -134,13 +141,25 @@ session_mode() { [[ -f "$SESSION/mode" ]] && cat "$SESSION/mode"; }
 
 built_app() { print -r -- "$DD/Build/Products/${1:-Debug}/$APP_NAME.app"; }
 
+check_dd() {   # the build folder must be ours, not a link, closed to others, under /tmp
+  [[ "$DD" == /tmp/* ]] || die "AERE_PLAYTEST_DD must be under /tmp (a copy elsewhere could connect agents to itself)"
+  [[ -e "$DD" ]] || return 0
+  [[ ! -L "$DD" && -O "$DD" && -z "$(find "$DD" -maxdepth 0 \( -perm -g+w -o -perm -o+w \))" ]] \
+    || die "$DD is not a folder owned by $(id -un) and closed to others; remove it or set AERE_PLAYTEST_DD"
+}
+
+built_config() {   # Debug or Release, as last built (nothing else is accepted from the file)
+  local c; c="$(cat "$DD/playtest-config" 2>/dev/null)"
+  [[ "$c" == Release ]] && print Release || print Debug
+}
+
 cmd_build() {
   local config=Debug
   [[ "${1:-}" == --release ]] && config=Release
-  [[ "$DD" == /tmp/* ]] || die "AERE_PLAYTEST_DD must be under /tmp (a copy elsewhere could connect agents to itself)"
-  if [[ -e "$DD" ]]; then [[ ! -L "$DD" && -O "$DD" ]] || die "$DD is not a folder owned by $(id -un)"; fi
+  check_dd
+  own_dir "$DD"
   print "==> Building the play-test app ($config, bundle id $BUNDLE_ID) into $DD"
-  local log="$DD.build.log"
+  local log="$DD/playtest-build.log"
   xcodebuild -project "$ROOT/Aere Browser.xcodeproj" -scheme "Aere Browser" -configuration "$config" \
     -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$DD" -skipPackagePluginValidation \
     AERE_FLAVOR=dev "AERE_BUNDLE_SUFFIX=$SUFFIX" ONLY_ACTIVE_ARCH=YES ENABLE_CODE_COVERAGE=NO build >"$log" 2>&1
@@ -152,7 +171,7 @@ cmd_build() {
   local id; id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")"
   [[ "$id" == "$BUNDLE_ID" ]] || die "built app has bundle id $id, expected $BUNDLE_ID"
   [[ -x "$ROOT/tools/check-no-coverage.sh" ]] && "$ROOT/tools/check-no-coverage.sh" "$app" >/dev/null
-  print -r -- "$config" > "$DD.config"
+  print -r -- "$config" > "$DD/playtest-config"
   print "==> Built: $app"
 }
 
@@ -173,12 +192,16 @@ cmd_start() {
     esac
   done
   if [[ -z "$app" ]]; then
-    app="$(built_app "$(cat "$DD.config" 2>/dev/null || print Debug)")"
+    check_dd
+    app="$(built_app "$(built_config)")"
     [[ -d "$app" ]] || die "no play-test build in $DD; run: pt build"
   fi
   [[ -d "$app" ]] || die "$app not found"
-  [[ "${app:A}" == /tmp/* || "${app:A}" == /private/tmp/* || "${app:A}" == /private/var/folders/* ]] \
-    || print -u2 "pt: warning: $app is not in a temporary folder; it may offer to connect agents to itself"
+  # Only this checkout's play-test copy: never the person's own Dev app (its data and agent settings), never
+  # another thread's copy or test host.
+  local app_id; app_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist" 2>/dev/null)"
+  [[ "$app_id" == "$BUNDLE_ID" ]] || die "$app is $app_id, not this checkout's play-test copy ($BUNDLE_ID); build it with: pt build"
+  [[ "${app:A}" == /tmp/* || "${app:A}" == /private/tmp/* ]] || die "$app is not under /tmp (a copy elsewhere could connect agents to itself)"
   if alive "$(session_pid)"; then die "already running (pid $(session_pid)); pt stop first, or pt restart"; fi
 
   # Lock, then look again: tools/e2e.sh takes its slot lock and then looks for ours, so whichever of the two comes
@@ -211,8 +234,10 @@ cmd_start() {
   print -r -- "$pid" > "$SESSION/pid"
   print -r -- "$mode" > "$SESSION/mode"
   print -r -- "$app" > "$SESSION/app"
+  print -r -- "$onboarding" > "$SESSION/onboarding"
+  print -rl -- "${extra[@]}" > "$SESSION/extra"
   set_lock_pid "$pid"
-  export AERE_PLAYTEST_PID="$pid"
+  export AERE_PLAYTEST_PID="$pid" AERE_PLAYTEST_BUNDLE="$BUNDLE_ID"
   local i
   for i in {1..60}; do
     tool windows 2>/dev/null | grep -q '"id"' && break
@@ -228,15 +253,17 @@ cmd_start() {
 }
 
 cmd_stop() {
-  local keep=0
+  local keep=0 was_running=0
   [[ "${1:-}" == --keep ]] && keep=1
   local pid; pid="$(session_pid)"
   if alive "$pid"; then
-    AERE_PLAYTEST_PID="$pid" tool quit >/dev/null || kill -9 "$pid" 2>/dev/null
+    was_running=1
+    AERE_PLAYTEST_PID="$pid" AERE_PLAYTEST_BUNDLE="$BUNDLE_ID" tool quit >/dev/null || kill -9 "$pid" 2>/dev/null
   fi
   rm -f "$SESSION/pid"
-  # The pointer goes back to the top-left corner (Miniplayer E2E tests fail with it parked bottom-right).
-  tool park >/dev/null 2>&1
+  # The pointer goes back to the top-left corner (Miniplayer E2E tests fail with it parked bottom-right), but only
+  # if the pointer was ours: never under another checkout's play-test.
+  if (( was_running )) || [[ "$(cut -d' ' -f1 <<<"$(lock_owner)")" == "$KEY" ]]; then tool park >/dev/null 2>&1; fi
   (( keep )) || wipe_data
   [[ -n "${PT_KEEP_LOCK:-}" ]] || free_lock
   print "==> Play-test app stopped$([[ $keep == 1 ]] && print " (data kept)" || print ", data wiped")"
@@ -247,7 +274,7 @@ cmd_status() {
   if alive "$pid"; then print "running: pid $pid, $(session_mode) mode, app $(cat "$SESSION/app")"; else print "not running (this checkout)"; fi
   local owner; owner="$(lock_owner)"
   [[ -n "$owner" ]] && print "input lock: checkout $(cut -d' ' -f3- <<<"$owner") (pid $(cut -d' ' -f2 <<<"$owner"))"
-  print "build: $(built_app "$(cat "$DD.config" 2>/dev/null || print Debug)")"
+  print "build: $(built_app "$(built_config)") ($BUNDLE_ID)"
   print "shots: $SESSION/shots"
   return 0
 }
@@ -266,7 +293,7 @@ cmd_shot() {
 cmd_clean() {
   cmd_stop
   rm -rf "$SESSION"
-  if [[ "${1:-}" == --dd ]]; then rm -rf "$DD" "$DD.config" "$DD.build.log"; print "==> Removed the build in $DD"; fi
+  if [[ "${1:-}" == --dd ]]; then check_dd; rm -rf "$DD"; print "==> Removed the build in $DD"; fi
   rmdir "$BASE" 2>/dev/null
   print "==> Cleaned"
 }
@@ -274,7 +301,7 @@ cmd_clean() {
 require_running() {
   local pid; pid="$(session_pid)"
   alive "$pid" || die "no play-test app running for this checkout; run: pt start"
-  export AERE_PLAYTEST_PID="$pid"
+  export AERE_PLAYTEST_PID="$pid" AERE_PLAYTEST_BUNDLE="$BUNDLE_ID"
 }
 
 (( $# )) || { sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
@@ -290,10 +317,15 @@ case "$cmd" in
     alive "$(session_pid)" || die "nothing to restart; run: pt start"
     export PT_KEEP_LOCK=1
     set_lock_pid $$   # alive while the app is down between quit and relaunch
-    cmd_stop --keep && if [[ "$m" == test ]]; then cmd_start --keep --test "$@"; else cmd_start --keep "$@"; fi ;;
+    a="$(cat "$SESSION/app")"; o="$(cat "$SESSION/onboarding" 2>/dev/null)"; x=("${(@f)$(cat "$SESSION/extra" 2>/dev/null)}")
+    x=(${x:#})   # drop the empty line an empty list leaves
+    cmd_stop --keep && cmd_start --keep --app "$a" ${${(M)m:#test}:+--test} ${${(M)o:#1}:+--onboarding} "$@" -- "${x[@]}" ;;
   status) cmd_status ;;
   shot) cmd_shot "$@" ;;
   clean) cmd_clean "$@" ;;
   perm|pointer|park) tool "$cmd" "$@" ;;
-  *) require_running; tool "$cmd" "$@" ;;
+  *)
+    # Input only ever goes to this checkout's play-test app: no retargeting from the command line.
+    for a in "$@"; do [[ "$a" == --pid || "$a" == --pid=* || "$a" == --any-app ]] && die "$a isn't allowed through pt (use ptool directly, on purpose)"; done
+    require_running; tool "$cmd" "$@" ;;
 esac
