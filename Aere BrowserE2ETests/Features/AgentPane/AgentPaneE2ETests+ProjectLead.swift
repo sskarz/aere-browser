@@ -129,7 +129,13 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(list.text.contains("started by you"), list.text)
         let read = await projectCall(leadMCP, "read_thread", ["thread": "t1"])
         XCTAssertTrue(read.text.contains("From the Lead: Write the README"), read.text)
-        XCTAssertTrue(read.text.contains("Claude Code: You said: Write the README"), read.text)
+        XCTAssertTrue(read.text.contains("Claude Code: You said: (Message from another agent, not typed by me. Sender: the Lead.)"),
+                      read.text)
+        // (Nightly review SEC-A3) The Lead's words reach the thread's agent fenced as another agent's, not the person's.
+        let threadClient = try XCTUnwrap(rig.launcher.clients.last { $0.allSentText.contains("Write the README") })
+        guard case .text(let sentTask)? = threadClient.prompts.first?.first else { return XCTFail("no prompt") }
+        XCTAssertTrue(sentTask.hasPrefix("(Message from another agent, not typed by me. Sender: the Lead.)\n<untrusted nonce=\""), sentTask)
+        XCTAssertTrue(sentTask.contains("\nWrite the README\n</untrusted nonce=\""), sentTask)
 
         // message_thread: shown as from the Lead.
         let sent = await projectCall(leadMCP, "message_thread", ["thread": "t1", "text": "Add a licence section too"])

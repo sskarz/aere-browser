@@ -798,7 +798,9 @@ final class AgentPaneChat {
         appendEntry(.user(text: text, context: contextNames))
         entries[entries.count - 1].attachments = files
         entries[entries.count - 1].from = from
-        let content: [AgentChatContent] = [.text(text)] + files.map { $0.content() } + context
+        // (Nightly review SEC-A3) Another agent's words go fenced, with the sender named; the transcript shows `text`.
+        let body = from.map { AgentPaneContext.fromAnotherAgent(text, sender: $0) } ?? text
+        let content: [AgentChatContent] = [.text(body)] + files.map { $0.content() } + context
         if phase == .resting {
             contentAfterWake = content
             wake()

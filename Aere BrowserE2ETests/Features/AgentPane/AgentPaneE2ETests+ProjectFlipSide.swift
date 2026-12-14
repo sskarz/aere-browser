@@ -17,7 +17,6 @@ extension AgentPaneE2ETests {
             MainActor.assumeIsolated {
                 controller.spaceSlide.finishNow()
                 ProjectSpaces.resetForTests()
-                BrowserWindowController.testProjectFolderPanelResult = nil
                 paneRemoveProject(controller, original)
                 controller.switchToSpace(original)
                 for space in controller.workspace.spaces where !before.contains(space.id) {

@@ -155,7 +155,10 @@ extension AgentPaneE2ETests {
         let firstEntry = try XCTUnwrap(panes.chat?.entries.first)
         XCTAssertEqual(firstEntry.from, "From your chat with Claude Code")
         guard case .user(let shownText, _) = firstEntry.kind else { return XCTFail("not a message: \(firstEntry.kind)") }
-        XCTAssertEqual(shownText, note, "the transcript shows exactly what the agent got")
+        // (Nightly review SEC-A3) The agent gets the note fenced, with the sender named; the transcript shows the note.
+        XCTAssertTrue(note.hasPrefix("(Message from another agent, not typed by me. Sender: From your chat with Claude Code.)\n"
+                                     + "<untrusted nonce=\""), note)
+        XCTAssertTrue(note.contains("\n" + shownText + "\n</untrusted nonce=\""), "the note is what the agent got, fenced: \(note)")
         XCTAssertNil(codex.sessionOptions?.model, "the agent's own default model, nothing set by Aere")
     }
 

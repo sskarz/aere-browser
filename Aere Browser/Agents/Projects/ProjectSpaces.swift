@@ -46,13 +46,6 @@ enum ProjectSpaces {
 
     static func install() {
         guard observers.isEmpty else { return }
-        observers.append(NotificationCenter.default.addObserver(forName: Workspace.projectsDidChangeNotification, object: nil,
-                                                                queue: .main) { _ in
-            MainActor.assumeIsolated {
-                kinds = [:]
-                changed()
-            }
-        })
         observers.append(NotificationCenter.default.addObserver(forName: AgentRunSlots.didChangeNotification, object: nil,
                                                                 queue: .main) { _ in
             MainActor.assumeIsolated { changed() }
@@ -164,6 +157,9 @@ enum ProjectSpaces {
     /// What the project's folder is (a git project, a plain folder, no git), once looked at.
     private(set) static var kinds: [String: AgentWorktrees.FolderKind] = [:]
 
+    /// (Nightly review B8) A project's folders changed: what was seen of them is looked at again.
+    static func forgetFolderKinds() { kinds = [:] }
+
     static func kind(of folder: URL) async -> AgentWorktrees.FolderKind {
         if let known = kinds[folder.path] { return known }
         let found = await AgentWorktrees.kind(of: folder)
@@ -213,10 +209,10 @@ enum ProjectSpaces {
             let notice = missing == 0 ? nil : missing == 1 ? "One of the project's folders isn't there any more, so this thread works without it."
                 : "\(missing) of the project's folders aren't there any more, so this thread works without them."
             if present.count == 1 {
-                return (await workplaceSaying(for: present[0].url, ownCopy: present[0].mode == .ownCopy).place, notice)
+                return (await workplaceSaying(for: present[0].url, ownCopy: ownCopy ?? (present[0].mode == .ownCopy)).place, notice)
             }
             if present.isEmpty { return (.none, notice) }
-            let parts = present.map { AgentChatWorkplace.Part(folder: $0.url.standardizedFileURL, ownCopy: ownCopy != false && $0.mode == .ownCopy && $0.isGit) }
+            let parts = present.map { AgentChatWorkplace.Part(folder: $0.url.standardizedFileURL, ownCopy: (ownCopy ?? ($0.mode == .ownCopy)) && $0.isGit) }
             return (.workbench(parts, project: project.name), notice)
         }
     }
@@ -479,9 +475,9 @@ enum ProjectSpaces {
         allChats.filter { $0.projectSpaceID != nil && $0.phase != .closed && !$0.isNewChat }.sorted { a, b in a.isLead && !b.isLead }
     }
 
-    /// The thread (or Lead) of any project whose agent opened tab `id` (`spaceID`: PR 3, unused — tabs of every
-    /// project's threads count, whichever Space shows them).
-    static func chat(owningTab id: UUID, in spaceID: UUID? = nil) -> AgentPaneChat? {
+    /// The thread (or Lead) of any project whose agent opened tab `id` (tabs of every project's threads count,
+    /// whichever Space shows them).
+    static func chat(owningTab id: UUID) -> AgentPaneChat? {
         projectChats.first { chat in
             guard let session = chat.openSessionID.flatMap({ AgentSessionManager.shared.sessions[$0] }) else { return false }
             return session.tabIDs.contains(id)

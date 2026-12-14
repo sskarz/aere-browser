@@ -40,7 +40,7 @@ nonisolated enum ProjectSkill {
     ## If you are the Lead (you have start_thread)
 
     - `list_threads`: the threads, their ids (t1, t2…), state, where each works and its latest report.
-    - `start_thread(agent, task, workplace?)`: starts another agent on a self-contained task. In a git project it works in its own copy (a worktree on its own branch) unless `workplace` is `project_folder`. Write the task so it can be done without this conversation: goal, files, how to check it, and to call `report` when done.
+    - `start_thread(agent, task, workplace?)`: starts another agent on a self-contained task. Each folder works the way the person set it up (its own copy, a worktree on its own branch, or the folder itself); `workplace` `own_copy` or `project_folder` overrides that. Write the task so it can be done without this conversation: goal, files, how to check it, and to call `report` when done.
     - `message_thread(thread, text)`: a follow-up. It shows as "From the Lead". A busy thread gets it when it's ready.
     - `read_thread(thread, last?)`: the thread's latest messages, to check its progress.
     - `report(text)`: tell the person something (it goes to the project's Needs you list).

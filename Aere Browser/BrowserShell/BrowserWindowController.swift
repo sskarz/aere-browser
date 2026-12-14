@@ -1671,14 +1671,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             return String(letter).uppercased()
         }
         content.spaces = workspace.visibleSpaces.map { space in
-            // (Front door) A project Space's dot carries a small folder mark.
-            let project = false  // (Agents redesign PR 3) Projects aren't Spaces any more.
             if let preview = spaceColorPreview, preview.spaceID == space.id {
                 return .init(id: space.id, name: space.name, theme: preview.theme, color: preview.color, icon: space.icon,
-                             isProject: project, profileInitial: initial(space))
+                             profileInitial: initial(space))
             }
             return .init(id: space.id, name: space.name, theme: space.theme, color: space.color, icon: space.icon,
-                         isProject: project, profileInitial: initial(space))
+                         profileInitial: initial(space))
         }
         content.currentSpaceID = space.id
         content.profileName = workspace.profile(space.profileID)?.name ?? ""

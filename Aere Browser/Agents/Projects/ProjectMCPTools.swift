@@ -47,14 +47,15 @@ enum ProjectMCPTools {
                 + "where it works and its latest report. The person sees the same list in Aere's sidebar.",
              [:], [], true)
         case "start_thread":
-            ("Start a thread: another agent that works on this project. `task` is its first message. In a git project it "
-                + "works in its own copy (a git worktree on its own branch) unless `workplace` is \"project_folder\". The "
+            ("Start a thread: another agent that works on this project. `task` is its first message. Each folder works the way the "
+                + "person set it up (its own copy, a git worktree on its own branch, or the folder itself) unless `workplace` "
+                + "says otherwise. The "
                 + "person sees it in the sidebar and answers its permission questions; you can't. At most "
                 + "\(ProjectSpaces.maxThreadsForLead) threads at once. Returns the thread's id.",
              ["agent": ["type": "string", "enum": agents, "description": "Which agent: \(agents.joined(separator: ", "))."],
               "task": ["type": "string", "description": "What the thread should do (its first message)."],
               "workplace": ["type": "string", "enum": ["own_copy", "project_folder"],
-                            "description": "own_copy (default in a git project) or project_folder."]],
+                            "description": "own_copy (a copy of each git folder) or project_folder (right in the folders). Default: each folder's own setting."]],
              ["agent", "task"], false)
         case "message_thread":
             ("Send a message to one of your threads. It shows in that thread as \"From the Lead\". If the thread is busy "
@@ -170,8 +171,10 @@ enum ProjectMCPTools {
         guard let choice = await ProjectSpaces.availableChoice(kind) else {
             return error("\(raw) isn't set up on this Mac. Pick another agent, or ask the person to set it up in Aere.")
         }
-        // "project_folder": right in the folders (every folder of the project, linked); otherwise each folder's own mode.
-        let ownCopy: Bool? = (arguments["workplace"] as? String) == "project_folder" ? false : nil
+        // "project_folder": right in the folders (every folder of the project, linked); "own_copy": a copy of each git
+        // folder; otherwise each folder's own mode. (Nightly review B5)
+        let workplace = arguments["workplace"] as? String
+        let ownCopy: Bool? = workplace == "project_folder" ? false : workplace == "own_copy" ? true : nil
         let (place, notice) = await ProjectSpaces.workplaceSaying(for: project, ownCopy: ownCopy)
         // The checks again: the person may have started threads while the folder was looked at.
         guard ProjectSpaces.threads(in: space).count < ProjectSpaces.maxThreadsForLead else {

@@ -239,6 +239,7 @@ enum AereProjects {
         project.sortOrder = (list(profileID: profileID).map(\.sortOrder).max() ?? -1) + 1
         all[project.id] = project
         store?.saveProject(project.record)
+        ProjectSpaces.forgetFolderKinds()
         ProjectSpaces.changed()
         return project
     }
@@ -248,6 +249,8 @@ enum AereProjects {
         var project = project
         project.name = clean(project.name)
         guard all[project.id] != project else { return }
+        // (Nightly review B8) A folder added, removed or changed: its git check runs again.
+        if all[project.id]?.folders != project.folders { ProjectSpaces.forgetFolderKinds() }
         all[project.id] = project
         store?.saveProject(project.record)
         ProjectSpaces.changed()
@@ -343,9 +346,12 @@ enum AereProjects {
                 // project; a plain folder falls back to working in place when its thread starts.
                 var isGit = !AgentWorkplaceMemory.isFolder(folder.path)
                 if case .project = await AgentWorktrees.kind(of: folder) { isGit = true }
+                // (Nightly review B7) A project Space started its threads with the copy mode last picked in "Work in"
+                // (`AgentWorkplaceMemory.mode`, own copy unless "In this folder" was picked): the project keeps it.
+                let mode: AereProject.Folder.Mode = isGit && AgentWorkplaceMemory.mode != .sameFolder ? .ownCopy : .inPlace
                 let theme = space.theme
                 create(name: space.name, icon: .stamp(.star, ProjectStampColor(space: theme)),
-                       folders: [AereProject.Folder(path: folder.path, mode: isGit ? .ownCopy : .inPlace, isGit: isGit)],
+                       folders: [AereProject.Folder(path: folder.path, mode: mode, isGit: isGit)],
                        coordinator: ProjectSpaces.lead(in: spaceID)?.choice.kind ?? AgentPaneLastAgent.load(),
                        profileID: space.profileID, id: spaceID)
                 if openProject(in: spaceID) == nil { setOpenProject(spaceID, in: spaceID) }

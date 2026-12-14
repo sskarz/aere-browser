@@ -141,6 +141,26 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(project.folderLine.contains("2 folders"), project.folderLine)
     }
 
+    /// (Nightly review B4) A git check that fails (here: no git) never turns a folder set to own copies into one worked
+    /// in place; a new folder's Create waits for its check.
+    func testTheSheetsGitCheckOnlyEverUpgradesAFolder() async throws {
+        let git = try makeGitProject("sheet-app")
+        AgentWorktrees.pretendNoGit = true
+        addTeardownBlock { AgentWorktrees.pretendNoGit = false }
+        let project = AereProject(profileID: UUID(), name: "Sheet app", icon: .stamp(.book, .blue),
+                                  folders: [AereProject.Folder(path: git.path, mode: .ownCopy, isGit: true)], coordinator: nil)
+        let edit = ProjectSheetController(mode: .edit(project), focus: .name)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(edit.content.value.folders, project.folders, "the stored mode stays when the check can't answer")
+        XCTAssertTrue(edit.content.createButton.isEnabled, "Save doesn't wait for the check of a folder it already had")
+
+        let new = ProjectSheetController(mode: .new, folders: [git])
+        XCTAssertFalse(new.content.createButton.isEnabled, "Create waits for the folder's check")
+        let answered = await waitUntil(timeout: 10) { new.content.gitChecksPending.isEmpty }
+        XCTAssertTrue(answered)
+        XCTAssertTrue(new.content.createButton.isEnabled)
+    }
+
     /// The sheet drawn alone (it is a sheet on the window in the app).
     private func sheetSnapshot(_ view: ProjectSheetView, _ name: String) async {
         let host = NSWindow(contentRect: NSRect(origin: .zero, size: view.fittingSize(width: 520)), styleMask: [.borderless],
@@ -259,6 +279,29 @@ extension AgentPaneE2ETests {
         XCTAssertNil(cleared[space.id])
     }
 
+    /// (Nightly review B7) A project Space whose threads worked right in its folder ("In this folder" picked last) moves
+    /// over with its git folder in place, not as own copies.
+    func testAProjectSpaceThatWorkedInItsFolderKeepsThatMode() async throws {
+        _ = paneRig()
+        let folder = try makeGitProject("moved-in-place")
+        let (controller, _) = try paneWindow()
+        _ = projectsCleanup(controller)
+        let store = try XCTUnwrap(controller.workspace.store)
+        let oldMode = AereSettings.shared.defaults.string(forKey: AgentWorkplaceMemory.modeKey)
+        addTeardownBlock {
+            MainActor.assumeIsolated { AereSettings.shared.defaults.set(oldMode, forKey: AgentWorkplaceMemory.modeKey) }
+        }
+        AereSettings.shared.defaults.set(AgentChatWorkplace.Mode.sameFolder.rawValue, forKey: AgentWorkplaceMemory.modeKey)
+        let space = try controller.workspace.createSpace(name: controller.workspace.uniqueSpaceName("In place"), theme: .green,
+                                                         profileID: controller.currentSpace.profileID)
+        addTeardownBlock { MainActor.assumeIsolated { paneRemoveProject(controller, space.id) } }
+        store.setSpaceProjectFolder(spaceID: space.id, path: folder.path)
+        await AereProjects.migrate(controller.workspace)
+        let project = try XCTUnwrap(AereProjects.project(space.id))
+        XCTAssertEqual(project.folders, [AereProject.Folder(path: folder.path, mode: .inPlace, isGit: true)],
+                       "the mode the Space used is kept")
+    }
+
     // MARK: Several folders
 
     func testAThreadOfATwoFolderProjectWorksInAWorkbench() async throws {
@@ -338,6 +381,129 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(removal.keptCopies, [])
         XCTAssertFalse(FileManager.default.fileExists(atPath: bench.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: bench.deletingLastPathComponent().path), "the project's folder goes too")
+    }
+
+    /// (Nightly review B1) Folders… changing a one-folder project's copy mode reaches the page already open: the new
+    /// chat box starts again in the new mode, both ways.
+    func testChangingAFoldersModeReachesTheOpenComposer() async throws {
+        let rig = paneRig()
+        _ = useTemporaryCopiesFolder()
+        let git = try makeGitProject("mode-app")
+        let (controller, window) = try paneWindow()
+        let remember = projectsCleanup(controller)
+        let project = controller.createProject(ProjectSheetResult(name: "Mode app", icon: .stamp(.bolt, .ochre),
+                                                                  folders: [paneFolder(git, ownCopy: false)], coordinator: nil))
+        remember(project.id)
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let panes = controller.agentPaneController
+        XCTAssertEqual(panes.chat?.workplace.mode, .sameFolder)
+
+        AereProjects.edit(project.id) { $0.folders[0].mode = .ownCopy }
+        let copied = await waitUntil(timeout: 10) { panes.chat?.workplace.mode == .ownCopy && panes.chat?.phase == .ready }
+        XCTAssertTrue(copied, "now each thread gets its own copy: \(String(describing: panes.chat?.workplace.mode))")
+        try await paneSend("Check the copy", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        XCTAssertEqual(panes.chat?.workplace.mode, .ownCopy)
+
+        // And back: a new chat box works right in the folder again.
+        AereProjects.edit(project.id) { $0.folders[0].mode = .inPlace }
+        paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
+        let inPlace = await waitUntil(timeout: 10) { panes.chat?.isNewChat == true && panes.chat?.workplace.mode == .sameFolder }
+        XCTAssertTrue(inPlace, "\(String(describing: panes.chat?.workplace.mode))")
+    }
+
+    /// (Nightly review B2) Hand to from a workbench thread that ended while the note sheet was open: the new thread
+    /// gets a workbench of its own, never the one being taken apart.
+    func testHandToFromAnEndedWorkbenchThreadGetsItsOwnWorkbench() async throws {
+        let rig = paneRig()
+        _ = useTemporaryCopiesFolder()
+        let git = try makeGitProject("handed-app")
+        let plain = try makePlainFolder("handed-notes")
+        let (controller, window) = try paneWindow()
+        let remember = projectsCleanup(controller)
+        let project = controller.createProject(ProjectSheetResult(name: "Handed bench", icon: .stamp(.flag, .red),
+                                                                  folders: [paneFolder(git), paneFolder(plain)], coordinator: nil))
+        remember(project.id)
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let panes = controller.agentPaneController
+        let source = try XCTUnwrap(panes.chat)
+        let oldBench = try XCTUnwrap(source.workplace.workbench)
+        try await paneSend("Tidy the notes", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+
+        AgentPaneController.testCopyAnswer = true
+        BrowserWindowController.testHandOffAnswer = { note in
+            // The thread ends while the person reads the note.
+            MainActor.assumeIsolated { panes.closeChat(source, ask: false) }
+            return note
+        }
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                BrowserWindowController.testHandOffAnswer = nil
+                AgentPaneController.testCopyAnswer = nil
+            }
+        }
+        controller.handOff(source, to: .claude)
+        let started = await waitUntil(timeout: 10) {
+            panes.chats.contains { $0 !== source && $0.projectSpaceID == project.id && $0.workplace.workbench != nil }
+        }
+        XCTAssertTrue(started)
+        let next = try XCTUnwrap(panes.chats.first { $0 !== source && $0.projectSpaceID == project.id })
+        XCTAssertEqual(next.workplace.mode, .workbench, "a workbench, not the old one as a plain folder")
+        XCTAssertNotEqual(next.workplace.workbench, oldBench, "a workbench of its own")
+    }
+
+    /// (Nightly review B6) Switch agent on a workbench thread shares the workbench, so the earlier chat rests: two
+    /// agents never edit the same copies at once.
+    func testSwitchingAgentOnAWorkbenchThreadRestsTheEarlierChat() async throws {
+        let rig = paneRig()
+        rig.launcher.historyByKind[.claude] = []  // its sessions reopen, so it can rest
+        _ = useTemporaryCopiesFolder()
+        let git = try makeGitProject("switch-app")
+        let plain = try makePlainFolder("switch-notes")
+        let (controller, window) = try paneWindow()
+        let remember = projectsCleanup(controller)
+        let project = controller.createProject(ProjectSheetResult(name: "Switch bench", icon: .stamp(.leaf, .moss),
+                                                                  folders: [paneFolder(git), paneFolder(plain)], coordinator: nil))
+        remember(project.id)
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let panes = controller.agentPaneController
+        let old = try XCTUnwrap(panes.chat)
+        let bench = try XCTUnwrap(old.workplace.workbench)
+        try await paneSend("Tidy the notes", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        XCTAssertEqual(old.phase, .ready)
+
+        panes.switchAgent(of: old, to: rig.launcher.choiceList[0])
+        let switched = await waitUntil(timeout: 8) { panes.chats.count == 2 && panes.chats.last?.workplace.workbench != nil }
+        XCTAssertTrue(switched)
+        XCTAssertEqual(panes.chats.last?.workplace.workbench, bench, "the new chat works in the same workbench")
+        XCTAssertEqual(old.phase, .resting, "the earlier chat rests while the other works in its workbench")
+    }
+
+    /// (Nightly review B5) The Lead's `workplace` overrides each folder's own mode both ways: `own_copy` on a folder set
+    /// to work in place gives a copy, `project_folder` on the one folder of several still there gives the folder itself.
+    func testTheLeadsWorkplaceOverridesEachFoldersMode() async throws {
+        addTeardownBlock { MainActor.assumeIsolated { ProjectSpaces.resetForTests() } }
+        let git = try makeGitProject("override-app")
+        let inPlace = AereProject(profileID: UUID(), name: "Override", icon: .stamp(.star, .ink),
+                                  folders: [AereProject.Folder(path: git.path, mode: .inPlace, isGit: true)], coordinator: nil)
+        let asSet = await ProjectSpaces.workplaceSaying(for: inPlace)
+        XCTAssertEqual(asSet.place.mode, .sameFolder, "no argument: the folder's own mode")
+        let copied = await ProjectSpaces.workplaceSaying(for: inPlace, ownCopy: true)
+        XCTAssertEqual(copied.place.mode, .ownCopy, "own_copy gives a copy")
+
+        let gone = URL(fileURLWithPath: "/nonexistent-\(UUID().uuidString)", isDirectory: true)
+        let onePresent = AereProject(profileID: UUID(), name: "One left", icon: .stamp(.star, .ink),
+                                     folders: [AereProject.Folder(path: git.path, mode: .ownCopy, isGit: true),
+                                               AereProject.Folder(path: gone.path, mode: .inPlace, isGit: false)],
+                                     coordinator: nil)
+        let own = await ProjectSpaces.workplaceSaying(for: onePresent)
+        XCTAssertEqual(own.place.mode, .ownCopy)
+        XCTAssertNotNil(own.notice, "it says a folder is missing")
+        let inFolder = await ProjectSpaces.workplaceSaying(for: onePresent, ownCopy: false)
+        XCTAssertEqual(inFolder.place.mode, .sameFolder, "project_folder works right in the folder")
+        XCTAssertEqual(inFolder.place.folder?.standardizedFileURL, git.standardizedFileURL)
     }
 
     func testOnlyAgentsThatTakeThemGetTheOtherFolders() async throws {
