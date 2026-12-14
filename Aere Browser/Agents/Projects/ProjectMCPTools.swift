@@ -30,6 +30,8 @@ enum ProjectMCPTools {
     static let maxReadCharacters = 12_000
     static let maxMessageCharacters = 8_000
     static let maxProposals = 6
+    /// (Nightly SEC-C4) A planned task's limit: its plan card shows it whole.
+    static let maxPlanTaskCharacters = 1_000
 
     /// The coordinator's tools for `projectID` ("Plans first": no start_thread).
     static func coordinatorTools(for projectID: UUID) -> [String] {
@@ -99,7 +101,8 @@ enum ProjectMCPTools {
                  "type": "object",
                  "properties": ["agent": ["type": "string", "enum": agents],
                                 "title": ["type": "string", "description": "A short name for the thread."],
-                                "task": ["type": "string", "description": "Its first message."]],
+                                "task": ["type": "string", "maxLength": maxPlanTaskCharacters,
+                                         "description": "Its first message (at most \(maxPlanTaskCharacters) characters)."]],
                  "required": ["agent", "task"]] as [String: Any]]],
              ["threads"], false)
         case "ask_coordinator":
@@ -145,6 +148,12 @@ enum ProjectMCPTools {
         default:
             let message = (arguments["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !message.isEmpty else { return error("report needs text.") }
+            switch ProjectMessageGuard.checkReport(from: chat, text: message) {
+            case .ok: ProjectMessageGuard.recordReport(from: chat, text: message)
+            case .duplicate: return text("Dropped: you just reported that.")
+            case .tooMany(let why): return error("Not reported: \(why). Put it in one report, or wait a minute.")
+            case .stopped: return error("Not reported.")
+            }
             ProjectSpaces.addReport(from: chat, text: message)
             return text("Reported. The person and the coordinator see it.")
         }
@@ -390,12 +399,25 @@ enum ProjectMCPTools {
                 return error("Each thread needs agent: one of \(AgentPaneAgentKind.allCases.map(\.rawValue).joined(separator: ", ")).")
             }
             let task = (entry["task"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !task.isEmpty, task.count <= maxMessageCharacters else { return error("Each thread needs a task (at most \(maxMessageCharacters) characters).") }
+            // (Nightly SEC-C4) The card shows a planned task whole, so the person sees all that Start sends.
+            guard !task.isEmpty, task.count <= maxPlanTaskCharacters else { return error("Each thread needs a task (at most \(maxPlanTaskCharacters) characters in a plan).") }
             let title = AgentAttentionCaption.singleLine((entry["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? task, limit: 80)
             items.append(.init(agent: kind, title: title, task: task))
         }
         coordinator.appendCard(AgentPaneCard(kind: .plan(items: items)))
         return text("Proposed \(items.count) thread\(items.count == 1 ? "" : "s"). They start when the person presses Start on the plan card.")
+    }
+
+    /// (Nightly SEC-C2) Who wrote a message in read_thread: the person, or another agent labelled as in its bubble.
+    static func sender(_ from: String?) -> String {
+        guard let from else { return "The person: " }
+        return AgentPaneChat.isAgentSource(from) ? "From \(from) (an agent, not the person): " : "From \(from): "
+    }
+
+    /// (Nightly SEC-C2) A message's text with every line after the first indented, so no text in it can start a line
+    /// of its own (a forged "The person: …").
+    static func quoted(_ text: String) -> String {
+        text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: .newlines).joined(separator: "\n    ")
     }
 
     private static func readThread(in space: UUID, _ arguments: [String: Any]) -> [String: Any] {
@@ -408,8 +430,8 @@ enum ProjectMCPTools {
             }
             let count = min(maxReadEntries, max(1, (arguments["last"] as? NSNumber)?.intValue ?? 10))
             let lines = record.entries.filter { $0.type != "card" }.suffix(count).map { entry -> String in
-                let line = entry.type == "user" ? (entry.from.map { "From \($0): " } ?? "The person: ") + entry.text
-                    : entry.type == "agent" ? "\(AereAgent(kind: record.kind).displayName): " + entry.text : "(\(entry.text))"
+                let line = entry.type == "user" ? sender(entry.from) + quoted(entry.text)
+                    : entry.type == "agent" ? "\(AereAgent(kind: record.kind).displayName): " + quoted(entry.text) : "(\(quoted(entry.text)))"
                 return line.count > maxEntryCharacters ? String(line.prefix(maxEntryCharacters)) + " …(shortened)" : line
             }
             let header = "t\(number) · \(AereAgent(kind: record.kind).displayName) · \(record.title ?? "Thread") · asleep (a message wakes it)"
@@ -426,10 +448,10 @@ enum ProjectMCPTools {
         for entry in thread.entries.suffix(last).reversed() {
             var line: String
             switch entry.kind {
-            case .user(let message, _): line = (entry.from.map { "From \($0): " } ?? "The person: ") + message
-            case .agent(let message): line = "\(thread.choice.displayName): " + message
-            case .activity(let activity): line = "(\(activity.summary))"
-            case .notice(let message, _): line = "Aere: " + message
+            case .user(let message, _): line = sender(entry.from) + quoted(message)
+            case .agent(let message): line = "\(thread.choice.displayName): " + quoted(message)
+            case .activity(let activity): line = "(\(quoted(activity.summary)))"
+            case .notice(let message, _): line = "Aere: " + quoted(message)
             case .card: continue
             }
             if line.count > maxEntryCharacters { line = String(line.prefix(maxEntryCharacters)) + " …(shortened)" }

@@ -105,9 +105,10 @@ final class AgentPaneCardRow: AgentPaneRowView {
                 let title = AgentPaneRowView.label(item.title, font: AereTheme.nsBodyFont(size: 12.5, weight: .semibold), selectable: false)
                 title.maximumNumberOfLines = 1
                 title.lineBreakMode = .byTruncatingTail
-                let task = AgentPaneRowView.label(AgentAttentionCaption.singleLine(item.task, limit: 160), font: AereTheme.nsBodyFont(size: 11.5),
+                // (Nightly SEC-C4) The whole task (at most `ProjectMCPTools.maxPlanTaskCharacters`): Start sends all of it.
+                let task = AgentPaneRowView.label(AgentAttentionCaption.singleLine(item.task), font: AereTheme.nsBodyFont(size: 11.5),
                                                   swatch: .inkSecondary, selectable: false)
-                task.maximumNumberOfLines = 2
+                task.maximumNumberOfLines = 0
                 [rowLogo, title, task].forEach(addSubview)
                 planRows.append((rowLogo, title, task))
                 if let started = item.started {
@@ -131,6 +132,9 @@ final class AgentPaneCardRow: AgentPaneRowView {
         guard let card, let index = buttons.firstIndex(where: { $0 === sender }) else { return }
         onAction?(card, actions[index])
     }
+
+    /// The plan's task texts as shown (tests).
+    var planTaskTexts: [String] { planRows.map(\.task.stringValue) }
 
     /// The button for `action` (tests).
     func button(for action: String) -> ScribbleNSButton? {
@@ -176,7 +180,7 @@ final class AgentPaneCardRow: AgentPaneRowView {
             let start = buttons[index]
             let sw = start.intrinsicContentSize.width
             let textWidth = max(40, inner - 22 - sw - 8)
-            let th = min(32, Self.textHeight(row.task, width: textWidth))
+            let th = Self.textHeight(row.task, width: textWidth)
             if place {
                 row.logo.frame = NSRect(x: Self.pad, y: y + 2, width: 16, height: 16)
                 row.title.frame = NSRect(x: Self.pad + 22, y: y, width: textWidth, height: 18)

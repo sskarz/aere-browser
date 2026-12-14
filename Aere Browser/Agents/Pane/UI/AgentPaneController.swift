@@ -724,6 +724,7 @@ final class AgentPaneController {
         if project == nil, resume == nil, workplace == nil, let current = browser?.openProject, !threadBoxRequested,
            isNewChatBox, firstMessage == nil, ProjectSpaces.coordinator(in: current.id) == nil,
            !ProjectChatStore.isLoaded || ProjectChatStore.coordinatorRecord(in: current.id) != nil {
+            dropCarriedAttachments()  // (Nightly M1) a box's carried files never go to another chat
             showCoordinator(of: current)
             return nil
         }
