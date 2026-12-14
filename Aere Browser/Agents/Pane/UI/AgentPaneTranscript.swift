@@ -72,9 +72,11 @@ final class AgentPaneUserRow: AgentPaneRowView {
 
     private func apply() {
         guard case .user(let message, let names) = entry.kind else { return }
-        text.stringValue = message
-        // (Project Spaces, step 3) A message the Lead sent says so under the bubble ("From the Lead").
-        context.stringValue = [entry.from.map { "From \($0)" }, names.map { "with \($0)" }].compactMap { $0 }.joined(separator: " · ")
+        // (PR 97 review) Exactly the text the agent got (an agent's message starts with Aere's "From …" line).
+        text.stringValue = AgentPaneChat.sentText(message, from: entry.from)
+        // (Project Spaces, step 3) Who sent it, under the bubble, when the bubble doesn't already start with it.
+        let fromLine = AgentPaneChat.isAgentSource(entry.from) ? nil : entry.from.map { "From \($0)" }
+        context.stringValue = [fromLine, names.map { "with \($0)" }].compactMap { $0 }.joined(separator: " · ")
         context.isHidden = context.stringValue.isEmpty
         context.setAccessibilityIdentifier(entry.from == nil ? nil : "aere.agentPane.messageFrom.\(entry.id)")
         if files.map(\.attachment) != entry.attachments {
@@ -85,9 +87,13 @@ final class AgentPaneUserRow: AgentPaneRowView {
                 return chip
             }
         }
-        ScribbleLabels.identify(self, "aere.agentPane.message.\(entry.id)", label: message)
-        setAccessibilityValue(message)
+        // (PR 97 review) A message from another agent (or Aere) isn't the person's: its own look and label.
+        ScribbleLabels.identify(self, "aere.agentPane.message.\(entry.id)", label: entry.from.map { "From \($0)" } ?? message)
+        setAccessibilityValue(text.stringValue)
     }
+
+    /// Sent by another agent (the coordinator, a thread) or by Aere, not typed by the person: drawn on the left, flat.
+    var isFromAgent: Bool { entry.from != nil }
 
     private func textWidth(_ width: CGFloat) -> CGFloat {
         let maxText = width * Self.maxBubbleFraction - 2 * Self.pad - AereTheme.compactShadowOffset
@@ -125,7 +131,7 @@ final class AgentPaneUserRow: AgentPaneRowView {
         let th = Self.textHeight(text, width: tw)
         if !text.stringValue.isEmpty {
             let bw = tw + 2 * Self.pad
-            bubbleRect = NSRect(x: width - off - bw, y: y, width: bw, height: th + 18)
+            bubbleRect = NSRect(x: isFromAgent ? 0 : width - off - bw, y: y, width: bw, height: th + 18)
             text.frame = NSRect(x: bubbleRect.minX + Self.pad, y: y + 9, width: tw, height: th)
             y = bubbleRect.maxY + off
         } else {
@@ -133,7 +139,7 @@ final class AgentPaneUserRow: AgentPaneRowView {
         }
         if !context.isHidden {
             let cw = min(width, ceil(context.attributedStringValue.size().width) + 4)
-            context.frame = NSRect(x: width - cw - off, y: y + 4, width: cw, height: 14)
+            context.frame = NSRect(x: isFromAgent ? 2 : width - cw - off, y: y + 4, width: cw, height: 14)
         }
         needsDisplay = true
     }
@@ -142,7 +148,8 @@ final class AgentPaneUserRow: AgentPaneRowView {
         guard let ctx = NSGraphicsContext.current?.cgContext, bubbleRect.width > 0 else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         ScribbleCardPainter.drawCard(ctx, rect: bubbleRect, seed: AereTheme.seed(for: "pane.user.\(entry.id)"), dark: dark,
-                                     radius: 13, offset: AereTheme.compactShadowOffset, face: .card, lineWidth: AereTheme.line * 0.9,
+                                     radius: 13, offset: isFromAgent ? 0 : AereTheme.compactShadowOffset,
+                                     face: isFromAgent ? .paper : .card, lineWidth: AereTheme.line * (isFromAgent ? 0.7 : 0.9),
                                      wobble: 0.5, anchored: true)
     }
 }
@@ -1013,6 +1020,8 @@ final class AgentPaneTranscriptView: NSScrollView {
     let working = AgentPaneWorkingView(frame: .zero)
     /// Opens a link from an answer (the controller opens it in a new tab).
     var onOpenLink: ((URL) -> Void)?
+    /// (PR 4) A button of one of Aere's cards (the controller acts on it).
+    var onCardAction: ((AgentPaneCard, String) -> Void)?
     static let rowGap: CGFloat = 10
     static let inset: CGFloat = 14
 
@@ -1077,7 +1086,7 @@ final class AgentPaneTranscriptView: NSScrollView {
 
     private static func sameKind(_ a: AgentPaneEntry.Kind, _ b: AgentPaneEntry.Kind) -> Bool {
         switch (a, b) {
-        case (.user, .user), (.agent, .agent), (.activity, .activity), (.notice, .notice): return true
+        case (.user, .user), (.agent, .agent), (.activity, .activity), (.notice, .notice), (.card, .card): return true
         default: return false
         }
     }
@@ -1089,6 +1098,10 @@ final class AgentPaneTranscriptView: NSScrollView {
         case .agent: row = AgentPaneAgentRow(entry: entry)
         case .activity: row = AgentPaneActivityRow(entry: entry)
         case .notice: row = AgentPaneNoticeRow(entry: entry)
+        case .card:
+            let card = AgentPaneCardRow(entry: entry)
+            card.onAction = { [weak self] value, action in self?.onCardAction?(value, action) }
+            row = card
         }
         row.onHeightChange = { [weak self, weak row] in
             guard let self, let row, let index = self.rows.firstIndex(where: { $0 === row }) else { return }
@@ -1154,6 +1167,9 @@ final class AgentPaneTranscriptView: NSScrollView {
         place()
         if follow { scrollToBottom() }
     }
+
+    /// (PR 4) The card rows (tests).
+    var cardRows: [AgentPaneCardRow] { rows.compactMap { $0 as? AgentPaneCardRow } }
 
     /// The activity row of entry `id` (tests).
     func activityRow(_ id: Int) -> AgentPaneActivityRow? {

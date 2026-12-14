@@ -31,8 +31,6 @@ extension BrowserWindowController {
             self.popUpProjectMenu(self.projectInboxMenu(for: project), from: button)
         }
         section.onFolder = { [weak self] in self?.revealProjectFolder() }
-        section.offersLead = true
-        section.onAddLead = { [weak self] button in self?.showLeadMenu(from: button) }
         section.threadMenu = { [weak self] key in self?.projectThreadMenu(key) }
         // (Flip side) The switch, the Tabs side's answer card; (Front door) the first-run card's agents.
         section.onPickSide = { [weak self] side in self?.setProjectSide(side) }
@@ -83,7 +81,7 @@ extension BrowserWindowController {
         }
     }
 
-    private func popUpProjectMenu(_ menu: NSMenu, from view: NSView) {
+    func popUpProjectMenu(_ menu: NSMenu, from view: NSView) {
         Self.lastProjectMenu = menu
         guard !isTesting else { return }
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.bounds.height + 4), in: view)
@@ -173,8 +171,8 @@ extension BrowserWindowController {
             guard let agents else { return }
             agents.removeAllItems()
             for agent in AgentThreadCommand.aliases where kinds?.contains(agent.kind) ?? true {
-                let item = agents.addAction(agent.name, "aere.menu.project.coordinator.\(agent.kind.rawValue)") {
-                    AereProjects.edit(id) { $0.coordinator = agent.kind }
+                let item = agents.addAction(agent.name, "aere.menu.project.coordinator.\(agent.kind.rawValue)") { [weak self] in
+                    self?.changeCoordinatorAgent(of: id, to: agent.kind)
                 }
                 item.state = AereProjects.project(id)?.coordinator == agent.kind ? .on : .off
             }
@@ -191,10 +189,14 @@ extension BrowserWindowController {
             _ = await ProjectSpaces.availableChoice(AgentThreadCommand.aliases.first?.kind ?? .claude)
             if let now = ProjectSpaces.availableKinds, now != seen { fill(now) }
         }
-        let finished = menu.addAction("Show threads that finished", "aere.menu.project.showFinished") {
-            AereProjects.edit(id) { $0.showsFinished.toggle() }
+        // (PR 4) What the person said threads may do without asking (listed, and taken back, here).
+        let allowed = ProjectCoordinator.allowedKinds(in: id)
+        let things = menu.addAction("Things threads may do without asking…", "aere.menu.project.allowed") { [weak self] in
+            self?.showThingsThreadsMayDo(id)
         }
-        finished.state = project.showsFinished ? .on : .off
+        things.isEnabled = !allowed.isEmpty
+        things.toolTip = allowed.isEmpty ? "Nothing yet: pick \"Always allow in this project\" on a thread's question."
+            : allowed.map(ProjectCoordinator.kindName).joined(separator: ", ")
         let muted = ProjectSpaces.isMuted(id)
         menu.addAction(muted ? "Unmute this project" : "Mute this project (no notifications)", "aere.menu.muteProject") {
             ProjectSpaces.setMuted(id, !muted)
@@ -297,7 +299,16 @@ extension BrowserWindowController {
     /// + in the project's header: the pane's agent picker, for a new thread of this project. (Flip side) From the Tabs
     /// side it flips to Agents, where threads live.
     func newProjectThread() {
-        openProjectPage(openProjectID)
+        guard openProjectID != nil, projectSide != nil else { return openProjectPage(openProjectID) }
+        if projectSide == .tabs { ProjectSides.set(.agents, for: currentSpace.id) }
+        // (PR 4) The page is the coordinator chat: + asks for a thread's own box instead.
+        let pane = agentPaneController
+        pane.openAsDesk()
+        pane.threadBoxRequested = true
+        pane.openForNewChat(animated: false)
+        pane.focusComposer()
+        reloadSidebar()
+        refreshSelection()
     }
 
     /// (Front door) Asks which agents are set up (the first-run card lists them), then redraws.
@@ -314,7 +325,7 @@ extension BrowserWindowController {
         guard let chat = ProjectSpaces.chat(key), let owner = ProjectSpaces.controller(of: chat) else { return nil }
         let menu = NSMenu()
         menu.autoenablesItems = false
-        menu.addAction(chat.isLead ? "Open the Lead" : "Open Thread", "aere.menu.openThread") { [weak self] in
+        menu.addAction(chat.isCoordinator ? "Open the Coordinator" : "Open Thread", "aere.menu.openThread") { [weak self] in
             self?.openProjectThread(key)
         }
         if let folder = chat.workplace.workingFolder {
@@ -322,7 +333,7 @@ extension BrowserWindowController {
                 if AgentPaneController.testRevealsInFinder { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
             }
         }
-        if !chat.isLead {
+        if !chat.isCoordinator {
             let handTo = NSMenu()
             handTo.autoenablesItems = false
             // (Play-test, beta 25) Only agents that are set up: what was last seen at once, then checked again while the
@@ -352,7 +363,7 @@ extension BrowserWindowController {
             }
         }
         menu.addItem(.separator())
-        menu.addAction(chat.isLead ? "End the Lead" : "End Thread", "aere.menu.endThread") { [weak owner, weak chat] in
+        menu.addAction(chat.isCoordinator ? "End the Coordinator Chat" : "End Thread", "aere.menu.endThread") { [weak owner, weak chat] in
             guard let owner, let chat else { return }
             owner.closeChat(chat, ask: true)
         }
@@ -449,67 +460,6 @@ extension BrowserWindowController {
                 if let first { chat?.deliver(first.text, from: nil) }
             }
         }
-    }
-
-    // MARK: The Lead (step 3)
-
-    /// "Add a Lead…": the agents set up on this Mac.
-    func showLeadMenu(from view: NSView) {
-        guard let project = openProject, ProjectSpaces.lead(in: project.id) == nil else { return }
-        Task { [weak self] in
-            var available: [AgentPaneAgentChoice] = []
-            for agent in AgentThreadCommand.aliases {
-                if let choice = await ProjectSpaces.availableChoice(agent.kind) { available.append(choice) }
-            }
-            guard let self else { return }
-            let menu = NSMenu()
-            menu.autoenablesItems = false
-            let heading = NSMenuItem(title: available.isEmpty ? "No agent is ready yet. Add one in Settings ▸ AI Agents."
-                                                              : "Which agent leads this project?", action: nil, keyEquivalent: "")
-            heading.isEnabled = false
-            menu.addItem(heading)
-            for choice in available {
-                menu.addAction(choice.displayName, "aere.menu.lead.\(choice.kind.rawValue)") { [weak self] in
-                    self?.addLead(choice, to: project.id)
-                }
-            }
-            self.popUpProjectMenu(menu, from: view)
-        }
-    }
-
-    /// Starts `choice` as the Lead of project `spaceID` (its id): an ordinary chat that also gets the project tools,
-    /// with the "Aere projects" skill in its skills folder. It works right in the project's folder (several: the first;
-    /// none: the project's scratch folder). (PR 3) Its agent becomes the project's coordinator.
-    @discardableResult
-    func addLead(_ choice: AgentPaneAgentChoice, to spaceID: UUID) -> AgentPaneChat? {
-        guard !isIncognito, AereSettings.shared.agentsEnabled, let project = AereProjects.project(spaceID) else { return nil }
-        let place: AgentChatWorkplace
-        if project.folders.isEmpty {
-            guard let scratch = AereProjects.scratchFolder(for: project) else { return nil }
-            place = .sameFolder(scratch)
-        } else if let folder = project.folders.first(where: { AgentWorkplaceMemory.isFolder($0.path) }) {
-            place = .sameFolder(folder.url)
-        } else {
-            rootView.pageNotice.show("The project's folders aren't there any more. Change them in the project's Folders….", kind: .problem)
-            return nil
-        }
-        if let lead = ProjectSpaces.lead(in: spaceID) {
-            openProjectThread(ObjectIdentifier(lead))
-            return lead
-        }
-        ProjectSkill.install(for: choice.kind)
-        if project.coordinator != choice.kind { AereProjects.edit(spaceID) { $0.coordinator = choice.kind } }
-        let pane = agentPaneController
-        let shown = openProjectID == spaceID
-        if shown, projectSide == .tabs { setProjectSide(.agents) }
-        if shown { openAgentPaneForProject() } else if !pane.isOpen { pane.open(animated: true) }
-        pane.replaceEmptyNewChat()
-        let lead = pane.startChat(choice, workplace: place, project: AgentProjectStart(spaceID: spaceID, isLead: true))
-        if lead != nil {
-            // Short enough for the notice bar (a longer one is cut in the middle); the Lead's row and docs say the rest.
-            rootView.pageNotice.show("\(choice.displayName) now leads this project.", kind: .saved)
-        }
-        return lead
     }
 
     // MARK: Hand to (step 3)

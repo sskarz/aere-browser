@@ -123,7 +123,7 @@ final class SidebarView: FlippedDrawnView {
     let favoritesGrid = FavoritesGridView()
     /// (M6) One button per enabled extension of the window's profile; hidden when there are none.
     let extensionsToolbar = ExtensionsToolbarView()
-    /// (Project Spaces, step 2) A project Space's threads, inbox and Lead, above Pinned.
+    /// (Project Spaces, step 2) A project's threads, inbox and coordinator, above Pinned.
     let projectSection = ProjectSectionView()
     let pinnedSection = FlippedView()
     private let pinnedHeader = SectionHeaderView(title: "Pinned")
@@ -948,7 +948,7 @@ final class SidebarView: FlippedDrawnView {
             projectSection.frame = NSRect(x: 0, y: 0, width: width, height: height)
             top = height + 14
         }
-        // (Flip side) A project's Agents side lists only its Lead and threads: the tabs wait on the Tabs side.
+        // (Flip side) A project's Agents side lists only its coordinator and threads: the tabs wait on the Tabs side.
         let showsTabs = !hidesTabSections
         pinnedSection.isHidden = !showsTabs
         todaySection.isHidden = !showsTabs

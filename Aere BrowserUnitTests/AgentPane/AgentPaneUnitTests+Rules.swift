@@ -48,13 +48,15 @@ extension AgentPaneUnitTests {
         addTeardownBlock { try? FileManager.default.removeItem(at: home) }
         let path = try XCTUnwrap(ProjectSkill.install(for: .codex, home: home))
         XCTAssertEqual(path, home.appendingPathComponent(".agents/skills/aere-projects/SKILL.md").path)
-        let written = try FileManager.default.attributesOfItem(atPath: path)[.modificationDate] as? Date
-        Thread.sleep(forTimeInterval: 1.1)
+        // An old date on the file: rewriting it would change it (no waiting for the clock).
+        let written = Date(timeIntervalSince1970: 1_000_000_000)
+        try FileManager.default.setAttributes([.modificationDate: written], ofItemAtPath: path)
         XCTAssertEqual(ProjectSkill.install(for: .codex, home: home), path)
         XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: path)[.modificationDate] as? Date, written, "unchanged: not rewritten")
         XCTAssertTrue(ProjectSkill.text.hasPrefix("---\nname: aere-projects\n"))
         XCTAssertFalse(ProjectSkill.text.contains("AERE_CLIENT_TOKEN"))
-        XCTAssertNil(ProjectSkill.install(for: .copilot, home: home), "no known skills folder")
+        // (Agents redesign PR 4) Copilot CLI reads ~/.copilot/skills.
+        XCTAssertEqual(ProjectSkill.install(for: .copilot, home: home), home.appendingPathComponent(".copilot/skills/aere-projects/SKILL.md").path)
         XCTAssertNotNil(ProjectSkill.install(for: .antigravity, home: home))
         XCTAssertTrue(FileManager.default.fileExists(atPath: home.appendingPathComponent(".gemini/skills/aere-projects/SKILL.md").path))
     }

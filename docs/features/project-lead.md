@@ -3,6 +3,10 @@
 > **Superseded (2026-12-14, Agents redesign PR 3).** Projects are no longer Spaces: they are labels of a profile,
 > listed on every Space's Agents side, with any number of folders. Project Spaces were moved over once. See
 > `agents-redesign.md`, "PR 3: Projects as labels". The rest of this page describes the old model.
+>
+> **Superseded again (2026-12-14, Agents redesign PR 4).** The Lead is now the project's **coordinator**: one
+> continuous chat that is the project's page (no Lead row, no "Add a Lead"), with a threads panel beside it, cards for
+> threads, reports, questions and plans, and more tools on both sides. See `agents-redesign.md`, "PR 4: Coordinator".
 
 2026-12-13. Step 3 of direction B (step 1: `agent-chats-and-folders.md`, step 2: `project-spaces.md`). A project can
 have one **Lead**: an ordinary agent chat that also gets Aere's project MCP tools and the "Aere projects" skill, so it

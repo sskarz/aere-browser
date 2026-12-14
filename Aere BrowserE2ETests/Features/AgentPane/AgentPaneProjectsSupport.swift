@@ -54,3 +54,38 @@ func paneRemoveProject(_ controller: BrowserWindowController, _ id: UUID) {
     }
     AereProjects.delete(id)
 }
+
+/// (Agents redesign PR 4) The coordinator for tests.
+extension AgentPaneE2ETests {
+    /// Opens project `spaceID`'s page (its coordinator chat) and waits for the coordinator to be ready. The chat's
+    /// saved transcripts go to a folder of the test's own.
+    func paneCoordinator(_ controller: BrowserWindowController, _ spaceID: UUID, message: String? = nil) async throws -> AgentPaneChat {
+        paneUseProjectChatFolder()
+        controller.openProjectPage(spaceID)
+        _ = await waitUntil(timeout: 8) { ProjectSpaces.coordinator(in: spaceID)?.phase == .ready }
+        let coordinator = try XCTUnwrap(ProjectSpaces.coordinator(in: spaceID), "the project's page is its coordinator chat")
+        if let message {
+            XCTAssertTrue(coordinator.send(message, context: [], contextNames: nil))
+            _ = await waitUntil(timeout: 8) { coordinator.phase == .ready && coordinator.entries.count >= 2 }
+        }
+        return coordinator
+    }
+
+    /// Saved project chats go to a temporary folder (removed at the end), starting empty.
+    func paneUseProjectChatFolder() {
+        guard ProjectChatStore.folderOverride == nil || !(ProjectChatStore.folderOverride?.path.contains("aere-project-chats-") ?? false) else { return }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("aere-project-chats-\(UUID().uuidString)", isDirectory: true)
+        ProjectChatStore.folderOverride = folder
+        ProjectChatStore.resetForTests()
+        // Synchronous: an async teardown block deadlocks when a failure interrupts the test on the main thread.
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                ProjectChatStore.flushNow()
+                ProjectChatStore.folderOverride = nil
+                ProjectChatStore.resetForTests()
+                ProjectCoordinator.resetForTests()
+                try? FileManager.default.removeItem(at: folder)
+            }
+        }
+    }
+}

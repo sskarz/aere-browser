@@ -63,15 +63,14 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(controller.projectSide, .agents, "a new project opens on Agents")
         window.layoutIfNeeded()
 
-        // The first screen says what to do: one card, no empty headings, no "Needs you" pill, a quiet Lead link.
+        // (PR 97 review) The sidebar shows only the project's row; the first screen is its coordinator chat.
         let sidebar = controller.rootView.sidebar
         let section = sidebar.projectSection
         XCTAssertFalse(section.isHidden)
         XCTAssertTrue(sidebar.pinnedSection.isHidden, "the Agents side lists no tabs")
-        XCTAssertFalse(section.firstRunCard.isHidden, "the first-run card")
-        XCTAssertNotNil(driver.findView(identifier: "aere.project.empty", in: window))
-        XCTAssertTrue(section.inboxButton.isHidden, "nothing needs you: no pill")
-        XCTAssertFalse(section.addLeadButton.isHidden, "Add a Lead is a quiet link")
+        XCTAssertTrue(section.firstRunCard.isHidden, "no card under the project row")
+        XCTAssertTrue(section.inboxButton.isHidden, "no pill")
+        XCTAssertNil(driver.findView(identifier: "aere.project.addLead", in: window), "(PR 4) no Lead: the page is the coordinator chat")
         await paneSnapshot(window, "project-front-door-first-run-light")
         await paneSnapshot(window, "project-front-door-first-run-dark")
 
@@ -185,7 +184,7 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(controller.projectSide, .tabs)
         XCTAssertFalse(sidebar.todaySection.isHidden)
         XCTAssertTrue(sidebar.rows.contains { $0.tab === mine }, "the person's tab is on the Tabs side")
-        XCTAssertTrue(sidebar.projectSection.threadRows.isEmpty, "no threads on the Tabs side")
+        XCTAssertNil(driver.findView(identifier: "aere.project.thread.0", in: window), "no threads on the Tabs side")
         await paneSnapshot(window, "project-flip-tabs-side-light")
 
         // The switch's Agents half flips back; another Space keeps its own side.
@@ -217,6 +216,7 @@ extension AgentPaneE2ETests {
         let space = controller.currentSpace
         paneMakeProject(controller, space.id, folder: folder)
         ProjectSides.set(.agents, for: space.id)  // (a Space with tabs keeps its Tabs side when it becomes a project)
+        controller.agentPaneController.threadBoxRequested = true  // (PR 4) the page is the coordinator; + asks for a thread
         _ = try await paneOpenChat(rig, in: controller, window: window)
         let panes = controller.agentPaneController
         let chat = try XCTUnwrap(panes.chat)
@@ -224,13 +224,11 @@ extension AgentPaneE2ETests {
         try await paneSend("Fix the hero image", controller: controller, window: window)
         _ = await paneWaitTurn(controller)
         let tab = try await projectAgentTab(chat)
-        _ = await waitUntil(timeout: 2) { controller.rootView.sidebar.projectSection.threadRows.count == 1 }
+        _ = await waitUntil(timeout: 2) { controller.rootView.sidebar.projectSection.model?.threads.count == 1 }
 
-        // Picking the thread on the Agents side: its chat fills the window, its page sits in the column beside it.
+        // Opening the thread (from the threads panel): its chat fills the window, its page sits in the column beside it.
         panes.putAway(animated: false)
-        let row = try XCTUnwrap(driver.findView(identifier: "aere.project.thread.0", in: window))
-        XCTAssertTrue((row.accessibilityHelp() ?? "").hasSuffix("· 1 tab"), row.accessibilityHelp() ?? "")
-        paneClick(row, in: window)
+        controller.openProjectThread(ObjectIdentifier(chat))
         _ = await waitUntil(timeout: 3) { controller.isShowingAgentChat }
         XCTAssertTrue(panes.isDesk, "shown as the Agents side's desk")
         XCTAssertNil(AereSettings.shared.defaults.string(forKey: AgentPaneController.placementKey), "where the pane opens is unchanged")
@@ -245,7 +243,7 @@ extension AgentPaneE2ETests {
         paneClick(deskTab, in: window)
         _ = await waitUntil(timeout: 2) { controller.selectedItemID == tab.id && !controller.isShowingAgentChat }
         XCTAssertEqual(controller.projectSide, .agents, "an agent's page keeps the Agents side")
-        paneClick(try XCTUnwrap(driver.findView(identifier: "aere.project.thread.0", in: window)), in: window)
+        controller.openProjectThread(ObjectIdentifier(chat))
         _ = await waitUntil(timeout: 2) { controller.isShowingAgentChat }
 
         // The Tabs side: the chat goes away (it keeps working), the agent's tab sits in one "Agent tabs" folder.
