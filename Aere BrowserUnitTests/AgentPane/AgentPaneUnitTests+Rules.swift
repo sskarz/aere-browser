@@ -59,6 +59,12 @@ extension AgentPaneUnitTests {
         XCTAssertTrue(ProjectSkill.text.contains("Use for every request in an Aere project chat"))
         XCTAssertTrue(ProjectSkill.text.contains("**Split the work.**"))
         XCTAssertFalse(ProjectSkill.text.contains("start few threads"))
+        // A plain YAML scalar can't hold ": " (strict parsers such as js-yaml would skip the whole skill).
+        let frontmatter = ProjectSkill.text.components(separatedBy: "\n---\n").first ?? ""
+        for line in frontmatter.components(separatedBy: "\n").dropFirst() where line.contains(": ") {
+            let value = line.split(separator: ":", maxSplits: 1)[1].dropFirst()
+            XCTAssertFalse(value.contains(": ") || value.contains(" #"), "frontmatter value must be plain YAML: \(line)")
+        }
         XCTAssertNil(ProjectMCPTools.roleInstructions(for: nil), "no role outside a project")
         XCTAssertEqual(AgentMCPServer.instructions(for: nil), AgentMCPServer.instructions)
         XCTAssertFalse(ProjectMCPTools.threadRole.contains("start_thread"))
