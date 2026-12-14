@@ -42,8 +42,7 @@ extension AgentPaneE2ETests {
                               number: Int) async throws -> pid_t {
         if !controller.isAgentPaneOpen { XCTAssertTrue(panePressShortcut(in: window)) }
         let pane = try paneView(controller)
-        _ = await waitUntil(timeout: 3) { pane.chooserButtons.contains { $0.choice.kind == .claude } }
-        paneClick(try paneFind("aere.agentPane.agent.claude", in: window), in: window)
+        try await panePickAgent(.claude, window: window)
         let ready = await waitUntil(timeout: 15) { controller.agentPaneController.chat?.phase == .ready }
         XCTAssertTrue(ready, "the agent process started: \(paneTranscriptText(controller))")
         let pid = await scratch.awaitPid("agent-\(number).pid")

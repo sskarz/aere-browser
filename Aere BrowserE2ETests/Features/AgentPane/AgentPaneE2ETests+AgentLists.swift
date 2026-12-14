@@ -62,7 +62,9 @@ extension AgentPaneE2ETests {
         return (window, section)
     }
 
-    func testSettingsAndPaneListTheSameAgentsInTheSameOrderWithTheSameStates() async throws {
+    /// (Agents redesign PR 2) Settings lists every agent of the roster with its state; the pane's agent menu lists only
+    /// the ready ones, in the same order, with the same names and logos. An agent set up in Settings shows in the menu.
+    func testSettingsListsEveryAgentAndThePaneMenuOnlyTheReadyOnes() async throws {
         let rig = paneRig()
         rig.launcher.choiceList = listChoices()
         AgentPaneLastChat.clear()
@@ -70,12 +72,17 @@ extension AgentPaneE2ETests {
         let (controller, window) = try paneWindow()
         _ = try await openTabAndWait(fixtureURL("/pane/page"))
         XCTAssertTrue(panePressShortcut(in: window))
-        let pane = try paneView(controller)
-        let paneLoaded = await waitUntil(timeout: 5) {
-            pane.chooserCards.count == AereAgent.allCases.count && pane.chooserCards.allSatisfy { $0.agentState?.presence != .unknown }
-        }
-        XCTAssertTrue(paneLoaded, "pane cards: \(pane.chooserCards.map { "\($0.agent) \($0.agentState?.value ?? "-")" })")
-        XCTAssertTrue(pane.chooserHero.isHidden, "no agent used last: every agent is a row")
+        try await panePickAgent(.claude, window: window)
+        let menu = try paneOpenMenu("agent", in: window)
+        let listed = menu.rows.map(\.item.id).filter { $0.hasPrefix("aere.agentPane.agent.") }
+        XCTAssertEqual(listed, ["aere.agentPane.agent.claude", "aere.agentPane.agent.codex"], "only ready agents, roster order")
+        XCTAssertEqual(menu.row("aere.agentPane.agent.claude")?.item.title, "Claude Code")
+        XCTAssertEqual(menu.row("aere.agentPane.agent.codex")?.item.logo, AereAgent.codex.logo)
+        XCTAssertNil(driver.findView(identifier: "aere.agentPane.agent.cursor", in: window), "no Cursor in the pane")
+        XCTAssertNil(menu.row("aere.agentPane.agent.copilot"), "not on this Mac: not offered (Settings sets it up)")
+        await paneSnapshot(window, "agent-lists-pane-light")
+        await paneSnapshot(window, "agent-lists-pane-dark")
+        try paneView(controller).closeMenu()
 
         let (settingsWindow, section) = try XCTUnwrap(listSettingsWindow())
         let settingsLoaded = await waitUntil(timeout: 5) {
@@ -85,30 +92,16 @@ extension AgentPaneE2ETests {
                     .accessibilityValue() as? String == "notFound"
         }
         XCTAssertTrue(settingsLoaded, "settings rows: \(section.shownRows.map { "\($0.agent) \($0.state)" })")
-
-        // Same agents, same order (the roster's), same names, same logos, same states and status words.
         let settings = section.shownRows
-        let cards = pane.chooserCards
         XCTAssertEqual(settings.map(\.agent), AereAgent.allCases)
-        XCTAssertEqual(cards.map(\.agent), AereAgent.allCases)
         XCTAssertEqual(settings.map(\.name), ["Claude Code", "Codex", "Antigravity", "GitHub Copilot", "OpenCode"])
-        XCTAssertEqual(cards.map(\.displayName), settings.map(\.name))
-        XCTAssertEqual(cards.map { $0.agentState?.value ?? "-" }, settings.map(\.state))
         XCTAssertEqual(settings.map(\.state), ["connected", "notConnected", "notOnMac", "notOnMac", "notOnMac"])
-        for (row, card) in zip(settings, cards) {
+        for row in settings {
             let logo = driver.findView(identifier: "aere.settings.agents.logo.\(row.agent.rawValue)", in: settingsWindow) as? AgentBrandLogoView
-            XCTAssertEqual(logo?.logo, card.agent.logo, "\(row.agent)'s logo")
-            XCTAssertNotNil(card.agent.logo)
+            XCTAssertEqual(logo?.logo, row.agent.logo, "\(row.agent)'s logo")
         }
-        // Settings says how each agent signs in, in plain words.
         XCTAssertEqual(settings.first { $0.agent == .claudeCode }?.line, "✓ Ready · signs itself in — Uses your Claude plan")
         XCTAssertEqual(settings.first { $0.agent == .copilot }?.line, "Not on this Mac yet")
-        XCTAssertNil(driver.findView(identifier: "aere.agentPane.agent.cursor", in: window), "no Cursor in the pane")
-        XCTAssertTrue(pane.chooserButtons.allSatisfy { $0.choice.kind != .copilot || $0.button.isEnabled }, "Copilot can be set up")
-        await paneSnapshot(window, "agent-lists-pane-light")
-        await paneSnapshot(window, "agent-lists-pane-dark")
-
-        // GitHub Copilot in Settings: "Not on this Mac yet" and the pane's one-press setup ("Set it up").
         XCTAssertNil(driver.findView(identifier: "aere.settings.agents.limit.copilot", in: settingsWindow), "no long Copilot note")
         let setUp = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.connect.copilot", in: settingsWindow) as? NSButton)
         XCTAssertFalse(setUp.isHiddenOrHasHiddenAncestor)
@@ -123,19 +116,14 @@ extension AgentPaneE2ETests {
                 .accessibilityValue() as? String == "ready"
         }
         XCTAssertTrue(installed, "copilot: \(section.shownRows.first { $0.agent == .copilot }.map { "\($0.state) \($0.line)" } ?? "-")")
-        XCTAssertEqual(rig.launcher.setUps, [.copilot], "the same setup the pane runs")
+        XCTAssertEqual(rig.launcher.setUps, [.copilot])
         XCTAssertEqual(section.shownRows.first { $0.agent == .copilot }?.line, "✓ Ready — Uses your GitHub account")
-        XCTAssertTrue(setUp.isHiddenOrHasHiddenAncestor, "nothing to press once it's here")
 
-        // The pane's next look agrees.
+        // The pane's next look offers it.
         controller.agentPaneController.putAway(animated: false)
         XCTAssertTrue(controller.agentPaneController.open(animated: false))
-        let reopened = try paneView(controller)
-        let paneAgrees = await waitUntil(timeout: 5) {
-            reopened.chooserCards.first { $0.agent == .copilot }?.agentState?.value == "ready"
-        }
-        XCTAssertTrue(paneAgrees, reopened.chooserCards.map { "\($0.agent) \($0.agentState?.value ?? "-")" }.joined(separator: ", "))
-        XCTAssertEqual(reopened.chooserCards.map { $0.agentState?.value ?? "-" }, section.shownRows.map(\.state))
+        let offered = await waitUntil(timeout: 5) { controller.agentPaneController.readyChoices.contains { $0.kind == .copilot } }
+        XCTAssertTrue(offered, "\(controller.agentPaneController.readyChoices.map(\.kind))")
     }
 
     /// (Agents redesign PR 1) Cursor is gone: "@cursor" in the Command Bar is no agent (an ordinary search), and every

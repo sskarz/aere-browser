@@ -234,40 +234,55 @@ extension AgentPaneE2ETests {
         controller.agentPaneController.close(animated: false)
         XCTAssertTrue(panePressShortcut(in: window))
         let reopenedPane = try paneView(controller)
-        let chooser = await waitUntil(timeout: 3) { reopenedPane.chooserButtons.contains { $0.choice.kind == .claude } }
-        XCTAssertTrue(chooser, "the picker, as before")
+        let fresh = await waitUntil(timeout: 3) { controller.agentPaneController.chat?.isNewChat == true }
+        XCTAssertTrue(fresh, "a new chat, as before")
+        XCTAssertTrue(reopenedPane.recentList.rows.isEmpty, "nothing in Recent")
     }
 
     func testOpeningThePaneAgainGoesBackToTheLastChat() async throws {
         let rig = paneRig()
         rig.launcher.historyByKind[.claude] = sampleHistory()
+        rig.launcher.choiceList[1] = AgentPaneAgentChoice(kind: .codex, displayName: "Codex", isAvailable: true, unavailableReason: nil,
+                                                          models: [])
         let (controller, window) = try paneWindow()
         let first = try await paneOpenChat(rig, in: controller, window: window)
+        // (The fake names every new session alike: the box's own chat is Codex's, so it can't pass for the old one.)
+        AgentPaneLastAgent.save(.codex)
         try await paneSend("remember me", controller: controller, window: window)
         _ = await paneWaitTurn(controller)
         let id = try XCTUnwrap(controller.agentPaneController.chat?.agentSessionID)
         XCTAssertEqual(AgentPaneLastChat.load()?.sessionID, id)
         XCTAssertEqual(AgentPaneLastChat.load()?.kind, .claude)
 
-        // Closed (the agent ends), then opened: straight back into that session, no picker.
+        // (Agents redesign PR 2) Closed (the agent ends), then opened: a new chat, with that chat first in Recent; a
+        // click goes straight back into that session ("Keep going").
         controller.agentPaneController.close(animated: false)
         let ended = await waitUntil(timeout: 3) { !first.isAlive }
         XCTAssertTrue(ended, "the agent ended with the pane")
         XCTAssertTrue(panePressShortcut(in: window))
+        let pane = try paneView(controller)
+        let listed = await waitUntil(timeout: 5) { pane.recentList.rows.count == 1 && controller.agentPaneController.chat != nil }
+        XCTAssertTrue(listed, "Recent: \(pane.recentList.items)")
+        XCTAssertEqual(pane.recentList.items.first?.title, "remember me")
+        XCTAssertEqual(pane.recentList.items.first?.state, "Today")
+        window.layoutIfNeeded()
+        paneClick(try paneFind("aere.agentPane.recent.0", in: window), in: window)
         let back = await waitUntil(timeout: 5) {
             controller.agentPaneController.chat?.agentSessionID == id && controller.agentPaneController.chat?.phase == .ready
         }
         XCTAssertTrue(back, "reopened the last chat")
         let second = try XCTUnwrap(rig.launcher.clients.last)
         XCTAssertFalse(second === first)
-        XCTAssertEqual(second.loaded, [id])
+        XCTAssertEqual(second.loaded, [id], "\(rig.launcher.clients.map { "\($0.kind) loaded \($0.loaded) closed \($0.closed)" })")
+        XCTAssertEqual(controller.agentPaneController.chats.count, 1, "the empty new chat gave way")
 
-        // New Chat shows the picker (and doesn't jump back).
+        // New Chat: another new chat (the reopened one stays).
+        let reopenedChat = try XCTUnwrap(controller.agentPaneController.chat)
         paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
-        let pane = try paneView(controller)
-        let chooser = await waitUntil(timeout: 3) { pane.chooserButtons.contains { $0.choice.kind == .claude } }
-        XCTAssertTrue(chooser)
-        XCTAssertNil(controller.agentPaneController.chat)
+        let fresh = await waitUntil(timeout: 3) {
+            controller.agentPaneController.chat?.isNewChat == true && controller.agentPaneController.chat !== reopenedChat
+        }
+        XCTAssertTrue(fresh, "a new chat box")
     }
 
     /// (Bug 2026-12-13) A saved last chat the agent can't find ("Resource not found") used to open the pane on a red
@@ -279,12 +294,24 @@ extension AgentPaneE2ETests {
         let (controller, window) = try paneWindow()
         XCTAssertTrue(panePressShortcut(in: window))
         let ready = await waitUntil(timeout: 5) { controller.agentPaneController.chat?.phase == .ready }
-        XCTAssertTrue(ready, "a chat, not the picker")
+        XCTAssertTrue(ready, "a new chat")
+        XCTAssertNotEqual(controller.agentPaneController.chat?.agentSessionID, "gone-1", "nothing reopens by itself")
+        // (Agents redesign PR 2) Recent lists it; reopening it when the agent no longer has it quietly starts a new one.
+        let pane = try paneView(controller)
+        _ = await waitUntil(timeout: 3) { pane.recentList.rows.count == 1 }
+        XCTAssertEqual(pane.recentList.items.first?.title, "Old")
+        window.layoutIfNeeded()
+        paneClick(try paneFind("aere.agentPane.recent.0", in: window), in: window)
+        let reopened = await waitUntil(timeout: 5) {
+            rig.launcher.clients.count == 2 && controller.agentPaneController.chat?.phase == .ready
+        }
+        XCTAssertTrue(reopened)
         let chat = try XCTUnwrap(controller.agentPaneController.chat)
         XCTAssertNotEqual(chat.agentSessionID, "gone-1")
         XCTAssertEqual(rig.launcher.clients.last?.loaded, [], "the stale session wasn't loaded")
-        XCTAssertEqual(paneTranscriptText(controller), "", "no notice")
+        XCTAssertTrue(paneTranscriptText(controller).hasPrefix("N: Couldn't reopen that chat"), "one plain line, as it was asked for")
         XCTAssertNil(AgentPaneLastChat.load(), "the stale chat is forgotten")
+        XCTAssertTrue(AgentPaneRecentChats.load().isEmpty, "and gone from Recent")
         await paneSnapshot(window, "agent-pane-stale-last-chat")
     }
 

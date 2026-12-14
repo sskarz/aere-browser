@@ -807,7 +807,6 @@ extension ScribbleIconButton: CaptureHoverQuieting {}
 extension PinnedHomeButton: CaptureHoverQuieting {}
 extension ProjectThreadRowView: CaptureHoverQuieting {}
 extension ProjectTabRowView: CaptureHoverQuieting {}
-extension AgentPaneChooserCard: CaptureHoverQuieting {}
 extension AgentPaneChatChip: CaptureHoverQuieting {}
 extension AgentPaneLinkButton: CaptureHoverQuieting {}
 

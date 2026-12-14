@@ -27,6 +27,8 @@ struct AgentPaneMenuItem {
     var isEnabled = true
     /// Tile: its icon.
     var glyph: ScribbleGlyph?
+    /// (Agents redesign PR 2) An agent's logo before the title (the agent menu).
+    var logo: AgentBrandLogo?
 
     static func tile(_ id: String, _ title: String, glyph: ScribbleGlyph, help: String, isEnabled: Bool = true) -> AgentPaneMenuItem {
         AgentPaneMenuItem(kind: .tile, id: id, title: title, detail: help, isEnabled: isEnabled, glyph: glyph)
@@ -72,11 +74,16 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
 
     static let titleFont = AereTheme.nsBodyFont(size: 12.5, weight: .medium)
     static let detailFont = AereTheme.nsBodyFont(size: 10.5)
+    static let noteFont = AereTheme.nsBodyFont(size: 10.5)
 
     func height(forWidth width: CGFloat) -> CGFloat {
         switch item.kind {
         case .heading: return 24
-        case .note: return 22
+        case .note:
+            // (Agents redesign PR 2) Notes wrap (the agent menu's footnote is two lines).
+            let rect = (item.title as NSString).boundingRect(with: NSSize(width: max(40, width - 20), height: 200),
+                                                             options: [.usesLineFragmentOrigin], attributes: [.font: Self.noteFont])
+            return max(22, ceil(rect.height) + 10)
         case .tile: return 52
         case .toggle: return 28   // (2026-12-12) one line; what it sends is the tooltip
         default: return item.detail == nil ? 28 : 40
@@ -97,11 +104,17 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        if item.kind == .heading || item.kind == .note {
-            let font = item.kind == .heading ? AereTheme.nsBodyFont(size: 10, weight: .bold) : AereTheme.nsBodyFont(size: 10.5)
-            let text = (item.kind == .heading ? item.title.uppercased() : item.title) as NSString
-            text.draw(at: NSPoint(x: 10, y: item.kind == .heading ? 8 : 4), withAttributes: [
-                .font: font, .foregroundColor: AereTheme.Swatch.inkSecondary.resolved(dark: dark), .kern: item.kind == .heading ? 0.6 : 0,
+        if item.kind == .heading {
+            (item.title.uppercased() as NSString).draw(at: NSPoint(x: 10, y: 8), withAttributes: [
+                .font: AereTheme.nsBodyFont(size: 10, weight: .bold), .foregroundColor: AereTheme.Swatch.inkSecondary.resolved(dark: dark),
+                .kern: 0.6,
+            ])
+            return
+        }
+        if item.kind == .note {
+            (item.title as NSString).draw(with: NSRect(x: 10, y: 4, width: max(0, bounds.width - 20), height: bounds.height - 6),
+                                          options: [.usesLineFragmentOrigin], attributes: [
+                .font: Self.noteFont, .foregroundColor: AereTheme.Swatch.inkSecondary.resolved(dark: dark),
             ])
             return
         }
@@ -135,6 +148,10 @@ final class AgentPaneMenuRow: ScribbleDrawnButton {
                 ctx.strokePath()
             }
             x = 30
+        }
+        if let logo = item.logo {
+            logo.draw(in: CGRect(x: x, y: item.detail == nil ? 6 : 10, width: 18, height: 18), ctx: ctx, dark: dark)
+            x += 26
         }
         let shortcutWidth: CGFloat = item.shortcut.map { ($0 as NSString).size(withAttributes: [.font: Self.detailFont]).width + 14 } ?? 0
         let titleRect = NSRect(x: x, y: 6, width: max(0, bounds.width - x - 10 - shortcutWidth), height: 17)
@@ -251,7 +268,7 @@ final class AgentPaneMenuView: FlippedDrawnView {
             let detail = row.item.kind == .toggle ? 0
                 : row.item.detail.map { ($0 as NSString).size(withAttributes: [.font: AgentPaneMenuRow.detailFont]).width } ?? 0
             let shortcut: CGFloat = row.item.shortcut == nil ? 0 : 44
-            return max(title + shortcut, detail) + 44
+            return max(title + shortcut, detail) + 44 + (row.item.logo == nil ? 0 : 26)
         }.max() ?? 160
         return min(320, max(tiles > 0 ? 70 * tiles + 14 : 0, max(200, ceil(widest))))
     }

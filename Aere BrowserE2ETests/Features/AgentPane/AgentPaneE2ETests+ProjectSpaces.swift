@@ -132,8 +132,7 @@ extension AgentPaneE2ETests {
         let pane = try paneView(controller)
         _ = await waitUntil(timeout: 10) { !panes.workplacePickerIsChecking && panes.nextWorkplace.folder != nil }
         XCTAssertEqual(panes.nextWorkplace.folder?.lastPathComponent, "shop", "the picker shows the project's folder")
-        _ = await waitUntil(timeout: 3) { pane.chooserButtons.contains { $0.choice.kind == .claude } }
-        paneClick(try paneFind("aere.agentPane.agent.claude", in: window), in: window)
+        try await panePickAgent(.claude, window: window)
         let ready = await waitUntil(timeout: 20) { panes.chat?.phase == .ready }
         XCTAssertTrue(ready)
         let chat = try XCTUnwrap(panes.chat)
@@ -184,8 +183,7 @@ extension AgentPaneE2ETests {
         // Work that finished while the person looked at another chat: "Ready to review" until they open it.
         paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
         let pane = try paneView(controller)
-        _ = await waitUntil(timeout: 3) { pane.chooserButtons.contains { $0.choice.kind == .claude } }
-        paneClick(try paneFind("aere.agentPane.agent.claude", in: window), in: window)
+        try await panePickAgent(.claude, window: window)
         _ = await waitUntil(timeout: 5) { panes.chats.count == 2 && panes.chat?.phase == .ready }
         XCTAssertTrue(asking.deliver("[slow] keep at it", from: nil))
         _ = await waitUntil(timeout: 2) { asking.isRunning }
@@ -456,8 +454,7 @@ extension AgentPaneE2ETests {
         // Another chat's message starts at once.
         paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
         let pane = try paneView(controller)
-        _ = await waitUntil(timeout: 3) { pane.chooserButtons.contains { $0.choice.kind == .claude } }
-        paneClick(try paneFind("aere.agentPane.agent.claude", in: window), in: window)
+        try await panePickAgent(.claude, window: window)
         _ = await waitUntil(timeout: 5) { panes.chats.count == 2 && panes.chat?.phase == .ready }
         let other = try XCTUnwrap(rig.launcher.clients.last)
         try await paneSend("[slow] go ahead", controller: controller, window: window)

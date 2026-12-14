@@ -37,7 +37,7 @@ final class ProjectSectionView: FlippedView {
     var onAddLead: ((NSView) -> Void)?
     /// (Flip side) The switch at the top was pressed.
     var onPickSide: ((ProjectSide) -> Void)?
-    /// (Front door) The first-run card's agent buttons and "Set Up an Agent…".
+    /// (Front door) The first-run card's agent buttons, and its "no agent is ready" line (opens Settings ▸ AI Agents).
     var onStartAgent: ((AgentPaneAgentKind) -> Void)?
     var onSetUpAgent: (() -> Void)?
     /// (Flip side) The answer card's button (Tabs side): the thread waiting on the person.
