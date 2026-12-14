@@ -496,7 +496,8 @@ let keyCodes: [String: CGKeyCode] = [
     "forwarddelete": 117, "home": 115, "end": 119, "pageup": 116, "pagedown": 121,
     "left": 123, "right": 124, "down": 125, "up": 126,
     "f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97, "f7": 98, "f8": 100, "f9": 101, "f10": 109,
-    "f11": 103, "f12": 111, "plus": 24, "minus": 27,
+    "f11": 103, "f12": 111, "plus": 24, "minus": 27, "equals": 24, "comma": 43, "period": 47, "slash": 44,
+    "backslash": 42, "semicolon": 41, "quote": 39, "backtick": 50, "grave": 50, "leftbracket": 33, "rightbracket": 30,
 ]
 
 func pressKey(_ combo: String) {
