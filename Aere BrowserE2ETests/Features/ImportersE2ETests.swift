@@ -184,13 +184,15 @@ final class ImportersE2ETests: AereE2ETestCase {
         try await scenario("AdversarialImportersQAE2ETests.testFullDiskAccessCardForAnUnreadableChromeFileAndRecordedPrivacyPress") { try await self.partFullDiskAccessCardForAnUnreadableChromeFileAndRecordedPrivacyPress() }
     }
 
-    /// Tiles: every browser has an icon in Light and Dark, with no app installed every tile uses the drawn fallback, tiles are unique, fit their card and work under Reduce Motion, a replayed import list shows every icon, bundle identifiers are complete.
+    /// Tiles: only installed browsers are offered, each with its app icon in Light and Dark, with no app installed every tile uses the drawn fallback, tiles are unique, fit their card and work under Reduce Motion, a replayed import list shows every icon, bundle identifiers are complete.
     ///
     /// Merged from: ImportersSmokeE2ETests.testEveryBrowserTileHasAnIconInLightAndDark, ImportersSmokeE2ETests.testNoAppInstalledEveryTileUsesTheDrawnFallback, ImportersSmokeE2ETests.testBundleIdentifiersAreComplete, AdversarialImportersQAE2ETests.testTilesAreUniqueFitTheirCardAndWorkUnderReduceMotion, AdversarialImportersQAE2ETests.testReplayedImportListFromTheRunningBrowserShowsEveryIcon.
     func testEveryBrowserTileHasAnIconAndFallbackAndTheBundleIdentifiersAreComplete() async throws {
         try await scenario("ImportersSmokeE2ETests.testEveryBrowserTileHasAnIconInLightAndDark") { try await self.partEveryBrowserTileHasAnIconInLightAndDark() }
         try await scenario("ImportersSmokeE2ETests.testNoAppInstalledEveryTileUsesTheDrawnFallback") { try await self.partNoAppInstalledEveryTileUsesTheDrawnFallback() }
         try await scenario("ImportersSmokeE2ETests.testBundleIdentifiersAreComplete") { try await self.partBundleIdentifiersAreComplete() }
+        try await scenario("Only installed browsers with data are detected") { try await self.partOnlyInstalledBrowsersWithDataAreDetected() }
+        try await scenario("Installed apps are found in the Applications folders") { try await self.partInstalledAppsScanFindsAppsByBundleIdentifier() }
         try await scenario("AdversarialImportersQAE2ETests.testTilesAreUniqueFitTheirCardAndWorkUnderReduceMotion") { try await self.partTilesAreUniqueFitTheirCardAndWorkUnderReduceMotion() }
         try await scenario("AdversarialImportersQAE2ETests.testReplayedImportListFromTheRunningBrowserShowsEveryIcon") { try await self.partReplayedImportListFromTheRunningBrowserShowsEveryIcon() }
     }

@@ -239,16 +239,17 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    /// Where the importer looks: `--import-home=<path>` (tests and the demo); the real home folder in the app;
+    /// Where the importer looks (only browsers whose app is installed are offered): `--import-home=<path>` (tests and the demo); the real home folder in the app;
     /// under the test host without `--import-home` a folder that doesn't exist, so tests can never read the
     /// user's real browser data.
     static func sources(for options: AereLaunchOptions) -> ImportSources {
         if let home = options.importHome {
+            // With a simulated install list the fixture behaves like a real Mac: only installed browsers show.
             let installed = options.importInstalledApps
             return ImportSources(home: home, appLocator: { identifier in
                 installed.contains(identifier)
                     ? home.appendingPathComponent("Applications/\(identifier).app", isDirectory: true) : nil
-            })
+            }, requiresInstalledApp: !installed.isEmpty)
         }
         if options.isXCTestHost {
             return ImportSources(home: URL(fileURLWithPath: "/tmp/aere-no-import-home-\(options.storageID)", isDirectory: true),
@@ -256,6 +257,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         }
         return ImportSources.live(appLocator: { identifier in
             NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier)
+                ?? InstalledApps.inApplicationsFolders[identifier]
         })
     }
 
