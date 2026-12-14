@@ -107,13 +107,14 @@ struct AereLaunchOptions: Sendable {
     }
 
     /// (SEC-S1) Makes `/tmp/aere-uitest-<id>` with mode 0700 and says whether it can be used: a real folder (not a
-    /// link) owned by this user. A folder of ours left with wider permissions is narrowed to 0700.
+    /// link) owned by this user. A folder of ours that others can reach loses its group and other bits; the owner's
+    /// own bits stay, so a folder made read-only stays read-only.
     static func claimTestStorageRoot(_ url: URL) -> Bool {
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true,
                                                  attributes: [.posixPermissions: 0o700])
         var info = stat()
         guard lstat(url.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR, info.st_uid == getuid() else { return false }
-        if info.st_mode & 0o077 != 0 { return chmod(url.path, 0o700) == 0 }
+        if info.st_mode & 0o077 != 0 { return chmod(url.path, info.st_mode & 0o700) == 0 }
         return true
     }
 
