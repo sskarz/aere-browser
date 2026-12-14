@@ -467,11 +467,15 @@ Supersedes `project-lead.md`.
   again shows it.
 - **Saved transcripts.** Every project chat (the coordinator and each thread) keeps a small JSON record in
   `Project Chats/` in Aere's storage. A record holds the agent, the session id, the folder, the title, the thread
-  number, whether the thread is resolved, and up to 200 entries (each up to 20,000 characters, cards included).
+  number, whether the thread is resolved, and up to 200 entries (each up to 20,000 characters, cards included). Past
+  200, the oldest go and the chat starts with "Earlier messages aren't kept…". The records are read off the main
+  thread at launch; a project opened before that's done waits for it, so it never gets a second coordinator. Deleting
+  a project deletes its records, its "without asking" rules and its coordinator mode.
 - **On relaunch**, the coordinator chat reopens its agent session (ACP `session/load`, or Codex's resume) and shows the
   saved transcript. If the agent can't reopen sessions, or that session is gone, the saved transcript still shows,
   with the notice "…carries on in a new session, starting from a summary." The agent then gets a summary of the chat
-  so far as its first message, sent from "Aere · a summary of this chat so far" and at most 5,000 characters.
+  so far as its first message, sent from "Aere · a summary of this chat so far" and at most 5,000 characters. A saved
+  chat with no session id at all carries on from the summary too.
 - **Changing the coordinator agent** (the project menu's "Change coordinator agent…"): a coordinator that has been
   talked to carries on with the other agent from a summary, as Switch agent does. A chat that hasn't been talked to
   just restarts. When the coordinator isn't running, the change applies the next time the project opens.
@@ -493,8 +497,11 @@ Supersedes `project-lead.md`.
 - **Ink ring.** When a row moves into Needs you, it slides in with a small overshoot, a red ring draws around it
   (~0.8 s) and a "!" stamp presses in. This plays once per question and then stays. Under Reduce Motion the ring and
   stamp simply appear.
-- The sidebar no longer nests a Lead. The open project still lists its threads, and the project row shows the
-  needs-you count. On the Tabs side, the Agents half shows a red count and the answer card, as before.
+- A **+** at the top of the panel (`aere.threads.newThread`) starts a thread.
+- **The sidebar lists no threads.** A project's row shows only its stamp, its name, the needs-you count and `···`;
+  the folder line, the "Needs you" pill and the + under it are gone. On the project's page the chat-chip strip at the
+  top of the pane is hidden too: the panel replaces it. On the Tabs side, the Agents half shows a red count and the
+  answer card, as before.
 
 ### Cards in the coordinator chat
 
@@ -506,10 +513,25 @@ Cards are entries that the person sees; none of them is sent to the agent.
   Deny and View thread. Answering in any place (the card, the thread, or the Tabs side's answer card) clears every
   copy, and the card then says what happened ("Allowed once", "Allowed", "Denied", "No longer asked (its turn
   ended)").
-  - Only the person answers. The coordinator has no tool that answers, and a message from another agent is never the
-    person's OK: each one carries a line saying so.
-  - "Always allow in this project" picks the agent's own `allow_always` option and remembers the tool kind for this
-    project. The next question of that kind from a thread is answered without asking, with a notice in the thread.
+  - Only the person answers. The coordinator has no tool that answers.
+  - **No hidden text.** What an agent receives from another agent is exactly what the bubble shows (one function,
+    `AgentPaneChat.sentText`, makes both). Aere starts it with its own line, "From the coordinator (an agent, not the
+    person):" or "From thread t2 (an agent, not the person):", so provenance doesn't depend on the sending agent. The
+    row has its own style (left-aligned, flat paper, accessibility label "From the coordinator" / "From thread t2").
+  - "Always allow in this project" answers the agent **allow once** (it never picks the agent's own `allow_always`,
+    which the agent would keep and Aere couldn't take back) and remembers a rule in Aere only. Taking the rule back
+    works at once.
+  - Only some questions offer it: reading, searching and editing (a rule per kind), or running one command (the rule
+    is that exact command plus the folder it runs in, e.g. "Run `npm test` in /…"). The command must come from a
+    structured field of the tool's input; a free-text reason (Codex's approval requests) never counts, and an input
+    with anything beyond the command, its folder, a description and a timeout (a sandbox switch, a background run)
+    gets no rule. Fetching, deleting, moving, switching modes and anything unclassified are always asked. The card
+    offers the button only when the rule would hold for that very question.
+  - A kind rule answers on its own only when every file the tool works on (its locations, or the path in its input)
+    is in the project's folders or the thread's own folder, links followed and `..` refused; a call naming no file is
+    asked. It also holds only while the thread's latest message is the person's (not one from the coordinator or
+    another thread). A command rule answers that exact command in that folder. The notice in the thread says which
+    rule answered.
     The coordinator's own questions are always asked.
   - These standing answers are listed, and can be taken back, under the project menu's "Things threads may do
     without asking…" (`aere.menu.project.allowed`).
@@ -532,6 +554,8 @@ Cards are entries that the person sees; none of them is sent to the agent.
   - After 6 messages between threads with nothing from the person, threads may not message again until the person
     writes. The coordinator itself isn't stopped.
   - A message to a busy thread waits until its turn ends (at most 5 wait).
+  - Every attempt counts, including one to a thread that was asleep. If it can't be delivered (or the woken
+    thread's agent can't start), that thread goes back to sleep; a message that didn't get through may be sent again.
 - The `aere-projects` skill was rewritten. It has a routing rule (what goes to a thread, what the coordinator does
   itself, when to ask the person), a section each for the coordinator and threads, and the limits above.
 
@@ -550,5 +574,8 @@ own skills folder (Copilot: `~/.copilot/skills/aere-projects`).
 - Permission answers clearing everywhere, with only the person able to answer, and the standing answers.
 - The plan card's Start and Start all; Plans first removing `start_thread`.
 - The rate limit, the duplicate drop, the 6-exchange stop, and queued messages.
+- (PR 97 review) No hidden text (the prompt equals the bubble), allow-once with an Aere-only exact-command rule and
+  its revoke, which kinds may be allowed, kind rules refused outside the project or after an agent's message, and the
+  sidebar showing only the project's row.
 
 Screenshots are in `docs/screenshots/agents-redesign/pr4/`.

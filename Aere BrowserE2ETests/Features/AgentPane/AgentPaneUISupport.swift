@@ -266,7 +266,7 @@ final class FakePaneChatClient: AgentChatClient {
         if message.contains("[ask]") {
             emit(.permissionRequest(AgentChatPermissionRequest(
                 id: "p1", toolCall: AgentChatToolCall(id: "t9", title: "Run `ls` in the project", kind: "execute",
-                                                      status: .pending, detail: "ls -la"),
+                                                      status: .pending, detail: #"{"command":"ls -la"}"#),
                 options: [.init(id: "allow", name: "Allow once", kind: "allow_once"),
                           .init(id: "reject", name: "Reject", kind: "reject_once")])))
             let answer = await withCheckedContinuation { self.permissionWaiter = $0 }

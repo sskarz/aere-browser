@@ -3,32 +3,22 @@
 //  Aere Browser
 //
 //  (Agents redesign PR 3, 2026-12-14) The top of every Space's sidebar: the Tabs | Agents switch (⌘J). The Agents side
-//  lists the profile's projects and the chats outside them; the open project shows its threads under its row. (PR 4)
-//  The project's page is its coordinator chat (with the threads panel beside it); the sidebar has no coordinator row.
+//  lists the profile's projects and the chats outside them. (PR 4) The project's page is its coordinator chat with the
+//  threads panel beside it. (PR 97 review) Threads live only in that panel: a project's row shows its stamp, name,
+//  how many things need the person, and ···; nothing is listed under it.
 //
 //    [ Tabs 7 | Agents 4 ]
 //    +  New chat                          ⌘N
 //    PROJECTS                              +
 //    (stamp) aere-browser          (1)   ···
-//       ~/GitHub/aere-browser   [Needs you · 1] [+]
-//       THREADS · 2 WORKING
-//       (logo) Fix Safari export button  own copy · aere/claude-3f2a   •
 //    (stamp) website
 //    ▢ Archived · 2
 //    CHATS
 //    (logo) Why is the build slow?        5m
 //
-//  (Project Spaces, step 2, 2026-12-13) The project's part: its folder line, "Needs you · N" (the inbox, only while
-//  something waits) and + (a new thread), then the threads with their state, each with the tabs
-//  its agent opened right under it.
-//
 //  Identifiers (tests): the section `aere.project`, "+ New chat" `aere.agents.newChat`, + by Projects
 //  `aere.agents.newProject`, project rows `aere.agents.project.<n>` (value "open" / "<n> need you"), the open project's
-//  ··· `aere.project.menu`, "Archived" `aere.agents.archived`, chat rows `aere.agents.chat.<n>`, finished threads
-//  `aere.agents.finished.<n>`; the open project's folder line `aere.project.folder`, inbox `aere.project.inbox` (value =
-//  the count; hidden at 0), + `aere.project.newThread`, thread rows
-//  `aere.project.thread.<n>` (value = the status word, help = the line), tab rows
-//  `aere.project.tab.<uuid>` and their × `aere.project.tabClose.<uuid>`, the empty note `aere.project.empty`.
+//  ··· `aere.project.menu`, "Archived" `aere.agents.archived`, chat rows `aere.agents.chat.<n>`.
 //
 
 import AppKit
@@ -75,11 +65,8 @@ final class ProjectSectionView: FlippedView {
     let newProjectButton = ScribbleIconButton(glyph: .plus, identifier: "aere.agents.newProject", label: "New Project")
     let firstRunCard = ProjectFirstRunCard()
     let answerCard = ProjectAnswerCard()
-    private(set) var threadRows: [ProjectThreadRowView] = []
-    private(set) var tabRows: [ProjectTabRowView] = []
     private(set) var projectRows: [AgentsSideRowView] = []
     private(set) var chatRows: [AgentsSideRowView] = []
-    private(set) var finishedRows: [AgentsSideRowView] = []
     private(set) var archivedRow: AgentsSideRowView?
     /// (#1960) Whether the "Needs you" pill shows: only while something waits (count > 0). Its fade, if one runs.
     private(set) var showsInbox = false
@@ -185,7 +172,8 @@ final class ProjectSectionView: FlippedView {
         if model.inboxCount > 0 { inboxButton.title = "Needs you · \(model.inboxCount)" }
         inboxButton.setAccessibilityValue(String(model.inboxCount))
         // (Flip side) Only on the Agents side, with a project open: on the Tabs side the switch carries the count.
-        setInboxShown(model.side == .agents && model.spaceID != nil && model.inboxCount > 0, animated: sameProject)
+        // (PR 97 review) No pill under the project: its row carries the count, the threads panel the rest.
+        setInboxShown(false, animated: sameProject)
         threadsLabel.stringValue = ""
         let working = model.workingCount > 0 ? " · \(model.workingCount) WORKING" : ""
         threadsLabel.attributedStringValue = NSAttributedString(string: "THREADS" + working, attributes: [
@@ -231,14 +219,11 @@ final class ProjectSectionView: FlippedView {
     }
 
     private func rebuild() {
-        (threadRows as [NSView] + tabRows + projectRows + chatRows + finishedRows).forEach { $0.removeFromSuperview() }
+        (projectRows as [NSView] + chatRows).forEach { $0.removeFromSuperview() }
         archivedRow?.removeFromSuperview()
         archivedRow = nil
-        threadRows = []
-        tabRows = []
         projectRows = []
         chatRows = []
-        finishedRows = []
         // (Flip side) The Tabs side lists no threads: they live on the Agents side.
         guard let model, model.side == .agents else {
             needsLayout = true
@@ -246,7 +231,7 @@ final class ProjectSectionView: FlippedView {
         }
         for (index, project) in model.projects.enumerated() {
             let row = AgentsSideRowView(leading: .icon(project.icon), title: project.name, badge: project.needsYou,
-                                        isSelected: project.isOpen && !model.threads.contains { $0.isSelected },
+                                        isSelected: project.isOpen,
                                         showsMore: project.isOpen, identifier: "aere.agents.project.\(index)")
             let id = project.id
             row.onSelect = { [weak self] in self?.onOpenProject?(id) }
@@ -273,45 +258,9 @@ final class ProjectSectionView: FlippedView {
             addSubview(row)
             chatRows.append(row)
         }
-        for (index, finished) in model.finished.enumerated() {
-            let row = AgentsSideRowView(leading: .agent(finished.saved.kind), title: finished.title,
-                                        detail: AgentsSideRowView.ago(finished.saved.savedAt ?? .distantPast), faded: true,
-                                        identifier: "aere.agents.finished.\(index)")
-            let chat = ProjectSectionModel.ChatRow(id: .recent(finished.saved), kind: finished.saved.kind, title: finished.title,
-                                                   at: finished.saved.savedAt ?? .distantPast, needsYou: false, isSelected: false)
-            row.onSelect = { [weak self] in self?.onOpenChat?(chat) }
-            addSubview(row)
-            finishedRows.append(row)
-        }
-        for (index, thread) in model.threads.enumerated() {
-            threadRows.append(makeRow(thread, identifier: "aere.project.thread.\(index)"))
-        }
         needsLayout = true
     }
 
-    private func makeRow(_ thread: ProjectSectionModel.Thread, identifier: String) -> ProjectThreadRowView {
-        let row = ProjectThreadRowView(thread: thread, identifier: identifier)
-        let key = thread.key
-        row.onSelect = { [weak self] in self?.onOpenThread?(key) }
-        row.menuProvider = { [weak self] in self?.threadMenu?(key) }
-        addSubview(row)
-        // (Flip side) A thread's tabs sit in the desk's "Pages it opened" column; here only while one of them is in front, so
-        // the person sees where they are and the thread's row brings its chat back.
-        for tab in thread.tabs where thread.showsTabs {
-            let tabRow = ProjectTabRowView(tab: tab)
-            let id = tab.id
-            tabRow.onSelect = { [weak self] in self?.onSelectTab?(id) }
-            tabRow.onClose = { [weak self] in self?.onCloseTab?(id) }
-            addSubview(tabRow)
-            tabRows.append(tabRow)
-            row.tabRows.append(tabRow)
-        }
-        return row
-    }
-
-    // MARK: Layout
-
-    /// Lays the section out for `width` and returns its height.
     @discardableResult
     func layout(width: CGFloat) -> CGFloat {
         guard let model else {
@@ -333,11 +282,13 @@ final class ProjectSectionView: FlippedView {
         for view in [newChatRow, projectsLabel, newProjectButton, chatsLabel] as [NSView] { view.isHidden = !agents }
         projectsEmpty.isHidden = !agents || !model.projects.isEmpty
         chatsEmpty.isHidden = !agents || !model.chats.isEmpty
-        folderButton.isHidden = !open
-        newThreadButton.isHidden = !open
-        threadsLabel.isHidden = !open || model.threads.isEmpty
-        finishedLabel.isHidden = !open || model.finished.isEmpty
-        firstRunCard.isHidden = !empty
+        _ = open
+        folderButton.isHidden = true
+        newThreadButton.isHidden = true
+        threadsLabel.isHidden = true
+        finishedLabel.isHidden = true
+        firstRunCard.isHidden = true
+        _ = empty
         if !open { inboxButton.isHidden = true }
         guard agents else {
             preferredHeight = y
@@ -356,7 +307,9 @@ final class ProjectSectionView: FlippedView {
             row.frame = NSRect(x: 0, y: y, width: width, height: AgentsSideRowView.height)
             y += AgentsSideRowView.height + 2
             if index < model.projects.count, model.projects[index].isOpen {
-                y = layoutOpenProject(model, top: y, width: width, empty: empty) + 6
+                // (PR 97 review) The open project is its row only (stamp, name, count, ···): its threads, folder
+                // line and + are in the threads panel beside its coordinator chat.
+                y += 4
             }
         }
         if let archivedRow {
@@ -378,54 +331,6 @@ final class ProjectSectionView: FlippedView {
         return y
     }
 
-    /// The open project's part, under its row: folder line, Needs you and +, the threads.
-    private func layoutOpenProject(_ model: ProjectSectionModel, top: CGFloat, width: CGFloat, empty: Bool) -> CGFloat {
-        let x = Self.indent
-        let inner = width - x
-        var y = top
-        newThreadButton.frame = NSRect(x: width - 28, y: y - 3, width: 26, height: 26)
-        var right = newThreadButton.frame.minX - 6
-        if showsInbox {
-            let inboxWidth = min(130, ceil(inboxButton.intrinsicContentSize.width) - 8)
-            let inboxHeight = 21 + AereTheme.shadowOffset
-            inboxButton.frame = NSRect(x: newThreadButton.frame.minX - 4 - inboxWidth, y: y + 10 - inboxHeight / 2,
-                                       width: inboxWidth, height: inboxHeight)
-            right = inboxButton.frame.minX - 6
-        }
-        folderButton.frame = NSRect(x: x + 2, y: y + 2, width: max(30, right - x - 2), height: 16)
-        y += 24
-        if !model.threads.isEmpty {
-            threadsLabel.frame = NSRect(x: x + 4, y: y, width: inner - 8, height: 14)
-            y += 18
-            for row in threadRows { y = place(row, at: y, x: x, width: inner) }
-        }
-        if empty {
-            let height = firstRunCard.layout(width: inner)
-            firstRunCard.frame = NSRect(x: x, y: y + 2, width: inner, height: height)
-            y += height + 8
-        }
-        if !finishedRows.isEmpty {
-            finishedLabel.frame = NSRect(x: x + 4, y: y + 2, width: inner - 8, height: 14)
-            y += 20
-            for row in finishedRows {
-                row.frame = NSRect(x: x, y: y, width: inner, height: AgentsSideRowView.height)
-                y += AgentsSideRowView.height + 2
-            }
-        }
-        return y
-    }
-
-    private func place(_ row: ProjectThreadRowView, at top: CGFloat, x: CGFloat, width: CGFloat) -> CGFloat {
-        var y = top
-        row.frame = NSRect(x: x, y: y, width: width, height: Self.threadHeight)
-        y += Self.threadHeight + 2
-        for tab in row.tabRows {
-            tab.frame = NSRect(x: x + 22, y: y, width: width - 22, height: Self.tabHeight)
-            y += Self.tabHeight + 1
-        }
-        return y + 2
-    }
-
     override func layout() {
         super.layout()
         layout(width: bounds.width)
@@ -440,120 +345,6 @@ final class ProjectSectionView: FlippedView {
 }
 
 // MARK: - A thread's row
-
-final class ProjectThreadRowView: FlippedDrawnView {
-    let thread: ProjectSectionModel.Thread
-    var onSelect: (() -> Void)?
-    var menuProvider: (() -> NSMenu?)?
-    /// The tab rows under it (laid out right below).
-    var tabRows: [ProjectTabRowView] = []
-    private let titleLabel = ScribbleLabels.body("", size: 13, swatch: .ink, weight: .medium)
-    private let lineLabel = ScribbleLabels.body("", size: 11, swatch: .inkSecondary)
-    private var hovering = false { didSet { if hovering != oldValue { needsDisplay = true } } }
-    private var trackingArea: NSTrackingArea?
-    private let seed: Int
-
-    init(thread: ProjectSectionModel.Thread, identifier: String) {
-        self.thread = thread
-        seed = AereTheme.seed(for: identifier + thread.title)
-        super.init(frame: NSRect(x: 0, y: 0, width: 200, height: ProjectSectionView.threadHeight))
-        titleLabel.stringValue = thread.title
-        lineLabel.stringValue = thread.line
-        [titleLabel, lineLabel].forEach(addSubview)
-        ScribbleLabels.identify(self, identifier, label: thread.title)
-        setAccessibilityElement(true)
-        setAccessibilityRole(.button)
-        setAccessibilityValue(thread.unseen && thread.status == .ready ? "ready to review" : thread.status.rawValue)
-        setAccessibilityHelp(thread.line)
-        toolTip = "\(thread.title)\n\(thread.line)"
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    override var mouseDownCanMoveWindow: Bool { false }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { !isHidden && frame.contains(point) ? self : nil }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let trackingArea { removeTrackingArea(trackingArea) }
-        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self)
-        addTrackingArea(area)
-        trackingArea = area
-    }
-
-    /// The pointer is over the view, whether or not it lights up (it doesn't under a capture picker's veil).
-    private var pointerInside = false
-    override func mouseEntered(with event: NSEvent) { pointerInside = true; refreshHoverForCapture() }
-    override func mouseExited(with event: NSEvent) { pointerInside = false; refreshHoverForCapture() }
-    /// Lights up while the pointer is over it, except while a capture picker is up in its window.
-    func refreshHoverForCapture() { hovering = pointerInside && !CaptureOverlayView.isPicking(in: window) }
-    override func mouseUp(with event: NSEvent) {
-        guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
-        onSelect?()
-    }
-    override func accessibilityPerformPress() -> Bool {
-        onSelect?()
-        return true
-    }
-    override func menu(for event: NSEvent) -> NSMenu? { menuProvider?() }
-
-    /// The mark at the row's end: "!" needs you, "…" waiting, "z" resting, "×" stopped; a red dot while it works or
-    /// when its finished work hasn't been looked at.
-    private var mark: String? {
-        switch thread.status {
-        case .needsYou: "!"
-        case .waiting: "…"
-        case .resting: "z"
-        case .failed: "×"
-        default: nil
-        }
-    }
-
-    private var showsDot: Bool { mark == nil && (thread.status == .working || thread.unseen) }
-
-    override func layout() {
-        super.layout()
-        let right = bounds.width - 22
-        titleLabel.frame = NSRect(x: 30, y: 4, width: max(0, right - 30), height: 17)
-        lineLabel.frame = NSRect(x: 30, y: 21, width: max(0, right - 30), height: 15)
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        if thread.isSelected || hovering {
-            let face = bounds.insetBy(dx: 1, dy: 1)
-            ctx.addPath(ScribblePen.roughRoundedRect(face, radius: 10, seed: seed, wobble: 0.5, outline: false).cgPath)
-            ctx.setFillColor((thread.isSelected ? AereTheme.Swatch.card : AereTheme.Swatch.paper).cgColor(dark: dark))
-            ctx.fillPath()
-            ctx.addPath(ScribblePen.roughRoundedRect(face, radius: 10, seed: seed, wobble: 0.5, outline: true).cgPath)
-            ctx.setStrokeColor((thread.isSelected ? AereTheme.Swatch.ink : AereTheme.Swatch.inkSecondary).cgColor(dark: dark))
-            ctx.setLineWidth(thread.isSelected ? AereTheme.line : 1)
-            ctx.setLineCap(.round)
-            ctx.strokePath()
-        }
-        if let logo = AgentBrandLogo.forAgent(thread.kind.rawValue) {
-            ctx.saveGState()
-            if thread.status == .resting || thread.status == .failed { ctx.setAlpha(0.5) }
-            logo.draw(in: CGRect(x: 8, y: (bounds.height - 16) / 2, width: 16, height: 16), ctx: ctx, dark: dark)
-            ctx.restoreGState()
-        }
-        let markX = bounds.width - 16
-        if let mark {
-            let color: AereTheme.Swatch = thread.status == .needsYou ? .accent : .inkSecondary
-            let attributes: [NSAttributedString.Key: Any] = [.font: AereTheme.nsBodyFont(size: 12, weight: .heavy),
-                                                             .foregroundColor: color.resolved(dark: dark)]
-            let size = (mark as NSString).size(withAttributes: attributes)
-            (mark as NSString).draw(at: CGPoint(x: markX - size.width / 2, y: (bounds.height - size.height) / 2), withAttributes: attributes)
-        } else if showsDot {
-            ctx.setFillColor(AereTheme.Swatch.accent.cgColor(dark: dark))
-            ctx.fillEllipse(in: CGRect(x: markX - 3, y: bounds.midY - 3, width: 6, height: 6))
-        }
-    }
-}
-
-// MARK: - A tab under its thread
 
 final class ProjectTabRowView: FlippedDrawnView {
     let tab: ProjectSectionModel.Tab

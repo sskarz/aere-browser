@@ -106,6 +106,9 @@ struct ProjectThreadsModel: Equatable {
 final class ProjectThreadsPanel: FlippedDrawnView, NSSearchFieldDelegate {
     var onOpen: ((ProjectThreadsModel.RowID) -> Void)?
     var onBack: (() -> Void)?
+    /// (PR 97 review) + by the search: a thread of the project's own (the sidebar no longer has one).
+    var onNewThread: (() -> Void)?
+    let newThreadButton = ScribbleIconButton(glyph: .plus, identifier: "aere.threads.newThread", label: "New Thread")
     private(set) var model = ProjectThreadsModel()
     let threadsTab = NSButton(title: "Threads", target: nil, action: nil)
     let contextTab = NSButton(title: "Context · later", target: nil, action: nil)
@@ -113,7 +116,7 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSSearchFieldDelegate {
     let backButton = AgentPaneLinkButton(frame: .zero)
     private(set) var headings: [ProjectThreadsModel.Group: NSButton] = [:]
     private(set) var rows: [ProjectThreadsRowView] = []
-    private let empty = ScribbleLabels.body("No threads yet. Ask the coordinator to split the work, or start one with + in the sidebar.", size: 11.5)
+    private let empty = ScribbleLabels.body("No threads yet. Ask the coordinator to split the work, or start one with + above.", size: 11.5)
     private let scroll = NSScrollView()
     private let document = FlippedView()
     var resolvedFolded = true
@@ -159,7 +162,10 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSSearchFieldDelegate {
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.documentView = document
-        [search, backButton, scroll].forEach(addSubview)
+        newThreadButton.target = self
+        newThreadButton.action = #selector(newThreadPressed)
+        newThreadButton.toolTip = "New thread in this project"
+        [search, newThreadButton, backButton, scroll].forEach(addSubview)
         document.addSubview(empty)
         for group in ProjectThreadsModel.Group.allCases {
             let heading = NSButton(title: "", target: self, action: #selector(headingPressed(_:)))
@@ -175,6 +181,8 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSSearchFieldDelegate {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     var query: String { search.stringValue }
+
+    @objc private func newThreadPressed() { onNewThread?() }
 
     func apply(_ model: ProjectThreadsModel) {
         let old = self.model
@@ -238,7 +246,13 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSSearchFieldDelegate {
             }
         }
         // A question that was answered is forgotten, so a later one (an agent may reuse its request ids) rings again.
-        ringsPlayed.formIntersection(model.rows.compactMap(\.question))
+        // (PR 97 review) Only this project's threads are pruned: another project's rings don't replay on a switch back.
+        let current = Set(model.rows.compactMap(\.question))
+        let threadsHere = Set(model.rows.map { $0.id.key.uuidString })
+        ringsPlayed = ringsPlayed.filter { question in
+            let thread = String(question.prefix { $0 != "|" })
+            return !threadsHere.contains(thread) || current.contains(question)
+        }
         empty.isHidden = !model.rows.isEmpty
         layoutRows()
         for view in newlyNeeding {
@@ -260,7 +274,8 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSSearchFieldDelegate {
         threadsTab.frame = NSRect(x: pad, y: y, width: 70, height: 22)
         contextTab.frame = NSRect(x: pad + 76, y: y, width: 120, height: 22)
         y += 30
-        search.frame = NSRect(x: pad, y: y, width: inner, height: 24)
+        search.frame = NSRect(x: pad, y: y, width: inner - 32, height: 24)
+        newThreadButton.frame = NSRect(x: pad + inner - 27, y: y - 1, width: 26, height: 26)
         y += 32
         if !backButton.isHidden {
             backButton.frame = NSRect(x: pad, y: y, width: min(inner, backButton.textWidth + 4), height: 18)

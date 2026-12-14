@@ -263,6 +263,12 @@ enum AereProjects {
     static func delete(_ id: UUID) {
         all[id] = nil
         store?.deleteProject(id: id)
+        // (PR 97 review) Its chats end; its saved chats, its "without asking" rules and its coordinator mode go with it.
+        ProjectChatStore.removeAll(in: id)
+        for chat in ProjectSpaces.allChats where chat.projectSpaceID == id && chat.phase != .closed {
+            ProjectSpaces.controller(of: chat)?.closeChat(chat, ask: false, reselect: false)
+        }
+        ProjectCoordinator.forget(id)
         ProjectSpaces.changed()
     }
 

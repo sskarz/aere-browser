@@ -288,8 +288,8 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(Set(chat.workplace.realFolders.map(\.path)), [copy.path, plain.path])
         try await paneSend("Tidy the export notes", controller: controller, window: window)
         _ = await paneWaitTurn(controller)
-        _ = await waitUntil(timeout: 2) { controller.rootView.sidebar.projectSection.threadRows.count == 1 }
-        XCTAssertEqual(controller.rootView.sidebar.projectSection.threadRows.first?.thread.line, "2 folders")
+        _ = await waitUntil(timeout: 2) { controller.rootView.sidebar.projectSection.model?.threads.count == 1 }
+        XCTAssertEqual(controller.rootView.sidebar.projectSection.model?.threads.first?.line, "2 folders")
         await paneSnapshot(window, "agents-redesign-pr3-agents-side-light")
         await paneSnapshot(window, "agents-redesign-pr3-agents-side-dark")
 

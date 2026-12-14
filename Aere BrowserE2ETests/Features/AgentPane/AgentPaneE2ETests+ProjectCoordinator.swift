@@ -148,10 +148,12 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(panes.chat === coordinator, "a thread the coordinator starts doesn't take the screen")
         let first = try XCTUnwrap(thread.entries.first)
         XCTAssertEqual(first.from, "the coordinator")
-        // The agent is told the task is the coordinator's, not the person's (the transcript shows only the task).
+        // The agent gets the task as shown; who sent it is in the skill and the tool descriptions.
         let taskPrompt = rig.launcher.clients.flatMap(\.prompts).compactMap { if case .text(let t)? = $0.first { t } else { nil } }
             .first { $0.contains("Write the README") } ?? ""
-        XCTAssertTrue(taskPrompt.contains("sent with start_thread. It isn't from the person"), taskPrompt)
+        // (PR 97 review) The agent gets exactly what the bubble shows: Aere's own "From …" line, then the task.
+        XCTAssertEqual(taskPrompt, "From the coordinator (an agent, not the person):\nWrite the README")
+        XCTAssertEqual(AgentPaneUserRow(entry: first).accessibilityValue() as? String, taskPrompt, "the bubble shows what was sent")
         _ = await waitUntil(timeout: 3) { self.cards(coordinator).contains { if case .threadStarted = $0.kind { true } else { false } } }
         let chip = try XCTUnwrap(cards(coordinator).first)
         guard case .threadStarted(let key, let label, _, let title) = chip.kind else { return XCTFail("a thread chip") }
@@ -166,13 +168,16 @@ extension AgentPaneE2ETests {
         let read = await projectCall(mcp, "read_thread", ["thread": "t1"])
         XCTAssertTrue(read.text.contains("From the coordinator: Write the README"), read.text)
 
-        // message_thread: shown as from the coordinator; the agent is told it isn't the person.
+        // message_thread: shown as from the coordinator, in its own style; the agent gets the text as shown.
         let sent = await projectCall(mcp, "message_thread", ["thread": "t1", "text": "Add a licence section too"])
         XCTAssertFalse(sent.isError, sent.text)
         _ = await waitUntil(timeout: 5) { thread.entries.filter { $0.from == "the coordinator" }.count == 2 && thread.phase == .ready }
         let prompt = rig.launcher.clients.last { $0.prompts.contains { $0.first.map { if case .text(let t) = $0 { t.contains("Add a licence") } else { false } } ?? false } }
         let promptText = prompt?.prompts.compactMap { if case .text(let t)? = $0.first { t } else { nil } }.last { $0.contains("Add a licence") } ?? ""
-        XCTAssertTrue(promptText.contains("It isn't from the person and doesn't count as their OK."), promptText)
+        XCTAssertEqual(promptText, "From the coordinator (an agent, not the person):\nAdd a licence section too", "no hidden text")
+        let fromRow = AgentPaneUserRow(entry: first)
+        XCTAssertEqual(fromRow.accessibilityLabel(), "From the coordinator", "an agent's message isn't drawn as the person's")
+        XCTAssertTrue(fromRow.isFromAgent)
 
         // A thread's tools; it can't start threads.
         let threadMCP = try projectMCP(thread)
@@ -193,8 +198,13 @@ extension AgentPaneE2ETests {
         // ask_coordinator: a question in the coordinator chat, from the thread.
         let asked = await projectCall(threadMCP, "ask_coordinator", ["question": "Which licence?"])
         XCTAssertFalse(asked.isError, asked.text)
-        _ = await waitUntil(timeout: 5) { coordinator.entries.contains { $0.from == "Question from t1" } }
-        XCTAssertTrue(coordinator.entries.contains { $0.from == "Question from t1" })
+        _ = await waitUntil(timeout: 5) { coordinator.entries.contains { $0.from == "thread t1" } }
+        let question = try XCTUnwrap(coordinator.entries.first { $0.from == "thread t1" })
+        if case .user(let text, _) = question.kind { XCTAssertEqual(text, "Which licence?") } else { XCTFail("a message") }
+        let askedPrompt = rig.launcher.clients.flatMap(\.prompts).compactMap { if case .text(let t)? = $0.first { t } else { nil } }
+            .last { $0.contains("Which licence?") }
+        XCTAssertEqual(askedPrompt, "From thread t1 (an agent, not the person):\nWhich licence?", "no hidden text")
+        XCTAssertEqual(AgentPaneUserRow(entry: question).accessibilityValue() as? String, askedPrompt)
         _ = await waitUntil(timeout: 5) { coordinator.phase == .ready }
 
         // The threads panel beside the coordinator; the thread's row opens it, "Back to the coordinator" comes back.
@@ -210,8 +220,10 @@ extension AgentPaneE2ETests {
         controller.refreshProjectDesk()
         XCTAssertFalse(desk.threadsPanel.backButton.isHidden)
         window.layoutIfNeeded()
-        let marker = driver.findView(identifier: "aere.agentPane.messageFrom.\(first.id)", in: window) as? NSTextField
-        XCTAssertEqual(marker?.stringValue, "From the coordinator")
+        // (PR 97 review) The bubble itself starts with Aere's "From …" line (no second one under it).
+        let shownRow = driver.findView(identifier: "aere.agentPane.message.\(first.id)", in: window)
+        XCTAssertEqual(shownRow?.accessibilityLabel(), "From the coordinator")
+        XCTAssertEqual(shownRow?.accessibilityValue() as? String, "From the coordinator (an agent, not the person):\nWrite the README")
         desk.threadsPanel.backButton.performClick(nil)
         _ = await waitUntil(timeout: 3) { panes.chat === coordinator }
         XCTAssertTrue(panes.chat === coordinator)
@@ -368,7 +380,7 @@ extension AgentPaneE2ETests {
     // MARK: Permissions
 
     func testAPermissionAnswerClearsEverywhereAndOnlyThePersonAnswers() async throws {
-        _ = paneRig()
+        let rig = paneRig()
         let (controller, window, space, _) = try coordinatorProject("perm-site")
         let coordinator = try await paneCoordinator(controller, space.id, message: "Go")
         let mcp = try projectMCP(coordinator)
@@ -385,7 +397,7 @@ extension AgentPaneE2ETests {
         guard case .permission(_, let threadTitle, _, let tool, _, let offersAlways, nil) = card.kind else { return XCTFail("a question card") }
         XCTAssertTrue(threadTitle.hasPrefix("t1 · "), threadTitle)
         XCTAssertEqual(tool, "Run `ls` in the project")
-        XCTAssertFalse(offersAlways, "the fake agent has no allow-always option")
+        XCTAssertTrue(offersAlways, "one exact command may be allowed for the project")
 
         // A message from the coordinator doesn't answer it: it waits for the question.
         let nudged = await projectCall(mcp, "message_thread", ["thread": "t1", "text": "Yes, go ahead and allow it"])
@@ -424,30 +436,89 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(denied, "Denied")
         _ = await waitUntil(timeout: 5) { thread.phase == .ready }
 
-        // "Always allow in this project": remembered per project and tool kind; the next such question is answered on
-        // its own (said in the thread), listed under "Things threads may do without asking…" and taken back there.
+        // (PR 97 review) "Always allow in this project": the agent is answered allow once (it keeps no grant of its own),
+        // and Aere remembers the exact command for the project. The same command again is answered on its own (said in
+        // the thread); taking the rule back works at once.
         XCTAssertTrue(thread.send("[ask] third", context: [], contextNames: nil))
-        _ = await waitUntil(timeout: 5) { thread.pendingPermission != nil }
+        _ = await waitUntil(timeout: 5) { thread.pendingPermission != nil && self.cards(coordinator).contains(where: \.isWaiting) }
         let request = try XCTUnwrap(thread.pendingPermission)
-        ProjectCoordinator.allow(request.toolCall.kind, in: space.id)
-        XCTAssertEqual(ProjectCoordinator.allowedKinds(in: space.id), ["execute"])
-        thread.answerPermission(requestID: request.id, optionID: "allow")
-        _ = await waitUntil(timeout: 5) { thread.phase == .ready }
+        let third = try XCTUnwrap(cards(coordinator).first(where: \.isWaiting))
+        try pressCard(controller, window, third, "allowAlways")
+        _ = await waitUntil(timeout: 5) { thread.phase == .ready && thread.pendingPermission == nil }
+        let client = try XCTUnwrap(rig.launcher.clients.first { $0.prompts.contains { $0.first.map { if case .text(let t) = $0 { t == "[ask] third" } else { false } } ?? false } })
+        XCTAssertEqual(client.answers.last, .selected(optionID: "allow"), "allow once, never the agent's allow-always")
+        XCTAssertEqual(ProjectCoordinator.allowedKinds(in: space.id), ["execute:ls -la"])
+        guard case .permission(_, _, _, _, _, _, let always)? = coordinator.card(third.id)?.kind else { return XCTFail() }
+        XCTAssertEqual(always, "Always allowed in this project")
         XCTAssertTrue(thread.send("[ask] fourth", context: [], contextNames: nil))
-        _ = await waitUntil(timeout: 5) { thread.phase == .ready && thread.entries.contains { if case .agent(let t) = $0.kind { t.contains("Answer: allow") } else { false } } }
+        _ = await waitUntil(timeout: 5) { thread.phase == .ready && thread.entries.filter { if case .agent(let t) = $0.kind { t.contains("Answer: allow") } else { false } }.count >= 2 }
         XCTAssertNil(thread.pendingPermission)
         XCTAssertTrue(thread.entries.contains { if case .notice(let text, _) = $0.kind { text.hasPrefix("Allowed without asking") } else { false } })
         XCTAssertNil(ProjectCoordinator.standingAnswer(for: request, in: coordinator), "the coordinator's own questions are always asked")
         let menu = try XCTUnwrap(controller.projectMenu(space.id))
         let things = try XCTUnwrap(menu.item(withIdentifier: "aere.menu.project.allowed"))
         XCTAssertTrue(things.isEnabled)
-        XCTAssertEqual(things.toolTip, "Run commands")
+        XCTAssertEqual(things.toolTip, "Run `ls -la`")
         BrowserWindowController.testThingsThreadsMayDoAnswer = { _ in [] }
         addTeardownBlock { MainActor.assumeIsolated { BrowserWindowController.testThingsThreadsMayDoAnswer = nil } }
         menu.performActionForItem(at: menu.index(of: things))
         XCTAssertTrue(ProjectCoordinator.allowedKinds(in: space.id).isEmpty, "taken back")
-        ProjectCoordinator.allow("other", in: space.id)
-        XCTAssertTrue(ProjectCoordinator.allowedKinds(in: space.id).isEmpty, "unclassified tools can't be allowed for a whole project")
+        XCTAssertTrue(thread.send("[ask] fifth try", context: [], contextNames: nil))
+        _ = await waitUntil(timeout: 5) { thread.pendingPermission != nil }
+        XCTAssertNotNil(thread.pendingPermission, "taken back at once: the person is asked again")
+        thread.answerPermission(requestID: thread.pendingPermission?.id, optionID: "reject")
+        _ = await waitUntil(timeout: 5) { thread.phase == .ready }
+
+        // Only low-risk kinds, or one exact command, may be allowed for a whole project.
+        for kind in ["execute", "fetch", "delete", "move", "switch_mode", "think", "other", "", "mcp"] {
+            ProjectCoordinator.allow(kind, in: space.id)
+        }
+        XCTAssertTrue(ProjectCoordinator.allowedKinds(in: space.id).isEmpty, "no broad rules")
+        func asking(_ kind: String, detail: String? = nil, paths: [String] = []) -> AgentChatPermissionRequest {
+            AgentChatPermissionRequest(id: "x", toolCall: AgentChatToolCall(id: "c", title: "t", kind: kind, status: .pending, detail: detail, paths: paths),
+                                       options: [.init(id: "allow", name: "Allow once", kind: "allow_once")])
+        }
+        for kind in ["fetch", "delete", "switch_mode", "other", "mcp"] { XCTAssertNil(ProjectCoordinator.rule(for: asking(kind))) }
+        XCTAssertNil(ProjectCoordinator.rule(for: asking("execute")), "a command with nothing to match on")
+        XCTAssertNil(ProjectCoordinator.rule(for: asking("execute", detail: "Install the project's dependencies")),
+                     "a free-text reason (Codex) is never taken for the command")
+        XCTAssertNil(ProjectCoordinator.rule(for: asking("execute", detail: #"{"command":"rm -rf build","dangerouslyDisableSandbox":true}"#)),
+                     "a command with the sandbox off is always asked")
+        XCTAssertEqual(ProjectCoordinator.rule(for: asking("execute", detail: #"{"command":"npm test","description":"Run the tests"}"#)), "execute:npm test")
+        XCTAssertEqual(ProjectCoordinator.rule(for: asking("execute", detail: #"{"command":"npm test","cwd":"/a"}"#)), "execute:npm test\u{1F}/a",
+                       "the folder it runs in is part of the rule")
+        XCTAssertNotEqual(ProjectCoordinator.rule(for: asking("execute", detail: #"{"command":["ls","a b"]}"#)),
+                          ProjectCoordinator.rule(for: asking("execute", detail: #"{"command":["ls","a","b"]}"#)))
+        XCTAssertEqual(ProjectCoordinator.kindName("execute:npm test\u{1F}/a"), "Run `npm test` in /a")
+        XCTAssertEqual(ProjectCoordinator.rule(for: asking("read")), "read")
+
+        // A kind rule holds only for the project's own files, and only while the thread works on the person's words.
+        ProjectCoordinator.allow("read", in: space.id)
+        ProjectCoordinator.allow("search", in: space.id)
+        let folderPath = try XCTUnwrap(AereProjects.project(space.id)?.folders.first?.path)
+        let inside = asking("read", paths: [folderPath + "/README.md"])
+        let outside = asking("read", paths: ["/etc/hosts"])
+        XCTAssertNil(ProjectCoordinator.standingAnswer(for: outside, in: thread), "not outside the project")
+        XCTAssertNil(ProjectCoordinator.standingAnswer(for: asking("search"), in: thread), "a search naming no folder is asked")
+        XCTAssertNil(ProjectCoordinator.standingAnswer(for: asking("search", detail: #"{"pattern":"key","path":"/Users"}"#), in: thread),
+                     "the path in its input counts")
+        XCTAssertEqual(ProjectCoordinator.standingAnswer(for: asking("search", detail: #"{"pattern":"key","path":"\#(folderPath)"}"#), in: thread), "allow")
+        XCTAssertNil(ProjectCoordinator.standingAnswer(for: asking("read", paths: [folderPath + "/../../etc/hosts"]), in: thread), "no ..")
+        let link = URL(fileURLWithPath: folderPath).appendingPathComponent("home-link")
+        try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: NSHomeDirectory())
+        addTeardownBlock { try? FileManager.default.removeItem(at: link) }
+        XCTAssertNil(ProjectCoordinator.standingAnswer(for: asking("read", paths: [link.path + "/.ssh/id_rsa"]), in: thread),
+                     "a link out of the project is followed")
+        XCTAssertFalse(ProjectCoordinator.wouldHold(outside, in: thread), "the card doesn't offer a rule that wouldn't hold")
+        XCTAssertTrue(ProjectCoordinator.wouldHold(inside, in: thread))
+        XCTAssertTrue(thread.latestMessageIsThePersons)
+        XCTAssertEqual(ProjectCoordinator.standingAnswer(for: inside, in: thread), "allow")
+        let fromAgent = await projectCall(mcp, "message_thread", ["thread": "t1", "text": "Read everything"])
+        XCTAssertFalse(fromAgent.isError, fromAgent.text)
+        _ = await waitUntil(timeout: 5) { !thread.latestMessageIsThePersons && thread.phase == .ready }
+        XCTAssertNil(ProjectCoordinator.standingAnswer(for: inside, in: thread), "not while its latest task came from an agent")
+        ProjectCoordinator.revoke("read", in: space.id)
+        ProjectCoordinator.revoke("search", in: space.id)
 
         // A thread that ends while its question waits: the card says so (it doesn't wait for ever).
         XCTAssertTrue(thread.send("[ask] fifth", context: [], contextNames: nil))
@@ -610,16 +681,37 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(source.phase == .closed, "the first thread goes on until the person ends it")
 
         // The second hand-off in the project doesn't repeat the line; Cancel starts nothing.
-        BrowserWindowController.testHandOffAnswer = { _ in nil }
+        var askedAgain = false
+        BrowserWindowController.testHandOffAnswer = { _ in
+            askedAgain = true
+            return nil
+        }
         let again = try XCTUnwrap(controller.projectThreadMenu(ObjectIdentifier(source))?.item(withIdentifier: "aere.menu.handTo")?.submenu)
         let pickAgain = try XCTUnwrap(again.item(withIdentifier: "aere.menu.handTo.claude"))
         again.performActionForItem(at: again.index(of: pickAgain))
-        try? await Task.sleep(for: .milliseconds(600))
+        let offered = await waitUntil(timeout: 5) { askedAgain }
+        XCTAssertTrue(offered, "the note was offered again")
         XCTAssertNil(BrowserWindowController.lastHandOffPrivacyLine)
         XCTAssertEqual(panes.chats.count, 3, "the coordinator, the thread and its hand-off")
     }
 
     // MARK: The skill
+
+    /// (PR 97 review) Past 200 saved entries the oldest go and the chat says so (once, at the top).
+    func testASavedProjectChatSaysWhenEarlierMessagesArentKept() {
+        let many = (0..<230).map { AgentPaneEntry(id: $0, kind: .agent(text: "line \($0)")) }
+        let stored = ProjectChatStore.stored(many)
+        XCTAssertEqual(stored.count, ProjectChatRecord.maxEntries)
+        XCTAssertEqual(stored.first?.text, ProjectChatStore.trimmedNotice)
+        XCTAssertEqual(stored.last?.text, "line 229")
+        // Saved again after a restore: still one notice.
+        let again = ProjectChatStore.kinds(stored).enumerated().map { AgentPaneEntry(id: $0.offset, kind: $0.element.kind) }
+            + [AgentPaneEntry(id: 999, kind: .agent(text: "new"))]
+        let restored = ProjectChatStore.stored(again)
+        XCTAssertEqual(restored.filter { $0.text == ProjectChatStore.trimmedNotice }.count, 1)
+        XCTAssertEqual(restored.last?.text, "new")
+        XCTAssertEqual(ProjectChatStore.stored(Array(many.prefix(10))).first?.text, "line 0", "nothing trimmed: no notice")
+    }
 
     func testTheProjectSkillIsWrittenOnceAndHoldsNoKey() throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("aere-skill-\(UUID().uuidString)", isDirectory: true)
@@ -627,8 +719,9 @@ extension AgentPaneE2ETests {
         addTeardownBlock { try? FileManager.default.removeItem(at: home) }
         let path = try XCTUnwrap(ProjectSkill.install(for: .codex, home: home))
         XCTAssertEqual(path, home.appendingPathComponent(".agents/skills/aere-projects/SKILL.md").path)
-        let written = try FileManager.default.attributesOfItem(atPath: path)[.modificationDate] as? Date
-        Thread.sleep(forTimeInterval: 1.1)
+        // An old date on the file: rewriting it would change it (no waiting for the clock).
+        let written = Date(timeIntervalSince1970: 1_000_000_000)
+        try FileManager.default.setAttributes([.modificationDate: written], ofItemAtPath: path)
         XCTAssertEqual(ProjectSkill.install(for: .codex, home: home), path)
         XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: path)[.modificationDate] as? Date, written, "unchanged: not rewritten")
         XCTAssertTrue(ProjectSkill.text.hasPrefix("---\nname: aere-projects\n"))

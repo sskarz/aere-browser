@@ -529,8 +529,7 @@ struct AgentProjectStart {
     var isCoordinator = false
     var startedByCoordinator = false
     /// Sent as soon as the agent is ready ("From the coordinator" when `from` says so).
-    /// `prefix` goes to the agent only (`AgentPaneChat.send`), never shown.
-    var firstMessage: (text: String, from: String?, prefix: String?)? = nil
+    var firstMessage: (text: String, from: String?)? = nil
 }
 
 /// What a project Space's sidebar section draws.

@@ -25,7 +25,16 @@ extension AgentPaneController {
         }
         // A plain or thread box on screen gives way.
         if let current = chat, current.isNewChat { closeChat(current, ask: false, reselect: false) }
-        ProjectChatStore.ensureLoaded()
+        // (PR 97 review) Its saved chat may still be being read: open it once that's done.
+        guard ProjectChatStore.isLoaded else {
+            let id = project.id
+            Task { @MainActor [weak self] in
+                await ProjectChatStore.waitUntilLoaded()
+                guard let self, let project = AereProjects.project(id), self.browser?.openProject?.id == id else { return }
+                self.showCoordinator(of: project)
+            }
+            return
+        }
         if let record = ProjectChatStore.coordinatorRecord(in: project.id) {
             // The coordinator agent was changed while its chat wasn't running (or its agent isn't set up any more): the
             // new one carries on from a summary, with the history shown.
@@ -37,7 +46,7 @@ extension AgentPaneController {
                 let summary = ProjectCoordinator.summary(of: record.entries, project: project.name, role: .coordinator)
                 let next = startChat(choice, workplace: place,
                                      project: AgentProjectStart(spaceID: project.id, isCoordinator: true,
-                                                                firstMessage: (summary, "Aere · a summary of the chat so far", nil)))
+                                                                firstMessage: (summary, "Aere · a summary of the chat so far")))
                 // (Review) The old record goes only once the new chat is there.
                 if let next {
                     next.restoredEntries = ProjectChatStore.kinds(record.entries)

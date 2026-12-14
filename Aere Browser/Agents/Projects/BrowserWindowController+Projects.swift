@@ -447,7 +447,7 @@ extension BrowserWindowController {
                 }
                 let (place, notice) = await ProjectSpaces.workplaceSaying(for: current)
                 pane.replaceEmptyNewChat()
-                if pane.startChat(choice, workplace: place, project: AgentProjectStart(spaceID: project.id, firstMessage: first.map { ($0.text, $0.from, nil) })) != nil,
+                if pane.startChat(choice, workplace: place, project: AgentProjectStart(spaceID: project.id, firstMessage: first)) != nil,
                    let notice {
                     self.rootView.pageNotice.show(notice, kind: .info)
                 }
@@ -524,7 +524,7 @@ extension BrowserWindowController {
             if source.mode == .ownCopy, place.mode == .sameFolder { place.branch = source.branch }
             // (PR 3) A workbench is shared as it is (the last chat in it to end cleans it up).
             if source.mode == .workbench, source.workbench != nil, sourceLives { place = source }
-            let start = AgentProjectStart(spaceID: spaceID, firstMessage: (note, "\(title) (hand-off)", nil))
+            let start = AgentProjectStart(spaceID: spaceID, firstMessage: (note, "\(title) (hand-off)"))
             // (Nightly review) Resolved after the note sheet: the source's window may have closed meanwhile, and a chat
             // must never start in a pane that's gone. This window's pane takes it then.
             guard !self.isClosingWindow else { return }

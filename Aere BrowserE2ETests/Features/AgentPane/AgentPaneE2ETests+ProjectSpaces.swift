@@ -24,7 +24,8 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(section.isHidden, "the Agents side shows the projects")
         XCTAssertEqual(section.model?.name, "notes-site")
         XCTAssertEqual(section.openProjectRow?.title, "notes-site")
-        XCTAssertNotNil(driver.findView(identifier: "aere.project.empty", in: window), "no threads yet: a plain line says how to start one")
+        XCTAssertTrue(driver.findView(identifier: "aere.project.empty", in: window)?.isHiddenOrHasHiddenAncestor ?? true,
+                      "(PR 97 review) the threads panel says how to start one")
 
         // A chat started here is a thread of the project, working right in the (plain) folder.
         controller.agentPaneController.threadBoxRequested = true  // (PR 4) the page is the coordinator; + asks for a thread
@@ -35,19 +36,21 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(rig.launcher.folders.last, .some(folder))
         try await paneSend("Fix the export button", controller: controller, window: window)
         _ = await paneWaitTurn(controller)
-        _ = await waitUntil(timeout: 2) { section.threadRows.count == 1 }
+        // (PR 97 review) Threads live in the threads panel beside the project's chat, not in the sidebar.
+        _ = await waitUntil(timeout: 2) { section.model?.threads.count == 1 }
         window.layoutIfNeeded()
-        let row = try XCTUnwrap(driver.findView(identifier: "aere.project.thread.0", in: window))
-        XCTAssertEqual(row.accessibilityLabel(), "Fix the export button")
-        XCTAssertEqual(row.accessibilityValue() as? String, "ready")
+        XCTAssertNil(driver.findView(identifier: "aere.project.thread.0", in: window), "no thread rows in the sidebar")
+        let row = try XCTUnwrap(ProjectThreadsModel.build(for: space.id, shown: nil).rows.first)
+        XCTAssertEqual(row.title, "t1 · Fix the export button")
+        XCTAssertEqual(row.group, .idle)
         XCTAssertFalse(client.closed)
         await paneSnapshot(window, "project-space-sidebar-light")
         await paneSnapshot(window, "project-space-sidebar-dark")
 
-        // A click on the thread shows it (after the pane was put away).
+        // Opening the thread shows it (after the pane was put away).
         controller.agentPaneController.putAway(animated: false)
         XCTAssertFalse(controller.agentPaneController.isOpen)
-        paneClick(row, in: window)
+        controller.openThreadsPanelRow(row.id)
         _ = await waitUntil(timeout: 3) { controller.agentPaneController.isOpen }
         XCTAssertTrue(controller.agentPaneController.chat === chat)
 
@@ -133,11 +136,11 @@ extension AgentPaneE2ETests {
         let copy = try XCTUnwrap(chat.workplace.copy)
         XCTAssertTrue(copy.path.hasPrefix(copies.path))
         // (PR 2 review) A thread once its first message goes.
-        XCTAssertTrue(controller.rootView.sidebar.projectSection.threadRows.isEmpty, "the empty box isn't a thread")
+        XCTAssertTrue(ProjectSpaces.threads(in: space.id).filter { $0.projectThreadNumber != nil }.isEmpty, "the empty box isn't a thread")
         try await paneSend("hello", controller: controller, window: window)
         _ = await paneWaitTurn(controller)
-        _ = await waitUntil(timeout: 2) { controller.rootView.sidebar.projectSection.threadRows.count == 1 }
-        let line = controller.rootView.sidebar.projectSection.threadRows.first?.thread.line ?? ""
+        _ = await waitUntil(timeout: 2) { controller.rootView.sidebar.projectSection.model?.threads.count == 1 }
+        let line = controller.rootView.sidebar.projectSection.model?.threads.first?.line ?? ""
         XCTAssertTrue(line.hasPrefix("own copy · aere/"), line)
         // The thread doesn't change the folder ordinary Spaces remember.
         XCTAssertNil(AgentWorkplaceMemory.folder)
@@ -168,8 +171,8 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(inbox.first?.kind, .needsYou)
         _ = await waitUntil(timeout: 2) { controller.rootView.sidebar.projectSection.model?.inboxCount == 1 }
         window.layoutIfNeeded()
-        let button = try XCTUnwrap(driver.findView(identifier: "aere.project.inbox", in: window))
-        XCTAssertEqual(button.accessibilityValue() as? String, "1")
+        let projectRow = try XCTUnwrap(driver.findView(identifier: "aere.agents.project.0", in: window))
+        XCTAssertEqual(projectRow.accessibilityValue() as? String, "1 need you", "(PR 97 review) the project row counts it")
         let menu = controller.projectInboxMenu(for: space.id)
         XCTAssertTrue(menu.items.contains { $0.title.hasPrefix("Needs you: may I") || $0.title.hasPrefix("Needs you:") })
         await paneSnapshot(window, "project-space-needs-you-light")
@@ -203,10 +206,10 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(muteItem?.title, "Unmute this project")
     }
 
-    /// (#1960, beta 25) A new project (with a Lead, no threads) showed a grey "Needs you" pill whose menu only said
-    /// nothing needed you. The pill now shows only while something waits ("Needs you · N", red), comes and goes live
-    /// with a short fade that moves nothing else, and Mute stays in the Space's menu.
-    func testTheNeedsYouPillShowsOnlyWhileSomethingWaits() async throws {
+    /// (#1960, beta 25; PR 97 review) What needs the person shows as a count on the project's row, only while something
+    /// waits. The sidebar has no pill, folder line or thread rows under the project any more: those are in the threads
+    /// panel beside the coordinator chat. Mute stays in the project's ··· menu.
+    func testTheProjectRowCountsWhatNeedsYouOnlyWhileSomethingWaits() async throws {
         let rig = paneRig()
         addTeardownBlock { MainActor.assumeIsolated { ProjectSpaces.resetForTests() } }
         let folder = try makePlainFolder("pill-site")
@@ -215,81 +218,49 @@ extension AgentPaneE2ETests {
         paneMakeProject(controller, space.id, folder: folder)
         window.layoutIfNeeded()
         let section = controller.rootView.sidebar.projectSection
-        let pill = section.inboxButton
         XCTAssertFalse(section.isHidden)
         XCTAssertEqual(section.model?.inboxCount, 0)
-        XCTAssertTrue(pill.isHiddenOrHasHiddenAncestor, "a new project: nothing needs you, no pill")
-        let folderWidth = try XCTUnwrap(driver.findView(identifier: "aere.project.folder", in: window)).frame.width
+        for gone in ["aere.project.inbox", "aere.project.folder", "aere.project.newThread", "aere.project.empty"] {
+            XCTAssertTrue(driver.findView(identifier: gone, in: window)?.isHiddenOrHasHiddenAncestor ?? true, "\(gone) isn't in the sidebar")
+        }
+        let projectRow = { self.driver.findView(identifier: "aere.agents.project.0", in: window) }
+        XCTAssertEqual(projectRow()?.accessibilityValue() as? String, "open")
         await paneSnapshot(window, "project-space-no-pill-light")
 
         // (PR 4) A coordinator with no threads, idle, doesn't need you.
         _ = rig
-        let lead = try await paneCoordinator(controller, space.id, message: "hello")
+        let coordinator = try await paneCoordinator(controller, space.id, message: "hello")
         window.layoutIfNeeded()
         XCTAssertEqual(ProjectSpaces.inboxCount(in: space.id), 0)
-        XCTAssertTrue(pill.isHiddenOrHasHiddenAncestor, "a coordinator with no threads isn't something that needs you")
         let quietHeight = section.preferredHeight
 
-        // (PR 3) Mute is in the project's ··· menu while there's no pill.
+        // (PR 3) Mute is in the project's ··· menu.
         let spaceMenu = try XCTUnwrap(controller.projectMenu(space.id))
         let mute = try XCTUnwrap(spaceMenu.item(withIdentifier: "aere.menu.muteProject"))
         XCTAssertEqual(mute.title, "Mute this project (no notifications)")
         spaceMenu.performActionForItem(at: spaceMenu.index(of: mute))
         XCTAssertTrue(ProjectSpaces.isMuted(space.id))
-        let unmute = try XCTUnwrap(controller.projectMenu(space.id)?.item(withIdentifier: "aere.menu.muteProject"))
-        XCTAssertEqual(unmute.title, "Unmute this project")
         ProjectSpaces.setMuted(space.id, false)
 
-        // A permission question (here the coordinator's own): "Needs you · 1" appears, red.
-        XCTAssertTrue(controller.agentPaneController.chat === lead)
+        // A permission question (here the coordinator's own): the project row counts it.
         try await paneSend("[ask] may I", controller: controller, window: window)
-        let asking = lead
-        _ = await waitUntil(timeout: 3) { asking.pendingPermission != nil }
-        _ = await waitUntil(timeout: 3) { section.model?.inboxCount == 1 && !pill.isHidden }
+        _ = await waitUntil(timeout: 3) { coordinator.pendingPermission != nil }
+        _ = await waitUntil(timeout: 3) { section.model?.inboxCount == 1 && projectRow()?.accessibilityValue() as? String == "1 need you" }
         window.layoutIfNeeded()
-        let shown = try XCTUnwrap(driver.findView(identifier: "aere.project.inbox", in: window))
-        XCTAssertFalse(shown.isHiddenOrHasHiddenAncestor, "something waits: the pill shows")
-        XCTAssertEqual(pill.title, "Needs you · 1")
-        XCTAssertEqual(pill.faceSwatch, .accent)
-        XCTAssertEqual(shown.accessibilityValue() as? String, "1")
-        XCTAssertEqual(section.preferredHeight, quietHeight, "the pill sits in the header: nothing below moves")
-        XCTAssertLessThan(try XCTUnwrap(driver.findView(identifier: "aere.project.folder", in: window)).frame.width, folderWidth)
+        XCTAssertEqual(projectRow()?.accessibilityValue() as? String, "1 need you")
+        XCTAssertEqual(section.preferredHeight, quietHeight, "the count sits in the row: nothing below moves")
         await paneSnapshot(window, "project-space-needs-you-pill-light")
         await paneSnapshot(window, "project-space-needs-you-pill-dark")
 
-        // Answering it (a real click on the card): the pill goes again.
+        // Answering it (a real click on the card, once it takes presses): the count goes again.
         let allow = try paneFind("aere.agentPane.permission.allow_once", in: window)
-        try await Task.sleep(nanoseconds: 600_000_000) // the card ignores presses in its first half second
         paneClick(allow, in: window)
+        if !(await waitUntil(timeout: 2) { coordinator.pendingPermission == nil }) { paneClick(allow, in: window) }
         _ = await paneWaitTurn(controller)
-        _ = await waitUntil(timeout: 3) { section.model?.inboxCount == 0 && pill.isHidden }
+        _ = await waitUntil(timeout: 3) { section.model?.inboxCount == 0 }
         XCTAssertEqual(ProjectSpaces.inboxCount(in: space.id), 0)
-        XCTAssertTrue(pill.isHiddenOrHasHiddenAncestor, "answered: nothing waits, no pill")
-        XCTAssertEqual(section.preferredHeight, quietHeight)
+        XCTAssertEqual(projectRow()?.accessibilityValue() as? String, "open")
         await paneSnapshot(window, "project-space-no-pill-dark")
-
-        // With motion on, the pill fades in and out (AereMotion) instead of popping; it stays put until the fade ends.
-        XCTAssertTrue(window.isVisible)
-        AereMotion.durationOverride = 0.2
-        AereMotion.holdsClock = true
-        addTeardownBlock { MainActor.assumeIsolated {
-            AereMotion.finishAll()
-            AereMotion.durationOverride = nil
-            AereMotion.holdsClock = false
-        } }
-        try await paneSend("[ask] again", controller: controller, window: window)
-        _ = await waitUntil(timeout: 3) { section.showsInbox }
-        XCTAssertFalse(pill.isHidden)
-        XCTAssertEqual(pill.layer?.animation(forKey: "aere.motion.opacity") != nil, true, "it fades in")
-        AereMotion.finishAll()
-        asking.answerPermission(requestID: asking.pendingPermission?.id, optionID: "allow")
-        _ = await paneWaitTurn(controller)
-        _ = await waitUntil(timeout: 3) { !section.showsInbox }
-        XCTAssertFalse(pill.isHidden, "fading out")
-        XCTAssertFalse(pill.isEnabled, "not pressable while it fades out")
-        AereMotion.advanceAll(toFraction: 1)
-        XCTAssertTrue(pill.isHidden, "gone once the fade ends")
-        XCTAssertEqual(pill.layer?.opacity ?? 1, 1, "ready to show again")
     }
 
     // MARK: "@agent" in the Command Bar

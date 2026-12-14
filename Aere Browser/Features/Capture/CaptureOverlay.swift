@@ -805,7 +805,6 @@ extension NewTabRowButton: CaptureHoverQuieting {}
 extension PressableRowView: CaptureHoverQuieting {}
 extension ScribbleIconButton: CaptureHoverQuieting {}
 extension PinnedHomeButton: CaptureHoverQuieting {}
-extension ProjectThreadRowView: CaptureHoverQuieting {}
 extension ProjectTabRowView: CaptureHoverQuieting {}
 extension AgentPaneChatChip: CaptureHoverQuieting {}
 extension AgentPaneLinkButton: CaptureHoverQuieting {}

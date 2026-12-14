@@ -718,6 +718,14 @@ final class AgentPaneController {
         }
         // (Project Spaces, step 2) A new chat in a project Space is a thread of the project: it works in the project's
         // folder, or (a git project, unless the picker says "In this folder") its own copy of it.
+        // (PR 97 review) The project has a saved coordinator chat (or its saved chats aren't read yet): that chat comes
+        // back, never a second coordinator.
+        if project == nil, resume == nil, workplace == nil, let current = browser?.openProject, !threadBoxRequested,
+           isNewChatBox, firstMessage == nil, ProjectSpaces.coordinator(in: current.id) == nil,
+           !ProjectChatStore.isLoaded || ProjectChatStore.coordinatorRecord(in: current.id) != nil {
+            showCoordinator(of: current)
+            return nil
+        }
         if project == nil, resume == nil, workplace == nil, let current = browser?.openProject, !threadBoxRequested,
            ProjectSpaces.coordinator(in: current.id) == nil, ProjectChatStore.coordinatorRecord(in: current.id) == nil,
            let place = ProjectCoordinator.workplace(for: current) {
@@ -732,7 +740,7 @@ final class AgentPaneController {
             // The copy chip's "In this folder" counts once it knows the folder (while it still looks, the folder's own
             // mode). Only a one-folder project has the chip.
             let picked = workplacePickerIsChecking || pickerProjectSpaceID != current.id || current.singleFolder == nil ? nil : nextWorkplace
-            let start = AgentProjectStart(spaceID: current.id, firstMessage: firstMessage.map { ($0.text, $0.from, nil) })
+            let start = AgentProjectStart(spaceID: current.id, firstMessage: firstMessage)
             pendingStarts += 1
             Task { [weak self] in
                 var (place, notice) = await ProjectSpaces.workplaceSaying(for: current, ownCopy: picked.map { $0.mode != .sameFolder })
@@ -785,7 +793,7 @@ final class AgentPaneController {
             chat.isCoordinator = project.isCoordinator
             chat.startedByCoordinator = project.startedByCoordinator
             // (PR 2 review) A thread is numbered when its first message goes (`ProjectSpaces.numberIfNeeded`).
-            if let first = project.firstMessage { chat.deliver(first.text, from: first.from, prefix: first.prefix) }
+            if let first = project.firstMessage { chat.deliver(first.text, from: first.from) }
         } else if let firstMessage {
             chat.deliver(firstMessage.text, from: firstMessage.from)
         }
@@ -971,7 +979,9 @@ final class AgentPaneController {
     /// The strip shows whenever the window has a chat (its × is how a chat ends; New Chat keeps it going).
     private func refreshStrip() {
         guard let pane = view else { return }
-        let shows = AereSettings.shared.agentsEnabled && !chats.isEmpty
+        // (PR 97 review) Not on a project's page or its threads: the threads panel beside them replaces the strip.
+        let inProject = chat?.projectSpaceID != nil && browser?.openProject?.id == chat?.projectSpaceID
+        let shows = AereSettings.shared.agentsEnabled && !chats.isEmpty && !inProject
         pane.showsChatStrip = shows
         if shows { pane.chatStrip.show(chats.map(chipModel)) }
     }
@@ -1740,7 +1750,10 @@ final class AgentPaneController {
         carriedAttachments = current.attachments.pending.compactMap { file in
             (try? Data(contentsOf: file.fileURL)).map { (data: $0, name: file.name, mimeType: file.mimeType) }
         }
+        // (PR 97 review) A project's thread box stays a thread box with the other agent (not the coordinator's page).
+        let wasThreadBox = current.projectSpaceID != nil
         closeChat(current, ask: false, reselect: false)
+        if wasThreadBox { threadBoxRequested = true }
         startChat(choice, isNewChatBox: true)
     }
 
@@ -1815,7 +1828,7 @@ final class AgentPaneController {
                 self.closeChat(chat, ask: false, reselect: false)
                 AereProjects.edit(spaceID) { $0.coordinator = choice.kind }
                 let next = self.startChat(choice, workplace: place,
-                                          project: AgentProjectStart(spaceID: spaceID, isCoordinator: true, firstMessage: (note, from, nil)))
+                                          project: AgentProjectStart(spaceID: spaceID, isCoordinator: true, firstMessage: (note, from)))
                 // (Review) The earlier chat's record goes only once the new one is there (else the project page
                 // carries it on from a summary next time).
                 if let next {
@@ -1825,7 +1838,7 @@ final class AgentPaneController {
                 return
             }
             if let spaceID = chat.projectSpaceID {
-                self.startChat(choice, workplace: place, project: AgentProjectStart(spaceID: spaceID, firstMessage: (note, from, nil)))
+                self.startChat(choice, workplace: place, project: AgentProjectStart(spaceID: spaceID, firstMessage: (note, from)))
             } else {
                 self.startChat(choice, workplace: place, firstMessage: (note, from))
             }

@@ -116,6 +116,7 @@ extension BrowserWindowController {
         desk.onSelectTab = { [weak self] id in self?.selectTab(id: id) }
         desk.threadsPanel.onOpen = { [weak self] id in self?.openThreadsPanelRow(id) }
         desk.threadsPanel.onBack = { [weak self] in self?.openProjectPage(self?.openProjectID) }
+        desk.threadsPanel.onNewThread = { [weak self] in self?.newProjectThread() }
         projectDeskStorage = desk
         return desk
     }
