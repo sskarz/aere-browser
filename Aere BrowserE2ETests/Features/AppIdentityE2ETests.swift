@@ -61,7 +61,8 @@ final class AppIdentityE2ETests: AereE2ETestCase {
         XCTAssertTrue(dev.explicitStorageID)
         XCTAssertEqual(dev.isolatedStorageRoot.path, "/tmp/aere-uitest-\(id)")
         func mode(_ url: URL) throws -> Int {
-            try XCTUnwrap(FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? NSNumber).intValue
+            let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+            return try XCTUnwrap(attributes[.posixPermissions] as? NSNumber).intValue
         }
         XCTAssertEqual(try mode(dev.isolatedStorageRoot), 0o700)
 
