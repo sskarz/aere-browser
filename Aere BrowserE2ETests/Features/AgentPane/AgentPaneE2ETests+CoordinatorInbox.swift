@@ -343,7 +343,6 @@ extension AgentPaneE2ETests {
         let answer = try XCTUnwrap(thread.entries.last { if case .user(let t, _) = $0.kind { t.hasPrefix("They picked") } else { false } })
         if case .user(let text, _) = answer.kind { XCTAssertEqual(text, "They picked: Postgres") }
         XCTAssertEqual(answer.from, AgentPaneChat.aereAnswerSource, "Aere relays the pick; it isn't written as the person")
-        XCTAssertNil(answer.from, "the person's own answer")
         XCTAssertTrue(thread.localQuestions.isEmpty)
     }
 }
