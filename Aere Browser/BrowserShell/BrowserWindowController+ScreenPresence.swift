@@ -34,7 +34,9 @@ extension BrowserWindowController {
 
     /// Whether a page this window shows is in element fullscreen (its web view in WebKit's full-screen window).
     var hasPageInElementFullscreen: Bool {
-        displayedItemIDs.contains { id in (workspace.items[id]?.tab as? WebKitTab)?.isInElementFullscreen == true }
+        // (2026-12-14) A tab closed in fullscreen (⌘W): its page is still on its way out of WebKit's full-screen Space.
+        if WebKitTab.isClosedPageLeavingFullscreen { return true }
+        return displayedItemIDs.contains { id in (workspace.items[id]?.tab as? WebKitTab)?.isInElementFullscreen == true }
     }
 
     /// Starts following Space changes (minimize, and a window moved to another desktop, come through the window

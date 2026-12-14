@@ -421,15 +421,67 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         // (Closed-tab audio, 2026-12-12) Releasing a WKWebView does not stop its sound: the page keeps playing until
         // WebKit frees it, and anything still holding it (a picture-in-picture presentation, a pending script reply,
         // a fading tab-switch ghost) keeps it alive. So the page is silenced before it goes.
+        // (2026-12-14, owner's report) A page in element fullscreen (a video's full-screen button, then ⌘W) lives in
+        // WebKit's own full-screen window on its own macOS Space, with WebKit's placeholder left in the card. Pulling
+        // the web view out of that window and closing the page at once left WebKit's exit half done: a stuck
+        // full-screen Space and the placeholder covering the card. Read before `silence`, which starts the exit.
+        let simulatedFullscreen = Self.elementFullscreenOverride[id] == true  // (tests)
+        let leavingFullscreen = webView.fullscreenState != .notInFullscreen || simulatedFullscreen
         Self.silence(webView)
         webView.stopLoading()
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
-        webView.removeFromSuperview()
+        if !leavingFullscreen { webView.removeFromSuperview() }
         (webView as? AereWebView)?.tab = nil
         self.webView = nil
         setMedia(nil)
-        if closingPage { Self.closePage(of: webView) }
+        if leavingFullscreen {
+            // WebKit takes the page out of fullscreen first (it puts the web view back in place of its placeholder),
+            // then the page goes.
+            Self.finishTeardownAfterLeavingFullscreen(webView, closingPage: closingPage, simulated: simulatedFullscreen)
+        } else if closingPage {
+            Self.closePage(of: webView)
+        }
+    }
+
+    /// Web views of gone tabs that WebKit is still taking out of element fullscreen, kept until it has.
+    private static var webViewsLeavingFullscreen: [ObjectIdentifier: NSKeyValueObservation] = [:]
+
+    /// How long a gone tab's page may take to leave fullscreen before it is removed anyway (the exit animation
+    /// takes about half a second).
+    static var fullscreenExitTimeout: TimeInterval = 3
+
+    /// Whether a gone tab's page is still leaving element fullscreen: until it has, macOS is still on (or moving
+    /// back from) the full-screen window's Space, and the browser window is not "away from the screen".
+    static var isClosedPageLeavingFullscreen: Bool { !webViewsLeavingFullscreen.isEmpty }
+
+    /// Waits for `webView` (already silenced, cut off from its tab, `closeAllMediaPresentations` sent) to be out of
+    /// element fullscreen, then takes it out of the card and closes its page. `simulated`: a test's forced fullscreen
+    /// (the real web view never left the card), which only the timeout ends.
+    private static func finishTeardownAfterLeavingFullscreen(_ webView: WKWebView, closingPage: Bool, simulated: Bool) {
+        let key = ObjectIdentifier(webView)
+        guard webViewsLeavingFullscreen[key] == nil else { return }
+        let finish: @MainActor () -> Void = {
+            guard let observation = webViewsLeavingFullscreen.removeValue(forKey: key) else { return }
+            observation.invalidate()
+            webView.removeFromSuperview()
+            if closingPage { closePage(of: webView) }
+            // The browser window re-reads its place on the screen (it may now really be away).
+            NotificationCenter.default.post(name: elementFullscreenDidChange, object: nil)
+        }
+        webViewsLeavingFullscreen[key] = webView.observe(\.fullscreenState, options: [.new]) { webView, _ in
+            // On the next turn: WebKit may report the state before it has put the web view back in the card.
+            MainActor.assumeIsolated {
+                guard webView.fullscreenState == .notInFullscreen else { return }
+                DispatchQueue.main.async { MainActor.assumeIsolated { finish() } }
+            }
+        }
+        // Already out (WebKit finished before the observation started).
+        if !simulated, webView.fullscreenState == .notInFullscreen { return finish() }
+        // `finish` keeps the web view alive until the page is out (or the timeout).
+        DispatchQueue.main.asyncAfter(deadline: .now() + fullscreenExitTimeout) {
+            MainActor.assumeIsolated { finish() }
+        }
     }
 
     /// Stops every sound and video of `webView` and leaves picture in picture: WebKit's page mute (also covers Web
