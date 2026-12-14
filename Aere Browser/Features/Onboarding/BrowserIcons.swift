@@ -38,13 +38,26 @@ enum BrowserFallbackIcon {
 }
 
 /// Apps in the Applications folders by bundle identifier: a second way to find an installed browser when Launch
-/// Services doesn't know it yet (just copied in, never opened). Scanned once: `/Applications` and `~/Applications`,
-/// plus one folder level below them (for example a vendor folder). Only each app's `Info.plist` is read.
+/// Services doesn't know it yet (just copied in, never opened). Scanned on each detection (off the main thread):
+/// `/Applications` and `~/Applications`, plus one folder level below them (a vendor or Setapp folder). Only each
+/// app's `Info.plist` is read.
 nonisolated enum InstalledApps {
-    static let inApplicationsFolders: [String: URL] = scan([
-        URL(fileURLWithPath: "/Applications", isDirectory: true),
-        URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).appendingPathComponent("Applications", isDirectory: true),
-    ])
+    static func inApplicationsFolders() -> [String: URL] {
+        scan([
+            URL(fileURLWithPath: "/Applications", isDirectory: true),
+            URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).appendingPathComponent("Applications", isDirectory: true),
+        ])
+    }
+
+    /// A Launch Services answer is used only when the app is really there: not a stale entry, not in the Trash and
+    /// not on a mounted disk image (an installer that was never copied in).
+    static func usable(_ url: URL?) -> URL? {
+        guard let url else { return nil }
+        let path = url.standardizedFileURL.path
+        guard FileManager.default.fileExists(atPath: path), !path.contains("/.Trash/"), !path.hasPrefix("/Volumes/")
+        else { return nil }
+        return url
+    }
 
     static func scan(_ roots: [URL], depth: Int = 1) -> [String: URL] {
         let fm = FileManager.default
@@ -59,7 +72,8 @@ nonisolated enum InstalledApps {
                        found[id] == nil {
                         found[id] = entry
                     }
-                } else if level < depth, (try? entry.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
+                } else if level < depth,
+                          (try? entry.resolvingSymlinksInPath().resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
                     visit(entry, level + 1)
                 }
             }

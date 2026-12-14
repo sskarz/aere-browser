@@ -2822,6 +2822,7 @@ Rule: anything that reopens "the page a tab shows" elsewhere reads the committed
 
 ### 521. Missing browser icons: one bundle id per browser, and a fallback that did not read as an icon
 The tile asked for one bundle id. Browsers whose data folder exists without an installed app (Arc, Brave, Edge ... on a Mac that only has Chrome, Safari, Zen) got a faint sketched window. Fix: every channel id is tried (`BrowserKind.bundleIdentifiers`), and the fallback is the initial in a rough box with a checker shadow. Tests simulate installed apps with `--import-installed-apps`, never the host's `/Applications`.
+Follow-up 2026-12-14 (Sanskar: "I don't have half these browsers"): a data folder alone is not a browser. Detection now requires the installed app too (`ImportSources.requiresInstalledApp`), Launch Services answers in the Trash, on a disk image or pointing at a deleted app don't count, and `/Applications` + `~/Applications` are scanned as a backup. Every offered tile therefore has its real app icon.
 
 ### 522. A private browser folder looked "empty", not "private"
 Chrome, Brave and Edge data folders answer "Operation not permitted" to a process without Full Disk Access; `detect` still sees the folder (parent listing works) but no profiles, so `load` said "nothing to import". `load` now lists the data folder first and throws `permissionDenied(kind)` for a permission error (the card explains Full Disk Access). Test: a fake Brave folder with permissions removed.

@@ -15,6 +15,7 @@
 
 import AppKit
 import Foundation
+import os
 import UniformTypeIdentifiers
 
 // MARK: - Window
@@ -244,7 +245,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     /// user's real browser data.
     static func sources(for options: AereLaunchOptions) -> ImportSources {
         if let home = options.importHome {
-            // With a simulated install list the fixture behaves like a real Mac: only installed browsers show.
+            // With an install list the fixture acts like a real Mac.
             let installed = options.importInstalledApps
             return ImportSources(home: home, appLocator: { identifier in
                 installed.contains(identifier)
@@ -255,9 +256,16 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
             return ImportSources(home: URL(fileURLWithPath: "/tmp/aere-no-import-home-\(options.storageID)", isDirectory: true),
                                  appLocator: { _ in nil })
         }
+        // The Applications folders are scanned at most once per import panel, and only if Launch Services misses.
+        let scanned = OSAllocatedUnfairLock<[String: URL]?>(initialState: nil)
         return ImportSources.live(appLocator: { identifier in
-            NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier)
-                ?? InstalledApps.inApplicationsFolders[identifier]
+            if let app = InstalledApps.usable(NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier)) {
+                return app
+            }
+            return scanned.withLock { apps in
+                if apps == nil { apps = InstalledApps.inApplicationsFolders() }
+                return apps?[identifier]
+            }
         })
     }
 

@@ -186,6 +186,12 @@ extension ImportersE2ETests {
         XCTAssertEqual(found["com.brave.Browser"]?.lastPathComponent, "Brave Browser.app")
         XCTAssertNil(found["com.example.deep"], "Only one folder level below Applications")
         XCTAssertEqual(found.count, 2)
+        XCTAssertNil(InstalledApps.usable(nil))
+        XCTAssertNil(InstalledApps.usable(root.appendingPathComponent("Gone.app")), "a stale Launch Services entry")
+        XCTAssertNotNil(InstalledApps.usable(root.appendingPathComponent("Arc.app")))
+        let trash = root.appendingPathComponent(".Trash/Old.app", isDirectory: true)
+        try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
+        XCTAssertNil(InstalledApps.usable(trash), "an app in the Trash is not installed")
     }
 
     func partNoAppInstalledEveryTileUsesTheDrawnFallback() async throws {
