@@ -432,7 +432,8 @@ final class AgentPaneChat {
     /// new chat box, and the agent chip swaps this chat's agent instead of starting another chat. A start that failed
     /// (its notice is the only row) counts as nothing said.
     var isNewChat: Bool {
-        !isBusy && queuedMessages.isEmpty && !isLead && !startedByLead && !entries.contains { entry in
+        // (Review) A reopened chat (its replay may still be on its way) is never the new chat box.
+        resume == nil && !isBusy && queuedMessages.isEmpty && !isLead && !startedByLead && !entries.contains { entry in
             switch entry.kind {
             case .user, .agent, .activity: true
             case .notice: false

@@ -288,6 +288,18 @@ The agent is a chip in the composer, not a first step. There is no chooser scree
 - Screenshots: `docs/screenshots/agents-redesign/pr2/` (new chat box, agent menu, no agent ready, switch agent; light
   and dark).
 
+### Review fixes (same PR)
+
+- A reopened chat (history, Recent) is never the "new chat box", so a project Space no longer swaps it for a new
+  thread while its replay loads.
+- A new chat box that had to wait (a project's folder, a folder check) doesn't start once the pane closed, the window
+  closed, or another chat was picked meanwhile (`mayStillStart`).
+- Reopening from Recent, starting a project thread or "@agent" replaces an empty box with nothing typed
+  (`replaceEmptyNewChat`); "@agent" holds the box's own start meanwhile (`holdNewChatBox`).
+- Switch agent from an own copy shares the copy: the last of the two chats to end cleans it up.
+- A full window (8 chats) says so in the box instead of showing a box that does nothing.
+- Leaving the Agents side ends the empty box instead of leaving it running off screen.
+
 ### Open
 
 - Opening the pane starts an agent process (and, in own-copy mode, a git worktree) before anything is typed. Both go

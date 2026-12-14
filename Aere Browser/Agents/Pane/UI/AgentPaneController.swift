@@ -305,6 +305,8 @@ final class AgentPaneController {
     /// Takes the pane away (the chats stay as they are).
     private func dismissView(animated: Bool) {
         guard let browser, view != nil else { return }
+        // (Review) The new chat box doesn't stay running off screen (leaving the Agents side, say).
+        if let box = chat, box.isDisposableWhenEmpty, box.isNewChat { closeChat(box, ask: false, reselect: false) }
         stopObserving()
         if let pane = view, browser.window?.firstResponder.map({ ($0 as? NSView)?.isDescendant(of: pane) ?? false }) == true {
             browser.window?.makeFirstResponder(nil)
@@ -572,7 +574,7 @@ final class AgentPaneController {
                   let choice = AgentPaneAgentPicking.defaultChoice(self.readyChoices, last: AgentPaneLastAgent.load())
             else { return }
             self.autoStarts += 1
-            self.startChat(choice)
+            self.startChat(choice, isNewChatBox: true)
         }
     }
 
@@ -589,6 +591,9 @@ final class AgentPaneController {
         pane.workplaceLine = chat?.workplace.line
         let name = chat?.choice.displayName ?? "the agent"
         switch chat?.phase {
+        case nil where AereSettings.shared.agentsEnabled && chats.count >= Self.maxChats:
+            // (Review) Full: say so, rather than a box that does nothing.
+            pane.statusLabel.stringValue = "\(Self.maxChats) chats open"
         case nil:
             pane.statusLabel.stringValue = !AereSettings.shared.agentsEnabled ? "off"
                 : (choicesLoaded && readyChoices.isEmpty ? "no agent ready" : "new chat")
@@ -617,7 +622,9 @@ final class AgentPaneController {
             pane.statusLabel.stringValue = "ended"
         }
         // (Agents redesign PR 2) The new chat box asks the same thing whatever the agent (it may still be starting).
-        if chat == nil || chat.map({ $0.isNewChat && ($0.phase == .idle || $0.phase == .starting || $0.phase == .ready) }) == true {
+        if chat == nil, chats.count >= Self.maxChats {
+            pane.composer.placeholder = "This window has \(Self.maxChats) chats. Close one to start another."
+        } else if chat == nil || chat.map({ $0.isNewChat && ($0.phase == .idle || $0.phase == .starting || $0.phase == .ready) }) == true {
             pane.composer.placeholder = newChatPlaceholder
         }
         pane.statusLabel.setAccessibilityValue(statusValue)
@@ -684,7 +691,7 @@ final class AgentPaneController {
     func startChat(_ choice: AgentPaneAgentChoice, model: String? = nil, resume: AgentPaneResume? = nil,
                    resumeIsLastChat: Bool = false, workplace: AgentChatWorkplace? = nil,
                    project: AgentProjectStart? = nil, firstMessage: (text: String, from: String?)? = nil,
-                   shows: Bool = true) -> AgentPaneChat? {
+                   shows: Bool = true, isNewChatBox: Bool = false) -> AgentPaneChat? {
         // (Review) Never a Lead or a project's thread, or a chat with messages waiting to go.
         if shows, let current = chat, current.isDisposableWhenEmpty, current.projectSpaceID == nil {
             closeChat(current, ask: false, reselect: false)
@@ -708,8 +715,9 @@ final class AgentPaneController {
                     notice = nil
                 }
                 self?.pendingStarts -= 1
-                if self?.startChat(choice, model: model, workplace: place, project: start, shows: shows) != nil, let notice {
-                    self?.browser?.rootView.pageNotice.show(notice, kind: .info)
+                guard let self, self.mayStillStart(isNewChatBox: isNewChatBox) else { return }
+                if self.startChat(choice, model: model, workplace: place, project: start, shows: shows) != nil, let notice {
+                    self.browser?.rootView.pageNotice.show(notice, kind: .info)
                 }
             }
             return nil
@@ -726,6 +734,7 @@ final class AgentPaneController {
                 let kind = await AgentWorktrees.kind(of: folder)
                 guard let self else { return }
                 self.pendingStarts -= 1
+                guard self.mayStillStart(isNewChatBox: isNewChatBox) else { return }
                 var place = AgentChatWorkplace.sameFolder(folder)
                 if case .project(let root) = kind, wanted == .ownCopy { place = .ownCopy(of: root) }
                 self.startChat(choice, model: model, workplace: place, project: project, firstMessage: firstMessage, shows: shows)
@@ -765,6 +774,14 @@ final class AgentPaneController {
         ProjectSpaces.changed()
         Task { await chat.start() }
         return chat
+    }
+
+    /// (Review) A start that waited (a project's folder, a folder check) still goes ahead: never once the window closes;
+    /// a new chat box only while the pane is open with nothing else picked meanwhile.
+    private func mayStillStart(isNewChatBox: Bool) -> Bool {
+        guard let browser, !browser.isClosingWindow, browser.window != nil else { return false }
+        guard isNewChatBox else { return true }
+        return isOpen && !isClosing && chat == nil
     }
 
     /// (Project Spaces, step 2) Shows `chat` in this window's pane (opening it, or its tab), waking it if it rests.
@@ -1073,7 +1090,7 @@ final class AgentPaneController {
         }
         if nextWorkplace.folder == nil || !AgentWorkplaceMemory.isFolder(nextWorkplace.folder?.path ?? "") {
             if let remembered = AgentWorkplaceMemory.folder {
-                setNextFolder(remembered, mode: AgentWorkplaceMemory.mode)
+                setNextFolder(remembered, mode: AgentWorkplaceMemory.mode, remember: false)
                 return
             }
             nextWorkplace = .none
@@ -1615,7 +1632,7 @@ final class AgentPaneController {
         guard let current = chat, current.isNewChat, !current.isLead, !current.startedByLead else { return }
         let choice = choice ?? current.choice
         closeChat(current, ask: false, reselect: false)
-        startChat(choice)
+        startChat(choice, isNewChatBox: true)
     }
 
     /// (Agents redesign PR 2) A particular chat is about to start (a project's thread, "@agent"): no new chat box starts
@@ -1647,7 +1664,8 @@ final class AgentPaneController {
         if let folder = chat.workplace.workingFolder, AgentWorkplaceMemory.isFolder(folder.path),
            !AgentChatResumeFolder.isAereChatFolder(folder.standardizedFileURL) {
             place = .sameFolder(folder)
-            if chat.workplace.mode == .ownCopy { place.branch = chat.workplace.branch }
+            // (Review) An own copy is shared: the last of the two chats to end cleans it up (or keeps it if changed).
+            if chat.workplace.mode == .ownCopy, chat.workplace.copy != nil { place = chat.workplace }
         }
         agentSwitches += 1
         if let spaceID = chat.projectSpaceID {
@@ -1730,6 +1748,7 @@ final class AgentPaneController {
             }
             guard let choice = readyChoices.first(where: { $0.kind == saved.kind }) else { return }
             reopenedRecents += 1
+            if let current = chat, current.isDisposableWhenEmpty, current.isNewChat { closeChat(current, ask: false, reselect: false) }
             let project = saved.spaceID.flatMap { id in currentProjectSpaceID == id ? AgentProjectStart(spaceID: id) : nil }
             startChat(choice, resume: saved.resume, project: project)
         }
