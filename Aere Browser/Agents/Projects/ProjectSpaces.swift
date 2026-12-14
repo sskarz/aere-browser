@@ -347,7 +347,7 @@ enum ProjectSpaces {
         guard !browser.isIncognito, AereSettings.shared.agentsEnabled else { return nil }
         let open = browser.openProject
         var model = ProjectSectionModel(spaceID: open?.id, name: open?.name ?? "", folderLine: open?.folderLine ?? "",
-                                        folderMissing: open.map { $0.folders.contains { !AgentWorkplaceMemory.isFolder($0.path) } } ?? false)
+                                        folderMissing: open.map { $0.folders.contains { ProjectFolderPresence.isMissing($0.path) } } ?? false)
         model.side = ProjectSides.side(of: space.id)
         model.agentKinds = availableKinds.map { kinds in AgentThreadCommand.aliases.map(\.kind).filter { kinds.contains($0) } }
         // (Review) Without creating a pane controller in every window that shows a project.
@@ -411,15 +411,17 @@ enum ProjectSpaces {
         // The profile's chats that belong to no project: open ones first, then recent ones.
         var chats: [ProjectSectionModel.ChatRow] = []
         for chat in allChats where chat.projectSpaceID == nil && !chat.isNewChat && chat.phase != .closed {
-            guard let owner = controller(of: chat), let window = owner.browser, window.currentSpace.profileID == space.profileID
-            else { continue }
+            let profile = chat.profileID ?? controller(of: chat)?.browser?.currentSpace.profileID
+            guard profile == space.profileID else { continue }
             let status = status(of: chat)
             chats.append(.init(id: .open(ObjectIdentifier(chat)), kind: chat.choice.kind, title: title(of: chat),
                                at: chat.lastTurnEndedAt ?? Date(), needsYou: status.kind == .needsYou,
                                isSelected: chat === shownChat))
         }
         let openIDs = Set(allChats.compactMap(\.agentSessionID))
-        for saved in AgentPaneRecentChats.load() where saved.spaceID.map({ AereProjects.project($0) == nil }) ?? true {
+        // (PR 3 review) Only this profile's (records from before profiles were saved aren't listed).
+        for saved in AgentPaneRecentChats.load() where saved.profileID == space.profileID
+            && (saved.spaceID.map({ AereProjects.project($0) == nil }) ?? true) {
             guard !openIDs.contains(saved.sessionID) else { continue }
             chats.append(.init(id: .recent(saved), kind: saved.kind, title: recentTitle(saved), at: saved.savedAt ?? .distantPast,
                                needsYou: false, isSelected: false))

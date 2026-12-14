@@ -504,13 +504,10 @@ nonisolated enum AgentWorktrees {
                 let benchInUse = await inUse(holderPath)
                 if !benchInUse { AgentWorkbench.removeLinks(in: holder) }
             }
-            if (try? fm.contentsOfDirectory(atPath: holder.path))?.isEmpty == true {
-                try? fm.removeItem(at: holder)
-                if isWorkbench {
-                    result.removed.append(holder)
-                    let project = holder.deletingLastPathComponent()
-                    if (try? fm.contentsOfDirectory(atPath: project.path))?.isEmpty == true { try? fm.removeItem(at: project) }
-                }
+            // (PR 3 review) `rmdir` removes only an empty folder (no race with something made in it meanwhile).
+            if Darwin.rmdir(holder.path) == 0, isWorkbench {
+                result.removed.append(holder)
+                _ = Darwin.rmdir(holder.deletingLastPathComponent().path)
             }
         }
         return result

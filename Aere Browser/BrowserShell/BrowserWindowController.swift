@@ -268,9 +268,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             guard let self else { return [] }
             return self.workspace.visibleSpaces.filter { $0.id != self.currentSpaceID }.map { ($0.id, $0.name) }
         }
-        commandBar.projectSpacesProvider = { [weak self] in
-            guard let self, !self.isIncognito else { return [] }
-            return []  // (Agents redesign PR 3) Projects aren't Spaces any more.
+        commandBar.projectsProvider = { [weak self] in
+            guard let self, !self.isIncognito, AereSettings.shared.agentsEnabled else { return [] }
+            return AereProjects.list(profileID: self.currentSpace.profileID).map { ($0.id, $0.name, $0.icon) }
         }
         if let store = workspace.store, !workspace.isIncognito {
             commandBar.historyProvider = { [weak self] text in
@@ -1844,7 +1844,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         return current + others
     }
 
-    private func commit(_ suggestion: CommandBarSuggestion, mode: CommandBarController.Mode) {
+    func commit(_ suggestion: CommandBarSuggestion, mode: CommandBarController.Mode) {
         // (Decisions 2026-12-13) Choosing "Open jira.acme" remembers the name for this profile (never in a private window).
         if suggestion.kind == .address, case .open(let url) = suggestion.action, !isIncognito {
             OpenedNameAddresses.noteOpened(url, profileID: currentSpace.profileID)
@@ -1860,6 +1860,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             jumpToTab(id: id)
         case .switchSpace(let id):
             switchToSpace(id, animated: true)
+        case .openProject(let id):
+            openProjectPage(id)
         case .command(let command):
             run(command)
         case .siteSearch:

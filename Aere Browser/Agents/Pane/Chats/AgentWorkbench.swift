@@ -44,6 +44,9 @@ nonisolated enum AgentWorkbench {
                 if folder.lastPathComponent.range(of: "^[A-Za-z0-9._-]+$", options: .regularExpression) != nil {
                     name = folder.lastPathComponent
                 }
+                // (PR 3 review) Never a hidden name (".git", ".."): the entry must be an ordinary folder name.
+                while name.hasPrefix(".") { name.removeFirst() }
+                if name.isEmpty { name = "folder" }
                 var unique = name
                 var n = 2
                 while used.contains(unique.lowercased()) {
@@ -55,12 +58,17 @@ nonisolated enum AgentWorkbench {
                 if parts[index].ownCopy, case .project(let top) = await AgentWorktrees.kind(of: folder),
                    !(await AgentWorktrees.hasNoCommitsYet(top)) {
                     let copy = try await AgentWorktrees.makeCopy(of: top, agent: agent, in: bench, named: unique)
+                    // A folder inside a bigger git project: the copy is of the whole project; the folder is inside it.
+                    let topPath = top.standardizedFileURL.resolvingSymlinksInPath().path
+                    let folderPath = folder.standardizedFileURL.resolvingSymlinksInPath().path
+                    if folderPath.hasPrefix(topPath + "/") { parts[index].subpath = String(folderPath.dropFirst(topPath.count + 1)) }
                     parts[index].folder = top.standardizedFileURL
                     parts[index].entry = copy.copy
                     parts[index].branch = copy.branch
                     parts[index].baseCommit = copy.baseCommit
                     if let copy = copy.copy { await MainActor.run { AgentWorkplaceMemory.rememberCopy(copy, of: top) } }
                 } else {
+                    if parts[index].ownCopy { parts[index].copyFellBack = true }
                     parts[index].ownCopy = false
                     try fm.createSymbolicLink(at: entry, withDestinationURL: folder)
                     parts[index].entry = entry
@@ -106,10 +114,9 @@ nonisolated enum AgentWorkbench {
         // (Review) Links go only when the workbench goes: a kept workbench still reaches its folders.
         if result.keptCopies.isEmpty { removeLinks(in: bench) }
         // Removing the last copy may already have taken the (then empty) workbench with it.
-        if !fm.fileExists(atPath: bench.path) || (try? fm.contentsOfDirectory(atPath: bench.path))?.isEmpty == true {
-            try? fm.removeItem(at: bench)
-            let project = bench.deletingLastPathComponent()
-            if (try? fm.contentsOfDirectory(atPath: project.path))?.isEmpty == true { try? fm.removeItem(at: project) }
+        // (PR 3 review) `rmdir` only removes an empty folder: nothing put there meanwhile can go with it.
+        if !fm.fileExists(atPath: bench.path) || Darwin.rmdir(bench.path) == 0 {
+            _ = Darwin.rmdir(bench.deletingLastPathComponent().path)
         } else {
             result.removed = false
         }
@@ -125,6 +132,21 @@ nonisolated enum AgentWorkbench {
                 try? fm.removeItem(at: entry)  // removes the link itself
             }
         }
+    }
+
+    /// What the chat says about how its folders were set up (nil: nothing to say).
+    static func notes(for workplace: AgentChatWorkplace) -> String? {
+        var lines: [String] = []
+        for part in workplace.parts ?? [] {
+            let name = part.folder.lastPathComponent
+            if part.copyFellBack == true {
+                lines.append("\(name) has no saved versions (git) to copy now, so this thread works right in it.")
+            } else if part.ownCopy, let subpath = part.subpath, let entry = part.entry {
+                lines.append("\(name) is part of a bigger git project: the thread's copy holds all of it, with \(name) at "
+                    + "\(entry.lastPathComponent)/\(subpath).")
+            }
+        }
+        return lines.isEmpty ? nil : lines.joined(separator: " ")
     }
 
     /// Any uncommitted changes in the workbench's copies.

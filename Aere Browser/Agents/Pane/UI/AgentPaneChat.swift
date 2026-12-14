@@ -108,6 +108,9 @@ nonisolated struct AgentPaneLastChat: Codable, Equatable, Sendable {
     var savedAt: Date?
     /// (Agents redesign PR 2) The project Space the chat was a thread of (its Recent list is that project's).
     var spaceID: UUID?
+    /// (PR 3 review) The profile it belongs to: the Agents side lists only its window profile's chats (records from
+    /// before have none and are not listed there).
+    var profileID: UUID?
 
     init(kind: AgentPaneAgentKind, sessionID: String, cwd: String?, title: String?) {
         self.kind = kind
@@ -343,6 +346,8 @@ final class AgentPaneChat {
 
     /// (Project Spaces, step 2) The project Space this chat is a thread of (nil: an ordinary chat). Set before it starts.
     var projectSpaceID: UUID?
+    /// (PR 3 review) The profile of the window that started it (saved with it, so recent chats stay in their profile).
+    var profileID: UUID?
     /// (Project Spaces, step 3) This chat is its project's Lead: it gets Aere's project tools (list, start, message and
     /// read threads). A thread gets only `report`. Set before it starts (the agent reads its tools once).
     var isLead = false
@@ -538,6 +543,7 @@ final class AgentPaneChat {
                 }
                 workplace = made
                 setStartingNote(nil)
+                if let note = AgentWorkbench.notes(for: made) { appendEntry(.notice(text: note, isProblem: false)) }
             }
             let client = try launcher.makeClient(for: choice.kind, model: model, projectFolder: workplace.workingFolder)
             attach(client)
@@ -608,6 +614,7 @@ final class AgentPaneChat {
                 guard phase == .starting else { return }
                 var last = AgentPaneLastChat(kind: choice.kind, sessionID: id, cwd: cwd, title: reopened ? resume?.title : nil)
                 last.spaceID = projectSpaceID
+                last.profileID = profileID
                 if reopened { AgentPaneLastChat.save(last) } else { unsavedLastChat = last }
             } else if AgentPaneLastChat.load()?.kind == choice.kind {
                 // This agent's chats can't be reopened; another agent's last chat (another window) stays.

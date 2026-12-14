@@ -754,6 +754,7 @@ final class AgentPaneController {
             carriedAttachments = []
         }
         chat.homeWindow = browser
+        chat.profileID = browser?.currentSpace.profileID
         if let project {
             chat.projectSpaceID = project.spaceID
             chat.isLead = project.isLead
@@ -2320,6 +2321,11 @@ enum AgentPaneFeature {
     private static func foldersInUse() -> Set<String> {
         var keeping = Set<String>()
         if let cwd = AgentPaneLastChat.load()?.cwd { keeping.insert(cwd) }
+        // (PR 3 review) A recent thread's workbench stays too: reopening it needs its folders.
+        let benches = AgentWorkbench.root.standardizedFileURL.path + "/"
+        for saved in AgentPaneRecentChats.load() {
+            if let cwd = saved.cwd, URL(fileURLWithPath: cwd).standardizedFileURL.path.hasPrefix(benches) { keeping.insert(cwd) }
+        }
         for controller in AgentPaneController.all {
             for chat in controller.chats {
                 for folder in [chat.workplace.copy, chat.workplace.workingFolder, chat.workplace.folder].compactMap({ $0 }) {

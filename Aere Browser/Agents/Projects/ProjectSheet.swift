@@ -17,6 +17,7 @@
 import AppKit
 import Foundation
 import SwiftUI
+import ImageIO
 import UniformTypeIdentifiers
 
 /// What the sheet hands back.
@@ -76,7 +77,11 @@ final class ProjectSheetController: NSObject {
         }
         content.onAddFolder = { [weak self] in self?.pickFolders() }
         // Folders given at the start: find out which are git projects (their default is then "each thread its own copy").
-        if case .new = mode { for folder in folders { content.checkGit(folder) } }
+        // Editing: folders are looked at again (one that became a git project can now get its own copy).
+        switch mode {
+        case .new: for folder in folders { content.checkGit(folder) }
+        case .edit(let project): for folder in project.folders { content.checkGit(folder.url) }
+        }
     }
 
     func begin(in window: NSWindow, done: @escaping (ProjectSheetResult?) -> Void) {
@@ -253,6 +258,9 @@ final class ProjectSheetView: FlippedDrawnView, NSTextFieldDelegate {
     /// Finds out whether `folder` is a git project: then its default is "each thread its own copy".
     func checkGit(_ folder: URL) {
         Task { @MainActor [weak self] in
+            // A folder that isn't there now (an unplugged disk) keeps what it had.
+            let present = await Task.detached { AgentWorkplaceMemory.isFolder(folder.path) }.value
+            guard present else { return }
             var isGit = false
             if case .project = await AgentWorktrees.kind(of: folder) { isGit = true }
             guard let self, let index = self.value.folders.firstIndex(where: { $0.path == folder.standardizedFileURL.path }) else { return }
@@ -536,8 +544,16 @@ final class ProjectSheetPictureWell: FlippedDrawnView {
         label.frame = NSRect(x: 6, y: (bounds.height - 16) / 2, width: bounds.width - 12, height: 16)
     }
 
+    // (PR 3 review) Nothing is decoded while dragging over; a dropped picture is read as a small thumbnail (never the
+    // whole image), off the main thread, and files over 64 MB are refused.
+    static let maxPictureBytes = 64 * 1024 * 1024
+
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        guard NSImage(pasteboard: sender.draggingPasteboard) != nil else { return [] }
+        let board = sender.draggingPasteboard
+        let images = board.canReadObject(forClasses: [NSURL.self],
+                                         options: [.urlReadingFileURLsOnly: true, .urlReadingContentsConformToTypes: [UTType.image.identifier]])
+            || board.canReadItem(withDataConformingToTypes: [UTType.png.identifier, UTType.tiff.identifier])
+        guard images else { return [] }
         hovering = true
         return .copy
     }
@@ -546,9 +562,29 @@ final class ProjectSheetPictureWell: FlippedDrawnView {
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         hovering = false
-        guard let image = NSImage(pasteboard: sender.draggingPasteboard) else { return false }
-        take(image)
+        let board = sender.draggingPasteboard
+        if let url = (board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL])?.first {
+            takeFile(url)
+            return true
+        }
+        guard let data = board.data(forType: .png) ?? board.data(forType: .tiff), data.count <= Self.maxPictureBytes else { return false }
+        Task { @MainActor [weak self] in
+            let png = await Task.detached(priority: .userInitiated) { ProjectIcon.thumbnailPNG(data: data) }.value
+            if let png { self?.onPicture?(.picture(png)) }
+        }
         return true
+    }
+
+    /// Takes the picture in `url` (a thumbnail of it, made off the main thread).
+    func takeFile(_ url: URL) {
+        Task { @MainActor [weak self] in
+            let png = await Task.detached(priority: .userInitiated) { () -> Data? in
+                let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+                guard size > 0, size <= ProjectSheetPictureWell.maxPictureBytes else { return nil }
+                return ProjectIcon.thumbnailPNG(url: url)
+            }.value
+            if let png { self?.onPicture?(.picture(png)) }
+        }
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -556,8 +592,8 @@ final class ProjectSheetPictureWell: FlippedDrawnView {
         let open = NSOpenPanel()
         open.allowedContentTypes = [.image]
         open.beginSheetModal(for: window) { [weak self] response in
-            guard response == .OK, let url = open.url, let image = NSImage(contentsOf: url) else { return }
-            MainActor.assumeIsolated { self?.take(image) }
+            guard response == .OK, let url = open.url else { return }
+            MainActor.assumeIsolated { self?.takeFile(url) }
         }
     }
 
@@ -639,5 +675,24 @@ final class ProjectSheetFolderRow: FlippedDrawnView {
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         ScribbleCardPainter.drawCard(ctx, rect: bounds.insetBy(dx: 1, dy: 1), seed: AereTheme.seed(for: "folder\(index)"), dark: dark,
                                      radius: 8, offset: 0, face: .paper, lineWidth: AereTheme.hairline, wobble: 0.4)
+    }
+}
+
+extension ProjectIcon {
+    /// (PR 3 review) A PNG thumbnail (at most 128 px a side) read straight from the file or data, without decoding the
+    /// whole picture.
+    nonisolated static func thumbnailPNG(url: URL) -> Data? {
+        CGImageSourceCreateWithURL(url as CFURL, nil).flatMap(thumbnailPNG(source:))
+    }
+
+    nonisolated static func thumbnailPNG(data: Data) -> Data? {
+        CGImageSourceCreateWithData(data as CFData, nil).flatMap(thumbnailPNG(source:))
+    }
+
+    private nonisolated static func thumbnailPNG(source: CGImageSource) -> Data? {
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 128,
+                                        kCGImageSourceCreateThumbnailWithTransform: true]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
     }
 }

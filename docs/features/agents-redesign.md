@@ -422,9 +422,30 @@ itself is a system menu and is not captured offscreen; its items are listed abov
 - Scratch folders are named by the project's id, so renaming keeps them.
 - `start_thread` with `workplace: project_folder` works right in every folder of a several-folder project.
 
+### Second review (PR 96)
+
+- Moving project Spaces over clears a Space's folder only once its project's row is read back from the store (a
+  failed save is tried again at the next launch).
+- Projects are loaded once per store by identity; a new store (a relaunch in the same process) starts from its own
+  rows.
+- Saved chats carry their profile: Chats on the Agents side lists only the window profile's (older records, which
+  have none, aren't listed there).
+- The Command Bar lists the profile's projects again ("Open project", with the stamp): by name, and all of them for
+  "project".
+- Workbenches: a folder meant to get its own copy that can't (no longer git, no commits) is linked and the chat says
+  so; a folder inside a bigger git project gets a copy of the whole project, the agent is told the folder inside it
+  (and the chat says so); entry names never start with "."; empty folders are removed with `rmdir` only.
+- `additionalDirectories` leaves out doubles, the working folder itself and folders that are gone.
+- Whether a project's folder is there is checked off the main thread for the sidebar (a slow or unplugged disk can't
+  stall the window).
+- A dropped picture is read as a 128 px thumbnail off the main thread (files over 64 MB refused); nothing is decoded
+  while dragging over.
+- The launch sweep keeps the workbenches of recent threads; Folders… looks at each folder again (one that became a
+  git project can get its own copy).
+
 ### Open
 
-- Recent chats outside projects aren't tied to a profile yet (saved chats carry no profile), so every profile's
-  Agents side lists them.
-- The Command Bar offers "New Project" but no longer lists projects to open (it listed project Spaces).
+- Downgrading below schema 31 isn't supported: an older Aere would see none of the projects, and moved-over Spaces
+  would no longer be projects there.
+- Projects of a deleted profile stay in memory until the next launch (they're never listed; the store drops them).
 - Not play-tested in the real app yet.

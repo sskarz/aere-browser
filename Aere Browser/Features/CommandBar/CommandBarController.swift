@@ -26,6 +26,8 @@ struct CommandBarSuggestion: Equatable {
         case searchSuggestion
         /// (Project Spaces, step 2) "@codex fix the tests": start an agent thread with that task.
         case agentThread = "agent.thread"
+        /// (Agents redesign PR 3) A project of the window's profile: opens its page on the Agents side.
+        case project
     }
     enum Action: Equatable {
         case open(URL)
@@ -42,6 +44,8 @@ struct CommandBarSuggestion: Equatable {
         case startThread(AgentPaneAgentKind, task: String)
         /// (Front door) Pick a folder, make it a project, and start this agent there as its first thread.
         case startThreadInNewProject(AgentPaneAgentKind, task: String)
+        /// (Agents redesign PR 3) Open a project's page.
+        case openProject(UUID)
     }
 
     let kind: Kind
@@ -52,6 +56,8 @@ struct CommandBarSuggestion: Equatable {
     var pageURL: URL? = nil
     /// (M16d) A history row found by meaning (the history index), not by the FTS text match.
     var isMeaningMatch = false
+    /// (PR 3) A project row's stamp or picture.
+    var projectIcon: ProjectIcon? = nil
 
     /// A sidebar item the bar can switch to.
     struct Entry {
@@ -69,8 +75,8 @@ struct CommandBarSuggestion: Equatable {
     /// (Project Spaces, step 2) The window's Space is a project ("New thread" instead of "New chat"). Set by the bar
     /// before it asks for rows.
     static var agentThreadsInProject = false
-    /// (Front door) The Spaces that are projects: their rows say "Go to project", and "project" lists them.
-    static var projectSpaceIDs: Set<UUID> = []
+    /// (PR 3) The window profile's projects: a name match offers "Open project", and "project" lists them.
+    static var projects: [(id: UUID, name: String, icon: ProjectIcon)] = []
 
     /// Suggestions for `text`, in this order: matching app commands (M6), open the address (or the visited site the text
     /// starts), search the web, open tabs, pinned items and favorites, Spaces, the search engine's suggestions, then notes
@@ -217,18 +223,21 @@ struct CommandBarSuggestion: Equatable {
                                                 subtitle: label, action: .switchTab(entry.id), pageURL: entry.url))
             if let url = entry.url { offered.insert(HistorySuggestions.pageKey(url)) }
         }
-        // (Front door) "project" / "projects" lists the project Spaces (a name match still comes first).
+        // (PR 3) Projects whose name matches, and "project" / "projects" lists them (a name match still comes first).
         let asksForProjects = ["project", "projects"].contains { $0.hasPrefix(lowered) && lowered.count >= 4 }
-        var spaceRows = spaces.filter { matches($0.name, nil) }.prefix(2).map { $0 }
+        var projectRows = projects.filter { matches($0.name, nil) }.prefix(2).map { $0 }
         if asksForProjects {
-            for space in spaces where projectSpaceIDs.contains(space.id) && !spaceRows.contains(where: { $0.id == space.id }) {
-                guard spaceRows.count < 4 else { break }
-                spaceRows.append(space)
+            for project in projects where !projectRows.contains(where: { $0.id == project.id }) {
+                guard projectRows.count < 4 else { break }
+                projectRows.append(project)
             }
         }
-        for space in spaceRows {
-            let project = projectSpaceIDs.contains(space.id)
-            results.append(CommandBarSuggestion(kind: .space, title: space.name, subtitle: project ? "Go to project" : "Switch to Space",
+        for project in projectRows {
+            results.append(CommandBarSuggestion(kind: .project, title: project.name, subtitle: "Open project",
+                                                action: .openProject(project.id), projectIcon: project.icon))
+        }
+        for space in spaces.filter({ matches($0.name, nil) }).prefix(2) {
+            results.append(CommandBarSuggestion(kind: .space, title: space.name, subtitle: "Switch to Space",
                                                 action: .switchSpace(space.id)))
         }
         // (M14) Notes whose title or text matches (full-text, best match first): choosing one opens it.
@@ -801,8 +810,8 @@ final class CommandBarController: NSObject {
     var commandsProvider: () -> [AppCommand] = { [] }
     /// (Project Spaces, step 2) Whether the window's Space is a project (the @agent rows say "thread").
     var agentThreadsInProjectProvider: () -> Bool = { false }
-    /// (Front door) The Spaces that are projects (their rows say "Go to project").
-    var projectSpacesProvider: () -> Set<UUID> = { [] }
+    /// (PR 3) The window profile's projects (Open project rows).
+    var projectsProvider: () -> [(id: UUID, name: String, icon: ProjectIcon)] = { [] }
     /// (Play-test 2026-12-12) Whether "@agent" rows can start anything (Agents on, not a private window); when not, "@…"
     /// text searches first.
     var agentsAvailableProvider: () -> Bool = { AereSettings.shared.agentsEnabled }
@@ -1124,7 +1133,7 @@ final class CommandBarController: NSObject {
             } ?? []
         } else {
             CommandBarSuggestion.agentThreadsInProject = agentThreadsInProjectProvider()
-            CommandBarSuggestion.projectSpaceIDs = projectSpacesProvider()
+            CommandBarSuggestion.projects = projectsProvider()
             suggestions = CommandBarSuggestion.suggestions(for: text, entries: entriesProvider(), spaces: spacesProvider(),
                                                            history: history, searchTemplate: searchTemplate,
                                                            commands: commandsProvider(),
@@ -1498,6 +1507,7 @@ final class CommandBarRowView: NSView {
         case .historyAnswer: .back
         case .searchSuggestion: .reload
         case .agentThread: .agent
+        case .project: .folder
         }
         let glyphRect = CGRect(x: 16, y: bounds.midY - 9, width: 18, height: 18)
         if let favicon {
@@ -1505,7 +1515,9 @@ final class CommandBarRowView: NSView {
                          hints: [.interpolation: NSImageInterpolation.high.rawValue])
             return
         }
-        if suggestion.kind == .space, let spaceIcon {
+        if suggestion.kind == .project, let icon = suggestion.projectIcon {
+            ProjectStampPainter.draw(icon, in: glyphRect.insetBy(dx: -2, dy: -2), ctx: ctx, dark: dark, seed: 5)
+        } else if suggestion.kind == .space, let spaceIcon {
             SpaceIcon.draw(spaceIcon, in: glyphRect, dark: dark, look: spaceLook)
             return
         }

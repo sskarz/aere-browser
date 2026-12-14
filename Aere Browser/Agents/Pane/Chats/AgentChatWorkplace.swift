@@ -39,9 +39,19 @@ nonisolated struct AgentChatWorkplace: Codable, Equatable, Sendable {
         var entry: URL?
         var branch: String?
         var baseCommit: String?
+        /// (PR 3 review) The folder is inside a bigger git project: its copy holds the whole project, and the folder is
+        /// at this path inside it.
+        var subpath: String?
+        /// (PR 3 review) Its own copy was wanted but couldn't be made (no longer a git project, or no commits yet):
+        /// threads work right in the folder, and the chat says so.
+        var copyFellBack: Bool?
 
-        /// Where the agent's files really are (the copy, or the folder itself).
-        var realFolder: URL? { ownCopy ? entry : folder }
+        /// Where the agent's files really are (the folder inside the copy, or the folder itself).
+        var realFolder: URL? {
+            guard ownCopy else { return folder }
+            guard let subpath, !subpath.isEmpty else { return entry }
+            return entry?.appendingPathComponent(subpath, isDirectory: true)
+        }
     }
 
     var mode: Mode

@@ -210,7 +210,6 @@ enum AereProjects {
 
     private(set) static var all: [UUID: AereProject] = [:]
     private static weak var store: AereStore?
-    private static var loadedStores = Set<ObjectIdentifier>()
 
     // MARK: Reading
 
@@ -311,7 +310,9 @@ enum AereProjects {
     /// Reads the projects of `workspace`'s store, then moves its project Spaces over (once; see `migrate`).
     static func load(for workspace: Workspace) {
         guard !workspace.isIncognito, let store = workspace.store else { return }
-        guard loadedStores.insert(ObjectIdentifier(store)).inserted else { return }
+        // (PR 3 review) Once per store, by identity (an address can come back after a store goes, as in a relaunch).
+        guard store !== self.store else { return }
+        all = [:]
         self.store = store
         Task { @MainActor in
             for record in await store.projects() where all[record.id] == nil {
@@ -352,6 +353,11 @@ enum AereProjects {
             }
             guard all[spaceID] != nil || workspace.space(spaceID) == nil else { continue }
             await store.projectsFlushed()
+            // (PR 3 review) Saving is fire-and-forget: clear the Space's folder only once the project's row is there.
+            guard await store.projects().contains(where: { $0.id == spaceID }) else {
+                AgentPaneLog.notice("A project Space wasn't moved over yet; it will be tried again at the next launch")
+                continue
+            }
             store.setSpaceProjectFolder(spaceID: spaceID, path: nil)
         }
     }
@@ -359,5 +365,34 @@ enum AereProjects {
     static func resetForTests() {
         AereSettings.shared.defaults.removeObject(forKey: openInKey)
         scratchRootOverride = nil
+    }
+}
+
+/// (PR 3 review) Whether a project's folder is there, for the sidebar: answered from what was last seen, and looked at
+/// again off the main thread (a folder on an unplugged or slow disk can't stall the window). A change redraws.
+@MainActor
+enum ProjectFolderPresence {
+    private static var known: [String: Bool] = [:]
+    private static var checking = Set<String>()
+
+    /// Missing as last seen (unknown: not missing); starts a fresh look.
+    static func isMissing(_ path: String) -> Bool {
+        check(path)
+        return known[path] == false
+    }
+
+    private static func check(_ path: String) {
+        guard checking.insert(path).inserted else { return }
+        Task.detached(priority: .utility) {
+            var isDirectory: ObjCBool = false
+            let present = FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
+            await MainActor.run {
+                checking.remove(path)
+                guard known[path] != present else { return }
+                let wasKnown = known[path] != nil
+                known[path] = present
+                if wasKnown || !present { ProjectSpaces.changed() }
+            }
+        }
     }
 }

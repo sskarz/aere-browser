@@ -354,7 +354,8 @@ extension AgentPaneE2ETests {
             XCTAssertEqual(info.acceptsAdditionalDirectories, advertises)
             _ = try await client.newSession(AgentChatSessionOptions(
                 mcpServer: AgentChatMCPServer(command: "/usr/bin/true", environment: [:]), projectFolder: scratch.folder,
-                additionalDirectories: [one, two]))
+                // (PR 3 review) Doubles, the working folder itself and a folder that's gone are left out.
+                additionalDirectories: [one, two, one, scratch.folder, scratch.folder.appendingPathComponent("gone")]))
             _ = try await ask(client, "roots")
             _ = await waitUntil { log.text.contains("roots:") }
             if advertises {
@@ -364,6 +365,77 @@ extension AgentPaneE2ETests {
             }
             await client.close()
         }
+    }
+
+    /// (PR 3 review) A folder inside a bigger git project, a hidden folder name, and an own copy that can't be made.
+    func testAWorkbenchSaysHowItsFoldersWereSetUp() async throws {
+        _ = useTemporaryCopiesFolder()
+        let repo = try makeGitProject("big-repo")
+        let sub = repo.appendingPathComponent("site", isDirectory: true)
+        try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+        try "x\n".write(to: sub.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
+        try git(["add", "."], in: repo)
+        try git(["commit", "-q", "-m", "site"], in: repo)
+        let hidden = try makePlainFolder("hidden-parent").appendingPathComponent(".config", isDirectory: true)
+        try FileManager.default.createDirectory(at: hidden, withIntermediateDirectories: true)
+        let plain = try makePlainFolder("not-git")
+        let place = AgentChatWorkplace.workbench([.init(folder: sub, ownCopy: true), .init(folder: hidden, ownCopy: false),
+                                                  .init(folder: plain, ownCopy: true)], project: "Notes")
+        let made = try await AgentWorkbench.make(place, agent: "claude")
+        addTeardownBlock { _ = try? await AgentWorkbench.remove(made, discardChanges: true) }
+        let parts = try XCTUnwrap(made.parts)
+        XCTAssertEqual(parts[0].subpath, "site")
+        XCTAssertEqual(parts[0].realFolder?.lastPathComponent, "site", "the agent is told the folder inside the copy")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(parts[0].realFolder).appendingPathComponent("index.html").path))
+        XCTAssertEqual(parts[1].entry?.lastPathComponent, "config", "never a hidden entry name")
+        XCTAssertEqual(parts[2].copyFellBack, true)
+        XCTAssertFalse(parts[2].ownCopy)
+        let note = try XCTUnwrap(AgentWorkbench.notes(for: made))
+        XCTAssertTrue(note.contains("not-git has no saved versions"), note)
+        XCTAssertTrue(note.contains("part of a bigger git project"), note)
+    }
+
+    /// (PR 3 review) Chats outside projects stay in their profile; the Command Bar opens projects by name.
+    func testChatsStayInTheirProfileAndTheCommandBarOpensProjects() async throws {
+        _ = paneRig()
+        let (controller, window) = try paneWindow()
+        let remember = projectsCleanup(controller)
+        addTeardownBlock { MainActor.assumeIsolated { AgentPaneRecentChats.clear() } }
+        let profile = controller.currentSpace.profileID
+        var mine = AgentPaneLastChat(kind: .claude, sessionID: "mine-\(UUID().uuidString)", cwd: nil, title: "Mine")
+        mine.profileID = profile
+        mine.savedAt = Date()
+        var other = AgentPaneLastChat(kind: .claude, sessionID: "other-\(UUID().uuidString)", cwd: nil, title: "Someone else's")
+        other.profileID = UUID()
+        other.savedAt = Date()
+        let legacy = AgentPaneLastChat(kind: .claude, sessionID: "legacy-\(UUID().uuidString)", cwd: nil, title: "From before")
+        [legacy, other, mine].forEach(AgentPaneRecentChats.record)
+        controller.setProjectSide(.agents)
+        window.layoutIfNeeded()
+        let titles = controller.rootView.sidebar.projectSection.model?.chats.map(\.title) ?? []
+        XCTAssertTrue(titles.contains("Mine"), "\(titles)")
+        XCTAssertFalse(titles.contains("Someone else's"))
+        XCTAssertFalse(titles.contains("From before"))
+
+        let project = controller.createProject(ProjectSheetResult(name: "Garden planner", icon: .stamp(.leaf, .moss), folders: [],
+                                                                  coordinator: nil))
+        remember(project.id)
+        CommandBarSuggestion.projects = [(project.id, project.name, project.icon)]
+        addTeardownBlock { MainActor.assumeIsolated { CommandBarSuggestion.projects = [] } }
+        let rows = CommandBarSuggestion.suggestions(for: "garden", entries: [], spaces: [], history: [],
+                                                    searchTemplate: "https://duckduckgo.com/?q=%s", commands: [])
+        let row = try XCTUnwrap(rows.first { $0.kind == .project })
+        XCTAssertEqual(row.title, "Garden planner")
+        XCTAssertEqual(row.subtitle, "Open project")
+        XCTAssertEqual(row.action, .openProject(project.id))
+        XCTAssertEqual(row.projectIcon, .stamp(.leaf, .moss))
+        let listed = CommandBarSuggestion.suggestions(for: "project", entries: [], spaces: [], history: [],
+                                                      searchTemplate: "https://duckduckgo.com/?q=%s", commands: [.newProject])
+        XCTAssertTrue(listed.contains { $0.action == .openProject(project.id) }, "\"project\" lists them")
+        controller.openProjectPage(nil)
+        XCTAssertNil(controller.openProjectID)
+        controller.commit(row, mode: .currentTab)
+        XCTAssertEqual(controller.openProjectID, project.id)
     }
 
     // MARK: Every Space
