@@ -331,7 +331,7 @@ extension SidebarLayoutE2ETests {
         // Cards opened from the hidden sidebar (from the Command Bar or a menu) bring it in beside their control.
         for open in [{ browser.showSpaceEditor(editing: browser.currentSpaceID) },
                      { browser.showSpaceColorPicker(for: browser.currentSpaceID) },
-                     { browser.showProfileSwitcher() }, { browser.showDownloads() }] {
+                     { browser.showProfileSwitcher() }] {  // (2026-12-14) Downloads is the Library drawer now, over the column
             XCTAssertFalse(root.isSidebarRevealed)
             open()
             XCTAssertTrue(root.isSidebarRevealed, "Its control is shown")

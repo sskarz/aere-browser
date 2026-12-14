@@ -680,44 +680,6 @@ final class HighlightsE2ETests: AereE2ETestCase {
             AereMotion.finishAll()
         }
 
-        try await scenario("Library ▸ Highlights: search, open scrolls to it, two-press delete") {
-            browser.showLibrary()
-            let library = try XCTUnwrap(browser.libraryCard)
-            library.select(.highlights)
-            let listed = await waitUntil(timeout: 4) { library.content.highlights.count == 2 }
-            XCTAssertTrue(listed)
-            library.setSearch("storm")
-            XCTAssertEqual(library.shownCount, 1)
-            library.setSearch("")
-            XCTAssertNotNil(driver.findView(identifier: "aere.libraryRow.highlights.\(b.uuidString)", in: window))
-            browser.dismissOverlay()
-            AereMotion.finishAll()
-            // Open from the Library in a fresh tab of another page: the page's own tab is focused again.
-            let other = try await openTabAndWait(fixtureURL("/hl/changing"))
-            XCTAssertNotEqual(browser.selectedTabID, tab.id)
-            _ = other
-            browser.showLibrary()
-            let again = try XCTUnwrap(browser.libraryCard)
-            again.select(.highlights)
-            _ = await waitUntil(timeout: 4) { again.content.highlights.count == 2 }
-            again.setSearch("storm")
-            again.activateFirst()
-            AereMotion.finishAll()
-            XCTAssertEqual(browser.selectedTabID, tab.id, "Its page's open tab is selected")
-            browser.showLibrary()
-            let third = try XCTUnwrap(browser.libraryCard)
-            third.select(.highlights)
-            _ = await waitUntil(timeout: 4) { third.content.highlights.count == 2 }
-            let delete = try XCTUnwrap(driver.findView(identifier: "aere.libraryDeleteButton.highlights.\(b.uuidString)", in: window) as? NSButton)
-            delete.performClick(nil)
-            XCTAssertEqual(third.content.highlights.count, 2, "The first press only arms")
-            (driver.findView(identifier: "aere.libraryDeleteButton.highlights.\(b.uuidString)", in: window) as? NSButton)?.performClick(nil)
-            XCTAssertEqual(third.content.highlights.count, 1)
-            browser.dismissOverlay()
-            AereMotion.finishAll()
-            expect(await waitUntilAsync { await self.found(page) == [a.uuidString] }, "The page stops drawing it")
-            expectEqual(try await stored(tab).map(\.id), [a])
-        }
     }
 
     // MARK: 7. Private windows, profiles, Easel selected

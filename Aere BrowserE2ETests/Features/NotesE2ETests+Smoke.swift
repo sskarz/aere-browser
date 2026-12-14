@@ -458,7 +458,7 @@ extension NotesE2ETests {
 
             // The drawer lists it; restoring brings it back with its content.
             XCTAssertTrue(driver.pressElement(identifier: "aere.newSpaceButton", in: window) && driver.pressElement(identifier: "aere.menu.archivedTabs", in: window), "+ ▸ Archived Tabs")
-            let drawer = await waitUntil { self.driver.findView(identifier: "aere.archivedRow.0", in: window) != nil }
+            let drawer = await waitUntil { self.archivedRow(0, in: window) != nil }
             XCTAssertTrue(drawer)
             browser.dismissOverlay()
             let restored = await workspace.restoreArchivedNote(id, into: browser.currentSpace)

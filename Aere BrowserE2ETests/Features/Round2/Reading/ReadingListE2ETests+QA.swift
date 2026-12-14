@@ -156,12 +156,8 @@ extension ReadingListE2ETests {
         XCTAssertTrue(FileManager.default.fileExists(atPath: archiveFile(other).path), "Real copies stay")
         try? FileManager.default.removeItem(at: fresh)
 
-        // A row whose file vanished: the Library says "no saved copy", opening the copy says it is gone, the row stays.
+        // A row whose file vanished: opening the copy says it is gone, the row stays.
         try FileManager.default.removeItem(at: archiveFile(other))
-        let card = try await openLibraryReadingList(browser, in: window)
-        XCTAssertEqual(rowView(other.id, in: window)?.accessibilityValue() as? String, "unread, no saved copy")
-        XCTAssertEqual(card.shown.readingList.first { $0.id == other.id }?.hasCopy, false)
-        browser.dismissOverlay()
         ReadingList.showSavedCopy(other, in: browser)
         let gone = await waitUntil(timeout: 5) { browser.rootView.pageNotice.message == "The saved copy is gone." }
         XCTAssertTrue(gone)
@@ -184,51 +180,5 @@ extension ReadingListE2ETests {
         XCTAssertFalse(idnAdd?.title.unicodeScalars.contains { $0.value == 0x202E || $0.value == 10 } ?? true)
         XCTAssertTrue(idnAdd?.title.hasPrefix("Bücher") ?? false)
         XCTAssertNil(idnAdd?.archivePath, "A page nobody loaded has no copy")
-    }
-
-    /// Two windows with the Library open follow each other's adds and deletes; a private window open at the same
-    /// time shows no Reading List and gets nothing.
-    func testTwoWindowsFollowEachOtherAndAPrivateWindowSeesNothing() async throws {
-        let windowA = relaunchSession(storageID: nil)
-        let a = try browser
-        try startItemServer()
-        let b = try XCTUnwrap(AereAppController.shared.openBrowserWindow())
-        let windowB = try XCTUnwrap(b.window)
-        let privateWindow = AereAppController.shared.openIncognitoWindow()
-        let privateTab = privateWindow.openTab(url: try itemURL("/rl/two"))
-        _ = await waitForLoad(of: privateTab, title: "Volcanic Glass Primer")
-        defer { privateWindow.window?.close(); b.window?.close() }
-
-        func openList(_ controller: BrowserWindowController, _ window: NSWindow) async throws -> LibraryCard {
-            let loads = controller.library.loadCount
-            controller.showLibrary()
-            let card = try XCTUnwrap(controller.libraryCard)
-            _ = await waitUntil(timeout: 5) { controller.library.loadCount > loads }
-            XCTAssertTrue(driver.pressElement(identifier: "aere.library.section.readingList", in: window))
-            return card
-        }
-        let tab = try await openTabAndWait(try itemURL("/rl/one"))
-        let cardB = try await openList(b, windowB)
-        privateWindow.showLibrary()
-        let privateCard = try XCTUnwrap(privateWindow.libraryCard)
-        XCTAssertEqual(privateCard.sections, [.downloads], "A private Library has no Reading List")
-
-        let added = try await addByPageMenu(tab, in: a)
-        let followedAdd = await waitUntil(timeout: 5) { cardB.shown.readingList.map(\.id) == [added.id] }
-        XCTAssertTrue(followedAdd, "The other window's open Library shows the new item")
-        XCTAssertNil(driver.findView(identifier: "aere.libraryRow.readingList.\(added.id.uuidString)", in: privateWindow.window!))
-
-        // Reading it in B: A (Library opened after) sees it read; deleting in B removes it from A's open card.
-        let cardA = try await openList(a, windowA)
-        XCTAssertEqual(cardA.shown.readingList.map(\.id), [added.id])
-        ReadingList.setRead(true, id: added.id)
-        let followedRead = await waitUntil(timeout: 5) { cardA.shown.readingList.first?.record.isUnread == false }
-        XCTAssertTrue(followedRead, "A read mark reaches every open Library")
-        ReadingList.delete(added)
-        let followedDelete = await waitUntil(timeout: 5) { cardA.shown.readingList.isEmpty && cardB.shown.readingList.isEmpty }
-        XCTAssertTrue(followedDelete, "A delete reaches every open Library")
-        let rows = await storedItems(a.currentSpace.profileID)
-        XCTAssertTrue(rows.isEmpty)
-        XCTAssertEqual(ReadingList.refusedCount, 0)
     }
 }

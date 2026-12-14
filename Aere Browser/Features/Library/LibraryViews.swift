@@ -2,13 +2,17 @@
 //  LibraryViews.swift
 //  Aere Browser
 //
-//  (M14 Library) The pieces the Library card is made of: the section tabs, a list that builds only the rows (or grid
-//  cells) you can see, the rows, the capture cells, the Easel thumbnail and the cache that decodes pictures off the
-//  main actor. Every control is an AppKit view with an `aere.library…` identifier.
+//  (M14 Library; 2026-12-14 the drawer) The pieces the Library drawer is made of: the icon rail (`LibraryRailView`,
+//  `LibraryTabButton`, ink drawn with `CAShapeLayer`s so it can draw itself), History's filter, the footer links, a
+//  list that builds only the rows (or grid cells) you can see, the rows (downloads with a file-type tag, a progress
+//  line, a right-click menu and drag-out; tabs put away with a Restore pill; visited pages), the Note cards, the
+//  Sketchbook tiles, the capture cells, the Easel thumbnail and the cache that decodes pictures off the main actor.
+//  Every control is an AppKit view with an `aere.library…` identifier.
 //
-//  `LibraryListView` is the one list for every section. It knows a count and a fixed cell size, so the document is
-//  `count × row height` tall without any view behind the rows you can't see; scrolling builds the cells that come
-//  into view (and a screenful beyond) and lets go of the ones that left. 1,000 entries cost what 12 do.
+//  `LibraryListView` is the one list for every section. It knows a count and each row's height (or a grid's columns
+//  and cell height), so the document is as tall as its rows without any view behind the rows you can't see; scrolling
+//  builds the cells that come into view (and a screenful beyond) and lets go of the ones that left. 1,000 entries
+//  cost what 12 do.
 //
 
 import AppKit
@@ -16,23 +20,124 @@ import Foundation
 import ImageIO
 import SwiftUI
 
-// MARK: - Tabs
+// MARK: - Ink
 
-/// One section tab: the section's title with its number of entries, a hand-drawn box when chosen (checker shadow, one
-/// red bar under the title like a text cursor).
+/// (2026-12-14, Library drawer) A layer-backed view that draws ink with `CAShapeLayer`s in y-down coordinates, so a
+/// stroke can draw itself (`strokeEnd` 0 → 1) on the render server. Takes no clicks.
+class InkLayerView: NSView {
+    let root = CALayer()
+    private(set) var shapes: [CAShapeLayer] = []
+    /// The swatch each shape strokes with (re-resolved on an appearance change).
+    private var swatches: [ObjectIdentifier: AereTheme.Swatch] = [:]
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.addSublayer(root)
+        setAccessibilityElement(false)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    /// A stroked shape in `swatch`, `width` wide, round caps.
+    func addShape(_ swatch: AereTheme.Swatch, width: CGFloat) -> CAShapeLayer {
+        let shape = CAShapeLayer()
+        shape.fillColor = nil
+        shape.lineWidth = width
+        shape.lineCap = .round
+        shape.lineJoin = .round
+        shape.actions = ["strokeEnd": NSNull(), "path": NSNull(), "strokeColor": NSNull(), "opacity": NSNull(),
+                         "position": NSNull(), "bounds": NSNull(), "transform": NSNull()]
+        root.addSublayer(shape)
+        shapes.append(shape)
+        swatches[ObjectIdentifier(shape)] = swatch
+        restyle()
+        return shape
+    }
+
+    func setSwatch(_ swatch: AereTheme.Swatch, of shape: CAShapeLayer) {
+        swatches[ObjectIdentifier(shape)] = swatch
+        restyle()
+    }
+
+    override func layout() {
+        super.layout()
+        placeRoot()
+    }
+
+    /// (2026-12-14, review of the snapshots) AppKit gives a flipped view's backing layer y-down geometry already, so
+    /// the root layer must not flip again: it did (from `contentsAreFlipped()`, which reports false here), and the
+    /// rail drew every icon under its label and the loop round the wrong section. Placed again whenever the view moves.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        placeRoot()
+    }
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        placeRoot()
+    }
+
+    private func placeRoot() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        root.isGeometryFlipped = false
+        root.frame = layer?.bounds ?? bounds
+        for shape in shapes { shape.frame = root.bounds }
+        CATransaction.commit()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        restyle()
+    }
+
+    func restyle() {
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for shape in shapes { shape.strokeColor = swatches[ObjectIdentifier(shape)]?.cgColor(dark: dark) }
+        CATransaction.commit()
+    }
+}
+
+// MARK: - The rail
+
+/// One section in the drawer's icon rail: its glyph (22 pt, drawn as a shape layer so it can ink itself in) over a
+/// small label. The chosen section gets the rail's red loop (`LibraryRailView`). The accessibility value is the
+/// section's number of entries (matches while searching).
 final class LibraryTabButton: ScribbleDrawnButton {
     let section: LibrarySection
     private let seed: Int
     private(set) var count = 0
-    var isChosen = false { didSet { needsDisplay = true } }
-    private var isHovering = false { didSet { needsDisplay = true } }
+    let ink = InkLayerView()
+    let label: NSTextField
+    private(set) var glyphShape: CAShapeLayer!
+    var isChosen = false {
+        didSet {
+            guard isChosen != oldValue else { return }
+            label.font = AereTheme.nsBodyFont(size: 10.5, weight: isChosen ? .semibold : .medium)
+            label.textColor = (isChosen ? AereTheme.Swatch.ink : AereTheme.Swatch.inkSecondary).nsColor
+            ink.setSwatch(isChosen ? .ink : .inkSecondary, of: glyphShape)
+            setAccessibilityValue("\(count)")
+            needsDisplay = true
+        }
+    }
+    private var isHovering = false { didSet { if isHovering != oldValue { needsDisplay = true } } }
     private var trackingArea: NSTrackingArea?
+
+    static let size = NSSize(width: 80, height: 58)
+    static let glyphSide: CGFloat = 22
 
     init(section: LibrarySection) {
         self.section = section
         let identifier = "aere.library.section.\(section.rawValue)"
         seed = AereTheme.seed(for: identifier)
-        super.init(frame: NSRect(x: 0, y: 0, width: 100, height: 38))
+        label = ScribbleLabels.body(section.title, size: 10.5, swatch: .inkSecondary, weight: .medium)
+        super.init(frame: NSRect(origin: .zero, size: Self.size))
         title = ""
         isBordered = false
         setButtonType(.momentaryChange)
@@ -43,6 +148,12 @@ final class LibraryTabButton: ScribbleDrawnButton {
         setAccessibilityRole(.radioButton)
         setAccessibilityValue("0")
         toolTip = section.title
+        label.alignment = .center
+        label.wantsLayer = true
+        label.setAccessibilityElement(false)
+        glyphShape = ink.addShape(.inkSecondary, width: 1.7)
+        addSubview(ink)
+        addSubview(label)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -57,19 +168,19 @@ final class LibraryTabButton: ScribbleDrawnButton {
         guard count != self.count else { return }
         self.count = count
         setAccessibilityValue("\(count)")
-        needsDisplay = true
     }
 
-    /// The width the title and count need.
-    var preferredWidth: CGFloat {
-        ceil(titleSize.width + 18 + AereTheme.shadowOffset) + (countText.isEmpty ? 0 : ceil(countSize.width) + 6)
+    /// Where the glyph sits (the loop is drawn round it).
+    var glyphRect: NSRect {
+        NSRect(x: (bounds.width - Self.glyphSide) / 2, y: 8, width: Self.glyphSide, height: Self.glyphSide)
     }
 
-    private var countText: String { count > 0 ? "\(count)" : "" }
-    private var titleFont: NSFont { AereTheme.nsBodyFont(size: 12.5, weight: isChosen ? .semibold : .medium) }
-    private var countFont: NSFont { AereTheme.nsBodyFont(size: 10.5, weight: .medium) }
-    private var titleSize: NSSize { (section.title as NSString).size(withAttributes: [.font: AereTheme.nsBodyFont(size: 12.5, weight: .semibold)]) }
-    private var countSize: NSSize { (countText as NSString).size(withAttributes: [.font: countFont]) }
+    override func layout() {
+        super.layout()
+        ink.frame = bounds
+        glyphShape.path = section.glyph.path(in: glyphRect, seed: seed)
+        label.frame = NSRect(x: 0, y: glyphRect.maxY + 6, width: bounds.width, height: 15)
+    }
 
     override func keyDown(with event: NSEvent) {
         if event.charactersIgnoringModifiers == " " || event.keyCode == 36 || event.keyCode == 76 {
@@ -93,74 +204,290 @@ final class LibraryTabButton: ScribbleDrawnButton {
     override func mouseExited(with event: NSEvent) { isHovering = false }
 
     override func draw(_ dirtyRect: NSRect) {
+        guard (isHovering || isHighlighted) && !isChosen, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        ctx.addPath(ScribblePen.roughRoundedRect(bounds.insetBy(dx: 4, dy: 2), radius: 9, seed: seed, wobble: 0.5,
+                                                 outline: false).cgPath)
+        ctx.setFillColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark).copy(alpha: 0.35)!)
+        ctx.fillPath()
+    }
+}
+
+/// The drawer's left column: a slightly darker paper with a hairline on its right, the sections stacked and centred,
+/// the red loop round the chosen one, and the back arrow at the bottom (`aere.library.close`).
+final class LibraryRailView: FlippedDrawnView {
+    let loop = InkLayerView()
+    private(set) var loopShape: CAShapeLayer!
+    private(set) var tabs: [LibraryTabButton] = []
+    let closeButton = ScribbleIconButton(glyph: .back, identifier: "aere.library.close", label: "Close Library")
+    private let seed = AereTheme.seed(for: "aere.library.rail")
+
+    static let width: CGFloat = 84
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        ScribbleLabels.identify(self, "aere.library.rail", label: "Library sections")
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        loopShape = loop.addShape(.accent, width: 2.2)
+        closeButton.toolTip = "Close (Esc)"
+        addSubview(closeButton)
+        addSubview(loop)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func setTabs(_ tabs: [LibraryTabButton]) {
+        self.tabs.forEach { $0.removeFromSuperview() }
+        self.tabs = tabs
+        for tab in tabs { addSubview(tab, positioned: .below, relativeTo: loop) }
+        needsLayout = true
+    }
+
+    /// The loop's path round `tab`'s glyph, in this view's coordinates.
+    func loopPath(around tab: LibraryTabButton) -> CGPath {
+        let glyph = convert(tab.glyphRect, from: tab).insetBy(dx: -9, dy: -8)
+        return ScribblePen.loop(in: glyph, seed: seed &+ (tab.section.rawValue.count * 7), extraTurn: 0.14).cgPath
+    }
+
+    override func layout() {
+        super.layout()
+        let size = LibraryTabButton.size
+        let gap: CGFloat = 6
+        let total = CGFloat(tabs.count) * size.height + CGFloat(max(0, tabs.count - 1)) * gap
+        var y = max(16, (bounds.height - total) / 2 - 10)
+        for tab in tabs {
+            tab.frame = NSRect(x: (bounds.width - size.width) / 2, y: y, width: size.width, height: size.height)
+            y += size.height + gap
+        }
+        closeButton.frame = NSRect(x: (bounds.width - 28) / 2, y: bounds.height - 28 - 16, width: 28, height: 28)
+        loop.frame = bounds
+        if let chosen = tabs.first(where: \.isChosen) {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            loopShape.path = loopPath(around: chosen)
+            CATransaction.commit()
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        let off = AereTheme.shadowOffset
-        let sink: CGFloat = isHighlighted ? off - 1 : 0
-        let face = CGRect(x: 1.5, y: 1.5, width: bounds.width - off - 3, height: bounds.height - off - 3).offsetBy(dx: sink, dy: sink)
+        // Slightly darker paper than the pane.
+        ctx.setFillColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark).copy(alpha: dark ? 0.22 : 0.16)!)
+        ctx.fill(bounds)
+        let line = ScribblePen.linePoints(from: CGPoint(x: bounds.maxX - 0.5, y: 6), to: CGPoint(x: bounds.maxX - 0.5, y: bounds.maxY - 6),
+                                          seed: seed, wobble: 0.3)
+        ctx.addPath(ScribblePen.curve(through: line).cgPath)
+        ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
+        ctx.setLineWidth(AereTheme.hairline)
+        ctx.strokePath()
+    }
+}
+
+// MARK: - Small controls
+
+/// The History filter: Everything / Tabs put away / Pages visited (`aere.library.historyFilter.<raw>`).
+final class LibraryFilterControl: FlippedDrawnView {
+    private(set) var buttons: [LibraryHistoryFilter: LibrarySegmentButton] = [:]
+    private(set) var filter: LibraryHistoryFilter = .everything
+    var onChange: ((LibraryHistoryFilter) -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        ScribbleLabels.identify(self, "aere.library.historyFilter", label: "Show")
+        setAccessibilityElement(true)
+        setAccessibilityRole(.radioGroup)
+        for option in LibraryHistoryFilter.allCases {
+            let button = LibrarySegmentButton(title: option.title, identifier: "aere.library.historyFilter.\(option.rawValue)")
+            button.target = self
+            button.action = #selector(pressed(_:))
+            button.isChosen = option == filter
+            buttons[option] = button
+            addSubview(button)
+        }
+        setAccessibilityValue(filter.rawValue)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func set(_ filter: LibraryHistoryFilter) {
+        self.filter = filter
+        for (key, button) in buttons { button.isChosen = key == filter }
+        setAccessibilityValue(filter.rawValue)
+    }
+
+    @objc private func pressed(_ sender: LibrarySegmentButton) {
+        guard let option = buttons.first(where: { $0.value === sender })?.key, option != filter else { return }
+        set(option)
+        onChange?(option)
+    }
+
+    override func layout() {
+        super.layout()
+        var x: CGFloat = 0
+        let widths = LibraryHistoryFilter.allCases.map { buttons[$0]?.preferredWidth ?? 80 }
+        let total = widths.reduce(0, +)
+        let scale = total > bounds.width ? bounds.width / total : 1
+        for (option, width) in zip(LibraryHistoryFilter.allCases, widths) {
+            buttons[option]?.frame = NSRect(x: x, y: 0, width: floor(width * scale), height: bounds.height)
+            x += floor(width * scale)
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let box = bounds.insetBy(dx: 1, dy: 1)
+        ctx.addPath(ScribblePen.roughRoundedRect(box, radius: 9, seed: AereTheme.seed(for: "aere.library.historyFilter"),
+                                                 wobble: 0.4, outline: true).cgPath)
+        ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
+        ctx.setLineWidth(AereTheme.hairline)
+        ctx.strokePath()
+    }
+}
+
+/// One option of `LibraryFilterControl`: the chosen one sits on an inked chip.
+final class LibrarySegmentButton: ScribbleDrawnButton {
+    var isChosen = false {
+        didSet {
+            guard isChosen != oldValue else { return }
+            setAccessibilityValue(isChosen ? "chosen" : "")
+            needsDisplay = true
+        }
+    }
+    private let text: String
+
+    init(title text: String, identifier: String) {
+        self.text = text
+        super.init(frame: .zero)
+        title = ""
+        isBordered = false
+        setButtonType(.momentaryChange)
+        focusRingType = .none
+        self.identifier = NSUserInterfaceItemIdentifier(identifier)
+        setAccessibilityIdentifier(identifier)
+        setAccessibilityLabel(text)
+        setAccessibilityRole(.radioButton)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    private var textFont: NSFont { AereTheme.nsBodyFont(size: 11.5, weight: isChosen ? .semibold : .medium) }
+    var preferredWidth: CGFloat { ceil((text as NSString).size(withAttributes: [.font: textFont]).width) + 24 }
+
+    override func accessibilityPerformPress() -> Bool {
+        performClick(nil)
+        return true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         if isChosen {
-            let shadow = ScribblePen.roughRoundedRect(face.offsetBy(dx: off - sink, dy: off - sink), radius: AereTheme.compactCornerRadius,
-                                                      seed: seed, wobble: 0.7, outline: false).cgPath
-            ScribbleTexture.fillChecker(ctx, area: shadow, color: AereTheme.Swatch.ink.cgColor(dark: dark), cell: AereTheme.checkerCell)
-            ctx.addPath(ScribblePen.roughRoundedRect(face, radius: AereTheme.compactCornerRadius, seed: seed, wobble: 0.7, outline: false).cgPath)
-            ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark))
-            ctx.fillPath()
-            ctx.addPath(ScribblePen.roughRoundedRect(face, radius: AereTheme.compactCornerRadius, seed: seed, wobble: 0.7, outline: true).cgPath)
-            ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
-            ctx.setLineWidth(AereTheme.line)
-            ctx.setLineCap(.round)
-            ctx.setLineJoin(.round)
-            ctx.strokePath()
-        } else if isHovering || isHighlighted {
-            ctx.addPath(ScribblePen.roughRoundedRect(face, radius: AereTheme.compactCornerRadius, seed: seed, wobble: 0.7, outline: false).cgPath)
-            ctx.setFillColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark).copy(alpha: 0.4)!)
+            ctx.addPath(ScribblePen.roughRoundedRect(bounds.insetBy(dx: 3, dy: 3), radius: 7,
+                                                     seed: AereTheme.seed(for: identifier?.rawValue ?? text), wobble: 0.4,
+                                                     outline: false).cgPath)
+            ctx.setFillColor(AereTheme.Swatch.ink.cgColor(dark: dark))
             ctx.fillPath()
         }
-        let swatch: AereTheme.Swatch = isChosen ? .ink : .inkSecondary
-        let titleAttributes: [NSAttributedString.Key: Any] = [.font: titleFont, .foregroundColor: swatch.resolved(dark: dark)]
-        let countAttributes: [NSAttributedString.Key: Any] = [.font: countFont,
-                                                              .foregroundColor: AereTheme.Swatch.inkSecondary.resolved(dark: dark)]
-        let titleWidth = (section.title as NSString).size(withAttributes: titleAttributes).width
-        let countWidth = countText.isEmpty ? 0 : (countText as NSString).size(withAttributes: countAttributes).width + 6
-        let startX = face.midX - (titleWidth + countWidth) / 2
-        let titleHeight = (section.title as NSString).size(withAttributes: titleAttributes).height
-        let titleY = face.minY + (face.height - titleHeight) / 2 - (isChosen ? 1.5 : 0)
-        (section.title as NSString).draw(at: CGPoint(x: startX, y: titleY), withAttributes: titleAttributes)
-        if !countText.isEmpty {
-            let countHeight = (countText as NSString).size(withAttributes: countAttributes).height
-            (countText as NSString).draw(at: CGPoint(x: startX + titleWidth + 6, y: face.minY + (face.height - countHeight) / 2 - (isChosen ? 1.5 : 0)),
-                                         withAttributes: countAttributes)
-        }
-        if isChosen {
-            let barY = titleY + titleHeight + 1
-            ctx.addPath(ScribblePen.curve(through: ScribblePen.linePoints(
-                from: CGPoint(x: startX, y: barY), to: CGPoint(x: startX + titleWidth, y: barY), seed: seed &+ 5, wobble: 0.3)).cgPath)
-            ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
-            ctx.setLineWidth(2)
-            ctx.setLineCap(.round)
-            ctx.strokePath()
-        }
+        let color = isChosen ? AereTheme.Swatch.onInk.resolved(dark: dark) : AereTheme.Swatch.inkSecondary.resolved(dark: dark)
+        let attributes: [NSAttributedString.Key: Any] = [.font: textFont, .foregroundColor: color]
+        let size = (text as NSString).size(withAttributes: attributes)
+        (text as NSString).draw(at: CGPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2),
+                                withAttributes: attributes)
+    }
+}
+
+/// A quiet text link ("Open folder"): secondary ink, red and underlined while pointed at.
+final class LibraryLinkButton: ScribbleDrawnButton {
+    private let text: String
+    private var isHovering = false { didSet { if isHovering != oldValue { needsDisplay = true } } }
+    private var trackingArea: NSTrackingArea?
+
+    init(title text: String, identifier: String) {
+        self.text = text
+        super.init(frame: .zero)
+        title = ""
+        isBordered = false
+        setButtonType(.momentaryChange)
+        focusRingType = .none
+        self.identifier = NSUserInterfaceItemIdentifier(identifier)
+        setAccessibilityIdentifier(identifier)
+        setAccessibilityLabel(text)
+        setAccessibilityRole(.link)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    private var textFont: NSFont { AereTheme.nsBodyFont(size: 11.5, weight: .semibold) }
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: ceil((text as NSString).size(withAttributes: [.font: textFont]).width) + 4, height: 18)
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        performClick(nil)
+        return true
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        refreshHoverArea(&trackingArea, active: .activeInActiveApp)
+    }
+
+    override func mouseEntered(with event: NSEvent) { isHovering = true }
+    override func mouseExited(with event: NSEvent) { isHovering = false }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let swatch: AereTheme.Swatch = isHovering ? .accent : .ink
+        let attributes: [NSAttributedString.Key: Any] = [.font: textFont, .foregroundColor: swatch.resolved(dark: dark)]
+        let size = (text as NSString).size(withAttributes: attributes)
+        let origin = CGPoint(x: 2, y: (bounds.height - size.height) / 2)
+        (text as NSString).draw(at: origin, withAttributes: attributes)
+        let y = origin.y + size.height - 1
+        ctx.addPath(ScribblePen.curve(through: ScribblePen.linePoints(from: CGPoint(x: 2, y: y), to: CGPoint(x: 2 + size.width, y: y),
+                                                                      seed: AereTheme.seed(for: text), wobble: 0.25)).cgPath)
+        ctx.setStrokeColor((isHovering ? AereTheme.Swatch.accent : AereTheme.Swatch.inkFaint).cgColor(dark: dark))
+        ctx.setLineWidth(1.2)
+        ctx.setLineCap(.round)
+        ctx.strokePath()
     }
 }
 
 // MARK: - The list
 
-/// A scrolling list or grid of `count` fixed-size cells that builds only what is on screen.
+/// A scrolling list or grid of cells that builds only what is on screen. Rows may differ in height (a day heading
+/// is shorter than an entry); a grid has a fixed number of columns that share the width.
 final class LibraryListView: NSScrollView {
     enum Style {
-        case rows(height: CGFloat)
-        case grid(cell: NSSize, spacing: CGFloat)
+        /// One cell per row, each `heights[i]` tall.
+        case rows(heights: [CGFloat])
+        /// `columns` cells per row, `height` tall, `spacing` apart.
+        case grid(columns: Int, height: CGFloat, spacing: CGFloat)
     }
 
     private let content = FlippedView()
     private(set) var count = 0
-    private(set) var style = Style.rows(height: 56)
+    private(set) var style = Style.rows(heights: [])
     private(set) var cells: [Int: NSView] = [:]
     /// Builds the view for entry `index` (called only for entries in or near the visible area).
     var makeCell: ((Int) -> NSView)?
+    /// A cell was just built (the drawer lets it rise in while its entrance runs).
+    var onCellBuilt: ((NSView, Int) -> Void)?
     /// Cells built since the list was created (tests: proves only the visible ones exist).
     private(set) var builtCellCount = 0
     private var lastWidth: CGFloat = -1
+    /// Top of each row (rows style), plus the total height at the end.
+    private var offsets: [CGFloat] = [0]
 
     /// Screens of cells kept built above and below the visible area.
     static let overscan: CGFloat = 0.5
@@ -171,6 +498,7 @@ final class LibraryListView: NSScrollView {
         drawsBackground = false
         hasVerticalScroller = true
         autohidesScrollers = true
+        scrollerStyle = .overlay
         borderType = .noBorder
         self.identifier = NSUserInterfaceItemIdentifier(identifier)
         setAccessibilityIdentifier(identifier)
@@ -190,24 +518,25 @@ final class LibraryListView: NSScrollView {
     private var columns: Int {
         switch style {
         case .rows: 1
-        case .grid(let cell, let spacing): max(1, Int((width - 2 + spacing) / (cell.width + spacing)))
+        case .grid(let columns, _, _): max(1, columns)
         }
     }
 
-    private var step: CGFloat {
-        switch style {
-        case .rows(let height): height
-        case .grid(let cell, let spacing): cell.height + spacing
-        }
+    private func gridCellWidth(spacing: CGFloat) -> CGFloat {
+        max(1, floor((width - 4 - spacing * CGFloat(columns - 1)) / CGFloat(columns)))
     }
 
     func frame(forIndex index: Int) -> NSRect {
         switch style {
-        case .rows(let height):
-            return NSRect(x: 0, y: CGFloat(index) * height, width: width, height: height)
-        case .grid(let cell, let spacing):
+        case .rows:
+            let top = offsets[min(index, offsets.count - 1)]
+            let bottom = offsets[min(index + 1, offsets.count - 1)]
+            return NSRect(x: 0, y: top, width: width, height: bottom - top)
+        case .grid(_, let height, let spacing):
+            let cellWidth = gridCellWidth(spacing: spacing)
             let column = index % columns, row = index / columns
-            return NSRect(x: 2 + CGFloat(column) * (cell.width + spacing), y: CGFloat(row) * step, width: cell.width, height: cell.height)
+            return NSRect(x: 2 + CGFloat(column) * (cellWidth + spacing), y: CGFloat(row) * (height + spacing), width: cellWidth,
+                          height: height)
         }
     }
 
@@ -216,6 +545,14 @@ final class LibraryListView: NSScrollView {
     func reload(count: Int, style: Style, resetScroll: Bool = false) {
         self.count = count
         self.style = style
+        if case .rows(let heights) = style {
+            var running: CGFloat = 0
+            offsets = [0]
+            for index in 0..<count {
+                running += index < heights.count ? heights[index] : 56
+                offsets.append(running)
+            }
+        }
         cells.values.forEach { $0.removeFromSuperview() }
         cells = [:]
         resizeDocument()
@@ -231,14 +568,17 @@ final class LibraryListView: NSScrollView {
         buildVisibleCells()
     }
 
-    private func resizeDocument() {
-        let rows = columns > 0 ? (count + columns - 1) / columns : 0
-        let height: CGFloat
+    private var documentHeight: CGFloat {
         switch style {
-        case .rows(let rowHeight): height = CGFloat(count) * rowHeight
-        case .grid(let cell, _): height = rows == 0 ? 0 : CGFloat(rows) * step - (step - cell.height)
+        case .rows: return offsets.last ?? 0
+        case .grid(_, let height, let spacing):
+            let rows = (count + columns - 1) / columns
+            return rows == 0 ? 0 : CGFloat(rows) * (height + spacing) - spacing
         }
-        content.frame = NSRect(x: 0, y: 0, width: width, height: max(height, contentSize.height))
+    }
+
+    private func resizeDocument() {
+        content.frame = NSRect(x: 0, y: 0, width: width, height: max(documentHeight + 6, contentSize.height))
     }
 
     override func layout() {
@@ -257,10 +597,25 @@ final class LibraryListView: NSScrollView {
         guard count > 0 else { return 0..<0 }
         let visible = contentView.bounds
         let margin = visible.height * Self.overscan
-        let first = max(0, Int(floor((visible.minY - margin) / step)))
-        let last = min((count + columns - 1) / columns - 1, Int(ceil((visible.maxY + margin) / step)))
-        guard last >= first else { return 0..<0 }
-        return (first * columns)..<min(count, (last + 1) * columns)
+        let top = visible.minY - margin, bottom = visible.maxY + margin
+        switch style {
+        case .rows:
+            // First row whose bottom is below `top`, last row whose top is above `bottom`.
+            var lo = 0, hi = count
+            while lo < hi {
+                let mid = (lo + hi) / 2
+                if offsets[mid + 1] <= top { lo = mid + 1 } else { hi = mid }
+            }
+            var end = lo
+            while end < count, offsets[end] < bottom { end += 1 }
+            return lo..<max(lo, end)
+        case .grid(_, let height, let spacing):
+            let step = height + spacing
+            let first = max(0, Int(floor(top / step)))
+            let last = min((count + columns - 1) / columns - 1, Int(ceil(bottom / step)))
+            guard last >= first else { return 0..<0 }
+            return (first * columns)..<min(count, (last + 1) * columns)
+        }
     }
 
     private func buildVisibleCells() {
@@ -276,8 +631,12 @@ final class LibraryListView: NSScrollView {
             content.addSubview(cell)
             cells[index] = cell
             builtCellCount += 1
+            onCellBuilt?(cell, index)
         }
     }
+
+    /// The built cells, top to bottom (the drawer's row motion).
+    var cellsInOrder: [NSView] { cells.keys.sorted().compactMap { cells[$0] } }
 }
 
 // MARK: - Small pictures
@@ -308,48 +667,6 @@ final class LibraryGlyphView: ScribbleDrawnView {
         ctx.setLineCap(.round)
         ctx.setLineJoin(.round)
         ctx.strokePath()
-    }
-}
-
-/// A Space's colour: an inked dot filled with its theme (or the first stop of its own colour). (2026-12-10) A Space
-/// with an icon (`SpaceIcon`) shows the icon instead, as in the sidebar's Space dots.
-final class LibrarySpaceDot: ScribbleDrawnView {
-    private let theme: SpaceTheme
-    private let color: SpaceColor?
-    private let icon: String?
-
-    init(theme: SpaceTheme, color: SpaceColor?, icon: String? = nil) {
-        self.theme = theme
-        self.color = color
-        self.icon = SpaceIcon.clean(icon)
-        super.init(frame: NSRect(x: 0, y: 0, width: 28, height: 28))
-        setAccessibilityElement(false)
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    override var isFlipped: Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        let circle = bounds.insetBy(dx: 5, dy: 5)
-        if let icon {
-            SpaceIcon.draw(icon, in: bounds.insetBy(dx: 4, dy: 4), dark: dark, look: .init(color: color, theme: theme))
-            return
-        }
-        let fill: CGColor
-        if let stop = color?.stops.first {
-            fill = SpaceColor.dotColor(stop, dark: dark).cgColor
-        } else {
-            fill = theme.face.cgColor(dark: dark)
-        }
-        ctx.setFillColor(fill)
-        ctx.fillEllipse(in: circle)
-        ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
-        ctx.setLineWidth(AereTheme.hairline * 1.4)
-        ctx.strokeEllipse(in: circle)
     }
 }
 
@@ -458,9 +775,11 @@ final class LibraryPictureView: ScribbleDrawnView {
 
 // MARK: - Rows
 
-/// One entry in a list section: a leading picture, a title, a detail line, and up to three icon buttons. Pressing
-/// anywhere but a button runs the row's main action (open, switch to the Space).
-final class LibraryRowView: PressableRowView {
+/// One entry in a list section: a leading picture, a title, a detail line, an accessory on the right, and up to three
+/// icon buttons. Pressing anywhere but a button runs the row's main action (open). (2026-12-14, Library drawer) A row
+/// can also carry a red progress line (a running download), a quiet pill shown while pointed at (History's Restore),
+/// a right-click menu, and a file to drag out to Finder; an inert row (a running download) has no main action.
+class LibraryRowView: PressableRowView, NSDraggingSource {
     struct ButtonSpec {
         var glyph: ScribbleGlyph
         var identifier: String
@@ -477,6 +796,20 @@ final class LibraryRowView: PressableRowView {
     private var actions: [ObjectIdentifier: () -> Void] = [:]
     static let height: CGFloat = 56
 
+    /// 0…1: a red line along the bottom (a running download); nil: none.
+    var progressLine: Double? { didSet { if progressLine != oldValue { needsDisplay = true } } }
+    /// No main action: no hover face, the press does nothing (a running download).
+    var isInert = false
+    /// What a right-click shows.
+    var contextMenu: (() -> NSMenu?)?
+    /// A file a drag carries out of the row (to Finder, the Desktop, another app).
+    var dragFileURL: URL?
+    /// Drags started from the row (tests).
+    private(set) var dragsStarted = 0
+    /// A pill shown only while the row is pointed at (and always to VoiceOver).
+    private(set) var pill: ScribbleNSButton?
+    private var mouseDownPoint: NSPoint?
+
     init(identifier: String, title: String, detail: String, accessory accessoryText: String? = nil, leading: NSView?,
          buttons specs: [ButtonSpec], primaryLabel: String) {
         titleLabel = ScribbleLabels.body(title, size: 13, swatch: .ink, weight: .medium)
@@ -490,6 +823,8 @@ final class LibraryRowView: PressableRowView {
         setAccessibilityValue(detail)
         setAccessibilityHelp(primaryLabel)
         toolTip = title
+        titleLabel.lineBreakMode = .byTruncatingMiddle
+        detailLabel.lineBreakMode = .byTruncatingTail
         [titleLabel, detailLabel].forEach(addSubview)
         if let accessory {
             accessory.alignment = .right
@@ -508,12 +843,70 @@ final class LibraryRowView: PressableRowView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    @objc private func buttonPressed(_ sender: ScribbleIconButton) { actions[ObjectIdentifier(sender)]?() }
+    /// Adds the hover pill (`identifier`, `title`) that runs `action`.
+    func setPill(_ title: String, identifier: String, action: @escaping () -> Void) {
+        let button = ScribbleNSButton.make(title, identifier: identifier, target: self, action: #selector(pillPressed(_:)))
+        button.titleSize = 11.5
+        button.alphaValue = 0
+        actions[ObjectIdentifier(button)] = action
+        pill = button
+        addSubview(button)
+    }
+
+    @objc private func buttonPressed(_ sender: NSButton) { actions[ObjectIdentifier(sender)]?() }
+    @objc private func pillPressed(_ sender: NSButton) { actions[ObjectIdentifier(sender)]?() }
 
     /// The labels and pictures never take the click: anywhere but a button is the row itself.
-    override func passesClick(to view: NSView) -> Bool { buttons.contains { view === $0 } }
+    override func passesClick(to view: NSView) -> Bool { buttons.contains { view === $0 } || view === pill }
 
-    override func activate(byPointer pointer: Bool) { onPrimary?() }
+    override func activate(byPointer pointer: Bool) {
+        guard !isInert else { return }
+        onPrimary?()
+    }
+
+    override func refreshHoverForCapture() {
+        super.refreshHoverForCapture()
+        pill?.alphaValue = isHovering ? 1 : 0
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? { contextMenu?() ?? super.menu(for: event) }
+
+    // MARK: Drag out
+
+    override func mouseDown(with event: NSEvent) {
+        mouseDownPoint = convert(event.locationInWindow, from: nil)
+        super.mouseDown(with: event)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let start = mouseDownPoint, let file = dragFileURL else { return super.mouseDragged(with: event) }
+        let point = convert(event.locationInWindow, from: nil)
+        guard hypot(point.x - start.x, point.y - start.y) > 4 else { return }
+        mouseDownPoint = nil
+        beginFileDrag(file, event: event)
+    }
+
+    /// Starts dragging `file` out of the row (a real drag from `mouseDragged`, or a test's event).
+    @discardableResult
+    func beginFileDrag(_ file: URL, event: NSEvent) -> NSDraggingSession? {
+        dragsStarted += 1
+        return beginDraggingSession(with: [fileDraggingItem(file)], event: event, source: self)
+    }
+
+    /// What a drag out of the row carries: the file itself (Finder copies it), with its icon over the file-type tag.
+    /// (Tests check this; a real drag session in the test host waits for a mouse-up that never comes.)
+    func fileDraggingItem(_ file: URL) -> NSDraggingItem {
+        let item = NSDraggingItem(pasteboardWriter: file as NSURL)
+        let frame = leading?.frame ?? bounds
+        let image = NSWorkspace.shared.icon(forFile: file.path)
+        image.size = NSSize(width: 36, height: 36)
+        item.setDraggingFrame(NSRect(x: frame.midX - 18, y: frame.midY - 18, width: 36, height: 36), contents: image)
+        return item
+    }
+
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        context == .outsideApplication ? [.copy] : [.copy, .generic]
+    }
 
     override func layout() {
         super.layout()
@@ -532,41 +925,323 @@ final class LibraryRowView: PressableRowView {
         var textRight = right - 6
         if let accessory {
             let width = min(120, ceil(accessory.fittingSize.width) + 2)
-            accessory.frame = NSRect(x: textRight - width, y: 10, width: width, height: 16)
+            accessory.frame = NSRect(x: textRight - width, y: (bounds.height - 16) / 2, width: width, height: 16)
             textRight -= width + 8
         }
+        if let pill {
+            let size = pill.intrinsicContentSize
+            let height = min(size.height, bounds.height - 8)
+            pill.frame = NSRect(x: right - 4 - size.width, y: (bounds.height - height) / 2, width: size.width, height: height)
+        }
         let width = max(0, textRight - left)
-        titleLabel.frame = NSRect(x: left, y: 10, width: width, height: 18)
-        detailLabel.frame = NSRect(x: left, y: 30, width: max(0, right - 6 - left), height: 16)
+        titleLabel.frame = NSRect(x: left, y: bounds.height / 2 - 18, width: width, height: 18)
+        detailLabel.frame = NSRect(x: left, y: bounds.height / 2 + 2, width: width, height: 16)
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard isHovering, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        let face = ScribblePen.roughRoundedRect(bounds.insetBy(dx: 2, dy: 2), radius: 8,
-                                                seed: AereTheme.seed(for: identifier?.rawValue ?? "libraryRow"),
-                                                wobble: 0.5, outline: false).cgPath
-        ctx.addPath(face)
-        ctx.setFillColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark).copy(alpha: 0.35)!)
-        ctx.fillPath()
+        let seed = AereTheme.seed(for: identifier?.rawValue ?? "libraryRow")
+        if isHovering && !isInert {
+            let face = ScribblePen.roughRoundedRect(bounds.insetBy(dx: 2, dy: 2), radius: 8, seed: seed, wobble: 0.5, outline: false).cgPath
+            ctx.addPath(face)
+            ctx.setFillColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark).copy(alpha: 0.35)!)
+            ctx.fillPath()
+        }
+        if let progress = progressLine {
+            let left = titleLabel.frame.minX, right = max(left + 1, bounds.width - 12)
+            let y = bounds.height - 5
+            let track = ScribblePen.linePoints(from: CGPoint(x: left, y: y), to: CGPoint(x: right, y: y), seed: seed, wobble: 0.25)
+            ctx.addPath(ScribblePen.curve(through: track).cgPath)
+            ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
+            ctx.setLineWidth(1.4)
+            ctx.setLineCap(.round)
+            ctx.strokePath()
+            let fraction = max(0, min(1, progress))
+            if fraction > 0.005 {
+                let ink = ScribblePen.linePoints(from: CGPoint(x: left, y: y), to: CGPoint(x: left + (right - left) * fraction, y: y),
+                                                 seed: seed &+ 3, wobble: 0.25)
+                ctx.addPath(ScribblePen.curve(through: ink).cgPath)
+                ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
+                ctx.setLineWidth(2.2)
+                ctx.strokePath()
+            }
+        }
     }
 }
 
-/// One capture in the grid: its thumbnail and its date. A press selects it (the detail pane shows it larger).
+/// A day or group heading between rows ("Today", "Tabs you put away · kept 30 days").
+final class LibraryHeaderCell: FlippedView {
+    let label: NSTextField
+    static let height: CGFloat = 30
+
+    init(title: String, identifier: String) {
+        label = ScribbleLabels.body(title.uppercased(), size: 10.5, swatch: .inkSecondary, weight: .bold)
+        super.init(frame: .zero)
+        ScribbleLabels.identify(self, identifier, label: title)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.staticText)
+        addSubview(label)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func layout() {
+        super.layout()
+        label.frame = NSRect(x: 8, y: bounds.height - 20, width: bounds.width - 16, height: 15)
+    }
+}
+
+/// A downloaded file's tag: a small page with a folded corner and the file's extension on it.
+final class FileTypeTagView: ScribbleDrawnView {
+    let text: String
+    private let seed: Int
+
+    init(fileName: String, seed: Int) {
+        text = LibraryFormat.fileTag(fileName)
+        self.seed = seed
+        super.init(frame: NSRect(x: 0, y: 0, width: 30, height: 36))
+        setAccessibilityElement(false)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let page = bounds.insetBy(dx: 2, dy: 1.5)
+        let fold: CGFloat = 8
+        var outline = Path()
+        let corners = [CGPoint(x: page.minX, y: page.minY), CGPoint(x: page.maxX - fold, y: page.minY),
+                       CGPoint(x: page.maxX, y: page.minY + fold), CGPoint(x: page.maxX, y: page.maxY),
+                       CGPoint(x: page.minX, y: page.maxY), CGPoint(x: page.minX, y: page.minY)]
+        for (i, (a, b)) in zip(corners, corners.dropFirst()).enumerated() {
+            ScribblePen.addCurve(&outline, through: ScribblePen.linePoints(from: a, to: b, seed: seed &+ i, wobble: 0.25, step: 3))
+        }
+        ctx.addPath(outline.cgPath)
+        ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark))
+        ctx.fillPath()
+        ctx.addPath(outline.cgPath)
+        var dog = Path()
+        dog.move(to: CGPoint(x: page.maxX - fold, y: page.minY))
+        dog.addLine(to: CGPoint(x: page.maxX - fold, y: page.minY + fold))
+        dog.addLine(to: CGPoint(x: page.maxX, y: page.minY + fold))
+        ctx.addPath(dog.cgPath)
+        ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
+        ctx.setLineWidth(1.3)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        ctx.strokePath()
+        let font = AereTheme.nsBodyFont(size: text.count > 3 ? 7 : 8, weight: .heavy)
+        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: AereTheme.Swatch.accent.resolved(dark: dark)]
+        let size = (text as NSString).size(withAttributes: attributes)
+        (text as NSString).draw(at: CGPoint(x: page.midX - size.width / 2, y: page.maxY - size.height - 4), withAttributes: attributes)
+    }
+}
+
+/// A page's icon (or its first letter in a hand-drawn box, or a glyph), with a tiny archive box at its corner for a
+/// tab put away.
+final class LibraryFaviconView: ScribbleDrawnView {
+    private let image: NSImage?
+    private let letter: String
+    private let glyph: ScribbleGlyph?
+    let archived: Bool
+    private let seed: Int
+
+    init(image: NSImage?, title: String, glyph: ScribbleGlyph? = nil, archived: Bool, seed: Int) {
+        self.image = image
+        letter = title.trimmingCharacters(in: .whitespacesAndNewlines).first.map { String($0).uppercased() } ?? "•"
+        self.glyph = glyph
+        self.archived = archived
+        self.seed = seed
+        super.init(frame: NSRect(x: 0, y: 0, width: 28, height: 28))
+        setAccessibilityElement(false)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let box = NSRect(x: 2, y: 2, width: 22, height: 22)
+        if let image {
+            image.draw(in: box.insetBy(dx: 2, dy: 2), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true,
+                       hints: [.interpolation: NSImageInterpolation.high.rawValue])
+        } else if let glyph {
+            ctx.addPath(glyph.path(in: box, seed: seed))
+            ctx.setStrokeColor(AereTheme.Swatch.inkSecondary.cgColor(dark: dark))
+            ctx.setLineWidth(1.5)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+            ctx.strokePath()
+        } else {
+            ScribbleCardPainter.drawCard(ctx, rect: box.insetBy(dx: 1, dy: 1), seed: seed, dark: dark, radius: 6, offset: 0,
+                                         face: .card, lineWidth: AereTheme.hairline, wobble: 0.4)
+            let attributes: [NSAttributedString.Key: Any] = [.font: AereTheme.nsBodyFont(size: 11, weight: .bold),
+                                                             .foregroundColor: AereTheme.Swatch.ink.resolved(dark: dark)]
+            let size = (letter as NSString).size(withAttributes: attributes)
+            (letter as NSString).draw(at: CGPoint(x: box.midX - size.width / 2, y: box.midY - size.height / 2), withAttributes: attributes)
+        }
+        guard archived else { return }
+        let badge = NSRect(x: bounds.maxX - 13, y: bounds.maxY - 13, width: 13, height: 13)
+        ctx.addPath(ScribblePen.roughRoundedRect(badge, radius: 4, seed: seed &+ 9, wobble: 0.2, outline: false).cgPath)
+        ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark))
+        ctx.fillPath()
+        ctx.addPath(ScribbleGlyph.archive.path(in: badge.insetBy(dx: -1, dy: -1), seed: seed &+ 11))
+        ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
+        ctx.setLineWidth(1.1)
+        ctx.setLineCap(.round)
+        ctx.strokePath()
+    }
+}
+
+/// A Note as a small card: its title in bold, its first line, and "Space · date". A × on the card deletes (two presses).
+final class LibraryNoteCardCell: PressableRowView {
+    let titleLabel: NSTextField
+    let snippetLabel: NSTextField
+    let metaLabel: NSTextField
+    let deleteButton: ScribbleIconButton
+    var onPrimary: (() -> Void)?
+    var onDelete: (() -> Void)?
+    var isArmed = false { didSet { needsDisplay = true } }
+
+    static let height: CGFloat = 86
+
+    init(identifier: String, title: String, snippet: String, meta: String, deleteIdentifier: String, deleteLabel: String) {
+        titleLabel = ScribbleLabels.body(title, size: 13.5, swatch: .ink, weight: .bold)
+        snippetLabel = ScribbleLabels.body(snippet, size: 11.5)
+        metaLabel = ScribbleLabels.body(meta, size: 10.5, swatch: .inkSecondary, weight: .medium)
+        deleteButton = ScribbleIconButton(glyph: .close, identifier: deleteIdentifier, label: deleteLabel)
+        super.init(frame: .zero)
+        ScribbleLabels.identify(self, identifier, label: title)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityValue(meta)
+        setAccessibilityHelp("Open")
+        toolTip = title
+        [titleLabel, snippetLabel, metaLabel].forEach { $0.lineBreakMode = .byTruncatingTail }
+        deleteButton.target = self
+        deleteButton.action = #selector(deletePressed)
+        [titleLabel, snippetLabel, metaLabel, deleteButton].forEach(addSubview)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    @objc private func deletePressed() { onDelete?() }
+    override func passesClick(to view: NSView) -> Bool { view === deleteButton }
+    override func activate(byPointer pointer: Bool) { onPrimary?() }
+
+    override func layout() {
+        super.layout()
+        let card = bounds.insetBy(dx: 4, dy: 4)
+        deleteButton.frame = NSRect(x: card.maxX - 32, y: card.minY + 4, width: 28, height: 28)
+        titleLabel.frame = NSRect(x: card.minX + 14, y: card.minY + 10, width: card.width - 28 - 30, height: 18)
+        snippetLabel.frame = NSRect(x: card.minX + 14, y: card.minY + 31, width: card.width - 28, height: 16)
+        metaLabel.frame = NSRect(x: card.minX + 14, y: card.maxY - 24, width: card.width - 28, height: 15)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let seed = AereTheme.seed(for: identifier?.rawValue ?? "noteCard")
+        let card = bounds.insetBy(dx: 4, dy: 4)
+        let face = NSRect(x: card.minX, y: card.minY, width: card.width - 3, height: card.height - 3)
+        ScribbleCardPainter.drawCard(ctx, rect: face, seed: seed, dark: dark, radius: 9, offset: isHovering ? 3 : 0, face: .card,
+                                     lineWidth: AereTheme.hairline * 1.2, wobble: 0.45)
+        if isArmed {
+            ctx.addPath(ScribblePen.roughRoundedRect(face.insetBy(dx: 1, dy: 1), radius: 9, seed: seed &+ 1, wobble: 0.4, outline: true).cgPath)
+            ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
+            ctx.setLineWidth(1.6)
+            ctx.strokePath()
+        }
+    }
+}
+
+/// A Sketchbook as a tile: its drawing small, its name and "Space · date". A × on the tile deletes (two presses).
+final class LibrarySketchTile: PressableRowView {
+    let thumb: EaselThumbView
+    let titleLabel: NSTextField
+    let metaLabel: NSTextField
+    let deleteButton: ScribbleIconButton
+    var onPrimary: (() -> Void)?
+    var onDelete: (() -> Void)?
+    var isArmed = false { didSet { needsDisplay = true } }
+
+    static let height: CGFloat = 150
+
+    init(identifier: String, title: String, meta: String, seed: Int, deleteIdentifier: String, deleteLabel: String) {
+        thumb = EaselThumbView(seed: seed)
+        titleLabel = ScribbleLabels.body(title, size: 12.5, swatch: .ink, weight: .semibold)
+        metaLabel = ScribbleLabels.body(meta, size: 10.5, swatch: .inkSecondary, weight: .medium)
+        deleteButton = ScribbleIconButton(glyph: .close, identifier: deleteIdentifier, label: deleteLabel)
+        super.init(frame: .zero)
+        ScribbleLabels.identify(self, identifier, label: title)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityValue(meta)
+        toolTip = title
+        [titleLabel, metaLabel].forEach { $0.lineBreakMode = .byTruncatingTail }
+        deleteButton.target = self
+        deleteButton.action = #selector(deletePressed)
+        [thumb, titleLabel, metaLabel, deleteButton].forEach(addSubview)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    @objc private func deletePressed() { onDelete?() }
+    override func passesClick(to view: NSView) -> Bool { view === deleteButton }
+    override func activate(byPointer pointer: Bool) { onPrimary?() }
+
+    override func layout() {
+        super.layout()
+        thumb.frame = NSRect(x: 4, y: 4, width: bounds.width - 8, height: bounds.height - 52)
+        deleteButton.frame = NSRect(x: bounds.width - 36, y: 8, width: 28, height: 28)
+        titleLabel.frame = NSRect(x: 8, y: thumb.frame.maxY + 6, width: bounds.width - 16, height: 17)
+        metaLabel.frame = NSRect(x: 8, y: thumb.frame.maxY + 24, width: bounds.width - 16, height: 15)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard isHovering || isArmed, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let shape = ScribblePen.roughRoundedRect(bounds.insetBy(dx: 1, dy: 1), radius: 9,
+                                                 seed: AereTheme.seed(for: identifier?.rawValue ?? "sketchTile"),
+                                                 wobble: 0.5, outline: isArmed).cgPath
+        ctx.addPath(shape)
+        if isArmed {
+            ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
+            ctx.setLineWidth(1.6)
+            ctx.strokePath()
+        } else {
+            ctx.setFillColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark).copy(alpha: 0.3)!)
+            ctx.fillPath()
+        }
+    }
+}
+
+/// One capture in the grid: its thumbnail and its title or date. A press selects it (the detail pane shows it larger).
 final class LibraryCaptureCell: PressableRowView {
     let picture: LibraryPictureView
     private let caption: NSTextField
     var isSelected = false { didSet { needsDisplay = true } }
     var onSelect: (() -> Void)?
 
-    static let size = NSSize(width: 124, height: 104)
+    static let height: CGFloat = 104
 
     init(record: CaptureRecord) {
         let identifier = "aere.libraryRow.captures.\(record.id.uuidString)"
         picture = LibraryPictureView(seed: AereTheme.seed(for: identifier))
         caption = ScribbleLabels.body(record.title.isEmpty ? LibraryFormat.date(record.date) : record.title, size: 10.5,
                                       swatch: .inkSecondary, weight: .medium)
-        super.init(frame: NSRect(origin: .zero, size: Self.size))
+        caption.lineBreakMode = .byTruncatingTail
+        super.init(frame: NSRect(x: 0, y: 0, width: 124, height: Self.height))
         ScribbleLabels.identify(self, identifier, label: record.title.isEmpty ? "Capture" : record.title)
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
@@ -582,8 +1257,8 @@ final class LibraryCaptureCell: PressableRowView {
 
     override func layout() {
         super.layout()
-        picture.frame = NSRect(x: 4, y: 4, width: bounds.width - 8, height: 72)
-        caption.frame = NSRect(x: 6, y: 80, width: bounds.width - 12, height: 16)
+        picture.frame = NSRect(x: 4, y: 4, width: bounds.width - 8, height: bounds.height - 32)
+        caption.frame = NSRect(x: 6, y: bounds.height - 24, width: bounds.width - 12, height: 16)
     }
 
     override func draw(_ dirtyRect: NSRect) {

@@ -322,6 +322,16 @@ enum ArchivePolicy {
     static let warningWindow: TimeInterval = 3 * 24 * 60 * 60
     /// (2026-12-13) The default "Archive Today tabs after" (12 hours); paces the archive sweep when archiving is off.
     static let defaultThreshold: TimeInterval = 12 * 60 * 60
+
+    /// "expires in 2 days" within the last `warningWindow`; nil before that (the Library's History rows).
+    static func expiryNote(archivedAt: Date, retention: TimeInterval, now: Date) -> String? {
+        let left = archivedAt.addingTimeInterval(retention).timeIntervalSince(now)
+        guard left <= warningWindow else { return nil }
+        if left < 3600 { return "expires soon" }
+        if left < 24 * 3600 { return "expires today" }
+        let days = Int(left / (24 * 3600))
+        return "expires in \(days) day\(days == 1 ? "" : "s")"
+    }
 }
 
 @MainActor

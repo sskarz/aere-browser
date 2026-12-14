@@ -2,12 +2,13 @@
 //  DownloadActivity.swift
 //  Aere Browser
 //
-//  (2026-12-10, owner: "no indication that the download is happening") The sidebar's Downloads button shows what
-//  this window's downloads are doing, in Scribble:
-//  - downloading: a hand-drawn ring around the arrow; red ink fills it with the overall progress (a short red
-//    stroke chases round it while the size is unknown); the arrow keeps dropping into its tray; the ring boils.
+//  (2026-12-10, owner: "no indication that the download is happening") The sidebar footer's button shows what
+//  this window's downloads are doing, in Scribble. (2026-12-14 Library drawer) It is the always-visible Library
+//  button now (`aere.sidebar.libraryButton`, a shelf of three spines, the third leaning), left of the +:
+//  - downloading: a hand-drawn ring around the shelf; red ink fills it with the overall progress (a short red
+//    stroke chases round it while the size is unknown); the ring boils.
 //  - landed: when the last running download finishes, the ring closes and a few ink ticks burst out once.
-//  - unseen: a red dot stays on the button until the Downloads card is opened.
+//  - unseen: a red dot stays on the button until the drawer's Downloads are seen.
 //  Ticks at ≤ 30 fps only while something moves, in a visible window; Reduce Motion and the XCTest host draw the
 //  same states as stills (no drop, chase, boil or burst).
 //
@@ -47,15 +48,15 @@ nonisolated enum DownloadActivity: Equatable, Sendable {
     var summary: String {
         switch self {
         case .idle:
-            return "Downloads"
+            return "Library"
         case .downloading(let count, let progress):
             let what = count == 1 ? "Downloading" : "Downloading \(count) files"
             guard let progress else { return "\(what)…" }
             return "\(what) — \(Int((progress * 100).rounded())) %"
         case .unseen(let count):
-            return count == 1 ? "Downloads — 1 new file" : "Downloads — \(count) new files"
+            return count == 1 ? "Library — 1 new download" : "Library — \(count) new downloads"
         case .paused(let count):
-            return count == 1 ? "Downloads — 1 paused" : "Downloads — \(count) paused"
+            return count == 1 ? "Library — 1 download paused" : "Library — \(count) downloads paused"
         }
     }
 
@@ -65,8 +66,6 @@ nonisolated enum DownloadActivity: Equatable, Sendable {
 /// The sidebar's Downloads button with its activity drawn around the arrow (`aere.downloadsButton`, value =
 /// `idle` / `downloading` / `unseen` / `paused`).
 final class DownloadsActivityButton: ScribbleIconButton {
-    /// Seconds for one drop of the arrow into its tray.
-    static let dropCycle: CFTimeInterval = 0.9
     /// Seconds for the chasing stroke to go round once (size unknown).
     static let chaseCycle: CFTimeInterval = 1.3
     /// The one-shot burst when downloads land (a celebration like the update card's, not a UI transition).
@@ -101,7 +100,7 @@ final class DownloadsActivityButton: ScribbleIconButton {
     private var occlusionObserver: NSObjectProtocol?
 
     init() {
-        super.init(glyph: .download, identifier: "aere.downloadsButton", label: "Downloads")
+        super.init(glyph: .library, identifier: "aere.sidebar.libraryButton", label: "Library")
         refreshDescription()
     }
 
@@ -166,7 +165,9 @@ final class DownloadsActivityButton: ScribbleIconButton {
     private func refreshDescription() {
         let text = activity.summary
         toolTip = text
-        setAccessibilityLabel(text)
+        // The label stays "Library"; what the downloads are doing is the help text and the value.
+        setAccessibilityLabel("Library")
+        setAccessibilityHelp(text)
         switch activity {
         case .idle: setAccessibilityValue("idle")
         case .downloading: setAccessibilityValue("downloading")
@@ -271,10 +272,9 @@ final class DownloadsActivityButton: ScribbleIconButton {
                 stroke(ctx, ring(center: center, radius: radius, from: start, to: start + 0.28, seed: seed &+ 11 &+ boil),
                        .accent, 2, dark)
             }
-            let drop = moving ? CGFloat((t / Self.dropCycle).truncatingRemainder(dividingBy: 1)) : 0.35
-            drawArrow(ctx, center: center, drop: drop, dark: dark)
+            drawShelf(ctx, dark: dark)
         case .unseen, .idle, .paused:
-            drawArrow(ctx, center: center, drop: 0.35, dark: dark)
+            drawShelf(ctx, dark: dark)
             if let landingStart, moving {
                 let f = min(1, (CACurrentMediaTime() - landingStart) / Self.landDuration)
                 drawBurst(ctx, center: center, radius: radius, fraction: CGFloat(f), dark: dark)
@@ -283,30 +283,11 @@ final class DownloadsActivityButton: ScribbleIconButton {
         }
     }
 
-    /// The arrow falls from above into the tray: `drop` 0…1 is one cycle (fades in at the top, out at the tray).
-    private func drawArrow(_ ctx: CGContext, center: CGPoint, drop: CGFloat, dark: Bool) {
-        let box = bounds.insetBy(dx: 7, dy: 7)
-        let trayY = box.maxY - 1.5
-        let shaft: CGFloat = box.height * 0.42
-        let travel: CGFloat = 5
-        let tipY = trayY - 3 - travel + travel * drop
-        let alpha: CGFloat = drop < 0.15 ? drop / 0.15 : (drop > 0.8 ? max(0, (1 - drop) / 0.2) : 1)
+    /// The shelf mark, drawn a little smaller inside the ring.
+    private func drawShelf(_ ctx: CGContext, dark: Bool) {
+        let box = bounds.insetBy(dx: Self.glyphInset + 3.5, dy: Self.glyphInset + 3.5)
         let color = isEnabled ? glyphColor : .inkFaint
-        ctx.saveGState()
-        ctx.setAlpha(max(0.15, alpha))
-        var path = Path()
-        ScribblePen.addCurve(&path, through: ScribblePen.linePoints(from: CGPoint(x: center.x, y: tipY - shaft),
-                                                                   to: CGPoint(x: center.x, y: tipY),
-                                                                   seed: seed, wobble: 0.35, step: 3))
-        let wing = shaft * 0.42
-        path.move(to: CGPoint(x: center.x - wing, y: tipY - wing))
-        path.addLine(to: CGPoint(x: center.x, y: tipY))
-        path.addLine(to: CGPoint(x: center.x + wing, y: tipY - wing))
-        stroke(ctx, path.cgPath, color, 1.6, dark)
-        ctx.restoreGState()
-        let tray = ScribblePen.linePoints(from: CGPoint(x: box.minX + 1, y: trayY), to: CGPoint(x: box.maxX - 1, y: trayY),
-                                          seed: seed &+ 1, wobble: 0.35, step: 3)
-        stroke(ctx, ScribblePen.curve(through: tray).cgPath, color, 1.6, dark)
+        stroke(ctx, glyph.path(in: box, seed: seed), color, 1.5, dark)
     }
 
     /// Five ink ticks fly out of the ring and fade.

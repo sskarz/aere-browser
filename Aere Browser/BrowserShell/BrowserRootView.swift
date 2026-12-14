@@ -184,6 +184,7 @@ final class BrowserRootView: NSView {
         if window == nil {
             // (#480) Blends in flight land: no ghost card, cover or animation is left on a window that went away.
             for run in Array(overlayRuns.values) { run.finish() }
+            for view in [overlay].compactMap({ $0 }) + outgoingOverlays { (view.card as? OverlayChoreography)?.landMotion() }
             finishFloatingSlide()
             container.finishTabBlend()
             colorTransition.finish()
@@ -249,6 +250,13 @@ final class BrowserRootView: NSView {
     /// The whole overlay (scrim and card) fades in and the card grows a little (Reduce Motion: fade only).
     private func blendIn(_ view: OverlayView) {
         let card = view.card
+        // (2026-12-14) The Library drawer plays its own entrance (page lift + ink in).
+        if let choreography = card as? OverlayChoreography {
+            overlayBlendsStarted += 1
+            choreography.playEntrance()
+            overlayBlendsFinished += 1
+            return
+        }
         guard let plan = AereMotion.plan(card.blendsAsPeek ? .peekIn : .overlayIn, window: window) else { return }
         view.wantsLayer = true
         card.wantsLayer = true
@@ -355,6 +363,27 @@ final class BrowserRootView: NSView {
         let fromTransform = card.layer?.presentation()?.transform
         let key = ObjectIdentifier(overlay)
         overlayRuns[key]?.finish()
+        // (2026-12-14, owner: "exiting the library drawer has no exit animation") The drawer plays its own exit and
+        // leaves the window when it ends; meanwhile it is outgoing (no clicks, hidden from queries) like a fading card.
+        if let choreography = card as? OverlayChoreography {
+            overlay.markOutgoing()
+            if let responder = window?.firstResponder as? NSView, responder.isDescendant(of: overlay) {
+                window?.makeFirstResponder(nil)
+            }
+            outgoingOverlays.append(overlay)
+            overlayBlendsStarted += 1
+            card.overlayDidDismiss()
+            floating.overlayDidDismiss()
+            choreography.playExit { [weak self, weak overlay] in
+                guard let self else { return }
+                if let overlay {
+                    overlay.removeFromSuperview()
+                    self.outgoingOverlays.removeAll { $0 === overlay }
+                }
+                self.overlayBlendsFinished += 1
+            }
+            return
+        }
         guard let plan else {
             overlay.removeFromSuperview()
             card.overlayDidDismiss()

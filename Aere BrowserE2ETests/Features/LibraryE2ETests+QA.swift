@@ -165,20 +165,10 @@ extension LibraryE2ETests {
             let gone = await waitUntil(timeout: 5) { self.row(.easels, created.id, in: window) == nil }
             XCTAssertTrue(gone, "A deleted Sketchbook leaves the list")
             XCTAssertEqual(tabCount(.easels, in: window), 1)
-            // A new Note and a new Space appear in their sections.
-            let note = try seedNote("Fresh note\nbody", in: browser)
-            let space = try workspace.createSpace(name: "Created Live", theme: .blue)
-            let both = await waitUntil(timeout: 5) { self.tabCount(.notes, in: window) == 1 && self.tabCount(.spaces, in: window) == 2 }
-            XCTAssertTrue(both, "Notes \(String(describing: tabCount(.notes, in: window))) Spaces \(String(describing: tabCount(.spaces, in: window)))")
-            choose(.spaces, in: window)
-            XCTAssertNotNil(row(.spaces, space.id, in: window))
-            _ = note
-            try workspace.updateSpace(space.id, name: "Renamed Space", theme: .blue, profileID: space.profileID)
-            let spaceRenamed = await waitUntil(timeout: 5) { self.row(.spaces, space.id, in: window)?.accessibilityLabel() == "Renamed Space" }
-            XCTAssertTrue(spaceRenamed)
-            try workspace.deleteSpace(space.id)
-            let spaceGone = await waitUntil(timeout: 5) { self.row(.spaces, space.id, in: window) == nil }
-            XCTAssertTrue(spaceGone, "A deleted Space leaves the list")
+            // A new Note appears in its section.
+            _ = try seedNote("Fresh note\nbody", in: browser)
+            let noted = await waitUntil(timeout: 5) { self.tabCount(.notes, in: window) == 1 }
+            XCTAssertTrue(noted, "Notes \(String(describing: tabCount(.notes, in: window)))")
             browser.dismissOverlay()
         }
 
@@ -376,7 +366,7 @@ extension LibraryE2ETests {
     // MARK: Privacy
 
     /// [testIncognitoNeverListsTheNormalCollectionAndTheNormalCardNeverListsPrivateDownloads] 
-    /// [testAnotherProfilesItemsAreNotListedAndTheirSpacesAreNot] 
+    /// [testAnotherProfilesItemsAreNotListed] 
     func testIncognitoAndOtherProfilesNeverLeakIntoTheList() async throws {
         try await scenario("AdversarialLibraryQAE2ETests.testIncognitoNeverListsTheNormalCollectionAndTheNormalCardNeverListsPrivateDownloads") {
             let window = relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
@@ -396,7 +386,7 @@ extension LibraryE2ETests {
             incognito.showLibrary()
             let card = try XCTUnwrap(incognito.libraryCard)
             XCTAssertEqual(card.section, .downloads, "The remembered normal section is not used in a private window")
-            XCTAssertEqual(card.content.easels.count + card.content.notes.count + card.content.captures.count + card.content.spaces.count, 0)
+            XCTAssertEqual(card.content.easels.count + card.content.notes.count + card.content.captures.count, 0)
             XCTAssertEqual(card.content.downloads.count, 1, "The private download is this window's own")
             card.select(.easels)
             card.select(.captures)
@@ -424,7 +414,7 @@ extension LibraryE2ETests {
             AereSettings.shared.setLibrarySection(LibrarySection.downloads.rawValue)
         }
 
-        try await scenario("AdversarialLibraryQAE2ETests.testAnotherProfilesItemsAreNotListedAndTheirSpacesAreNot") {
+        try await scenario("AdversarialLibraryQAE2ETests.testAnotherProfilesItemsAreNotListed") {
             let window = relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
             let browser = try browser
             let workspace = try workspace
@@ -442,7 +432,6 @@ extension LibraryE2ETests {
             let card = try await openLibrary(browser, in: window)
             XCTAssertEqual(Set(card.content.easels.map(\.id)), [workEasel])
             XCTAssertEqual(Set(card.content.captures.map(\.id)), [workCapture.id])
-            XCTAssertEqual(card.content.spaces.map(\.id), [workSpace.id])
             browser.dismissOverlay()
             AereMotion.finishAll()
             browser.switchToSpace(home.id)
@@ -450,7 +439,6 @@ extension LibraryE2ETests {
             XCTAssertEqual(Set(homeCard.content.easels.map(\.id)), [homeEasel])
             XCTAssertEqual(Set(homeCard.content.captures.map(\.id)), [homeCapture.id])
             XCTAssertFalse(homeCard.content.notes.contains { $0.id == workNote }, "An archived Note of another profile is not listed")
-            XCTAssertFalse(homeCard.content.spaces.contains { $0.id == workSpace.id })
             browser.dismissOverlay()
         }
 

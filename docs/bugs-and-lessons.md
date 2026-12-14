@@ -5342,3 +5342,48 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `Agents/Bridge/Connect/AgentConnectRepair.swift` (`AgentConnectPlacement`, `AgentConnectPolicy`, `AgentConnectRepair`), `AgentConnector.refusesTemporaryHelper`, `AgentConnectFlow.connectsAutomatically`, `AgentsConnectSection.connectFoundAgents` / `installMissingSkills`, `AgentsOnboardingStep.commit`, `ProjectSpaces.install`, `AgentBridgeFeature.start`, `ProjectSkill.install` / `migrateInstalled` (`mayWriteRealHome`).
 - **Fix / Mitigation:** (1) A copy in a temporary place (`/tmp`, `/var/folders`, `DerivedData`, `Build/Products`, App Translocation, the Trash) never writes an agent's settings, not even on a press; only the Release app from a lasting place connects, adds skills or updates the projects skill by itself. Dev builds in `~/Applications` still connect on a press. (2) At launch with Agents on, the Release app repairs every `aere` entry and skill wrapper that runs an Aere helper (`…/X.app/Contents/Helpers/aere`) which is gone or temporary, through the normal preview + apply (new key). Entries running another installed copy, or a person's own command, are left alone. Lesson: anything a build writes outside its own folders must outlive the build, or not be written.
 - **Verification:** `AgentBridgeUnitTests+ConnectRepair` (placement, policy per build, temporary copies refused on a press and automatically, stale detection, repair of Claude Code / Codex / Antigravity entries and wrappers keeping the rest of each file, idempotent second run, other copies and own commands left alone).
+
+## Library drawer (2026-12-14)
+
+### 2100. An overlay with its own exit must stay in the window until the exit ends (2026-12-14)
+- **Area:** AppKit / Motion
+- **Symptom (owner, mockup review):** "Exiting the library drawer has no exit animation, makes it feel choppy." The overlay path faded the card out with one `overlayOut` step. A choreography of several steps (rows sink, ink un-draws, drawer slides out, page turns back) has no single step to hang the removal on.
+- **Root Cause:** `dismissOverlay` removed the view when its one run finished. Anything longer either vanished early or needed a timer per frame.
+- **Files / Symbols:** `OverlayChoreography` (`BrowserShell/OverlayView.swift`), `BrowserRootView.blendIn` / `dismissOverlay` / `viewDidMoveToWindow`, `Features/Library/LibraryDrawerMotion.swift` (`LibraryDrawerRun`), `AereMotion.Choreography`.
+- **Fix / Mitigation:** A card that adopts `OverlayChoreography` plays its own entrance and exit. On dismiss the overlay is marked outgoing at once (no clicks, hidden from queries, first responder resigned), kept in `outgoingOverlays`, and removed in `playExit`'s completion. All steps are `CABasicAnimation`s with start offsets. The model values are set to the end state first, so `finish()` or a window that goes away (`landMotion`) lands on the final picture. Each run registers with `AereMotion`, so `activeCount`, `finishAll()` and `advanceAll(toFraction: 1)` see it, and under `holdsClock` it waits for them.
+- **Verification:** `LibraryE2ETests/testFooterButtonOpensTheDrawerSectionsSwitchAndEveryCloseAnimates`. For each of the four ways to close, the drawer is gone for queries at once, still in the window and moving, and gone once the exit ends; `AereMotion.activeCount == 0` afterwards.
+
+### 2101. Tests that named rows by index or file name broke when a card became a section (2026-12-14)
+- **Area:** E2E
+- **Symptom:** About forty assertions across Easels, Spaces, Notes, Audits, Profiles and Downloads tests named the old cards' ids: `aere.archivedRow.0`, `aere.archivedRestoreButton.0`, and `aere.downloadRow.<file name>`. The drawer names rows by id (`aere.libraryRow.history.<uuid>`).
+- **Fix / Mitigation:** Helpers in `Harness/LibraryDrawerTestSupport.swift` keep the tests' meaning: `archivedRow(i)` and `pressArchivedRestore(i)` (the i-th tab put away, newest first, as the old index was), and `downloadID(.row, "slow.bin")`. Lesson: ids made from an index or a display name tie the tests to one card's layout. A helper that turns "the i-th / the one named X" into the real id lets a feature move between cards without rewriting each test.
+- **Verification:** the full E2E suite with 2 workers.
+
+### 2102. The rail's icons drew under their labels, and the loop round the wrong section (2026-12-14)
+- **Area:** AppKit / Core Animation
+- **Symptom:** In the first drawer snapshots every rail icon sat on top of its label, and the red loop circled the section mirrored from the chosen one (History chosen → loop on Sketchbooks).
+- **Root Cause:** `InkLayerView` flipped its root layer when `layer.contentsAreFlipped()` was false. For a flipped view's backing layer AppKit already gives sublayers y-down geometry, and `contentsAreFlipped()` still reports false there, so the paths were flipped twice. Converting layer rects to the window's layer did not reveal it either.
+- **Files / Symbols:** `Features/Library/LibraryViews.swift` (`InkLayerView.placeRoot`).
+- **Fix / Mitigation:** The root layer is never flipped; the paths are y-down like the flipped views they live in. Lesson: for shape layers in a flipped layer-backed view, check a real picture, not `contentsAreFlipped()`.
+- **Verification:** `LibraryE2ETests/testTheDrawerInDark` (`assertRailInkIsUpright`) and the snapshots in `docs/screenshots/library-drawer/`.
+
+### 2103. Review fixes to the drawer: restore into another Space, live download rows, the private window's dot (2026-12-14)
+- **Area:** Library drawer
+- **Symptom / Root Cause:**
+  - Restore into another Space landed on that Space's old selection. An animated `switchToSpace` only starts the slide, so `selectTab` never ran, and the tab list slid out empty because it stayed hidden until the drawer's exit ended.
+  - Every download progress tick rebuilt every row in every section, so a click, a drag or a hover on another row was lost.
+  - The red dot stayed in a private window: Downloads was marked seen only on a refresh after the drawer was in its window.
+  - History didn't list a tab put away while the drawer was open.
+  - A section asked for explicitly (+ ▸ Downloads) could close the drawer.
+  - A drawer reopened while the old one was still leaving could leave the tab list hidden.
+- **Fix / Mitigation:**
+  - Restore sets the Space's saved selection to the restored tab, then lands the drawer and starts the slide. It prefers a Space of the record's own profile, and keeps the row (reading the archive again) when nothing came back.
+  - Download rows update in place for progress; the list is rebuilt only when the set of rows or a row's state changes, and only in Downloads.
+  - Downloads are marked seen in `viewDidMoveToWindow`.
+  - The live tabs are part of the drawer's signature.
+  - An explicit section switches or stays.
+  - A leaving drawer lands before a new one opens.
+  - The drag item is built by `fileDraggingItem`.
+  - Lesson: a test that starts a real `NSDraggingSession` in the test host waits for a mouse-up forever (it hung a run for 25 min), so test the dragging item instead.
+- **Verification:** `LibraryE2ETests/testRestoreIntoAnotherSpaceSelectsItAndHistoryFollowsTabsPutAwayWhileOpen`, `testARunningDownloadIsNotClickableAndWearsItsProgress` (a finished row is clicked while another download runs; it stays the same view), `testPlusCardArchivedTabsOpensHistoryOnTabsPutAwayAndIncognitoListsDownloadsOnly` (the private window's dot clears).
+

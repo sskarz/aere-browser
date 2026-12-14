@@ -375,16 +375,17 @@ final class SpacesSidebarE2ETests: AereE2ETestCase {
 
         // The drawer lists it; Restore brings it back into Today, selected, with its history.
         XCTAssertTrue(driver.pressElement(identifier: "aere.newSpaceButton", in: window) && driver.pressElement(identifier: "aere.menu.archivedTabs", in: window), "+ ▸ Archived Tabs")
-        let drawerShown = await waitUntil { self.driver.findView(identifier: "aere.archiveDrawer", in: window) != nil }
+        let drawerShown = await waitUntil { self.driver.findView(identifier: "aere.libraryCard", in: window) != nil }
         XCTAssertTrue(drawerShown)
-        let drawer = try XCTUnwrap(driver.findView(identifier: "aere.archiveDrawer", in: window))
-        XCTAssertEqual(driver.findView(identifier: "aere.archivedRow.0", in: window)?.accessibilityLabel(), "Stale")
+        let drawer = try XCTUnwrap(driver.findView(identifier: "aere.libraryCard", in: window))
+        _ = await waitUntil { self.archivedRow(0, in: window) != nil }
+        XCTAssertEqual(self.archivedRow(0, in: window)?.accessibilityLabel(), "Stale")
         saveSnapshot(of: drawer, "m4-archive-drawer")
-        XCTAssertTrue(driver.pressElement(identifier: "aere.archivedRestoreButton.0", in: window))
+        XCTAssertTrue(self.pressArchivedRestore(0, in: window))
         let restored = await waitUntil { workspace.items[stale.id] != nil && browser.selectedTabID == stale.id }
         XCTAssertTrue(restored)
         XCTAssertEqual(workspace.items[stale.id]?.section, .today)
-        XCTAssertNil(driver.findView(identifier: "aere.archiveDrawer", in: window))
+        XCTAssertNil(driver.findView(identifier: "aere.libraryCard", in: window))
         let reloaded = await waitForLoad(of: try XCTUnwrap(browser.selectedTab), title: "Stale")
         XCTAssertTrue(reloaded)
         let remaining = await workspace.archivedTabs(for: browser.currentSpace.profileID)
@@ -393,9 +394,9 @@ final class SpacesSidebarE2ETests: AereE2ETestCase {
         // Clear empties the archive.
         workspace.archive(current.id)
         XCTAssertTrue(driver.pressElement(identifier: "aere.newSpaceButton", in: window) && driver.pressElement(identifier: "aere.menu.archivedTabs", in: window), "+ ▸ Archived Tabs")
-        let listed = await waitUntil { self.driver.findView(identifier: "aere.archivedRow.0", in: window) != nil }
+        let listed = await waitUntil { self.archivedRow(0, in: window) != nil }
         XCTAssertTrue(listed)
-        XCTAssertTrue(driver.pressElement(identifier: "aere.archiveClearButton", in: window))
+        XCTAssertTrue(driver.pressElement(identifier: "aere.library.clearArchive", in: window))
         let cleared = await waitUntilAsync { await workspace.archivedTabs(for: browser.currentSpace.profileID).isEmpty }
         XCTAssertTrue(cleared)
         XCTAssertFalse(NSApp.isActive)

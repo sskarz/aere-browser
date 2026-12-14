@@ -2,33 +2,56 @@
 //  LibraryModel.swift
 //  Aere Browser
 //
-//  (M14 Library) What the Library card lists, as plain values: one entry type per section, the search that filters
-//  every section at once, and the Easel preview the Easels section draws. Nothing here reads a store or a view:
+//  (M14 Library; 2026-12-14 the drawer) What the Library drawer lists, as plain values: one entry type per section
+//  (downloads, tabs put away, visited pages, Sketchbooks, Notes, captures), the search that filters every section at
+//  once, the formats rows use, and the Easel preview the Sketchbooks section draws. Nothing here reads a store or a view:
 //  `LibraryCommands.swift` gathers the entries (the live ones at once, the stored ones when the store answers) and
 //  `LibraryCard.swift` shows them.
 //
 //  Search: the text is split into words; an entry matches when every word is found in its search key (title, detail,
-//  host, Space name; case and diacritics ignored). The same text filters all five sections, and each section's tab
-//  shows its own number of matches, so typing "invoice" tells you which sections have one.
+//  host, Space name; case and diacritics ignored). The same text filters all five sections, and each rail item
+//  carries its own number of matches, so typing "invoice" tells you which sections have one.
 //
 
 import AppKit
 import Foundation
 
-/// The Library's sections, in tab order. The raw value is the stored id (`aere.library.section` default) and the
-/// accessibility id suffix (`aere.library.section.<rawValue>`).
+/// The Library drawer's sections, top to bottom in its icon rail. The raw value is the stored id
+/// (`aere.library.section` default) and the accessibility id suffix (`aere.library.section.<rawValue>`).
+/// (2026-12-14, owner: "too many options") Five sections: Reading List, Highlights and Spaces left the Library (their
+/// stores are untouched: Highlights have their own card, Spaces the footer); archived tabs moved into History.
 nonisolated enum LibrarySection: String, CaseIterable, Sendable {
-    case downloads, readingList, easels, notes, highlights, captures, spaces
+    case downloads, history, notes, easels, captures
 
     var title: String {
         switch self {
         case .downloads: "Downloads"
-        case .readingList: "Reading List"
-        case .easels: "Sketchbooks"
+        case .history: "History"
         case .notes: "Notes"
-        case .highlights: "Highlights"
+        case .easels: "Sketchbooks"
         case .captures: "Captures"
-        case .spaces: "Spaces"
+        }
+    }
+
+    /// The pane's one-line subtitle under its title.
+    var subtitle: String {
+        switch self {
+        case .downloads: "Files you saved from the web"
+        case .history: "Pages you visited and tabs you put away"
+        case .notes: "Everything you jotted down"
+        case .easels: "Your boards of ink, clips and notes"
+        case .captures: "Parts of pages you kept as pictures"
+        }
+    }
+
+    /// The rail's glyph.
+    var glyph: ScribbleGlyph {
+        switch self {
+        case .downloads: .download
+        case .history: .clock
+        case .notes: .note
+        case .easels: .sketchbook
+        case .captures: .captures
         }
     }
 
@@ -36,12 +59,23 @@ nonisolated enum LibrarySection: String, CaseIterable, Sendable {
     var emptyMessage: String {
         switch self {
         case .downloads: "Nothing downloaded yet. Files you download show up here."
-        case .readingList: "Nothing to read later. Right-click a page and choose Add to Reading List."
+        case .history: "No history yet. Pages you visit and tabs you put away show up here."
         case .easels: "No Sketchbooks yet. A new Sketchbook starts at the top of Today."
         case .notes: "No Notes yet. ⌃⌘N starts one."
-        case .highlights: "No highlights yet. Select text on a page, then right-click ▸ Highlight."
         case .captures: "No captures yet. ⇧⌘2 captures part of a page."
-        case .spaces: "No Spaces."
+        }
+    }
+}
+
+/// (2026-12-14) The History section's filter: everything, only the tabs put away (the archive), or only visited pages.
+nonisolated enum LibraryHistoryFilter: String, CaseIterable, Sendable {
+    case everything, away, visited
+
+    var title: String {
+        switch self {
+        case .everything: "Everything"
+        case .away: "Tabs put away"
+        case .visited: "Pages visited"
         }
     }
 }
@@ -86,21 +120,6 @@ struct LibraryDownloadEntry: Identifiable {
     init(item: DownloadItem) {
         self.item = item
         key = LibrarySearch.fold("\(item.displayName) \(item.sourceURL?.host() ?? "")")
-    }
-}
-
-/// (2026-12-10 round 2) A Reading List item: the stored record and whether its saved copy is on disk.
-struct LibraryReadingListEntry: Identifiable {
-    var record: ReadingListRecord
-    var hasCopy: Bool
-    let key: String
-    var id: UUID { record.id }
-    var isUnread: Bool { record.isUnread }
-
-    init(record: ReadingListRecord, hasCopy: Bool) {
-        self.record = record
-        self.hasCopy = hasCopy
-        key = LibrarySearch.fold("\(record.title) \(record.host) \(record.excerpt)")
     }
 }
 
@@ -158,18 +177,6 @@ struct LibraryNoteEntry: Identifiable {
     }
 }
 
-/// (Reading round 2026-12-10) A stored highlight, listed under its page.
-struct LibraryHighlightEntry: Identifiable {
-    let record: HighlightRecord
-    let key: String
-    var id: UUID { record.id }
-
-    init(record: HighlightRecord) {
-        self.record = record
-        key = LibrarySearch.fold("\(record.text) \(record.note) \(record.pageTitle) \(record.host)")
-    }
-}
-
 struct LibraryCaptureEntry: Identifiable {
     let record: CaptureRecord
     let key: String
@@ -182,51 +189,58 @@ struct LibraryCaptureEntry: Identifiable {
     }
 }
 
-struct LibrarySpaceEntry: Identifiable {
-    let id: UUID
-    var name: String
-    var theme: SpaceTheme
-    var color: SpaceColor?
-    /// (2026-12-10) The Space's icon (`SpaceIcon`: one emoji or `sf:<name>`), nil = the coloured dot.
-    var icon: String?
-    var pinned: Int
-    var today: Int
-    var isCurrent: Bool
+/// (2026-12-14) A tab (or Sketchbook / Note) put away in the archive, as History lists it.
+struct LibraryArchivedEntry: Identifiable {
+    let record: ArchivedTabRecord
+    /// The name of the Space it came from ("" when that Space is gone).
+    let spaceName: String
     let key: String
+    var id: UUID { record.id }
+    var title: String { record.title.isEmpty ? (record.url ?? "Untitled") : record.title }
+    var host: String {
+        switch record.kind {
+        case "easel": "Sketchbook"
+        case "note": "Note"
+        default: record.url.flatMap(URL.init(string:))?.host() ?? ""
+        }
+    }
 
-    init(id: UUID, name: String, theme: SpaceTheme, color: SpaceColor?, icon: String? = nil, pinned: Int, today: Int, isCurrent: Bool) {
-        self.id = id
-        self.icon = icon
-        self.name = name
-        self.theme = theme
-        self.color = color
-        self.pinned = pinned
-        self.today = today
-        self.isCurrent = isCurrent
-        key = LibrarySearch.fold(name)
+    init(record: ArchivedTabRecord, spaceName: String) {
+        self.record = record
+        self.spaceName = spaceName
+        key = LibrarySearch.fold("\(record.title) \(record.url ?? "") \(spaceName)")
     }
 }
 
-/// Everything the card can list. The card keeps the full content and filters it by the search text.
+/// (2026-12-14) A page from the profile's history.
+struct LibraryVisitEntry: Identifiable {
+    let hit: HistoryHit
+    let key: String
+    var id: String { hit.url.absoluteString }
+
+    init(hit: HistoryHit) {
+        self.hit = hit
+        key = LibrarySearch.fold("\(hit.title) \(hit.url.host() ?? "") \(hit.url.absoluteString)")
+    }
+}
+
+/// Everything the drawer can list. The drawer keeps the full content and filters it by the search text.
 struct LibraryContent {
     var downloads: [LibraryDownloadEntry] = []
-    var readingList: [LibraryReadingListEntry] = []
+    /// History: the archive (newest first) and the visited pages (newest first).
+    var archived: [LibraryArchivedEntry] = []
+    var visits: [LibraryVisitEntry] = []
     var easels: [LibraryEaselEntry] = []
     var notes: [LibraryNoteEntry] = []
-    /// Grouped by page (pages by their newest highlight, newest first; a page's highlights oldest first).
-    var highlights: [LibraryHighlightEntry] = []
     var captures: [LibraryCaptureEntry] = []
-    var spaces: [LibrarySpaceEntry] = []
 
     func total(_ section: LibrarySection) -> Int {
         switch section {
         case .downloads: downloads.count
-        case .readingList: readingList.count
+        case .history: archived.count + visits.count
         case .easels: easels.count
         case .notes: notes.count
-        case .highlights: highlights.count
         case .captures: captures.count
-        case .spaces: spaces.count
         }
     }
 
@@ -235,12 +249,11 @@ struct LibraryContent {
         guard !words.isEmpty else { return self }
         var result = LibraryContent()
         result.downloads = downloads.filter { LibrarySearch.matches(key: $0.key, words: words) }
-        result.readingList = readingList.filter { LibrarySearch.matches(key: $0.key, words: words) }
+        result.archived = archived.filter { LibrarySearch.matches(key: $0.key, words: words) }
+        result.visits = visits.filter { LibrarySearch.matches(key: $0.key, words: words) }
         result.easels = easels.filter { LibrarySearch.matches(key: $0.key, words: words) }
         result.notes = notes.filter { LibrarySearch.matches(key: $0.key, words: words) }
-        result.highlights = highlights.filter { LibrarySearch.matches(key: $0.key, words: words) }
         result.captures = captures.filter { LibrarySearch.matches(key: $0.key, words: words) }
-        result.spaces = spaces.filter { LibrarySearch.matches(key: $0.key, words: words) }
         return result
     }
 }
@@ -254,6 +267,51 @@ enum LibraryFormat {
 
     static func size(_ bytes: Int64) -> String {
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+
+    /// "3:42 PM" today, "Yesterday, 3:42 PM", else "Dec 12, 3:42 PM".
+    static func time(_ date: Date, now: Date = Date()) -> String {
+        let calendar = Calendar.current
+        let clock = date.formatted(date: .omitted, time: .shortened)
+        if calendar.isDate(date, inSameDayAs: now) { return clock }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
+            return "Yesterday, \(clock)"
+        }
+        return date.formatted(.dateTime.month(.abbreviated).day()) + ", " + clock
+    }
+
+    /// A day's heading: "Today", "Yesterday", else "Friday, Dec 12".
+    static func day(_ date: Date, now: Date = Date()) -> String {
+        let calendar = Calendar.current
+        if calendar.isDate(date, inSameDayAs: now) { return "Today" }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
+            return "Yesterday"
+        }
+        return date.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())
+    }
+
+    /// A short date for cards and tiles: "Today", "Yesterday", "Dec 12".
+    static func shortDay(_ date: Date, now: Date = Date()) -> String {
+        let heading = day(date, now: now)
+        return heading == "Today" || heading == "Yesterday" ? heading : date.formatted(.dateTime.month(.abbreviated).day())
+    }
+
+    /// A download's one-word state in its row: "Done", "Downloading 42 %", "Paused — 42 %", "Cancelled", "Failed".
+    static func state(of item: DownloadItem) -> String {
+        switch item.status {
+        case .inProgress: item.progress < 0 ? "Downloading…" : "Downloading \(Int((item.progress * 100).rounded())) %"
+        case .finished: "Done"
+        case .paused: item.pausedText
+        case .cancelled: "Cancelled"
+        case .failed: "Failed"
+        }
+    }
+
+    /// The file's extension, upper-cased and at most four letters, for its tag ("PDF", "ZIP"; "FILE" when none).
+    static func fileTag(_ name: String) -> String {
+        let ext = (name as NSString).pathExtension.uppercased()
+        guard !ext.isEmpty, ext.count <= 4, ext.allSatisfy({ $0.isLetter || $0.isNumber }) else { return "FILE" }
+        return ext
     }
 
     /// "Finished", "Downloading… 42 %", "Cancelled", "Failed".

@@ -16,7 +16,7 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(button.isHiddenOrHasHiddenAncestor, "the button is in the footer")
         XCTAssertFalse(button.frame.isEmpty)
         let sidebar = controller.rootView.sidebar
-        XCTAssertFalse(button.frame.intersects(sidebar.downloadsButton.frame), "beside Downloads, not over it")
+        XCTAssertFalse(button.frame.intersects(sidebar.libraryButton.frame), "beside Library, not over it")
         // (2026-12-13) The footer's one row: Agent at the left end, then the Spaces, Downloads' place and "+".
         XCTAssertLessThan(button.frame.midX, sidebar.newSpaceButton.frame.minX, "left of the +")
         XCTAssertEqual(button.frame.midY, sidebar.newSpaceButton.frame.midY, accuracy: 0.5, "on the +'s row")
