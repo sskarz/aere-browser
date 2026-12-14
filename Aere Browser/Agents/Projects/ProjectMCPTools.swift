@@ -33,6 +33,18 @@ enum ProjectMCPTools {
     /// (Nightly SEC-C4) A planned task's limit: its plan card shows it whole.
     static let maxPlanTaskCharacters = 1_000
 
+    /// (Nightly review) Text with characters that don't show on the plan card (format, control and private-use
+    /// characters, e.g. Unicode tag characters) would reach the thread unseen: such a task is refused.
+    static func hidesText(_ text: String) -> Bool {
+        text.unicodeScalars.contains { scalar in
+            if scalar == "\n" || scalar == "\t" || scalar.value == 0x200D { return false }
+            switch scalar.properties.generalCategory {
+            case .format, .control, .privateUse, .unassigned, .surrogate: return true
+            default: return false
+            }
+        }
+    }
+
     /// The coordinator's tools for `projectID` ("Plans first": no start_thread).
     static func coordinatorTools(for projectID: UUID) -> [String] {
         ProjectCoordinator.plansFirst(projectID) ? coordinatorTools.filter { $0 != "start_thread" } : coordinatorTools
@@ -400,7 +412,8 @@ enum ProjectMCPTools {
             }
             let task = (entry["task"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             // (Nightly SEC-C4) The card shows a planned task whole, so the person sees all that Start sends.
-            guard !task.isEmpty, task.count <= maxPlanTaskCharacters else { return error("Each thread needs a task (at most \(maxPlanTaskCharacters) characters in a plan).") }
+            guard !ProjectMCPTools.hidesText(task) else { return error("A task has characters that don't show on the plan card. Write it in plain text.") }
+            guard !task.isEmpty, task.unicodeScalars.count <= maxPlanTaskCharacters else { return error("Each thread needs a task (at most \(maxPlanTaskCharacters) characters in a plan).") }
             let title = AgentAttentionCaption.singleLine((entry["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? task, limit: 80)
             items.append(.init(agent: kind, title: title, task: task))
         }

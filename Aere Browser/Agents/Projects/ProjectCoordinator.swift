@@ -442,15 +442,18 @@ enum ProjectCoordinator {
     /// shell, harness and login settings are there).
     static func projectRoots(_ folders: [String], home: String = NSHomeDirectory()) -> [String] {
         let home = resolved(home)
+        // Compared without case: macOS disks usually ignore it, so /users/me is the home folder too.
+        let homeKey = home.lowercased()
         return folders.filter { $0.hasPrefix("/") }.map(resolved).filter { root in
-            !root.isEmpty && root != "/" && root != home && !home.hasPrefix(root + "/")
+            let key = root.lowercased()
+            return !root.isEmpty && root != "/" && key != homeKey && !homeKey.hasPrefix(key + "/")
         }
     }
 
     /// Agent instruction and config files a project-wide rule never covers (they change how an agent works).
     /// Compared without case (macOS folders usually ignore it).
     static let protectedFileNames: Set<String> = ["claude.md", "claude.local.md", "agents.md", "agent.md", "gemini.md",
-                                                  "opencode.json", "opencode.jsonc"]
+                                                  "opencode.json", "opencode.jsonc", "agents.override.md"]
 
     /// (Nightly SEC-C1) Whether `full` (a resolved path) is inside one of `roots` and, for a change
     /// (`protectingConfig`), isn't a protected file: nothing under a folder or file whose name starts with "." (.git,
@@ -458,10 +461,12 @@ enum ProjectCoordinator {
     /// file. Changes to those are asked each time.
     static func isCovered(_ full: String, by roots: [String], protectingConfig: Bool = true) -> Bool {
         guard !full.isEmpty else { return false }
+        let fullKey = full.lowercased()
         return roots.contains { root in
-            guard full == root || full.hasPrefix(root + "/") else { return false }
+            let rootKey = root.lowercased()
+            guard fullKey == rootKey || fullKey.hasPrefix(rootKey + "/") else { return false }
             guard protectingConfig else { return true }
-            let rest = full.dropFirst(root.count).split(separator: "/").map(String.init)
+            let rest = fullKey.dropFirst(rootKey.count).split(separator: "/").map(String.init)
             if rest.contains(where: { $0.hasPrefix(".") }) { return false }
             return !protectedFileNames.contains(rest.last?.lowercased() ?? "")
         }
@@ -473,6 +478,8 @@ enum ProjectCoordinator {
         var url = URL(fileURLWithPath: path)
         var rest: [String] = []
         while !FileManager.default.fileExists(atPath: url.path), url.path != "/" {
+            // (Nightly review) A link whose target doesn't exist yet: writing through it would create a file anywhere.
+            if (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)) != nil { return "" }
             rest.insert(url.lastPathComponent, at: 0)
             url.deleteLastPathComponent()
         }
@@ -729,17 +736,18 @@ enum ProjectMessageGuard {
     // Kept apart from messages: a report doesn't count toward `maxExchanges`.
     static var reportsPerMinute = 3
     private static var reports: [UUID: [Date]] = [:]
-    private static var lastReport: [UUID: String] = [:]
+    private static var lastReport: [UUID: (text: String, at: Date)] = [:]
 
     static func checkReport(from sender: AgentPaneChat, text: String, now: Date = Date()) -> Verdict {
-        if lastReport[sender.projectKey] == text { return .duplicate }
+        // A repeat counts as one only for 10 minutes: the same report later is news again.
+        if let last = lastReport[sender.projectKey], last.text == text, now.timeIntervalSince(last.at) < 600 { return .duplicate }
         let recent = (reports[sender.projectKey] ?? []).filter({ now.timeIntervalSince($0) < 60 }).count
         if recent >= reportsPerMinute { return .tooMany("you've sent \(reportsPerMinute) reports in the last minute") }
         return .ok
     }
 
     static func recordReport(from sender: AgentPaneChat, text: String, now: Date = Date()) {
-        lastReport[sender.projectKey] = text
+        lastReport[sender.projectKey] = (text, now)
         reports[sender.projectKey] = (reports[sender.projectKey] ?? []).filter({ now.timeIntervalSince($0) < 60 }) + [now]
     }
 

@@ -101,4 +101,27 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(fileMode.intValue & 0o777, 0o600)
         XCTAssertEqual(folderMode.intValue & 0o777, 0o700)
     }
+
+    // MARK: Nightly review of the SEC-C fixes
+
+    func testAProjectRuleRefusesDanglingLinksHomeInAnyCaseAndHiddenPlanText() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("aere-link-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let roots = ProjectCoordinator.projectRoots([folder.path], home: "/Users/aere-nobody")
+        // A link to a file that doesn't exist yet: writing through it creates the target anywhere.
+        let link = folder.appendingPathComponent("notes.md")
+        try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: folder.path + "/.git/hooks/post-checkout")
+        XCTAssertEqual(ProjectCoordinator.resolved(link.path), "")
+        XCTAssertFalse(ProjectCoordinator.isCovered(ProjectCoordinator.resolved(link.path), by: roots))
+        // The home folder in another case is still the home folder.
+        XCTAssertTrue(ProjectCoordinator.projectRoots(["/users/aere-nobody"], home: "/Users/aere-nobody").isEmpty
+                      || ProjectCoordinator.resolved("/users/aere-nobody") != "/users/aere-nobody")
+        XCTAssertFalse(ProjectCoordinator.isCovered("/P/AGENTS.override.md", by: ["/p"]))
+        XCTAssertTrue(ProjectCoordinator.isCovered("/P/src/a.swift", by: ["/p"]), "case doesn't matter")
+        // Plan tasks with characters the card can't show are refused.
+        XCTAssertTrue(ProjectMCPTools.hidesText("Fix the bug\u{E0041}\u{E0042}"))
+        XCTAssertTrue(ProjectMCPTools.hidesText("a\u{200B}b"))
+        XCTAssertFalse(ProjectMCPTools.hidesText("Fix the bug.\nThen run the tests.\t👩‍💻"))
+    }
 }
