@@ -173,7 +173,7 @@ nonisolated enum CaptureImage {
         // drawn at the card's width and must stay sharp there.
         let budget = max((thumbnailMaxPixels / (w * h)).squareRoot(), thumbnailMinShortSide / min(w, h))
         let scale = min(1, thumbnailMaxShortSide / min(w, h), budget, (thumbnailHardMaxPixels / (w * h)).squareRoot())
-        // The height follows the rounded width exactly as `reduced` works it out, so the bitmap has this size.
+        // The height follows the rounded width, so the shape is kept to the pixel.
         let width = max(1, Int((w * scale).rounded()))
         return (width, max(1, Int((h * CGFloat(width) / w).rounded())))
     }
