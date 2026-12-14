@@ -178,7 +178,7 @@ struct AereLaunchOptions: Sendable {
         }
 
         func seconds(_ prefix: String, default fallback: TimeInterval) -> TimeInterval {
-            guard let raw = value(forPrefix: prefix, in: arguments), let value = TimeInterval(raw), value > 0,
+            guard allowsTestHooks, let raw = value(forPrefix: prefix, in: arguments), let value = TimeInterval(raw), value > 0,
                   value.isFinite else { return fallback }
             return value
         }
@@ -194,16 +194,16 @@ struct AereLaunchOptions: Sendable {
         return AereLaunchOptions(
             isXCTestHost: isXCTestHost,
             isUITesting: isUITesting,
-            isNonIntrusiveTesting: arguments.contains("--non-intrusive-testing") || isUITesting,
+            isNonIntrusiveTesting: (allowsTestHooks && arguments.contains("--non-intrusive-testing")) || isUITesting,
             reduceMotion: arguments.contains("--reduce-motion"),
             storageID: storageID,
             explicitStorageID: explicitID != nil && explicitID == storageID,
             isolatedStorageRoot: isolatedStorageRoot,
             downloadsDirectory: downloadsDirectory,
-            seedFixture: value(forPrefix: "--seed-fixture=", in: arguments) ?? "empty",
+            seedFixture: value(forPrefix: "--seed-fixture=", in: arguments).flatMap { allowsTestHooks ? $0 : nil } ?? "empty",
             interfaceStyle: value(forFlag: "-AppleInterfaceStyle", in: arguments),
-            fixtureBaseURL: environment["AERE_FIXTURE_BASE_URL"].flatMap(URL.init(string:)),
-            fixtureSecondaryURL: environment["AERE_FIXTURE_SECONDARY_URL"].flatMap(URL.init(string:)),
+            fixtureBaseURL: environment["AERE_FIXTURE_BASE_URL"].flatMap { allowsTestHooks ? URL(string: $0) : nil },
+            fixtureSecondaryURL: environment["AERE_FIXTURE_SECONDARY_URL"].flatMap { allowsTestHooks ? URL(string: $0) : nil },
             extensionFixtureDir: environment["AERE_EXTENSION_FIXTURE_DIR"].flatMap {
                 allowsTestHooks ? URL(fileURLWithPath: $0, isDirectory: true) : nil
             },
