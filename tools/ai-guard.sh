@@ -13,7 +13,7 @@
 # "Aere AgentKit/" is NOT scanned (provider names belong there); "Aere Browser/Agents/" is scanned by the first rule
 # like the rest of the app, so agent code in the app names no provider either.
 #
-# Run by: the app target's "AI guard" build phase, tools/e2e.sh and tools/make-aere-browser-dmg.sh. The E2E suite also
+# Run by: the app target's "AI guard" build phase, tools/e2e.sh, tools/unit.sh and tools/make-aere-browser-dmg.sh. The E2E suite also
 # checks the built binary for the server-model symbol (AIGuardBinaryE2ETests).
 set -eu
 

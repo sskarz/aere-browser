@@ -201,7 +201,7 @@ Skills (`installSkill(for:)`, since #1662 with an `aere` wrapper script next to 
 
 ### Tests
 
-`AgentBridgeE2ETests+Connect.swift` (named `testConnect…`, each with its own temp HOME removed in teardown; the Claude Code tests use a fake `claude` shell script that records its argv in `<home>/argv.log` and writes `<home>/.claude.json`; no real CLI or real home is ever opened).
+`AgentBridgeUnitTests+Connect.swift` in the unit tier (named `testConnect…`, each with its own temp HOME removed in teardown; the Claude Code tests use a fake `claude` shell script that records its argv in `<home>/argv.log` and writes `<home>/.claude.json`; no real CLI or real home is ever opened). `testConnectDefaultNeverPointsAtTheRealHome` stays in E2E, in `AgentBridgeE2ETests+ConnectDefault.swift`: it reads the running session's storage folder.
 
 ### Lessons (#1540–#1549)
 

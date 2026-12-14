@@ -36,7 +36,9 @@ one press runs `AgentPaneLaunching.setUp(.claude)` and then starts the chat. `Ag
 --ignore-scripts` on the login-shell PATH (never global, never sudo); it needs Node.js 22+, and says so in one sentence
 when it's missing or old. The launcher uses an adapter on the PATH first, else Aere's copy. Settings' Claude Code row reads
 the same choices: "✓ Connected · chat needs setup" with a Set up button, and Connect on Claude Code does the setup in the
-same press. Tests: `AgentPaneE2ETests+Setup.swift`, `AgentSettingsE2ETests+ChatSetup.swift`.
+same press. Tests: `AgentPaneUnitTests+Setup.swift` (unit tier: the Claude choice's setup offer, the installer's Node
+and npm handling), `AgentPaneE2ETests+Setup.swift` (a signed-out agent points to Settings; onboarding sets up only
+agents already here), `AgentSettingsE2ETests+ChatSetup.swift`.
 
 ### Capabilities
 
@@ -72,7 +74,7 @@ Opt-in `testRealCodexAppServerSmoke` (`TEST_RUNNER_AERE_REAL_AGENTS=1`, read-onl
 
 ### QA round (acp-client, hostile agent; lessons #1714 up)
 
-`AgentPaneHostileAgent.py` (next to the fake agent; ACP and codex) is a real child process that floods updates mixed with stray responses and unsupported requests, sends hostile `fs/*` paths and huge numbers, requests permissions in storms, closes its stdout but stays alive, writes a 20 MiB line with no newline, binary / NUL / 200,000-deep JSON, starts grandchildren and exits first, never answers `initialize`, answers it with a string, and answers `turn/start` late. Tests: `AgentPaneE2ETests+ProtocolQA.swift` (the clients) and `+ProtocolQAKeys.swift` (secrets and keys). Bugs found, each with a regression test (checked by putting the bug back and watching the test fail):
+`AgentPaneHostileAgent.py` (next to the fake agent; ACP and codex) is a real child process that floods updates mixed with stray responses and unsupported requests, sends hostile `fs/*` paths and huge numbers, requests permissions in storms, closes its stdout but stays alive, writes a 20 MiB line with no newline, binary / NUL / 200,000-deep JSON, starts grandchildren and exits first, never answers `initialize`, answers it with a string, and answers `turn/start` late. Tests: `AgentPaneUnitTests+QA.swift` in the unit tier (the clients) and `+ProtocolQAKeys.swift` (secrets and keys). Bugs found, each with a regression test (checked by putting the bug back and watching the test fail):
 
 - #1714 stdout closed, program alive: the dispatch read source fired again and again (0.63 CPU-seconds per 0.6 s in the test host) and the chat waited for an answer forever. Now the source is cancelled at EOF (its descriptor is never read again: a closed number can be reused by another file), and a program that stays alive without a voice for 1 s is killed, so the turn throws `.closed` and the events end. stderr EOF cancels its source too.
 - #1715 `fs/read_text_file` with `line: Int.min` or `limit: Int.max` (valid JSON from a hostile agent) trapped on `line - 1` / `start + limit` and crashed the whole app (`Crash: Aere Browser Dev` in the test). Both are clamped.
@@ -254,7 +256,7 @@ Owner: "if it's not fully set up, just set it up for the user. If they are missi
 - **Settings ▸ AI Agents**: a connected agent whose chat isn't set up is now set up by the page itself, once per launch, with its progress in the message line; "Set up" stays as a retry after a failure.
 - **Onboarding**: finishing with "Use your coding agents in Aere" on also finishes, in the background, the setup of agents already on the Mac (`setUpAgentsAlreadyHere`); it never installs an agent the person doesn't have. A setup already running is joined, never started twice (the launcher keeps one task per agent).
 
-Tests: `AgentPaneE2ETests+Setup.swift` (fake Node tarball: download, hash check, unpack, npm on Aere's Node with its cache in Aere's folder; wrong hash refused and nothing left; user's own Node 22+ used; install offer, progress and "what's left" in the pane; sign-in opened for a signed-out agent; onboarding sets up only agents already here), `AgentSettingsE2ETests+ChatSetup.swift` (set up without a press, failure leaves Set up for a retry).
+Tests: `AgentPaneUnitTests+Setup.swift` (unit tier: fake Node tarball: download, hash check, unpack, npm on Aere's Node with its cache in Aere's folder; wrong hash refused and nothing left; user's own Node 22+ used; Node versions and npm errors read; sign-in commands point at Aere's own programs), `AgentPaneE2ETests+Setup.swift` (a signed-out agent says to sign in from Settings ▸ AI Agents; onboarding sets up only agents already here), `AgentSettingsE2ETests+ChatSetup.swift` (set up without a press, failure leaves Set up for a retry).
 
 ## Antigravity replaces Gemini CLI (beta 21, 2026-12-12)
 
@@ -278,8 +280,11 @@ didn't check properly." Google moved Gemini CLI users to the Antigravity CLI, `a
   "Your agents" no longer lists Gemini CLI (`AgentConnectTarget.allCases` leaves `geminiCLI` out; it still decodes). The
   Antigravity row counts as installed with its app, its CLI folder (`~/.gemini/antigravity-cli`) or `~/.local/bin/agy`,
   and now takes Aere's skill in `~/.gemini/skills/aere` (read by both the app and the CLI).
-- Full environment for every agent (see Launch commands), `AgentPaneE2ETests+LoginEnvironment.swift`.
-- Tests: `AgentPaneE2ETests+Antigravity.swift`; Settings and Connect tests moved from Gemini CLI to Antigravity.
+- Full environment for every agent (see Launch commands), `AgentPaneUnitTests+LoginEnvironment.swift` (unit tier).
+- Tests: `AgentPaneUnitTests+Antigravity.swift` (unit tier: found in its installer folder outside the login PATH, Google's
+  pinned build installed into Aere's folder, a wrong hash refused, Gemini becomes Antigravity everywhere) and
+  `AgentPaneE2ETests+Antigravity.swift` (the pane offers Antigravity and starts `agy acp`); Settings and Connect tests moved
+  from Gemini CLI to Antigravity.
 
 ## Chat redesign, "Notebook" (2026-12-12)
 
@@ -315,7 +320,7 @@ The chat was rebuilt from the mockups (design A, "Notebook"). What changed and w
   fields (`session/set_model`, `session/set_mode`), and Codex's `model/list` with reasoning effort per model. An agent
   that offers nothing shows no pills. Picks are remembered per agent (`aere.agentPane.option.<kind>.<id>`) and applied
   to its next chat when still offered. A refused change leaves a notice and the old value.
-- **Tests**: `AgentPaneE2ETests+ChatProtocol.swift` (ACP and Codex against the fake agent process: settings, legacy
+- **Tests**: `AgentPaneUnitTests+ChatProtocol.swift` (unit tier) (ACP and Codex against the fake agent process: settings, legacy
   models, pictures and their fallback, diffs, commands, model list and effort) and `AgentPaneE2ETests+ChatRedesign.swift`
   (Markdown, streaming, empty state, working mark, tool trail, files / screenshot / paste / drop / limits, tokens, and the
   model and options menus for every agent kind).

@@ -5,7 +5,7 @@ import XCTest
 
 /// (M18 Phase 5, acp-client) `ACPClient` against the fake agent script as a REAL child process: JSON-RPC lines over
 /// pipes, its own process group, real timing. Nothing here replaces the client or the transport with an in-process fake.
-extension AgentPaneE2ETests {
+extension AgentPaneUnitTests {
     // MARK: Streaming
 
     func testACPStreamsMessageChunksInOrder() async throws {

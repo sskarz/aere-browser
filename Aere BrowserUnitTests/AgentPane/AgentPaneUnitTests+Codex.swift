@@ -5,7 +5,7 @@ import XCTest
 
 /// (M18 Phase 5, acp-client) `CodexAppServerClient` against the fake agent's `--codex` mode (a real child process
 /// speaking the app-server's lines: no `"jsonrpc"` member, `thread/*`, `turn/*`, `item/*`).
-extension AgentPaneE2ETests {
+extension AgentPaneUnitTests {
     func testCodexStreamsThoughtsToolsAndPlan() async throws {
         let scratch = try makeScratch()
         let (client, log, info) = try await startFake(codex: true, scratch: scratch)

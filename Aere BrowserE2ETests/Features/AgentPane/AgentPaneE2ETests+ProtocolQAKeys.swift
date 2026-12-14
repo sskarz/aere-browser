@@ -168,7 +168,7 @@ extension AgentPaneE2ETests {
         AgentPaneServices.testLaunchOverride = { _ in launch }
         let mcp = try AgentPaneLauncher.shared.mcpServer(for: session.id)
         let key = try XCTUnwrap(mcp.environment[AgentClientTokens.environmentName])
-        let client = try AgentPaneLauncher.shared.makeClient(for: .codex, model: nil, projectFolder: nil, profileID: nil)
+        let client = try AgentPaneLauncher.shared.makeClient(for: .codex, model: nil, projectFolder: nil)
         let log = AgentChatLog(client)
         _ = try await client.start()
         _ = try await client.newSession(AgentChatSessionOptions(mcpServer: mcp, projectFolder: nil))
@@ -201,17 +201,5 @@ extension AgentPaneE2ETests {
         let message = ((answer?["error"] as? [String: Any])?["message"] as? String ?? "").lowercased()
         XCTAssertTrue(message.contains("chat has ended"), message)
         await client.close()
-    }
-
-    func testQAClosedClientsAreNotKeptAliveByTheLauncher() async throws {
-        let scratch = try makeScratch()
-        let launch = try fakeLaunch(scratch: scratch)
-        AgentPaneServices.testLaunchOverride = { _ in launch }
-        AgentPaneLauncher.shared.closeAllClients()
-        var client: (any AgentChatClient)? = try AgentPaneLauncher.shared.makeClient(for: .claude, model: nil, projectFolder: nil, profileID: nil)
-        XCTAssertEqual(AgentPaneLauncher.shared.trackedClientCount, 1)
-        client = nil
-        XCTAssertEqual(AgentPaneLauncher.shared.trackedClientCount, 0, "the launcher holds clients weakly: the pane owns them")
-        _ = client
     }
 }

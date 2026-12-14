@@ -248,15 +248,6 @@ extension AgentSafetyE2ETests {
         XCTAssertTrue(typed.hasSuffix("+"), "+ typed into the plain field: [\(typed)]")
     }
 
-    func testPrintableKeyRule() {
-        for key in ["a", "Shift+a", "5", "Alt+a", "Option+h", "Shift+Alt+x", "+", "Shift++", "Alt++"] {
-            XCTAssertTrue(AgentSafety.isPrintableKey(key), key)
-        }
-        for key in ["Enter", "Space", "Meta+A", "Control+c", "Ctrl+Alt+a", "Meta++", "Shift+Tab", "Meta+", "F5"] {
-            XCTAssertFalse(AgentSafety.isPrintableKey(key), key)
-        }
-    }
-
     // MARK: M3: values of secret fields never readable
 
     /// What the user typed into a card / one-time-code field, and a password they revealed (type=text), never appear
@@ -394,24 +385,5 @@ extension AgentSafetyE2ETests {
         XCTAssertTrue(result.contains("remaining 2 steps were checked only against"), result)
         let moved = await waitUntil(timeout: 5) { tab.state.title == "Fields Elsewhere" }
         XCTAssertTrue(moved)
-    }
-
-    /// L4: matrix parameters can't hide a blocked segment.
-    func testHardBlocksSeeThroughMatrixParameters() {
-        for text in ["https://shop.example/checkout;jsessionid=1", "https://shop.example/en/checkout;x=y/step2",
-                     "https://shop.example/pay;a=b", "https://x.example/settings/security;v=2"] {
-            XCTAssertNotNil(AgentHardBlocks.reason(for: URL(string: text)!), text)
-        }
-        XCTAssertNil(AgentHardBlocks.reason(for: URL(string: "https://shop.example/checkouts-guide;a=1")!))
-        XCTAssertEqual(AgentHardBlocks.matchablePath("/A;b=1/C;d"), "/a/c")
-    }
-
-    /// (Security audit 2026-12-12) A fully qualified host (trailing dot) is the same site: its host rules still match.
-    func testHardBlocksSeeThroughATrailingDot() {
-        for text in ["https://checkout.stripe.com./c/pay", "https://appleid.apple.com./",
-                     "https://myaccount.google.com./security", "https://chromewebstore.google.com./detail/x"] {
-            XCTAssertNotNil(AgentHardBlocks.reason(for: URL(string: text)!), text)
-        }
-        XCTAssertNil(AgentHardBlocks.reason(for: URL(string: "https://example.com./docs")!))
     }
 }

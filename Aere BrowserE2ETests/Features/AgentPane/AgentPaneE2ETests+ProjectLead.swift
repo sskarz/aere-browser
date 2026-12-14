@@ -304,23 +304,4 @@ extension AgentPaneE2ETests {
         XCTAssertNil(BrowserWindowController.lastHandOffPrivacyLine)
         XCTAssertEqual(panes.chats.count, 2)
     }
-
-    // MARK: The skill
-
-    func testTheProjectSkillIsWrittenOnceAndHoldsNoKey() throws {
-        let home = FileManager.default.temporaryDirectory.appendingPathComponent("aere-skill-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
-        addTeardownBlock { try? FileManager.default.removeItem(at: home) }
-        let path = try XCTUnwrap(ProjectSkill.install(for: .codex, home: home))
-        XCTAssertEqual(path, home.appendingPathComponent(".agents/skills/aere-projects/SKILL.md").path)
-        let written = try FileManager.default.attributesOfItem(atPath: path)[.modificationDate] as? Date
-        Thread.sleep(forTimeInterval: 1.1)
-        XCTAssertEqual(ProjectSkill.install(for: .codex, home: home), path)
-        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: path)[.modificationDate] as? Date, written, "unchanged: not rewritten")
-        XCTAssertTrue(ProjectSkill.text.hasPrefix("---\nname: aere-projects\n"))
-        XCTAssertFalse(ProjectSkill.text.contains("AERE_CLIENT_TOKEN"))
-        XCTAssertNil(ProjectSkill.install(for: .copilot, home: home), "no known skills folder")
-        XCTAssertNotNil(ProjectSkill.install(for: .antigravity, home: home))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: home.appendingPathComponent(".gemini/skills/aere-projects/SKILL.md").path))
-    }
 }
