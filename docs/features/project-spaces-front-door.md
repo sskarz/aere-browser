@@ -1,5 +1,9 @@
 # Project Spaces: front door and flip side
 
+> **Superseded (2026-12-14, Agents redesign PR 3).** Projects are no longer Spaces: they are labels of a profile,
+> listed on every Space's Agents side, with any number of folders. Project Spaces were moved over once. See
+> `agents-redesign.md`, "PR 3: Projects as labels". The rest of this page describes the old model.
+
 2026-12-13. Follows `project-spaces.md` (step 2) and `project-lead.md` (step 3). The owner found projects hard to find
 ("Make This a Project…" lived only in the Space menu) and feared agent chats and their tabs would clutter the sidebar.
 He picked two fixes from the design canvas: a **front door** (more obvious ways to start a project) and a **flip

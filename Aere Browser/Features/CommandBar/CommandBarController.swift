@@ -465,7 +465,6 @@ enum AppCommand: String, CaseIterable, Equatable {
     case agentPane
     /// (Project Spaces, Front door) A new project Space from a folder; the current Space made a project.
     case newProject
-    case makeProject
     case importPasswords
     case checkPasswords
     // (Round 2 2026-12-10) reading: read the page aloud; save it for later; highlights on the page in front.
@@ -521,7 +520,7 @@ enum AppCommand: String, CaseIterable, Equatable {
     static var toolsMenuCommands: [AppCommand] {
         allCases.filter {
             ![.showHistory, .clearBrowsingData, .checkForUpdates, .previewUpdateCard, .showLibrary, .tidyTabs, .addToDock, .lockPrivateWindows,
-              .addToReadingList, .newProject, .makeProject, .newPrivateWindow].contains($0) && !pageCommands.contains($0) && !windowCommands.contains($0)
+              .addToReadingList, .newProject, .newPrivateWindow].contains($0) && !pageCommands.contains($0) && !windowCommands.contains($0)
                 && !captureMenuCommands.contains($0) && !pageToolCommands.contains($0)
         }
     }
@@ -606,8 +605,7 @@ enum AppCommand: String, CaseIterable, Equatable {
         case .newPrivateWindow: "New Private Window"
         case .privacyReport: "Privacy Report"
         case .agentPane: "Agent Pane"
-        case .newProject: "New Project from a Folder"
-        case .makeProject: "Make This Space a Project"
+        case .newProject: "New Project"
         case .importPasswords: "Import Passwords"
         case .checkPasswords: "Check Passwords"
         case .listenToPage: "Listen to Page"
@@ -704,8 +702,6 @@ enum AppCommand: String, CaseIterable, Equatable {
         case .agentPane: ["agent pane", "agent", "agents", "chat with an agent", "ask an agent", "coding agent"]
         case .newProject: ["new project", "project", "projects", "project from a folder", "open folder as project", "add project",
                            "create project", "project space", "new project space"]
-        case .makeProject: ["make project", "make this a project", "make this space a project", "turn into a project", "project",
-                            "projects", "make a project"]
         case .importPasswords: ["import passwords", "import passwords from csv", "csv passwords", "passwords from csv"]
         case .checkPasswords: ["check passwords", "password check", "compromised passwords", "breached passwords",
                                "reused passwords", "weak passwords"]

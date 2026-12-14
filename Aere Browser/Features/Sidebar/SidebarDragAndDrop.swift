@@ -416,16 +416,10 @@ extension SidebarView: NSDraggingSource {
             // (Play-test) That folder already has its project: the drop shows it (it never makes a second one).
             dropIndicator.show(nil, target: nil)
             projectDropHint.show(title: "Drop to go to \(existing)", note: "\(name) is already the folder of the \(existing) project.")
-        } else if let dot = hovered {
-            let frame = dot.convert(dot.bounds, to: self)
-            dropIndicator.show(.ring(frame.insetBy(dx: 1, dy: 1)), target: nil)
-            // (Play-test) Short titles: the folder's name goes in the note, which wraps.
-            projectDropHint.show(title: dot.entry.isProject ? "Drop for a new project" : "Drop to make it a project",
-                                 note: dot.entry.isProject ? "\(dot.entry.name) is already a project. A new Space for \(name)."
-                                     : "Agents in \(dot.entry.name) will work in \(name).")
         } else {
+            // (Agents redesign PR 3) A project is a label: the New project sheet opens with the folder in it.
             dropIndicator.show(nil, target: nil)
-            projectDropHint.show(title: "Drop to make a project", note: "A new Space for \(name). Your tabs stay where they are.")
+            projectDropHint.show(title: "Drop to make a project", note: "A new project that works in \(name). Your tabs stay where they are.")
         }
         let width = scrollView.frame.width - 8
         let height = ProjectDropHint.height

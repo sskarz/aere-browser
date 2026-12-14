@@ -129,13 +129,14 @@ public actor ACPClient: AgentChatClient {
         // (Session history) `loadSession: true`; `sessionCapabilities.list` is an object (`{}`) when supported.
         let sessionCapabilities = agentCapabilities?["sessionCapabilities"] as? [String: Any]
         let listCapability = sessionCapabilities?["list"]
-        let agentInfo = AgentChatAgentInfo(
+        var agentInfo = AgentChatAgentInfo(
             name: (agent?["title"] as? String) ?? (agent?["name"] as? String) ?? launch.executable.lastPathComponent,
             version: agent?["version"] as? String,
             acceptsImages: (prompt?["image"] as? Bool) ?? false,
             acceptsEmbeddedContext: (prompt?["embeddedContext"] as? Bool) ?? false,
             canListSessions: listCapability is [String: Any] || (listCapability as? Bool) == true,
             canLoadSessions: (agentCapabilities?["loadSession"] as? Bool) ?? false)
+        agentInfo.acceptsAdditionalDirectories = sessionCapabilities?["additionalDirectories"] is [String: Any]
         info = agentInfo
         return agentInfo
     }
@@ -143,7 +144,8 @@ public actor ACPClient: AgentChatClient {
     public func newSession(_ options: AgentChatSessionOptions) async throws -> String {
         guard info != nil else { throw AgentChatError.notReady("The agent hasn't started yet.") }
         let cwd = (options.projectFolder ?? launch.workingDirectory)?.path ?? FileManager.default.temporaryDirectory.path
-        let params: [String: Any] = ["cwd": cwd, "mcpServers": [Self.mcpEntry(options.mcpServer)]]
+        var params: [String: Any] = ["cwd": cwd, "mcpServers": [Self.mcpEntry(options.mcpServer)]]
+        Self.addRoots(options, to: &params, info: info)
         let answer = try await sessionCall("session/new", params)
         guard let id = answer?.object?["sessionId"] as? String, !id.isEmpty else {
             throw AgentChatError.protocolError("The agent didn't return a session id.")
@@ -152,6 +154,13 @@ public actor ACPClient: AgentChatClient {
         sessionCwd = cwd
         await adoptSettings(answer?.object ?? [:], id: id, options: options)
         return id
+    }
+
+    /// (Agents redesign PR 3) A project's real folders, only for an agent that said it takes extra roots.
+    private nonisolated static func addRoots(_ options: AgentChatSessionOptions, to params: inout [String: Any], info: AgentChatAgentInfo?) {
+        guard info?.acceptsAdditionalDirectories == true else { return }
+        let paths = options.additionalDirectories.map(\.path).filter { $0.hasPrefix("/") }
+        if !paths.isEmpty { params["additionalDirectories"] = paths }
     }
 
     /// Aere's MCP server in ACP's stdio form (`session/new`, `session/load`).
@@ -208,7 +217,8 @@ public actor ACPClient: AgentChatClient {
         guard !id.isEmpty else { throw AgentChatError.protocolError("No session to load.") }
         let folder = AgentChatResumeFolder.resolve(cwd, fallback: options.projectFolder ?? launch.workingDirectory)
         let path = folder?.path ?? FileManager.default.temporaryDirectory.path
-        let params: [String: Any] = ["sessionId": id, "cwd": path, "mcpServers": [Self.mcpEntry(options.mcpServer)]]
+        var params: [String: Any] = ["sessionId": id, "cwd": path, "mcpServers": [Self.mcpEntry(options.mcpServer)]]
+        Self.addRoots(options, to: &params, info: info)
         // The agent replays the history as `session/update`s for this id before it answers: take them.
         sessionID = id
         let answer: AgentJSON?

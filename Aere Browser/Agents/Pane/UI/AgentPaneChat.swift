@@ -522,13 +522,31 @@ final class AgentPaneChat {
                 if let made, let copy = made.copy { AgentWorkplaceMemory.rememberCopy(copy, of: project) }
                 setStartingNote(nil)
             }
+            if workplace.needsWorkbench {
+                // (Agents redesign PR 3) A project with several folders: a workbench of its own, made before the agent
+                // starts in it.
+                setStartingNote("setting up its folders…")
+                let made: AgentChatWorkplace
+                do {
+                    made = try await AgentWorkbench.make(workplace, agent: choice.displayName)
+                } catch {
+                    return fail("Its folders couldn't be set up: \(error.localizedDescription)")
+                }
+                guard phase == .starting else {
+                    Task { _ = try? await AgentWorkbench.remove(made, discardChanges: false) }
+                    return
+                }
+                workplace = made
+                setStartingNote(nil)
+            }
             let client = try launcher.makeClient(for: choice.kind, model: model, projectFolder: workplace.workingFolder)
             attach(client)
             let info = try await client.start()
             guard phase == .starting else { return }
             agentInfo = info
             let server = try launcher.mcpServer(for: handle.id)
-            let options = AgentChatSessionOptions(mcpServer: server, projectFolder: nil, model: model)
+            var options = AgentChatSessionOptions(mcpServer: server, projectFolder: nil, model: model)
+            options.additionalDirectories = workplace.realFolders
             let id: String
             var reopened = false
             var droppedStaleReplay = false
@@ -1590,7 +1608,8 @@ final class AgentPaneChat {
                 guard self.phase == .starting else { return }
                 self.agentInfo = info
                 let server = try launcher.mcpServer(for: sessionID)
-                let options = AgentChatSessionOptions(mcpServer: server, projectFolder: nil, model: self.model)
+                var options = AgentChatSessionOptions(mcpServer: server, projectFolder: nil, model: self.model)
+                options.additionalDirectories = self.workplace.realFolders
                 self.isWaking = true
                 self.historyLoadedSeen = false
                 _ = try await client.loadSession(agentSessionID, cwd: self.sessionCwd, options: options)

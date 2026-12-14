@@ -211,7 +211,10 @@ nonisolated enum AgentWorktrees {
     /// new branch of that name from the project's current commit.
     /// `startPoint`: (PR 2 review) a branch the copy starts from instead of the project's HEAD (Switch agent: the
     /// earlier chat's branch).
-    static func makeCopy(of project: URL, agent: String, at remake: URL? = nil, startPoint: String? = nil) async throws -> AgentChatWorkplace {
+    /// `holder`/`named`: (PR 3) the copy goes to `holder/named` (a workbench's entry, named after its folder) on a new
+    /// `aere/<agent>-xxxx` branch.
+    static func makeCopy(of project: URL, agent: String, at remake: URL? = nil, startPoint: String? = nil,
+                         in givenHolder: URL? = nil, named givenName: String? = nil) async throws -> AgentChatWorkplace {
         let head: String
         do {
             head = try await git(["rev-parse", "--verify", (startPoint.map { "refs/heads/\($0)" } ?? "HEAD") + "^{commit}"],
@@ -241,18 +244,24 @@ nonisolated enum AgentWorktrees {
             name = copy.lastPathComponent
             branch = "aere/\(slug(name, fallback: "copy"))"
             reusesBranch = (try? await git(["rev-parse", "--verify", "--quiet", "refs/heads/\(branch)"], in: project, timeout: 10)) != nil
+        } else if let givenHolder, let givenName, isAereCopy(givenHolder) {
+            holder = givenHolder
+            name = givenName
         } else {
             let projectName = slug(project.lastPathComponent, fallback: "project")
             holder = root.appendingPathComponent("\(projectName)-\(shortHash(project.standardizedFileURL.path))", isDirectory: true)
         }
         try FileManager.default.createDirectory(at: holder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let base = slug(agent, fallback: "agent")
+        let placed = givenHolder != nil && givenName != nil && remake == nil
         for _ in 0..<8 where remake == nil {
-            name = "\(base)-\(String(format: "%04x", UInt16.random(in: 0...UInt16.max)))"
-            branch = "aere/\(name)"
+            let unique = "\(base)-\(String(format: "%04x", UInt16.random(in: 0...UInt16.max)))"
+            if !placed { name = unique }
+            branch = "aere/\(unique)"
             let taken = (try? await git(["rev-parse", "--verify", "--quiet", "refs/heads/\(branch)"], in: project, timeout: 10)) != nil
-            if !taken, !FileManager.default.fileExists(atPath: holder.appendingPathComponent(name).path) { break }
+            if !taken, placed || !FileManager.default.fileExists(atPath: holder.appendingPathComponent(name).path) { break }
         }
+        if placed, FileManager.default.fileExists(atPath: holder.appendingPathComponent(name).path) { throw Failure.cannotRemakeHere }
         let copy = holder.appendingPathComponent(name, isDirectory: true)
         // A big project takes a while to check out (aere-browser: a few seconds).
         do {
@@ -408,9 +417,31 @@ nonisolated enum AgentWorktrees {
         guard await gitPath() != nil,
               let holders = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey]) else { return result }
         let kept = Set(keeping.map { URL(fileURLWithPath: $0, isDirectory: true).standardizedFileURL.path })
-        for holder in holders where isAereCopy(holder) {
-            guard let copies = try? fm.contentsOfDirectory(at: holder, includingPropertiesForKeys: [.isDirectoryKey]) else { continue }
+        // (Agents redesign PR 3) A workbench (`workbench/<project>/<thread>`) is swept like a holder of copies; its links
+        // to folders go with it (only the links, never what they point at).
+        var all = holders.filter { $0.lastPathComponent != AgentWorkbench.folderName }
+        var workbenches: [URL] = []
+        for project in (try? fm.contentsOfDirectory(at: AgentWorkbench.root, includingPropertiesForKeys: nil)) ?? [] {
+            workbenches += (try? fm.contentsOfDirectory(at: project, includingPropertiesForKeys: nil)) ?? []
+        }
+        all += workbenches
+        for holder in all where isAereCopy(holder) {
+            let isWorkbench = workbenches.contains(holder)
+            let holderPath = holder.standardizedFileURL.path
+            if isWorkbench {
+                let made = (try? holder.resourceValues(forKeys: [.creationDateKey]))?.creationDate
+                let fresh = madeBefore.map { limit in made.map { $0 >= limit } ?? true } ?? false
+                if fresh || kept.contains(where: { $0 == holderPath || $0.hasPrefix(holderPath + "/") }) {
+                    result.kept.append(holder)
+                    continue
+                }
+            }
+            let keptBefore = result.kept.count
+            guard let copies = try? fm.contentsOfDirectory(at: holder, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            else { continue }
             for copy in copies where isAereCopy(copy) {
+                // (Review) Never follow a link: a workbench's links point at the person's own folders.
+                if (try? copy.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true { continue }
                 let path = copy.standardizedFileURL.path
                 if kept.contains(where: { $0 == path || $0.hasPrefix(path + "/") }) {
                     result.kept.append(copy)
@@ -448,8 +479,10 @@ nonisolated enum AgentWorktrees {
                     result.kept.append(copy)
                     continue
                 }
-                // (Nightly review) A chat may have been reopened in this copy while git answered: look again just before.
-                if await inUse(path) {
+                // (Nightly review) A chat may have been reopened in this copy (or, PR 3, its workbench) while git
+                // answered: look again just before.
+                let benchInUse = isWorkbench ? await inUse(holderPath) : false
+                if await inUse(path) || benchInUse {
                     result.kept.append(copy)
                     continue
                 }
@@ -465,7 +498,20 @@ nonisolated enum AgentWorktrees {
                 }
                 result.removed.append(copy)
             }
-            if (try? fm.contentsOfDirectory(atPath: holder.path))?.isEmpty == true { try? fm.removeItem(at: holder) }
+            // A workbench's links go only once nothing in it was kept and no chat works there (only the links, never
+            // what they point at).
+            if isWorkbench, result.kept.count == keptBefore {
+                let benchInUse = await inUse(holderPath)
+                if !benchInUse { AgentWorkbench.removeLinks(in: holder) }
+            }
+            if (try? fm.contentsOfDirectory(atPath: holder.path))?.isEmpty == true {
+                try? fm.removeItem(at: holder)
+                if isWorkbench {
+                    result.removed.append(holder)
+                    let project = holder.deletingLastPathComponent()
+                    if (try? fm.contentsOfDirectory(atPath: project.path))?.isEmpty == true { try? fm.removeItem(at: project) }
+                }
+            }
         }
         return result
     }

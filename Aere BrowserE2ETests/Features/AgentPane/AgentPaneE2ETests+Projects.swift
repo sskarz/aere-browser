@@ -1,0 +1,412 @@
+@testable import Aere_Browser
+import AereAgentKit
+import AppKit
+import Foundation
+import XCTest
+
+/// (Agents redesign PR 3, 2026-12-14) Projects are labels, not Spaces: the New project sheet (a name only, two
+/// folders, a picture), the ··· menu (rename, folders, coordinator, finished threads, archive), project Spaces moved
+/// over once, a thread of a two-folder project working in a workbench (a copy and a link), the other folders going only
+/// to agents that take them, the sweep tidying workbenches, and the Agents side in every Space (⌘J too).
+///
+/// Snapshots: `agents-redesign-pr3-*-{light,dark}.png` (copied to docs/screenshots/agents-redesign/pr3/).
+extension AgentPaneE2ETests {
+    private func projectsCleanup(_ controller: BrowserWindowController) -> (UUID) -> Void {
+        var made: [UUID] = []
+        let original = controller.currentSpace.id
+        let before = Set(controller.workspace.spaces.map(\.id))
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                made.forEach { paneRemoveProject(controller, $0) }
+                BrowserWindowController.testNewProjectAnswer = nil
+                ProjectSheetController.testFolderPanelResult = nil
+                AereProjects.resetForTests()
+                ProjectSpaces.resetForTests()
+                controller.switchToSpace(original)
+                for space in controller.workspace.spaces where !before.contains(space.id) {
+                    try? controller.workspace.deleteSpace(space.id)
+                }
+            }
+        }
+        return { made.append($0) }
+    }
+
+    private func useTemporaryCopiesFolder() -> URL {
+        let copies = FileManager.default.temporaryDirectory.appendingPathComponent("aere-test-copies-\(UUID().uuidString)", isDirectory: true)
+        AgentWorktrees.rootOverride = copies
+        let scratch = copies.deletingLastPathComponent().appendingPathComponent(copies.lastPathComponent + "-scratch", isDirectory: true)
+        AereProjects.scratchRootOverride = scratch
+        addTeardownBlock {
+            AgentWorktrees.rootOverride = nil
+            try? FileManager.default.removeItem(at: copies)
+            try? FileManager.default.removeItem(at: scratch)
+        }
+        return copies
+    }
+
+    // MARK: New project sheet
+
+    func testANewProjectNeedsOnlyANameAndGetsAScratchFolder() async throws {
+        let rig = paneRig()
+        _ = useTemporaryCopiesFolder()
+        let (controller, window) = try paneWindow()
+        let remember = projectsCleanup(controller)
+
+        let sheet = ProjectSheetController(mode: .new, coordinator: .claude)
+        let view = sheet.content
+        XCTAssertFalse(view.createButton.isEnabled,
+                       "no name yet: Create project waits")
+        XCTAssertEqual(view.stampButtons.count, 12)
+        XCTAssertEqual(view.colorButtons.count, 6)
+        view.setName("Errands")
+        XCTAssertTrue(view.createButton.isEnabled, "a name is all it needs")
+        view.pick(shape: .rocket)
+        view.pick(color: .blue)
+        XCTAssertEqual(view.value.icon, .stamp(.rocket, .blue))
+        XCTAssertEqual(view.value.folders, [])
+        XCTAssertEqual(view.value.coordinator, .claude)
+        await sheetSnapshot(view, "agents-redesign-pr3-new-project-light")
+        await sheetSnapshot(view, "agents-redesign-pr3-new-project-dark")
+
+        let project = controller.createProject(view.value)
+        remember(project.id)
+        XCTAssertEqual(controller.openProjectID, project.id)
+        XCTAssertEqual(controller.projectSide, .agents)
+        XCTAssertEqual(project.folders, [])
+        // Its threads work in an empty scratch folder of their own.
+        let scratch = try XCTUnwrap(AereProjects.scratchFolder(for: project))
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let chat = try XCTUnwrap(controller.agentPaneController.chat)
+        XCTAssertEqual(chat.projectSpaceID, project.id)
+        XCTAssertEqual(chat.workplace, .sameFolder(scratch))
+        XCTAssertEqual(rig.launcher.folders.last, .some(scratch))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: scratch.path), [])
+    }
+
+    func testANewProjectWithTwoFoldersAndAPicture() async throws {
+        _ = paneRig()
+        let git = try makeGitProject("shop")
+        let plain = try makePlainFolder("notes")
+        let (controller, window) = try paneWindow()
+        let remember = projectsCleanup(controller)
+
+        // Opened with a folder dropped on the sidebar: its name is the folder's; + Add folder adds the other.
+        let sheet = ProjectSheetController(mode: .new, folders: [git], coordinator: .codex)
+        let view = sheet.content
+        XCTAssertEqual(view.value.name, "shop")
+        ProjectSheetController.testFolderPanelResult = [plain]
+        view.addFolderButton.performClick(nil)
+        XCTAssertEqual(view.folderRows.count, 2)
+        // Git folders default to each thread its own copy; plain folders work right in them.
+        _ = await waitUntil(timeout: 10) { view.value.folders.first?.isGit == true }
+        XCTAssertEqual(view.value.folders.map(\.mode), [.ownCopy, .inPlace])
+        XCTAssertEqual(view.folderRows[0].modeButton.itemTitles, ["Each thread gets its own copy", "Work right in it"])
+        XCTAssertEqual(view.folderRows[1].modeButton.itemTitles, ["Work right in it"])
+        view.setMode(.ownCopy, at: 1)
+        XCTAssertEqual(view.value.folders[1].mode, .inPlace, "a plain folder can't be copied")
+        view.setMode(.inPlace, at: 0)
+        XCTAssertEqual(view.value.folders[0].mode, .inPlace)
+        view.setMode(.ownCopy, at: 0)
+
+        // Any picture dropped in becomes the icon (a small PNG).
+        let picture = NSImage(size: NSSize(width: 400, height: 300), flipped: false) { rect in
+            NSColor.systemTeal.setFill()
+            rect.fill()
+            NSColor.systemOrange.setFill()
+            NSBezierPath(ovalIn: rect.insetBy(dx: 80, dy: 60)).fill()
+            return true
+        }
+        view.pictureWell.take(picture)
+        guard case .picture(let data) = view.value.icon else { return XCTFail("the picture is the icon") }
+        let stored = try XCTUnwrap(NSImage(data: data))
+        XCTAssertLessThanOrEqual(max(stored.size.width, stored.size.height), 128)
+        await sheetSnapshot(view, "agents-redesign-pr3-new-project-folders-light")
+        await sheetSnapshot(view, "agents-redesign-pr3-new-project-folders-dark")
+
+        let project = controller.createProject(view.value)
+        remember(project.id)
+        XCTAssertEqual(project.folders.count, 2)
+        XCTAssertEqual(project.coordinator, .codex)
+        // Saved with its picture (schema v31) and read back the same.
+        let store = try XCTUnwrap(controller.workspace.store)
+        let records = await store.projects()
+        let record = try XCTUnwrap(records.first { $0.id == project.id })
+        let read = AereProject(record: record)
+        XCTAssertEqual(read.name, project.name)
+        XCTAssertEqual(read.icon, project.icon)
+        XCTAssertEqual(read.folders, project.folders)
+        XCTAssertEqual(read.coordinator, project.coordinator)
+        window.layoutIfNeeded()
+        XCTAssertEqual(controller.rootView.sidebar.projectSection.model?.folderLine, project.folderLine)
+        XCTAssertTrue(project.folderLine.contains("2 folders"), project.folderLine)
+    }
+
+    /// The sheet drawn alone (it is a sheet on the window in the app).
+    private func sheetSnapshot(_ view: ProjectSheetView, _ name: String) async {
+        let host = NSWindow(contentRect: NSRect(origin: .zero, size: view.fittingSize(width: 520)), styleMask: [.borderless],
+                            backing: .buffered, defer: false)
+        host.isReleasedWhenClosed = false
+        host.contentView = view
+        host.appearance = NSAppearance(named: name.hasSuffix("-dark") ? .darkAqua : .aqua)
+        host.layoutIfNeeded()
+        try? await Task.sleep(for: .milliseconds(150))
+        saveSnapshot(of: view, name)
+        host.contentView = nil
+    }
+
+    // MARK: The ··· menu
+
+    func testTheProjectMenuRenamesChangesFoldersAndArchives() async throws {
+        _ = paneRig()
+        let folder = try makePlainFolder("menu-site")
+        let other = try makePlainFolder("menu-docs")
+        let (controller, window) = try paneWindow()
+        let remember = projectsCleanup(controller)
+        let project = controller.createProject(ProjectSheetResult(name: "Menu site", icon: .stamp(.flag, .red),
+                                                                  folders: [paneFolder(folder)], coordinator: .claude))
+        remember(project.id)
+        window.layoutIfNeeded()
+        let section = controller.rootView.sidebar.projectSection
+        XCTAssertEqual(section.openProjectRow?.title, "Menu site")
+        XCTAssertNotNil(section.openProjectRow?.moreButton, "the open project has its ··· button")
+
+        let menu = try XCTUnwrap(controller.projectMenu(project.id))
+        XCTAssertEqual(menu.items.filter { !$0.isSeparatorItem }.map(\.title),
+                       ["Rename and change icon…", "Folders…", "Change coordinator agent…", "Show threads that finished",
+                        "Mute this project (no notifications)", "Archive project"])
+        await paneSnapshot(window, "agents-redesign-pr3-project-page-light")
+        await paneSnapshot(window, "agents-redesign-pr3-project-page-dark")
+
+        // Rename and change icon… / Folders…: the same sheet, editing.
+        BrowserWindowController.testNewProjectAnswer = { _ in
+            ProjectSheetResult(name: "Menu site 2", icon: .stamp(.moon, .plum), folders: [self.paneFolder(folder), self.paneFolder(other)],
+                               coordinator: .claude)
+        }
+        menu.performActionForItem(at: menu.index(of: try XCTUnwrap(menu.item(withIdentifier: "aere.menu.project.rename"))))
+        var edited = try XCTUnwrap(AereProjects.project(project.id))
+        XCTAssertEqual(edited.name, "Menu site 2")
+        XCTAssertEqual(edited.icon, .stamp(.moon, .plum))
+        XCTAssertEqual(edited.folders.count, 2)
+        guard case .edit = try XCTUnwrap(BrowserWindowController.lastProjectSheet).mode else { return XCTFail("an edit sheet") }
+
+        // Change coordinator agent…
+        // (Only agents that are set up are offered: the test rig's.)
+        AereProjects.edit(project.id) { $0.coordinator = nil }
+        let coordinator = try XCTUnwrap(controller.projectMenu(project.id)?.item(withIdentifier: "aere.menu.project.coordinator")?.submenu)
+        let first = try XCTUnwrap(coordinator.items.first { $0.identifier?.rawValue.hasPrefix("aere.menu.project.coordinator.") == true })
+        XCTAssertEqual(first.state, .off)
+        coordinator.performActionForItem(at: coordinator.index(of: first))
+        let picked = try XCTUnwrap(AereProjects.project(project.id)?.coordinator)
+        XCTAssertEqual(first.identifier?.rawValue, "aere.menu.project.coordinator.\(picked.rawValue)")
+
+        // Show threads that finished (a tick that stays).
+        menu.performActionForItem(at: menu.index(of: try XCTUnwrap(menu.item(withIdentifier: "aere.menu.project.showFinished"))))
+        edited = try XCTUnwrap(AereProjects.project(project.id))
+        XCTAssertTrue(edited.showsFinished)
+        XCTAssertEqual(controller.projectMenu(project.id)?.item(withIdentifier: "aere.menu.project.showFinished")?.state, .on)
+
+        // Archive project: it leaves the list; Archived brings it back.
+        let again = try XCTUnwrap(controller.projectMenu(project.id))
+        again.performActionForItem(at: again.index(of: try XCTUnwrap(again.item(withIdentifier: "aere.menu.project.archive"))))
+        _ = await waitUntil(timeout: 2) { section.model?.archivedCount == 1 }
+        XCTAssertNil(controller.openProject)
+        XCTAssertFalse(section.model?.projects.contains { $0.id == project.id } ?? true)
+        window.layoutIfNeeded()
+        XCTAssertNotNil(driver.findView(identifier: "aere.agents.archived", in: window))
+        let archived = controller.archivedProjectsMenu()
+        let back = try XCTUnwrap(archived.item(withIdentifier: "aere.menu.project.unarchive.\(project.id.uuidString)"))
+        archived.performActionForItem(at: archived.index(of: back))
+        XCTAssertEqual(controller.openProjectID, project.id)
+        XCTAssertEqual(AereProjects.project(project.id)?.isArchived, false)
+    }
+
+    // MARK: Moving project Spaces over
+
+    func testProjectSpacesMoveOverOnce() async throws {
+        _ = paneRig()
+        let folder = try makeGitProject("moved-shop")
+        let (controller, _) = try paneWindow()
+        _ = projectsCleanup(controller)
+        let store = try XCTUnwrap(controller.workspace.store)
+        let space = try controller.workspace.createSpace(name: controller.workspace.uniqueSpaceName("Shop"), theme: .blue,
+                                                         profileID: controller.currentSpace.profileID)
+        addTeardownBlock { MainActor.assumeIsolated { paneRemoveProject(controller, space.id) } }
+        ProjectSpaces.setMuted(space.id, true)
+        store.setSpaceProjectFolder(spaceID: space.id, path: folder.path)
+        let saved = await store.spaceProjectFolders()
+        XCTAssertEqual(saved[space.id], folder.path)
+
+        await AereProjects.migrate(controller.workspace)
+        let project = try XCTUnwrap(AereProjects.project(space.id), "the project keeps the Space's id")
+        XCTAssertEqual(project.name, space.name)
+        XCTAssertEqual(project.folders, [AereProject.Folder(path: folder.path, mode: .ownCopy, isGit: true)])
+        XCTAssertEqual(project.icon, .stamp(.star, .blue), "a stamp in the Space's colour")
+        XCTAssertEqual(AereProjects.openProject(in: space.id), space.id, "its Space opens on it")
+        XCTAssertTrue(ProjectSpaces.isMuted(project.id), "muting carries over")
+        XCTAssertNotNil(controller.workspace.space(space.id), "the Space stays an ordinary Space")
+        let left = await store.spaceProjectFolders()
+        XCTAssertNil(left[space.id], "moved over: the Space's folder is cleared")
+        let records = await store.projects()
+        XCTAssertTrue(records.contains { $0.id == space.id })
+
+        // Again (an old folder left behind): no second project, nothing changed.
+        AereProjects.edit(space.id) { $0.name = "Renamed since" }
+        store.setSpaceProjectFolder(spaceID: space.id, path: folder.path)
+        await AereProjects.migrate(controller.workspace)
+        XCTAssertEqual(AereProjects.project(space.id)?.name, "Renamed since")
+        XCTAssertEqual(AereProjects.list(profileID: space.profileID).filter { $0.id == space.id }.count, 1)
+        let cleared = await store.spaceProjectFolders()
+        XCTAssertNil(cleared[space.id])
+    }
+
+    // MARK: Several folders
+
+    func testAThreadOfATwoFolderProjectWorksInAWorkbench() async throws {
+        let rig = paneRig()
+        let copies = useTemporaryCopiesFolder()
+        let git = try makeGitProject("bench-app")
+        let plain = try makePlainFolder("bench-notes")
+        let (controller, window) = try paneWindow()
+        let remember = projectsCleanup(controller)
+        let project = controller.createProject(ProjectSheetResult(name: "Bench", icon: .stamp(.pencil, .ochre),
+                                                                  folders: [paneFolder(git), paneFolder(plain)], coordinator: nil))
+        remember(project.id)
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let chat = try XCTUnwrap(controller.agentPaneController.chat)
+        XCTAssertEqual(chat.workplace.mode, .workbench)
+        let bench = try XCTUnwrap(chat.workplace.workbench)
+        XCTAssertTrue(bench.path.hasPrefix(copies.appendingPathComponent("workbench").path), bench.path)
+        XCTAssertEqual(rig.launcher.folders.last, .some(bench), "the thread works in its workbench")
+        let parts = try XCTUnwrap(chat.workplace.parts)
+        XCTAssertEqual(parts.count, 2)
+        let copy = try XCTUnwrap(parts[0].entry)
+        let link = try XCTUnwrap(parts[1].entry)
+        XCTAssertTrue(parts[0].ownCopy)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: copy.appendingPathComponent(".git").path), "a worktree of the git folder")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: copy.appendingPathComponent("README.md").path)
+            || ((try? FileManager.default.contentsOfDirectory(atPath: copy.path))?.count ?? 0) > 1)
+        XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: link.path), plain.path, "a link to the plain folder")
+        XCTAssertEqual(Set(chat.workplace.realFolders.map(\.path)), [copy.path, plain.path])
+        try await paneSend("Tidy the export notes", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        _ = await waitUntil(timeout: 2) { controller.rootView.sidebar.projectSection.threadRows.count == 1 }
+        XCTAssertEqual(controller.rootView.sidebar.projectSection.threadRows.first?.thread.line, "2 folders")
+        await paneSnapshot(window, "agents-redesign-pr3-agents-side-light")
+        await paneSnapshot(window, "agents-redesign-pr3-agents-side-dark")
+
+        // Closing the thread tidies its workbench (the plain folder stays).
+        AgentPaneController.testCopyAnswer = true
+        controller.agentPaneController.closeChat(chat, ask: true)
+        _ = await waitUntil(timeout: 10) { !FileManager.default.fileExists(atPath: bench.path) }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: bench.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: plain.path))
+    }
+
+    func testTheSweepRemovesWorkbenchesLeftBehind() async throws {
+        _ = useTemporaryCopiesFolder()
+        let git = try makeGitProject("left-app")
+        let plain = try makePlainFolder("left-notes")
+        try "keep me\n".write(to: plain.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+        let place = AgentChatWorkplace.workbench([.init(folder: git, ownCopy: true), .init(folder: plain, ownCopy: false)],
+                                                 project: "Left behind")
+        let made = try await AgentWorkbench.make(place, agent: "claude")
+        let bench = try XCTUnwrap(made.workbench)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: bench.path))
+
+        let result = await AgentWorktrees.sweepLeftoverCopies()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: bench.path), "the workbench is gone")
+        XCTAssertTrue(result.removed.contains { $0.lastPathComponent == bench.lastPathComponent }, "\(result.removed)")
+        XCTAssertEqual(try String(contentsOf: plain.appendingPathComponent("notes.txt"), encoding: .utf8), "keep me\n",
+                       "only the link went, never the folder")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: AgentWorkbench.root.appendingPathComponent("left-behind").path),
+                       "an empty project folder goes too")
+    }
+
+    /// (Review) A workbench of own copies only: removing the last copy took the empty workbench with it, which used to
+    /// read as "kept, it has changes".
+    func testAWorkbenchOfCopiesOnlyIsRemovedCleanly() async throws {
+        _ = useTemporaryCopiesFolder()
+        let one = try makeGitProject("only-one")
+        let two = try makeGitProject("only-two")
+        let place = AgentChatWorkplace.workbench([.init(folder: one, ownCopy: true), .init(folder: two, ownCopy: true)],
+                                                 project: "Copies only")
+        let made = try await AgentWorkbench.make(place, agent: "codex")
+        let bench = try XCTUnwrap(made.workbench)
+        XCTAssertEqual(made.parts?.allSatisfy(\.ownCopy), true)
+        let removal = try await AgentWorkbench.remove(made, discardChanges: false)
+        XCTAssertTrue(removal.removed)
+        XCTAssertEqual(removal.keptCopies, [])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: bench.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: bench.deletingLastPathComponent().path), "the project's folder goes too")
+    }
+
+    func testOnlyAgentsThatTakeThemGetTheOtherFolders() async throws {
+        let scratch = try makeScratch()
+        let one = scratch.folder.appendingPathComponent("one", isDirectory: true)
+        let two = scratch.folder.appendingPathComponent("two", isDirectory: true)
+        try FileManager.default.createDirectory(at: one, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: two, withIntermediateDirectories: true)
+        for advertises in [true, false] {
+            let launch = try fakeLaunch(advertises ? ["--additional-dirs"] : [], scratch: scratch)
+            let client = ACPClient(launch: launch, projectFolder: scratch.folder)
+            let log = AgentChatLog(client)
+            let info = try await client.start()
+            XCTAssertEqual(info.acceptsAdditionalDirectories, advertises)
+            _ = try await client.newSession(AgentChatSessionOptions(
+                mcpServer: AgentChatMCPServer(command: "/usr/bin/true", environment: [:]), projectFolder: scratch.folder,
+                additionalDirectories: [one, two]))
+            _ = try await ask(client, "roots")
+            _ = await waitUntil { log.text.contains("roots:") }
+            if advertises {
+                XCTAssertTrue(log.text.contains("\"additional\": [\"\(one.path)\", \"\(two.path)\"]"), log.text)
+            } else {
+                XCTAssertTrue(log.text.contains("\"additional\": null"), "an agent that doesn't say so gets none: \(log.text)")
+            }
+            await client.close()
+        }
+    }
+
+    // MARK: Every Space
+
+    func testEverySpaceHasTheAgentsSideWithProjectsAndChats() async throws {
+        let rig = paneRig()
+        let (controller, window) = try paneWindow()
+        let remember = projectsCleanup(controller)
+        let project = controller.createProject(ProjectSheetResult(name: "Everywhere", icon: .stamp(.globe, .moss), folders: [],
+                                                                  coordinator: nil))
+        remember(project.id)
+        let plain = try controller.workspace.createSpace(name: controller.workspace.uniqueSpaceName("Plain"), theme: .red,
+                                                         profileID: controller.currentSpace.profileID)
+        controller.switchToSpace(plain.id)
+        controller.spaceSlide.finishNow()
+        XCTAssertEqual(controller.projectSide, .tabs, "an ordinary Space shows its tabs first")
+        XCTAssertNil(controller.openProject, "the project opened in another Space isn't open here")
+
+        // ⌘J (a real key equivalent): the Agents side, with the profile's projects.
+        XCTAssertTrue(driver.sendKeyEquivalent(characters: "j", modifierFlags: [.command], keyCode: 38, in: window))
+        XCTAssertEqual(controller.projectSide, .agents)
+        window.layoutIfNeeded()
+        let section = controller.rootView.sidebar.projectSection
+        XCTAssertFalse(section.isHidden)
+        XCTAssertTrue(section.model?.projects.contains { $0.id == project.id } ?? false)
+        XCTAssertNotNil(driver.findView(identifier: "aere.agents.newChat", in: window))
+        XCTAssertNotNil(driver.findView(identifier: "aere.agents.newProject", in: window))
+
+        // A chat outside projects lists under Chats.
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let chat = try XCTUnwrap(controller.agentPaneController.chat)
+        XCTAssertNil(chat.projectSpaceID)
+        try await paneSend("What's new in Safari?", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        _ = await waitUntil(timeout: 3) { section.chatRows.count >= 1 }
+        XCTAssertEqual(section.chatRows.first?.title, "What's new in Safari?")
+
+        // A project row opens its page here; ⌘J goes back to the tabs.
+        paneClick(try XCTUnwrap(section.projectRows.first { $0.title == "Everywhere" }), in: window)
+        XCTAssertEqual(controller.openProjectID, project.id)
+        XCTAssertTrue(controller.agentPaneController.newChatPlaceholder.contains("Everywhere"),
+                      controller.agentPaneController.newChatPlaceholder)
+        XCTAssertTrue(driver.sendKeyEquivalent(characters: "j", modifierFlags: [.command], keyCode: 38, in: window))
+        XCTAssertEqual(controller.projectSide, .tabs)
+    }
+}

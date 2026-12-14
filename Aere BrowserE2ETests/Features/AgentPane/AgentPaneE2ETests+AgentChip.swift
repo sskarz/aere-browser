@@ -182,9 +182,9 @@ extension AgentPaneE2ETests {
         let folder = try makePlainFolder("box-tool")
         let (controller, window) = try paneWindow()
         let space = controller.currentSpace
-        controller.makeProject(space.id, folder: folder)
+        paneMakeProject(controller, space.id, folder: folder)
         ProjectSides.set(.agents, for: space.id)
-        addTeardownBlock { MainActor.assumeIsolated { controller.workspace.setProjectFolder(space.id, folder: nil) } }
+        addTeardownBlock { MainActor.assumeIsolated { paneRemoveProject(controller, space.id) } }
         let panes = controller.agentPaneController
         if !controller.isAgentPaneOpen { XCTAssertTrue(panePressShortcut(in: window)) }
         let boxed = await waitUntil(timeout: 8) { panes.chat?.projectSpaceID == space.id && panes.chat?.phase == .ready }

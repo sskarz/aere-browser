@@ -2,6 +2,9 @@
 //  ProjectSpaces.swift
 //  Aere Browser
 //
+//  (Agents redesign PR 3) Projects are labels now (`AereProjects`), not Spaces: every "space id" below is a project's
+//  id (a project moved over from a Space kept that Space's id). The name stays for the code that grew up with it.
+//
 //  (Project Spaces, step 2, 2026-12-13) A Space with a folder is a project. Agent chats started in it are its threads:
 //  each works in the project's folder or (in a git project, by default) its own copy of it. The project's sidebar shows
 //  the threads with their state and, under each, the tabs that agent opened; its inbox lists what needs the person.
@@ -191,6 +194,33 @@ enum ProjectSpaces {
         return (.ownCopy(of: root), nil)
     }
 
+    /// (Agents redesign PR 3) Where a new thread of `project` works: its scratch folder (no folders), its one folder's
+    /// own copy or the folder itself (`ownCopy` nil: the folder's mode), or a workbench holding all its folders.
+    static func workplaceSaying(for project: AereProject, ownCopy: Bool? = nil) async -> (place: AgentChatWorkplace, notice: String?) {
+        switch project.folders.count {
+        case 0:
+            guard let scratch = AereProjects.scratchFolder(for: project) else { return (.none, nil) }
+            return (.sameFolder(scratch), nil)
+        case 1:
+            let folder = project.folders[0]
+            guard AgentWorkplaceMemory.isFolder(folder.path) else {
+                return (.none, "\(folder.name) isn't there any more, so this thread has no folder. Change it in the project's Folders….")
+            }
+            return await workplaceSaying(for: folder.url, ownCopy: ownCopy ?? (folder.mode == .ownCopy))
+        default:
+            let present = project.folders.filter { AgentWorkplaceMemory.isFolder($0.path) }
+            let missing = project.folders.count - present.count
+            let notice = missing == 0 ? nil : missing == 1 ? "One of the project's folders isn't there any more, so this thread works without it."
+                : "\(missing) of the project's folders aren't there any more, so this thread works without them."
+            if present.count == 1 {
+                return (await workplaceSaying(for: present[0].url, ownCopy: present[0].mode == .ownCopy).place, notice)
+            }
+            if present.isEmpty { return (.none, notice) }
+            let parts = present.map { AgentChatWorkplace.Part(folder: $0.url.standardizedFileURL, ownCopy: ownCopy != false && $0.mode == .ownCopy && $0.isGit) }
+            return (.workbench(parts, project: project.name), notice)
+        }
+    }
+
     /// "~/GitHub/aere-browser" (the home folder shortened), for the project's header.
     static func shortPath(_ folder: URL) -> String {
         let home = NSHomeDirectory()
@@ -304,33 +334,56 @@ enum ProjectSpaces {
 
     // MARK: The sidebar's model
 
-    /// What one window's sidebar shows for a project Space (nil: an ordinary Space).
+    /// A saved chat's name: its first message, else its agent's name.
+    static func recentTitle(_ saved: AgentPaneLastChat) -> String {
+        saved.title.map { AgentAttentionCaption.singleLine($0, limit: 80) }.flatMap { $0.isEmpty ? nil : $0 }
+            ?? AereAgent(kind: saved.kind).displayName
+    }
+
+    /// What one window's sidebar shows: the Tabs | Agents switch (every Space), and on the Agents side the profile's
+    /// projects (the open one with its Lead and threads) and its other chats. Nil: a private window or Agents off.
     static func sectionModel(for space: Space, in browser: BrowserWindowController) -> ProjectSectionModel? {
-        // (Play-test) With Agents switched off the project shows nothing agent-related (its Space stays as it is).
-        guard let folder = space.projectFolder, !browser.isIncognito, AereSettings.shared.agentsEnabled else { return nil }
-        let exists = AgentWorkplaceMemory.isFolder(folder.path)
-        var model = ProjectSectionModel(spaceID: space.id, name: name(of: folder),
-                                        folderLine: shortPath(folder),
-                                        folderMissing: !exists)
+        // (Play-test) With Agents switched off nothing agent-related shows.
+        guard !browser.isIncognito, AereSettings.shared.agentsEnabled else { return nil }
+        let open = browser.openProject
+        var model = ProjectSectionModel(spaceID: open?.id, name: open?.name ?? "", folderLine: open?.folderLine ?? "",
+                                        folderMissing: open.map { $0.folders.contains { !AgentWorkplaceMemory.isFolder($0.path) } } ?? false)
         model.side = ProjectSides.side(of: space.id)
-        let inbox = inbox(in: space.id)
-        model.inboxCount = inbox.count
-        if let first = inbox.first(where: { $0.chat != nil }), let key = first.chat {
-            var detail = AgentAttentionCaption.singleLine(first.line, limit: 80)
-            if first.kind == .review { detail = "Ready to review" }
-            model.attention = .init(chat: key, title: first.title, line: detail, isQuestion: first.kind == .needsYou)
-        }
-        model.isMuted = isMuted(space.id)
         model.agentKinds = availableKinds.map { kinds in AgentThreadCommand.aliases.map(\.kind).filter { kinds.contains($0) } }
         // (Review) Without creating a pane controller in every window that shows a project.
         let shownChat = browser.isAgentPaneOpen ? browser.agentPaneController.chat : nil
         let selected = browser.isShowingAgentChat ? nil : browser.selectedItemID
+        var waiting = 0
+        for project in AereProjects.list(profileID: space.profileID) {
+            let count = inboxCount(in: project.id)
+            waiting += count
+            model.projects.append(.init(id: project.id, name: project.name, icon: project.icon, needsYou: count,
+                                        isOpen: project.id == open?.id))
+        }
+        model.archivedCount = AereProjects.list(profileID: space.profileID, archived: true).count
+        if let open {
+            let inbox = inbox(in: open.id)
+            model.inboxCount = inbox.count
+            model.isMuted = isMuted(open.id)
+        }
+        // (Flip side) The first thing waiting on the person in any project: the Tabs side's answer card.
+        for project in AereProjects.list(profileID: space.profileID) {
+            if let first = inbox(in: project.id).first(where: { $0.chat != nil }), let key = first.chat {
+                var detail = AgentAttentionCaption.singleLine(first.line, limit: 80)
+                if first.kind == .review { detail = "Ready to review" }
+                model.attention = .init(chat: key, title: first.title, line: detail, isQuestion: first.kind == .needsYou)
+                break
+            }
+        }
+        model.waitingCount = waiting
         func row(_ chat: AgentPaneChat) -> ProjectSectionModel.Thread {
             let status = status(of: chat)
             var line = status.line
             if status.kind == .ready || status.kind == .starting {
                 if chat.hasUnseenFinish { line = "Ready to review" }
-                else if let place = chat.workplace.branch.map({ "own copy · \($0)" }) ?? (chat.workplace.mode == .sameFolder ? "in the project folder" : nil) {
+                else if let place = chat.workplace.branch.map({ "own copy · \($0)" })
+                            ?? (chat.workplace.mode == .workbench ? chat.workplace.folderName
+                                : chat.workplace.mode == .sameFolder ? "in the project folder" : nil) {
                     line = status.kind == .starting ? status.line : place
                 }
             }
@@ -345,12 +398,40 @@ enum ProjectSpaces {
                                               isSelected: chat === shownChat && (browser.isShowingAgentChat || !browser.agentPaneController.isInTab),
                                               tabs: tabs, showsTabs: showsTabs)
         }
-        model.lead = lead(in: space.id).map(row)
-        model.threads = threads(in: space.id).map(row)
-        model.workingCount = model.threads.filter { $0.status == .working }.count
+        if let open {
+            model.lead = lead(in: open.id).map(row)
+            model.threads = threads(in: open.id).map(row)
+            model.workingCount = model.threads.filter { $0.status == .working }.count
+            if open.showsFinished {
+                let live = Set(allChats.compactMap(\.agentSessionID))
+                model.finished = AgentPaneRecentChats.load().filter { $0.spaceID == open.id && !live.contains($0.sessionID) }
+                    .prefix(8).map { ProjectSectionModel.Finished(saved: $0, title: recentTitle($0)) }
+            }
+        }
+        // The profile's chats that belong to no project: open ones first, then recent ones.
+        var chats: [ProjectSectionModel.ChatRow] = []
+        for chat in allChats where chat.projectSpaceID == nil && !chat.isNewChat && chat.phase != .closed {
+            guard let owner = controller(of: chat), let window = owner.browser, window.currentSpace.profileID == space.profileID
+            else { continue }
+            let status = status(of: chat)
+            chats.append(.init(id: .open(ObjectIdentifier(chat)), kind: chat.choice.kind, title: title(of: chat),
+                               at: chat.lastTurnEndedAt ?? Date(), needsYou: status.kind == .needsYou,
+                               isSelected: chat === shownChat))
+        }
+        let openIDs = Set(allChats.compactMap(\.agentSessionID))
+        for saved in AgentPaneRecentChats.load() where saved.spaceID.map({ AereProjects.project($0) == nil }) ?? true {
+            guard !openIDs.contains(saved.sessionID) else { continue }
+            chats.append(.init(id: .recent(saved), kind: saved.kind, title: recentTitle(saved), at: saved.savedAt ?? .distantPast,
+                               needsYou: false, isSelected: false))
+            if chats.count >= 12 { break }
+        }
+        model.chats = chats
         let agentTabs = threadTabIDs(for: space, in: browser)
         let own = browser.workspace.pinnedTree(in: space, visibleOnly: false).map(\.item) + browser.workspace.todayItems(in: space)
         model.tabsCount = own.filter { $0.kind == .tab && !agentTabs.contains($0.id) }.count
+        model.agentsCount = allChats.filter { chat in
+            chat.phase != .closed && !chat.isNewChat && (chat.projectSpaceID.map { AereProjects.project($0)?.profileID == space.profileID } ?? false)
+        }.count
         return model
     }
 
@@ -369,9 +450,9 @@ enum ProjectSpaces {
     /// The agent tabs a project's sidebar keeps out of Today (the Agents side's threads and the Tabs side's "Agent tabs"
     /// folder show them instead).
     static func threadTabIDs(for space: Space, in browser: BrowserWindowController) -> Set<UUID> {
-        guard space.projectFolder != nil, !browser.isIncognito else { return [] }
+        guard !browser.isIncognito, AereSettings.shared.agentsEnabled else { return [] }
         var ids = Set<UUID>()
-        for chat in threads(in: space.id) + (lead(in: space.id).map { [$0] } ?? []) {
+        for chat in projectChats {
             guard let id = chat.openSessionID, let session = AgentSessionManager.shared.sessions[id] else { continue }
             ids.formUnion(session.tabIDs)
         }
@@ -380,10 +461,10 @@ enum ProjectSpaces {
 
     /// (Flip side) The project's agent tabs in thread order, with how many threads opened them (the "Agent tabs" folder).
     static func agentTabs(for space: Space, in browser: BrowserWindowController) -> (ids: [UUID], threads: Int) {
-        guard space.projectFolder != nil, !browser.isIncognito else { return ([], 0) }
+        guard !browser.isIncognito, AereSettings.shared.agentsEnabled else { return ([], 0) }
         var ids: [UUID] = []
         var threadsWithTabs = 0
-        for chat in (lead(in: space.id).map { [$0] } ?? []) + threads(in: space.id) {
+        for chat in projectChats {
             let tabs = tabsOf(chat, space: space, in: browser).map(\.id).filter { !ids.contains($0) }
             if !tabs.isEmpty { threadsWithTabs += 1 }
             ids += tabs
@@ -391,9 +472,15 @@ enum ProjectSpaces {
         return (ids, threadsWithTabs)
     }
 
-    /// The thread (or Lead) of `space` whose agent opened tab `id`.
-    static func chat(owningTab id: UUID, in spaceID: UUID) -> AgentPaneChat? {
-        (threads(in: spaceID) + (lead(in: spaceID).map { [$0] } ?? [])).first { chat in
+    /// (PR 3) Every project's Leads and threads (their tabs fold into the Tabs side's "Agent tabs" in any Space).
+    static var projectChats: [AgentPaneChat] {
+        allChats.filter { $0.projectSpaceID != nil && $0.phase != .closed && !$0.isNewChat }.sorted { a, b in a.isLead && !b.isLead }
+    }
+
+    /// The thread (or Lead) of any project whose agent opened tab `id` (`spaceID`: PR 3, unused — tabs of every
+    /// project's threads count, whichever Space shows them).
+    static func chat(owningTab id: UUID, in spaceID: UUID? = nil) -> AgentPaneChat? {
+        projectChats.first { chat in
             guard let session = chat.openSessionID.flatMap({ AgentSessionManager.shared.sessions[$0] }) else { return false }
             return session.tabIDs.contains(id)
         }
@@ -467,7 +554,38 @@ struct ProjectSectionModel: Equatable {
         var isQuestion: Bool
     }
 
-    var spaceID: UUID
+    /// (PR 3) A project's row on the Agents side.
+    struct ProjectRow: Equatable {
+        var id: UUID
+        var name: String
+        var icon: ProjectIcon
+        var needsYou: Int
+        var isOpen: Bool
+    }
+
+    /// (PR 3) A chat that belongs to no project: one open in a window, or a recent one that can be reopened.
+    struct ChatRow: Equatable {
+        enum ID: Equatable {
+            case open(ObjectIdentifier)
+            case recent(AgentPaneLastChat)
+        }
+
+        var id: ID
+        var kind: AgentPaneAgentKind
+        var title: String
+        var at: Date
+        var needsYou: Bool
+        var isSelected: Bool
+    }
+
+    /// (PR 3) A thread of the open project that finished ("Show threads that finished").
+    struct Finished: Equatable {
+        var saved: AgentPaneLastChat
+        var title: String
+    }
+
+    /// The open project (nil: none is open; the Agents side lists projects and chats only).
+    var spaceID: UUID?
     var name: String
     /// "~/GitHub/aere-browser".
     var folderLine: String
@@ -483,4 +601,13 @@ struct ProjectSectionModel: Equatable {
     var attention: Attention?
     /// (Front door) The agents set up on this Mac, for the first-run card (nil: not known yet).
     var agentKinds: [AgentPaneAgentKind]?
+    /// (PR 3) The Agents side's lists.
+    var projects: [ProjectRow] = []
+    var archivedCount = 0
+    var chats: [ChatRow] = []
+    var finished: [Finished] = []
+    /// Waiting on the person across the profile's projects (the switch's red count on the Tabs side).
+    var waitingCount = 0
+    /// Leads and threads of the profile's projects (the switch's Agents count).
+    var agentsCount = 0
 }

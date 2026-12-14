@@ -1,5 +1,9 @@
 # Project Spaces: a Space with a folder (Project Spaces, step 2)
 
+> **Superseded (2026-12-14, Agents redesign PR 3).** Projects are no longer Spaces: they are labels of a profile,
+> listed on every Space's Agents side, with any number of folders. Project Spaces were moved over once. See
+> `agents-redesign.md`, "PR 3: Projects as labels". The rest of this page describes the old model.
+
 2026-12-13. Step 2 of direction B (see `agent-chats-and-folders.md` for step 1). A Space can be given a folder and
 becomes a **project**: its sidebar shows the agents working on it ("threads"), what each is doing, and the tabs they
 opened; "Needs you" collects what's waiting on the person; `@agent` in the Command Bar starts a thread. Step 3 adds the

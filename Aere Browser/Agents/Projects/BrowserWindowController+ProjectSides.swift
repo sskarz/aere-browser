@@ -11,13 +11,40 @@ import AppKit
 import Foundation
 
 extension BrowserWindowController {
-    /// The side the current Space shows (nil: not a project, a private window, or Agents switched off).
+    /// The side the current Space shows (nil: a private window, or Agents switched off). (Agents redesign PR 3) Every
+    /// Space has both sides now: its tabs, and the profile's projects and chats.
     var projectSide: ProjectSide? {
-        guard !isIncognito, AereSettings.shared.agentsEnabled, currentSpace.projectFolder != nil else { return nil }
+        guard !isIncognito, AereSettings.shared.agentsEnabled else { return nil }
         return ProjectSides.side(of: currentSpace.id)
     }
 
-    /// Shows `side` of the current project Space. Leaving the Agents side puts its thread away (it keeps working).
+    /// (PR 3) The project the current Space's Agents side has open (nil: none, or it was archived or removed).
+    var openProject: AereProject? {
+        guard !isIncognito, AereSettings.shared.agentsEnabled,
+              let project = AereProjects.project(AereProjects.openProject(in: currentSpace.id)),
+              !project.isArchived, project.profileID == currentSpace.profileID else { return nil }
+        return project
+    }
+
+    var openProjectID: UUID? { openProject?.id }
+
+    /// (PR 3) Opens `id`'s page on the Agents side (nil: the plain new chat): the chat box for its next thread, its
+    /// threads under its row.
+    func openProjectPage(_ id: UUID?) {
+        guard projectSide != nil else { return }
+        AereProjects.setOpenProject(id, in: currentSpace.id)
+        if projectSide == .tabs { ProjectSides.set(.agents, for: currentSpace.id) }
+        let pane = agentPaneController
+        pane.openAsDesk()
+        pane.projectContextChanged()
+        pane.openForNewChat(animated: false)
+        pane.focusComposer()
+        reloadSidebar()
+        refreshSelection()
+    }
+
+    /// Shows `side` of the current Space. Leaving the Agents side puts its chat away (it keeps working); (PR 3) the
+    /// Agents side fills the window with the chat in front, or the open project's page.
     func setProjectSide(_ side: ProjectSide) {
         guard projectSide != nil else { return }
         let space = currentSpace.id
@@ -25,18 +52,21 @@ extension BrowserWindowController {
         if side == .tabs {
             if hasAgentPaneController { agentPaneController.leaveDesk() }
             // A tab of the thread in front stays in front (it is now in the open "Agent tabs" folder).
-            if let selectedItemID, ProjectSpaces.chat(owningTab: selectedItemID, in: space) != nil { agentTabsFolderExpanded = true }
+            if let selectedItemID, ProjectSpaces.chat(owningTab: selectedItemID) != nil { agentTabsFolderExpanded = true }
+        } else {
+            let pane = agentPaneController
+            pane.openAsDesk()
+            if pane.chat == nil { pane.openForNewChat(animated: false) }
         }
         reloadSidebar()
         refreshSelection()
     }
 
-    /// ⌘J (and View ▸ Show Tabs or Agents): the other side of a project Space. Elsewhere the menu item says what
-    /// it's for (the key itself goes on to the page: see `perform(_:)`).
+    /// ⌘J (and View ▸ Show Tabs or Agents): the other side of the Space.
     func flipProjectSide() {
         guard let side = projectSide else {
             if !isIncognito {
-                rootView.pageNotice.show("This flips a project Space between your tabs and its agents.", kind: .saved)
+                rootView.pageNotice.show("Agents are switched off. Turn them on in Settings ▸ AI Agents.", kind: .saved)
             }
             return
         }
@@ -46,7 +76,7 @@ extension BrowserWindowController {
     /// A tab of the person's own is about to show (a new tab, a link, the Command Bar, ⌘1…9): on a project's Agents
     /// side the Tabs side comes to the front, where that tab is listed. An agent's tab keeps the Agents side.
     func showTabsSide(forOwnTab id: UUID) {
-        guard projectSide == .agents, ProjectSpaces.chat(owningTab: id, in: currentSpace.id) == nil else { return }
+        guard projectSide == .agents, ProjectSpaces.chat(owningTab: id) == nil else { return }
         setProjectSide(.tabs)
     }
 
@@ -87,16 +117,15 @@ extension BrowserWindowController {
         return desk
     }
 
-    /// The chat in front belongs to the project on screen and its Agents side shows.
+    /// The Agents side shows and the chat fills the window.
     var showsProjectDesk: Bool {
         guard projectSide == .agents, hasAgentPaneController else { return false }
-        let pane = agentPaneController
-        return pane.isDesk || pane.chat?.projectSpaceID == currentSpace.id
+        return agentPaneController.isDesk
     }
 
-    /// The pages the shown thread's agent opened ("Pages it opened").
+    /// The pages the shown chat's agent opened ("Pages it opened").
     func projectDeskTabs() -> [ProjectSectionModel.Tab] {
-        guard hasAgentPaneController, let chat = agentPaneController.chat, chat.projectSpaceID == currentSpace.id else { return [] }
+        guard hasAgentPaneController, let chat = agentPaneController.chat else { return [] }
         return ProjectSpaces.tabsOf(chat, space: currentSpace, in: self)
     }
 

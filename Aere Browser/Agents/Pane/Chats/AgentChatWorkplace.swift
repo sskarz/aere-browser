@@ -25,6 +25,23 @@ nonisolated struct AgentChatWorkplace: Codable, Equatable, Sendable {
         case sameFolder
         /// Its own copy: a git worktree of the picked folder's project, on its own branch.
         case ownCopy
+        /// (Agents redesign PR 3) A project with several folders: a workbench folder of its own, holding a copy (git
+        /// worktree) or a link per folder (`AgentWorkbench`).
+        case workbench
+    }
+
+    /// (Agents redesign PR 3) One folder of a workbench.
+    struct Part: Codable, Equatable, Sendable {
+        /// The project's folder (for an own copy: the git project's top folder).
+        var folder: URL
+        var ownCopy: Bool
+        /// Its entry in the workbench (a worktree, or a link to `folder`), once made.
+        var entry: URL?
+        var branch: String?
+        var baseCommit: String?
+
+        /// Where the agent's files really are (the copy, or the folder itself).
+        var realFolder: URL? { ownCopy ? entry : folder }
     }
 
     var mode: Mode
@@ -41,6 +58,11 @@ nonisolated struct AgentChatWorkplace: Codable, Equatable, Sendable {
     var remakeCopyAt: URL?
     /// (PR 2 review) `.ownCopy` not made yet: the branch its copy starts from (nil: the project's HEAD).
     var copyStartPoint: String?
+    /// `.workbench`: its folders, and the workbench itself once made (under the copies folder).
+    var parts: [Part]?
+    var workbench: URL?
+    /// `.workbench`: the project's name (the workbench's folder is named after it).
+    var projectName: String?
 
     static let none = AgentChatWorkplace(mode: .none)
 
@@ -58,14 +80,31 @@ nonisolated struct AgentChatWorkplace: Codable, Equatable, Sendable {
         case .none: nil
         case .sameFolder: folder
         case .ownCopy: copy
+        case .workbench: workbench
         }
     }
 
     /// The copy still has to be made before the agent can start.
     var needsCopy: Bool { mode == .ownCopy && copy == nil }
 
-    /// The folder's name as people see it ("aere-browser").
-    var folderName: String? { folder.map { FileManager.default.displayName(atPath: $0.path) } }
+    /// (PR 3) The workbench still has to be made before the agent can start.
+    var needsWorkbench: Bool { mode == .workbench && workbench == nil }
+
+    static func workbench(_ parts: [Part], project: String) -> AgentChatWorkplace {
+        var place = AgentChatWorkplace(mode: .workbench)
+        place.parts = parts
+        place.projectName = project
+        return place
+    }
+
+    /// (PR 3) The real folders of a workbench (copies and linked folders), for agents that take extra roots.
+    var realFolders: [URL] { mode == .workbench ? (parts ?? []).compactMap(\.realFolder) : [] }
+
+    /// The folder's name as people see it ("aere-browser"; a workbench: "3 folders").
+    var folderName: String? {
+        if mode == .workbench { return "\((parts ?? []).count) folders" }
+        return folder.map { FileManager.default.displayName(atPath: $0.path) }
+    }
 
     /// One line under the pane's header: "aere-browser · own copy · aere/claude-3f2a", "aere-browser · same folder",
     /// nil without a folder.
@@ -75,6 +114,7 @@ nonisolated struct AgentChatWorkplace: Codable, Equatable, Sendable {
         case .none: return nil
         case .sameFolder: return "\(name) · in this folder"
         case .ownCopy: return branch.map { "\(name) · own copy · \($0)" } ?? "\(name) · own copy"
+        case .workbench: return (projectName.map { "\($0) · " } ?? "") + name
         }
     }
 }

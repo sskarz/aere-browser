@@ -1,5 +1,9 @@
 # The Lead, project tools and Hand to (Project Spaces, step 3)
 
+> **Superseded (2026-12-14, Agents redesign PR 3).** Projects are no longer Spaces: they are labels of a profile,
+> listed on every Space's Agents side, with any number of folders. Project Spaces were moved over once. See
+> `agents-redesign.md`, "PR 3: Projects as labels". The rest of this page describes the old model.
+
 2026-12-13. Step 3 of direction B (step 1: `agent-chats-and-folders.md`, step 2: `project-spaces.md`). A project can
 have one **Lead**: an ordinary agent chat that also gets Aere's project MCP tools and the "Aere projects" skill, so it
 can split the work across threads. Any thread can be **handed to** another agent with an editable note.

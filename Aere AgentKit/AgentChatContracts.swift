@@ -87,11 +87,16 @@ nonisolated public struct AgentChatSessionOptions: Sendable, Equatable {
     public var projectFolder: URL?
     /// A model the user picked (nil = the agent's default).
     public var model: String?
+    /// (Agents redesign PR 3) The real folders of a project with several folders. Sent only to agents that advertise
+    /// ACP `sessionCapabilities.additionalDirectories`; the working folder stays the thread's workbench.
+    public var additionalDirectories: [URL] = []
 
-    public init(mcpServer: AgentChatMCPServer, projectFolder: URL? = nil, model: String? = nil) {
+    public init(mcpServer: AgentChatMCPServer, projectFolder: URL? = nil, model: String? = nil,
+                additionalDirectories: [URL] = []) {
         self.mcpServer = mcpServer
         self.projectFolder = projectFolder
         self.model = model
+        self.additionalDirectories = additionalDirectories
     }
 }
 
@@ -107,6 +112,9 @@ nonisolated public struct AgentChatAgentInfo: Sendable, Equatable {
     /// (Session history) The agent reopens one of its sessions with its transcript (ACP `loadSession`, codex
     /// `thread/resume`).
     public var canLoadSessions: Bool
+    /// (Agents redesign PR 3) The agent takes extra workspace roots on `session/new` and `session/load` (ACP
+    /// `sessionCapabilities.additionalDirectories`, an object when supported).
+    public var acceptsAdditionalDirectories = false
 
     public init(name: String, version: String?, acceptsImages: Bool, acceptsEmbeddedContext: Bool,
                 canListSessions: Bool = false, canLoadSessions: Bool = false) {

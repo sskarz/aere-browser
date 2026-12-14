@@ -144,6 +144,9 @@ enum ProjectMCPTools {
         case .ownCopy:
             guard let copy = workplace.copy else { return "its own copy (being made)" }
             return "its own copy \(copy.path)" + (workplace.branch.map { " on branch \($0)" } ?? "")
+        case .workbench:
+            guard let bench = workplace.workbench else { return "its own workbench (being set up)" }
+            return "its own workbench \(bench.path) (one entry per project folder)"
         }
     }
 
@@ -161,21 +164,22 @@ enum ProjectMCPTools {
                          + "Wait for one to finish (the person ends threads), or message one of them instead.")
         }
         guard let owner = ProjectSpaces.controller(of: lead), let browser = owner.browser,
-              let folder = browser.workspace.space(space)?.projectFolder, AgentWorkplaceMemory.isFolder(folder.path) else {
-            return error("The project's folder isn't there any more. Ask the person to pick it again.")
+              let project = AereProjects.project(space), !project.isArchived else {
+            return error("The project isn't there any more.")
         }
         guard let choice = await ProjectSpaces.availableChoice(kind) else {
             return error("\(raw) isn't set up on this Mac. Pick another agent, or ask the person to set it up in Aere.")
         }
-        let ownCopy = (arguments["workplace"] as? String) != "project_folder"
-        let (place, notice) = await ProjectSpaces.workplaceSaying(for: folder, ownCopy: ownCopy)
+        // "project_folder": right in the folders (every folder of the project, linked); otherwise each folder's own mode.
+        let ownCopy: Bool? = (arguments["workplace"] as? String) == "project_folder" ? false : nil
+        let (place, notice) = await ProjectSpaces.workplaceSaying(for: project, ownCopy: ownCopy)
         // The checks again: the person may have started threads while the folder was looked at.
         guard ProjectSpaces.threads(in: space).count < ProjectSpaces.maxThreadsForLead else {
             return error("This project already has \(ProjectSpaces.maxThreadsForLead) threads, the most at once.")
         }
         // (Review) The call may have been cancelled, the Lead ended or the project changed while Aere looked.
         guard !Task.isCancelled, lead.phase != .closed, ProjectSpaces.lead(in: space) === lead,
-              browser.workspace.space(space)?.projectFolder == folder else {
+              AereProjects.project(space)?.folders == project.folders else {
             return error("The project changed while the thread was starting, so it wasn't started.")
         }
         let start = AgentProjectStart(spaceID: space, startedByLead: true, firstMessage: (task, "the Lead"))
@@ -185,6 +189,8 @@ enum ProjectMCPTools {
         }
         AgentPaneLog.notice("lead started thread \(id) (\(kind.rawValue))")
         let where_ = place.mode == .ownCopy ? "its own copy of the project"
+            : place.mode == .workbench ? "its own workbench, with an entry for each of the project's folders"
+            : project.folders.isEmpty ? "the project's scratch folder"
             : notice != nil ? "the project folder itself (the project has no commits yet, so there's nothing to copy)"
             : "the project folder"
         if let notice { browser.rootView.pageNotice.show(notice, kind: .info) }
