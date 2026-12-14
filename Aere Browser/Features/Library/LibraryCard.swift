@@ -153,6 +153,7 @@ final class LibraryCard: OverlayCardView {
     private var downloadsProvider: () -> [DownloadItem] = { [] }
     private var downloadsBinding: ObservationLoop?
     private var downloadsSignature = ""
+    private var downloadsStructure = ""
     /// The text of the notice line (tests).
     private(set) var noticeText = ""
 
@@ -310,7 +311,45 @@ final class LibraryCard: OverlayCardView {
         var next = content
         next.downloads = items.map(LibraryDownloadEntry.init(item:))
         content = next
-        if window != nil { refresh(resetScroll: false) }
+        // (Review) Progress alone updates the rows in place: rebuilding every cell on each tick lost a click, a drag
+        // or a hover on another row. A new, finished or removed download (or another state) rebuilds the list. The
+        // rows' shape is noted even before the drawer is in its window (the list it builds then shows this content).
+        let structure = items.map { "\($0.id)|\($0.displayName)|\($0.status)|\($0.canPause)\($0.canRetry)|\($0.destination?.path ?? "")" }
+            .joined(separator: "\n")
+        let sameRows = structure == downloadsStructure
+        downloadsStructure = structure
+        guard window != nil else { return }
+        if section == .downloads {
+            if sameRows { updateDownloadRowsInPlace(items) } else { refresh(resetScroll: false) }
+        } else if !sameRows {
+            shown = content.filtered(by: searchWords)
+            for (key, tab) in tabs { tab.setCount(shown.total(key)) }
+        }
+    }
+
+    private func updateDownloadRowsInPlace(_ items: [DownloadItem]) {
+        let byID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for cell in list.cellsInOrder {
+            guard let row = cell as? LibraryRowView, let raw = row.identifier?.rawValue,
+                  raw.hasPrefix("aere.libraryRow.downloads."),
+                  let id = UUID(uuidString: String(raw.dropFirst("aere.libraryRow.downloads.".count))), let item = byID[id] else { continue }
+            row.detailLabel.stringValue = Self.downloadDetail(item)
+            if item.status == .inProgress { row.progressLine = max(0, item.progress) }
+            row.setAccessibilityValue(LibraryFormat.status(of: item))
+        }
+    }
+
+    /// (Review) Seeing Downloads clears the footer's red dot, also when the drawer opens on it (the first content
+    /// arrives before the drawer is in the window) and in a private window, where nothing refreshes afterwards.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        markShownDownloadsSeen()
+    }
+
+    private func markShownDownloadsSeen() {
+        guard section == .downloads, window != nil else { return }
+        let finished = shown.downloads.filter { $0.item.status == .finished }.map(\.id)
+        if !finished.isEmpty { actions.markDownloadsSeen(finished) }
     }
 
     /// Chooses a section (the window remembers it).
@@ -411,10 +450,7 @@ final class LibraryCard: OverlayCardView {
             emptyLabel.setAccessibilityValue(emptyLabel.stringValue)
         }
         list.isHidden = count == 0
-        if section == .downloads, window != nil {
-            let finished = shown.downloads.filter { $0.item.status == .finished }.map(\.id)
-            if !finished.isEmpty { actions.markDownloadsSeen(finished) }
-        }
+        markShownDownloadsSeen()
     }
 
     /// The lines a row-style section lists (Downloads grouped Today / Earlier; History's archive then its days).

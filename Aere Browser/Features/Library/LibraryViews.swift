@@ -890,12 +890,18 @@ class LibraryRowView: PressableRowView, NSDraggingSource {
     @discardableResult
     func beginFileDrag(_ file: URL, event: NSEvent) -> NSDraggingSession? {
         dragsStarted += 1
+        return beginDraggingSession(with: [fileDraggingItem(file)], event: event, source: self)
+    }
+
+    /// What a drag out of the row carries: the file itself (Finder copies it), with its icon over the file-type tag.
+    /// (Tests check this; a real drag session in the test host waits for a mouse-up that never comes.)
+    func fileDraggingItem(_ file: URL) -> NSDraggingItem {
         let item = NSDraggingItem(pasteboardWriter: file as NSURL)
         let frame = leading?.frame ?? bounds
         let image = NSWorkspace.shared.icon(forFile: file.path)
         image.size = NSSize(width: 36, height: 36)
         item.setDraggingFrame(NSRect(x: frame.midX - 18, y: frame.midY - 18, width: 36, height: 36), contents: image)
-        return beginDraggingSession(with: [item], event: event, source: self)
+        return item
     }
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {

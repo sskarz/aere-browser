@@ -170,8 +170,13 @@ extension LibraryE2ETests {
                                                          windowNumber: window.windowNumber, context: nil, eventNumber: 0,
                                                          clickCount: 1, pressure: 1)!))
 
-        // It drags out as the file.
-        XCTAssertEqual(row.dragFileURL?.lastPathComponent, "aere-sample.txt")
+        // It drags out as the file: the dragging item the row hands AppKit carries the file's URL, and a drag
+        // operation outside the app is a copy. (A real session is never started here: it waits for a mouse-up.)
+        let file = try XCTUnwrap(row.dragFileURL)
+        XCTAssertEqual(file.lastPathComponent, "aere-sample.txt")
+        let dragged = row.fileDraggingItem(file)
+        XCTAssertEqual((dragged.item as? NSURL) as URL?, file, "The drag carries the file")
+        XCTAssertFalse(dragged.draggingFrame.isEmpty)
 
         // The footer: the hint and Open folder.
         XCTAssertEqual(driver.findView(identifier: "aere.libraryNotice", in: window).flatMap { ($0 as? NSTextField)?.stringValue },
@@ -203,6 +208,26 @@ extension LibraryE2ETests {
         let point = row.convert(NSPoint(x: 90, y: row.bounds.midY), to: nil)
         driver.clickInWindow(at: point, in: window)
         XCTAssertTrue(downloads.openedURLs.isEmpty, "Nothing opens")
+
+        // (Review) Progress updates the rows in place: a finished row keeps its view while the other runs, and a
+        // click on it opens the file (the list used to be rebuilt on every tick).
+        browser.openTab(url: fixtureURL("/download/sample.txt"))
+        let small = await waitUntil { downloads.items.first { $0.filename == "aere-sample.txt" }?.status == .finished }
+        XCTAssertTrue(small)
+        let done = try XCTUnwrap(downloads.items.first { $0.filename == "aere-sample.txt" })
+        window.layoutIfNeeded()
+        let doneRow = try XCTUnwrap(driver.findView(identifier: "aere.libraryRow.downloads.\(done.id.uuidString)", in: window) as? LibraryRowView)
+        let runningRow = try XCTUnwrap(driver.findView(identifier: "aere.libraryRow.downloads.\(slow.id.uuidString)", in: window) as? LibraryRowView)
+        let before = slow.progress
+        let ticked = await waitUntil(timeout: 8) { slow.progress > before + 0.01 }
+        XCTAssertTrue(ticked, "The slow download moves on")
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertTrue(driver.findView(identifier: "aere.libraryRow.downloads.\(done.id.uuidString)", in: window) === doneRow,
+                      "The finished row is the same view after progress ticks")
+        XCTAssertTrue(driver.findView(identifier: "aere.libraryRow.downloads.\(slow.id.uuidString)", in: window) === runningRow)
+        XCTAssertEqual(runningRow.progressLine ?? 0, max(0, slow.progress), accuracy: 0.05, "Its progress line follows in place")
+        driver.clickInWindow(at: doneRow.convert(NSPoint(x: 90, y: doneRow.bounds.midY), to: nil), in: window)
+        XCTAssertEqual(downloads.openedURLs.last?.lastPathComponent, "aere-sample.txt", "Clicked while another download runs")
         XCTAssertTrue(driver.pressElement(identifier: "aere.libraryCancelButton.downloads.\(slow.id.uuidString)", in: window))
         XCTAssertEqual(slow.status, .cancelled)
         browser.dismissOverlay()
@@ -307,6 +332,69 @@ extension LibraryE2ETests {
         XCTAssertEqual(incognito.libraryCard?.section, .downloads, "No archive in a private window")
         incognito.dismissOverlay()
         AereMotion.finishAll()
+
+        // (Review) A private window's red dot clears once its drawer shows the file.
+        let privateActivity = try XCTUnwrap(privateButton as? DownloadsActivityButton)
+        incognito.openTab(url: fixtureURL("/download/sample.txt"))
+        let privateUnseen = await waitUntil(timeout: 8) { if case .unseen = privateActivity.activity { true } else { false } }
+        XCTAssertTrue(privateUnseen, "The private window's dot: \(privateActivity.activity)")
+        XCTAssertTrue(driver.pressElement(identifier: "aere.sidebar.libraryButton", in: incognitoWindow))
+        let privateSeen = await waitUntil { privateActivity.activity == .idle }
+        XCTAssertTrue(privateSeen, "Seen in the private drawer: \(privateActivity.activity)")
+        incognito.dismissOverlay()
+        AereMotion.finishAll()
+    }
+
+    /// (Review) Restore into another Space lands there with the tab selected (the slide used to land on the Space's old
+    /// selection), a tab put away while the drawer is open shows up in History, an explicit section never closes the
+    /// drawer, and reopening during the close leaves the tab list showing.
+    func testRestoreIntoAnotherSpaceSelectsItAndHistoryFollowsTabsPutAwayWhileOpen() async throws {
+        let window = relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
+        let browser = try browser
+        let workspace = try workspace
+        let home = browser.currentSpace
+        _ = try await openTabAndWait(fixtureURL("/page-b"))
+        let other = try workspace.createSpace(name: "Errands", theme: .green)
+        browser.switchToSpace(other.id)
+        let keep = try await openTabAndWait(fixtureURL("/page-b?title=Stays"))
+        let away = try await openTabAndWait(fixtureURL("/page-a?title=Elsewhere"))
+        browser.selectTab(id: keep.id)
+        browser.switchToSpace(home.id)
+        XCTAssertEqual(browser.currentSpaceID, home.id)
+
+        // The drawer is open on History when the other Space's tab is put away: it is listed without reopening.
+        browser.showLibrary(section: .history, filter: .away)
+        let card = try XCTUnwrap(browser.libraryCard)
+        workspace.archive(away.id)
+        let listed = await waitUntil(timeout: 8) { card.content.archived.contains { $0.id == away.id } }
+        XCTAssertTrue(listed, "History follows a tab put away while the drawer is open")
+        browser.showLibrary(section: .history)
+        XCTAssertTrue(browser.libraryCard === card, "Asking for the section it shows keeps it open")
+        window.layoutIfNeeded()
+
+        // Restore it with a real slide (motion on, as for a person): it lands in Errands, selected.
+        AereMotion.durationOverride = 0.3
+        defer { AereMotion.durationOverride = nil }
+        let index = card.content.archived.firstIndex { $0.id == away.id } ?? 0
+        XCTAssertTrue(pressArchivedRestore(index, in: window))
+        let sliding = await waitUntil(timeout: 5) { workspace.items[away.id] != nil }
+        XCTAssertTrue(sliding)
+        AereMotion.finishAll()
+        let landed = await waitUntil(timeout: 5) { browser.currentSpaceID == other.id && browser.selectedTabID == away.id }
+        XCTAssertTrue(landed, "In Errands with the restored tab selected (space \(browser.currentSpaceID == other.id), selected \(String(describing: browser.selectedTabID)))")
+        XCTAssertEqual(browser.rootView.sidebar.scrollView.alphaValue, 1, "The tab list shows")
+        XCTAssertNil(browser.libraryCard)
+
+        // Reopen while the drawer is still leaving: the old one lands, the tab list is put back first.
+        browser.showLibrary(section: .downloads)
+        AereMotion.finishAll()
+        browser.dismissOverlay()
+        browser.showLibrary(section: .downloads)
+        XCTAssertTrue(browser.rootView.outgoingOverlays.allSatisfy { !($0.card is LibraryCard) }, "The leaving drawer landed")
+        browser.dismissOverlay()
+        AereMotion.finishAll()
+        XCTAssertEqual(browser.rootView.sidebar.scrollView.alphaValue, 1)
+        AereMotion.durationOverride = nil
     }
 
     func testTheDrawerInDark() async throws {

@@ -70,13 +70,18 @@ extension BrowserWindowController {
     func showLibrary(section: LibrarySection? = nil, filter: LibraryHistoryFilter? = nil) {
         commandBar.dismiss()
         if let card = libraryCard {
-            if let section, card.sections.contains(section), section != card.section || (filter != nil && filter != card.filter) {
-                card.select(section)
+            if let section {
+                // (Review) Asked for a section (the download tag, + ▸ Downloads / Archived Tabs): show it, never close.
+                if card.sections.contains(section) { card.select(section) }
                 if let filter { card.setFilter(filter) }
             } else {
                 dismissOverlay()
             }
             return
+        }
+        // (Review) A drawer still leaving lands at once, so its page and the new one's never overlap.
+        for outgoing in rootView.outgoingOverlays where outgoing.card is LibraryCard {
+            (outgoing.card as? OverlayChoreography)?.landMotion()
         }
         let started = CFAbsoluteTimeGetCurrent()
         let profileID = currentSpace.profileID
@@ -109,7 +114,7 @@ extension BrowserWindowController {
         library.generation += 1
         let generation = library.generation
         let live = libraryLiveContent(profileID: profileID)
-        library.listSignature = Self.librarySignature(of: live)
+        library.listSignature = Self.librarySignature(of: live) + "\n" + libraryTabSignature(profileID: profileID)
         card.setContent(live)
         card.followDownloads { [weak self] in self?.libraryDownloads() ?? [] }
         rootView.downloadTag.fold()  // the drawer says it all now
@@ -154,7 +159,7 @@ extension BrowserWindowController {
         guard let card = libraryCard, !isIncognito else { return }
         let profileID = currentSpace.profileID
         let live = libraryLiveContent(profileID: profileID)
-        let list = Self.librarySignature(of: live)
+        let list = Self.librarySignature(of: live) + "\n" + libraryTabSignature(profileID: profileID)
         if list != library.listSignature {
             library.listSignature = list
             // At once: the live Easels and Notes (a note keeps its text snippet when only its place did not change).
@@ -169,6 +174,13 @@ extension BrowserWindowController {
             }
             reloadLibrary(card, profileID: profileID)
         }
+    }
+
+    /// (Review) The profile's live tabs: a tab put away (or restored) while the drawer is open changes it, so History's
+    /// "Tabs you put away" reads the archive again.
+    private func libraryTabSignature(profileID: UUID) -> String {
+        workspace.items.values.filter { $0.profileID == profileID && $0.kind == .tab }.map(\.id.uuidString).sorted()
+            .joined(separator: ",")
     }
 
     private static func librarySignature(of content: LibraryContent) -> String {
@@ -278,20 +290,32 @@ extension BrowserWindowController {
         }
         actions.restoreArchived = { [weak self, weak card] entry in
             guard let self else { return }
-            // Back to the Space it came from (the current one when that Space is gone).
-            let space = entry.record.spaceID.flatMap { self.workspace.space($0) } ?? self.currentSpace
+            // Back to the Space it came from; when that Space is gone or now belongs to another profile, the current
+            // Space or another of the record's own profile (review: Sketchbooks and Notes only come back there).
+            let profileID = entry.record.profileID
+            let space = entry.record.spaceID.flatMap { self.workspace.space($0) }.flatMap { $0.profileID == profileID ? $0 : nil }
+                ?? (self.currentSpace.profileID == profileID ? self.currentSpace : nil)
+                ?? self.workspace.spaces.first { $0.profileID == profileID }
+                ?? self.currentSpace
             Task { [weak self, weak card] in
                 guard let self else { return }
                 let item = await self.workspace.restoreArchived(entry.id, into: space)
                 guard let item else {
-                    card?.remove(id: entry.id)
-                    card?.setNotice("That tab is gone: it expired or was deleted.")
+                    // Gone (expired, deleted) or kept in the archive: read the archive again rather than guess.
+                    card?.setNotice("Couldn’t bring that back here.")
+                    if let card { self.reloadLibrary(card, profileID: self.currentSpace.profileID) }
                     return
                 }
                 card?.remove(id: entry.id)
-                self.dismissOverlay()
                 if self.currentSpaceID != space.id, self.workspace.space(space.id) != nil {
+                    // (Review) The slide lands on the Space's saved selection: make that the restored tab first, and
+                    // put the tab list back at once so the outgoing list doesn't slide out empty.
+                    self.workspace.setSelectedItem(item.id, in: space)
+                    self.dismissOverlay()
+                    card?.landMotion()
                     self.switchToSpace(space.id, animated: true)
+                } else {
+                    self.dismissOverlay()
                 }
                 if self.currentSpaceID == space.id { self.selectTab(id: item.id) }
             }

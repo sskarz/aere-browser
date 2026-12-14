@@ -5359,3 +5359,23 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** The root layer is never flipped; the paths are y-down like the flipped views they live in. Lesson: for shape layers in a flipped layer-backed view, check a real picture, not `contentsAreFlipped()`.
 - **Verification:** `LibraryE2ETests/testTheDrawerInDark` (`assertRailInkIsUpright`) and the snapshots in `docs/screenshots/library-drawer/`.
 
+### 2103. Review fixes to the drawer: restore into another Space, live download rows, the private window's dot (2026-12-14)
+- **Area:** Library drawer
+- **Symptom / Root Cause:**
+  - Restore into another Space landed on that Space's old selection. An animated `switchToSpace` only starts the slide, so `selectTab` never ran, and the tab list slid out empty because it stayed hidden until the drawer's exit ended.
+  - Every download progress tick rebuilt every row in every section, so a click, a drag or a hover on another row was lost.
+  - The red dot stayed in a private window: Downloads was marked seen only on a refresh after the drawer was in its window.
+  - History didn't list a tab put away while the drawer was open.
+  - A section asked for explicitly (+ ▸ Downloads) could close the drawer.
+  - A drawer reopened while the old one was still leaving could leave the tab list hidden.
+- **Fix / Mitigation:**
+  - Restore sets the Space's saved selection to the restored tab, then lands the drawer and starts the slide. It prefers a Space of the record's own profile, and keeps the row (reading the archive again) when nothing came back.
+  - Download rows update in place for progress; the list is rebuilt only when the set of rows or a row's state changes, and only in Downloads.
+  - Downloads are marked seen in `viewDidMoveToWindow`.
+  - The live tabs are part of the drawer's signature.
+  - An explicit section switches or stays.
+  - A leaving drawer lands before a new one opens.
+  - The drag item is built by `fileDraggingItem`.
+  - Lesson: a test that starts a real `NSDraggingSession` in the test host waits for a mouse-up forever (it hung a run for 25 min), so test the dragging item instead.
+- **Verification:** `LibraryE2ETests/testRestoreIntoAnotherSpaceSelectsItAndHistoryFollowsTabsPutAwayWhileOpen`, `testARunningDownloadIsNotClickableAndWearsItsProgress` (a finished row is clicked while another download runs; it stays the same view), `testPlusCardArchivedTabsOpensHistoryOnTabsPutAwayAndIncognitoListsDownloadsOnly` (the private window's dot clears).
+
