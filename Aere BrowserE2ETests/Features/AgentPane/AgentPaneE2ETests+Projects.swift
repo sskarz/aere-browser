@@ -269,6 +269,7 @@ extension AgentPaneE2ETests {
         let project = controller.createProject(ProjectSheetResult(name: "Bench", icon: .stamp(.pencil, .ochre),
                                                                   folders: [paneFolder(git), paneFolder(plain)], coordinator: nil))
         remember(project.id)
+        controller.agentPaneController.threadBoxRequested = true  // (PR 4) the page is the coordinator; + asks for a thread
         _ = try await paneOpenChat(rig, in: controller, window: window)
         let chat = try XCTUnwrap(controller.agentPaneController.chat)
         XCTAssertEqual(chat.workplace.mode, .workbench)

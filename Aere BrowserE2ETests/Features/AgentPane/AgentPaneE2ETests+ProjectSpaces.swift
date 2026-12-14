@@ -27,6 +27,7 @@ extension AgentPaneE2ETests {
         XCTAssertNotNil(driver.findView(identifier: "aere.project.empty", in: window), "no threads yet: a plain line says how to start one")
 
         // A chat started here is a thread of the project, working right in the (plain) folder.
+        controller.agentPaneController.threadBoxRequested = true  // (PR 4) the page is the coordinator; + asks for a thread
         let client = try await paneOpenChat(rig, in: controller, window: window)
         let chat = try XCTUnwrap(controller.agentPaneController.chat)
         XCTAssertEqual(chat.projectSpaceID, space.id)
@@ -117,6 +118,7 @@ extension AgentPaneE2ETests {
         paneMakeProject(controller, space.id, folder: project)
         ProjectSides.set(.agents, for: space.id)  // (a Space with tabs keeps its Tabs side when it becomes a project)
         addTeardownBlock { MainActor.assumeIsolated { paneRemoveProject(controller, space.id) } }
+        controller.agentPaneController.threadBoxRequested = true  // (PR 4) the page is the coordinator; + asks for a thread
         XCTAssertTrue(panePressShortcut(in: window))
         let panes = controller.agentPaneController
         let pane = try paneView(controller)

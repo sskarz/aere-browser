@@ -233,6 +233,7 @@ extension AgentPaneE2ETests {
         let space = controller.currentSpace
         paneMakeProject(controller, space.id, folder: folder)
         ProjectSides.set(.agents, for: space.id)  // (a Space with tabs keeps its Tabs side when it becomes a project)
+        controller.agentPaneController.threadBoxRequested = true  // (PR 4) the page is the coordinator; + asks for a thread
         _ = try await paneOpenChat(rig, in: controller, window: window)
         let panes = controller.agentPaneController
         let chat = try XCTUnwrap(panes.chat)
