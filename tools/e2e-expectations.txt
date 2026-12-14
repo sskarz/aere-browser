@@ -1,0 +1,49 @@
+# Special E2E tests, in one place (replaces tools/e2e-solo.txt and the hand-kept flaky list). tools/e2e.sh reads this
+# file before every run and refuses to start if an entry names a test that no longer exists or a quarantine expired.
+#
+# One entry per line:   <Class>/<testMethod> or <Class>  |  added YYYY-MM-DD  |  expires YYYY-MM-DD or -  |  reason
+#
+# [solo]         needs the pointer, the key window or the screen to itself: skipped in a --workers pass and run
+#                afterwards on one worker (same build)
+# [flaky]        known intermittent: still runs; when it fails and then passes on the retry it is reported as
+#                "known flaky" instead of "NEW flaky". Fix these; don't park them here forever (give an expiry).
+#                A test that turns flaky within 7 days of landing gets its change fixed or reverted, not listed here.
+# [slow]         longer than ~60 s alone; for splitting and balancing the workers (informational for now)
+# [quarantined]  skipped in every run unless --include-quarantined or named exactly with -only-testing; MUST have an
+#                expiry, and an expired quarantine fails the run
+# [nightly]      skipped unless --nightly (long or heavy tests that don't need to gate every merge)
+# [ultrawide]    depends on the screen size (the Mac mini's 5120x1440 display); the preflight prints the display
+#                size so a failure can be read against it (informational)
+
+[solo]
+# Measured on the Mac mini 2026-12-12: each failed with 2 or 3 workers (another host moved the shared pointer or
+# took the screen) and passed alone.
+MediaE2ETests/testMiniplayerGestureModeMinimizeAndButtons | 2026-12-12 | - | another worker moves the shared pointer
+MediaE2ETests/testMiniplayerPointerHidesOverThePanelLikeArc | 2026-12-12 | - | hover over the panel needs the real pointer
+MediaE2ETests/testMiniplayerQAAWindowAboveThePanelKeepsItsOwnGestures | 2026-12-12 | - | needs the key window and the pointer
+MediaE2ETests/testMiniplayerQAVideoElementChangesWhilePresented | 2026-12-12 | - | failed with 2-3 workers, passes alone
+MediaE2ETests/testMiniplayerScribbleHoverHUDAndPlaybackControls | 2026-12-12 | - | hover HUD needs the real pointer
+MediaE2ETests/testVideoFullscreenStaysInFullscreen | 2026-12-12 | - | full screen takes the whole display
+ListenToPageE2ETests/testQAReaderCardOnAnotherTabReopenAndPlayerFollowsTheCard | 2026-12-12 | - | real click on a reader card
+SettingsTabsE2ETests/testSwitchingResizesTheWindowAnimatedOrInstantUnderReduceMotion | 2026-12-12 | - | watches on-screen window frames during an animation; failed once with 3 workers
+
+[flaky]
+# From the Mac mini notes (2026-12-13/14): all pass alone, fail now and then in long or parallel runs.
+AgentSettingsE2ETests/testLoopbackReceiverLifecycleEdges | 2026-12-13 | 2027-01-15 | loopback receiver timing in long runs
+AgentPaneE2ETests/testQAHostileFloodsKeepTheTranscriptBoundedAndResponsive | 2026-12-13 | 2027-01-15 | responsiveness budget under load
+BrowserShellE2ETests/testBackSwipeCoversTheSwapWithADraggedSidebarWidthAndInSplitPanes | 2026-12-13 | 2027-01-15 | back-swipe snapshot timing
+SpaceSwipeE2ETests/testGesturesThatMustNotStartASwipe | 2026-12-14 | 2027-01-15 | fails in long runs only
+MediaE2ETests/testMiniplayerQAGesturesAcrossPanelCloseMomentumAndWheel | 2026-12-14 | 2027-01-15 | Miniplayer wheel test, long runs only
+MediaE2ETests/testMiniplayerRealEventTrackpadPanWheelDragAndDoubleClick | 2026-12-14 | 2027-01-15 | Miniplayer wheel test, long runs only
+# From the first full run with retries (PR 92, 2026-12-14, --workers 2):
+HTTPSAndLinksQAE2ETests/testRapidRepeatsCloseAndStopDuringAnUpgrade | 2026-12-14 | 2027-01-15 | failed in the parallel pass (the stopped tab's host was remembered), passed alone
+PerfAndDeadCodeE2ETests/testShellQAParkedRowsWithDeletionsAndASecondWindow | 2026-12-14 | 2027-01-15 | failed in the suite and its retry, then passed 14 times in a row alone and under load
+ListenToPageE2ETests/testQAReaderCardOnAnotherTabReopenAndPlayerFollowsTheCard | 2026-12-14 | 2027-01-15 | [solo] test whose click hit a GlyphView over the reader button once in the solo pass
+
+[slow]
+
+[quarantined]
+
+[nightly]
+
+[ultrawide]
