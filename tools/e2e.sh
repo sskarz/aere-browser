@@ -181,6 +181,11 @@ if (( build_only )) && { (( workers > 1 )) || [[ -n "$changed" ]] || (( timings 
   echo "error: --workers, --changed and --timings are for runs; --build-only runs nothing" >&2; exit 64
 fi
 
+# --changed and --verify compare with origin/main: bring it up to date first (a stale ref picks other PRs' tests).
+if [[ -n "$changed" || "$verify" != 0 ]] && [[ "${changed:-origin/main}" == origin/main ]]; then
+  git fetch -q origin main 2>/dev/null || echo "warning: could not fetch origin/main; comparing with the local copy, which may be stale" >&2
+fi
+
 # --changed: only the classes this branch touches (tools/e2e-affected.py prints class names, ALL, or nothing).
 if [[ -n "$changed" ]]; then
   (( has_only )) && { echo "error: --changed picks the classes itself; drop -only-testing" >&2; exit 64; }
@@ -617,6 +622,7 @@ else
   if (( 1 )); then     # always: it also reports failures outside a test and a clean run's totals
     commit="$(git rev-parse --short HEAD 2>/dev/null)"
     branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null)"
+    [[ "$branch" == HEAD ]] && branch="(detached)"
     verdict_args=(verdict --main "${results[@]}" --log "$flake_log" --commit "${commit:-?}" --branch "${branch:-?}"
                   --slot "${slot:-default}" --workers "$workers")
     (( ${#retry_results} )) && verdict_args+=(--retry "${retry_results[@]}")
@@ -731,6 +737,7 @@ for result in "${results[@]}" "${retry_results[@]}"; do
   out="$evidence/${result:t:r}"
   mkdir -p "$out"
   if xcrun xcresulttool export attachments --path "$result" --output-path "$out" --only-failures >/dev/null 2>&1; then
+    "${support[@]}" name-attachments "$out" >/dev/null 2>&1     # <test>--failure-0-aere.mainWindow.png, not <UUID>.png
     count=$(find "$out" -type f ! -name manifest.json | wc -l | tr -d ' ')
     echo "    failure evidence: $out ($count files: window screenshots, view trees)"
   else

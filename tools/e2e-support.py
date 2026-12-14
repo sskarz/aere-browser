@@ -508,6 +508,55 @@ def cmd_changed_tests(args):
     return 0
 
 
+# MARK: Exported attachments
+
+def cmd_name_attachments(args):
+    """Rename the <UUID>.<ext> files `xcresulttool export attachments` writes to <test>--<attachment name>.<ext>,
+    from its manifest.json (the readable names live only there). The manifest stays as it is."""
+    path = os.path.join(args.folder, "manifest.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            manifest = json.load(f)
+    except (OSError, ValueError):
+        return 1
+
+    def safe(text):
+        return re.sub(r"[^A-Za-z0-9._-]+", "-", text).strip("-")[:120]
+
+    renamed = 0
+
+    def walk(node, test):
+        nonlocal renamed
+        if isinstance(node, list):
+            for item in node:
+                walk(item, test)
+            return
+        if not isinstance(node, dict):
+            return
+        test = node.get("testIdentifier") or node.get("testIdentifierString") or test
+        exported = node.get("exportedFileName")
+        human = node.get("suggestedHumanReadableName") or node.get("humanReadableName") or node.get("name")
+        if exported and human:
+            src = os.path.join(args.folder, exported)
+            ext = os.path.splitext(exported)[1]
+            stem = safe("{}--{}".format(test, os.path.splitext(human)[0]) if test else os.path.splitext(human)[0])
+            dst = os.path.join(args.folder, stem + ext)
+            n = 2
+            while os.path.exists(dst):
+                dst = os.path.join(args.folder, "{}-{}{}".format(stem, n, ext))
+                n += 1
+            if os.path.isfile(src):
+                os.rename(src, dst)
+                renamed += 1
+        for value in node.values():
+            if isinstance(value, (list, dict)):
+                walk(value, test)
+
+    walk(manifest, None)
+    print(renamed)
+    return 0
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -529,6 +578,8 @@ def main():
     r.add_argument("--days", type=int, default=7)
     r.add_argument("--top", type=int, default=25)
     r.add_argument("--log", default=DEFAULT_LOG)
+    a = sub.add_parser("name-attachments")
+    a.add_argument("folder")
     c = sub.add_parser("changed-tests")
     c.add_argument("--base", default="origin/main")
     args = p.parse_args()
@@ -562,6 +613,8 @@ def main():
         return cmd_verdict(args)
     if args.cmd == "flake-report":
         return cmd_flake_report(args)
+    if args.cmd == "name-attachments":
+        return cmd_name_attachments(args)
     if args.cmd == "changed-tests":
         return cmd_changed_tests(args)
     return 64

@@ -62,7 +62,8 @@ final class AppIdentityE2ETests: AereE2ETestCase {
         let tree = trees.map { String(decoding: $0.data, as: UTF8.self) }.joined()
         XCTAssertTrue(tree.contains("test: AppIdentityE2ETests/evidence"))
         XCTAssertTrue(tree.contains("id=aere.mainWindow"), "The main window is named by its identifier")
-        XCTAssertTrue(tree.contains("WKWebView"), "Web views are listed")
+        XCTAssertTrue(tree.contains("(WKWebView)") || tree.contains("WKWebView {"), "Web views are listed as web views")
+        XCTAssertTrue(tree.contains("id=aere.webView"), "With their identifier")
         XCTAssertTrue(tree.contains(url.absoluteString), "With their address")
         XCTAssertTrue(items.allSatisfy { !$0.name.contains("/") && !$0.name.contains(" ") }, "File names stay plain")
     }

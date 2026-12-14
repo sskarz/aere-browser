@@ -79,6 +79,7 @@ enum FailureEvidence {
     private static func describe(_ view: NSView, depth: Int, into lines: inout [String]) {
         guard lines.count < maxTreeLines, depth < 60 else { return }
         var line = String(repeating: "  ", count: depth) + String(describing: type(of: view))
+        if view is WKWebView, type(of: view) != WKWebView.self { line += " (WKWebView)" }
         line += " \(NSStringFromRect(view.frame))"
         if view.isHidden { line += " HIDDEN" }
         if view.alphaValue < 1 { line += " alpha=\(String(format: "%.2f", view.alphaValue))" }
