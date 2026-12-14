@@ -59,8 +59,10 @@ Queries match title, description, value, help, placeholder or identifier (case-i
 - It refuses any target that isn't a Dev Aere bundle id (`--any-app` on purpose only, e.g. comparing with Safari).
 - One play-test per Mac at a time (one pointer): `pt start` takes `/tmp/aere-playtest-<user>/input.lock`;
   `--wait[=MIN]` queues behind another checkout's play-test. A lock whose app has gone is taken over.
-- `pt stop` parks the pointer top-left: Miniplayer E2E tests fail with it parked bottom-right. A full E2E suite on the
-  same Mac can still flake on pointer tests while a play-test is moving the pointer: don't overlap them.
+- Play-tests and E2E runs never overlap: real input steals focus and moves the pointer, which flakes pointer and focus
+  tests. `pt start` waits for running `tools/e2e.sh` runs (fails at once without `--wait`; `--with-e2e` overlaps on
+  purpose), and `tools/e2e.sh` waits up to 20 min for a running play-test before it starts its tests.
+- `pt stop` parks the pointer top-left: Miniplayer E2E tests fail with it parked bottom-right.
 
 ## What still needs a person (queue for the daily hand-test session)
 

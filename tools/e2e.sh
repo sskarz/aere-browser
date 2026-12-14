@@ -277,6 +277,20 @@ count_other_runs() {   # live E2E runs in other slots (a slot lock whose owner i
   done
   echo $n
 }
+# A real-input play-test (tools/playtest/pt) moves the real pointer and takes focus: pointer and focus tests would
+# flake under it. Wait for it (play-tests are short); after 20 min run anyway with a warning.
+playtest_lock="/tmp/aere-playtest-$(id -un)/input.lock"
+pt_waited=0
+while [[ -f "$playtest_lock/owner" ]]; do
+  pt_pid="$(cut -d' ' -f2 "$playtest_lock/owner" 2>/dev/null || true)"
+  [[ -n "$pt_pid" ]] && kill -0 "$pt_pid" 2>/dev/null || break
+  if (( pt_waited >= 1200 )); then
+    echo "warning: a real-input play-test is still running (pid $pt_pid); pointer/focus tests may flake" >&2; break
+  fi
+  (( pt_waited )) || echo "==> a real-input play-test is running (tools/playtest/pt, pid $pt_pid); waiting up to 20 min"
+  sleep 15; (( pt_waited += 15 ))
+done
+
 others="$(count_other_runs)"
 busy=$(( others + 1 ))
 (( busy > 3 )) && echo "warning: $busy E2E runs at once; more than 2–3 slows every run and invites timeouts" >&2

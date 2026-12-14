@@ -6,12 +6,13 @@
 #
 #   pt build [--release]          build the play-test app ("Aere Browser Dev", bundle id …dev.playtest) into
 #                                 $AERE_PLAYTEST_DD (default /tmp/aere-playtest-dd-<checkout>); --release = optimized
-#   pt start [--test] [--keep] [--onboarding] [--app <path>] [--wait[=MIN]] [-- <extra app args>]
+#   pt start [--test] [--keep] [--onboarding] [--app <path>] [--wait[=MIN]] [--with-e2e] [-- <extra app args>]
 #                                 wipe the play-test data, launch, wait for the first window, bring it to the front.
 #                                 Default "real" mode: the app as a person gets it (own data folders, real network),
 #                                 onboarding skipped. --test: --ui-testing session (fixtures, fakes, /tmp storage).
 #                                 --keep: keep the last session's data (relaunch test). --wait: queue behind another
-#                                 checkout's play-test instead of failing (one at a time per Mac: one pointer).
+#                                 checkout's play-test or a running tools/e2e.sh instead of failing (one pointer per
+#                                 Mac; tools/e2e.sh in turn waits for a play-test). --with-e2e: overlap anyway.
 #   pt stop [--keep]              quit the app, wipe its data (unless --keep), park the pointer, free the lock
 #   pt restart                    quit and relaunch keeping the data (session restore, relaunch flows)
 #   pt status                     what is running, from which checkout
@@ -93,6 +94,23 @@ take_lock() {   # take_lock <wait minutes>
   print -r -- "$KEY $$ $ROOT" > "$LOCK/owner"
 }
 
+live_e2e_runs() {   # live tools/e2e.sh runs (a slot lock whose owner is still running)
+  local n=0 l p
+  for l in /tmp/aere-e2e-slot-*.lock(N); do
+    p="$(cat "$l/pid" 2>/dev/null)"; [[ -n "$p" ]] && kill -0 "$p" 2>/dev/null && (( n++ ))
+  done
+  print $n
+}
+
+wait_for_e2e() {   # wait_for_e2e <minutes>: real input can flake an E2E run's pointer/focus tests, so never overlap
+  local waited=0 limit=$(( ${1:-0} * 60 )) n
+  while n="$(live_e2e_runs)"; (( n > 0 )); do
+    (( waited < limit )) || die "$n E2E run(s) going (tools/e2e.sh); real input would disturb them. Use --wait, or --with-e2e if you accept that"
+    (( waited == 0 )) && print "pt: waiting for $n E2E run(s) to finish…"
+    sleep 15; (( waited += 15 ))
+  done
+}
+
 set_lock_pid() { [[ -d "$LOCK" ]] && print -r -- "$KEY $1 $ROOT" > "$LOCK/owner"; }
 
 free_lock() { [[ "$(cut -d' ' -f1 <<<"$(lock_owner)")" == "$KEY" ]] && rm -rf "$LOCK"; return 0; }
@@ -136,7 +154,7 @@ cmd_build() {
 }
 
 cmd_start() {
-  local mode=real keep=0 onboarding=0 app="" wait=0
+  local mode=real keep=0 onboarding=0 app="" wait=0 with_e2e=0
   local -a extra
   while (( $# )); do
     case "$1" in
@@ -144,6 +162,7 @@ cmd_start() {
       --keep) keep=1; shift ;;
       --onboarding) onboarding=1; shift ;;
       --app) app="${2:?--app needs a path}"; shift 2 ;;
+      --with-e2e) with_e2e=1; shift ;;
       --wait) wait=90; shift ;;
       --wait=*) wait="${1#--wait=}"; shift ;;
       --) shift; extra=("$@"); break ;;
@@ -159,6 +178,7 @@ cmd_start() {
     || print -u2 "pt: warning: $app is not in a temporary folder; it may offer to connect agents to itself"
   if alive "$(session_pid)"; then die "already running (pid $(session_pid)); pt stop first, or pt restart"; fi
 
+  (( with_e2e )) || wait_for_e2e "$wait"
   take_lock "$wait"
   own_dir "$BASE"; own_dir "$SESSION"
   (( keep )) || wipe_data
@@ -243,10 +263,10 @@ require_running() {
   export AERE_PLAYTEST_PID="$pid"
 }
 
-(( $# )) || { sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
+(( $# )) || { sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
 cmd="$1"; shift
 case "$cmd" in
-  -h|--help|help) sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//' ;;
+  -h|--help|help) sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//' ;;
   build) cmd_build "$@" ;;
   start) cmd_start "$@" ;;
   stop) cmd_stop "$@" ;;
