@@ -119,7 +119,7 @@ final class AgentMCPServer {
         switch method {
         case "initialize": initialize(requestID, params)
         case "ping": reply(id: requestID, result: [:])
-        // (Project Spaces, step 3) A project's chats also get its tools (the Lead all of them, a thread `report`).
+        // (Project Spaces, step 3) A project's chats also get its tools (PR 4: the coordinator its tools, a thread its own).
         case "tools/list": reply(id: requestID, result: ["tools": AgentMCPTools.definitions() + ProjectMCPTools.definitions(for: paneSessionID)])
         case "tools/call": toolsCall(requestID, params)
         case "resources/list":

@@ -73,7 +73,7 @@ final class AgentPaneUserRow: AgentPaneRowView {
     private func apply() {
         guard case .user(let message, let names) = entry.kind else { return }
         text.stringValue = message
-        // (Project Spaces, step 3) A message the Lead sent says so under the bubble ("From the Lead").
+        // (Project Spaces, step 3) A message the coordinator sent says so under the bubble ("From the coordinator").
         context.stringValue = [entry.from.map { "From \($0)" }, names.map { "with \($0)" }].compactMap { $0 }.joined(separator: " · ")
         context.isHidden = context.stringValue.isEmpty
         context.setAccessibilityIdentifier(entry.from == nil ? nil : "aere.agentPane.messageFrom.\(entry.id)")
@@ -1013,6 +1013,8 @@ final class AgentPaneTranscriptView: NSScrollView {
     let working = AgentPaneWorkingView(frame: .zero)
     /// Opens a link from an answer (the controller opens it in a new tab).
     var onOpenLink: ((URL) -> Void)?
+    /// (PR 4) A button of one of Aere's cards (the controller acts on it).
+    var onCardAction: ((AgentPaneCard, String) -> Void)?
     static let rowGap: CGFloat = 10
     static let inset: CGFloat = 14
 
@@ -1077,7 +1079,7 @@ final class AgentPaneTranscriptView: NSScrollView {
 
     private static func sameKind(_ a: AgentPaneEntry.Kind, _ b: AgentPaneEntry.Kind) -> Bool {
         switch (a, b) {
-        case (.user, .user), (.agent, .agent), (.activity, .activity), (.notice, .notice): return true
+        case (.user, .user), (.agent, .agent), (.activity, .activity), (.notice, .notice), (.card, .card): return true
         default: return false
         }
     }
@@ -1089,6 +1091,10 @@ final class AgentPaneTranscriptView: NSScrollView {
         case .agent: row = AgentPaneAgentRow(entry: entry)
         case .activity: row = AgentPaneActivityRow(entry: entry)
         case .notice: row = AgentPaneNoticeRow(entry: entry)
+        case .card:
+            let card = AgentPaneCardRow(entry: entry)
+            card.onAction = { [weak self] value, action in self?.onCardAction?(value, action) }
+            row = card
         }
         row.onHeightChange = { [weak self, weak row] in
             guard let self, let row, let index = self.rows.firstIndex(where: { $0 === row }) else { return }
@@ -1154,6 +1160,9 @@ final class AgentPaneTranscriptView: NSScrollView {
         place()
         if follow { scrollToBottom() }
     }
+
+    /// (PR 4) The card rows (tests).
+    var cardRows: [AgentPaneCardRow] { rows.compactMap { $0 as? AgentPaneCardRow } }
 
     /// The activity row of entry `id` (tests).
     func activityRow(_ id: Int) -> AgentPaneActivityRow? {

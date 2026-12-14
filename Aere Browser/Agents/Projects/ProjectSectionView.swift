@@ -3,15 +3,14 @@
 //  Aere Browser
 //
 //  (Agents redesign PR 3, 2026-12-14) The top of every Space's sidebar: the Tabs | Agents switch (⌘J). The Agents side
-//  lists the profile's projects and the chats outside them; the open project shows its Lead and threads under its row.
+//  lists the profile's projects and the chats outside them; the open project shows its threads under its row. (PR 4)
+//  The project's page is its coordinator chat (with the threads panel beside it); the sidebar has no coordinator row.
 //
 //    [ Tabs 7 | Agents 4 ]
 //    +  New chat                          ⌘N
 //    PROJECTS                              +
 //    (stamp) aere-browser          (1)   ···
 //       ~/GitHub/aere-browser   [Needs you · 1] [+]
-//       LEAD
-//       (nib) Lead · Claude Code   planning tonight's work
 //       THREADS · 2 WORKING
 //       (logo) Fix Safari export button  own copy · aere/claude-3f2a   •
 //    (stamp) website
@@ -20,15 +19,15 @@
 //    (logo) Why is the build slow?        5m
 //
 //  (Project Spaces, step 2, 2026-12-13) The project's part: its folder line, "Needs you · N" (the inbox, only while
-//  something waits) and + (a new thread), then the Lead (step 3), then the threads with their state, each with the tabs
+//  something waits) and + (a new thread), then the threads with their state, each with the tabs
 //  its agent opened right under it.
 //
 //  Identifiers (tests): the section `aere.project`, "+ New chat" `aere.agents.newChat`, + by Projects
 //  `aere.agents.newProject`, project rows `aere.agents.project.<n>` (value "open" / "<n> need you"), the open project's
 //  ··· `aere.project.menu`, "Archived" `aere.agents.archived`, chat rows `aere.agents.chat.<n>`, finished threads
 //  `aere.agents.finished.<n>`; the open project's folder line `aere.project.folder`, inbox `aere.project.inbox` (value =
-//  the count; hidden at 0), + `aere.project.newThread`, the Lead button `aere.project.addLead`, thread rows
-//  `aere.project.thread.<n>` (value = the status word, help = the line), the Lead's row `aere.project.lead`, tab rows
+//  the count; hidden at 0), + `aere.project.newThread`, thread rows
+//  `aere.project.thread.<n>` (value = the status word, help = the line), tab rows
 //  `aere.project.tab.<uuid>` and their × `aere.project.tabClose.<uuid>`, the empty note `aere.project.empty`.
 //
 
@@ -44,7 +43,6 @@ final class ProjectSectionView: FlippedView {
     var onNewThread: ((NSView) -> Void)?
     var onInbox: ((NSView) -> Void)?
     var onFolder: (() -> Void)?
-    var onAddLead: ((NSView) -> Void)?
     /// (Flip side) The switch at the top was pressed.
     var onPickSide: ((ProjectSide) -> Void)?
     /// (Front door) The first-run card's agent buttons, and its "no agent is ready" line (opens Settings ▸ AI Agents).
@@ -53,8 +51,6 @@ final class ProjectSectionView: FlippedView {
     /// (Flip side) The answer card's button (Tabs side): the thread waiting on the person.
     var onAnswer: ((ObjectIdentifier) -> Void)?
     var threadMenu: ((ObjectIdentifier) -> NSMenu?)?
-    /// (Step 3) Whether "Add a Lead" shows when the project has none.
-    var offersLead = false { didSet { if offersLead != oldValue { needsLayout = true } } }
     /// (PR 3) The Agents side's lists.
     var onNewChat: (() -> Void)?
     var onNewProject: (() -> Void)?
@@ -69,10 +65,6 @@ final class ProjectSectionView: FlippedView {
     private let folderButton = NSButton(title: "", target: nil, action: nil)
     let inboxButton = ScribbleNSButton(frame: .zero)
     let newThreadButton = ScribbleIconButton(glyph: .plus, identifier: "aere.project.newThread", label: "New Thread")
-    /// (Front door) A quiet link under the threads: the Lead is for splitting big jobs, not step one.
-    let addLeadButton = NSButton(title: "", target: nil, action: nil)
-    private let addLeadNote = ScribbleLabels.body("Want one agent to split the work?", size: 11.5)
-    private let leadLabel = ProjectSectionView.smallCaps("LEAD")
     private let threadsLabel = ProjectSectionView.smallCaps("THREADS")
     private let finishedLabel = ProjectSectionView.smallCaps("FINISHED")
     private let projectsLabel = ProjectSectionView.smallCaps("PROJECTS")
@@ -83,7 +75,6 @@ final class ProjectSectionView: FlippedView {
     let newProjectButton = ScribbleIconButton(glyph: .plus, identifier: "aere.agents.newProject", label: "New Project")
     let firstRunCard = ProjectFirstRunCard()
     let answerCard = ProjectAnswerCard()
-    private(set) var leadRow: ProjectThreadRowView?
     private(set) var threadRows: [ProjectThreadRowView] = []
     private(set) var tabRows: [ProjectTabRowView] = []
     private(set) var projectRows: [AgentsSideRowView] = []
@@ -135,16 +126,6 @@ final class ProjectSectionView: FlippedView {
         newProjectButton.toolTip = "New project"
         newChatRow.onSelect = { [weak self] in self?.onNewChat?() }
         newChatRow.toolTip = "A new chat outside projects (⌘N)"
-        addLeadButton.isBordered = false
-        addLeadButton.attributedTitle = NSAttributedString(string: "Add a Lead", attributes: [
-            .font: AereTheme.nsBodyFont(size: 11.5, weight: .semibold), .foregroundColor: AereTheme.Swatch.accent.nsColor,
-            .underlineStyle: NSUnderlineStyle.single.rawValue,
-        ])
-        addLeadButton.alignment = .left
-        addLeadButton.target = self
-        addLeadButton.action = #selector(addLeadPressed)
-        ScribbleLabels.identify(addLeadButton, "aere.project.addLead", label: "Add a Lead")
-        addLeadButton.toolTip = "A Lead is an agent that plans the work and hands it to threads. Only you answer their questions."
         firstRunCard.onStart = { [weak self] kind in self?.onStartAgent?(kind) }
         firstRunCard.onSetUp = { [weak self] in self?.onSetUpAgent?() }
         answerCard.onAnswer = { [weak self] in
@@ -154,7 +135,7 @@ final class ProjectSectionView: FlippedView {
         chatsEmpty.identifier = NSUserInterfaceItemIdentifier("aere.agents.chatsEmpty")
         projectsEmpty.identifier = NSUserInterfaceItemIdentifier("aere.agents.projectsEmpty")
         [sideSwitch, newChatRow, projectsLabel, newProjectButton, projectsEmpty, chatsLabel, chatsEmpty, folderButton, inboxButton,
-         newThreadButton, addLeadNote, addLeadButton, leadLabel, threadsLabel, finishedLabel, firstRunCard, answerCard]
+         newThreadButton, threadsLabel, finishedLabel, firstRunCard, answerCard]
             .forEach(addSubview)
     }
 
@@ -179,7 +160,7 @@ final class ProjectSectionView: FlippedView {
 
     func apply(_ model: ProjectSectionModel?) {
         guard model != self.model else { return }
-        let rebuildsRows = model?.lead != self.model?.lead || model?.threads != self.model?.threads
+        let rebuildsRows = model?.threads != self.model?.threads
             || model?.side != self.model?.side || model?.projects != self.model?.projects || model?.chats != self.model?.chats
             || model?.finished != self.model?.finished || model?.archivedCount != self.model?.archivedCount
         // Another project (a Space switch) shows its own state at once: no fade carried over from the last one.
@@ -250,8 +231,6 @@ final class ProjectSectionView: FlippedView {
     }
 
     private func rebuild() {
-        leadRow?.removeFromSuperview()
-        leadRow = nil
         (threadRows as [NSView] + tabRows + projectRows + chatRows + finishedRows).forEach { $0.removeFromSuperview() }
         archivedRow?.removeFromSuperview()
         archivedRow = nil
@@ -267,7 +246,7 @@ final class ProjectSectionView: FlippedView {
         }
         for (index, project) in model.projects.enumerated() {
             let row = AgentsSideRowView(leading: .icon(project.icon), title: project.name, badge: project.needsYou,
-                                        isSelected: project.isOpen && model.lead?.isSelected != true && !model.threads.contains { $0.isSelected },
+                                        isSelected: project.isOpen && !model.threads.contains { $0.isSelected },
                                         showsMore: project.isOpen, identifier: "aere.agents.project.\(index)")
             let id = project.id
             row.onSelect = { [weak self] in self?.onOpenProject?(id) }
@@ -303,10 +282,6 @@ final class ProjectSectionView: FlippedView {
             row.onSelect = { [weak self] in self?.onOpenChat?(chat) }
             addSubview(row)
             finishedRows.append(row)
-        }
-        if let lead = model.lead {
-            let row = makeRow(lead, identifier: "aere.project.lead")
-            leadRow = row
         }
         for (index, thread) in model.threads.enumerated() {
             threadRows.append(makeRow(thread, identifier: "aere.project.thread.\(index)"))
@@ -354,20 +329,15 @@ final class ProjectSectionView: FlippedView {
             y += ProjectAnswerCard.height + 4
         }
         let open = agents && model.spaceID != nil
-        let hasLead = model.lead != nil
-        let empty = open && model.threads.isEmpty && !hasLead
+        let empty = open && model.threads.isEmpty
         for view in [newChatRow, projectsLabel, newProjectButton, chatsLabel] as [NSView] { view.isHidden = !agents }
         projectsEmpty.isHidden = !agents || !model.projects.isEmpty
         chatsEmpty.isHidden = !agents || !model.chats.isEmpty
         folderButton.isHidden = !open
         newThreadButton.isHidden = !open
-        leadLabel.isHidden = !open || !hasLead
         threadsLabel.isHidden = !open || model.threads.isEmpty
         finishedLabel.isHidden = !open || model.finished.isEmpty
         firstRunCard.isHidden = !empty
-        let offersLink = open && !hasLead && offersLead
-        addLeadNote.isHidden = !offersLink
-        addLeadButton.isHidden = !offersLink
         if !open { inboxButton.isHidden = true }
         guard agents else {
             preferredHeight = y
@@ -386,7 +356,7 @@ final class ProjectSectionView: FlippedView {
             row.frame = NSRect(x: 0, y: y, width: width, height: AgentsSideRowView.height)
             y += AgentsSideRowView.height + 2
             if index < model.projects.count, model.projects[index].isOpen {
-                y = layoutOpenProject(model, top: y, width: width, empty: empty, offersLink: offersLink) + 6
+                y = layoutOpenProject(model, top: y, width: width, empty: empty) + 6
             }
         }
         if let archivedRow {
@@ -408,8 +378,8 @@ final class ProjectSectionView: FlippedView {
         return y
     }
 
-    /// The open project's part, under its row: folder line, Needs you and +, the Lead, the threads.
-    private func layoutOpenProject(_ model: ProjectSectionModel, top: CGFloat, width: CGFloat, empty: Bool, offersLink: Bool) -> CGFloat {
+    /// The open project's part, under its row: folder line, Needs you and +, the threads.
+    private func layoutOpenProject(_ model: ProjectSectionModel, top: CGFloat, width: CGFloat, empty: Bool) -> CGFloat {
         let x = Self.indent
         let inner = width - x
         var y = top
@@ -424,11 +394,6 @@ final class ProjectSectionView: FlippedView {
         }
         folderButton.frame = NSRect(x: x + 2, y: y + 2, width: max(30, right - x - 2), height: 16)
         y += 24
-        if let leadRow {
-            leadLabel.frame = NSRect(x: x + 4, y: y, width: inner - 8, height: 14)
-            y += 18
-            y = place(leadRow, at: y, x: x, width: inner) + 4
-        }
         if !model.threads.isEmpty {
             threadsLabel.frame = NSRect(x: x + 4, y: y, width: inner - 8, height: 14)
             y += 18
@@ -438,19 +403,6 @@ final class ProjectSectionView: FlippedView {
             let height = firstRunCard.layout(width: inner)
             firstRunCard.frame = NSRect(x: x, y: y + 2, width: inner, height: height)
             y += height + 8
-        }
-        if offersLink {
-            let noteWidth = ceil(addLeadNote.intrinsicContentSize.width)
-            let linkWidth = ceil(addLeadButton.intrinsicContentSize.width)
-            if noteWidth + linkWidth + 10 <= inner {
-                addLeadNote.frame = NSRect(x: x + 4, y: y + 4, width: noteWidth, height: 16)
-                addLeadButton.frame = NSRect(x: x + 4 + noteWidth + 4, y: y + 2, width: linkWidth, height: 20)
-                y += 26
-            } else {
-                addLeadNote.frame = NSRect(x: x + 4, y: y + 2, width: inner - 8, height: 16)
-                addLeadButton.frame = NSRect(x: x + 2, y: y + 18, width: linkWidth, height: 20)
-                y += 42
-            }
         }
         if !finishedRows.isEmpty {
             finishedLabel.frame = NSRect(x: x + 4, y: y + 2, width: inner - 8, height: 14)
@@ -484,7 +436,6 @@ final class ProjectSectionView: FlippedView {
     @objc private func folderPressed() { onFolder?() }
     @objc private func inboxPressed() { onInbox?(inboxButton) }
     @objc private func newThreadPressed() { onNewThread?(newThreadButton) }
-    @objc private func addLeadPressed() { onAddLead?(addLeadButton) }
     @objc private func newProjectPressed() { onNewProject?() }
 }
 

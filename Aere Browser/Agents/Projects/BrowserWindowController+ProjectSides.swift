@@ -37,7 +37,8 @@ extension BrowserWindowController {
         let pane = agentPaneController
         pane.openAsDesk()
         pane.projectContextChanged()
-        pane.openForNewChat(animated: false)
+        // (Agents redesign PR 4) A project's page is its coordinator chat.
+        if let project = openProject { pane.showCoordinator(of: project) } else { pane.openForNewChat(animated: false) }
         pane.focusComposer()
         reloadSidebar()
         refreshSelection()
@@ -113,6 +114,8 @@ extension BrowserWindowController {
         if let projectDeskStorage { return projectDeskStorage }
         let desk = ProjectDeskView()
         desk.onSelectTab = { [weak self] id in self?.selectTab(id: id) }
+        desk.threadsPanel.onOpen = { [weak self] id in self?.openThreadsPanelRow(id) }
+        desk.threadsPanel.onBack = { [weak self] in self?.openProjectPage(self?.openProjectID) }
         projectDeskStorage = desk
         return desk
     }
@@ -133,6 +136,14 @@ extension BrowserWindowController {
     func refreshProjectDesk() {
         guard let desk = projectDeskStorage, desk.superview != nil else { return }
         desk.apply(tabs: projectDeskTabs())
+        // (PR 4) The threads panel: beside the open project's coordinator chat and its threads.
+        let shown = hasAgentPaneController ? agentPaneController.chat : nil
+        if let project = openProject, shown.map({ $0.projectSpaceID == project.id }) ?? true {
+            desk.threadsPanel.apply(ProjectThreadsModel.build(for: project.id, shown: shown))
+            desk.showsThreads = true
+        } else {
+            desk.showsThreads = false
+        }
     }
 
     /// Opens the pane where a project wants it: on the Agents side the chat fills the window (the desk); elsewhere the

@@ -607,6 +607,7 @@ extension AgentPaneE2ETests {
             case .agent(let text): return "A: " + text
             case .notice(let text, _): return "N: " + text
             case .activity(let activity): return "T: " + activity.summary
+            case .card(let card): return "C: \(card.kind)"
             }
         }.joined(separator: "\n")
     }

@@ -220,15 +220,12 @@ extension AgentPaneE2ETests {
         let folderWidth = try XCTUnwrap(driver.findView(identifier: "aere.project.folder", in: window)).frame.width
         await paneSnapshot(window, "project-space-no-pill-light")
 
-        // A Lead with no threads, idle, doesn't need you.
+        // (PR 4) A coordinator with no threads, idle, doesn't need you.
         _ = rig
-        let found = await ProjectSpaces.availableChoice(.claude)
-        let choice = try XCTUnwrap(found)
-        let lead = try XCTUnwrap(controller.addLead(choice, to: space.id))
-        _ = await waitUntil(timeout: 5) { lead.phase == .ready && section.leadRow != nil }
+        let lead = try await paneCoordinator(controller, space.id, message: "hello")
         window.layoutIfNeeded()
         XCTAssertEqual(ProjectSpaces.inboxCount(in: space.id), 0)
-        XCTAssertTrue(pill.isHiddenOrHasHiddenAncestor, "a Lead with no threads isn't something that needs you")
+        XCTAssertTrue(pill.isHiddenOrHasHiddenAncestor, "a coordinator with no threads isn't something that needs you")
         let quietHeight = section.preferredHeight
 
         // (PR 3) Mute is in the project's ··· menu while there's no pill.
@@ -241,7 +238,7 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(unmute.title, "Unmute this project")
         ProjectSpaces.setMuted(space.id, false)
 
-        // A permission question (here the Lead's own): "Needs you · 1" appears, red.
+        // A permission question (here the coordinator's own): "Needs you · 1" appears, red.
         XCTAssertTrue(controller.agentPaneController.chat === lead)
         try await paneSend("[ask] may I", controller: controller, window: window)
         let asking = lead

@@ -78,6 +78,7 @@ extension AgentPaneE2ETests {
             case .agent(let text): return "agent: \(text)"
             case .activity: return "activity"
             case .notice(let text, _): return "notice: \(text)"
+            case .card: return "card"
             }
         }
     }

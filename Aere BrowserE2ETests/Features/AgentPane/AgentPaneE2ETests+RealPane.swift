@@ -155,7 +155,7 @@ extension AgentPaneE2ETests {
             case .agent(let text): reply += text + "\n"
             case .activity(let activity): tools += activity.tools.count
             case .notice(let text, _): reply += "[" + text + "]\n"
-            case .user: break
+            case .user, .card: break
             }
         }
         return (reply, Date().timeIntervalSince(started), tools, ended)

@@ -449,3 +449,106 @@ itself is a system menu and is not captured offscreen; its items are listed abov
   would no longer be projects there.
 - Projects of a deleted profile stay in memory until the next launch (they're never listed; the store drops them).
 - Not play-tested in the real app yet.
+
+## PR 4: Coordinator
+
+2026-12-14. The Lead becomes the project's **coordinator**, and a project's page becomes one continuous chat with it.
+Supersedes `project-lead.md`.
+
+### The coordinator chat
+
+- Clicking a project opens its coordinator chat. There is no Lead row, no "Add a Lead" and no chooser. The header shows
+  the project's stamp, its name and a `···` button (`aere.coordinator.menu`, the project's menu). Under it is the line
+  "Coordinator · <agent>", then the project's folders as chips (`aere.coordinator.folder.N`), then the "How the
+  coordinator works" chip (`aere.coordinator.mode`). The composer says "Message the coordinator…" and keeps its agent
+  chip and permission pill.
+- The chat is made on the first message, with the project's coordinator agent. It works in the project's first folder
+  (or the scratch folder when the project has none). After that it is the same chat for good: opening the project
+  again shows it.
+- **Saved transcripts.** Every project chat (the coordinator and each thread) keeps a small JSON record in
+  `Project Chats/` in Aere's storage. A record holds the agent, the session id, the folder, the title, the thread
+  number, whether the thread is resolved, and up to 200 entries (each up to 20,000 characters, cards included).
+- **On relaunch**, the coordinator chat reopens its agent session (ACP `session/load`, or Codex's resume) and shows the
+  saved transcript. If the agent can't reopen sessions, or that session is gone, the saved transcript still shows,
+  with the notice "…carries on in a new session, starting from a summary." The agent then gets a summary of the chat
+  so far as its first message, sent from "Aere · a summary of this chat so far" and at most 5,000 characters.
+- **Changing the coordinator agent** (the project menu's "Change coordinator agent…"): a coordinator that has been
+  talked to carries on with the other agent from a summary, as Switch agent does. A chat that hasn't been talked to
+  just restarts. When the coordinator isn't running, the change applies the next time the project opens.
+- **Lead → Coordinator migration.** No stored setting or database column ever held "Lead": the project's coordinator
+  agent column came in PR 3. What does carry the old name is the `aere-projects` skill file that Aere installed into
+  each agent's skills folder. At launch, Aere rewrites only an installed `aere-projects/SKILL.md` whose text differs
+  from the new one (`ProjectSkill.migrateInstalled`). Everything visible now says "coordinator".
+
+### The threads panel
+
+- When a project is open, a panel sits to the right of the chat. It has two tabs, "Threads" and a dimmed
+  "Context · later", and a search field (`aere.threads.search`).
+- Its groups are **Needs you · n**, **Working · n**, **Idle · n** and **Resolved · n** (Resolved starts folded).
+  Headings are `aere.threads.group.*`; each heading's accessibility value is its count.
+- A row (`aere.threads.row.N`) shows the agent's logo, the title, a status line, the time since it last changed, and
+  a "!" stamp when it needs you. Clicking a row opens that thread; "Back to the coordinator" (`aere.threads.back`)
+  returns. A thread that went to sleep when Aere quit is reopened from its record, keeping its number and history.
+  Resolved threads are ones the person ended.
+- **Ink ring.** When a row moves into Needs you, it slides in with a small overshoot, a red ring draws around it
+  (~0.8 s) and a "!" stamp presses in. This plays once per question and then stays. Under Reduce Motion the ring and
+  stamp simply appear.
+- The sidebar no longer nests a Lead. The open project still lists its threads, and the project row shows the
+  needs-you count. On the Tabs side, the Agents half shows a red count and the answer card, as before.
+
+### Cards in the coordinator chat
+
+Cards are entries that the person sees; none of them is sent to the agent.
+
+- **A thread started**: a chip with the thread's label and title. Clicking it opens the thread.
+- **Report**: what a thread reported with `report`.
+- **Needs you · <thread>**: a thread's permission question. Its buttons are Allow once, Always allow in this project,
+  Deny and View thread. Answering in any place (the card, the thread, or the Tabs side's answer card) clears every
+  copy, and the card then says what happened ("Allowed once", "Allowed", "Denied", "No longer asked (its turn
+  ended)").
+  - Only the person answers. The coordinator has no tool that answers, and a message from another agent is never the
+    person's OK: each one carries a line saying so.
+  - "Always allow in this project" picks the agent's own `allow_always` option and remembers the tool kind for this
+    project. The next question of that kind from a thread is answered without asking, with a notice in the thread.
+    The coordinator's own questions are always asked.
+  - These standing answers are listed, and can be taken back, under the project menu's "Things threads may do
+    without asking…" (`aere.menu.project.allowed`).
+- **Plan**: from `propose_threads`. One row per proposed thread, each with Start, plus Start all. Nothing starts until
+  the person presses one. A started row shows its thread label.
+
+### Tools
+
+| Who | Tools |
+| --- | --- |
+| Coordinator | `list_threads`, `read_thread`, `start_thread`, `message_thread`, `read_reports`, `propose_threads` |
+| Thread | `list_threads`, `read_thread`, `message_thread`, `ask_coordinator`, `report` |
+
+- **How the coordinator works**: "Starts threads" (the default) or "Plans first". Under Plans first, `start_thread` is
+  removed from the coordinator's tools, and a call to it is refused with a pointer to `propose_threads`. Nothing else
+  changes: Aere injects no prompt and sets no flag.
+- **Guardrails on agents messaging each other:**
+  - At most 3 messages a minute from one sender.
+  - An exact repeat is dropped.
+  - After 6 messages between threads with nothing from the person, threads may not message again until the person
+    writes. The coordinator itself isn't stopped.
+  - A message to a busy thread waits until its turn ends (at most 5 wait).
+- The `aere-projects` skill was rewritten. It has a routing rule (what goes to a thread, what the coordinator does
+  itself, when to ask the person), a section each for the coordinator and threads, and the limits above.
+
+### Parity
+
+The same chat, cards, tools and skill work for Claude Code, Codex, Antigravity, OpenCode and Copilot. Reopening a
+session needs the agent to support it; otherwise the chat carries on from a summary. The skill goes to each agent's
+own skills folder (Copilot: `~/.copilot/skills/aere-projects`).
+
+### Tests
+
+`AgentPaneE2ETests+ProjectCoordinator.swift`:
+- The coordinator chat: tools, cards, `ask_coordinator`, reports, and the threads panel's open and back.
+- Surviving a simulated relaunch, both reopened and from a summary.
+- The panel's groups, search, and the ink ring (plays once; the Reduce Motion path).
+- Permission answers clearing everywhere, with only the person able to answer, and the standing answers.
+- The plan card's Start and Start all; Plans first removing `start_thread`.
+- The rate limit, the duplicate drop, the 6-exchange stop, and queued messages.
+
+Screenshots are in `docs/screenshots/agents-redesign/pr4/`.

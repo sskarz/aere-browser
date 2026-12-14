@@ -39,6 +39,10 @@ final class AgentPaneController {
     private(set) var chat: AgentPaneChat?
     /// (Project Spaces, step 1) Chats one window holds at most.
     static var maxChats = 8
+    /// (Agents redesign PR 4) The next chat box on a project's page is a thread (its + was pressed), not the coordinator.
+    var threadBoxRequested = false
+    /// (PR 4) Card buttons pressed (tests).
+    var cardActions = 0
     /// (Project Spaces, step 1) Where the next chat works (the picker's "Work in").
     private(set) var nextWorkplace: AgentChatWorkplace = .none
     /// What the picker found out about its folder (a git project, a plain folder, no git).
@@ -396,6 +400,13 @@ final class AgentPaneController {
         pane.workplaceButton.target = self
         pane.workplaceButton.action = #selector(workplacePressed)
         pane.transcript.onOpenLink = { [weak self] url in self?.openLink(url) }
+        // (PR 4) The coordinator chat's header and cards.
+        pane.transcript.onCardAction = { [weak self] card, action in self?.cardAction(card, action) }
+        pane.onCoordinatorMore = { [weak self] view in self?.coordinatorMorePressed(view) }
+        pane.onCoordinatorFolder = { url in
+            if AgentPaneController.testRevealsInFinder { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+        }
+        pane.onCoordinatorMode = { [weak self] view in self?.coordinatorModePressed(view) }
         return pane
     }
 
@@ -626,6 +637,7 @@ final class AgentPaneController {
         } else if chat == nil || chat.map({ $0.isNewChat && ($0.phase == .idle || $0.phase == .starting || $0.phase == .ready) }) == true {
             pane.composer.placeholder = newChatPlaceholder
         }
+        refreshCoordinatorHeader()
         pane.statusLabel.setAccessibilityValue(statusValue)
         pane.offersHistory = chat?.canListSessions ?? false
         pane.sendButton.isEnabled = chat?.phase == .ready || chat?.phase == .resting
@@ -691,12 +703,12 @@ final class AgentPaneController {
                    resumeIsLastChat: Bool = false, workplace: AgentChatWorkplace? = nil,
                    project: AgentProjectStart? = nil, firstMessage: (text: String, from: String?)? = nil,
                    shows: Bool = true, isNewChatBox: Bool = false) -> AgentPaneChat? {
-        // (Review) Never a Lead or a project's thread, or a chat with messages waiting to go. (PR 2 review) A new chat
+        // (Review) Never a coordinator or a project's thread, or a chat with messages waiting to go. (PR 2 review) A new chat
         // box nothing was written in gives way whatever its Space.
         if shows, let current = chat, (current.isDisposableWhenEmpty && current.projectSpaceID == nil) || current.isNewChat {
             closeChat(current, ask: false, reselect: false)
         }
-        // A chat started out of sight (the Lead's start_thread) at the limit: an empty new chat box makes room.
+        // A chat started out of sight (the coordinator's start_thread) at the limit: an empty new chat box makes room.
         if !shows, chats.count >= Self.maxChats, let box = chats.last(where: { $0.isNewChat }) {
             closeChat(box, ask: false, reselect: box === chat)
         }
@@ -706,11 +718,21 @@ final class AgentPaneController {
         }
         // (Project Spaces, step 2) A new chat in a project Space is a thread of the project: it works in the project's
         // folder, or (a git project, unless the picker says "In this folder") its own copy of it.
+        if project == nil, resume == nil, workplace == nil, let current = browser?.openProject, !threadBoxRequested,
+           ProjectSpaces.coordinator(in: current.id) == nil, ProjectChatStore.coordinatorRecord(in: current.id) == nil,
+           let place = ProjectCoordinator.workplace(for: current) {
+            // (PR 4) The project's page is its coordinator chat: the box is the coordinator, with the project's agent.
+            let kind = current.coordinator ?? choice.kind
+            let picked = readyChoices.first { $0.kind == kind } ?? choice
+            return startChat(picked, model: model, workplace: place, project: AgentProjectStart(spaceID: current.id, isCoordinator: true),
+                             firstMessage: firstMessage, shows: shows, isNewChatBox: isNewChatBox)
+        }
         if project == nil, resume == nil, workplace == nil, let current = browser?.openProject {
+            threadBoxRequested = false
             // The copy chip's "In this folder" counts once it knows the folder (while it still looks, the folder's own
             // mode). Only a one-folder project has the chip.
             let picked = workplacePickerIsChecking || pickerProjectSpaceID != current.id || current.singleFolder == nil ? nil : nextWorkplace
-            let start = AgentProjectStart(spaceID: current.id, firstMessage: firstMessage)
+            let start = AgentProjectStart(spaceID: current.id, firstMessage: firstMessage.map { ($0.text, $0.from, nil) })
             pendingStarts += 1
             Task { [weak self] in
                 var (place, notice) = await ProjectSpaces.workplaceSaying(for: current, ownCopy: picked.map { $0.mode != .sameFolder })
@@ -756,11 +778,14 @@ final class AgentPaneController {
         chat.homeWindow = browser
         chat.profileID = browser?.currentSpace.profileID
         if let project {
+            // (PR 4) Every project chat has the project tools: the skill that explains them goes in its agent's skills.
+            let kind = choice.kind
+            Task.detached(priority: .utility) { ProjectSkill.install(for: kind) }
             chat.projectSpaceID = project.spaceID
-            chat.isLead = project.isLead
-            chat.startedByLead = project.startedByLead
+            chat.isCoordinator = project.isCoordinator
+            chat.startedByCoordinator = project.startedByCoordinator
             // (PR 2 review) A thread is numbered when its first message goes (`ProjectSpaces.numberIfNeeded`).
-            if let first = project.firstMessage { chat.deliver(first.text, from: first.from) }
+            if let first = project.firstMessage { chat.deliver(first.text, from: first.from, prefix: first.prefix) }
         } else if let firstMessage {
             chat.deliver(firstMessage.text, from: firstMessage.from)
         }
@@ -871,6 +896,8 @@ final class AgentPaneController {
     /// changed (`ask`: the person is asked about uncommitted changes, else the copy is kept).
     func closeChat(_ chat: AgentPaneChat, ask: Bool, reselect: Bool = true) {
         guard let index = chats.firstIndex(where: { $0 === chat }) else { return }
+        // (PR 4) A project chat's transcript is kept; a thread the person ends is resolved.
+        if ask, chat.projectSpaceID != nil, !chat.isCoordinator { ProjectCoordinator.resolve(chat) } else { ProjectCoordinator.saveNow(chat) }
         chats.remove(at: index)
         chat.onChange = nil
         chat.close()
@@ -1689,7 +1716,7 @@ final class AgentPaneController {
         guard let chat, kind != chat.choice.kind,
               let choice = readyChoices.first(where: { $0.kind == kind }) ?? knownChoices.first(where: { $0.kind == kind && $0.isAvailable })
         else { return }
-        if chat.isNewChat {
+        if chat.isNewChat || chat.isNewCoordinatorBox {
             restartNewChat(with: choice)
         } else {
             switchAgent(of: chat, to: choice)
@@ -1700,8 +1727,16 @@ final class AgentPaneController {
     /// ends (its own copy goes with it) and a new one starts where "Work in" now says. Nothing happens once something
     /// was said.
     func restartNewChat(with choice: AgentPaneAgentChoice? = nil) {
-        guard let current = chat, current.isNewChat, !current.isLead, !current.startedByLead else { return }
+        guard let current = chat, current.isNewChat || current.isNewCoordinatorBox, !current.startedByCoordinator else { return }
         let choice = choice ?? current.choice
+        if current.isCoordinator, let space = current.projectSpaceID {
+            // (PR 4) The coordinator's box with another agent: the project's coordinator agent changes with it.
+            let place = current.workplace
+            closeChat(current, ask: false, reselect: false)
+            AereProjects.edit(space) { $0.coordinator = choice.kind }
+            startChat(choice, workplace: place, project: AgentProjectStart(spaceID: space, isCoordinator: true), isNewChatBox: true)
+            return
+        }
         carriedAttachments = current.attachments.pending.compactMap { file in
             (try? Data(contentsOf: file.fileURL)).map { (data: $0, name: file.name, mimeType: file.mimeType) }
         }
@@ -1772,8 +1807,25 @@ final class AgentPaneController {
                 }
             }
             self.agentSwitches += 1
+            if chat.isCoordinator, let spaceID = chat.projectSpaceID {
+                // (PR 4) One coordinator per project: the new agent carries on with the chat so far shown and the note
+                // as its first message; the earlier coordinator ends.
+                let earlier = ProjectChatStore.stored(chat.entries)
+                let oldKey = chat.projectKey
+                self.closeChat(chat, ask: false, reselect: false)
+                AereProjects.edit(spaceID) { $0.coordinator = choice.kind }
+                let next = self.startChat(choice, workplace: place,
+                                          project: AgentProjectStart(spaceID: spaceID, isCoordinator: true, firstMessage: (note, from, nil)))
+                // (Review) The earlier chat's record goes only once the new one is there (else the project page
+                // carries it on from a summary next time).
+                if let next {
+                    next.restoredEntries = ProjectChatStore.kinds(earlier)
+                    ProjectChatStore.remove(oldKey)
+                }
+                return
+            }
             if let spaceID = chat.projectSpaceID {
-                self.startChat(choice, workplace: place, project: AgentProjectStart(spaceID: spaceID, firstMessage: (note, from)))
+                self.startChat(choice, workplace: place, project: AgentProjectStart(spaceID: spaceID, firstMessage: (note, from, nil)))
             } else {
                 self.startChat(choice, workplace: place, firstMessage: (note, from))
             }

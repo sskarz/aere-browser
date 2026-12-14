@@ -64,7 +64,7 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(controller.projectSide, .agents, "a new project opens on Agents")
         window.layoutIfNeeded()
 
-        // The first screen says what to do: one card, no empty headings, no "Needs you" pill, a quiet Lead link.
+        // The first screen says what to do: one card, no empty headings, no "Needs you" pill.
         let sidebar = controller.rootView.sidebar
         let section = sidebar.projectSection
         XCTAssertFalse(section.isHidden)
@@ -72,7 +72,7 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(section.firstRunCard.isHidden, "the first-run card")
         XCTAssertNotNil(driver.findView(identifier: "aere.project.empty", in: window))
         XCTAssertTrue(section.inboxButton.isHidden, "nothing needs you: no pill")
-        XCTAssertFalse(section.addLeadButton.isHidden, "Add a Lead is a quiet link")
+        XCTAssertNil(driver.findView(identifier: "aere.project.addLead", in: window), "(PR 4) no Lead: the page is the coordinator chat")
         await paneSnapshot(window, "project-front-door-first-run-light")
         await paneSnapshot(window, "project-front-door-first-run-dark")
 

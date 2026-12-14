@@ -77,6 +77,8 @@ extension AgentPaneE2ETests {
                 return "activity: \(activity.isRunning ? "running" : "done") tools=\(activity.tools.count) \(statuses)"
             case .notice(let text, _):
                 return "notice: \(text)"
+            case .card:
+                return "card"
             }
         }
     }
