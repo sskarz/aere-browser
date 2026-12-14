@@ -1,0 +1,131 @@
+//
+//  FolderNamingE2ETests.swift
+//  Aere BrowserE2ETests
+//
+//  (2026-12-14, owner's ask) A folder the person makes opens straight into naming it: the default name is selected in
+//  a box over the row, typing replaces it, Return or a click elsewhere keeps what was typed, nothing typed (or
+//  Escape) keeps the default. Folders Aere makes itself (Tidy Tabs, Live Folders, the workspace API) don't ask.
+//
+
+import AppKit
+import XCTest
+@testable import Aere_Browser
+
+@MainActor
+final class FolderNamingE2ETests: AereE2ETestCase {
+    private var light: [String] { ["-AppleInterfaceStyle", "Light"] }
+
+    private func renameField(in window: NSWindow) -> NSTextField? {
+        driver.findView(identifier: "aere.folderRenameField", in: window) as? NSTextField
+    }
+
+    private func folders(in browser: BrowserWindowController) -> [SidebarItem] {
+        browser.workspace.items.values.filter { $0.kind == .folder && $0.spaceID == browser.currentSpace.id }
+    }
+
+    func testNewFolderButtonOpensIntoNamingIt() async throws {
+        let window = relaunchSession(storageID: nil, arguments: light)
+        let browser = try browser
+        let before = Set(folders(in: browser).map(\.id))
+
+        // The button: a folder, its name in an editable box with all of it selected.
+        XCTAssertTrue(driver.pressElement(identifier: "aere.newFolderButton", in: window))
+        let made = try XCTUnwrap(folders(in: browser).first { !before.contains($0.id) })
+        let field = try XCTUnwrap(renameField(in: window), "The new folder's name is ready to type")
+        XCTAssertEqual(field.stringValue, made.title)
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView, "The field has keyboard focus")
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 0, length: (made.title as NSString).length),
+                       "The default name is selected, so typing replaces it")
+        XCTAssertTrue(window.firstResponder === editor)
+
+        // Typing then Return names it.
+        driver.typeText("Trips", into: field)
+        XCTAssertTrue(driver.performTextCommand(#selector(NSResponder.insertNewline(_:)), in: field))
+        XCTAssertEqual(made.title, "Trips")
+        XCTAssertNil(renameField(in: window), "The box goes once the name is taken")
+        XCTAssertNotNil(driver.findView(identifier: "aere.folderRow.Trips", in: window))
+
+        // Nothing typed, Return: the default stays.
+        XCTAssertTrue(driver.pressElement(identifier: "aere.newFolderButton", in: window))
+        let second = try XCTUnwrap(folders(in: browser).first { !before.contains($0.id) && $0.id != made.id })
+        let defaultName = second.title
+        let field2 = try XCTUnwrap(renameField(in: window))
+        XCTAssertTrue(driver.performTextCommand(#selector(NSResponder.insertNewline(_:)), in: field2))
+        XCTAssertEqual(second.title, defaultName)
+        XCTAssertNil(renameField(in: window))
+
+        // Escape after typing: the default stays.
+        XCTAssertTrue(driver.pressElement(identifier: "aere.newFolderButton", in: window))
+        let third = try XCTUnwrap(folders(in: browser).first { !before.contains($0.id) && ![made.id, second.id].contains($0.id) })
+        let thirdDefault = third.title
+        let field3 = try XCTUnwrap(renameField(in: window))
+        driver.typeText("Never mind", into: field3)
+        XCTAssertTrue(driver.performTextCommand(#selector(NSResponder.cancelOperation(_:)), in: field3))
+        XCTAssertEqual(third.title, thirdDefault)
+        XCTAssertNil(renameField(in: window))
+
+        // Blank or invisible text keeps the default too (never an empty name).
+        XCTAssertTrue(driver.pressElement(identifier: "aere.newFolderButton", in: window))
+        let fourth = try XCTUnwrap(folders(in: browser).first {
+            !before.contains($0.id) && ![made.id, second.id, third.id].contains($0.id)
+        })
+        let fourthDefault = fourth.title
+        let field4 = try XCTUnwrap(renameField(in: window))
+        driver.typeText("   \u{200B}", into: field4)
+        XCTAssertTrue(driver.performTextCommand(#selector(NSResponder.insertNewline(_:)), in: field4))
+        XCTAssertEqual(fourth.title, fourthDefault)
+    }
+
+    func testClickingElsewhereKeepsWhatWasTyped() async throws {
+        let window = relaunchSession(storageID: nil, arguments: light)
+        let browser = try browser
+        let tab = try await openTabAndWait(fixtureURL("/page-a"))
+        browser.workspace.pin(tab.id)
+
+        try chooseMenuItem("aere.menu.newFolder", for: .item(tab.id), in: browser)
+        let folder = try XCTUnwrap(folders(in: browser).first)
+        XCTAssertEqual(browser.workspace.items[tab.id]?.parentID, folder.id, "New Folder with Tab still holds the tab")
+        let field = try XCTUnwrap(renameField(in: window), "New Folder with Tab opens into naming it too")
+        driver.typeText("Reading", into: field)
+        // The field loses focus (a click on the page, the toolbar, another row): what was typed is kept.
+        window.makeFirstResponder(nil)
+        XCTAssertEqual(folder.title, "Reading")
+        XCTAssertNil(renameField(in: window))
+    }
+
+    func testNewFolderInsideACollapsedFolderShowsTheRowToName() async throws {
+        let window = relaunchSession(storageID: nil, arguments: light)
+        let browser = try browser
+        let outer = browser.workspace.newFolder(in: browser.currentSpace, name: "Outer")
+        XCTAssertNil(renameField(in: window), "Folders made through the workspace (imports, Live Folders) don't ask")
+        browser.workspace.setFolderExpanded(outer.id, false)
+
+        try chooseMenuItem("aere.menu.newSubfolder", for: .item(outer.id), in: browser)
+        let inner = try XCTUnwrap(folders(in: browser).first { $0.parentID == outer.id })
+        XCTAssertTrue(outer.isExpanded, "The parent opens so the new row can be named")
+        let field = try XCTUnwrap(renameField(in: window))
+        driver.typeText("Inner", into: field)
+        XCTAssertTrue(driver.performTextCommand(#selector(NSResponder.insertNewline(_:)), in: field))
+        XCTAssertEqual(inner.title, "Inner")
+
+        // A name over the limit is refused and the folder keeps the one it had.
+        try chooseMenuItem("aere.menu.newSubfolder", for: .item(outer.id), in: browser)
+        let another = try XCTUnwrap(folders(in: browser).first { $0.parentID == outer.id && $0.id != inner.id })
+        let defaultName = another.title
+        let field2 = try XCTUnwrap(renameField(in: window))
+        driver.typeText(String(repeating: "x", count: Workspace.maxNameLength + 1), into: field2)
+        XCTAssertTrue(driver.performTextCommand(#selector(NSResponder.insertNewline(_:)), in: field2))
+        XCTAssertEqual(another.title, defaultName)
+    }
+
+    func testNewFolderWhileTheSidebarIsHiddenBringsItOut() async throws {
+        let window = relaunchSession(storageID: nil, arguments: light)
+        let browser = try browser
+        let tab = try await openTabAndWait(fixtureURL("/page-a"))
+        browser.rootView.setSidebarCollapsed(true, animated: false)
+        XCTAssertTrue(browser.isSidebarCollapsed)
+        try chooseMenuItem("aere.menu.newFolder", for: .item(tab.id), in: browser)
+        XCTAssertFalse(browser.isSidebarCollapsed, "The row to name has to be seen")
+        XCTAssertNotNil(renameField(in: window))
+    }
+}

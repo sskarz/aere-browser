@@ -394,14 +394,6 @@ final class VideoOnlyPresentation {
         claim.completion?(.failure(.cancelled))
     }
 
-    /// (Media controls 2026-12-13, #1901) The person asked for Apple's PiP window for this web view's video: a
-    /// presentation that arrives now is theirs, not a late one for a withdrawn miniplayer claim, so it must not be
-    /// swallowed. Clears the late-claim window when no other web view is waiting on it.
-    func allowSystemPresentation(from webView: WKWebView) {
-        lateClaimWebViews.remove(webView)
-        if lateClaimWebViews.count == 0 { lateClaimDeadline = 0 }
-    }
-
     private func expectLatePresentation(from webView: WKWebView?) {
         lateClaimDeadline = ProcessInfo.processInfo.systemUptime + Self.lateClaimWindow
         if let webView { lateClaimWebViews.add(webView) }

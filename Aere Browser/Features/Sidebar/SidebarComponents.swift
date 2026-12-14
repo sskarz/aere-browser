@@ -1007,7 +1007,7 @@ final class SpaceDotButton: ScribbleDrawnButton {
 // MARK: - Folder row
 
 /// A folder in the Pinned section: disclosure chevron + folder glyph + name. Value "expanded"/"collapsed".
-final class FolderRowView: ScribbleDrawnView, SidebarDraggable {
+final class FolderRowView: ScribbleDrawnView, SidebarDraggable, NSTextFieldDelegate {
     let itemID: UUID
     var dragItemID: UUID { itemID }
     var onToggle: (() -> Void)?
@@ -1045,7 +1045,7 @@ final class FolderRowView: ScribbleDrawnView, SidebarDraggable {
 
     func configure(name: String, isExpanded: Bool, depth: Int, live: LiveFolderStatus? = nil, detail: String? = nil) {
         detailLabel.stringValue = detail ?? ""
-        detailLabel.isHidden = detail == nil
+        detailLabel.isHidden = detail == nil || isRenaming
         setAccessibilityHelp(detail)
         if name != self.name {
             self.name = name
@@ -1096,10 +1096,100 @@ final class FolderRowView: ScribbleDrawnView, SidebarDraggable {
         }
         titleLabel.frame = NSRect(x: 50 + indent, y: (bounds.height - labelHeight) / 2 - 1,
                                   width: titleWidth, height: labelHeight)
+        if let renameBox {
+            let height: CGFloat = 26
+            renameBox.frame = NSRect(x: 42 + indent, y: (bounds.height - AereTheme.compactShadowOffset - height) / 2,
+                                     width: max(60, bounds.width - 48 - indent), height: height)
+        }
+    }
+
+    // MARK: Inline rename (2026-12-14)
+
+    /// The name being typed, in a paper box over the row's title (a folder the person just made, or Rename Folder).
+    private var renameBox: ScribbleFieldBox?
+    private var renameDone: ((String?) -> Void)?
+    private var renameClickMonitor: Any?
+    var isRenaming: Bool { renameBox != nil }
+
+    /// Puts the name in an editable box with all of it selected, so typing replaces it. Return or a click anywhere else
+    /// keeps what was typed (nothing typed: the name stays); Escape keeps the name. `done` gets the typed text, or nil
+    /// for Escape.
+    func beginInlineRename(_ done: @escaping (String?) -> Void) {
+        guard renameBox == nil, let window else { return }
+        let box = ScribbleFieldBox(identifier: "aere.folderRenameField", placeholder: "Folder name")
+        box.field.font = AereTheme.nsBodyFont(size: 13, weight: .medium)
+        box.field.stringValue = name
+        box.field.delegate = self
+        renameBox = box
+        renameDone = done
+        addSubview(box)
+        titleLabel.isHidden = true
+        detailLabel.isHidden = true
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+        window.makeFirstResponder(box.field)
+        box.field.currentEditor()?.selectAll(nil)
+        // A press anywhere outside the box (another row, the page, the toolbar) ends the rename keeping the text;
+        // sidebar rows don't take first responder, so the field wouldn't notice on its own.
+        renameClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
+            MainActor.assumeIsolated {
+                guard let self, let field = self.renameBox?.field else { return }
+                let inside = event.window === field.window
+                    && field.bounds.contains(field.convert(event.locationInWindow, from: nil))
+                if !inside { self.endInlineRename(commit: true) }
+            }
+            return event
+        }
+    }
+
+    /// Ends the rename (no-op when none is running): `commit` hands the typed text on, otherwise nil.
+    func endInlineRename(commit: Bool) {
+        guard let box = renameBox else { return }
+        let text = box.field.stringValue
+        renameBox = nil
+        let done = renameDone
+        renameDone = nil
+        if let monitor = renameClickMonitor {
+            NSEvent.removeMonitor(monitor)
+            renameClickMonitor = nil
+        }
+        box.field.delegate = nil
+        if let editor = box.field.currentEditor(), window?.firstResponder === editor { window?.makeFirstResponder(nil) }
+        box.removeFromSuperview()
+        titleLabel.isHidden = false
+        detailLabel.isHidden = detailLabel.stringValue.isEmpty
+        needsLayout = true
+        done?(commit ? text : nil)
+    }
+
+    func controlTextDidEndEditing(_ obj: Notification) { endInlineRename(commit: true) }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        switch commandSelector {
+        case #selector(NSResponder.cancelOperation(_:)):
+            endInlineRename(commit: false)
+            return true
+        case #selector(NSResponder.insertNewline(_:)):
+            endInlineRename(commit: true)
+            return true
+        default:
+            return false
+        }
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        // The row leaves the sidebar (a Space switch, the folder deleted): what was typed so far is kept.
+        if newWindow == nil { endInlineRename(commit: true) }
+        super.viewWillMove(toWindow: newWindow)
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else { return nil }
+        // While renaming, clicks in the box go to the text (to move the caret or select).
+        if let box = renameBox, hit === box || hit.isDescendant(of: box) { return hit }
+        return self
+    }
     // (M9) Toggle on release unless the press became a drag.
     override func mouseDown(with event: NSEvent) {
         if isVirtual { return }

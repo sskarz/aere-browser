@@ -305,7 +305,8 @@ final class AutoPictureInPicture {
         miniplayer.forget(id)
     }
 
-    /// Manual PiP / miniplayer toggle invoked from the sidebar mini-player button.
+    /// Manual PiP / miniplayer toggle invoked from the media card's Picture in Picture button (2026-12-14: Aere's own
+    /// miniplayer, or WebKit's native picture in picture when `useNativePiP` is set; #1901's Apple-window route is gone).
     func enterManual(itemID: UUID, workspace: Workspace, completion: ((String) -> Void)? = nil) {
         guard let tab = workspace.items[itemID]?.tab as? WebKitTab else {
             completion?("error:none")
@@ -330,51 +331,6 @@ final class AutoPictureInPicture {
                 }
             )
         }
-    }
-
-    /// Items whose card PiP request is still running (hand-over from the miniplayer, then the page's answer).
-    private var systemPictureInPictureInFlight: Set<UUID> = []
-
-    /// (Media controls 2026-12-13, #1901) Apple's own picture-in-picture window for `itemID`'s video (the media card's
-    /// Picture in Picture button), whatever `useNativePiP` says. If the miniplayer is showing that video it hands it
-    /// over first: its presentation (WebKit's picture-in-picture mode, routed into our panel) ends keeping the video
-    /// playing, and the request goes out once WebKit has put the video back inline (a request made while the old
-    /// presentation is still ending is dropped). The answer is the page's ("ok", "no-video", "error:<name>"). Under
-    /// the test host the request is the dry run (#241).
-    func enterSystemPictureInPicture(itemID: UUID, workspace: Workspace, completion: ((String) -> Void)? = nil) {
-        guard let tab = workspace.items[itemID]?.tab as? WebKitTab, tab.webView != nil else {
-            completion?("error:none")
-            return
-        }
-        if systemPictureInPictureInFlight.contains(itemID) { return }  // a second press during the hand-over
-        systemPictureInPictureInFlight.insert(itemID)
-        let finish: (String) -> Void = { [weak self] result in
-            self?.systemPictureInPictureInFlight.remove(itemID)
-            completion?(result)
-        }
-        let request = { [weak tab] in
-            guard let tab, !tab.isClosed else {
-                finish("error:none")
-                return
-            }
-            // A presentation for this request is the person's, not a late one for the miniplayer (#1901).
-            if let webView = tab.webView { VideoOnlyPresentation.shared.allowSystemPresentation(from: webView) }
-            let script = Self.recordsInsteadOfPresenting ? "return await window.__aereMedia.enterPiP(true);"
-                : "return await window.__aereMedia.enterPiP();"
-            tab.callInAereWorld(script) { result in
-                finish(result as? String ?? "error:none")
-            }
-        }
-        guard miniplayer.activeOrPendingItemID == itemID || miniplayer.ownsPictureInPicture(of: tab) else {
-            request()
-            return
-        }
-        // The person chose Apple's window: the miniplayer lets go, and a later switch doesn't count as ours to close.
-        poppedOut.remove(itemID)
-        closeWhenAnswered.remove(itemID)
-        retryAfterOwnClose.remove(itemID)
-        stopWatchingPagePictureInPicture(itemID)
-        miniplayer.handOff(tab: tab) { request() }
     }
 
     func exitManual(itemID: UUID, workspace: Workspace) {
