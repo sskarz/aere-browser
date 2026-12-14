@@ -73,7 +73,10 @@ final class AgentPaneUserRow: AgentPaneRowView {
     private func apply() {
         guard case .user(let message, let names) = entry.kind else { return }
         // (PR 97 review) Exactly the text the agent got (an agent's message starts with Aere's "From …" line).
-        text.stringValue = AgentPaneChat.sentText(message, from: entry.from)
+        // (Play-test) Aere's thread updates show short: which threads, how they ended (the coordinator got the
+        // outcomes, fenced; the person has the ended cards for those).
+        text.stringValue = entry.from == AgentPaneChat.aereNoteSource ? ProjectInbox.shownNote(message)
+            : AgentPaneChat.sentText(message, from: entry.from)
         // (Project Spaces, step 3) Who sent it, under the bubble, when the bubble doesn't already start with it.
         let fromLine = AgentPaneChat.isAgentSource(entry.from) ? nil : entry.from.map { "From \($0)" }
         context.stringValue = [fromLine, names.map { "with \($0)" }].compactMap { $0 }.joined(separator: " · ")

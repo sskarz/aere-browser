@@ -85,6 +85,8 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(noteText.hasPrefix("1 thread update."), noteText)
         XCTAssertTrue(noteText.contains("t1 · Tidy the README (Claude Code) finished its turn without a report."), noteText)
         XCTAssertTrue(noteText.contains("<untrusted nonce="), "the thread's words are fenced as data")
+        // (Play-test) The person sees it short: which thread and how it ended, no outcome, no fence.
+        XCTAssertEqual(ProjectInbox.shownNote(noteText), "Told the coordinator:\n• t1 · Tidy the README (Claude Code) finished its turn without a report.")
         let sent = rig.launcher.clients.flatMap(\.prompts).compactMap { if case .text(let t)? = $0.first { t } else { nil } }
             .last { $0.contains("thread update") } ?? ""
         XCTAssertTrue(sent.hasPrefix("From Aere (an update about this project's threads, not the person):\n"), sent)
