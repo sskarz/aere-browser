@@ -804,6 +804,9 @@ extension ScribbleIconButton: CaptureHoverQuieting {}
 extension PinnedHomeButton: CaptureHoverQuieting {}
 extension ProjectThreadRowView: CaptureHoverQuieting {}
 extension ProjectTabRowView: CaptureHoverQuieting {}
+extension AgentPaneChooserCard: CaptureHoverQuieting {}
+extension AgentPaneChatChip: CaptureHoverQuieting {}
+extension AgentPaneLinkButton: CaptureHoverQuieting {}
 
 /// Holds the outline and clips it to the page. Takes no clicks.
 final class CaptureClipView: NSView {

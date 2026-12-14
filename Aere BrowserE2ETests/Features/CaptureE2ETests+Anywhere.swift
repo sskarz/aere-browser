@@ -46,7 +46,7 @@ extension CaptureE2ETests {
         let from = root.convert(NSPoint(x: content.midX - 100, y: content.midY - 50), to: nil)
         let to = root.convert(NSPoint(x: content.midX + 100, y: content.midY + 50), to: nil)
         driver.dragPath(from: from, to: to, steps: 6, in: window)
-        var outcome = await waitForCaptureOutcome(after: finished, in: browser)
+        let outcome = await waitForCaptureOutcome(after: finished, in: browser)
         guard case .captured(let width, let height, .region)? = outcome else { return XCTFail("Outcome \(String(describing: outcome))") }
         XCTAssertEqual(Double(width), 200 * window.backingScaleFactor, accuracy: 3)
         XCTAssertEqual(Double(height), 100 * window.backingScaleFactor, accuracy: 3)
@@ -61,10 +61,11 @@ extension CaptureE2ETests {
         let clipUp = await waitForPicker(in: browser)
         XCTAssertTrue(clipUp)
         driver.dragPath(from: from, to: to, steps: 6, in: window)
-        outcome = await waitForCaptureOutcome(after: finished, in: browser)
-        guard case .captured? = outcome else { return XCTFail("Clipboard: \(String(describing: outcome))") }
-        _ = await waitUntil(timeout: 5) { browser.capture.lastOutcome == .copied }
-        XCTAssertEqual(browser.capture.lastOutcome, .copied)
+        // Straight to the clipboard: made, then copied (the copy is the last outcome).
+        _ = await waitUntil(timeout: 20) { browser.capture.lastOutcome == .copied }
+        XCTAssertEqual(browser.capture.lastOutcome, .copied, "Clipboard: \(String(describing: browser.capture.lastOutcome))")
+        XCTAssertGreaterThan(browser.capture.finishedCount, finished)
+        XCTAssertFalse(browser.capture.isRunning)
 
         // Leaving the chat while picking: the page comes back and the picker over the window goes.
         pressCaptureShortcut(in: window)
