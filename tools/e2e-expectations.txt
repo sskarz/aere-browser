@@ -52,3 +52,5 @@ ListenToPageE2ETests/testQAReaderCardOnAnotherTabReopenAndPlayerFollowsTheCard |
 [nightly]
 
 [ultrawide]
+AgentSettingsE2ETests/testDeletingProfileRemovesItsAgentAccounts | 2026-12-14 | 2027-01-15 | profileWasDeleted hook was nil in a 2-worker full run (another test on the worker cleared it?); passes alone
+ContentBlockingE2ETests/testRealScaleStalePlanCacheFallsBackToFullConversion | 2026-12-14 | 2027-01-15 | cached plan counters 0 vs 1 in a 2-worker full run; passes alone
