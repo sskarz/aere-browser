@@ -259,6 +259,29 @@ extension AgentPaneE2ETests {
         XCTAssertNil(cleared[space.id])
     }
 
+    /// (Nightly review B7) A project Space whose threads worked right in its folder ("In this folder" picked last) moves
+    /// over with its git folder in place, not as own copies.
+    func testAProjectSpaceThatWorkedInItsFolderKeepsThatMode() async throws {
+        _ = paneRig()
+        let folder = try makeGitProject("moved-in-place")
+        let (controller, _) = try paneWindow()
+        _ = projectsCleanup(controller)
+        let store = try XCTUnwrap(controller.workspace.store)
+        let oldMode = AereSettings.shared.defaults.string(forKey: AgentWorkplaceMemory.modeKey)
+        addTeardownBlock {
+            MainActor.assumeIsolated { AereSettings.shared.defaults.set(oldMode, forKey: AgentWorkplaceMemory.modeKey) }
+        }
+        AereSettings.shared.defaults.set(AgentChatWorkplace.Mode.sameFolder.rawValue, forKey: AgentWorkplaceMemory.modeKey)
+        let space = try controller.workspace.createSpace(name: controller.workspace.uniqueSpaceName("In place"), theme: .green,
+                                                         profileID: controller.currentSpace.profileID)
+        addTeardownBlock { MainActor.assumeIsolated { paneRemoveProject(controller, space.id) } }
+        store.setSpaceProjectFolder(spaceID: space.id, path: folder.path)
+        await AereProjects.migrate(controller.workspace)
+        let project = try XCTUnwrap(AereProjects.project(space.id))
+        XCTAssertEqual(project.folders, [AereProject.Folder(path: folder.path, mode: .inPlace, isGit: true)],
+                       "the mode the Space used is kept")
+    }
+
     // MARK: Several folders
 
     func testAThreadOfATwoFolderProjectWorksInAWorkbench() async throws {
