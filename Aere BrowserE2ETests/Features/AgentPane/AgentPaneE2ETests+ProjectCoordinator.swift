@@ -269,8 +269,10 @@ extension AgentPaneE2ETests {
         let threadKey = thread.projectKey
         let shownBefore = coordinator.entries.map(\.kind)
 
-        // Aere quits: the chats end (their transcripts are saved), and the next launch reads them back from disk.
-        panes.endAllChats()
+        // Aere quits: the pane closes and its chats end (their transcripts are saved), and the next launch reads them
+        // back from disk. (Closed, as on a real quit: an open pane with no chat starts one by itself, which here would
+        // reopen the coordinator from the old record while the test is still changing it.)
+        panes.close(animated: false)
         await ProjectChatStore.flush()
         ProjectChatStore.loadNow()
         ProjectSpaces.resetForTests()
@@ -303,7 +305,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(woken.entries.contains { if case .user(let text, _) = $0.kind { text == "Tidy the CSS" } else { false } })
 
         // A session the agent no longer has: the history shows, and the agent carries on from a summary.
-        panes.endAllChats()
+        panes.close(animated: false)
         await ProjectChatStore.flush()
         ProjectChatStore.loadNow()
         ProjectSpaces.resetForTests()
