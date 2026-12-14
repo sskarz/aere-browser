@@ -178,8 +178,14 @@ cmd_start() {
     || print -u2 "pt: warning: $app is not in a temporary folder; it may offer to connect agents to itself"
   if alive "$(session_pid)"; then die "already running (pid $(session_pid)); pt stop first, or pt restart"; fi
 
-  (( with_e2e )) || wait_for_e2e "$wait"
-  take_lock "$wait"
+  # Lock, then look again: tools/e2e.sh takes its slot lock and then looks for ours, so whichever of the two comes
+  # second always sees the other (no overlap when both start in the same second).
+  while :; do
+    (( with_e2e )) || wait_for_e2e "$wait"
+    [[ -n "${PT_KEEP_LOCK:-}" ]] || take_lock "$wait"
+    (( with_e2e )) || (( $(live_e2e_runs) == 0 )) && break
+    free_lock
+  done
   own_dir "$BASE"; own_dir "$SESSION"
   (( keep )) || wipe_data
   mkdir -p "$SESSION/shots" "$SESSION/Downloads"
@@ -224,7 +230,7 @@ cmd_stop() {
   # The pointer goes back to the top-left corner (Miniplayer E2E tests fail with it parked bottom-right).
   tool park >/dev/null 2>&1
   (( keep )) || wipe_data
-  free_lock
+  [[ -n "${PT_KEEP_LOCK:-}" ]] || free_lock
   print "==> Play-test app stopped$([[ $keep == 1 ]] && print " (data kept)" || print ", data wiped")"
 }
 
@@ -272,6 +278,8 @@ case "$cmd" in
   stop) cmd_stop "$@" ;;
   restart)
     m="$(session_mode)"
+    # The input lock stays held across the relaunch, so an E2E run can't start in between.
+    export PT_KEEP_LOCK=1
     cmd_stop --keep && if [[ "$m" == test ]]; then cmd_start --keep --test "$@"; else cmd_start --keep "$@"; fi ;;
   status) cmd_status ;;
   shot) cmd_shot "$@" ;;
