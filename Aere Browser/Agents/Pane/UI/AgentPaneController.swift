@@ -523,8 +523,8 @@ final class AgentPaneController {
     }
 
     private func loadChoices() {
-        // (PR 2 review) A fresh look offers every agent again (a signed-out one may have been signed in meanwhile).
-        AgentPaneSignInMemory.clear()
+        // (Nightly review) A signed-out agent stays left out until Settings ▸ AI Agents opens (`AgentPaneSignInMemory`):
+        // forgetting it here made New Chat start, and fail, the same signed-out agent used last again.
         choicesGeneration += 1
         let generation = choicesGeneration
         if let override = AgentPaneServices.testChoicesOverride {
@@ -537,17 +537,15 @@ final class AgentPaneController {
         }
         Task { [weak self] in
             let list = await launcher.choices()
-            // (2026-12-13, agent lists) The roster's states (the connector's too), so the rows say what Settings says.
-            let listings = await AereAgentRoster.load(choices: list)
+            // (Nightly review) Nothing else is read first (the connector's config files): the new chat box starts sooner.
             guard let self, self.choicesGeneration == generation else { return }
-            AereAgentRoster.lastSeen = listings
-            self.applyChoices(list, listings: listings)
+            self.applyChoices(list)
         }
     }
 
     /// (Agents redesign PR 2) What detection found: the agent chip's menu lists the ready agents; with no chat on screen,
     /// a new one starts with the default agent (or the box says no agent is ready).
-    private func applyChoices(_ list: [AgentPaneAgentChoice], listings: [AereAgentListing]? = nil) {
+    private func applyChoices(_ list: [AgentPaneAgentChoice]) {
         guard let pane = view else { return }
         knownChoices = list
         choicesLoaded = true
@@ -701,6 +699,7 @@ final class AgentPaneController {
             closeChat(box, ask: false, reselect: box === chat)
         }
         guard chats.count < Self.maxChats else {
+            if isNewChatBox { dropCarriedAttachments() }
             browser?.rootView.pageNotice.show("A window holds \(Self.maxChats) chats at most. Close one to start another.", kind: .problem)
             return nil
         }
@@ -719,8 +718,13 @@ final class AgentPaneController {
                     notice = nil
                 }
                 self?.pendingStarts -= 1
-                guard let self, self.mayStillStart(isNewChatBox: isNewChatBox) else { return }
-                if self.startChat(choice, model: model, workplace: place, project: start, shows: shows) != nil, let notice {
+                guard let self else { return }
+                guard self.mayStillStart(isNewChatBox: isNewChatBox) else {
+                    if isNewChatBox { self.dropCarriedAttachments() }
+                    return
+                }
+                if self.startChat(choice, model: model, workplace: place, project: start, shows: shows,
+                                  isNewChatBox: isNewChatBox) != nil, let notice {
                     self.browser?.rootView.pageNotice.show(notice, kind: .info)
                 }
             }
@@ -738,20 +742,24 @@ final class AgentPaneController {
                 let kind = await AgentWorktrees.kind(of: folder)
                 guard let self else { return }
                 self.pendingStarts -= 1
-                guard self.mayStillStart(isNewChatBox: isNewChatBox) else { return }
+                guard self.mayStillStart(isNewChatBox: isNewChatBox) else {
+                    if isNewChatBox { self.dropCarriedAttachments() }
+                    return
+                }
                 var place = AgentChatWorkplace.sameFolder(folder)
                 if case .project(let root) = kind, wanted == .ownCopy { place = .ownCopy(of: root) }
-                self.startChat(choice, model: model, workplace: place, project: project, firstMessage: firstMessage, shows: shows)
+                self.startChat(choice, model: model, workplace: place, project: project, firstMessage: firstMessage, shows: shows,
+                               isNewChatBox: isNewChatBox)
             }
             return nil
         }
         let place = workplace ?? (resume != nil ? Self.workplace(forResumedFolder: resume?.cwd) : nextWorkplace)
         let chat = AgentPaneChat(choice: choice, model: model ?? choice.models.first, resume: resume,
                                  resumeIsLastChat: resumeIsLastChat, workplace: place)
-        if isNewChatBox, !carriedAttachments.isEmpty {
-            // (PR 2 review) Files added to the box before it started again come along.
-            for file in carriedAttachments { _ = try? chat.attachments.add(data: file.data, name: file.name, mimeType: file.mimeType) }
-            carriedAttachments = []
+        if isNewChatBox, let carried = carriedAttachments {
+            // (PR 2 review) Files added to the box before it started again come along (moved, never read again).
+            chat.attachments.adopt(carried)
+            carriedAttachments = nil
         }
         chat.homeWindow = browser
         chat.profileID = browser?.currentSpace.profileID
@@ -901,6 +909,7 @@ final class AgentPaneController {
 
     /// Ends every chat of this window (the window closes, the pane closes, Agents are switched off).
     func endAllChats() {
+        dropCarriedAttachments()
         for chat in chats.reversed() { closeChat(chat, ask: false, reselect: false) }
         statusTimer?.invalidate()
         statusTimer = nil
@@ -1531,7 +1540,6 @@ final class AgentPaneController {
         if let permission = chat?.permissionOption {
             card.permissionButton.isHidden = false
             card.permissionButton.title = Self.shortName(permission.currentName)
-            card.permissionButton.compactTitle = Self.shortName(permission.currentName).components(separatedBy: " ").first
             card.permissionButton.setAccessibilityValue(permission.currentValue)
             card.permissionButton.isBusy = chat?.changingOption == permission.id
         } else {
@@ -1543,7 +1551,6 @@ final class AgentPaneController {
         } else {
             card.optionsButton.isHidden = false
             card.optionsButton.title = others.prefix(2).map { Self.optionSummary($0) }.joined(separator: " · ")
-            card.optionsButton.compactTitle = others.prefix(2).map { Self.shortName($0.currentName).lowercased() }.joined(separator: " · ")
             card.optionsButton.setAccessibilityValue(others.map { "\($0.id)=\($0.currentValue)" }.joined(separator: ","))
             card.optionsButton.isBusy = others.contains { chat?.changingOption == $0.id }
         }
@@ -1702,9 +1709,8 @@ final class AgentPaneController {
     func restartNewChat(with choice: AgentPaneAgentChoice? = nil) {
         guard let current = chat, current.isNewChat, !current.isLead, !current.startedByLead else { return }
         let choice = choice ?? current.choice
-        carriedAttachments = current.attachments.pending.compactMap { file in
-            (try? Data(contentsOf: file.fileURL)).map { (data: $0, name: file.name, mimeType: file.mimeType) }
-        }
+        dropCarriedAttachments()
+        carriedAttachments = current.attachments.handOverPending()
         closeChat(current, ask: false, reselect: false)
         startChat(choice, isNewChatBox: true)
     }
@@ -1726,7 +1732,13 @@ final class AgentPaneController {
     }
 
     /// Files of a new chat box that is starting again, for the box that replaces it.
-    private var carriedAttachments: [(data: Data, name: String, mimeType: String)] = []
+    private var carriedAttachments: AgentPaneCarriedFiles?
+
+    /// (Nightly review) The box that would take the carried files won't start: they go, never to another chat.
+    private func dropCarriedAttachments() {
+        carriedAttachments?.discard()
+        carriedAttachments = nil
+    }
 
     /// Chats continued with another agent (tests).
     private(set) var agentSwitches = 0
@@ -1869,7 +1881,7 @@ final class AgentPaneController {
     /// Opens Settings ▸ AI Agents (the no-agent line, a signed-out agent's notice, a project's first-run card).
     static func openAgentSettings() {
         settingsOpens += 1
-        AgentPaneSignInMemory.clear()
+        AgentPaneSignInMemory.offerAgain()
         if let testOpensSettings { return testOpensSettings() }
         AereAppController.shared.showSettings().tabsView.select("agents", animated: false)
     }

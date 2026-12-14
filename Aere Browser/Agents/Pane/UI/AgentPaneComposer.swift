@@ -228,11 +228,7 @@ final class AgentPanePillButton: ScribbleDrawnButton {
     override var title: String { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
 
     private var labelFont: NSFont { AereTheme.nsBodyFont(size: 11.5, weight: .semibold) }
-    /// A shorter label for a tight bar ("high" for "Think: high"); used when `usesCompact`.
-    var compactTitle: String? { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
-    var usesCompact = false { didSet { if usesCompact != oldValue { invalidateIntrinsicContentSize(); needsDisplay = true } } }
-    private var label: String { usesCompact ? (compactTitle ?? title) : title }
-    private var shown: String { isBusy ? "\(label)…" : label }
+    private var shown: String { isBusy ? "\(title)…" : title }
 
     override var intrinsicContentSize: NSSize {
         let w = ceil((shown as NSString).size(withAttributes: [.font: labelFont]).width)

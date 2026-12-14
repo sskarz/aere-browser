@@ -47,6 +47,10 @@
 //  moved under "More" (`AgentsAutoConnectSection`); the Copilot "can't connect for browsing" line is gone. The accessibility
 //  values are unchanged (the roster's state), so the Agent pane and Settings still agree on every agent.
 //
+//  (Nightly review, 2026-12-14) An agent the Agent pane found signed out says "Signed out · sign in to use it" (value
+//  `signedOut`) and its button (`aere.settings.agents.connect.<agent>`) reads "Sign in…": it opens the agent's own
+//  sign-in in Terminal (`AgentPaneLaunching.openSignIn`), or says how to sign in when that's the person's own copy.
+//
 
 import AppKit
 import Foundation
@@ -173,7 +177,8 @@ final class AgentsConnectSection: AgentsSectionView {
 
     override func refresh() {
         guard agentsOn, window != nil, hasConnector else { render(); return }
-        if let loadedAt, Date().timeIntervalSince(loadedAt) < AgentsLayout.staleAfter { return }
+        // (Nightly review) Read recently: still draw again, for an agent the pane has just seen signed out.
+        if let loadedAt, Date().timeIntervalSince(loadedAt) < AgentsLayout.staleAfter { render(); return }
         reload()
     }
 
@@ -184,7 +189,7 @@ final class AgentsConnectSection: AgentsSectionView {
     private func reload() {
         loadedAt = Date()
         // (Agents redesign PR 2) This is where people sign agents in: the agent menu offers every ready agent again.
-        AgentPaneSignInMemory.clear()
+        AgentPaneSignInMemory.offerAgain()
         isLoading = true
         loadGeneration += 1
         let mine = loadGeneration
@@ -320,7 +325,31 @@ final class AgentsConnectSection: AgentsSectionView {
                 startChatSetup(agent)
             }
         case .connect?: connect(agent)
+        case .signIn?: signIn(agent)
         case nil: return
+        }
+    }
+
+    /// (Nightly review) "Sign in…" on an agent the Agent pane found signed out: its own sign-in opens in Terminal (what
+    /// the pane did before the redesign), or, for the person's own copy, a line says how to sign in. The pane offers
+    /// the agent again either way.
+    private func signIn(_ agent: AereAgent) {
+        guard agentsOn, working == nil else { return }
+        AgentPaneSignInMemory.set(agent.paneKind, needsSignIn: false)
+        let opened = AgentPaneServices.launcher?.openSignIn(agent.paneKind) ?? false
+        setMessage(opened ? "Sign in to \(agent.displayName) in the Terminal window that opened, then start a new chat."
+                          : Self.signInByHand(agent))
+        render()
+    }
+
+    /// How to sign in when Aere has nothing to open (the person's own copy of the agent).
+    static func signInByHand(_ agent: AereAgent) -> String {
+        switch agent {
+        case .codex: return "Sign in with ChatGPT below, then start a new chat."
+        case .claudeCode: return "Open Terminal, type claude and sign in there, then start a new chat."
+        case .copilot: return "Open Terminal, type copilot and sign in there, then start a new chat."
+        case .antigravity: return "Open Terminal, type agy login and sign in there, then start a new chat."
+        case .opencode: return "Open Terminal, type opencode auth login and sign in there, then start a new chat."
         }
     }
 
@@ -418,7 +447,7 @@ final class AgentsConnectSection: AgentsSectionView {
 
     // MARK: Drawing
 
-    enum RowButton { case connect, setUp }
+    enum RowButton { case connect, setUp, signIn }
 
     /// The words and accessibility value of a row's status, and its button. The words are the roster's
     /// (`AereAgentState.line`), the same the Agent pane shows, except while this page is working on the agent.
@@ -445,6 +474,10 @@ final class AgentsConnectSection: AgentsSectionView {
             // Here but not connected: Connect first (it finishes the setup too, when that's only a missing part).
             return (line, "notConnected", status?.isInstalled == true ? .connect : .setUp)
         case .onMac:
+            // (Nightly review) The Agent pane found it signed out: this is where it signs in.
+            if AgentPaneSignInMemory.signedOutInSettings.contains(agent.paneKind) {
+                return ("Signed out · sign in to use it", "signedOut", .signIn)
+            }
             if agent.connectTarget == nil { return (readyLine(agent), "ready", nil) }
             if state.connected == true { return (readyLine(agent), "connected", nil) }
             return ("On this Mac · not connected to Aere yet", "notConnected", .connect)
@@ -478,11 +511,20 @@ final class AgentsConnectSection: AgentsSectionView {
             nameLabels[agent]?.isHidden = !available
             statusLabels[agent]?.isHidden = !available
             logos[agent]?.isHidden = !available
-            let here = ["connected", "notConnected", "connectedNeedsSetup", "needsSetup", "ready", "connecting"].contains(value)
+            let here = ["connected", "notConnected", "connectedNeedsSetup", "needsSetup", "ready", "connecting", "signedOut"].contains(value)
             accessories[agent]?.isHidden = !available || !agentsOn || !here
             connectButtons[agent]?.isHidden = !available || button == nil
-            connectButtons[agent]?.title = button == .setUp ? "Set it up" : "Connect"
-            connectButtons[agent]?.setAccessibilityLabel(button == .setUp ? "Set up \(agent.displayName)" : "Connect \(agent.displayName)")
+            switch button {
+            case .setUp?:
+                connectButtons[agent]?.title = "Set it up"
+                connectButtons[agent]?.setAccessibilityLabel("Set up \(agent.displayName)")
+            case .signIn?:
+                connectButtons[agent]?.title = "Sign in…"
+                connectButtons[agent]?.setAccessibilityLabel("Sign in to \(agent.displayName)")
+            default:
+                connectButtons[agent]?.title = "Connect"
+                connectButtons[agent]?.setAccessibilityLabel("Connect \(agent.displayName)")
+            }
             statusLabels[agent]?.stringValue = text
             statusLabels[agent]?.expose(value: value)
             statusLabels[agent]?.textColor = (value == "connected" || value == "ready" ? AereTheme.Swatch.ink : AereTheme.Swatch.inkSecondary).nsColor
