@@ -496,10 +496,6 @@ final class Workspace {
         AereProjects.load(for: self)
     }
 
-    /// (Project Spaces, step 2) Posted (object: the workspace) when a Space's project changed. (Agents redesign PR 3)
-    /// Projects are no longer Spaces: kept for observers that refresh with them.
-    static let projectsDidChangeNotification = Notification.Name("aere.workspace.projectsDidChange")
-
     /// (2026-12-10) Space icons live beside the Space rows (schema v21), not in `SpaceRecord`: read them right after
     /// the workspace is made and show them in one pass. An icon chosen before the read finishes wins.
     private func loadSpaceIcons() {

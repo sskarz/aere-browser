@@ -11,8 +11,6 @@ import AppKit
 import Foundation
 
 extension BrowserWindowController {
-    /// (Tests) What the folder panel returns (the panel isn't shown).
-    static var testProjectFolderPanelResult: URL?
     /// (Tests) The last menu the project section popped up (it isn't shown under tests).
     static var lastProjectMenu: NSMenu?
     /// (Tests) The hand-off sheet's answer: gets the note Aere wrote and returns the note to send (nil = Cancel).

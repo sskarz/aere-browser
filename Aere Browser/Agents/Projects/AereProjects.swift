@@ -239,6 +239,7 @@ enum AereProjects {
         project.sortOrder = (list(profileID: profileID).map(\.sortOrder).max() ?? -1) + 1
         all[project.id] = project
         store?.saveProject(project.record)
+        ProjectSpaces.forgetFolderKinds()
         ProjectSpaces.changed()
         return project
     }
@@ -248,6 +249,8 @@ enum AereProjects {
         var project = project
         project.name = clean(project.name)
         guard all[project.id] != project else { return }
+        // (Nightly review B8) A folder added, removed or changed: its git check runs again.
+        if all[project.id]?.folders != project.folders { ProjectSpaces.forgetFolderKinds() }
         all[project.id] = project
         store?.saveProject(project.record)
         ProjectSpaces.changed()

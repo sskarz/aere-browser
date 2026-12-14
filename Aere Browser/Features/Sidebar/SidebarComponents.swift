@@ -950,7 +950,7 @@ final class SpaceDotButton: ScribbleDrawnButton {
         setAccessibilityLabel(entry.name)
         setAccessibilityValue("")
         setAccessibilityHelp(entry.color == nil ? entry.theme.rawValue : "custom")
-        toolTip = entry.isProject ? "\(entry.name) (project)" : entry.name
+        toolTip = entry.name
         if let initial = entry.profileInitial {
             // (2026-12-13) Read with the name by VoiceOver: the identifier still names only the Space.
             setAccessibilityLabel("\(entry.name), profile \(initial)")
@@ -983,22 +983,6 @@ final class SpaceDotButton: ScribbleDrawnButton {
             ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
             ctx.setLineWidth(AereTheme.marker * 0.8)
             ctx.setLineCap(.round)
-            ctx.strokePath()
-        }
-        if entry.isProject {
-            // (Project Spaces, Front door) A project: a small folder tab on paper at the dot's lower right.
-            // With a profile badge at the lower right, the folder sits at the lower left.
-            let markX = entry.profileInitial == nil || bounds.width < 14 ? bounds.maxX - 13 + sink : bounds.minX + 2 + sink
-            let mark = CGRect(x: markX, y: bounds.maxY - 12 + sink, width: 11, height: 9)
-            ctx.addPath(ScribblePen.roughRoundedRect(mark.insetBy(dx: -1.5, dy: -1.5), radius: 3, seed: seed &+ 5, wobble: 0.2,
-                                                     outline: false).cgPath)
-            ctx.setFillColor(AereTheme.Swatch.paper.cgColor(dark: dark))
-            ctx.fillPath()
-            ctx.addPath(ScribbleGlyph.folder.path(in: mark.insetBy(dx: -1, dy: -1.5), seed: seed &+ 7))
-            ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
-            ctx.setLineWidth(1.1)
-            ctx.setLineCap(.round)
-            ctx.setLineJoin(.round)
             ctx.strokePath()
         }
         if let initial = entry.profileInitial, bounds.width >= 14 {
