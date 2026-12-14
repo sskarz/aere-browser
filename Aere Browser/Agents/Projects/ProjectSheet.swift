@@ -80,7 +80,7 @@ final class ProjectSheetController: NSObject {
         // Editing: folders are looked at again (one that became a git project can now get its own copy).
         switch mode {
         case .new: for folder in folders { content.checkGit(folder) }
-        case .edit(let project): for folder in project.folders { content.checkGit(folder.url) }
+        case .edit(let project): for folder in project.folders { content.checkGit(folder.url, blocksCreate: false) }
         }
     }
 
@@ -148,6 +148,9 @@ final class ProjectSheetView: FlippedDrawnView, NSTextFieldDelegate {
     private let foldersLabel = ProjectSectionView.smallCaps("FOLDERS AGENTS CAN WORK IN")
     let addFolderButton = NSButton(title: "", target: nil, action: nil)
     private(set) var folderRows: [ProjectSheetFolderRow] = []
+    /// (Nightly review B4) Folders just added whose git check hasn't answered: Create waits for them (a git project
+    /// saved before the check would work in place instead of in its own copy).
+    private(set) var gitChecksPending = Set<String>()
     private let foldersNote = ScribbleLabels.body("No folders? Agents get an empty scratch folder for this project. You can add or remove folders any time.",
                                                   size: 11.5)
     private let coordinatorLabel = ProjectSectionView.smallCaps("COORDINATOR")
@@ -255,19 +258,31 @@ final class ProjectSheetView: FlippedDrawnView, NSTextFieldDelegate {
         relayout()
     }
 
-    /// Finds out whether `folder` is a git project: then its default is "each thread its own copy".
-    func checkGit(_ folder: URL) {
+    /// Finds out whether `folder` is a git project: then its default is "each thread its own copy". (Nightly review B4)
+    /// It only ever upgrades: a check that fails (a timeout, git missing or refusing the folder) can't tell a plain
+    /// folder from a git one, so a folder already known as git keeps its mode. `blocksCreate`: Create waits for it.
+    func checkGit(_ folder: URL, blocksCreate: Bool = true) {
+        let path = folder.standardizedFileURL.path
+        if blocksCreate {
+            gitChecksPending.insert(path)
+            refreshCreate()
+        }
         Task { @MainActor [weak self] in
+            defer {
+                if blocksCreate, let self {
+                    self.gitChecksPending.remove(path)
+                    self.refreshCreate()
+                }
+            }
             // A folder that isn't there now (an unplugged disk) keeps what it had.
             let present = await Task.detached { AgentWorkplaceMemory.isFolder(folder.path) }.value
             guard present else { return }
             var isGit = false
             if case .project = await AgentWorktrees.kind(of: folder) { isGit = true }
-            guard let self, let index = self.value.folders.firstIndex(where: { $0.path == folder.standardizedFileURL.path }) else { return }
-            let wasGit = self.value.folders[index].isGit
-            self.value.folders[index].isGit = isGit
-            if isGit, !wasGit { self.value.folders[index].mode = .ownCopy }
-            if !isGit { self.value.folders[index].mode = .inPlace }
+            guard let self, let index = self.value.folders.firstIndex(where: { $0.path == path }) else { return }
+            guard isGit, !self.value.folders[index].isGit else { return }
+            self.value.folders[index].isGit = true
+            self.value.folders[index].mode = .ownCopy
             if index < self.folderRows.count { self.folderRows[index].apply(self.value.folders[index]) }
         }
     }
@@ -344,7 +359,7 @@ final class ProjectSheetView: FlippedDrawnView, NSTextFieldDelegate {
     }
 
     private func refreshCreate() {
-        createButton.isEnabled = !value.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        createButton.isEnabled = !value.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && gitChecksPending.isEmpty
     }
 
     private func relayout() {

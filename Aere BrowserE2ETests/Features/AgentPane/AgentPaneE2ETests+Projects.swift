@@ -141,6 +141,26 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(project.folderLine.contains("2 folders"), project.folderLine)
     }
 
+    /// (Nightly review B4) A git check that fails (here: no git) never turns a folder set to own copies into one worked
+    /// in place; a new folder's Create waits for its check.
+    func testTheSheetsGitCheckOnlyEverUpgradesAFolder() async throws {
+        let git = try makeGitProject("sheet-app")
+        AgentWorktrees.pretendNoGit = true
+        addTeardownBlock { AgentWorktrees.pretendNoGit = false }
+        let project = AereProject(profileID: UUID(), name: "Sheet app", icon: .stamp(.book, .blue),
+                                  folders: [AereProject.Folder(path: git.path, mode: .ownCopy, isGit: true)], coordinator: nil)
+        let edit = ProjectSheetController(mode: .edit(project), focus: .name)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(edit.content.value.folders, project.folders, "the stored mode stays when the check can't answer")
+        XCTAssertTrue(edit.content.createButton.isEnabled, "Save doesn't wait for the check of a folder it already had")
+
+        let new = ProjectSheetController(mode: .new, folders: [git])
+        XCTAssertFalse(new.content.createButton.isEnabled, "Create waits for the folder's check")
+        let answered = await waitUntil(timeout: 10) { new.content.gitChecksPending.isEmpty }
+        XCTAssertTrue(answered)
+        XCTAssertTrue(new.content.createButton.isEnabled)
+    }
+
     /// The sheet drawn alone (it is a sheet on the window in the app).
     private func sheetSnapshot(_ view: ProjectSheetView, _ name: String) async {
         let host = NSWindow(contentRect: NSRect(origin: .zero, size: view.fittingSize(width: 520)), styleMask: [.borderless],
