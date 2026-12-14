@@ -191,6 +191,26 @@ extension AgentBridgeUnitTests {
         XCTAssertEqual(repairRead(home, ".codex/config.toml"), codex)
     }
 
+    /// (Coordinator, PR 102 play-test) Starting a project chat in a /tmp Dev copy rewrote the projects skill in the real
+    /// home. With no home given, a temporary copy (and the test host) writes nothing; a given home is still written.
+    func testRepairProjectSkillIsNeverWrittenToTheRealHomeByATemporaryCopy() throws {
+        let home = try repairTempHome()
+        let savedOverride = ProjectSkill.homeOverride
+        defer { ProjectSkill.homeOverride = savedOverride }
+        ProjectSkill.homeOverride = nil
+        AgentConnectPolicy.overrideForTests = AgentConnectPolicy.evaluate(isDev: true, isTestProcess: false,
+                                                                         bundlePath: "/private/tmp/aere-playtest-dd/Aere Browser Dev.app")
+        XCTAssertFalse(ProjectSkill.mayWriteRealHome)
+        XCTAssertNil(ProjectSkill.install(for: .codex))
+        // The same call with a home (tests, a fixture) still writes there.
+        XCTAssertNotNil(ProjectSkill.install(for: .codex, home: home))
+        AgentConnectPolicy.overrideForTests = AgentConnectPolicy.evaluate(isDev: true, isTestProcess: false,
+                                                                         bundlePath: "/Users/a/Applications/Aere Browser Dev.app")
+        XCTAssertTrue(ProjectSkill.mayWriteRealHome)
+        AgentConnectPolicy.overrideForTests = nil
+        XCTAssertFalse(ProjectSkill.mayWriteRealHome, "the test host never writes the real home")
+    }
+
     // MARK: Finding stale entries
 
     func testRepairFindsOnlyAereEntriesOnAGoneOrTemporaryCopy() throws {
