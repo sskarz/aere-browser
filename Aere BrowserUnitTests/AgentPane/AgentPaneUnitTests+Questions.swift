@@ -1,0 +1,128 @@
+import AereAgentKit
+import Foundation
+import XCTest
+
+/// (Decision cards, 2026-12-14) An agent's own questions to the person: Claude Code's AskUserQuestion (an ACP form
+/// elicitation, offered once Aere advertises `elicitation.form`) and Codex's request_user_input, against the fake
+/// agent's real child process; plus the form parsing on its own.
+extension AgentPaneUnitTests {
+    private func resultJSON(_ text: String, after marker: String) throws -> [String: Any] {
+        let json = try XCTUnwrap(text.components(separatedBy: marker).last).components(separatedBy: "\n").first ?? ""
+        return try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any], json)
+    }
+
+    func testACPOffersFormsAndAsksAskUserQuestionOneCardAtATime() async throws {
+        let scratch = try makeScratch()
+        let (client, log, _) = try await startFake(scratch: scratch)
+        try await ask(client, "caps")
+        _ = await waitUntil { log.text.contains("caps:") }
+        let caps = try resultJSON(log.text, after: "caps: ")
+        XCTAssertNotNil((caps["elicitation"] as? [String: Any])?["form"], "forms are offered: \(caps)")
+        XCTAssertNil((caps["elicitation"] as? [String: Any])?["url"], "URL elicitations aren't")
+
+        let turn = Task { try await client.prompt([.text("askuser")]) }
+        _ = await waitUntil { log.permissions.count == 1 }
+        let first = try XCTUnwrap(log.permissions.first)
+        let q1 = try XCTUnwrap(first.question, "a question, not a permission")
+        XCTAssertEqual(q1.header, "Library")
+        XCTAssertEqual(q1.text, "Which date library?")
+        XCTAssertEqual(q1.options.map(\.label), ["date-fns", "Luxon"])
+        XCTAssertEqual(q1.options.map(\.detail), ["Small", "Time zones"])
+        XCTAssertFalse(q1.multiSelect)
+        XCTAssertTrue(q1.allowsOther, "its Other field")
+        XCTAssertEqual(q1.position?.index, 0)
+        XCTAssertEqual(q1.position?.count, 2)
+        XCTAssertEqual(first.options.map(\.id), ["choice.0", "choice.1", "skip"])
+        XCTAssertEqual(first.toolCall.kind, "question", "never a kind a project rule could allow")
+        await client.respond(to: first.id, with: .selected(optionID: "choice.1"))
+
+        _ = await waitUntil { log.permissions.count == 2 }
+        let second = try XCTUnwrap(log.permissions.last)
+        let q2 = try XCTUnwrap(second.question)
+        XCTAssertTrue(q2.multiSelect)
+        XCTAssertEqual(q2.options.map(\.label), ["macOS", "iOS", "Web"])
+        XCTAssertEqual(q2.position?.index, 1)
+        await client.respond(to: second.id, with: .answered(["macOS", "Web", "Linux too"]))
+        _ = try await turn.value
+        _ = await waitUntil { log.text.contains("elicitation: ") }
+        let result = try resultJSON(log.text, after: "elicitation: ")
+        XCTAssertEqual(result["action"] as? String, "accept")
+        let content = try XCTUnwrap(result["content"] as? [String: Any])
+        XCTAssertEqual(content["question_0"] as? String, "luxon", "the choice's value, not its title")
+        XCTAssertEqual(content["question_1"] as? [String], ["mac", "web"])
+        XCTAssertEqual(content["question_1_custom"] as? String, "Linux too", "the person's own words go to Other")
+        XCTAssertNil(content["question_0_custom"])
+
+        // Stopped while asking: the form is cancelled. Every question skipped: declined.
+        let stopped = Task { try await client.prompt([.text("askuser again")]) }
+        _ = await waitUntil { log.permissions.count == 3 }
+        await client.respond(to: try XCTUnwrap(log.permissions.last).id, with: .cancelled)
+        _ = try await stopped.value
+        _ = await waitUntil { log.text.components(separatedBy: "elicitation: ").count == 3 }
+        XCTAssertEqual(try resultJSON(log.text, after: "elicitation: ")["action"] as? String, "cancel")
+        let skipped = Task { try await client.prompt([.text("askuser once more")]) }
+        _ = await waitUntil { log.permissions.count == 4 }
+        await client.respond(to: try XCTUnwrap(log.permissions.last).id, with: .selected(optionID: "skip"))
+        _ = await waitUntil { log.permissions.count == 5 }
+        await client.respond(to: try XCTUnwrap(log.permissions.last).id, with: .selected(optionID: "skip"))
+        _ = try await skipped.value
+        _ = await waitUntil { log.text.components(separatedBy: "elicitation: ").count == 4 }
+        XCTAssertEqual(try resultJSON(log.text, after: "elicitation: ")["action"] as? String, "decline")
+        await client.close()
+    }
+
+    func testCodexRequestUserInputBecomesQuestionCards() async throws {
+        let scratch = try makeScratch()
+        let (client, log, _) = try await startFake(codex: true, scratch: scratch)
+        let turn = Task { try await client.prompt([.text("userinput")]) }
+        _ = await waitUntil { log.permissions.count == 1 }
+        let first = try XCTUnwrap(log.permissions.first)
+        XCTAssertEqual(first.question?.header, "Database")
+        XCTAssertEqual(first.question?.options.map(\.label), ["Postgres", "SQLite"])
+        XCTAssertEqual(first.question?.allowsOther, true)
+        await client.respond(to: first.id, with: .selected(optionID: "choice.0"))
+        _ = await waitUntil { log.permissions.count == 2 }
+        let second = try XCTUnwrap(log.permissions.last)
+        XCTAssertEqual(second.question?.options.isEmpty, true, "an open question")
+        XCTAssertEqual(second.question?.allowsOther, true)
+        await client.respond(to: second.id, with: .answered(["Aere"]))
+        _ = try await turn.value
+        _ = await waitUntil { log.text.contains("userinput: ") }
+        let result = try resultJSON(log.text, after: "userinput: ")
+        let answers = try XCTUnwrap(result["answers"] as? [String: [String: [String]]])
+        XCTAssertEqual(answers["db"]?["answers"], ["Postgres"])
+        XCTAssertEqual(answers["name"]?["answers"], ["Aere"])
+        await client.close()
+    }
+
+    func testQuestionFormsParseEveryFieldKind() throws {
+        let params: [String: Any] = ["mode": "form", "message": "Set it up", "requestedSchema": ["type": "object", "properties": [
+            "b_enum": ["type": "string", "title": "Colour", "enum": ["r", "g"], "enumNames": ["Red", "Green"]],
+            "c_bool": ["type": "boolean", "title": "Dark mode?"],
+            "d_num": ["type": "integer", "title": "Port"],
+            "e_text": ["type": "string", "title": "Name"],
+        ]]]
+        let fields = try XCTUnwrap(AgentChatQuestionForms.fields(fromElicitation: params))
+        XCTAssertEqual(fields.map(\.key), ["b_enum", "c_bool", "d_num", "e_text"])
+        XCTAssertEqual(fields[0].question.options.map(\.label), ["Red", "Green"])
+        XCTAssertEqual(fields[1].question.options.map(\.label), ["Yes", "No"])
+        XCTAssertTrue(fields[2].question.allowsOther)
+        XCTAssertTrue(fields[3].question.options.isEmpty)
+        AgentChatQuestionForms.rememberConstants(fields, params: params)
+        let result = AgentChatQuestionForms.elicitationResult(fields, answers: [["Green"], ["No"], ["8080"], nil], cancelled: false)
+        let content = try XCTUnwrap(result["content"] as? [String: Any])
+        XCTAssertEqual(content["b_enum"] as? String, "g")
+        XCTAssertEqual(content["c_bool"] as? Bool, false)
+        XCTAssertEqual(content["d_num"] as? Int, 8080)
+        XCTAssertNil(content["e_text"], "a skipped question is left out")
+        XCTAssertNil(AgentChatQuestionForms.fields(fromElicitation: ["mode": "url", "url": "https://example.com", "message": "Sign in"]),
+                     "a URL elicitation isn't asked")
+        // A question's answer as labels; the person's own words pass as they are.
+        let question = AgentChatQuestion(text: "Pick", options: [.init(label: "A"), .init(label: "B")])
+        XCTAssertEqual(question.labels(for: .selected(optionID: "choice.1")), ["B"])
+        XCTAssertNil(question.labels(for: .selected(optionID: AgentChatQuestion.skipID)))
+        XCTAssertEqual(question.labels(for: .answered([" mine ", ""])), ["mine"])
+        let request = AgentChatPermissionRequest.asking(question, id: "q-1")
+        XCTAssertEqual(request.options.map(\.name), ["A", "B", "Skip"])
+    }
+}

@@ -220,4 +220,99 @@ extension AgentPaneE2ETests {
         ProjectInbox.flushNow()
         XCTAssertFalse(FileManager.default.fileExists(atPath: ProjectInbox.folder.appendingPathComponent("\(space.id.uuidString).json").path))
     }
+    // MARK: Decision cards
+
+    func testAThreadsOwnQuestionIsACardInThePaneAndTheCoordinatorChat() async throws {
+        let rig = paneRig()
+        let (controller, window, space) = try inboxProject("question-site")
+        AgentPanePermissionCard.answerGuardDelay = 0
+        addTeardownBlock { AgentPanePermissionCard.answerGuardDelay = 0.5 }
+        let coordinator = try await paneCoordinator(controller, space.id, message: "Plan it")
+        let thread = try await startPersonThread(controller, space.id, task: "[question] pick a library")
+        _ = await waitUntil(timeout: 8) { thread.pendingPermission?.question != nil }
+        let request = try XCTUnwrap(thread.pendingPermission)
+        XCTAssertNil(ProjectCoordinator.standingAnswer(for: request, in: thread), "no project rule ever answers a question")
+        XCTAssertEqual(ProjectSpaces.status(of: thread).line.hasPrefix("Needs you"), true, "Needs you: \(ProjectSpaces.status(of: thread).line)")
+
+        // The coordinator chat's card: a button per choice, Skip, View thread.
+        _ = await waitUntil(timeout: 3) { self.inboxCards(coordinator).contains { if case .question = $0.kind { true } else { false } } }
+        let card = try XCTUnwrap(inboxCards(coordinator).last { if case .question = $0.kind { true } else { false } })
+        guard case .question(let key, let title, _, let question, nil) = card.kind else { return XCTFail("a waiting question") }
+        XCTAssertEqual(key, thread.projectKey)
+        XCTAssertEqual(title, "t1 · [question] pick a library")
+        XCTAssertEqual(question.options.map(\.label), ["date-fns", "Luxon"])
+        window.layoutIfNeeded()
+        let row = AgentPaneCardRow(entry: try XCTUnwrap(coordinator.entries.first { if case .card(let c) = $0.kind { c.id == card.id } else { false } }))
+        XCTAssertEqual(row.button(for: "choice.1")?.title, "Luxon")
+        XCTAssertNotNil(row.button(for: "skip"))
+        XCTAssertNotNil(row.button(for: "view"))
+        XCTAssertNil(row.button(for: "allowOnce"), "not a permission")
+
+        // One press answers it; the card says how.
+        controller.agentPaneController.cardAction(card, "choice.1")
+        _ = await waitUntil(timeout: 5) { thread.entries.contains { if case .agent(let t) = $0.kind { t.contains("Answer: choice.1") } else { false } } }
+        XCTAssertNil(thread.pendingPermission)
+        _ = await waitUntil(timeout: 3) {
+            if case .question(_, _, _, _, let answer)? = coordinator.card(card.id)?.kind { answer != nil } else { false }
+        }
+        if case .question(_, _, _, _, let answer)? = coordinator.card(card.id)?.kind { XCTAssertEqual(answer, "Answered: Luxon") }
+
+        // In the thread itself: the pane's card takes the person's own words.
+        controller.openProjectThread(ObjectIdentifier(thread))
+        XCTAssertTrue(thread.send("[question] again", context: [], contextNames: nil))
+        _ = await waitUntil(timeout: 8) { controller.agentPaneController.view?.permissionCard?.request.question != nil }
+        window.layoutIfNeeded()
+        let paneCard = try XCTUnwrap(controller.agentPaneController.view?.permissionCard)
+        XCTAssertNotNil(driver.findView(identifier: "aere.agentPane.question.choice.0", in: window))
+        XCTAssertNotNil(driver.findView(identifier: "aere.agentPane.question.skip", in: window))
+        let field = try XCTUnwrap(paneCard.otherField)
+        field.stringValue = "Temporal"
+        paneCard.pressSend()
+        _ = await waitUntil(timeout: 5) { thread.entries.contains { if case .agent(let t) = $0.kind { t.contains("Answer: Temporal") } else { false } } }
+        XCTAssertEqual(rig.launcher.clients.flatMap(\.answers).last, .answered(["Temporal"]))
+    }
+
+    func testAskPersonIsOfferedOnlyToAgentsWithoutTheirOwnQuestionTool() async throws {
+        let rig = paneRig()
+        rig.launcher.choiceList = [
+            AgentPaneAgentChoice(kind: .claude, displayName: "Claude Code", isAvailable: true, unavailableReason: nil, models: []),
+            AgentPaneAgentChoice(kind: .codex, displayName: "Codex", isAvailable: true, unavailableReason: nil, models: []),
+        ]
+        let (controller, _, space) = try inboxProject("askperson-site")
+        let coordinator = try await paneCoordinator(controller, space.id, message: "Plan it")
+        let names = await projectToolNames(try projectMCP(coordinator))
+        XCTAssertFalse(names.contains(ProjectMCPTools.askTool), "Claude Code asks with its own AskUserQuestion")
+
+        let result = await ProjectMCPTools.startThread(.codex, task: "Set up the database", in: space.id, byCoordinator: nil,
+                                                       owner: controller.agentPaneController)
+        guard case .success(let started) = result else { return XCTFail("\(result)") }
+        let thread = started.chat
+        _ = await waitUntil(timeout: 8) { thread.phase == .ready && thread.entries.count >= 2 }
+        let mcp = try projectMCP(thread)
+        let threadNames = await projectToolNames(mcp)
+        XCTAssertTrue(threadNames.contains(ProjectMCPTools.askTool))
+        let refused = await projectCall(mcp, ProjectMCPTools.askTool, ["question": "Which?", "options": ["only one"]])
+        XCTAssertTrue(refused.isError, refused.text)
+        let asked = await projectCall(mcp, ProjectMCPTools.askTool, ["question": "Which database?", "options": ["Postgres", "SQLite"],
+                                                                     "header": "Database"])
+        XCTAssertFalse(asked.isError, asked.text)
+        XCTAssertTrue(asked.text.contains("End your turn now"), asked.text)
+        XCTAssertEqual(thread.localQuestions.count, 1)
+        XCTAssertEqual(thread.pendingPermission?.question?.text, "Which database?")
+
+        // It doesn't belong to a turn: a turn that ends keeps it.
+        XCTAssertTrue(thread.send("keep going", context: [], contextNames: nil))
+        _ = await waitUntil(timeout: 8) { thread.phase == .ready && thread.entries.count >= 4 }
+        XCTAssertNotNil(thread.pendingPermission, "still waits for the person")
+
+        // Answered from the coordinator chat: the person's choice reaches the agent as their next message.
+        _ = await waitUntil(timeout: 3) { self.inboxCards(coordinator).contains { if case .question = $0.kind { true } else { false } } }
+        let card = try XCTUnwrap(inboxCards(coordinator).last { if case .question = $0.kind { true } else { false } })
+        controller.agentPaneController.cardAction(card, "choice.0")
+        _ = await waitUntil(timeout: 8) { thread.entries.contains { if case .user(let t, _) = $0.kind { t.hasPrefix("My answer to") } else { false } } }
+        let answer = try XCTUnwrap(thread.entries.last { if case .user(let t, _) = $0.kind { t.hasPrefix("My answer to") } else { false } })
+        if case .user(let text, _) = answer.kind { XCTAssertEqual(text, "My answer to \"Which database?\": Postgres") }
+        XCTAssertNil(answer.from, "the person's own answer")
+        XCTAssertTrue(thread.localQuestions.isEmpty)
+    }
 }

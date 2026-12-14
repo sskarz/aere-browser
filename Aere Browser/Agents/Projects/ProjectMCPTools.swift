@@ -53,12 +53,23 @@ enum ProjectMCPTools {
     /// The project tools the chat with session `id` may use (none outside a project).
     static func names(for id: AgentSessionID?) -> [String] {
         guard let id, let chat = ProjectSpaces.chat(withSession: id), let project = chat.projectSpaceID else { return [] }
-        return chat.isCoordinator ? coordinatorTools(for: project) : threadTools
+        let base = chat.isCoordinator ? coordinatorTools(for: project) : threadTools
+        return hasOwnQuestionTool(chat.choice.kind) ? base : base + [askTool]
     }
+
+    /// (Decision cards) Aere's question card for agents, offered only to agents whose own question tool doesn't reach
+    /// Aere (feature parity, without a second way for those whose does).
+    static let askTool = "ask_person"
+    static let maxAskChoices = 6
+
+    /// Whether `kind`'s own question tool reaches Aere as a card (checked 2026-12-14): Claude Code's AskUserQuestion
+    /// comes as an ACP form once Aere offers forms. Codex's request_user_input does too, but only in its Plan mode;
+    /// OpenCode turns its question tool off over ACP; Antigravity and Copilot send none: those get `ask_person`.
+    static func hasOwnQuestionTool(_ kind: AgentPaneAgentKind) -> Bool { kind == .claude }
 
     static func definitions(for id: AgentSessionID?) -> [[String: Any]] { names(for: id).map(definition) }
 
-    static func handles(_ name: String) -> Bool { coordinatorTools.contains(name) || threadTools.contains(name) }
+    static func handles(_ name: String) -> Bool { coordinatorTools.contains(name) || threadTools.contains(name) || name == askTool }
 
     // MARK: Definitions
 
@@ -123,6 +134,17 @@ enum ProjectMCPTools {
                 + routing,
              ["question": ["type": "string", "description": "One clear question."]],
              ["question"], false)
+        case askTool:
+            ("Ask the person a question with a few choices: Aere shows it as a card in your chat and in the project's "
+                + "Needs you list, and the person picks one (or writes their own answer, or skips). Use it only for a "
+                + "decision that is the person's to make. It returns at once: end your turn, and the person's answer "
+                + "comes as their next message. At most \(AgentPaneChat.maxLocalQuestions) waiting at once.",
+             ["question": ["type": "string", "description": "One clear question."],
+              "options": ["type": "array", "maxItems": maxAskChoices, "items": ["type": "string"],
+                          "description": "2 to \(maxAskChoices) short choices, the one you recommend first. Leave out for an open question."],
+              "header": ["type": "string", "description": "A short title (1-3 words)."],
+              "multi_select": ["type": "boolean", "description": "The person may pick several (default false)."]],
+             ["question"], false)
         default:  // report
             ("Report to the person and the coordinator: a report card shows in the coordinator's chat and the project's "
                 + "Needs you list. Use it when you finished, are blocked or need a decision. Keep it short.",
@@ -157,6 +179,7 @@ enum ProjectMCPTools {
         case "read_reports": return readReports(in: space, arguments)
         case "propose_threads": return proposeThreads(from: chat, arguments)
         case "ask_coordinator": return await askCoordinator(from: chat, in: space, arguments)
+        case askTool: return askPerson(from: chat, arguments)
         default:
             let message = (arguments["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !message.isEmpty else { return error("report needs text.") }
@@ -389,6 +412,29 @@ enum ProjectMCPTools {
         ProjectMessageGuard.record(from: thread, to: coordinator.projectKey, text: question, project: space)
         ProjectSpaces.changed()
         return text("Asked. The coordinator answers with message_thread when it can.")
+    }
+
+    /// (Decision cards) `ask_person`: the question as a card; the answer comes as the person's next message.
+    private static func askPerson(from chat: AgentPaneChat, _ arguments: [String: Any]) -> [String: Any] {
+        let question = (arguments["question"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !question.isEmpty, question.count <= 1_000 else { return error("ask_person needs a question (at most 1,000 characters).") }
+        let options = ((arguments["options"] as? [Any]) ?? []).compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard options.count <= maxAskChoices, options.allSatisfy({ $0.count <= 120 }) else {
+            return error("At most \(maxAskChoices) choices, each at most 120 characters.")
+        }
+        guard options.count != 1 else { return error("Give two or more choices, or none for an open question.") }
+        // (Nightly SEC-C4) What the card shows is all that's asked.
+        guard !hidesText(question), !options.contains(where: hidesText) else {
+            return error("The question has characters that don't show on the card. Write it in plain text.")
+        }
+        let header = (arguments["header"] as? String).map { AgentAttentionCaption.singleLine($0, limit: 40) }
+        let asked = AgentChatQuestion(header: header, text: question, options: options.map { .init(label: $0) },
+                                      multiSelect: arguments["multi_select"] as? Bool ?? false, allowsOther: true)
+        guard chat.askPerson(asked) else {
+            return error("\(AgentPaneChat.maxLocalQuestions) questions already wait for the person. Wait for their answers.")
+        }
+        return text("Asked. The person sees it as a card. End your turn now; their answer comes as their next message.")
     }
 
     private static func readReports(in space: UUID, _ arguments: [String: Any]) -> [String: Any] {

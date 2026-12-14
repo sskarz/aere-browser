@@ -52,6 +52,10 @@ struct AgentPaneChatStatus: Equatable {
         switch chat.phase {
         case .idle, .starting:
             return AgentPaneChatStatus(kind: .starting, line: chat.startingNote.map { "Starting · \($0)" } ?? "Starting…")
+        case .ready where chat.pendingPermission != nil, .resting where chat.pendingPermission != nil:
+            // (Decision cards) A question Aere asked for the agent (`ask_person`) waits between turns.
+            let question = chat.pendingPermission!
+            return AgentPaneChatStatus(kind: .needsYou, line: "Needs you · " + AgentAttentionCaption.singleLine(question.toolCall.title, limit: 50))
         case .ready:
             return AgentPaneChatStatus(kind: .ready, line: "Ready")
         case .waiting:

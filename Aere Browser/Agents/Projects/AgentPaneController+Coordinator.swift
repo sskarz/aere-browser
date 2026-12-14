@@ -8,6 +8,7 @@
 //  cards in it. See ProjectCoordinator.swift.
 //
 
+import AereAgentKit
 import AppKit
 import Foundation
 
@@ -167,6 +168,14 @@ extension AgentPaneController {
             openThread(thread)
         case .catchUp:
             break
+        case .question(let thread, _, let request, _, _):
+            // (Decision cards) A choice or Skip answers it; anything else opens the thread.
+            guard action.hasPrefix("choice.") || action == AgentChatQuestion.skipID else { return openThread(thread) }
+            if !ProjectCoordinator.answerQuestion(thread: thread, requestID: request, optionID: action) {
+                browser?.rootView.pageNotice.show("That question can't be answered from here right now. Its thread is open: answer it there.",
+                                                  kind: .info)
+                openThread(thread)
+            }
         case .permission(let thread, _, let request, _, _, _, _):
             let answer: ProjectCoordinator.Answer? = switch action {
             case "allowOnce": .allowOnce

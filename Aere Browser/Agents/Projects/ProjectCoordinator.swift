@@ -52,6 +52,10 @@ nonisolated struct AgentPaneCard: Equatable, Codable, Sendable {
         case ended(thread: UUID?, from: String, text: String, how: String)
         /// (Away mode) What happened in the project's threads while Aere was in the background: one line each.
         case catchUp(lines: [String], away: String)
+        /// (Decision cards) A thread's own question to the person ("Needs you · <thread>"): a button per choice and
+        /// Skip when one choice answers it, else "Answer in thread"; View thread. `answer` says how it ended (nil: it
+        /// still waits).
+        case question(thread: UUID, threadTitle: String, requestID: String, question: AgentChatQuestion, answer: String?)
     }
 
     var id = UUID()
@@ -59,6 +63,7 @@ nonisolated struct AgentPaneCard: Equatable, Codable, Sendable {
 
     var isWaiting: Bool {
         if case .permission(_, _, _, _, _, _, nil) = kind { return true }
+        if case .question(_, _, _, _, nil) = kind { return true }
         return false
     }
 }
@@ -527,12 +532,23 @@ enum ProjectCoordinator {
                     card.kind = .permission(thread: t, threadTitle: title, requestID: request, tool: tool, toolKind: kind,
                                             offersAlways: always, answer: answer)
                 }
+                if case .question(let t, let title, let request, let question, nil) = card.kind {
+                    card.kind = .question(thread: t, threadTitle: title, requestID: request, question: question, answer: answer)
+                }
             }
         }
         // (Coordinator inbox) No coordinator chat to show it in yet: the threads panel's Needs you shows the question,
         // and its card is made once the coordinator chat is there (`ProjectInbox.coordinatorReady`).
         guard let coordinator = ProjectInbox.liveCoordinator(in: project) else { return }
         for request in thread.permissionQueue where permissionCards[cardKey(thread, request.id)] == nil {
+            if let question = request.question {
+                // (Decision cards) The agent's own question: its choices, never its secret.
+                let card = AgentPaneCard(kind: .question(thread: thread.projectKey, threadTitle: threadLabel(thread), requestID: request.id,
+                                                         question: question, answer: nil))
+                permissionCards[cardKey(thread, request.id)] = (coordinator.projectKey, card.id)
+                coordinator.appendCard(card)
+                continue
+            }
             let card = AgentPaneCard(kind: .permission(
                 thread: thread.projectKey, threadTitle: threadLabel(thread), requestID: request.id,
                 tool: AgentAttentionCaption.singleLine(request.toolCall.title, limit: 200), toolKind: request.toolCall.kind,
@@ -543,11 +559,13 @@ enum ProjectCoordinator {
     }
 
     /// The person answered a thread's question somewhere: remembered for its card.
-    static func noteAnswer(_ thread: AgentPaneChat, requestID: String, optionKind: String?) {
+    static func noteAnswer(_ thread: AgentPaneChat, requestID: String, optionKind: String?, said: String? = nil) {
         let key = cardKey(thread, requestID)
         // (Review) Only questions with a card, and a card's own wording ("Always allowed in this project") stays.
         guard permissionCards[key] != nil, answers[key] == nil else { return }
         answers[key] = switch optionKind {
+        case "answer": said.map { "Answered: \(AgentAttentionCaption.singleLine($0, limit: 80))" } ?? "Answered"
+        case "skipped": "Skipped"
         case "allow_once": "Allowed once"
         case "allow_always": "Allowed"
         case "reject_once", "reject_always": "Denied"
@@ -561,6 +579,17 @@ enum ProjectCoordinator {
     static func isLive(card: UUID) -> Bool { permissionCards.values.contains { $0.card == card } }
 
     enum Answer { case allowOnce, alwaysInProject, deny }
+
+    /// (Decision cards) A question card's choice (`choice.<n>`) or Skip: answers the thread's question (only while it
+    /// is the one the thread waits on).
+    @discardableResult
+    static func answerQuestion(thread key: UUID, requestID: String, optionID: String) -> Bool {
+        guard let thread = ProjectSpaces.allChats.first(where: { $0.projectKey == key }),
+              let request = thread.permissionQueue.first, request.id == requestID, request.question != nil,
+              request.options.contains(where: { $0.id == optionID }) else { return false }
+        thread.answerPermission(requestID: requestID, optionID: optionID)
+        return true
+    }
 
     /// A permission card's button: answers the thread's question (only while it still waits).
     @discardableResult

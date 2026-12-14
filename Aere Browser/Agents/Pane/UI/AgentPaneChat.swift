@@ -516,6 +516,12 @@ final class AgentPaneChat {
                                         offersAlways: always, answer: "No longer asked (Aere restarted)")
                 kind = .card(card)
             }
+            if case .card(var card) = kind, case .question(let t, let title, let request, let question, nil) = card.kind,
+               !ProjectCoordinator.isLive(card: card.id) {
+                card.kind = .question(thread: t, threadTitle: title, requestID: request, question: question,
+                                      answer: "No longer asked (Aere restarted)")
+                kind = .card(card)
+            }
             appendEntry(kind)
             entries[entries.count - 1].from = item.from
         }
@@ -1028,9 +1034,10 @@ final class AgentPaneChat {
 
     /// Answers every waiting question `.cancelled` (Esc, a turn's end) and takes the card away.
     private func cancelAllPermissions(_ client: (any AgentChatClient)?) {
-        guard !permissionQueue.isEmpty else { return }
-        let waiting = permissionQueue
-        permissionQueue = []
+        // (Decision cards) Questions Aere asked for the agent stay: they don't belong to a turn.
+        let waiting = permissionQueue.filter { !localQuestions.contains($0.id) }
+        guard !waiting.isEmpty else { return }
+        permissionQueue.removeAll { !localQuestions.contains($0.id) }
         if let ticket { AgentRunSlots.shared.setWaitingForPerson(ticket, false) }
         onChange?(.permission)
         if let client { Task { for request in waiting { await client.respond(to: request.id, with: .cancelled) } } }
@@ -1041,13 +1048,69 @@ final class AgentPaneChat {
     /// The person's answer on the permission card: answers `requestID` only if it is still the question on screen (a
     /// card answering a question that was replaced or already answered does nothing; the next one, if any, shows next).
     func answerPermission(requestID: String?, optionID: String) {
-        guard let request = permissionQueue.first, request.id == requestID, let client else { return }
+        answer(requestID: requestID, with: .selected(optionID: optionID))
+    }
+
+    /// (Decision cards) The person's answer to an agent's question: several choices, or their own words.
+    func answerQuestion(requestID: String?, words: [String]) {
+        answer(requestID: requestID, with: .answered(words))
+    }
+
+    private func answer(requestID: String?, with answer: AgentChatPermissionAnswer) {
+        guard let request = permissionQueue.first, request.id == requestID else { return }
+        let local = localQuestions.contains(request.id)
+        guard local || client != nil else { return }
         permissionQueue.removeFirst()
-        if permissionQueue.isEmpty, let ticket { AgentRunSlots.shared.setWaitingForPerson(ticket, false) }
-        ProjectCoordinator.noteAnswer(self, requestID: request.id, optionKind: request.options.first { $0.id == optionID }?.kind)
+        if permissionQueue.allSatisfy({ localQuestions.contains($0.id) }), let ticket { AgentRunSlots.shared.setWaitingForPerson(ticket, false) }
+        var kind: String? = nil
+        var said: String? = nil
+        if case .selected(let optionID) = answer { kind = request.options.first { $0.id == optionID }?.kind }
+        if let question = request.question {
+            let labels = question.labels(for: answer)
+            kind = labels == nil ? "skipped" : "answer"
+            said = question.isSecret ? nil : labels?.joined(separator: ", ")
+        }
+        ProjectCoordinator.noteAnswer(self, requestID: request.id, optionKind: kind, said: said)
         onChange?(.permission)
         ProjectCoordinator.permissionsChanged(self)
-        Task { await client.respond(to: request.id, with: .selected(optionID: optionID)) }
+        if local {
+            localQuestions.remove(request.id)
+            if let question = request.question { deliverLocalAnswer(question, answer) }
+            return
+        }
+        if let client { Task { await client.respond(to: request.id, with: answer) } }
+    }
+
+    // MARK: Questions Aere asks for the agent (Decision cards)
+
+    /// Questions asked with `ask_person` (their request ids): they wait without holding a turn, and the answer goes to
+    /// the agent as the person's next message.
+    private(set) var localQuestions: Set<String> = []
+    static let maxLocalQuestions = 3
+
+    /// Puts `question` in front of the person for the agent (`ask_person`). False: too many wait already.
+    func askPerson(_ question: AgentChatQuestion) -> Bool {
+        guard localQuestions.count < Self.maxLocalQuestions, permissionQueue.count < Self.maxQueuedPermissions,
+              phase != .closed, !hasFailed else { return false }
+        let id = "ask-\(UUID().uuidString.prefix(8).lowercased())"
+        localQuestions.insert(id)
+        permissionQueue.append(.asking(question, id: id))
+        if permissionQueue.count == 1 { onChange?(.permission) }
+        ProjectCoordinator.permissionsChanged(self)
+        ProjectSpaces.changed()
+        return true
+    }
+
+    /// The person's answer, in their voice, as the agent's next message (it waits if the agent is busy).
+    private func deliverLocalAnswer(_ question: AgentChatQuestion, _ answer: AgentChatPermissionAnswer) {
+        let asked = AgentAttentionCaption.singleLine(question.text, limit: 200)
+        let text: String
+        if let labels = question.labels(for: answer) {
+            text = "My answer to \"\(asked)\": \(labels.joined(separator: ", "))"
+        } else {
+            text = "I skipped your question \"\(asked)\". Go with your best judgement, or ask me in the chat."
+        }
+        if !deliver(text, from: nil) { appendEntry(.notice(text: "Your answer couldn't be sent: this chat stopped.", isProblem: true)) }
     }
 
     private func turnEnded(_ reason: AgentChatStopReason) {
@@ -1324,8 +1387,12 @@ final class AgentPaneChat {
                 if let client { Task { await client.respond(to: request.id, with: .cancelled) } }
                 return
             }
-            permissionQueue.append(request)
-            if permissionQueue.count == 1 {
+            // (Decision cards) The agent waits on it now: ahead of questions Aere asked for it (`ask_person`), which
+            // wait without holding the turn.
+            let before = permissionQueue.first?.id
+            let at = permissionQueue.firstIndex { localQuestions.contains($0.id) } ?? permissionQueue.endIndex
+            permissionQueue.insert(request, at: at)
+            if permissionQueue.first?.id != before {
                 // (Project Spaces, step 1 follow-up) While it waits for the person, its slot is free for another chat.
                 if let ticket { AgentRunSlots.shared.setWaitingForPerson(ticket, true) }
                 onChange?(.permission)
@@ -1358,6 +1425,7 @@ final class AgentPaneChat {
             if !permissionQueue.isEmpty {
                 let waiting = permissionQueue
                 permissionQueue = []
+                localQuestions = []
                 onChange?(.permission)
                 for request in waiting { ProjectCoordinator.noteAnswer(self, requestID: request.id, optionKind: "ended") }
                 ProjectCoordinator.permissionsChanged(self)
@@ -1860,6 +1928,7 @@ final class AgentPaneChat {
         // The client's close answers every question it still holds `cancelled`.
         let waiting = permissionQueue
         permissionQueue = []
+        localQuestions = []
         if !waiting.isEmpty {
             for request in waiting { ProjectCoordinator.noteAnswer(self, requestID: request.id, optionKind: "ended") }
             ProjectCoordinator.permissionsChanged(self)

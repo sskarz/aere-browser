@@ -49,6 +49,10 @@ public actor CodexAppServerClient: AgentChatClient {
     private var nextPermission = 1
     private enum PermissionKind { case command, fileChange, elicitation }
     private var permissions: [String: (id: AgentJSON, kind: PermissionKind, options: Set<String>)] = [:]
+    /// (Decision cards) Questions asked one card at a time: `request_user_input` (by question id) or an MCP server's
+    /// form, by the waiting question's id.
+    private enum QuestionSource { case userInput(ids: [String]), form([AgentChatQuestionForms.Field]) }
+    private var questionRuns: [String: (id: AgentJSON, source: QuestionSource, questions: [AgentChatQuestion], answers: [[String]?])] = [:]
     private var tools: [String: AgentChatToolCall] = [:]
     /// (Chat redesign) `model/list`: each model's id, name, efforts and default effort.
     private struct ModelEntry { var id: String; var name: String; var description: String?; var efforts: [(String, String)]; var defaultEffort: String? }
@@ -498,8 +502,38 @@ public actor CodexAppServerClient: AgentChatClient {
     }
 
     public func respond(to requestID: String, with answer: AgentChatPermissionAnswer) async {
+        if var run = questionRuns.removeValue(forKey: requestID) {
+            guard answer != .cancelled, run.answers.count < run.questions.count else { return finishQuestions(run, cancelled: true) }
+            run.answers.append(run.questions[run.answers.count].labels(for: answer))
+            if run.answers.count < run.questions.count { askNext(run) } else { finishQuestions(run, cancelled: false) }
+            return
+        }
         guard let waiting = permissions.removeValue(forKey: requestID) else { return }
         reply(waiting, answer)
+    }
+
+    /// (Decision cards) The run's next question as a card.
+    private func askNext(_ run: (id: AgentJSON, source: QuestionSource, questions: [AgentChatQuestion], answers: [[String]?])) {
+        let key = "q-\(nextPermission)"
+        nextPermission += 1
+        questionRuns[key] = run
+        continuation.yield(.permissionRequest(.asking(run.questions[run.answers.count], id: key)))
+    }
+
+    private func finishQuestions(_ run: (id: AgentJSON, source: QuestionSource, questions: [AgentChatQuestion], answers: [[String]?]),
+                                 cancelled: Bool) {
+        switch run.source {
+        case .userInput(let ids):
+            // Skipped or stopped questions are left out (an empty answer map tells codex nothing was picked).
+            channel.reply(to: run.id, result: AgentChatQuestionForms.codexResult(ids: ids, answers: cancelled ? [] : run.answers))
+        case .form(let fields):
+            channel.reply(to: run.id, result: AgentChatQuestionForms.elicitationResult(fields, answers: run.answers, cancelled: cancelled))
+        }
+    }
+
+    private func cancelQuestions() {
+        for (_, run) in questionRuns { finishQuestions(run, cancelled: true) }
+        questionRuns.removeAll()
     }
 
     private func reply(_ waiting: (id: AgentJSON, kind: PermissionKind, options: Set<String>), _ answer: AgentChatPermissionAnswer) {
@@ -518,6 +552,7 @@ public actor CodexAppServerClient: AgentChatClient {
             reply(waiting, .cancelled)
             permissions[key] = nil
         }
+        cancelQuestions()
         activeTurn?.cancelRequested = true
         guard let threadID, let turnID = activeTurn?.id else { return }
         _ = try? await call("turn/interrupt", ["threadId": threadID, "turnId": turnID], timeout: Self.requestTimeout)
@@ -527,6 +562,7 @@ public actor CodexAppServerClient: AgentChatClient {
         closed = true
         for (_, waiting) in permissions { reply(waiting, .cancelled) }
         permissions.removeAll()
+        cancelQuestions()
         await channel.close()
         await consumer?.value
         if !exitedEmitted { finishEvents(status: nil) }
@@ -569,6 +605,7 @@ public actor CodexAppServerClient: AgentChatClient {
                 turn.waiter = nil
             }
             permissions.removeAll()
+            questionRuns.removeAll()
             finishEvents(status: status)
         }
     }
@@ -711,11 +748,22 @@ public actor CodexAppServerClient: AgentChatClient {
             if let reason = params["reason"] as? String { call.detail = String(reason.prefix(4096)) }
             ask(id: id, kind: .fileChange, call: call, options: Self.commandOptions)
         case "mcpServer/elicitation/request":
-            // Only the approval form (no fields to fill in) is shown; anything else is declined.
+            // The approval form (no fields) is a permission card; (Decision cards) a form with fields is asked question
+            // by question; a URL is declined.
             let schema = params["requestedSchema"] as? [String: Any]
             let fields = (schema?["properties"] as? [String: Any]) ?? [:]
-            guard fields.isEmpty, (params["mode"] as? String) != "url" else {
+            guard (params["mode"] as? String) != "url" else {
                 channel.reply(to: id, result: ["action": "decline"])
+                return
+            }
+            if !fields.isEmpty {
+                guard let form = AgentChatQuestionForms.fields(fromElicitation: params),
+                      permissions.count + questionRuns.count < Self.maxPendingPermissions else {
+                    channel.reply(to: id, result: ["action": "decline"])
+                    return
+                }
+                AgentChatQuestionForms.rememberConstants(form, params: params)
+                askNext((id, .form(form), form.map(\.question), []))
                 return
             }
             let server = (params["serverName"] as? String) ?? "mcp"
@@ -729,7 +777,13 @@ public actor CodexAppServerClient: AgentChatClient {
         case "item/permissions/requestApproval":
             channel.reply(to: id, result: ["permissions": [String: Any](), "scope": "turn"])
         case "item/tool/requestUserInput":
-            channel.reply(to: id, result: ["answers": [String: Any]()])
+            // (Decision cards) Codex's own question tool: one card per question, the answers by question id.
+            let asked = AgentChatQuestionForms.codexQuestions(params)
+            guard !asked.isEmpty, permissions.count + questionRuns.count < Self.maxPendingPermissions else {
+                channel.reply(to: id, result: ["answers": [String: Any]()])
+                return
+            }
+            askNext((id, .userInput(ids: asked.map(\.id)), asked.map(\.question), []))
         case "applyPatchApproval", "execCommandApproval":
             channel.reply(to: id, result: ["decision": "denied"])
         default:

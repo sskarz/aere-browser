@@ -11,6 +11,7 @@
 //  buttons `aere.card.<entry id>.<action>` (allowOnce, allowAlways, deny, view, open, start.<n>, startAll).
 //
 
+import AereAgentKit
 import AppKit
 import Foundation
 import SwiftUI
@@ -107,6 +108,28 @@ final class AgentPaneCardRow: AgentPaneRowView {
                 add("Deny", "deny")
             }
             add("View thread", "view")
+            value = answer == nil ? "waiting" : answer!
+        case .question(_, let thread, _, let question, let answer):
+            // (Decision cards) The thread's own question: one press answers it when one choice does.
+            isNeedsYou = answer == nil
+            heading.stringValue = answer == nil ? "NEEDS YOU · \(thread)" : "\(answer!.uppercased()) · \(thread)"
+            var text = question.header.map { "\($0): " } ?? ""
+            text += question.text
+            if let position = question.position { text += " (\(position.index + 1) of \(position.count))" }
+            if question.multiSelect { text += "\nPick any of: " + question.options.map(\.label).joined(separator: ", ") }
+            body.stringValue = text
+            if answer == nil {
+                if !question.multiSelect, !question.isSecret, !question.options.isEmpty {
+                    for (index, option) in question.options.enumerated() {
+                        add(AgentAttentionCaption.singleLine(option.label, limit: 40), "choice.\(index)", primary: index == 0)
+                        buttons.last?.toolTip = option.detail
+                    }
+                    add("Skip", "skip")
+                } else {
+                    add("Answer in thread", "view", primary: true)
+                }
+            }
+            if answer != nil || !question.multiSelect && !question.isSecret && !question.options.isEmpty { add("View thread", "view") }
             value = answer == nil ? "waiting" : answer!
         case .plan(let items):
             heading.stringValue = "PLAN · \(items.count) THREAD\(items.count == 1 ? "" : "S")"
