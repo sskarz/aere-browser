@@ -5,6 +5,17 @@
         <link>https://raw.githubusercontent.com/sskarz/aere-browser/main/appcast.xml</link>
         <language>en</language>
         <item>
+            <title>Aere Browser 1.0.0 (v1.0.0-beta.28)</title>
+            <pubDate>Mon, 14 Dec 2026 21:35:00 +0000</pubDate>
+            <sparkle:version>881</sparkle:version>
+            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.28</link>
+            <description sparkle:format="markdown"><![CDATA[Beta 28: the Library is back in the sidebar footer with Downloads and tabs you put away; new folders ask for a name right away; the media card's Picture in Picture opens Aere's miniplayer; coordinator chats get decision cards and an away summary; agents keep their Aere connection; ⌘W on a full-screen video works.
+]]></description>
+            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.28/Aere-Browser-1.0.0-881.dmg" length="21705401" type="application/octet-stream" sparkle:edSignature="YOMVbtqHgRQR+A30l7GwaGeqw+jOF4erB3qRC0s2cj+SmAK0jhU7x9Pfqog/yd8mhy/EdSnMzFzurtzpyDHIDw=="/>
+        </item>
+        <item>
             <title>Aere Browser 1.0.0 (v1.0.0-beta.27)</title>
             <pubDate>Mon, 14 Dec 2026 09:22:01 +0000</pubDate>
             <sparkle:version>875</sparkle:version>
@@ -210,21 +221,6 @@
             <description sparkle:format="markdown"><![CDATA[- Claude Code works in the Agent pane: one press sets up its add-on.
 ]]></description>
             <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.19/Aere-Browser-1.0.0-655.dmg" length="21405117" type="application/octet-stream" sparkle:edSignature="7ZaQWfRLdWG8VL8viAQhj7s1mjDljfm3OhvnnBN4JaauYRpV+W/1An8IXWECL91PUQJSkx/6fwwyYJcA02qZAQ=="/>
-        </item>
-        <item>
-            <title>Aere Browser 1.0.0 (v1.0.0-beta.18)</title>
-            <pubDate>Sat, 12 Dec 2026 00:52:40 +0000</pubDate>
-            <sparkle:version>651</sparkle:version>
-            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.18</link>
-            <description sparkle:format="markdown"><![CDATA[- Agent button in the sidebar; downloads fly into the Downloads button with a progress tag.
-- Settings redesign with a simpler AI Agents page.
-- Split-view tabs show as one stapled card in the sidebar.
-- Video fullscreen works again; no more crash at launch with Agents on.
-- Google Meet camera starts; miniplayer pinch works with another app in front; new reload icon.
-]]></description>
-            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.18/Aere-Browser-1.0.0-651.dmg" length="21423793" type="application/octet-stream" sparkle:edSignature="T2iu4ImiaZXNkJQfsBNvduv4w+r76vTIfwn1Txi/9SsCjzImfc350HpFAFKZ+FNNIdlyxg6CFPYo79AKuUqpCA=="/>
         </item>
     </channel>
 </rss>
