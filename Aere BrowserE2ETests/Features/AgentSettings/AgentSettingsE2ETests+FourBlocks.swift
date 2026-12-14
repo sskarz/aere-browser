@@ -109,6 +109,29 @@ extension AgentSettingsE2ETests {
         AgentCredentials.shared.resetForTests()
     }
 
+    /// (PR 91 review) Keys Aere once gave Cursor are dropped at launch (no row is left to disconnect them); others stay.
+    /// Antigravity, when Aere can install it, offers "Set it up" like every other agent that isn't here, even when its
+    /// presence came from the connector.
+    func testRetiredCursorKeysAreDroppedAndAntigravityCanBeSetUp() {
+        relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        let tokens = AgentClientTokens.shared
+        let cursor = tokens.register(token: AgentClientTokens.newToken(), name: "Cursor", target: "cursor", via: "mcp")
+        let codex = tokens.register(token: AgentClientTokens.newToken(), name: "Codex", target: "codex", via: "mcp")
+        XCTAssertEqual(tokens.revokeRetiredTargets(), 1)
+        XCTAssertFalse(tokens.entries.contains { $0.clientID == cursor.clientID }, "Cursor's key is no longer trusted")
+        XCTAssertTrue(tokens.entries.contains { $0.clientID == codex.clientID }, "other keys stay")
+        XCTAssertEqual(tokens.revokeRetiredTargets(), 0, "idempotent")
+        tokens.revoke(clientID: codex.clientID)
+
+        let merged = AereAgentRoster.merge(
+            choices: [AgentPaneLauncher.installChoice(.antigravity, "Antigravity")],
+            statuses: [AgentConnectTargetStatus(target: .antigravity, isInstalled: false, isConnected: false)],
+            trustsChoices: false)
+        let antigravity = merged.first { $0.agent == .antigravity }?.state
+        XCTAssertEqual(antigravity?.presence, .notOnMac)
+        XCTAssertEqual(antigravity?.canInstall, true)
+    }
+
     /// Opens Settings ▸ AI Agents without touching the remembered fold (the usual helper sets it).
     private func openAgentsSettingsAsIs(dark: Bool = false) -> (NSWindow, AereSettingsTabsView) {
         AereSettings.shared.setSelectedSettingsTab("agents")

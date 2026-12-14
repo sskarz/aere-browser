@@ -96,7 +96,7 @@ extension AgentSettingsE2ETests {
         // (Agents redesign, PR 1) "More" is folded by default: its sections are out of the view tree until it is pressed.
         XCTAssertEqual(agentValue("aere.settings.agents.moreToggle", in: window), "hidden")
         XCTAssertEqual(agentText("aere.settings.agents.moreSummary", in: window),
-                       "Running now · Activity log · Apps that connect without asking · Agents working at once")
+                       "Connect automatically · Running now · Activity log · Apps that connect without asking · Agents working at once")
         for id in ["autoConnectSection", "autoConnect", "activeSessions", "allowedClients", "audit", "runLimitSection", "runLimit"] {
             XCTAssertNil(driver.findView(identifier: "aere.settings.agents.\(id)", in: window), "\(id) is folded by default")
         }
@@ -384,7 +384,11 @@ extension AgentSettingsE2ETests {
         XCTAssertFalse(isShown("aere.settings.agents.connectUnavailable", in: window))
         // Connected and not-on-this-Mac agents have no button; a not-connected one has one.
         XCTAssertFalse(isShown("aere.settings.agents.connect.codex", in: window), "No Connect on a connected agent")
-        XCTAssertFalse(isShown("aere.settings.agents.connect.antigravity", in: window), "No Connect on an agent that isn't here")
+        // (PR 91 review) An agent that isn't here, and that Aere can install, offers "Set it up" (never Connect).
+        let antigravityButton = driver.findView(identifier: "aere.settings.agents.connect.antigravity", in: window) as? NSButton
+        if isShown("aere.settings.agents.connect.antigravity", in: window) {
+            XCTAssertEqual(antigravityButton?.title, "Set it up", "No Connect on an agent that isn't here")
+        }
         XCTAssertTrue(isShown("aere.settings.agents.connect.claudeCode", in: window))
         XCTAssertNil(driver.findView(identifier: "aere.settings.agents.installSkill.codex", in: window), "No Install skill button")
         XCTAssertNil(driver.findView(identifier: "aere.settings.agents.connectCard", in: window), "No preview card")

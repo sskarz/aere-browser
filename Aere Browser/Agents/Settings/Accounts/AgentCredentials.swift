@@ -203,9 +203,11 @@ final class AgentCredentials {
                 return Task.isCancelled ? Self.message(for: .cancelled) : nil
             case .connectOpenRouter:
                 var minted = try await AgentOpenRouterConnect.connect(config: openRouterConfig, openURL: opener)
-                // (Agents redesign PR 1) Checked before it is saved, like a pasted key.
+                // (Agents redesign PR 1) Checked before it is saved, like a pasted key. Only a key OpenRouter itself
+                // refuses is dropped (it is no use to anyone); a check that couldn't finish (busy, offline) keeps the
+                // key OpenRouter just made, so it isn't left live there with no copy here. Its row says "Couldn't check".
                 let result = await check(key: minted.secret, for: .openrouter)
-                guard result.isUsable else { return Self.message(for: result, service: .openrouter) }
+                if result == .refused { return Self.message(for: result, service: .openrouter) }
                 minted.metadata["check"] = result.storedValue
                 credential = minted
             default:
@@ -285,13 +287,19 @@ final class AgentCredentials {
         return await AgentServiceCheck.check(key: key, for: service, config: config)
     }
 
-    func check(address: URL) async -> AgentServiceCheckResult {
-        await AgentServiceCheck.check(address: address, config: serviceCheckConfig)
+    /// Under the XCTest host / `--ui-testing` with no test fixture installed: nothing on this Mac is asked (a real
+    /// Ollama or LM Studio on the build Mac must not change a test).
+    private var isUnconfiguredTest: Bool { !Self.isRealApp && serviceCheckConfig == .live && localServerAddresses.isEmpty }
+
+    func check(address: URL, key: String? = nil) async -> AgentServiceCheckResult {
+        if isUnconfiguredTest { return .notRunning }
+        return await AgentServiceCheck.check(address: address, key: key, config: serviceCheckConfig)
     }
 
     /// Ollama and LM Studio answering on this Mac right now.
     func runningLocalServers() async -> [AgentLocalServer] {
-        await AgentServiceCheck.runningLocalServers(config: serviceCheckConfig, addresses: localServerAddresses)
+        if isUnconfiguredTest { return [] }
+        return await AgentServiceCheck.runningLocalServers(config: serviceCheckConfig, addresses: localServerAddresses)
     }
 
     /// Where `server` is looked for (its usual address, or a test's).
@@ -307,33 +315,81 @@ final class AgentCredentials {
         }
     }
 
-    /// Adds (or replaces) `service`'s key: the shape check, then the service itself; saved only when it works.
-    /// Returns the problem in one sentence, or nil when saved.
-    func addKey(_ raw: String, service: AgentKeyService, profileID: UUID) async -> String? {
-        if let problem = AgentAccountCatalog.problem(withKey: raw, for: service.provider) { return problem }
+    /// What adding a row came to.
+    enum AddOutcome: Equatable {
+        case saved
+        /// Not saved, and saving it anyway would not help (a wrong shape, a refused key, nothing answering).
+        case notSaved(String)
+        /// Not saved because the check couldn't tell (busy, offline, a key that may not list models): the person may
+        /// save it anyway.
+        case unsure(String)
+        /// The card was closed while it was being checked: nothing was saved.
+        case cancelled
+
+        var problem: String? {
+            switch self {
+            case .saved, .cancelled: nil
+            case .notSaved(let text), .unsure(let text): text
+            }
+        }
+    }
+
+    /// Adds (or replaces) `service`'s key: the shape check, then the service itself; saved only when it works, or when
+    /// the check couldn't tell and `saveAnyway` is set. Returns the problem in one sentence, or nil when saved.
+    func addKey(_ raw: String, service: AgentKeyService, profileID: UUID, saveAnyway: Bool = false) async -> String? {
+        await addKeyOutcome(raw, service: service, profileID: profileID, saveAnyway: saveAnyway).problem
+    }
+
+    func addKeyOutcome(_ raw: String, service: AgentKeyService, profileID: UUID, saveAnyway: Bool = false) async -> AddOutcome {
+        if let problem = AgentAccountCatalog.problem(withKey: raw, for: service.provider) { return .notSaved(problem) }
         let key = AgentAccountCatalog.cleanedKey(raw)
         let result = await check(key: key, for: service)
-        guard result.isUsable else { return Self.message(for: result, service: service) }
+        if let refusal = Self.refusal(result, service: service, saveAnyway: saveAnyway) { return refusal }
+        // The card was closed while the service answered: nothing is saved.
+        if Task.isCancelled { return .cancelled }
         let credential = AgentCredential(secret: key, metadata: ["hint": AgentAccountCatalog.hint(forKey: key),
                                                                   "check": result.storedValue])
         let saved = await store.save(credential, provider: service.provider, account: AgentAccountCatalog.account(for: service.option),
                                      profileID: profileID)
-        return saved ? nil : "The key could not be saved to your Keychain."
+        return saved ? .saved : .notSaved("The key could not be saved to your Keychain.")
     }
 
     /// Adds (or replaces) the local / OpenAI-style address: saved only when a server answers there with its models.
-    /// `label`: ollama, lmstudio or other (shown as the row's name; OpenCode never reads it).
-    func addAddress(_ raw: String, label: String, profileID: UUID) async -> String? {
+    /// `label`: ollama, lmstudio or other (shown as the row's name; OpenCode never reads it). `key`: optional, for a
+    /// server that wants one (sent only over https or to this Mac; kept in the Keychain like any key).
+    func addAddress(_ raw: String, label: String, profileID: UUID, key rawKey: String? = nil, saveAnyway: Bool = false) async -> String? {
+        await addAddressOutcome(raw, label: label, profileID: profileID, key: rawKey, saveAnyway: saveAnyway).problem
+    }
+
+    func addAddressOutcome(_ raw: String, label: String, profileID: UUID, key rawKey: String? = nil,
+                           saveAnyway: Bool = false) async -> AddOutcome {
         guard let url = AgentAccountCatalog.normalizedLocalURL(raw) else {
-            return "Use an address that starts with http:// or https://, like http://127.0.0.1:11434."
+            return .notSaved("Use an address that starts with http:// or https://, like http://127.0.0.1:11434.")
         }
-        let result = await check(address: url)
-        guard result.isUsable else { return Self.message(for: result, service: .local) }
-        let credential = AgentCredential(secret: "", metadata: ["baseURL": url.absoluteString, "label": label,
-                                                                 "check": result.storedValue])
-        let saved = await store.save(credential, provider: .localModel, account: AgentAccountCatalog.defaultAccount,
-                                     profileID: profileID)
-        return saved ? nil : "The address could not be saved."
+        let key = rawKey.map(AgentAccountCatalog.cleanedKey) ?? ""
+        if !key.isEmpty, !AgentServiceCheck.maySendKey(to: url) {
+            return .notSaved("Aere sends a key only over https or to this Mac. Use an https address, or leave the key out.")
+        }
+        let result = await check(address: url, key: key)
+        if let refusal = Self.refusal(result, service: .local, saveAnyway: saveAnyway) { return refusal }
+        if Task.isCancelled { return .cancelled }
+        var metadata = ["baseURL": url.absoluteString, "label": label, "check": result.storedValue]
+        if !key.isEmpty {
+            metadata["hasKey"] = "1"
+            metadata["hint"] = AgentAccountCatalog.hint(forKey: key)
+        }
+        let saved = await store.save(AgentCredential(secret: key, metadata: metadata), provider: .localModel,
+                                     account: AgentAccountCatalog.defaultAccount, profileID: profileID)
+        return saved ? .saved : .notSaved("The address could not be saved.")
+    }
+
+    /// Nil when `result` may be saved; otherwise why not, and whether saving it anyway is offered.
+    private static func refusal(_ result: AgentServiceCheckResult, service: AgentKeyService, saveAnyway: Bool) -> AddOutcome? {
+        switch result {
+        case .works, .models: nil
+        case .problem: saveAnyway ? nil : .unsure(message(for: result, service: service))
+        case .refused, .notRunning: .notSaved(message(for: result, service: service))
+        }
     }
 
     /// Checks a saved row again. An address is asked at once (nothing secret is read); a key is read from the Keychain
@@ -342,7 +398,12 @@ final class AgentCredentials {
     func recheck(_ row: KeyRow, profileID: UUID) async -> AgentServiceCheckResult? {
         if row.service == .local {
             guard let url = row.info.metadata["baseURL"].flatMap(AgentAccountCatalog.normalizedLocalURL) else { return .notRunning }
-            return await check(address: url)
+            // An address saved with a key: the key is read (which may ask to confirm) only for this.
+            var key: String?
+            if row.info.metadata["hasKey"] == "1" {
+                key = await store.credential(provider: .localModel, account: row.info.account, profileID: profileID)?.secret
+            }
+            return await check(address: url, key: key)
         }
         let account = AgentAccountCatalog.account(for: row.service.option)
         guard var credential = await store.credential(provider: row.service.provider, account: account, profileID: profileID)

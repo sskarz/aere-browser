@@ -21,7 +21,9 @@
 //      `.keys.confirmRemove.<svc>` / `.keys.keepRemove.<svc>` (shown after Remove is chosen; Keep, or 6 s, takes it back)
 //    the add card `aere.settings.agents.keys.card`: `.keys.cardTitle`, `.keys.cardBody`, `.keys.field` (a secure field
 //      for a key, a plain one for an address), `.keys.cardAdd` ("Check and add" / "Connect"), `.keys.cardCancel`,
-//      `.keys.cardProblem` (why it wasn't saved), `.keys.cardStatus` (value idle | checking | waiting)
+//      `.keys.cardProblem` (why it wasn't saved), `.keys.cardStatus` (value idle | checking | waiting),
+//      `.keys.cardSaveAnyway` (shown only when the check couldn't tell: busy, offline, a key that may not list models),
+//      `.keys.addressKey` (an optional key for an OpenAI-style address; sent only over https or to this Mac)
 //
 //  A row exists only for what was added. Picking a service opens the card; Aere checks the key (or asks the address for
 //  its models) BEFORE saving, and a refused key or an address where nothing answers isn't saved: the card says why.
@@ -81,9 +83,11 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
             columnLabels.append(label)
         }
         card.onAdd = { [weak self] in self?.cardAddPressed() }
+        card.onSaveAnyway = { [weak self] in self?.cardAddPressed(saveAnyway: true) }
         card.onCancel = { [weak self] in self?.closeCard() }
         card.field.delegate = self
         card.addressField.delegate = self
+        card.addressKeyField.delegate = self
         ([noteLabel, profileLabel, addPicker, emptyLabel, card] + columnLabels).forEach(addSubview)
         render()
     }
@@ -110,7 +114,15 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
         let mine = generation
         loadedAt = Date()
         let newTarget = AgentCredentials.shared.target()
-        if newTarget != target { disarm(); closeCard() }
+        if newTarget != target {
+            // Another profile: nothing shown for the old one may stay (its checks, a Remove waiting, the card).
+            disarm()
+            closeCard()
+            liveChecks = [:]
+            keyRows = nil
+        }
+        // Checks still running belong to an older load; this one starts its own.
+        checking = []
         target = newTarget
         guard let target else {
             keyRows = []
@@ -125,7 +137,9 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
             self.keyRows = rows
             self.render()
             self.onRowsChanged?(rows)
-            let addresses = rows.filter { $0.service == .local }
+            // An address is asked again on each load; one saved with a key only from "Check again" (reading the key may
+            // ask the person to confirm).
+            let addresses = rows.filter { $0.service == .local && $0.info.metadata["hasKey"] != "1" }
             self.checking.formUnion(addresses.map(\.service))
             self.render()
             for row in addresses {
@@ -239,36 +253,44 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
         relayout()
     }
 
-    private func cardAddPressed() {
+    private func cardAddPressed(saveAnyway: Bool = false) {
         guard agentsOn, let target, let kind = card.kind, card.task == nil else { return }
         card.setProblem("")
         let typed = card.activeField.stringValue
+        let typedKey = card.addressKeyField.stringValue
         card.setBusy(kind == .connectOpenRouter ? .waiting : .checking)
         relayout()
         card.task = Task { [weak self] in
             let credentials = AgentCredentials.shared
-            let problem: String?
+            let outcome: AgentCredentials.AddOutcome
+            let service: AgentKeyService
             switch kind {
-            case .key(let service, _):
-                problem = await credentials.addKey(typed, service: service, profileID: target.id)
+            case .key(let keyService, _):
+                service = keyService
+                outcome = await credentials.addKeyOutcome(typed, service: keyService, profileID: target.id, saveAnyway: saveAnyway)
             case .address(let server):
-                problem = await credentials.addAddress(typed, label: server?.rawValue ?? "other", profileID: target.id)
+                service = .local
+                outcome = await credentials.addAddressOutcome(typed, label: server?.rawValue ?? "other", profileID: target.id,
+                                                              key: server == nil ? typedKey : nil, saveAnyway: saveAnyway)
             case .connectOpenRouter:
-                let option = AgentKeyService.openrouter.option
-                let answer = await credentials.connect(option, profileID: target.id)
-                problem = Task.isCancelled ? nil : answer
+                service = .openrouter
+                let answer = await credentials.connect(service.option, profileID: target.id)
+                outcome = Task.isCancelled ? .cancelled : answer.map { .notSaved($0) } ?? .saved
             }
-            guard let self, !Task.isCancelled else { return }
+            guard let self, !Task.isCancelled, outcome != .cancelled else { return }
             self.card.task = nil
             self.card.setBusy(.idle)
-            if let problem {
-                self.card.setProblem(problem)
+            switch outcome {
+            case .notSaved(let problem), .unsure(let problem):
+                self.card.setProblem(problem, canSaveAnyway: outcome == .unsure(problem))
                 self.relayout()
-                return
+            case .saved, .cancelled:
+                // A fresh answer replaces whatever an earlier check of this service showed (a stale "Key was refused").
+                self.liveChecks[service] = nil
+                self.closeCard()
+                // Saved for `target`; a newer profile's load (if the window changed meanwhile) is left alone.
+                if self.target == target { self.reload() }
             }
-            if case .address = kind { self.liveChecks[.local] = nil }
-            self.closeCard()
-            self.reload()
         }
     }
 
@@ -289,15 +311,19 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
         guard agentsOn, let target, let row = keyRows?.first(where: { $0.service == service }) else { return }
         checking.insert(service)
         render()
+        let mine = generation
         Task { [weak self] in
             let result = await AgentCredentials.shared.recheck(row, profileID: target.id)
-            guard let self else { return }
+            // A load (or another profile) since: its rows and checks are the ones shown now.
+            guard let self, self.generation == mine, self.target == target else { return }
             self.checking.remove(service)
             if let result {
                 self.liveChecks[service] = result
                 if service != .local {
                     // The listing now keeps the new answer; read it back so a later load shows the same.
-                    self.keyRows = await AgentCredentials.shared.keyRows(profileID: target.id)
+                    let rows = await AgentCredentials.shared.keyRows(profileID: target.id)
+                    guard self.generation == mine, self.target == target else { return }
+                    self.keyRows = rows
                 }
             }
             self.render()
@@ -325,8 +351,10 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
         disarm()
         Task { [weak self] in
             await AgentCredentials.shared.remove(service.option, profileID: target.id)
-            self?.liveChecks[service] = nil
-            self?.reload()
+            // Another profile is shown now: its rows and checks are left alone.
+            guard let self, self.target == target else { return }
+            self.liveChecks[service] = nil
+            self.reload()
         }
     }
 
@@ -581,11 +609,16 @@ final class AgentKeyAddCard: ScribbleDrawnView {
     var task: Task<Void, Never>?
     var onAdd: (() -> Void)?
     var onCancel: (() -> Void)?
+    var onSaveAnyway: (() -> Void)?
     let titleLabel = ScribbleLabels.body("", size: 13.5, swatch: .ink, weight: .semibold)
     let bodyLabel = ScribbleLabels.body("", size: 12, swatch: .inkSecondary)
     let field = NSSecureTextField(string: "")
     let addressField = NSTextField(string: "")
+    /// An optional key for an OpenAI-style address (vLLM, LiteLLM…).
+    let addressKeyField = NSSecureTextField(string: "")
     private let fieldBox = AgentKeyFieldBox()
+    private let keyBox = AgentKeyFieldBox()
+    let saveAnywayButton: ScribbleNSButton
     let problemLabel = ScribbleLabels.body("", size: 12, swatch: .accent, weight: .medium)
     let statusLabel = AgentsLayout.valueLabel("", size: 12, swatch: .inkSecondary)
     let addButton: ScribbleNSButton
@@ -596,6 +629,8 @@ final class AgentKeyAddCard: ScribbleDrawnView {
         addButton = ScribbleNSButton.make("Check and add", identifier: "aere.settings.agents.keys.cardAdd", style: .primary,
                                           target: nil, action: nil)
         cancelButton = ScribbleNSButton.make("Cancel", identifier: "aere.settings.agents.keys.cardCancel", target: nil, action: nil)
+        saveAnywayButton = ScribbleNSButton.make("Save anyway", identifier: "aere.settings.agents.keys.cardSaveAnyway",
+                                                 target: nil, action: nil)
         super.init(frame: .zero)
         ScribbleLabels.identify(self, "aere.settings.agents.keys.card", label: "Add a service")
         ScribbleLabels.identify(titleLabel, "aere.settings.agents.keys.cardTitle")
@@ -610,11 +645,18 @@ final class AgentKeyAddCard: ScribbleDrawnView {
         // Both fields share one id: tests (and people) type into whichever the card shows.
         fieldBox.addSubview(field)
         fieldBox.addSubview(addressField)
+        ScribbleLabels.makePlain(addressKeyField, font: AereTheme.nsBodyFont(size: 14), multiline: false,
+                                 placeholder: "Key, if the server wants one (optional)")
+        ScribbleLabels.identify(addressKeyField, "aere.settings.agents.keys.addressKey", label: "Key for this address (optional)")
+        keyBox.addSubview(addressKeyField)
+        saveAnywayButton.target = self
+        saveAnywayButton.action = #selector(saveAnywayPressed)
+        saveAnywayButton.isHidden = true
         addButton.target = self
         addButton.action = #selector(addPressed)
         cancelButton.target = self
         cancelButton.action = #selector(cancelPressed)
-        [titleLabel, bodyLabel, fieldBox, problemLabel, statusLabel, addButton, cancelButton].forEach(addSubview)
+        [titleLabel, bodyLabel, fieldBox, keyBox, problemLabel, statusLabel, addButton, cancelButton, saveAnywayButton].forEach(addSubview)
         isHidden = true
     }
 
@@ -632,6 +674,7 @@ final class AgentKeyAddCard: ScribbleDrawnView {
         self.kind = kind
         field.stringValue = ""
         addressField.stringValue = address ?? ""
+        addressKeyField.stringValue = ""
         setProblem("")
         setBusy(.idle)
         switch kind {
@@ -645,7 +688,7 @@ final class AgentKeyAddCard: ScribbleDrawnView {
                 bodyLabel.stringValue = "Aere found \(server.title) on this Mac at this address. Aere asks it for its models before adding it."
             } else {
                 titleLabel.stringValue = change ? "Change the address" : "Add an OpenAI-style address"
-                bodyLabel.stringValue = "The address of a server that speaks the OpenAI API, on this Mac or your network. Aere asks it for its models before adding it."
+                bodyLabel.stringValue = "The address of a server that speaks the OpenAI API, on this Mac or your network. Aere asks it for its models before adding it. A key is sent only over https or to this Mac."
             }
         case .connectOpenRouter:
             titleLabel.stringValue = "Connect OpenRouter"
@@ -653,6 +696,7 @@ final class AgentKeyAddCard: ScribbleDrawnView {
         }
         let usesField = kind != .connectOpenRouter
         fieldBox.isHidden = !usesField
+        keyBox.isHidden = kind != .address(nil)
         field.isHidden = activeField !== field
         addressField.isHidden = activeField !== addressField
         ScribbleLabels.identify(field, field.isHidden ? "aere.settings.agents.keys.fieldHidden" : "aere.settings.agents.keys.field",
@@ -671,13 +715,15 @@ final class AgentKeyAddCard: ScribbleDrawnView {
         kind = nil
         field.stringValue = ""
         addressField.stringValue = ""
+        addressKeyField.stringValue = ""
         setProblem("")
         setBusy(.idle)
     }
 
-    func setProblem(_ text: String) {
+    func setProblem(_ text: String, canSaveAnyway: Bool = false) {
         problemLabel.stringValue = text
         problemLabel.setAccessibilityValue(text)
+        saveAnywayButton.isHidden = !canSaveAnyway || text.isEmpty
         needsLayout = true
     }
 
@@ -690,12 +736,15 @@ final class AgentKeyAddCard: ScribbleDrawnView {
         }
         statusLabel.expose(value: busy.rawValue)
         addButton.isEnabled = busy == .idle
+        saveAnywayButton.isEnabled = busy == .idle
         field.isEnabled = busy == .idle
         addressField.isEnabled = busy == .idle
+        addressKeyField.isEnabled = busy == .idle
         needsLayout = true
     }
 
     @objc private func addPressed() { onAdd?() }
+    @objc private func saveAnywayPressed() { onSaveAnyway?() }
     @objc private func cancelPressed() { onCancel?() }
 
     override func cancelOperation(_ sender: Any?) { onCancel?() }
@@ -734,11 +783,20 @@ final class AgentKeyAddCard: ScribbleDrawnView {
             addButton.frame = NSRect(x: cancelButton.frame.minX - 8 - add.width, y: y, width: add.width, height: add.height)
         }
         y += add.height + 6
+        if !keyBox.isHidden {
+            if apply { keyBox.frame = NSRect(x: pad, y: y, width: max(120, inner - buttons - 12), height: 32) }
+            y += 32 + 6
+        }
         for label in [statusLabel, problemLabel] {
             let height = AgentsLayout.height(of: label, width: inner)
             guard height > 0 else { continue }
             if apply { label.frame = NSRect(x: pad, y: y, width: inner, height: height) }
             y += height + 4
+        }
+        if !saveAnywayButton.isHidden {
+            let size = saveAnywayButton.intrinsicContentSize
+            if apply { saveAnywayButton.frame = NSRect(x: pad, y: y + 2, width: size.width, height: size.height) }
+            y += size.height + 6
         }
         return y + pad - 4 + AereTheme.shadowOffset
     }

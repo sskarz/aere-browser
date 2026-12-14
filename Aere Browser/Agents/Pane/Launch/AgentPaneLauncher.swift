@@ -349,9 +349,15 @@ final class AgentPaneLauncher: AgentPaneLaunching {
                 }
             }
         }
-        let local = accounts.first { $0.provider == .localModel }?.metadata["baseURL"]
-            .flatMap { AgentAccountCatalog.normalizedLocalURL($0) }
-        return AgentOpenCodeEnvironment.additions(inherited: inherited, keys: keys, localModel: local)
+        let localInfo = accounts.first { $0.provider == .localModel }
+        let local = localInfo?.metadata["baseURL"].flatMap { AgentAccountCatalog.normalizedLocalURL($0) }
+        // (Agents redesign PR 1) The address's own key, read only when one was saved with it (an address saved before
+        // has none, so nothing more is read and OpenCode gets what it got before).
+        var localKey: String?
+        if let localInfo, localInfo.metadata["hasKey"] == "1" {
+            localKey = await store.credential(provider: .localModel, account: localInfo.account, profileID: profile)?.secret
+        }
+        return AgentOpenCodeEnvironment.additions(inherited: inherited, keys: keys, localModel: local, localModelKey: localKey)
     }
 
     nonisolated static func client(for launch: AgentChatLaunch, projectFolder: URL?) -> any AgentChatClient {

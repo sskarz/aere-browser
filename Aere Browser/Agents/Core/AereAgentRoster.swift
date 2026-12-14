@@ -161,6 +161,9 @@ enum AereAgentRoster {
                 }
             } else if let status {
                 state.presence = status.isInstalled ? .onMac : .notOnMac
+                // (Agents redesign PR 1) Its presence came from the connector, but Aere can still install it: every agent
+                // that isn't here offers the same "Set it up" (Antigravity's row had none in that case).
+                if state.presence == .notOnMac, let choice { state.canInstall = choice.needsSetup && choice.setupInstallsAgent }
             }
             return AereAgentListing(agent: agent, state: state)
         }

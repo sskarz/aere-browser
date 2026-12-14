@@ -14,6 +14,8 @@ final class AgentServiceCheckFixture: @unchecked Sendable {
     static let openRouterKeys = ["sk-or-v1-fixture-good-0123456789", AgentOAuthFixture.openRouterKey]
     /// A refused key of the right shape for each service.
     static let badAnthropicKey = "sk-ant-fixture-bad-0123456789"
+    /// The key the "keyed" OpenAI-style server (vLLM / LiteLLM stand-in) wants.
+    static let serverKey = "fixture-server-key-0123456789"
 
     private struct State: Sendable {
         var requests: [String] = []
@@ -21,6 +23,10 @@ final class AgentServiceCheckFixture: @unchecked Sendable {
         var delay: TimeInterval = 0
         var ollamaModels = ["llama-a", "llama-b", "llama-c"]
         var lmStudioModels = ["studio-x"]
+        /// When set, every service check answers this status instead (403 a limited key, 503 a busy service…).
+        var forcedStatus: Int?
+        /// The Authorization headers the keyed server got.
+        var serverAuthorizations: [String] = []
     }
 
     let server: LocalHTTPFixtureServer
@@ -53,6 +59,13 @@ final class AgentServiceCheckFixture: @unchecked Sendable {
         get { state.withLock { $0.delay } }
         set { state.withLock { $0.delay = newValue } }
     }
+    var forcedStatus: Int? {
+        get { state.withLock { $0.forcedStatus } }
+        set { state.withLock { $0.forcedStatus = newValue } }
+    }
+    var serverAuthorizations: [String] { state.withLock { $0.serverAuthorizations } }
+    /// An OpenAI-style server that wants `serverKey` as a bearer token.
+    var keyedServerAddress: String { base.appendingPathComponent("keyed/v1").absoluteString }
     var ollamaModels: [String] {
         get { state.withLock { $0.ollamaModels } }
         set { state.withLock { $0.ollamaModels = newValue } }
@@ -81,6 +94,14 @@ final class AgentServiceCheckFixture: @unchecked Sendable {
         server.registerRoute("/ollama/api/tags") { [self] request in
             reply(request, Self.json(["models": ollamaModels.map { ["name": $0] }]))
         }
+        server.registerRoute("/keyed/v1/models") { [self] request in
+            let auth = request.headers["authorization"] ?? ""
+            state.withLock { $0.serverAuthorizations.append(auth) }
+            guard auth == "Bearer \(Self.serverKey)" else {
+                return reply(request, Self.json(["error": ["message": "missing or bad key"]], status: 401))
+            }
+            return reply(request, Self.json(["data": [["id": "served-a"], ["id": "served-b"]]]))
+        }
         server.registerRoute("/lmstudio/v1/models") { [self] request in
             reply(request, Self.json(["data": state.withLock { $0.lmStudioModels }.map { ["id": $0] }]))
         }
@@ -97,10 +118,14 @@ final class AgentServiceCheckFixture: @unchecked Sendable {
     }
 
     private func reply(_ request: LocalHTTPFixtureServer.RecordedRequest,
-                       _ response: LocalHTTPFixtureServer.HTTPResponse) -> LocalHTTPFixtureServer.HTTPResponse {
-        let wait = state.withLock { state -> TimeInterval in
+                       _ given: LocalHTTPFixtureServer.HTTPResponse) -> LocalHTTPFixtureServer.HTTPResponse {
+        let (wait, forced) = state.withLock { state -> (TimeInterval, Int?) in
             state.requests.append(request.path)
-            return state.delay
+            return (state.delay, state.forcedStatus)
+        }
+        var response = given
+        if let forced, request.path.hasPrefix("/checks/") {
+            response = Self.json(["error": ["message": "forced \(forced)"]], status: forced)
         }
         guard wait > 0 else { return response }
         return LocalHTTPFixtureServer.HTTPResponse(statusCode: response.statusCode, statusText: response.statusText,

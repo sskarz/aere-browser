@@ -11,10 +11,14 @@
 //        OpenAI      GET https://api.openai.com/v1/models                           Authorization: Bearer
 //        Gemini      GET https://generativelanguage.googleapis.com/v1beta/models    x-goog-api-key
 //        OpenRouter  GET https://openrouter.ai/api/v1/key                           Authorization: Bearer
-//      2xx: works. 401 / 403 (and Gemini's 400 "API key not valid"): refused. Anything else: a problem in plain words.
+//      2xx: works. 401 (and Gemini's "API key not valid", 400 or 403): refused. 403 otherwise: a problem (the key is
+//      known but may not list models, e.g. a restricted project key), which the person may save anyway. Anything else:
+//      a problem in plain words.
 //    • An address (Ollama, LM Studio, any OpenAI-style server) is asked for its models: Ollama's `/api/tags`, then the
 //      OpenAI-style `/v1/models`. The answer only counts the models; no model is named or picked here. Nothing answering
-//      means "not running".
+//      means "not running". An optional key (servers such as vLLM or LiteLLM) is sent as a bearer token, and only over
+//      https or to this Mac.
+//    • Every request runs off the main actor (`@concurrent`): reading and parsing an answer never blocks the page.
 //
 //  Storage stays as it was (`AgentAccountCatalog`): what a check finds is written into the credential's listing
 //  (`metadata["check"]`), which OpenCode never reads, so what OpenCode gets at launch doesn't change.
@@ -169,6 +173,7 @@ nonisolated public enum AgentServiceCheck {
     static let maxBodyBytes = 4 * 1_048_576
 
     /// Checks `key` with its own service. The key is sent only to that service's address in `config`.
+    @concurrent
     public static func check(key raw: String, for service: AgentKeyService, config: AgentServiceCheckConfig) async
         -> AgentServiceCheckResult {
         let key = AgentAccountCatalog.cleanedKey(raw)
@@ -201,18 +206,41 @@ nonisolated public enum AgentServiceCheck {
             }
         case .success(let (status, body)):
             if (200..<300).contains(status) { return .works }
-            if status == 401 || status == 403 { return .refused }
-            if service == .gemini, status == 400 {
+            if status == 401 { return .refused }
+            if service == .gemini, status == 400 || status == 403 {
                 let text = String(decoding: body.prefix(8_192), as: UTF8.self)
                 if text.contains("API_KEY_INVALID") || text.localizedCaseInsensitiveContains("API key not valid") { return .refused }
+            }
+            if status == 403 {
+                return .problem("\(name) knows this key but didn't let it list models (it may be limited on purpose). "
+                                + "You can save it anyway.")
             }
             if status == 429 { return .problem("\(name) is busy right now. Try again in a minute.") }
             return .problem("\(name) answered with a problem (\(status)). Try again later.")
         }
     }
 
-    /// Asks the server at `url` for its models: Ollama's list first, then the OpenAI-style one.
-    public static func check(address url: URL, config: AgentServiceCheckConfig) async -> AgentServiceCheckResult {
+    /// Whether a key may be sent to `url`: over https, or to this Mac (a key never crosses the network in the clear).
+    public static func maySendKey(to url: URL) -> Bool {
+        if url.scheme?.lowercased() == "https" { return true }
+        let host = url.host(percentEncoded: false)?.lowercased() ?? ""
+        return ["127.0.0.1", "localhost", "::1", "[::1]"].contains(host)
+    }
+
+    /// Asks the server at `url` for its models: Ollama's list first, then the OpenAI-style one. `key` (optional) goes as a
+    /// bearer token, only where `maySendKey(to:)` allows it.
+    @concurrent
+    public static func check(address url: URL, key rawKey: String? = nil, config: AgentServiceCheckConfig) async
+        -> AgentServiceCheckResult {
+        let key = rawKey.map(AgentAccountCatalog.cleanedKey) ?? ""
+        if !key.isEmpty {
+            guard maySendKey(to: url) else {
+                return .problem("Aere sends a key only over https or to this Mac. Use an https address, or leave the key out.")
+            }
+            guard !key.contains("\0"), key.unicodeScalars.allSatisfy({ $0.isASCII && $0.value > 32 && $0.value < 127 }) else {
+                return .problem("A key uses only plain letters and digits.")
+            }
+        }
         var base = url.absoluteString
         while base.hasSuffix("/") { base.removeLast() }
         var candidates: [(URL, String)] = []
@@ -226,6 +254,7 @@ nonisolated public enum AgentServiceCheck {
         for (endpoint, field) in candidates {
             var request = URLRequest(url: endpoint)
             request.timeoutInterval = config.localTimeout
+            if !key.isEmpty { request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
             switch await fetch(request, timeout: config.localTimeout) {
             case .failure(.noAnswer):
                 // Nothing listens there: the other path won't answer either.
@@ -234,6 +263,9 @@ nonisolated public enum AgentServiceCheck {
                 answered = true
             case .success(let (status, body)):
                 answered = true
+                if status == 401 || status == 403 {
+                    return key.isEmpty ? .problem("That server wants a key. Add its key, then try again.") : .refused
+                }
                 guard (200..<300).contains(status),
                       let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
                       let list = object[field] as? [Any] else { continue }
@@ -245,6 +277,7 @@ nonisolated public enum AgentServiceCheck {
 
     /// The local servers answering now, in menu order (a quick look, each at most `config.localTimeout`). `addresses`
     /// replaces a server's usual address (tests).
+    @concurrent
     public static func runningLocalServers(config: AgentServiceCheckConfig, addresses: [AgentLocalServer: String] = [:]) async
         -> [AgentLocalServer] {
         await withTaskGroup(of: (AgentLocalServer, Bool).self) { group in
@@ -266,7 +299,9 @@ nonisolated public enum AgentServiceCheck {
 
     enum FetchFailure: Error { case noAnswer, tooLarge }
 
-    /// One GET: no cookies, cache or stored credentials, no redirect followed, at most `maxBodyBytes` read.
+    /// One GET: no cookies, cache or stored credentials, no redirect followed, at most `maxBodyBytes` read. Off the main
+    /// actor: the answer is read in chunks there, never on the page's thread.
+    @concurrent
     static func fetch(_ request: URLRequest, timeout: TimeInterval) async -> Result<(Int, Data), FetchFailure> {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
@@ -284,10 +319,18 @@ nonisolated public enum AgentServiceCheck {
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             if response.expectedContentLength > Int64(maxBodyBytes) { return .failure(.tooLarge) }
             var data = Data()
+            var chunk: [UInt8] = []
+            chunk.reserveCapacity(65_536)
             for try await byte in bytes {
-                data.append(byte)
-                if data.count > maxBodyBytes { return .failure(.tooLarge) }
+                chunk.append(byte)
+                if chunk.count == 65_536 {
+                    data.append(contentsOf: chunk)
+                    chunk.removeAll(keepingCapacity: true)
+                    if data.count > maxBodyBytes { return .failure(.tooLarge) }
+                }
             }
+            data.append(contentsOf: chunk)
+            if data.count > maxBodyBytes { return .failure(.tooLarge) }
             return .success((status, data))
         } catch {
             return .failure(.noAnswer)

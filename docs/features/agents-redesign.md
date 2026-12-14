@@ -81,7 +81,7 @@ its note, then four blocks. Developer tools and Cursor are gone.
    - The floating monitor (`AgentsMonitorSection`).
 
 4. **▸ More** (`aere.settings.agents.moreToggle`, value `shown` | `hidden`, title "▸ More" / "▾ More"). Its summary
-   (`aere.settings.agents.moreSummary`) reads "Running now · Activity log · Apps that connect without asking · Agents
+   (`aere.settings.agents.moreSummary`) reads "Connect automatically · Running now · Activity log · Apps that connect without asking · Agents
    working at once".
    - It is folded by default and remembered in the same key as before, `aere.settings.agents.showAdvanced`.
    - Unfolded, it holds:
@@ -175,3 +175,45 @@ Removed ids:
 The play-test in the running Dev app could not be done in this round: the request for screen access timed out (nobody at
 the Mac), and Ollama / LM Studio were not running on the build Mac. The same flows (a refused fake key, Ollama found,
 remove, fold / unfold More, onboarding without Cursor) are covered by the tests above and `AgentSettingsE2ETests+Wiring`.
+
+### Review fixes (PR 91, 2026-12-14)
+
+- **Stale checks.** After any successful add, change or connect-again, that service's live check is cleared, so a stale
+  "Key was refused" doesn't stick.
+- **Profiles.** Live checks and "checking" marks are cleared when the table loads another profile. "Check again" and
+  Remove compare the load and the profile after each wait, so rows of an earlier profile never land in the table.
+- **OpenRouter.** The key OpenRouter just minted is kept unless OpenRouter itself refuses it. A check that couldn't
+  finish (busy, offline) saves it with "Couldn't check", so it isn't left live on OpenRouter with no copy in Aere.
+- **"Save anyway".**
+  - Only 401, and Gemini's `API_KEY_INVALID` (400 or 403), count as refused.
+  - Any other 403 is a problem ("…didn't let it list models"), so restricted OpenAI project keys and Gemini keys can
+    still be saved.
+  - Any check that couldn't tell shows **Save anyway** (`aere.settings.agents.keys.cardSaveAnyway`). A refused key,
+    a wrong shape or nothing answering never does.
+- **Off the main actor.** `AgentServiceCheck.check(key:)`, `check(address:)`, `runningLocalServers` and `fetch` are
+  `@concurrent`. Answers are read in 64 KB chunks off the main actor.
+- **Closing the card** while a check runs saves nothing (`Task.isCancelled` is checked before the store is written).
+- **Tests never ask this Mac.** Under the XCTest host / `--ui-testing` with no fixture installed, `check(address:)` is
+  `.notRunning` and `runningLocalServers()` is `[]`, so a real Ollama on the build Mac changes no test.
+- **A key for "Other".** An OpenAI-style address may carry an optional key (`aere.settings.agents.keys.addressKey`) for
+  servers such as vLLM or LiteLLM.
+  - It is sent as a bearer token only over https or to this Mac (`AgentServiceCheck.maySendKey(to:)`).
+  - It is kept as the local-model credential's secret, with `hasKey = 1` in its listing.
+  - OpenCode gets it in `AERE_LOCAL_MODEL_KEY`, named in the inline config's provider `env` list, OpenCode's
+    documented way to give a custom provider its key.
+  - An address saved without a key reads no secret and gives OpenCode exactly the config it got before.
+  - A keyed address is checked again only from ⋯ ▸ Check again, because reading the key may ask the person to confirm.
+- **Cursor's keys.** Keys Aere once gave Cursor are revoked at each launch (`AgentClientTokens.revokeRetiredTargets()`),
+  with their "Always" answers. Cursor's own files are not touched.
+- **"Set it up" for Antigravity.** An agent whose presence came from the connector, and that Aere can still install,
+  now offers "Set it up" like the others (`AereAgentRoster.merge`). An agent Aere can't install says "Not on this Mac
+  yet · install it, then press Check again".
+- **Layout and words.** "Check again" sits at the page's right edge, with "+ Add a service" and the table. The More
+  summary now starts with "Connect automatically".
+- **Tests:**
+  - in `AgentSettingsE2ETests+KeysTable.swift`:
+    - `testKeysTableSaveAnywayStaleChecksAndCancel`
+    - `testKeysTableKeepsProfilesApart`
+    - `testKeysTableOtherAddressWithAKey`
+    - `testKeysChecksAskNothingOnThisMacWithoutAFixture`
+  - in `+FourBlocks.swift`: `testRetiredCursorKeysAreDroppedAndAntigravityCanBeSetUp`

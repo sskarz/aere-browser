@@ -72,7 +72,7 @@ final class AgentsSettingsPageView: NSView, AereSettingsPage {
     private let permissionsLabel = ScribbleLabels.body("What agents can do", size: 15, swatch: .ink, weight: .semibold)
     /// "More": the sections most people never need.
     private(set) var moreButton: ScribbleNSButton!
-    static let moreSummaryText = "Running now · Activity log · Apps that connect without asking · Agents working at once"
+    static let moreSummaryText = "Connect automatically · Running now · Activity log · Apps that connect without asking · Agents working at once"
     let moreSummary = ScribbleLabels.body(AgentsSettingsPageView.moreSummaryText, size: 12, swatch: .inkSecondary)
     private var sections: [AgentsSectionView] {
         [connect, keys, browse, sites, profile, pane, monitor, autoConnect, activeSessions, audit, allowedClients, runLimit]

@@ -25,6 +25,8 @@ enum AgentBridgeFeature {
     static func install() {
         // (#1660) "Always" answers stored under a self-declared name (before Connect keys) are dropped at launch.
         AgentBridgeConsent.shared.dropLegacyAllowedClients()
+        // (Agents redesign PR 1) Keys Aere once gave Cursor stop being trusted.
+        AgentClientTokens.shared.revokeRetiredTargets()
         // (Phase 5) The Agent pane's launch side: closure slots only, nothing runs until a chat starts.
         AgentPaneLauncher.install()
         guard observer == nil else { return }
@@ -45,6 +47,7 @@ enum AgentBridgeFeature {
     static func start() {
         // Also here: a launch's defaults may be read after install (test sessions switch suites).
         AgentBridgeConsent.shared.dropLegacyAllowedClients()
+        AgentClientTokens.shared.revokeRetiredTargets()
         let path = AereAppController.shared.launchOptions.agentSocketPath
         do {
             try AgentBridgeServer.shared.start(path: path)

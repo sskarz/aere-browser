@@ -125,6 +125,19 @@ final class AgentClientTokens {
         Self.endConnections(of: [clientID])
     }
 
+    /// (Agents redesign PR 1) Targets Aere no longer connects. Their keys had no row left to disconnect them, so they
+    /// are dropped at launch (with their "Always" answers): the agent becomes unverified and meets the consent card.
+    /// The agents' own files are not touched.
+    static let retiredTargets: Set<String> = ["cursor"]
+
+    /// Drops every key of a retired target; returns how many were dropped. Cheap and idempotent, so it runs each launch.
+    @discardableResult
+    func revokeRetiredTargets() -> Int {
+        let retired = entries.filter { Self.retiredTargets.contains($0.target) }
+        for entry in retired { revoke(clientID: entry.clientID) }
+        return retired.count
+    }
+
     /// (Review round QA, #1656) A dropped key (rotated by Connect, or revoked) stops working at once, not only for
     /// the next connection: MCP connections that came in with it are closed (their sessions end) and its command-line
     /// session ends.

@@ -404,6 +404,192 @@ extension AgentSettingsE2ETests {
         await pause(0.4)
         XCTAssertEqual(checks.requests.count, asked, "nothing is asked while Agents are off")
     }
+
+    // MARK: Review fixes (PR 91)
+
+    /// A check that couldn't tell (403: a limited key; 503: busy) offers "Save anyway"; a refused key never does. A later
+    /// good answer replaces a stale "Key was refused". Closing the card while it checks saves nothing.
+    func testKeysTableSaveAnywayStaleChecksAndCancel() async throws {
+        let (harness, checks) = try openKeysSection(ollamaRunning: false)
+        let window = harness.window
+        let credentials = AgentCredentials.shared
+        _ = await waitUntil(timeout: 5) { self.keysShown("empty", window) }
+
+        try await scenario("403: the key may be limited; Save anyway keeps it and its row says Couldn't check") {
+            checks.forcedStatus = 403
+            try choose("aere.settings.agents.keys.add.openai", inPicker: "aere.settings.agents.keys.add", in: window)
+            _ = try keysType(AgentServiceCheckFixture.openAIKey, window)
+            await keysSubmit(window)
+            let problem = try XCTUnwrap(keysText("cardProblem", window))
+            XCTAssertTrue(problem.contains("save it anyway"), problem)
+            XCTAssertTrue(keysShown("cardSaveAnyway", window))
+            XCTAssertTrue(driver.pressElement(identifier: "aere.settings.agents.keys.cardSaveAnyway", in: window))
+            let row = await waitUntil(timeout: 5) { self.keysShown("row.openai", window) }
+            XCTAssertTrue(row)
+            XCTAssertEqual(keysValue("status.openai", window), "problem")
+            XCTAssertEqual(keysText("status.openai", window), "Couldn't check")
+            checks.forcedStatus = nil
+        }
+
+        try await scenario("401 is refused: no Save anyway") {
+            try choose("aere.settings.agents.keys.add.anthropic", inPicker: "aere.settings.agents.keys.add", in: window)
+            _ = try keysType(AgentServiceCheckFixture.badAnthropicKey, window)
+            await keysSubmit(window)
+            XCTAssertTrue(try XCTUnwrap(keysText("cardProblem", window)).contains("refused"))
+            XCTAssertFalse(keysShown("cardSaveAnyway", window), "a refused key can't be saved anyway")
+            XCTAssertTrue(driver.pressElement(identifier: "aere.settings.agents.keys.cardCancel", in: window))
+        }
+
+        try await scenario("a stale 'Key was refused' gives way to the next good answer") {
+            checks.forcedStatus = 401
+            try choose("aere.settings.agents.keys.recheck.openai", inPicker: "aere.settings.agents.keys.menu.openai", in: window)
+            let refused = await waitUntil(timeout: 5) { self.keysValue("status.openai", window) == "refused" }
+            XCTAssertTrue(refused, keysValue("status.openai", window) ?? "nil")
+            XCTAssertEqual(keysText("status.openai", window), "Key was refused")
+            checks.forcedStatus = nil
+            try choose("aere.settings.agents.keys.change.openai", inPicker: "aere.settings.agents.keys.menu.openai", in: window)
+            _ = try keysType(AgentServiceCheckFixture.openAIKey, window)
+            await keysSubmit(window)
+            let works = await waitUntil(timeout: 5) { self.keysValue("status.openai", window) == "works" }
+            XCTAssertTrue(works, keysValue("status.openai", window) ?? "nil")
+        }
+
+        try await scenario("closing the card while it checks saves nothing") {
+            checks.delay = 1.0
+            try choose("aere.settings.agents.keys.add.anthropic", inPicker: "aere.settings.agents.keys.add", in: window)
+            _ = try keysType(AgentServiceCheckFixture.anthropicKey, window)
+            XCTAssertTrue(driver.pressElement(identifier: "aere.settings.agents.keys.cardAdd", in: window))
+            XCTAssertEqual(keysValue("cardStatus", window), "checking")
+            XCTAssertTrue(driver.pressElement(identifier: "aere.settings.agents.keys.cardCancel", in: window))
+            await pause(1.8)
+            checks.delay = 0
+            let saved = await credentials.store.credential(provider: .anthropic, account: "default", profileID: harness.target.id)
+            XCTAssertNil(saved, "a key whose card was closed is not saved")
+            XCTAssertFalse(keysShown("row.anthropic", window))
+        }
+
+        try await scenario("the minted OpenRouter key is kept when the check couldn't finish") {
+            let oauth = AgentOAuthFixture(server: fixtureServer)
+            oauth.install()
+            credentials.openRouterConfig = oauth.openRouterConfig
+            credentials.openURL = { url in
+                let session = URLSession(configuration: .ephemeral)
+                Task.detached { _ = try? await session.data(from: url) }
+            }
+            checks.forcedStatus = 503
+            let problem = await credentials.connect(AgentKeyService.openrouter.option, profileID: harness.target.id)
+            checks.forcedStatus = nil
+            XCTAssertNil(problem, "kept, not dropped while still live on OpenRouter")
+            let saved = await credentials.store.credential(provider: .openrouter, account: "default", profileID: harness.target.id)
+            XCTAssertEqual(saved?.secret, AgentOAuthFixture.openRouterKey)
+            XCTAssertEqual(saved?.metadata["check"], "problem")
+        }
+    }
+
+    /// Rows, checks and a Remove of one profile never land in another's table.
+    func testKeysTableKeepsProfilesApart() async throws {
+        let (harness, checks) = try openKeysSection(ollamaRunning: false)
+        let window = harness.window
+        let credentials = AgentCredentials.shared
+        _ = await waitUntil(timeout: 5) { self.keysShown("empty", window) }
+        let added = await credentials.addKey(AgentServiceCheckFixture.anthropicKey, service: .anthropic, profileID: harness.target.id)
+        XCTAssertNil(added)
+        harness.section.reload()
+        _ = await waitUntil(timeout: 5) { self.keysShown("row.anthropic", window) }
+
+        // A slow "Check again" of the first profile, then the window switches to another profile.
+        checks.forcedStatus = 401
+        checks.delay = 1.0
+        try choose("aere.settings.agents.keys.recheck.anthropic", inPicker: "aere.settings.agents.keys.menu.anthropic", in: window)
+        let other = AgentCredentials.Target(id: UUID(), name: "Work")
+        credentials.targetOverride = other
+        harness.section.reload()
+        await pause(1.8)
+        checks.delay = 0
+        checks.forcedStatus = nil
+        XCTAssertFalse(keysShown("row.anthropic", window), "the first profile's row doesn't come back")
+        XCTAssertTrue(keysShown("empty", window), "the other profile has nothing added")
+        XCTAssertEqual(harness.section.keyRows?.isEmpty, true)
+
+        // Back to the first profile: its stored row shows; the refused answer it saved is its own.
+        credentials.targetOverride = harness.target
+        harness.section.reload()
+        let back = await waitUntil(timeout: 5) { self.keysShown("row.anthropic", window) }
+        XCTAssertTrue(back)
+        let stored = await credentials.accounts(profileID: other.id)
+        XCTAssertTrue(stored.isEmpty, "nothing was written for the other profile")
+    }
+
+    /// An OpenAI-style address may carry a key: sent only over https or to this Mac, kept in the store, given to
+    /// OpenCode in its own variable; an address saved without one gives OpenCode exactly what it got before.
+    func testKeysTableOtherAddressWithAKey() async throws {
+        let (harness, checks) = try openKeysSection(ollamaRunning: false)
+        let window = harness.window
+        let credentials = AgentCredentials.shared
+        _ = await waitUntil(timeout: 5) { self.keysShown("empty", window) }
+
+        try await scenario("without its key, the server's 401 is explained") {
+            try choose("aere.settings.agents.keys.add.other", inPicker: "aere.settings.agents.keys.add", in: window)
+            XCTAssertTrue(keysShown("addressKey", window), "Other offers an optional key")
+            _ = try keysType(checks.keyedServerAddress, window)
+            await keysSubmit(window)
+            XCTAssertTrue(try XCTUnwrap(keysText("cardProblem", window)).contains("wants a key"))
+            XCTAssertEqual(checks.serverAuthorizations.last, "")
+        }
+
+        try await scenario("with it, the address is saved; the key is stored, never shown") {
+            let keyField = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.keys.addressKey", in: window) as? NSSecureTextField)
+            keyField.stringValue = AgentServiceCheckFixture.serverKey
+            await keysSubmit(window)
+            let row = await waitUntil(timeout: 5) { self.keysValue("status.local", window) == "models:2" }
+            XCTAssertTrue(row, "\(keysText("cardProblem", window) ?? "") \(keysValue("status.local", window) ?? "nil")")
+            XCTAssertEqual(checks.serverAuthorizations.last, "Bearer \(AgentServiceCheckFixture.serverKey)")
+            let saved = await credentials.store.credential(provider: .localModel, account: "default", profileID: harness.target.id)
+            XCTAssertEqual(saved?.secret, AgentServiceCheckFixture.serverKey)
+            XCTAssertEqual(saved?.metadata["hasKey"], "1")
+            for text in keysExposed(harness.section) { XCTAssertFalse(text.contains("fixture-server-key"), text) }
+            // A load doesn't read the key (that may ask to confirm): the keyed address isn't asked again by itself.
+            let asked = checks.serverAuthorizations.count
+            harness.section.reload()
+            await pause(0.5)
+            XCTAssertEqual(checks.serverAuthorizations.count, asked)
+        }
+
+        try await scenario("OpenCode gets the address and its key in its own variable") {
+            credentials.targetOverride = harness.target
+            let added = await AgentPaneLauncher.openCodeAdditions(inherited: [:])
+            XCTAssertEqual(added[AgentOpenCodeEnvironment.localKeyVariable], AgentServiceCheckFixture.serverKey)
+            let config = try XCTUnwrap(added[AgentOpenCodeEnvironment.inlineConfigVariable])
+            XCTAssertTrue(config.contains("\"env\":[\"\(AgentOpenCodeEnvironment.localKeyVariable)\"]"), config)
+            XCTAssertFalse(config.contains(AgentServiceCheckFixture.serverKey), "the key is never in the config itself")
+            // Without a key (every address saved before this change): exactly what OpenCode got before.
+            let url = try XCTUnwrap(URL(string: "http://192.0.2.10:8000"))
+            XCTAssertEqual(AgentOpenCodeEnvironment.additions(inherited: [:], keys: [:], localModel: url),
+                           [AgentOpenCodeEnvironment.inlineConfigVariable: "{\"providers\":{\"ollama\":{\"settings\":{\"baseURL\":\"http://192.0.2.10:8000/v1\"}}}}"])
+        }
+
+        try await scenario("a key is never sent in the clear to another machine") {
+            let outcome = await credentials.addAddressOutcome("http://192.0.2.10:8000", label: "other", profileID: harness.target.id,
+                                                              key: "some-key-0123456789")
+            guard case .notSaved(let text) = outcome else { return XCTFail("\(outcome)") }
+            XCTAssertTrue(text.contains("https"), text)
+            XCTAssertTrue(AgentServiceCheck.maySendKey(to: URL(string: "https://llm.example.com/v1")!))
+            XCTAssertTrue(AgentServiceCheck.maySendKey(to: URL(string: "http://localhost:8000")!))
+            XCTAssertFalse(AgentServiceCheck.maySendKey(to: URL(string: "http://10.0.0.5:8000")!))
+        }
+    }
+
+    /// Under tests with no fixture, nothing on this Mac is asked (a real Ollama on the build Mac changes no test).
+    func testKeysChecksAskNothingOnThisMacWithoutAFixture() async throws {
+        AgentCredentials.shared.resetForTests()
+        let credentials = AgentCredentials.shared
+        let address = await credentials.check(address: URL(string: AgentLocalServer.ollama.address)!)
+        XCTAssertEqual(address, .notRunning)
+        let found = await credentials.runningLocalServers()
+        XCTAssertEqual(found, [])
+        let key = await credentials.check(key: AgentServiceCheckFixture.anthropicKey, for: .anthropic)
+        if case .problem = key {} else { XCTFail("\(key)") }
+    }
 }
 
 /// A flipped container that lays the keys section out at its own height (the page does the same).

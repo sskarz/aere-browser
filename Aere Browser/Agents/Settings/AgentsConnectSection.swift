@@ -432,7 +432,10 @@ final class AgentsConnectSection: AgentsSectionView {
             return ("Checking…", "unknown", nil)
         case .notOnMac:
             // "notInstalled": its settings are here (Codex's config folder kept after it was removed), its program isn't.
-            return ("Not on this Mac yet", status?.isInstalled == true ? "notInstalled" : "notFound", state.canInstall ? .setUp : nil)
+            let value = status?.isInstalled == true ? "notInstalled" : "notFound"
+            if state.canInstall { return ("Not on this Mac yet", value, .setUp) }
+            // Aere can't install it from here: say what to do instead of leaving the row without a way forward.
+            return ("Not on this Mac yet · install it, then press Check again", value, nil)
         case .needsSetup:
             let line = "On this Mac · needs a one-time setup"
             if agent.connectTarget == nil { return (line, "needsSetup", .setUp) }
@@ -514,7 +517,8 @@ final class AgentsConnectSection: AgentsSectionView {
         let top = max(headerHeight, refresh.height)
         if apply {
             headerLabel.frame = NSRect(x: 0, y: (top - headerHeight) / 2, width: width - refresh.width - 12, height: headerHeight)
-            refreshButton.frame = NSRect(x: min(width, 560) - refresh.width, y: 0, width: refresh.width, height: refresh.height)
+            // Right edge of the page's other header buttons ("+ Add a service") and the keys table.
+            refreshButton.frame = NSRect(x: width - refresh.width, y: 0, width: refresh.width, height: refresh.height)
         }
         y += top + 2
         let subtitleHeight = AgentsLayout.height(of: subtitleLabel, width: width)
