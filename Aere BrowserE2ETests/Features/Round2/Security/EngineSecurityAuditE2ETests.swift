@@ -119,4 +119,114 @@ final class EngineSecurityAuditE2ETests: AereE2ETestCase {
         XCTAssertNil(privateMark[kLSQuarantineDataURLKey as String], "A private download names no address")
         XCTAssertNil(privateMark[kLSQuarantineOriginURLKey as String])
     }
+
+    /// SEC-W1 (nightly 2026-12-14): an address an extension loads (`tabs.update` / `tabs.create`) is not typed: another
+    /// app's scheme asks first ("An extension wants to open …") and nothing is handed over until Allow.
+    func testExtensionLoadOfAnotherAppsSchemeAsksFirst() async throws {
+        let probe = URL(string: "facetime:extension@example.com")!
+        try XCTSkipIf(NSWorkspace.shared.urlForApplication(toOpen: probe) == nil, "No app opens facetime: here")
+        XCTAssertTrue(ExtensionManager.opensAnotherApp(probe))
+        XCTAssertFalse(ExtensionManager.opensAnotherApp(URL(string: "https://example.com/")))
+        XCTAssertFalse(ExtensionManager.opensAnotherApp(nil))
+        let browser = try browser
+        let window = try XCTUnwrap(browser.window)
+        let engine = try XCTUnwrap(browser.engine as? WebKitTabEngine)
+        let tab = try await openTabAndWait(fixtureURL("/en/links"))
+        let webTab = try XCTUnwrap(tab as? WebKitTab)
+        let before = engine.externallyOpenedURLs.count
+        webTab.load(probe, fromExtension: true)
+        let asked = await waitUntil(timeout: 5) { self.driver.findView(identifier: "aere.permissionPrompt", in: window) != nil }
+        XCTAssertTrue(asked, "The card asks")
+        XCTAssertEqual(webTab.externalAppPromptCount, 1)
+        XCTAssertEqual(webTab.state.pendingPrompt?.message.hasPrefix("An extension wants to open"), true)
+        try await Task.sleep(for: .seconds(0.5))
+        XCTAssertEqual(engine.externallyOpenedURLs.count, before, "Nothing handed over without Allow")
+        // The same address typed by the person still opens at once.
+        webTab.load(probe)
+        let opened = await waitUntil(timeout: 3) { engine.externallyOpenedURLs.count == before + 1 }
+        XCTAssertTrue(opened)
+    }
+
+    /// SEC-W5 (nightly 2026-12-14): a `mailto:` link a script clicks (in the page or a cross-site frame) opens nothing;
+    /// the person's own click still opens Mail at once.
+    func testMailtoNeedsARealClick() async throws {
+        let probe = URL(string: "mailto:w5@example.invalid")!
+        try XCTSkipIf(NSWorkspace.shared.urlForApplication(toOpen: probe) == nil, "No app opens mailto: here")
+        fixtureServer.registerRoute("/w5/frame") { _ in
+            .html("""
+            <!doctype html><html><body><a id="m" href="mailto:frame@example.invalid">m</a>
+            <script>setTimeout(() => document.getElementById('m').click(), 300);</script></body></html>
+            """)
+        }
+        let frame = fixtureURL("/w5/frame", secondary: true).absoluteString
+        fixtureServer.registerRoute("/w5/page") { _ in
+            .html("""
+            <!doctype html><html><head><meta charset="utf-8"><title>Mail</title></head><body>
+            <a id="m" href="mailto:w5@example.invalid" style="display:block;width:200px;height:40px">Mail</a>
+            <a id="s" href="mailto:script@example.invalid">s</a>
+            <iframe src="\(frame)"></iframe>
+            <script>setTimeout(() => document.getElementById('s').click(), 300);</script>
+            </body></html>
+            """)
+        }
+        let browser = try browser
+        let engine = try XCTUnwrap(browser.engine as? WebKitTabEngine)
+        let before = engine.externallyOpenedURLs.count
+        let tab = try await openTabAndWait(fixtureURL("/w5/page"))
+        try await Task.sleep(for: .seconds(1.5))
+        XCTAssertEqual(engine.externallyOpenedURLs.count, before, "Script clicks open nothing")
+        XCTAssertGreaterThanOrEqual((tab as? WebKitTab)?.blockedNavigationCount ?? 0, 1)
+        let clicked = try await clickElement("#m", in: webView(of: tab))
+        XCTAssertTrue(clicked)
+        let opened = await waitUntil(timeout: 3) { engine.externallyOpenedURLs.count == before + 1 }
+        XCTAssertTrue(opened, "A real click opens Mail at once")
+        XCTAssertEqual(engine.externallyOpenedURLs.last?.absoluteString, "mailto:w5@example.invalid")
+    }
+
+    /// SEC-W3 (nightly 2026-12-14): the quarantine origin is the page the download started on, even when the page goes
+    /// to another site before the last byte lands (the tab's address then is never used).
+    func testDownloadOriginIsThePageItStartedOn() async throws {
+        fixtureServer.registerRoute("/w3/file.bin") { _ in
+            LocalHTTPFixtureServer.HTTPResponse(contentType: "application/octet-stream",
+                                                headers: ["Content-Disposition": "attachment; filename=\"w3-origin.bin\""],
+                                                body: Data(repeating: 7, count: 64 * 1024), trickle: 2, chunks: 8)
+        }
+        fixtureServer.registerRoute("/w3/elsewhere") { _ in
+            .html("<!doctype html><html><head><title>Elsewhere</title></head><body>elsewhere</body></html>")
+        }
+        fixtureServer.registerRoute("/w3/start") { _ in
+            .html("""
+            <!doctype html><html><head><meta charset="utf-8"><title>Start</title></head><body>
+            <a id="dl" href="/w3/file.bin" style="display:block;width:200px;height:40px">Get it</a></body></html>
+            """)
+        }
+        let browser = try browser
+        let downloads = browser.engine.downloads
+        let start = fixtureURL("/w3/start")
+        let elsewhere = fixtureURL("/w3/elsewhere", secondary: true)
+        let tab = try await openTabAndWait(start)
+        let web = try webView(of: tab)
+        let before = downloads.items.count
+        let clicked = try await clickElement("#dl", in: web)
+        XCTAssertTrue(clicked)
+        let started = await waitUntil(timeout: 5) { downloads.items.count > before }
+        XCTAssertTrue(started, "The download started")
+        let item = try XCTUnwrap(downloads.items.last)
+        _ = try? await evaluateJavaScript("location.href = '\(elsewhere.absoluteString)'; 0", in: web)
+        let moved = await waitForLoad(of: tab, title: "Elsewhere")
+        XCTAssertTrue(moved, "The page went elsewhere while the file was still coming")
+        let finished = await waitUntil(timeout: 15) { item.status == .finished }
+        XCTAssertTrue(finished)
+        XCTAssertEqual(item.pageURL?.path, "/w3/start", "Recorded when the download started")
+        let file = try XCTUnwrap(item.destination)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let mark = try XCTUnwrap(try file.resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties)
+        let origin = (mark[kLSQuarantineOriginURLKey as String] as? URL)?.absoluteString
+            ?? mark[kLSQuarantineOriginURLKey as String] as? String
+        // As with the data address (EN-4 above), macOS may keep the origin elsewhere; when it is returned it is the start.
+        if let origin {
+            XCTAssertEqual(URL(string: origin)?.path, "/w3/start", origin)
+            XCTAssertNotEqual(origin, elsewhere.absoluteString)
+        }
+    }
 }

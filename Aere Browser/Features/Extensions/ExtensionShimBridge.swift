@@ -276,6 +276,13 @@ final class ExtensionShimBridge {
                 errHandler?("Invalid redirect URL during authorization flow.")
                 return
             }
+            // (SEC-W6) Only the main frame finishes or ends the flow (as in Chrome): a subframe (an ad, a widget, an
+            // `about:blank` frame) gets WebKit's normal handling, except that it can't load the callback address.
+            if let target = navigationAction.targetFrame, !target.isMainFrame {
+                let isCallback = ExtensionShimBridge.matchesCallbackPrefix(url, prefixes: allowedPrefixes)
+                decisionHandler(isCallback ? .cancel : .allow)
+                return
+            }
             if ExtensionShimBridge.matchesCallbackPrefix(url, prefixes: allowedPrefixes) {
                 didFinishNavigation = true
                 decisionHandler(.cancel)

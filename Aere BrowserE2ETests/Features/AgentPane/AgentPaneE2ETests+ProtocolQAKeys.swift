@@ -168,7 +168,7 @@ extension AgentPaneE2ETests {
         AgentPaneServices.testLaunchOverride = { _ in launch }
         let mcp = try AgentPaneLauncher.shared.mcpServer(for: session.id)
         let key = try XCTUnwrap(mcp.environment[AgentClientTokens.environmentName])
-        let client = try AgentPaneLauncher.shared.makeClient(for: .codex, model: nil, projectFolder: nil)
+        let client = try AgentPaneLauncher.shared.makeClient(for: .codex, model: nil, projectFolder: nil, profileID: nil)
         let log = AgentChatLog(client)
         _ = try await client.start()
         _ = try await client.newSession(AgentChatSessionOptions(mcpServer: mcp, projectFolder: nil))

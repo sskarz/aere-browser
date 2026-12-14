@@ -456,6 +456,5 @@ The chooser lists every agent of the roster (`AereAgent`, see `m18-agent-setting
 order, with the status words Settings shows (`AereAgentState.line`; "Signed out" and setup progress stay the pane's own).
 (Agents redesign PR 1: Cursor and `AgentPaneChooserNoChatRow` are gone; every roster agent chats in the pane. See `agents-redesign.md`.) Before that, an agent Aere can't run chats for (Cursor) got an `AgentPaneChooserNoChatRow` (`aere.agentPane.agent.cursor`, value
 `noChat`, disabled; its line `aere.agentPane.agentReason.cursor`: "✓ Connected · Cursor can browse with Aere, but Aere
-can't run its chats yet."). The controller reads both detections through `AereAgentRoster.load(choices:)` when the
-chooser loads. `AgentPaneView.chooserCards` is every card under the big one, top to bottom; `chooserRows` stays the chat
-rows only. The big card ("Pick up where you left off") still pulls the agent used last above the others.
+can't run its chats yet."). (Agents redesign PR 2: the chooser, `chooserCards` and `chooserRows` are gone; the agent is a chip in the composer.
+The pane now reads only the chat detection, not the connector, before a new chat starts.)

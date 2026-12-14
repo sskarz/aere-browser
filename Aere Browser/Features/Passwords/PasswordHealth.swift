@@ -153,8 +153,7 @@ nonisolated enum PwnedPasswords {
     private static let sent = OSAllocatedUnfairLock<Int>(initialState: 0)
 
     static var isTestHost: Bool {
-        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-            || ProcessInfo.processInfo.arguments.contains("--ui-testing")
+        AereBuildIdentity.isTestProcess
     }
 
     /// Points the checks at a fixture server (`<base>/range/<prefix>`); nil = the real service. Honoured only under the

@@ -128,8 +128,7 @@ nonisolated enum GitHubAPI {
 
     /// Honoured only under the XCTest host / `--ui-testing`.
     static func setBaseForTests(_ url: URL?) {
-        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-            || ProcessInfo.processInfo.arguments.contains("--ui-testing") else { return }
+        guard AereBuildIdentity.isTestProcess else { return }
         override.withLock { $0 = url }
     }
 
@@ -158,8 +157,7 @@ nonisolated final class InMemoryGitHubTokenStore: GitHubTokenStore, @unchecked S
 /// suite (tests never touch the real Keychain); refuses to do anything under a test host.
 nonisolated final class KeychainGitHubTokenStore: GitHubTokenStore, @unchecked Sendable {
     static var isAllowed: Bool {
-        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
-            && !ProcessInfo.processInfo.arguments.contains("--ui-testing")
+        !AereBuildIdentity.isTestProcess
     }
 
     private static func query(_ profileID: UUID) -> [String: Any] {

@@ -146,8 +146,13 @@ nonisolated public enum AgentAccountCatalog {
 
     public static func cleanedKey(_ raw: String) -> String { raw.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    /// What is shown of a saved key: the last four characters only ("••••c3d4").
-    public static func hint(forKey key: String) -> String { String(key.suffix(4)) }
+    /// What is shown of a saved key: the last four characters only ("••••c3d4"). (Nightly security review) Nothing for a
+    /// key under 16 characters: the hint sits in a Keychain attribute any program can read, and four characters of a
+    /// short key give most of it away.
+    public static func hint(forKey key: String) -> String { key.count >= 16 ? String(key.suffix(4)) : "" }
+
+    /// (Nightly security review) The shortest key an "Other" server's key may be (shorter is too easy to guess).
+    public static let minimumServerKeyLength = 8
 
     public static func masked(hint: String?) -> String { "••••" + (hint ?? "") }
 

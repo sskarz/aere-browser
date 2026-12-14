@@ -81,14 +81,14 @@ extension AgentPaneUnitTests {
     func testMakeClientThrowsWhenNotInstalledAndTheTestLaunchWins() async throws {
         AgentPaneLauncher.shared.resetForTests()
         addTeardownBlock { MainActor.assumeIsolated { AgentPaneLauncher.shared.resetForTests() } }
-        XCTAssertThrowsError(try AgentPaneLauncher.shared.makeClient(for: .copilot, model: nil, projectFolder: nil)) { error in
+        XCTAssertThrowsError(try AgentPaneLauncher.shared.makeClient(for: .copilot, model: nil, projectFolder: nil, profileID: nil)) { error in
             guard case AgentChatError.launchFailed = error else { return XCTFail("\(error)") }
         }
         // With a test launch the override wins, whatever the kind.
         let scratch = try makeScratch()
         let launch = try fakeLaunch(scratch: scratch)
         AgentPaneServices.testLaunchOverride = { _ in launch }
-        let client = try AgentPaneLauncher.shared.makeClient(for: .antigravity, model: nil, projectFolder: nil)
+        let client = try AgentPaneLauncher.shared.makeClient(for: .antigravity, model: nil, projectFolder: nil, profileID: nil)
         let info = try await client.start()
         XCTAssertEqual(info.name, "Fake ACP Agent")
         await client.close()
@@ -99,7 +99,7 @@ extension AgentPaneUnitTests {
         let launch = try fakeLaunch(scratch: scratch)
         AgentPaneServices.testLaunchOverride = { _ in launch }
         AgentPaneLauncher.shared.closeAllClients()
-        var client: (any AgentChatClient)? = try AgentPaneLauncher.shared.makeClient(for: .claude, model: nil, projectFolder: nil)
+        var client: (any AgentChatClient)? = try AgentPaneLauncher.shared.makeClient(for: .claude, model: nil, projectFolder: nil, profileID: nil)
         XCTAssertEqual(AgentPaneLauncher.shared.trackedClientCount, 1)
         client = nil
         XCTAssertEqual(AgentPaneLauncher.shared.trackedClientCount, 0, "the launcher holds clients weakly: the pane owns them")

@@ -52,6 +52,8 @@ final class AgentPaneController {
     private var pickerProjectSpaceID: UUID?
     /// The project folder the picker was set to for `pickerProjectSpaceID` (a changed folder shows again).
     private var pickerProjectFolder: URL?
+    /// (Nightly review B1) And that folder's copy mode (a mode changed in Folders… shows again too).
+    private var pickerProjectMode: AereProject.Folder.Mode?
     private(set) var chipsOn: Set<AgentPaneChipKind> = []
     /// Text picked on a page with the selection popup's agent button, sent with the next message.
     private(set) var pickedSelection: AgentPanePickedSelection?
@@ -534,8 +536,8 @@ final class AgentPaneController {
     }
 
     private func loadChoices() {
-        // (PR 2 review) A fresh look offers every agent again (a signed-out one may have been signed in meanwhile).
-        AgentPaneSignInMemory.clear()
+        // (Nightly review) A signed-out agent stays left out until Settings ▸ AI Agents opens (`AgentPaneSignInMemory`):
+        // forgetting it here made New Chat start, and fail, the same signed-out agent used last again.
         choicesGeneration += 1
         let generation = choicesGeneration
         if let override = AgentPaneServices.testChoicesOverride {
@@ -548,17 +550,15 @@ final class AgentPaneController {
         }
         Task { [weak self] in
             let list = await launcher.choices()
-            // (2026-12-13, agent lists) The roster's states (the connector's too), so the rows say what Settings says.
-            let listings = await AereAgentRoster.load(choices: list)
+            // (Nightly review) Nothing else is read first (the connector's config files): the new chat box starts sooner.
             guard let self, self.choicesGeneration == generation else { return }
-            AereAgentRoster.lastSeen = listings
-            self.applyChoices(list, listings: listings)
+            self.applyChoices(list)
         }
     }
 
     /// (Agents redesign PR 2) What detection found: the agent chip's menu lists the ready agents; with no chat on screen,
     /// a new one starts with the default agent (or the box says no agent is ready).
-    private func applyChoices(_ list: [AgentPaneAgentChoice], listings: [AereAgentListing]? = nil) {
+    private func applyChoices(_ list: [AgentPaneAgentChoice]) {
         guard let pane = view else { return }
         knownChoices = list
         choicesLoaded = true
@@ -713,6 +713,7 @@ final class AgentPaneController {
             closeChat(box, ask: false, reselect: box === chat)
         }
         guard chats.count < Self.maxChats else {
+            if isNewChatBox { dropCarriedAttachments() }
             browser?.rootView.pageNotice.show("A window holds \(Self.maxChats) chats at most. Close one to start another.", kind: .problem)
             return nil
         }
@@ -723,6 +724,7 @@ final class AgentPaneController {
         if project == nil, resume == nil, workplace == nil, let current = browser?.openProject, !threadBoxRequested,
            isNewChatBox, firstMessage == nil, ProjectSpaces.coordinator(in: current.id) == nil,
            !ProjectChatStore.isLoaded || ProjectChatStore.coordinatorRecord(in: current.id) != nil {
+            dropCarriedAttachments()  // (Nightly M1) a box's carried files never go to another chat
             showCoordinator(of: current)
             return nil
         }
@@ -739,7 +741,9 @@ final class AgentPaneController {
             threadBoxRequested = false
             // The copy chip's "In this folder" counts once it knows the folder (while it still looks, the folder's own
             // mode). Only a one-folder project has the chip.
-            let picked = workplacePickerIsChecking || pickerProjectSpaceID != current.id || current.singleFolder == nil ? nil : nextWorkplace
+            // (Nightly review B1) A picker set before Folders… changed the folder's mode doesn't count either.
+            let stale = pickerProjectSpaceID != current.id || pickerProjectMode != current.singleFolder?.mode
+            let picked = workplacePickerIsChecking || stale || current.singleFolder == nil ? nil : nextWorkplace
             let start = AgentProjectStart(spaceID: current.id, firstMessage: firstMessage)
             pendingStarts += 1
             Task { [weak self] in
@@ -749,8 +753,13 @@ final class AgentPaneController {
                     notice = nil
                 }
                 self?.pendingStarts -= 1
-                guard let self, self.mayStillStart(isNewChatBox: isNewChatBox) else { return }
-                if self.startChat(choice, model: model, workplace: place, project: start, shows: shows) != nil, let notice {
+                guard let self else { return }
+                guard self.mayStillStart(isNewChatBox: isNewChatBox) else {
+                    if isNewChatBox { self.dropCarriedAttachments() }
+                    return
+                }
+                if self.startChat(choice, model: model, workplace: place, project: start, shows: shows,
+                                  isNewChatBox: isNewChatBox) != nil, let notice {
                     self.browser?.rootView.pageNotice.show(notice, kind: .info)
                 }
             }
@@ -768,20 +777,24 @@ final class AgentPaneController {
                 let kind = await AgentWorktrees.kind(of: folder)
                 guard let self else { return }
                 self.pendingStarts -= 1
-                guard self.mayStillStart(isNewChatBox: isNewChatBox) else { return }
+                guard self.mayStillStart(isNewChatBox: isNewChatBox) else {
+                    if isNewChatBox { self.dropCarriedAttachments() }
+                    return
+                }
                 var place = AgentChatWorkplace.sameFolder(folder)
                 if case .project(let root) = kind, wanted == .ownCopy { place = .ownCopy(of: root) }
-                self.startChat(choice, model: model, workplace: place, project: project, firstMessage: firstMessage, shows: shows)
+                self.startChat(choice, model: model, workplace: place, project: project, firstMessage: firstMessage, shows: shows,
+                               isNewChatBox: isNewChatBox)
             }
             return nil
         }
         let place = workplace ?? (resume != nil ? Self.workplace(forResumedFolder: resume?.cwd) : nextWorkplace)
         let chat = AgentPaneChat(choice: choice, model: model ?? choice.models.first, resume: resume,
                                  resumeIsLastChat: resumeIsLastChat, workplace: place)
-        if isNewChatBox, !carriedAttachments.isEmpty {
-            // (PR 2 review) Files added to the box before it started again come along.
-            for file in carriedAttachments { _ = try? chat.attachments.add(data: file.data, name: file.name, mimeType: file.mimeType) }
-            carriedAttachments = []
+        if isNewChatBox, let carried = carriedAttachments {
+            // (PR 2 review) Files added to the box before it started again come along (moved, never read again).
+            chat.attachments.adopt(carried)
+            carriedAttachments = nil
         }
         chat.homeWindow = browser
         chat.profileID = browser?.currentSpace.profileID
@@ -936,6 +949,7 @@ final class AgentPaneController {
 
     /// Ends every chat of this window (the window closes, the pane closes, Agents are switched off).
     func endAllChats() {
+        dropCarriedAttachments()
         for chat in chats.reversed() { closeChat(chat, ask: false, reselect: false) }
         statusTimer?.invalidate()
         statusTimer = nil
@@ -1154,10 +1168,17 @@ final class AgentPaneController {
         // per Space it is set for; the person can still pick another mode). Back in an ordinary Space the folder picked
         // last comes back.
         if let project = browser?.openProject {
-            if let folder = project.singleFolder, AgentWorkplaceMemory.isFolder(folder.path) {
-                if pickerProjectSpaceID != project.id || pickerProjectFolder != folder.url {
+            // (Nightly review B10) This runs on every project change in every window: a folder the picker already shows
+            // is looked at off the main thread (`ProjectFolderPresence`); only a new one, or one seen missing, is stat'ed.
+            if let folder = project.singleFolder,
+               (pickerProjectSpaceID == project.id && pickerProjectFolder == folder.url && pickerProjectMode == folder.mode
+                && !ProjectFolderPresence.isMissing(folder.path)) || AgentWorkplaceMemory.isFolder(folder.path) {
+                if pickerProjectSpaceID != project.id || pickerProjectFolder != folder.url || pickerProjectMode != folder.mode {
+                    // The same project's folder or mode changed: a new chat box already started there starts again.
+                    if pickerProjectSpaceID == project.id, chat?.isNewChat == true { restartsNewChatForWorkplace = true }
                     pickerProjectSpaceID = project.id
                     pickerProjectFolder = folder.url
+                    pickerProjectMode = folder.mode
                     setNextFolder(folder.url, mode: folder.mode == .ownCopy ? .ownCopy : .sameFolder, remember: false)
                     return
                 }
@@ -1166,6 +1187,7 @@ final class AgentPaneController {
                 folderCheckGeneration += 1
                 pickerProjectSpaceID = project.id
                 pickerProjectFolder = nil
+                pickerProjectMode = nil
                 nextWorkplace = .none
                 nextFolderKind = nil
                 refreshChips()
@@ -1178,10 +1200,12 @@ final class AgentPaneController {
         } else if pickerProjectSpaceID != nil {
             pickerProjectSpaceID = nil
             pickerProjectFolder = nil
+            pickerProjectMode = nil
             setNextFolder(AgentWorkplaceMemory.folder, mode: AgentWorkplaceMemory.mode, remember: false)
             return
         }
-        if nextWorkplace.folder == nil || !AgentWorkplaceMemory.isFolder(nextWorkplace.folder?.path ?? "") {
+        if nextWorkplace.folder == nil || (ProjectFolderPresence.isMissing(nextWorkplace.folder?.path ?? "")
+            && !AgentWorkplaceMemory.isFolder(nextWorkplace.folder?.path ?? "")) {
             if let remembered = AgentWorkplaceMemory.folder {
                 setNextFolder(remembered, mode: AgentWorkplaceMemory.mode, remember: false)
                 return
@@ -1264,6 +1288,7 @@ final class AgentPaneController {
         guard pickerProjectSpaceID != nil, browser?.openProject == nil else { return }
         pickerProjectSpaceID = nil
         pickerProjectFolder = nil
+        pickerProjectMode = nil
         setNextFolder(AgentWorkplaceMemory.folder, mode: AgentWorkplaceMemory.mode, remember: false)
     }
 
@@ -1568,7 +1593,6 @@ final class AgentPaneController {
         if let permission = chat?.permissionOption {
             card.permissionButton.isHidden = false
             card.permissionButton.title = Self.shortName(permission.currentName)
-            card.permissionButton.compactTitle = Self.shortName(permission.currentName).components(separatedBy: " ").first
             card.permissionButton.setAccessibilityValue(permission.currentValue)
             card.permissionButton.isBusy = chat?.changingOption == permission.id
         } else {
@@ -1580,7 +1604,6 @@ final class AgentPaneController {
         } else {
             card.optionsButton.isHidden = false
             card.optionsButton.title = others.prefix(2).map { Self.optionSummary($0) }.joined(separator: " · ")
-            card.optionsButton.compactTitle = others.prefix(2).map { Self.shortName($0.currentName).lowercased() }.joined(separator: " · ")
             card.optionsButton.setAccessibilityValue(others.map { "\($0.id)=\($0.currentValue)" }.joined(separator: ","))
             card.optionsButton.isBusy = others.contains { chat?.changingOption == $0.id }
         }
@@ -1747,9 +1770,8 @@ final class AgentPaneController {
             startChat(choice, workplace: place, project: AgentProjectStart(spaceID: space, isCoordinator: true), isNewChatBox: true)
             return
         }
-        carriedAttachments = current.attachments.pending.compactMap { file in
-            (try? Data(contentsOf: file.fileURL)).map { (data: $0, name: file.name, mimeType: file.mimeType) }
-        }
+        dropCarriedAttachments()
+        carriedAttachments = current.attachments.handOverPending()
         // (PR 97 review) A project's thread box stays a thread box with the other agent (not the coordinator's page).
         let wasThreadBox = current.projectSpaceID != nil
         closeChat(current, ask: false, reselect: false)
@@ -1774,7 +1796,13 @@ final class AgentPaneController {
     }
 
     /// Files of a new chat box that is starting again, for the box that replaces it.
-    private var carriedAttachments: [(data: Data, name: String, mimeType: String)] = []
+    private var carriedAttachments: AgentPaneCarriedFiles?
+
+    /// (Nightly review) The box that would take the carried files won't start: they go, never to another chat.
+    private func dropCarriedAttachments() {
+        carriedAttachments?.discard()
+        carriedAttachments = nil
+    }
 
     /// Chats continued with another agent (tests).
     private(set) var agentSwitches = 0
@@ -1808,7 +1836,11 @@ final class AgentPaneController {
             // (PR 2 review) From an own copy: a copy of its own, started from the earlier chat's branch, so the two
             // never edit the same files. Changes not committed yet can't be carried over: then the two share the copy
             // and the earlier chat rests (the last of them to end cleans the copy up).
-            if source.mode == .workbench, source.workbench != nil { place = source }
+            // (Nightly review B6) A workbench is shared as it is, so the earlier chat rests (as with a shared copy).
+            if source.mode == .workbench, source.workbench != nil {
+                place = source
+                chat.rest()
+            }
             if source.mode == .ownCopy, let project = source.folder, let branch = source.branch, source.copy != nil {
                 let state = await AgentWorktrees.state(of: source)
                 if state.exists, !state.hasUncommittedChanges {
@@ -1934,7 +1966,7 @@ final class AgentPaneController {
     /// Opens Settings ▸ AI Agents (the no-agent line, a signed-out agent's notice, a project's first-run card).
     static func openAgentSettings() {
         settingsOpens += 1
-        AgentPaneSignInMemory.clear()
+        AgentPaneSignInMemory.offerAgain()
         if let testOpensSettings { return testOpensSettings() }
         AereAppController.shared.showSettings().tabsView.select("agents", animated: false)
     }

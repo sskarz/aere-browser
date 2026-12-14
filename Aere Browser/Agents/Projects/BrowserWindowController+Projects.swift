@@ -11,8 +11,6 @@ import AppKit
 import Foundation
 
 extension BrowserWindowController {
-    /// (Tests) What the folder panel returns (the panel isn't shown).
-    static var testProjectFolderPanelResult: URL?
     /// (Tests) The last menu the project section popped up (it isn't shown under tests).
     static var lastProjectMenu: NSMenu?
     /// (Tests) The hand-off sheet's answer: gets the note Aere wrote and returns the note to send (nil = Cancel).
@@ -510,9 +508,11 @@ extension BrowserWindowController {
             ProjectSpaces.noteToldAboutHandOff(spaceID)
             var place: AgentChatWorkplace
             var notice: String?
-            // (Review) A thread that ended meanwhile may be having its copy removed: start from the project instead.
+            // (Review) A thread that ended meanwhile may be having its copy (or, nightly review B2, its workbench)
+            // removed: start from the project instead.
             let sourceLives = ProjectSpaces.controller(of: chat) != nil
-            if let folder = source.workingFolder, AgentWorkplaceMemory.isFolder(folder.path), sourceLives || source.mode != .ownCopy {
+            let sourceIsCopy = source.mode == .ownCopy || source.mode == .workbench
+            if let folder = source.workingFolder, AgentWorkplaceMemory.isFolder(folder.path), sourceLives || !sourceIsCopy {
                 place = .sameFolder(folder)
             } else if let project = AereProjects.project(spaceID) {
                 let found = await ProjectSpaces.workplaceSaying(for: project)

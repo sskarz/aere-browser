@@ -371,11 +371,10 @@ nonisolated enum AgentWorktrees {
         if let branch = workplace.branch, branch.hasPrefix("aere/"), !state.hasCommits {
             _ = try? await git(["branch", "-D", branch], in: project, timeout: 10)
         }
-        // The project's holder folder goes once it is empty.
+        // The project's holder folder (a workbench, for a workbench's part) goes once it is empty. (Nightly review B9)
+        // `rmdir` only: it removes an empty folder and nothing else, so nothing put there meanwhile can go with it.
         let holder = copy.deletingLastPathComponent()
-        if isAereCopy(holder), (try? FileManager.default.contentsOfDirectory(atPath: holder.path))?.isEmpty == true {
-            try? FileManager.default.removeItem(at: holder)
-        }
+        if isAereCopy(holder) { _ = Darwin.rmdir(holder.path) }
         return true
     }
 

@@ -68,7 +68,7 @@ final class AgentPaneButton: ScribbleIconButton {
     private var motionAllowed: Bool {
         if AereTheme.reduceMotion { return false }
         if AereLaunchOptions.current.isUITesting { return false }
-        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return false }
+        if AereBuildIdentity.isXCTestHostProcess { return false }
         return true
     }
 

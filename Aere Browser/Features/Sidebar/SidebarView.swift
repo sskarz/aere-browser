@@ -49,8 +49,6 @@ struct SidebarContent {
         var color: SpaceColor? = nil
         /// (2026-12-10) The Space's icon (`SpaceIcon`), drawn instead of the dot.
         var icon: String? = nil
-        /// (Project Spaces, Front door) The Space is a project: its dot carries a small folder mark.
-        var isProject = false
         /// (2026-12-13) With more than one profile, the first letter of the profile of a Space that isn't in the first
         /// one (e.g. "W" for Work), drawn as a small badge on its dot. Nil with one profile.
         var profileInitial: String? = nil

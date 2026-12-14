@@ -49,6 +49,9 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     private var playingAudioObserver: PlayingAudioObserver?
     /// The last URL the user typed/picked for this tab; lets that navigation hand off to other apps.
     private var userInitiatedURL: URL?
+    /// (SEC-W1) Set when that URL came from an extension (`tabs.update`, `tabs.create`), not the user. It still counts
+    /// as the tab's own address, but never as typed: another app's scheme always asks first.
+    private var extensionRequestedURL: URL?
     /// Saved back/forward list for the next `wake()` (hibernation or session restore).
     private(set) var savedInteractionState: Data?
     /// The page that was restored from `savedInteractionState` doesn't count as a new history visit.
@@ -452,6 +455,11 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     // MARK: Commands
 
     func load(_ requested: URL) {
+        load(requested, fromExtension: false)
+    }
+
+    /// `fromExtension`: an extension asked for this address (SEC-W1), so a scheme of another app asks first.
+    func load(_ requested: URL, fromExtension: Bool) {
         // (M7) Script URLs never come in through the address path (see AddressResolver).
         guard !isClosed, requested.scheme?.lowercased() != "javascript" else { return }
         // (Privacy) Typed text without a scheme whose host fell back to http earlier goes straight to http.
@@ -471,6 +479,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         pendingHTTPLoginSave = nil
         cancelledHTTPAuthSpaces.removeAll()
         userInitiatedURL = url
+        extensionRequestedURL = fromExtension ? url : nil
         state.navigationFailure = nil
         if url.isFileURL {
             webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
@@ -1480,8 +1489,10 @@ extension WebKitTab: WKNavigationDelegate {
         // page can't launch apps on its own.
         decisionHandler(.cancel)
         guard isMainFrame || navigationAction.navigationType == .linkActivated else { return }
-        let typed = isMainFrame && url == userInitiatedURL
-        let userAsked = typed || navigationAction.navigationType == .linkActivated
+        // (SEC-W1) An address an extension loaded is not typed: it can only ask.
+        let fromExtension = isMainFrame && extensionRequestedURL != nil && url == extensionRequestedURL
+        let typed = isMainFrame && url == userInitiatedURL && !fromExtension
+        let userAsked = typed || fromExtension || navigationAction.navigationType == .linkActivated
         guard userAsked else { return }
         guard let engine, let appName = engine.externalAppName(for: url) else {
             state.navigationFailure = .unsupportedScheme(url)
@@ -1491,8 +1502,16 @@ extension WebKitTab: WKNavigationDelegate {
         // start another app with arguments the page chose (`ssh:`, `smb:`, `vnc:`, `facetime:`, `itms-services:`, a
         // custom scheme of an installed app). Like Safari, only an address the user typed (and plain `mailto:`) opens
         // at once; a page's link needs a real gesture and then asks first, in the tab, with the app named.
-        if typed || scheme == "mailto" {
+        // (SEC-W5) `mailto:` from a page opens at once only with a real gesture (a script's `a.click()` in any frame,
+        // an ad iframe's included, is refused like any other scheme).
+        if typed || (scheme == "mailto" && !fromExtension && PopupBlocker.isUserInitiated(navigationAction, in: webView)) {
             _ = engine.openExternally(url)
+            return
+        }
+        // (SEC-W1) An extension never opens another app on its own; the person is asked first, every time.
+        if fromExtension {
+            extensionRequestedURL = nil
+            confirmOpenExternally(url, appName: appName, from: nil, byExtension: true)
             return
         }
         guard PopupBlocker.isUserInitiated(navigationAction, in: webView) else {
@@ -1504,15 +1523,16 @@ extension WebKitTab: WKNavigationDelegate {
 
     /// (EN-1) "Open “<App>”?" for a link a page asked to hand to another app. Nothing is remembered; a new page, another
     /// card or closing the tab answers it with Don't Allow.
-    private func confirmOpenExternally(_ url: URL, appName: String, from frame: WKFrameInfo?) {
+    private func confirmOpenExternally(_ url: URL, appName: String, from frame: WKFrameInfo?, byExtension: Bool = false) {
         let frameHost = frame?.securityOrigin.host ?? ""
         let name = frameHost.isEmpty ? (state.displayHost.isEmpty ? "This page" : state.displayHost) : frameHost
+        let who = byExtension ? "An extension" : "“\(name)”"
         let scheme = PageText.singleLine(url.scheme ?? "", limit: 40)
         let app = PageText.singleLine(appName, limit: 80)
         externalAppPromptCount += 1
         var prompt: TabPrompt!
         prompt = TabPrompt(kind: .permission, title: "Open “\(app)”?",
-                           message: "“\(name)” wants to open a “\(scheme):” link in \(app).") { [weak self] ok, _ in
+                           message: "\(who) wants to open a “\(scheme):” link in \(app).") { [weak self] ok, _ in
             guard let self else { return }
             self.finishPrompt(prompt)
             guard ok, prompt.wasAnswered, !self.isClosed else { return }
@@ -1612,7 +1632,8 @@ extension WebKitTab: WKNavigationDelegate {
         contextMenuDownloads += 1
         let original = download.originalRequest?.url
         let inline = ["data", "blob"].contains(original?.scheme?.lowercased() ?? "")
-        engine?.downloads.track(download, sourceURL: inline ? (state.url ?? webView.url) : original, profile: profile)
+        engine?.downloads.track(download, sourceURL: inline ? (state.url ?? webView.url) : original, profile: profile,
+                                pageURL: state.currentItemURL)
         trackPageDownload()
     }
 
@@ -1622,7 +1643,7 @@ extension WebKitTab: WKNavigationDelegate {
             downloadedNavigationURLs.append(url)
             if downloadedNavigationURLs.count > 8 { downloadedNavigationURLs.removeFirst() }
         }
-        engine?.downloads.track(download, sourceURL: url, profile: profile)
+        engine?.downloads.track(download, sourceURL: url, profile: profile, pageURL: state.currentItemURL)
         trackPageDownload()
     }
 

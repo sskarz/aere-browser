@@ -28,7 +28,7 @@ enum AgentSettingsHooks {
 
     static var resolvedDetectorEnvironment: AgentDetector.Environment {
         if let detectorEnvironment { return detectorEnvironment }
-        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        if AereBuildIdentity.isXCTestHostProcess
             || AereLaunchOptions.current.isNonIntrusiveTesting {
             return AgentDetector.Environment(shell: "/nonexistent-shell", home: NSTemporaryDirectory(), shellTimeout: 1,
                                              versionTimeout: 1, checksVersions: false, fallbackDirectories: [])

@@ -31,7 +31,7 @@ nonisolated enum LinkSafety {
     private static let loopbackAllowed = OSAllocatedUnfairLock(initialState: false)
 
     /// True inside the XCTest host (the only place the allowance can be switched on).
-    static var isXCTestProcess: Bool { ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil }
+    static var isXCTestProcess: Bool { AereBuildIdentity.isXCTestHostProcess }
 
     /// Lets loopback addresses through. A no-op outside the XCTest host, so a shipped build can never turn it on.
     static func allowLoopbackForTests(_ on: Bool) {

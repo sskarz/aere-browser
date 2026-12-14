@@ -210,8 +210,7 @@ nonisolated final class KeychainPasswordStore: PasswordStore, @unchecked Sendabl
 
     /// False under the XCTest host or `--ui-testing` (the app never builds this store there either).
     static var isAllowed: Bool {
-        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
-            && !ProcessInfo.processInfo.arguments.contains("--ui-testing")
+        !AereBuildIdentity.isTestProcess
     }
 
     static func service(for profileID: UUID) -> String { servicePrefix + profileID.uuidString.lowercased() }

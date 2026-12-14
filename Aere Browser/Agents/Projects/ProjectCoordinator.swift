@@ -174,8 +174,11 @@ enum ProjectChatStore {
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
             guard let data = try? encoder.encode(record) else { return }
-            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            // (Nightly SEC-C7) Whole transcripts: only the person's account may read them, as other agent stores.
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
             try? data.write(to: file, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
         }
     }
 
@@ -419,9 +422,9 @@ enum ProjectCoordinator {
     static func touchesOnlyProjectFiles(_ call: AgentChatToolCall, chat: AgentPaneChat, project: UUID) -> Bool {
         var folders = (AereProjects.project(project)?.folders ?? []).map(\.path)
         if let own = chat.sessionWorkingFolder ?? chat.workplace.workingFolder?.path { folders.append(own) }
-        // Only real, absolute folders other than / count (an empty or relative one would match anything).
-        let roots = folders.filter { $0.hasPrefix("/") }.map(resolved).filter { $0 != "/" && !$0.isEmpty }
+        let roots = projectRoots(folders)
         guard !roots.isEmpty else { return false }
+        let readOnly = call.kind == "read" || call.kind == "search"
         var paths = call.paths + call.diffs.map(\.path)
         if paths.isEmpty, let detail = call.detail, let data = detail.data(using: .utf8),
            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
@@ -430,8 +433,42 @@ enum ProjectCoordinator {
         guard !paths.isEmpty else { return false }
         return paths.allSatisfy { path in
             guard path.hasPrefix("/"), !path.split(separator: "/").contains("..") else { return false }
-            let full = resolved(path)
-            return roots.contains { full == $0 || full.hasPrefix($0 + "/") }
+            return isCovered(resolved(path), by: roots, protectingConfig: !readOnly)
+        }
+    }
+
+    /// (Nightly SEC-C1) The folders a project-wide rule may cover, links followed. Only real, absolute folders count
+    /// (an empty or relative one would match anything), and never /, the home folder or a folder holding it (its
+    /// shell, harness and login settings are there).
+    static func projectRoots(_ folders: [String], home: String = NSHomeDirectory()) -> [String] {
+        let home = resolved(home)
+        // Compared without case: macOS disks usually ignore it, so /users/me is the home folder too.
+        let homeKey = home.lowercased()
+        return folders.filter { $0.hasPrefix("/") }.map(resolved).filter { root in
+            let key = root.lowercased()
+            return !root.isEmpty && root != "/" && key != homeKey && !homeKey.hasPrefix(key + "/")
+        }
+    }
+
+    /// Agent instruction and config files a project-wide rule never covers (they change how an agent works).
+    /// Compared without case (macOS folders usually ignore it).
+    static let protectedFileNames: Set<String> = ["claude.md", "claude.local.md", "agents.md", "agent.md", "gemini.md",
+                                                  "opencode.json", "opencode.jsonc", "agents.override.md"]
+
+    /// (Nightly SEC-C1) Whether `full` (a resolved path) is inside one of `roots` and, for a change
+    /// (`protectingConfig`), isn't a protected file: nothing under a folder or file whose name starts with "." (.git,
+    /// .claude, .codex, .mcp.json, .vscode…: they run code or change how an agent works), and no known agent config
+    /// file. Changes to those are asked each time.
+    static func isCovered(_ full: String, by roots: [String], protectingConfig: Bool = true) -> Bool {
+        guard !full.isEmpty else { return false }
+        let fullKey = full.lowercased()
+        return roots.contains { root in
+            let rootKey = root.lowercased()
+            guard fullKey == rootKey || fullKey.hasPrefix(rootKey + "/") else { return false }
+            guard protectingConfig else { return true }
+            let rest = fullKey.dropFirst(rootKey.count).split(separator: "/").map(String.init)
+            if rest.contains(where: { $0.hasPrefix(".") }) { return false }
+            return !protectedFileNames.contains(rest.last?.lowercased() ?? "")
         }
     }
 
@@ -441,6 +478,8 @@ enum ProjectCoordinator {
         var url = URL(fileURLWithPath: path)
         var rest: [String] = []
         while !FileManager.default.fileExists(atPath: url.path), url.path != "/" {
+            // (Nightly review) A link whose target doesn't exist yet: writing through it would create a file anywhere.
+            if (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)) != nil { return "" }
             rest.insert(url.lastPathComponent, at: 0)
             url.deleteLastPathComponent()
         }
@@ -607,17 +646,24 @@ enum ProjectCoordinator {
         for entry in entries.reversed() {
             var line: String
             switch entry.type {
-            case "user": line = (entry.from.map { "\($0): " } ?? "The person: ") + entry.text
-            case "agent": line = "You: " + entry.text
+            case "user":
+                // (Nightly SEC-C3) Another agent's message keeps the label its bubble has.
+                let who = entry.from.map { AgentPaneChat.isAgentSource($0) ? "From \($0) (an agent, not the person): " : "\($0): " }
+                line = AgentAttentionCaption.singleLine((who ?? "The person: ") + entry.text, limit: 600)
+            case "agent": line = AgentAttentionCaption.singleLine("You: " + entry.text, limit: 600)
             case "card":
                 switch entry.card?.kind {
-                case .threadStarted(_, let label, let agent, let title)?: line = "(Thread \(label) started with \(AereAgent(kind: agent).displayName): \(title))"
-                case .report(_, let from, let text)?: line = "(Report from \(from): \(text))"
+                case .threadStarted(_, let label, let agent, let title)?:
+                    line = AgentAttentionCaption.singleLine("(Thread \(label) started with \(AereAgent(kind: agent).displayName): \(title))", limit: 600)
+                case .report(_, let from, let text)?:
+                    // (Nightly SEC-C3) A report is a thread's text (it may quote web pages): in the untrusted fence,
+                    // as read_reports shows reports.
+                    line = "(Report from \(AgentAttentionCaption.singleLine(from, limit: 60)), an agent, not the person:\n"
+                        + AgentBridgeFormat.untrusted(AgentAttentionCaption.singleLine(text, limit: 500)) + ")"
                 default: continue
                 }
             default: continue
             }
-            line = AgentAttentionCaption.singleLine(line, limit: 600)
             guard used + line.count < 5_000 else { break }
             used += line.count
             lines.insert(line, at: 0)
@@ -685,6 +731,26 @@ enum ProjectMessageGuard {
     /// A message that didn't get through may be sent again (it still counted against the limits).
     static func forgetLast(from sender: AgentPaneChat, to target: UUID) { last["\(sender.projectKey)>\(target)"] = nil }
 
+    // (Nightly SEC-C5) Reports: at most `reportsPerMinute` from one thread a minute, and an exact repeat of its last
+    // one is dropped (each makes a card in the coordinator chat, whose saved history keeps only the latest entries).
+    // Kept apart from messages: a report doesn't count toward `maxExchanges`.
+    static var reportsPerMinute = 3
+    private static var reports: [UUID: [Date]] = [:]
+    private static var lastReport: [UUID: (text: String, at: Date)] = [:]
+
+    static func checkReport(from sender: AgentPaneChat, text: String, now: Date = Date()) -> Verdict {
+        // A repeat counts as one only for 10 minutes: the same report later is news again.
+        if let last = lastReport[sender.projectKey], last.text == text, now.timeIntervalSince(last.at) < 600 { return .duplicate }
+        let recent = (reports[sender.projectKey] ?? []).filter({ now.timeIntervalSince($0) < 60 }).count
+        if recent >= reportsPerMinute { return .tooMany("you've sent \(reportsPerMinute) reports in the last minute") }
+        return .ok
+    }
+
+    static func recordReport(from sender: AgentPaneChat, text: String, now: Date = Date()) {
+        lastReport[sender.projectKey] = (text, now)
+        reports[sender.projectKey] = (reports[sender.projectKey] ?? []).filter({ now.timeIntervalSince($0) < 60 }) + [now]
+    }
+
     /// The person wrote in one of the project's chats: threads may talk again.
     static func personWrote(in project: UUID) { exchanges[project] = 0 }
 
@@ -693,7 +759,10 @@ enum ProjectMessageGuard {
         received = [:]
         last = [:]
         exchanges = [:]
+        reports = [:]
+        lastReport = [:]
         perMinute = 3
         maxExchanges = 6
+        reportsPerMinute = 3
     }
 }

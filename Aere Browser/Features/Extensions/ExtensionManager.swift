@@ -91,6 +91,13 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate {
         return !url.isFileURL && scheme != "file" && scheme != "javascript"
     }
 
+    /// (SEC-W1) True for an address WebKit doesn't render (`smb:`, `ssh:`, an app's custom scheme): loading it would
+    /// hand it to another app, which for an extension must always ask the person first.
+    static func opensAnotherApp(_ url: URL?) -> Bool {
+        guard let scheme = url?.scheme?.lowercased(), !scheme.isEmpty else { return false }
+        return !WebKitTab.webSchemes.contains(scheme)
+    }
+
     /// The base URL of an extension's contexts: stable per install (#934).
     nonisolated static func baseURL(for recordID: UUID) -> URL {
         URL(string: "webkit-extension://\(recordID.uuidString.lowercased())/")!
@@ -1041,7 +1048,10 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate {
             completionHandler(nil, extensionError(7, "Extensions can't open local files or javascript: addresses."))
             return
         }
-        let tab = browser.openTab(url: configuration.url, inBackground: !configuration.shouldBeActive)
+        // (SEC-W1) Another app's scheme opens a blank tab that then asks ("Open “App”?"), never the app at once.
+        let asksFirst = Self.opensAnotherApp(configuration.url)
+        let tab = browser.openTab(url: asksFirst ? nil : configuration.url, inBackground: !configuration.shouldBeActive)
+        if asksFirst, let url = configuration.url { (tab as? WebKitTab)?.load(url, fromExtension: true) }
         if configuration.shouldBePinned {
             browser.workspace.pin(tab.id)
         } else if configuration.index != NSNotFound {
@@ -1062,6 +1072,11 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate {
                                 completionHandler: @escaping ((any WKWebExtensionWindow)?, (any Error)?) -> Void) {
         guard configuration.tabURLs.allSatisfy({ Self.isOpenableByExtension($0) }) else {
             completionHandler(nil, extensionError(7, "Extensions can't open local files or javascript: addresses."))
+            return
+        }
+        // (SEC-W1) A new window never hands its addresses to another app (`tabs.update` / `tabs.create` ask instead).
+        guard !configuration.tabURLs.contains(where: { Self.opensAnotherApp($0) }) else {
+            completionHandler(nil, extensionError(7, "Extensions can't open other apps' links in a new window."))
             return
         }
         let newBrowser: BrowserWindowController
@@ -1910,7 +1925,7 @@ extension WebKitTab: WKWebExtensionTab {
             completionHandler(extensionError(7, "Extensions can't open local files or javascript: addresses."))
             return
         }
-        load(url)
+        load(url, fromExtension: true)
         completionHandler(nil)
     }
 

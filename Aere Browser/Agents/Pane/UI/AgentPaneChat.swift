@@ -227,7 +227,7 @@ final class AgentPaneChat {
 
     // (Smooth reveal) See the header.
     /// Off: every chunk shows at once. Off under tests (most read an answer right after its chunks) unless one turns it on.
-    static var smoothReveal = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
+    static var smoothReveal = !AereBuildIdentity.isXCTestHostProcess
     /// A chunk up to this many characters shows at once when nothing waits (Claude Code's token-sized chunks).
     static let revealBurstCharacters = 24
     /// Text that arrived is shown within about this long (the reveal speeds up to keep to it).
@@ -631,7 +631,8 @@ final class AgentPaneChat {
                 setStartingNote(nil)
                 if let note = AgentWorkbench.notes(for: made) { appendEntry(.notice(text: note, isProblem: false)) }
             }
-            let client = try launcher.makeClient(for: choice.kind, model: model, projectFolder: workplace.workingFolder)
+            let client = try launcher.makeClient(for: choice.kind, model: model, projectFolder: workplace.workingFolder,
+                                                 profileID: profileID)
             attach(client)
             let info = try await client.start()
             guard phase == .starting else { return }
@@ -1750,7 +1751,8 @@ final class AgentPaneChat {
                     throw AgentChatError.launchFailed("Agents are switched off. Turn them on in Settings ▸ Agents.")
                 }
                 let client = try launcher.makeClient(for: self.choice.kind, model: self.model,
-                                                     projectFolder: self.workplace.workingFolder ?? self.keptFolder)
+                                                     projectFolder: self.workplace.workingFolder ?? self.keptFolder,
+                                                     profileID: self.profileID)
                 self.attach(client)
                 let info = try await client.start()
                 guard self.phase == .starting else { return }

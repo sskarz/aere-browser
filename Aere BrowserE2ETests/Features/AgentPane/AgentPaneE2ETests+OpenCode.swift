@@ -85,7 +85,7 @@ extension AgentPaneE2ETests {
 
         let inherited = ["OPENAI_API_KEY": "sk-own", "HOME": "/h"]
         let before = store.secretReads.withLock { $0 }
-        let added = await AgentPaneLauncher.openCodeAdditions(inherited: inherited)
+        let added = await AgentPaneLauncher.openCodeAdditions(inherited: inherited, profileID: profile)
         XCTAssertEqual(added["ANTHROPIC_API_KEY"], "sk-ant-saved-0000000000")
         XCTAssertNil(added["OPENAI_API_KEY"], "the person's own key wins")
         XCTAssertEqual(added["OPENROUTER_API_KEY"], "sk-or-typed-0000000000", "a pasted OpenRouter key counts too")
@@ -104,8 +104,37 @@ extension AgentPaneE2ETests {
         // An expired OpenRouter Connect key is skipped (no read) for the pasted one.
         _ = await store.save(AgentCredential(secret: "sk-or-expired-000000", expiresAt: Date(timeIntervalSinceNow: -60)),
                              provider: .openrouter, account: "default", profileID: profile)
-        let later = await AgentPaneLauncher.openCodeAdditions(inherited: inherited)
+        let later = await AgentPaneLauncher.openCodeAdditions(inherited: inherited, profileID: profile)
         XCTAssertEqual(later["OPENROUTER_API_KEY"], "sk-or-typed-0000000000")
+    }
+
+    /// (Nightly security review, SEC-A1) A chat gets the saved keys of its own profile, never the front window's; with no
+    /// profile it gets none.
+    func testOpenCodeKeysComeFromTheChatsProfileNotTheFrontWindow() async throws {
+        let store = InMemoryAgentCredentialStore()
+        AgentCredentials.shared.resetForTests(store: store)
+        let front = UUID()
+        let chatProfile = UUID()
+        AgentCredentials.shared.targetOverride = .init(id: front, name: "Work")
+        addTeardownBlock { MainActor.assumeIsolated { AgentCredentials.shared.resetForTests() } }
+        _ = await store.save(AgentCredential(secret: "sk-ant-work-00000000000"), provider: .anthropic, account: "default", profileID: front)
+        _ = await store.save(AgentCredential(secret: "sk-ant-home-00000000000"), provider: .anthropic, account: "default", profileID: chatProfile)
+
+        let added = await AgentPaneLauncher.openCodeAdditions(inherited: [:], profileID: chatProfile)
+        XCTAssertEqual(added["ANTHROPIC_API_KEY"], "sk-ant-home-00000000000", "the chat's own profile")
+        let none = await AgentPaneLauncher.openCodeAdditions(inherited: [:], profileID: nil)
+        XCTAssertEqual(none, [:], "no profile: no keys, not the front window's")
+    }
+
+    /// (SEC-A1) The pane hands the chat's own profile to the launcher.
+    func testPaneChatPassesItsProfileToTheLauncher() async throws {
+        let rig = paneRig()
+        let (controller, window) = try paneWindow()
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let used = try XCTUnwrap(rig.launcher.profiles.last)
+        XCTAssertNotNil(used)
+        XCTAssertEqual(used, controller.currentSpace.profileID)
+        XCTAssertEqual(controller.agentPaneController.chat?.profileID, used)
     }
 
     /// Cancelling the Keychain confirmation once stops every other read for that chat (one prompt, not one per key).
@@ -122,7 +151,7 @@ extension AgentPaneE2ETests {
         addTeardownBlock { MainActor.assumeIsolated { AgentCredentials.shared.resetForTests() } }
         _ = await store.save(AgentCredential(secret: "sk-ant-saved-0000000000"), provider: .anthropic, account: "default", profileID: profile)
         _ = await store.save(AgentCredential(secret: "sk-saved-00000000000000"), provider: .openai, account: "default", profileID: profile)
-        let added = await AgentPaneLauncher.openCodeAdditions(inherited: [:])
+        let added = await AgentPaneLauncher.openCodeAdditions(inherited: [:], profileID: profile)
         XCTAssertEqual(added, [:])
         XCTAssertEqual(refusing.asked.withLock { $0 }, 1, "asked once, not once per key")
     }

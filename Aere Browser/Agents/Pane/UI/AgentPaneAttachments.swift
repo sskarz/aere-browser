@@ -62,6 +62,15 @@ struct AgentPaneAttachment: Identifiable, Equatable {
     }
 }
 
+/// (Nightly review) Files on their way from one new chat box to the next (`AgentPaneAttachmentStore.handOverPending`).
+struct AgentPaneCarriedFiles {
+    let folder: URL
+    var files: [AgentPaneAttachment]
+
+    /// Nothing will take them: the holding folder (and any file still in it) goes.
+    func discard() { try? FileManager.default.removeItem(at: folder) }
+}
+
 @MainActor
 final class AgentPaneAttachmentStore {
     nonisolated static let maxFiles = 10
@@ -199,6 +208,37 @@ final class AgentPaneAttachmentStore {
     func takePending() -> [AgentPaneAttachment] {
         defer { pending = [] }
         return pending
+    }
+
+    /// (Nightly review) A new chat box starting again hands its files to the next box without reading them: each moves
+    /// (a rename, no copy) into a holding folder, keeping its thumbnail. Nil when there is nothing to hand over.
+    func handOverPending() -> AgentPaneCarriedFiles? {
+        guard !pending.isEmpty else { return nil }
+        let holding = Self.rootFolder.appendingPathComponent("Carried \(UUID().uuidString)", isDirectory: true)
+        guard (try? FileManager.default.createDirectory(at: holding, withIntermediateDirectories: true,
+                                                        attributes: [.posixPermissions: 0o700])) != nil else { return nil }
+        var moved: [AgentPaneAttachment] = []
+        for var file in pending {
+            let target = holding.appendingPathComponent(file.fileURL.lastPathComponent)
+            guard (try? FileManager.default.moveItem(at: file.fileURL, to: target)) != nil else { continue }
+            file.fileURL = target
+            moved.append(file)
+        }
+        pending = []
+        return AgentPaneCarriedFiles(folder: holding, files: moved)
+    }
+
+    /// (Nightly review) Takes files another box handed over: they move into this chat's folder (no read, no new
+    /// thumbnail). The holding folder goes.
+    func adopt(_ carried: AgentPaneCarriedFiles) {
+        for var file in carried.files where pending.count < Self.maxFiles {
+            guard let url = try? freeURL(for: file.name),
+                  (try? FileManager.default.moveItem(at: file.fileURL, to: url)) != nil else { continue }
+            file.fileURL = url
+            file.name = url.lastPathComponent
+            pending.append(file)
+        }
+        carried.discard()
     }
 
     /// The chat ended: its folder goes.

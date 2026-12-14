@@ -61,9 +61,12 @@
 # One run per slot at a time (a lock in /tmp/aere-e2e-slot-<name>.lock); keep to 2–3 slots at once.
 #
 # Prints the result (total / passed / failed / skipped, from the .xcresult) and how many WebKit data stores are
-# left in the slot's folder (0 after a clean run). Exit status: 0 when nothing FAILED (flaky tests that passed alone
-# don't count), non-zero when a test failed again alone, a class or host failed outside a test, or xcodebuild failed
-# without a failed test; --verify: non-zero on any failure or when it hits its 20-minute cap.
+# left in the slot's folder (0 after a clean run). Exit status: 0 when nothing FAILED (tests listed under [flaky] in
+# tools/e2e-expectations.txt that passed alone don't count), non-zero when a test failed again alone, a class or host
+# failed outside a test, a test host crashed or never started, a result bundle couldn't be read, or xcodebuild failed
+# without a failed test; 3 when the only problem is NEW flaky tests (failed in the run, passed alone, not listed under
+# [flaky]): they are printed as "NEW FLAKY" and must be fixed or listed; --verify: non-zero on any failure or when it
+# hits its 20-minute cap.
 set -uo pipefail
 
 ROOT="${0:A:h:h}"
@@ -602,6 +605,8 @@ else
   # Retry each failure once, alone: one worker, after everything else, on the same build. More than
   # $retry_cap failures is a real break, not flakes, so those aren't retried.
   retry_cap=25
+  new_flaky_rc=3
+  new_flaky_list=""
   failed_ids=()
   if (( rc != 0 )); then
     failed_ids=(${(fu)"$("${support[@]}" failures "${results[@]}" | cut -f1)"})
@@ -616,6 +621,10 @@ else
       retry_cmd=(xcodebuild test-without-building "${base[@]}" -resultBundlePath "$retry_result" "${passthrough[@]}")
       for id in "${failed_ids[@]}"; do retry_cmd+=("-only-testing:Aere BrowserE2ETests/$id"); done
       run_xcodebuild "$retry_log" "${retry_cmd[@]}"
+      # (Review C1) The retry pass's own status never replaces the main pass's: the verdict below decides from the
+      # main pass's status, the verdict and whether a pass broke.
+      retry_rc=$rc
+      rc=$first_rc
       retry_results=("$retry_result")
     fi
   fi
@@ -630,8 +639,8 @@ else
     verdict_out="$("${support[@]}" "${verdict_args[@]}")"
     verdict_rc=$?
   fi
-  # A run whose failures all passed alone is green: flaky, not broken. Anything the verdict couldn't read
-  # (no result, a build or launch error with no failed test) keeps xcodebuild's status.
+  # A run whose failures all passed alone and are known flaky is green. Anything the verdict couldn't read
+  # (no result, a build or launch error with no failed test) keeps xcodebuild's status, and is never green.
   # A pass that died outside a test (host crash, a worker that never started) can leave a readable bundle with
   # only the tests that did run; its log says so.
   broken_pass=0
@@ -640,10 +649,19 @@ else
     grep -qE 'Early unexpected exit|never began executing tests|Test runner exited|Testing cancelled|Restarting after unexpected exit' "$l" && broken_pass=1
   done
   (( broken_pass && rc != 0 )) && echo "    note: a test host exited unexpectedly or never started; the run stays failed" >&2
-  if (( rc != 0 && ${#failed_ids} > 0 && verdict_rc == 0 && ! broken_pass )); then
-    rc=0
-  elif (( rc == 0 && verdict_rc == 1 )); then
-    rc=1
+  (( verdict_rc == 3 )) && new_flaky_list="$(print -r -- "$verdict_out" | grep -E '^    NEW FLAKY ' || true)"
+  # Verdict: 0 all good (or only known flaky), 1 failed, 2 results unreadable (a failure too), 3 only NEW flaky tests.
+  if (( verdict_rc == 1 || verdict_rc == 2 )); then
+    (( rc == 0 )) && rc=1
+    (( verdict_rc == 2 )) && echo "    note: a result bundle could not be read; the run counts as failed" >&2
+  elif (( verdict_rc != 0 && verdict_rc != 3 )); then
+    (( rc == 0 )) && rc=1      # the verdict itself failed (a Python error): never green
+  elif (( rc != 0 && broken_pass )); then
+    :                          # stays failed: tests after the crash never ran
+  elif (( verdict_rc == 3 )); then
+    rc=$new_flaky_rc
+  elif (( rc != 0 && ${#failed_ids} > 0 )); then
+    rc=0                       # every failure passed alone and is listed as known flaky
   fi
 fi
 
@@ -762,4 +780,9 @@ left=0
 echo "    WebKit data stores left in ~/Library/WebKit/$bundle_id/WebsiteDataStore: $left"
 echo "    test defaults files left in ~/Library/Preferences ($bundle_id.uitest.*): $left_prefs"
 echo "    snapshots: $snapshots/"
+if [[ -n "${new_flaky_list:-}" ]]; then
+  echo "==> FAILED (exit $rc): NEW flaky test(s): failed in the run, passed alone, and not listed under [flaky] in"
+  echo "    tools/e2e-expectations.txt. Fix them (often state an earlier test left behind) or list them:"
+  print -r -- "$new_flaky_list"
+fi
 exit $rc

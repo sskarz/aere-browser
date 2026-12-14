@@ -19,13 +19,13 @@ extension HTTPSUpgradePolicy {
     private(set) static var testTrustedCertificate: Data?
 
     static func setTestTrustedCertificate(_ der: Data?) {
-        guard AereLaunchOptions.current.isXCTestHost else { return }
+        guard AereBuildIdentity.current.isDev, AereLaunchOptions.current.isXCTestHost else { return }
         testTrustedCertificate = der
     }
 
     /// A credential for the test fixture's certificate, or nil (default handling).
     static func testCredential(for challenge: URLAuthenticationChallenge) -> URLCredential? {
-        guard AereLaunchOptions.current.isXCTestHost, let trusted = testTrustedCertificate,
+        guard AereBuildIdentity.current.isDev, AereLaunchOptions.current.isXCTestHost, let trusted = testTrustedCertificate,
               challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
               ["127.0.0.1", "localhost", "::1"].contains(challenge.protectionSpace.host.lowercased()),
               let trust = challenge.protectionSpace.serverTrust,
