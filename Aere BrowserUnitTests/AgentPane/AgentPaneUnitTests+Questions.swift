@@ -108,13 +108,20 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(fields[1].question.options.map(\.label), ["Yes", "No"])
         XCTAssertTrue(fields[2].question.allowsOther)
         XCTAssertTrue(fields[3].question.options.isEmpty)
-        AgentChatQuestionForms.rememberConstants(fields, params: params)
         let result = AgentChatQuestionForms.elicitationResult(fields, answers: [["Green"], ["No"], ["8080"], nil], cancelled: false)
         let content = try XCTUnwrap(result["content"] as? [String: Any])
         XCTAssertEqual(content["b_enum"] as? String, "g")
         XCTAssertEqual(content["c_bool"] as? Bool, false)
         XCTAssertEqual(content["d_num"] as? Int, 8080)
         XCTAssertNil(content["e_text"], "a skipped question is left out")
+        // (Review) A field the form requires, left out or not a number, declines the form instead of a broken accept.
+        var strict = params
+        strict["requestedSchema"] = ["type": "object", "required": ["d_num"], "properties": [
+            "d_num": ["type": "integer", "title": "Port"], "e_text": ["type": "string", "title": "Name"]]]
+        let strictFields = try XCTUnwrap(AgentChatQuestionForms.fields(fromElicitation: strict))
+        XCTAssertEqual(strictFields.map(\.isRequired), [true, false])
+        XCTAssertEqual(AgentChatQuestionForms.elicitationResult(strictFields, answers: [["eighty"], ["x"]], cancelled: false)["action"] as? String, "decline")
+        XCTAssertEqual(AgentChatQuestionForms.elicitationResult(strictFields, answers: [["80"], nil], cancelled: false)["action"] as? String, "accept")
         XCTAssertNil(AgentChatQuestionForms.fields(fromElicitation: ["mode": "url", "url": "https://example.com", "message": "Sign in"]),
                      "a URL elicitation isn't asked")
         // A question's answer as labels; the person's own words pass as they are.

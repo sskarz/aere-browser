@@ -493,7 +493,6 @@ public actor ACPClient: AgentChatClient {
             guard permissions.count + questionRuns.count < Self.maxPendingPermissions else {
                 return channel.reply(to: id, result: ["action": "cancel"])
             }
-            AgentChatQuestionForms.rememberConstants(fields, params: params)
             askNext((id, fields, []))
         case "fs/read_text_file":
             guard let sandbox else { return channel.replyError(to: id, code: -32601, message: "File access isn't enabled for this chat.") }

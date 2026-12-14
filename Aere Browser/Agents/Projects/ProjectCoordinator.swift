@@ -691,6 +691,11 @@ enum ProjectCoordinator {
         for entry in entries.reversed() {
             var line: String
             switch entry.type {
+            case "user" where entry.from == AgentPaneChat.aereNoteSource:
+                // (Review) Notes are fenced thread text; shortened, the fence would break. read_thread has them.
+                line = "(Aere told you about some thread updates here; read_thread has them.)"
+            case "user" where entry.from == AgentPaneChat.aereAnswerSource:
+                line = AgentAttentionCaption.singleLine("(Aere passed on the person's pick on your question card: \(entry.text))", limit: 300)
             case "user":
                 // (Nightly SEC-C3) Another agent's message keeps the label its bubble has.
                 let who = entry.from.map { AgentPaneChat.isAgentSource($0) ? "From \($0) (an agent, not the person): " : "\($0): " }

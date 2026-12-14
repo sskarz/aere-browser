@@ -137,8 +137,8 @@ enum ProjectMCPTools {
         case askTool:
             ("Ask the person a question with a few choices: Aere shows it as a card in your chat and in the project's "
                 + "Needs you list, and the person picks one (or writes their own answer, or skips). Use it only for a "
-                + "decision that is the person's to make. It returns at once: end your turn, and the person's answer "
-                + "comes as their next message. At most \(AgentPaneChat.maxLocalQuestions) waiting at once.",
+                + "decision that is the person's to make. It returns at once: end your turn, and Aere sends the person's pick "
+                + "as your next message. At most \(AgentPaneChat.maxLocalQuestions) waiting at once.",
              ["question": ["type": "string", "description": "One clear question."],
               "options": ["type": "array", "maxItems": maxAskChoices, "items": ["type": "string"],
                           "description": "2 to \(maxAskChoices) short choices, the one you recommend first. Leave out for an open question."],
@@ -434,7 +434,7 @@ enum ProjectMCPTools {
         guard chat.askPerson(asked) else {
             return error("\(AgentPaneChat.maxLocalQuestions) questions already wait for the person. Wait for their answers.")
         }
-        return text("Asked. The person sees it as a card. End your turn now; their answer comes as their next message.")
+        return text("Asked. The person sees it as a card. End your turn now; Aere sends their pick as your next message.")
     }
 
     private static func readReports(in space: UUID, _ arguments: [String: Any]) -> [String: Any] {

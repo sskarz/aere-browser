@@ -28,6 +28,10 @@ nonisolated public enum AgentChatQuestionForms {
         public var otherKey: String?
         public var kind: Kind
         public var question: AgentChatQuestion
+        /// (Review) The value each shown label stands for (a choice's `const`), kept with the field it came from.
+        public var values: [String: String] = [:]
+        /// The form says this field must be answered.
+        public var isRequired = false
     }
 
     // MARK: ACP elicitation
@@ -38,6 +42,7 @@ nonisolated public enum AgentChatQuestionForms {
         let message = (params["message"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard let schema = params["requestedSchema"] as? [String: Any],
               let properties = schema["properties"] as? [String: Any], !properties.isEmpty else { return nil }
+        let required = Set(schema["required"] as? [String] ?? [])
         let keys = properties.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
         let customs = Set(keys.filter { key in key.hasSuffix("_custom") && properties[String(key.dropLast(7))] != nil })
         var fields: [Field] = []
@@ -51,6 +56,7 @@ nonisolated public enum AgentChatQuestionForms {
                 .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty } ?? "The agent asks"
             let header = title == text ? nil : title
             let type = property["type"] as? String
+            let before = fields.count
             switch type {
             case "string":
                 let choices = Self.choices(property)
@@ -76,6 +82,9 @@ nonisolated public enum AgentChatQuestionForms {
             default:
                 continue
             }
+            guard fields.count > before else { continue }
+            fields[before].isRequired = required.contains(key)
+            fields[before].values = Self.values(type == "array" ? (property["items"] as? [String: Any] ?? [:]) : property)
         }
         guard !fields.isEmpty else { return nil }
         for index in fields.indices { fields[index].question.position = (index, fields.count) }
@@ -109,7 +118,7 @@ nonisolated public enum AgentChatQuestionForms {
             guard let answer, !answer.isEmpty else { continue }
             let labels = Set(field.question.options.map(\.label))
             // A choice's value is its `const`: find it back from the label shown.
-            func value(_ label: String) -> String { constant(for: label, in: field) ?? label }
+            func value(_ label: String) -> String { field.values[label] ?? label }
             switch field.kind {
             case .choice:
                 let picked = answer.first { labels.contains($0) }
@@ -132,37 +141,25 @@ nonisolated public enum AgentChatQuestionForms {
                 if answer.first == "Yes" { content[field.key] = true } else if answer.first == "No" { content[field.key] = false }
             }
         }
+        // (Review) Nothing usable, or a field the form requires left out (a number that didn't parse): decline,
+        // rather than accept a form the agent would reject.
+        if content.isEmpty || fields.contains(where: { $0.isRequired && content[$0.key] == nil }) { return ["action": "decline"] }
         return ["action": "accept", "content": content]
     }
 
-    /// The labels' constants are kept beside the fields by `constants` (labels may differ from the values sent).
-    nonisolated(unsafe) private static var constantsByField: [String: [String: String]] = [:]
-    private static let lock = NSLock()
-
-    static func constant(for label: String, in field: Field) -> String? {
-        lock.lock(); defer { lock.unlock() }
-        return constantsByField[field.key + "\u{1F}" + field.question.text]?[label]
-    }
-
-    /// Remembers, for `fields` of `params`, which value each shown label stands for.
-    public static func rememberConstants(_ fields: [Field], params: [String: Any]) {
-        let properties = (params["requestedSchema"] as? [String: Any])?["properties"] as? [String: Any] ?? [:]
-        lock.lock(); defer { lock.unlock() }
-        for field in fields {
-            guard let property = properties[field.key] as? [String: Any] else { continue }
-            let schema = field.kind == .choices ? (property["items"] as? [String: Any] ?? [:]) : property
-            var map: [String: String] = [:]
-            if let list = (schema["oneOf"] ?? schema["anyOf"]) as? [[String: Any]] {
-                for option in list {
-                    guard let value = option["const"] as? String else { continue }
-                    map[(option["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? value] = value
-                }
-            } else if let values = schema["enum"] as? [String] {
-                let names = schema["enumNames"] as? [String]
-                for (index, value) in values.enumerated() { map[names?.indices.contains(index) == true ? names![index] : value] = value }
+    /// Label → value of a choice schema's options (`const`, or `enum` with `enumNames`).
+    static func values(_ schema: [String: Any]) -> [String: String] {
+        var map: [String: String] = [:]
+        if let list = (schema["oneOf"] ?? schema["anyOf"]) as? [[String: Any]] {
+            for option in list {
+                guard let value = option["const"] as? String else { continue }
+                map[(option["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? value] = value
             }
-            constantsByField[field.key + "\u{1F}" + field.question.text] = map
+        } else if let values = schema["enum"] as? [String] {
+            let names = schema["enumNames"] as? [String]
+            for (index, value) in values.enumerated() { map[names?.indices.contains(index) == true ? names![index] : value] = value }
         }
+        return map
     }
 
     // MARK: Codex request_user_input

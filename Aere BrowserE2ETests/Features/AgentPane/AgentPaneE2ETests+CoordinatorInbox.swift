@@ -193,6 +193,36 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(inboxCards(coordinator).filter { if case .catchUp = $0.kind { true } else { false } }.count, 1)
     }
 
+    /// (Review) A thread whose agent dies mid-turn gets a Failed card and a note; away, a reported turn still digests.
+    func testACrashMidTurnGetsAFailedCardAndAReportedTurnStillDigests() async throws {
+        _ = paneRig()
+        let (controller, _, space) = try inboxProject("crash-site")
+        let recording = try XCTUnwrap(AgentAttentionSignals.system as? RecordingAgentAttentionSystem)
+        recording.reset()
+        let thread = try await startPersonThread(controller, space.id, task: "Crash please [exit]")
+        _ = await waitUntil(timeout: 8) { ProjectInbox.keptCards(in: space.id).contains { if case .ended = $0.kind { true } else { false } } }
+        let ended = try XCTUnwrap(ProjectInbox.keptCards(in: space.id).first { if case .ended = $0.kind { true } else { false } })
+        guard case .ended(let key, _, let text, let how) = ended.kind else { return XCTFail() }
+        XCTAssertEqual(key, thread.projectKey)
+        XCTAssertEqual(how, "Failed")
+        XCTAssertFalse(text.isEmpty, "why it failed")
+        XCTAssertEqual(ProjectInbox.keptCards(in: space.id).filter { if case .ended = $0.kind { true } else { false } }.count, 1, "one card, not two")
+        XCTAssertTrue(ProjectInbox.waitingNotes(in: space.id).contains { $0.contains("failed") }, "\(ProjectInbox.waitingNotes(in: space.id))")
+
+        // Away: a thread that reported, then went quiet, still gets the one digest notification.
+        let other = try await startPersonThread(controller, space.id, task: "Report piece")
+        _ = await waitUntil(timeout: 8) { other.phase == .ready && other.entries.count >= 2 }
+        recording.reset()
+        ProjectInbox.isAppActive = { false }
+        ProjectInbox.wentAway(at: Date().addingTimeInterval(-600))
+        ProjectCoordinator.reported(other, text: "All done")
+        other.reportedThisTurn = true
+        ProjectInbox.turnEnded(other, outcome: .finished)
+        XCTAssertTrue(recording.notes.contains { $0.identifier.hasPrefix("aere.project.digest.") }, "\(recording.notes)")
+        ProjectInbox.isAppActive = { true }
+        ProjectInbox.cameBack()
+    }
+
     func testTheInboxAndReportsSurviveARestart() async throws {
         _ = paneRig()
         let (controller, _, space) = try inboxProject("saved-site")
@@ -309,9 +339,10 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 3) { self.inboxCards(coordinator).contains { if case .question = $0.kind { true } else { false } } }
         let card = try XCTUnwrap(inboxCards(coordinator).last { if case .question = $0.kind { true } else { false } })
         controller.agentPaneController.cardAction(card, "choice.0")
-        _ = await waitUntil(timeout: 8) { thread.entries.contains { if case .user(let t, _) = $0.kind { t.hasPrefix("My answer to") } else { false } } }
-        let answer = try XCTUnwrap(thread.entries.last { if case .user(let t, _) = $0.kind { t.hasPrefix("My answer to") } else { false } })
-        if case .user(let text, _) = answer.kind { XCTAssertEqual(text, "My answer to \"Which database?\": Postgres") }
+        _ = await waitUntil(timeout: 8) { thread.entries.contains { if case .user(let t, _) = $0.kind { t.hasPrefix("They picked") } else { false } } }
+        let answer = try XCTUnwrap(thread.entries.last { if case .user(let t, _) = $0.kind { t.hasPrefix("They picked") } else { false } })
+        if case .user(let text, _) = answer.kind { XCTAssertEqual(text, "They picked: Postgres") }
+        XCTAssertEqual(answer.from, AgentPaneChat.aereAnswerSource, "Aere relays the pick; it isn't written as the person")
         XCTAssertNil(answer.from, "the person's own answer")
         XCTAssertTrue(thread.localQuestions.isEmpty)
     }

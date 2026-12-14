@@ -296,7 +296,8 @@ enum ProjectSpaces {
 
     // MARK: Reports (step 3)
 
-    struct Report: Equatable, Codable {
+    /// (Review) Nonisolated: the inbox saves reports off the main actor.
+    nonisolated struct Report: Equatable, Codable, Sendable {
         var id = UUID()
         /// (Review) The sending chat's `projectKey` (an ObjectIdentifier could name a later chat at the same address).
         var chatKey: UUID?

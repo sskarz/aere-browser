@@ -40,7 +40,10 @@ enum ProjectInbox {
     /// Notes delivered to the coordinator with nothing from the person in between, before more wait for the person.
     static var maxNotesWithoutPerson = 6
     /// How long the inbox waits for more notes before sending them as one message.
-    static var batchDelay: Duration = .seconds(20)
+    static var batchDelay: Duration = testHost ? .seconds(3600) : .seconds(20)
+    /// (Review) Under the test host, notes wait an hour and Aere counts as in front unless a test says otherwise, so
+    /// tests about other things get no extra turns, cards or notifications from the inbox.
+    private static let testHost = AereBuildIdentity.isXCTestHostProcess
     /// Away this long or more: a catch-up card on return.
     static var minAway: TimeInterval = 60
     /// A note's outcome text is shortened to this.
@@ -54,6 +57,7 @@ enum ProjectInbox {
     private static var notes: [UUID: [String]] = [:]
     private static var notesSincePerson: [UUID: Int] = [:]
     private static var deliveries: [UUID: Task<Void, Never>] = [:]
+    private static var deadlines: [UUID: ContinuousClock.Instant] = [:]
     private static var installed = false
     private static var observers: [NSObjectProtocol] = []
 
@@ -68,6 +72,11 @@ enum ProjectInbox {
     /// Puts `card` in the project's coordinator chat, its saved transcript, or keeps it until there is one.
     static func post(_ card: AgentPaneCard, in project: UUID) {
         if let coordinator = liveCoordinator(in: project) {
+            // (Review) Live before its first message went (queued): older kept cards go in first, in order.
+            if let older = kept.removeValue(forKey: project), !older.isEmpty {
+                for card in older { coordinator.appendCard(card) }
+                saveSoon(project)
+            }
             coordinator.appendCard(card)
             return
         }
@@ -121,7 +130,8 @@ enum ProjectInbox {
             return
         }
         // The person pressed Stop: they know. A report already said it.
-        guard outcome != .stopped, !chat.reportedThisTurn else { return }
+        // (Review) Away and quiet now is worth one notification even when the last turn reported (the usual case).
+        guard outcome != .stopped, !chat.reportedThisTurn else { awayDigestIfQuiet(project); return }
         // The person is in the thread, talking to it: what it said is in front of them.
         if chat.isOnScreen(), chat.latestMessageIsThePersons, isAppActive() { return }
         let how: String
@@ -195,11 +205,16 @@ enum ProjectInbox {
 
     private static func scheduleDelivery(_ project: UUID, after delay: Duration) {
         guard !(notes[project] ?? []).isEmpty else { return }
+        // (Review) The earliest deadline wins: a steady stream of updates can't push delivery back forever.
+        let deadline = ContinuousClock.now + delay
+        if deliveries[project] != nil, let current = deadlines[project], current <= deadline { return }
         deliveries[project]?.cancel()
+        deadlines[project] = deadline
         deliveries[project] = Task { @MainActor in
-            if delay > .zero { try? await Task.sleep(for: delay) }
+            if delay > .zero { try? await Task.sleep(until: deadline, clock: .continuous) }
             guard !Task.isCancelled else { return }
             deliveries[project] = nil
+            deadlines[project] = nil
             deliverNotes(project)
         }
     }
@@ -229,7 +244,7 @@ enum ProjectInbox {
     // MARK: Away mode
 
     /// Tests pretend Aere is in front (true) or not.
-    static var isAppActive: () -> Bool = { NSApp.isActive }
+    static var isAppActive: () -> Bool = testHost ? { true } : { NSApp.isActive }
     private(set) static var awaySince: Date?
     private static var awayLines: [UUID: [String]] = [:]
     private static var digested: Set<UUID> = []
@@ -388,6 +403,7 @@ enum ProjectInbox {
         kept[project] = nil
         notes[project] = nil
         deliveries.removeValue(forKey: project)?.cancel()
+        deadlines[project] = nil
         let file = folder.appendingPathComponent("\(project.uuidString).json")
         queue.async { try? FileManager.default.removeItem(at: file) }
         var all = AereSettings.shared.defaults.dictionary(forKey: hearsKey) ?? [:]
@@ -410,9 +426,10 @@ enum ProjectInbox {
         digested = []
         notified = []
         maxNotesWithoutPerson = 6
-        batchDelay = .seconds(20)
+        batchDelay = testHost ? .seconds(3600) : .seconds(20)
         minAway = 60
-        isAppActive = { NSApp.isActive }
+        isAppActive = testHost ? { true } : { NSApp.isActive }
+        deadlines = [:]
         AereSettings.shared.defaults.removeObject(forKey: hearsKey)
     }
 }

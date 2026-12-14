@@ -56,7 +56,7 @@ Most harnesses have a question tool. Aere now renders the harness's own question
 - In the coordinator chat, the card is `AgentPaneCard.Kind.question`: "NEEDS YOU · t3 · …" with a button per choice and Skip when one press can answer, otherwise "Answer in thread", plus View thread. Its heading becomes "ANSWERED: LUXON" or "SKIPPED" afterwards. A secret is never shown on a card.
 - No project rule ever answers a question: the tool kind is `question`, which no rule may name.
 
-**`ask_person` (fallback).** It takes a question, 2–6 choices or none, a header and multi_select. It returns at once ("End your turn now"). The question waits **between turns** (`AgentPaneChat.localQuestions`, at most 3), ahead of nothing: a real permission from the agent goes in front of it. The person's answer goes to the agent as the person's own next message ("My answer to "…": Postgres"). A thread that waits on one shows Needs you even while it is idle (`AgentPaneChatStatus`).
+**`ask_person` (fallback).** It takes a question, 2–6 choices or none, a header and multi_select. It returns at once ("End your turn now"). The question waits **between turns** (`AgentPaneChat.localQuestions`, at most 3), ahead of nothing: a real permission from the agent goes in front of it. Aere sends the person's pick as the agent's next message, labelled as coming from Aere ("They picked: Postgres", or "They skipped the question without answering."). It doesn't repeat the question's text and isn't written as the person's own message, so an agent can't get its own words read back as the person's, and it doesn't reset the note cap. A thread with only these questions waiting may still rest. A thread that waits on one shows Needs you even while it is idle (`AgentPaneChatStatus`).
 
 ## 5. Away mode
 

@@ -762,7 +762,6 @@ public actor CodexAppServerClient: AgentChatClient {
                     channel.reply(to: id, result: ["action": "decline"])
                     return
                 }
-                AgentChatQuestionForms.rememberConstants(form, params: params)
                 askNext((id, .form(form), form.map(\.question), []))
                 return
             }
