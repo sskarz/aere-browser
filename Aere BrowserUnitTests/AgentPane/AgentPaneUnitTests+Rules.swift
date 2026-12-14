@@ -3,9 +3,8 @@ import AereAgentKit
 import Foundation
 import XCTest
 
-/// The pane's pure rules: permission defaults per agent, the last-chat line, the Command Bar's project and "@agent" rows
-/// and the project skill file. From `AgentPaneE2ETests+ChatRedesign`, `+Chooser`, `+ProjectFlipSide`, `+ProjectLead` and
-/// `+ProjectSpaces`.
+/// The pane's pure rules: permission defaults per agent, the Command Bar's project and "@agent" rows and the project
+/// skill file. From `AgentPaneE2ETests+ChatRedesign`, `+ProjectFlipSide`, `+ProjectLead` and `+ProjectSpaces`.
 extension AgentPaneUnitTests {
     func testPermissionDefaultMatchesEachAgentsOwnModes() {
         func option(_ pairs: [(String, String)]) -> AgentChatConfigOption {
@@ -26,19 +25,6 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(AgentPanePermissionDefault.auto.match(codex), "auto")
         XCTAssertEqual(AgentPanePermissionDefault.ask.match(codex), "read-only")
         XCTAssertNil(AgentPanePermissionDefault.plan.match(codex), "nothing fits: the agent's default stays")
-    }
-
-    func testLastChatLineSaysTitleAndWhen() {
-        var last = AgentPaneLastChat(kind: .claude, sessionID: "s", cwd: nil, title: "Compare three laptops")
-        XCTAssertEqual(AgentPaneController.lastChatLine(last), "Last chat: \u{201C}Compare three laptops\u{201D}")
-        let now = Date()
-        last.savedAt = now.addingTimeInterval(-5)
-        XCTAssertEqual(AgentPaneController.lastChatLine(last, now: now), "Last chat: \u{201C}Compare three laptops\u{201D} · just now")
-        last.title = nil
-        last.savedAt = now.addingTimeInterval(-7200)
-        let line = AgentPaneController.lastChatLine(last, now: now)
-        XCTAssertTrue(line.hasPrefix("Your last chat · "), line)
-        XCTAssertTrue(line.contains("2"), line)
     }
 
     func testTheCommandBarOffersProjectRows() {

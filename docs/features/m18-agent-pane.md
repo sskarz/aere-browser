@@ -37,8 +37,8 @@ one press runs `AgentPaneLaunching.setUp(.claude)` and then starts the chat. `Ag
 when it's missing or old. The launcher uses an adapter on the PATH first, else Aere's copy. Settings' Claude Code row reads
 the same choices: "✓ Connected · chat needs setup" with a Set up button, and Connect on Claude Code does the setup in the
 same press. Tests: `AgentPaneUnitTests+Setup.swift` (unit tier: the Claude choice's setup offer, the installer's Node
-and npm handling), `AgentPaneE2ETests+Setup.swift` (one press sets Claude up and starts the chat; a failure stays under
-the button), `AgentSettingsE2ETests+ChatSetup.swift`.
+and npm handling), `AgentPaneE2ETests+Setup.swift` (a signed-out agent points to Settings; onboarding sets up only
+agents already here), `AgentSettingsE2ETests+ChatSetup.swift`.
 
 ### Capabilities
 
@@ -117,6 +117,9 @@ Not tested: real claude-agent-acp / codex-acp / gemini / copilot; a child that c
 - The pane is docked on the side away from the sidebar: right of the page card, left of it when the sidebar is on the right (`BrowserRootView.isAgentPaneOnLeft`). It has the card's height and sits `BrowserRootView.outerEdge` (8 pt) from it. The card's frame is the docked / collapsed frame minus `agentPaneReservation = (width + 8) × shownFraction`, so the collapsed sidebar, the floating sidebar, Split View, the Space push and the page-fit rule (#380, #430: frames computed from locals) all work unchanged with the pane open.
 - Width: `AgentPaneWidth.clamp` keeps the page at least `SidebarWidth.minimumPageWidth` (300 pt). One width for every window, saved under `aere.agentPane.width` (removed at the default). The divider `aere.agentPane.divider` (10 pt, centred in the gap, splitter role, resize cursor) drags it; a double click resets it. Hidden while the pane moves.
 - Opening / closing slides on a display link over `AereMotion.Timing.sidebarCollapse` (0.19 s, `fastStart`), started in the same turn as the key press; instant under the XCTest host unless `BrowserRootView.sidebarAnimationOverride` is set. Hooks: `holdsAgentPaneClock`, `advanceAgentPane(toFraction:)`, `landAgentPaneMotion()`, counters `agentPaneMotionsStarted/Finished`. A second toggle mid-flight lands the first; a window going away lands it.
+
+> **Superseded in part (Agents redesign PR 2, 2026-12-14).** The pane has no chooser screen any more: it opens on
+> the new chat box with an agent chip in the composer. See [agents-redesign.md](agents-redesign.md#pr-2-agent-chip).
 
 ### Opening it
 
@@ -253,7 +256,7 @@ Owner: "if it's not fully set up, just set it up for the user. If they are missi
 - **Settings ▸ AI Agents**: a connected agent whose chat isn't set up is now set up by the page itself, once per launch, with its progress in the message line; "Set up" stays as a retry after a failure.
 - **Onboarding**: finishing with "Use your coding agents in Aere" on also finishes, in the background, the setup of agents already on the Mac (`setUpAgentsAlreadyHere`); it never installs an agent the person doesn't have. A setup already running is joined, never started twice (the launcher keeps one task per agent).
 
-Tests: `AgentPaneUnitTests+Setup.swift` (unit tier: fake Node tarball: download, hash check, unpack, npm on Aere's Node with its cache in Aere's folder; wrong hash refused and nothing left; user's own Node 22+ used; Node versions and npm errors read; sign-in commands point at Aere's own programs), `AgentPaneE2ETests+Setup.swift` (install offer, progress and "what's left" in the pane; sign-in opened for a signed-out agent; onboarding sets up only agents already here), `AgentSettingsE2ETests+ChatSetup.swift` (set up without a press, failure leaves Set up for a retry).
+Tests: `AgentPaneUnitTests+Setup.swift` (unit tier: fake Node tarball: download, hash check, unpack, npm on Aere's Node with its cache in Aere's folder; wrong hash refused and nothing left; user's own Node 22+ used; Node versions and npm errors read; sign-in commands point at Aere's own programs), `AgentPaneE2ETests+Setup.swift` (a signed-out agent says to sign in from Settings ▸ AI Agents; onboarding sets up only agents already here), `AgentSettingsE2ETests+ChatSetup.swift` (set up without a press, failure leaves Set up for a retry).
 
 ## Antigravity replaces Gemini CLI (beta 21, 2026-12-12)
 

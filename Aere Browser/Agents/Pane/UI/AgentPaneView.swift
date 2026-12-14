@@ -5,10 +5,11 @@
 //  (M18 Phase 5, pane-ui) The Agent pane's views (`aere.agentPane`): a card beside the page card, drawn in Scribble.
 //  Top to bottom: the header (agent name and state, chat history `aere.agentPane.history`, open as a tab / back to the
 //  side `aere.agentPane.placement`, New Chat `aere.agentPane.newChat`, close `aere.agentPane.close`), other agents'
-//  sessions (MCP / command line) as condensed rows, then either the agent
-//  chooser (`aere.agentPane.agent.<kind>`, unavailable rows say why), or the chat: the transcript (or, before the first
-//  message, the empty state `aere.agentPane.empty` with suggestions), the plan, the permission card and the composer
-//  card (`AgentPaneComposerView`: files, context tokens, message, + menu, model and options pills, Send / Stop). The
+//  sessions (MCP / command line) as condensed rows, then the chat: the transcript, the plan, the permission card and
+//  the composer card (`AgentPaneComposerView`: files, context tokens, message, + menu, the agent / model / folder chips,
+//  options pills, Send / Stop). (Agents redesign PR 2) There is no agent chooser: before the first message the chat is
+//  the new chat box — the heading (`aere.agentPane.empty`), the composer under it and "Recent" under that
+//  (`aere.agentPane.recent`); with no chat (no agent ready, or still looking) only the heading and its line show. The
 //  pane's pop-up menus (`AgentPaneMenuView`) open above their buttons. Files dropped anywhere on the chat attach to the
 //  next message. (2026-12-12) Pages the agent works on are no longer shown inside the pane: they are tabs in the
 //  window's sidebar, marked as the agent's. In a tab (`isInTab`) the same view fills the page card, its content in a
@@ -92,64 +93,60 @@ final class AgentPaneExternalRow: FlippedView {
     }
 }
 
-/// The empty chat: the Aere mark, "What should Codex do?" and a few things to try with the open page.
+/// (Agents redesign PR 2) The new chat box's heading: the Aere mark and "What should we work on?". With no agent ready,
+/// one quiet line under it links to Settings ▸ AI Agents (`aere.agentPane.noAgent`) and nothing more.
 final class AgentPaneEmptyView: FlippedView {
     let mark = AereBrowserMarkView()
-    let title = AgentPaneRowView.label("", font: AereTheme.nsTitleFont(size: 17, weight: .bold), selectable: false)
-    let subtitle = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12), swatch: .inkSecondary, selectable: false)
-    private(set) var suggestions: [ScribbleNSButton] = []
-    var onSuggestion: ((String) -> Void)?
-    static let prompts = ["Summarize this page", "What are the key points here?", "Explain this page simply"]
+    let title = AgentPaneRowView.label("What should we work on?", font: AereTheme.nsTitleFont(size: 19, weight: .bold), selectable: false)
+    let noAgentLink = AgentPaneLinkButton(frame: .zero)
+    var onOpenSettings: (() -> Void)?
+    static let heading = "What should we work on?"
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         ScribbleLabels.identify(self, "aere.agentPane.empty", label: "New chat")
         title.alignment = .center
-        subtitle.alignment = .center
-        [mark, title, subtitle].forEach(addSubview)
-        suggestions = Self.prompts.enumerated().map { index, prompt in
-            let button = ScribbleNSButton(frame: .zero)
-            button.title = prompt
-            button.style = .secondary
-            button.seed = AereTheme.seed(for: "aere.agentPane.suggestion.\(index)")
-            button.refusesFirstResponder = true
-            button.target = self
-            button.action = #selector(suggestionPressed(_:))
-            ScribbleLabels.identify(button, "aere.agentPane.suggestion.\(index)", label: prompt)
-            addSubview(button)
-            return button
-        }
+        ScribbleLabels.identify(title, "aere.agentPane.heading", label: Self.heading)
+        noAgentLink.title = AgentPaneAgentPicking.noAgentLine
+        noAgentLink.toolTip = "Open Settings ▸ AI Agents"
+        noAgentLink.target = self
+        noAgentLink.action = #selector(settingsPressed)
+        ScribbleLabels.identify(noAgentLink, "aere.agentPane.noAgent", label: AgentPaneAgentPicking.noAgentLine)
+        noAgentLink.isHidden = true
+        [mark, title, noAgentLink].forEach(addSubview)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    func show(agentName: String, canSend: Bool) {
-        title.stringValue = "What should \(agentName) do?"
-        subtitle.stringValue = "It can look at your tabs and this page itself. Add files with +, or drop them here."
-        suggestions.forEach { $0.isEnabled = canSend }
+    /// `noAgent`: no agent is ready (the line to Settings shows).
+    func show(noAgent: Bool) {
+        title.stringValue = Self.heading
+        noAgentLink.isHidden = !noAgent
         needsLayout = true
     }
 
-    @objc private func suggestionPressed(_ sender: ScribbleNSButton) { onSuggestion?(sender.title) }
+    @objc private func settingsPressed() { onOpenSettings?() }
+
+    func preferredHeight(width: CGFloat) -> CGFloat {
+        let inner = max(40, width - 16)
+        var h: CGFloat = 42 + 10 + AgentPaneRowView.textHeight(title, width: inner)
+        if !noAgentLink.isHidden { h += 10 + 18 }
+        return h
+    }
 
     override func layout() {
         super.layout()
         let width = bounds.width
-        let inner = max(40, width - 32)
-        let titleHeight = AgentPaneRowView.textHeight(title, width: inner)
-        let subtitleHeight = AgentPaneRowView.textHeight(subtitle, width: inner)
-        let buttons = suggestions.map { min(inner, $0.intrinsicContentSize.width) }
-        let total = 56 + 14 + titleHeight + 6 + subtitleHeight + 16 + CGFloat(buttons.count) * 38
-        var y = max(10, (bounds.height - total) / 2)
-        mark.frame = NSRect(x: (width - 80) / 2, y: y, width: 80, height: 56)
-        y += 56 + 14
-        title.frame = NSRect(x: 16, y: y, width: inner, height: titleHeight)
-        y += titleHeight + 6
-        subtitle.frame = NSRect(x: 16, y: y, width: inner, height: subtitleHeight)
-        y += subtitleHeight + 16
-        for (button, w) in zip(suggestions, buttons) {
-            button.frame = NSRect(x: (width - w) / 2, y: y, width: w, height: 33)
-            y += 38
+        let inner = max(40, width - 16)
+        var y: CGFloat = 0
+        mark.frame = NSRect(x: (width - 60) / 2, y: y, width: 60, height: 42)
+        y += 42 + 10
+        let th = AgentPaneRowView.textHeight(title, width: inner)
+        title.frame = NSRect(x: 8, y: y, width: inner, height: th)
+        y += th + 10
+        if !noAgentLink.isHidden {
+            let w = min(inner, noAgentLink.textWidth + 4)
+            noAgentLink.frame = NSRect(x: (width - w) / 2, y: y, width: w, height: 18)
         }
     }
 }
@@ -170,29 +167,6 @@ final class AgentPaneView: ScribbleDrawnView {
     let unavailableLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12.5), swatch: .inkSecondary, selectable: false)
     /// (2026-12-11) Under the off note: switches Agents on right here (the same switch as Settings ▸ Agents).
     let turnOnButton = ScribbleNSButton(frame: .zero)
-    let chooser = FlippedView()
-    /// (2026-12-13) Scrolls the chooser when its card and rows don't fit (a short window).
-    let chooserScroll = NSScrollView()
-    let chooserTitle = AgentPaneRowView.label("Pick an agent", font: AereTheme.nsTitleFont(size: 16, weight: .bold), selectable: false)
-    let chooserNote = AgentPaneRowView.label("Its pages show up as tabs in your sidebar. It asks before anything risky.",
-                                             font: AereTheme.nsBodyFont(size: 11.5), swatch: .inkSecondary, selectable: false)
-    private(set) var chooserButtons: [(choice: AgentPaneAgentChoice, button: ScribbleNSButton, reason: NSTextField?)] = []
-    /// (2026-12-13, design B) The big card for the agent used last ("Keep going" / "New chat"); hidden when there is none.
-    let chooserHero = AgentPaneChooserHero(frame: .zero)
-    /// "OR SWITCH AGENT", above the rows when the big card shows.
-    let chooserSwitchCaption = AgentPaneRowView.label("OR SWITCH AGENT", font: AereTheme.nsBodyFont(size: 10.5, weight: .heavy),
-                                                      swatch: .inkSecondary, selectable: false)
-    /// Under the rows when an agent can be installed: Aere sets it up.
-    let chooserFootnote = AgentPaneRowView.label("Aere sets up missing agents for you. One time, no password needed.",
-                                                 font: AereTheme.nsBodyFont(size: 11), swatch: .inkSecondary, selectable: false)
-    /// Every agent but the one on the big card, one row each.
-    private(set) var chooserRows: [AgentPaneChooserRow] = []
-    /// Every card under the big one, top to bottom, in the roster's order.
-    private(set) var chooserCards: [AgentPaneChooserCard] = []
-    /// "Keep going" (the big card's resume button).
-    var resumeLastButton: ScribbleNSButton { chooserHero.resumeButton }
-    /// (Project Spaces, step 1) "Work in": the folder the next chat works in, at the top of the picker.
-    let workplacePicker = AgentPaneWorkplacePicker(frame: .zero)
     /// (Project Spaces, step 1) The chats of this window, under the header (`showsChatStrip`).
     let chatStrip = AgentPaneChatStrip(frame: .zero)
     /// (Project Spaces, step 1) Where the chat on screen works ("aere-browser · own copy · aere/claude-3f2a"); a click
@@ -209,7 +183,9 @@ final class AgentPaneView: ScribbleDrawnView {
         }
     }
     let transcript = AgentPaneTranscriptView(frame: .zero)
+    /// (Agents redesign PR 2) The new chat box's heading, and "Recent" under the box.
     let empty = AgentPaneEmptyView(frame: .zero)
+    let recentList = AgentPaneRecentList(frame: .zero)
     let plan = AgentPanePlanView(frame: .zero)
     private(set) var permissionCard: AgentPanePermissionCard?
     private(set) var externalRows: [AgentPaneExternalRow] = []
@@ -226,8 +202,10 @@ final class AgentPaneView: ScribbleDrawnView {
     /// Files dropped on the pane (the pasteboard is handed over).
     var onDropFiles: ((NSPasteboard) -> Bool)?
 
-    enum Mode { case chooser, chat, unavailable }
-    var mode: Mode = .chooser { didSet { if mode != oldValue { closeMenu(); needsLayout = true } } }
+    /// `newChat`: no chat on screen (no agent is ready, or the pane is still looking): the heading and its line, and
+    /// Recent. `chat`: a chat (before its first message, the new chat box).
+    enum Mode { case newChat, chat, unavailable }
+    var mode: Mode = .newChat { didSet { if mode != oldValue { closeMenu(); needsLayout = true } } }
     /// The off note shows "Turn on Agents" (Agents are switched off, rather than unavailable for another reason).
     var offersTurnOn = false { didSet { if offersTurnOn != oldValue { needsLayout = true } } }
     /// (2026-12-12) Shown in the page card as a tab (full width) instead of beside it.
@@ -278,23 +256,12 @@ final class AgentPaneView: ScribbleDrawnView {
         turnOnButton.seed = AereTheme.seed(for: "aere.agentPane.turnOn")
         turnOnButton.refusesFirstResponder = true
         ScribbleLabels.identify(turnOnButton, "aere.agentPane.turnOn", label: "Turn on Agents")
-        ScribbleLabels.identify(chooser, "aere.agentPane.chooser", label: "Choose an agent")
-        [workplacePicker, chooserTitle, chooserNote, chooserHero, chooserSwitchCaption, chooserFootnote].forEach(chooser.addSubview)
         workplaceButton.toolTip = "Show in Finder"
         ScribbleLabels.identify(workplaceButton, "aere.agentPane.workplace", label: "Where this chat works")
-        chooserScroll.drawsBackground = false
-        chooserScroll.hasVerticalScroller = true
-        chooserScroll.autohidesScrollers = true
-        chooserScroll.scrollerStyle = .overlay
-        chooserScroll.borderType = .noBorder
-        chooserScroll.documentView = chooser
-        chooserHero.isHidden = true
-        chooserSwitchCaption.isHidden = true
-        chooserFootnote.isHidden = true
         menuShield.onClick = { [weak self] in self?.closeMenu() }
 
         [headerLogo, titleLabel, statusLabel, historyButton, placementButton, newChatButton, closeButton, chatStrip, workplaceButton,
-         unavailableLabel, turnOnButton, chooserScroll, transcript, empty, plan, composerCard].forEach(addSubview)
+         unavailableLabel, turnOnButton, transcript, empty, recentList, plan, composerCard].forEach(addSubview)
         registerForDraggedTypes(AgentPaneAttachmentStore.pasteboardTypes)
     }
 
@@ -304,81 +271,6 @@ final class AgentPaneView: ScribbleDrawnView {
     override var mouseDownCanMoveWindow: Bool { false }
 
     // MARK: Content
-
-    /// Shows the chooser: a big card for `last` (when its agent is ready), then a row for every other agent.
-    /// `signedOut`: agents that last failed to start because they weren't signed in.
-    /// `listings`: the roster with its states (`AereAgentRoster`); rows follow its order and say its words. Nil: only
-    /// `choices`, in their own order.
-    func setChoices(_ choices: [AgentPaneAgentChoice], listings: [AereAgentListing]? = nil, last: AgentPaneChooserLast? = nil,
-                    signedOut: Set<AgentPaneAgentKind> = [], target: AnyObject, action: Selector, resumeAction: Selector? = nil) {
-        chooserCards.forEach { $0.removeFromSuperview() }
-        chooserRows = []
-        chooserCards = []
-        // The roster's order: chat choices by their agent's place, then any choice the roster doesn't know.
-        let order = AereAgent.allCases
-        let choices = choices.sorted { a, b in
-            (order.firstIndex(of: AereAgent(kind: a.kind)) ?? .max) < (order.firstIndex(of: AereAgent(kind: b.kind)) ?? .max)
-        }
-        func state(_ agent: AereAgent) -> AereAgentState? { listings?.first { $0.agent == agent }?.state }
-        var entries: [(choice: AgentPaneAgentChoice, button: ScribbleNSButton, reason: NSTextField?)] = []
-        let heroChoice = last.flatMap { last in choices.first { $0.kind == last.kind && $0.isAvailable } }
-        if let last, let heroChoice {
-            chooserHero.show(last, choice: heroChoice, signedOut: signedOut.contains(last.kind), canResume: resumeAction != nil)
-            chooserHero.newChatButton.target = target
-            chooserHero.newChatButton.action = action
-            chooserHero.resumeButton.target = target
-            chooserHero.resumeButton.action = resumeAction
-            let reason: NSTextField? = signedOut.contains(last.kind) ? chooserHero.detailLabel : nil
-            entries.append((heroChoice, chooserHero.newChatButton, reason))
-        } else {
-            chooserHero.hide()
-        }
-        for choice in choices where choice.kind != heroChoice?.kind {
-            let row = AgentPaneChooserRow(choice: choice, signedOut: signedOut.contains(choice.kind), state: state(AereAgent(kind: choice.kind)))
-            row.refusesFirstResponder = true
-            row.target = target
-            row.action = action
-            ScribbleLabels.identify(row, "aere.agentPane.agent.\(choice.kind.rawValue)", label: choice.displayName)
-            row.setAccessibilityValue(choice.isAvailable ? "available" : (choice.needsSetup ? "needsSetup" : "unavailable"))
-            if row.showsReason {
-                ScribbleLabels.identify(row.statusLabel, "aere.agentPane.agentReason.\(choice.kind.rawValue)", label: row.statusLabel.stringValue)
-            }
-            chooser.addSubview(row)
-            chooserRows.append(row)
-            chooserCards.append(row)
-            entries.append((choice, row, row.showsReason ? row.statusLabel : nil))
-        }
-        chooserButtons = entries
-        let showsHero = !chooserHero.isHidden
-        chooserTitle.isHidden = showsHero
-        chooserNote.isHidden = showsHero
-        chooserSwitchCaption.isHidden = !showsHero || chooserCards.isEmpty
-        chooserFootnote.isHidden = !choices.contains { $0.setupInstallsAgent && !$0.isAvailable }
-        needsLayout = true
-    }
-
-    /// (Agent setup) Replaces the status line of `kind`'s row ("Setting up…", or why the setup failed) and enables or
-    /// disables its button.
-    func setChoiceNote(_ kind: AgentPaneAgentKind, _ text: String, buttonEnabled: Bool) {
-        guard let entry = chooserButtons.first(where: { $0.choice.kind == kind }) else { return }
-        if let row = entry.button as? AgentPaneChooserRow {
-            row.setNote(text, enabled: buttonEnabled)
-            ScribbleLabels.identify(row.statusLabel, "aere.agentPane.agentReason.\(kind.rawValue)", label: text)
-            if entry.reason == nil, let index = chooserButtons.firstIndex(where: { $0.choice.kind == kind }) {
-                chooserButtons[index].reason = row.statusLabel
-            }
-        } else {
-            entry.button.isEnabled = buttonEnabled
-            chooserHero.detailLabel.stringValue = text
-            chooserHero.detailLabel.setAccessibilityLabel(text)
-            ScribbleLabels.identify(chooserHero.detailLabel, "aere.agentPane.agentReason.\(kind.rawValue)", label: text)
-            if entry.reason == nil, let index = chooserButtons.firstIndex(where: { $0.choice.kind == kind }) {
-                chooserButtons[index].reason = chooserHero.detailLabel
-            }
-            chooserHero.needsLayout = true
-        }
-        needsLayout = true
-    }
 
     func setPermissionCard(_ card: AgentPanePermissionCard?) {
         permissionCard?.removeFromSuperview()
@@ -436,8 +328,23 @@ final class AgentPaneView: ScribbleDrawnView {
         guard let menu = popUpMenu, let anchor = menuAnchor else { return }
         var a = convert(anchor.bounds, from: anchor)
         // Menus from the composer rise above the whole card, clear of its files and tokens.
-        if anchor.isDescendant(of: composerCard) { a.origin.y = composerCard.frame.minY + 4; a.size.height = 0 }
+        let fromComposer = anchor.isDescendant(of: composerCard)
         let width = min(menu.preferredWidth, bounds.width - 20)
+        if fromComposer {
+            // (Agents redesign PR 2) In the new chat box the composer sits high: a menu that doesn't fit above it drops
+            // below it instead.
+            let wanted = menu.height(forWidth: width)
+            let above = composerCard.frame.minY - Self.headerHeight - 10
+            let below = bounds.height - composerCard.frame.maxY - 10
+            if wanted > above, below > above {
+                let x = min(max(8, a.minX - 4), bounds.width - width - 10)
+                menu.frame = NSRect(x: x, y: composerCard.frame.maxY + 2, width: width, height: min(wanted, max(80, below)))
+                menuShield.frame = bounds
+                return
+            }
+            a.origin.y = composerCard.frame.minY + 4
+            a.size.height = 0
+        }
         // (2026-12-12) A header button's menu (history) drops down below the header instead of rising off the top; so
         // do the chat strip's and the picker's "Work in" menus (anything in the top half of the pane).
         if a.maxY <= Self.headerHeight || (!a.isEmpty && a.midY < bounds.height / 2 && !anchor.isDescendant(of: composerCard)) {
@@ -529,15 +436,16 @@ final class AgentPaneView: ScribbleDrawnView {
             row.frame = NSRect(x: left + pad, y: y, width: inner, height: h)
             y += h + 6
         }
-        // Composer card (bottom up)
-        let showsComposer = mode == .chat
+        // (Agents redesign PR 2) The new chat box: the heading, the composer under it, Recent under that.
+        let isBox = mode == .newChat || (mode == .chat && showsEmpty)
         var bottom = bodyBottom
+        let showsComposer = mode == .chat
         composerCard.isHidden = !showsComposer
-        if showsComposer {
-            let side: CGFloat = 10
-            let width = cardRect.width - 2 * side
-            let h = composerCard.height(forWidth: width)
-            composerCard.frame = NSRect(x: left + side, y: bottom - h, width: width, height: h)
+        let side: CGFloat = 10
+        let composerWidth = cardRect.width - 2 * side
+        if showsComposer, !isBox {
+            let h = composerCard.height(forWidth: composerWidth)
+            composerCard.frame = NSRect(x: left + side, y: bottom - h, width: composerWidth, height: h)
             bottom -= h + 8
         }
         // Permission card above the composer
@@ -548,22 +456,19 @@ final class AgentPaneView: ScribbleDrawnView {
         }
         // Plan
         let planHeight = plan.height(forWidth: inner)
-        plan.isHidden = mode != .chat || planHeight == 0
+        plan.isHidden = mode != .chat || isBox || planHeight == 0
         if !plan.isHidden {
             let h = min(planHeight, max(0, (bottom - y) / 2))
             plan.frame = NSRect(x: left + pad, y: bottom - h, width: inner, height: h)
             bottom -= h + 8
         }
-        // Middle: transcript (or the empty chat), chooser or the off note.
-        transcript.isHidden = mode != .chat || showsEmpty
-        empty.isHidden = mode != .chat || !showsEmpty
-        chooser.isHidden = mode != .chooser
-        chooserScroll.isHidden = chooser.isHidden
+        // Middle: the transcript, the new chat box, or the off note.
+        transcript.isHidden = mode != .chat || isBox
+        empty.isHidden = !isBox
+        recentList.isHidden = !isBox || recentList.rows.isEmpty
         unavailableLabel.isHidden = mode != .unavailable
         turnOnButton.isHidden = unavailableLabel.isHidden || !offersTurnOn
-        let middle = NSRect(x: left + pad - 6, y: y, width: inner + 12, height: max(0, bottom - y))
         if !transcript.isHidden { transcript.frame = NSRect(x: left, y: y, width: cardRect.width, height: max(0, bottom - y)) }
-        if !empty.isHidden { empty.frame = NSRect(x: left + pad, y: y, width: inner, height: max(0, bottom - y)) }
         if !unavailableLabel.isHidden {
             unavailableLabel.frame = NSRect(x: left + pad, y: y + 12, width: inner, height: AgentPaneRowView.textHeight(unavailableLabel, width: inner))
             if !turnOnButton.isHidden {
@@ -571,39 +476,29 @@ final class AgentPaneView: ScribbleDrawnView {
                 turnOnButton.frame = NSRect(x: left + pad, y: unavailableLabel.frame.maxY + 12, width: min(inner, size.width), height: size.height)
             }
         }
-        if !chooser.isHidden {
-            chooserScroll.frame = middle
-            var cy: CGFloat = 14
-            let textWidth = middle.width - 12
-            let ph = workplacePicker.height(for: textWidth)
-            workplacePicker.frame = NSRect(x: 6, y: cy, width: textWidth, height: ph)
-            cy += ph + 16
-            let th = AgentPaneRowView.textHeight(chooserTitle, width: textWidth)
-            chooserTitle.frame = NSRect(x: 6, y: cy, width: textWidth, height: th)
-            cy += th + 2
-            let nh = AgentPaneRowView.textHeight(chooserNote, width: textWidth)
-            chooserNote.frame = NSRect(x: 6, y: cy, width: textWidth, height: nh)
-            if !chooserTitle.isHidden { cy += nh + 14 } else { cy -= th + 2 }
-            if !chooserHero.isHidden {
-                let hh = chooserHero.height(for: textWidth)
-                chooserHero.frame = NSRect(x: 6, y: cy, width: textWidth, height: hh)
-                cy += hh + 18
+        if isBox {
+            let room = max(0, bottom - y)
+            let eh = empty.preferredHeight(width: inner)
+            let ch = showsComposer ? composerCard.height(forWidth: composerWidth) : 0
+            // Recent shows the rows that fit under the box.
+            let fixed = eh + (ch > 0 ? 16 + ch : 0)
+            var rows = min(recentList.rows.count, 5)
+            while rows > 0, fixed + 22 + recentList.height(forRows: rows) > room - 16 { rows -= 1 }
+            recentList.maxRows = rows
+            if rows == 0 { recentList.isHidden = true }
+            let rh = recentList.isHidden ? 0 : 22 + recentList.height(forRows: rows)
+            var top = y + max(16, (room - fixed - rh) * 0.38)
+            empty.frame = NSRect(x: left + pad, y: top, width: inner, height: eh)
+            top += eh
+            if showsComposer {
+                top += 16
+                composerCard.frame = NSRect(x: left + side, y: top, width: composerWidth, height: ch)
+                top += ch
             }
-            if !chooserSwitchCaption.isHidden {
-                chooserSwitchCaption.frame = NSRect(x: 6, y: cy, width: textWidth, height: 14)
-                cy += 14 + 10
+            if !recentList.isHidden {
+                top += 22
+                recentList.frame = NSRect(x: left + pad - 2, y: top, width: inner + 4, height: recentList.height(forRows: rows))
             }
-            for row in chooserCards {
-                let rh = row.height(for: textWidth)
-                row.frame = NSRect(x: 6, y: cy, width: textWidth, height: rh)
-                cy += rh + 10
-            }
-            if !chooserFootnote.isHidden {
-                let fh = AgentPaneRowView.textHeight(chooserFootnote, width: textWidth)
-                chooserFootnote.frame = NSRect(x: 6, y: cy + 6, width: textWidth, height: fh)
-                cy += 6 + fh
-            }
-            chooser.frame = NSRect(x: 0, y: 0, width: middle.width, height: max(middle.height, cy + 12))
         }
         if popUpMenu != nil {
             if composerCard.isHidden { closeMenu() } else { placeMenu() }

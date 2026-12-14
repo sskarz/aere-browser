@@ -317,12 +317,22 @@ final class AgentPaneAgentRow: AgentPaneRowView {
 /// A line from Aere ("Stopped."): small, with a hand-drawn tick or a red bar.
 final class AgentPaneNoticeRow: AgentPaneRowView {
     private let text = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 11.5), swatch: .inkSecondary)
+    /// (Agents redesign PR 2) A notice that sends the person to Settings ▸ AI Agents (an agent that isn't signed in)
+    /// links there; the chat never signs anyone in itself.
+    let settingsLink = AgentPaneLinkButton(frame: .zero)
 
     override init(entry: AgentPaneEntry) {
         super.init(entry: entry)
         addSubview(text)
+        settingsLink.title = "Open \(AgentPaneChat.settingsPlace)"
+        settingsLink.target = self
+        settingsLink.action = #selector(settingsPressed)
+        settingsLink.isHidden = true
+        addSubview(settingsLink)
         apply()
     }
+
+    @objc private func settingsPressed() { AgentPaneController.openAgentSettings() }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
@@ -337,14 +347,22 @@ final class AgentPaneNoticeRow: AgentPaneRowView {
         text.textColor = (problem ? AereTheme.Swatch.accent : AereTheme.Swatch.inkSecondary).nsColor
         ScribbleLabels.identify(self, "aere.agentPane.notice.\(entry.id)", label: value)
         setAccessibilityValue(value)
+        settingsLink.isHidden = !value.contains(AgentPaneChat.settingsPlace)
+        ScribbleLabels.identify(settingsLink, "aere.agentPane.notice.\(entry.id).settings", label: settingsLink.title)
         needsDisplay = true
     }
 
-    override func height(forWidth width: CGFloat) -> CGFloat { max(16, Self.textHeight(text, width: width - 18)) }
+    override func height(forWidth width: CGFloat) -> CGFloat {
+        max(16, Self.textHeight(text, width: width - 18)) + (settingsLink.isHidden ? 0 : 22)
+    }
 
     override func layout() {
         super.layout()
-        text.frame = NSRect(x: 14, y: 0, width: bounds.width - 18, height: bounds.height)
+        let linkHeight: CGFloat = settingsLink.isHidden ? 0 : 22
+        text.frame = NSRect(x: 14, y: 0, width: bounds.width - 18, height: bounds.height - linkHeight)
+        if !settingsLink.isHidden {
+            settingsLink.frame = NSRect(x: 14, y: bounds.height - 19, width: min(bounds.width - 18, settingsLink.textWidth + 4), height: 18)
+        }
     }
 
     override func draw(_ dirtyRect: NSRect) {

@@ -209,10 +209,13 @@ nonisolated enum AgentWorktrees {
     /// (Playtest) `at`: a removed copy of a reopened chat, made again at the same path (one of Aere's copies that isn't
     /// there): on its old branch `aere/<folder name>` when that is still in the project (its commits with it), else on a
     /// new branch of that name from the project's current commit.
-    static func makeCopy(of project: URL, agent: String, at remake: URL? = nil) async throws -> AgentChatWorkplace {
+    /// `startPoint`: (PR 2 review) a branch the copy starts from instead of the project's HEAD (Switch agent: the
+    /// earlier chat's branch).
+    static func makeCopy(of project: URL, agent: String, at remake: URL? = nil, startPoint: String? = nil) async throws -> AgentChatWorkplace {
         let head: String
         do {
-            head = try await git(["rev-parse", "--verify", "HEAD"], in: project, timeout: 10)
+            head = try await git(["rev-parse", "--verify", (startPoint.map { "refs/heads/\($0)" } ?? "HEAD") + "^{commit}"],
+                                 in: project, timeout: 10)
         } catch Failure.git(_) {
             throw Failure.noCommits
         }

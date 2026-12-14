@@ -44,7 +44,7 @@ extension BrowserWindowController {
             self.openProjectThread(key)
         }
         section.onStartAgent = { [weak self] kind in self?.startAgentThread(kind, task: "") }
-        section.onSetUpAgent = { [weak self] in self?.newProjectThread() }
+        section.onSetUpAgent = { AgentPaneController.openAgentSettings() }
         commandBar.agentThreadsInProjectProvider = { [weak self] in self?.currentSpace.projectFolder != nil }
         projectObserver = NotificationCenter.default.addObserver(forName: ProjectSpaces.didChangeNotification, object: nil,
                                                                  queue: .main) { [weak self] _ in
@@ -306,7 +306,7 @@ extension BrowserWindowController {
                     }
                 }
                 if handTo.items.isEmpty {
-                    let none = NSMenuItem(title: "No agent is set up yet. Open the Agent pane to set one up.", action: nil, keyEquivalent: "")
+                    let none = NSMenuItem(title: "No agent is ready yet. Add one in Settings ▸ AI Agents.", action: nil, keyEquivalent: "")
                     none.isEnabled = false
                     none.identifier = NSUserInterfaceItemIdentifier("aere.menu.handTo.none")
                     handTo.addItem(none)
@@ -380,13 +380,16 @@ extension BrowserWindowController {
         }
         let pane = agentPaneController
         let space = currentSpace
+        // (Agents redesign PR 2) The pane opens for this thread: no new chat box of its own meanwhile.
+        pane.holdNewChatBox()
         Task { [weak self] in
+            defer { pane.releaseNewChatBox() }
             let found = await ProjectSpaces.availableChoice(kind)
             guard let self else { return }
             guard let choice = found else {
                 let name = AgentThreadCommand.aliases.first { $0.kind == kind }?.name ?? "That agent"
-                self.rootView.pageNotice.show("\(name) isn't set up yet. Open the Agent pane to set it up.", kind: .problem)
-                if !pane.isOpen { pane.open(animated: true) }
+                // (Agents redesign PR 2) Setting agents up happens in Settings ▸ AI Agents, never in the pane.
+                self.rootView.pageNotice.show("\(name) isn't ready yet. Add it in Settings ▸ AI Agents.", kind: .problem)
                 return
             }
             let first: (text: String, from: String?)? = task.isEmpty ? nil : (task, nil)
@@ -398,6 +401,7 @@ extension BrowserWindowController {
                     self.openAgentPaneForProject()
                 }
                 let (place, notice) = await ProjectSpaces.workplaceSaying(for: folder)
+                pane.replaceEmptyNewChat()
                 if pane.startChat(choice, workplace: place, project: AgentProjectStart(spaceID: space.id, firstMessage: first)) != nil,
                    let notice {
                     self.rootView.pageNotice.show(notice, kind: .info)
@@ -408,6 +412,7 @@ extension BrowserWindowController {
                 // start right in the folder).
                 pane.leaveProjectFolderOutsideProjects()
                 for _ in 0..<100 where pane.workplacePickerIsChecking { try? await Task.sleep(for: .milliseconds(100)) }
+                pane.replaceEmptyNewChat()
                 let chat = pane.startChat(choice, workplace: pane.workplacePickerIsChecking ? .none : pane.nextWorkplace)
                 if let first { chat?.deliver(first.text, from: nil) }
             }
@@ -428,7 +433,7 @@ extension BrowserWindowController {
             guard let self else { return }
             let menu = NSMenu()
             menu.autoenablesItems = false
-            let heading = NSMenuItem(title: available.isEmpty ? "No agent is set up yet. Open the Agent pane to set one up."
+            let heading = NSMenuItem(title: available.isEmpty ? "No agent is ready yet. Add one in Settings ▸ AI Agents."
                                                               : "Which agent leads this project?", action: nil, keyEquivalent: "")
             heading.isEnabled = false
             menu.addItem(heading)
@@ -502,7 +507,7 @@ extension BrowserWindowController {
             guard let self else { return }
             guard let choice = await ProjectSpaces.availableChoice(kind) else {
                 let name = AgentThreadCommand.aliases.first { $0.kind == kind }?.name ?? "That agent"
-                self.rootView.pageNotice.show("\(name) isn't set up yet. Open the Agent pane to set it up.", kind: .problem)
+                self.rootView.pageNotice.show("\(name) isn't ready yet. Add it in Settings ▸ AI Agents.", kind: .problem)
                 return
             }
             let privacy = ProjectSpaces.hasToldAboutHandOff(spaceID) ? nil
@@ -536,13 +541,16 @@ extension BrowserWindowController {
         }
     }
 
-    private func askForHandOffNote(_ note: String, to choice: AgentPaneAgentChoice, privacy: String?) async -> String? {
+    /// The editable note sheet of Hand to, and (PR 2 review) of the agent chip's "Switch agent" (`switching`).
+    func askForHandOffNote(_ note: String, to choice: AgentPaneAgentChoice, privacy: String?, switching: Bool = false) async -> String? {
         if let answer = Self.testHandOffAnswer { return answer(note) }
         if isTesting { return note }
         guard let window else { return nil }
         let alert = NSAlert()
-        alert.messageText = "Hand to \(choice.displayName)"
-        var info = "\(choice.displayName) starts with this note as its first message, in the same folder. Edit it as you like."
+        alert.messageText = switching ? "Continue in a new chat with \(choice.displayName)" : "Hand to \(choice.displayName)"
+        var info = switching
+            ? "\(choice.displayName) starts a new chat with this short summary as its first message, in the same folder. Edit it as you like. This chat stays."
+            : "\(choice.displayName) starts with this note as its first message, in the same folder. Edit it as you like."
         if let privacy { info += "\n\n" + privacy }
         alert.informativeText = info
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 440, height: 200))
@@ -558,7 +566,7 @@ extension BrowserWindowController {
         text.setAccessibilityIdentifier("aere.handOff.note")
         scroll.documentView = text
         alert.accessoryView = scroll
-        alert.addButton(withTitle: "Hand Off")
+        alert.addButton(withTitle: switching ? "Start New Chat" : "Hand Off")
         alert.addButton(withTitle: "Cancel")
         let response: NSApplication.ModalResponse = await withCheckedContinuation { continuation in
             alert.beginSheetModal(for: window) { continuation.resume(returning: $0) }

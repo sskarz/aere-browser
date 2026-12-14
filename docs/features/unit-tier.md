@@ -50,17 +50,27 @@ AERE_UNIT_DD=/tmp/aere-dd-unit-2 tools/unit.sh                       # own deriv
 
 ## What moved (2026-12-14)
 
-196 tests moved from 19 E2E classes (45 files). Whole methods were moved, never rewritten: names, bodies and `scenario(...)` names are unchanged; only the class changed. Every candidate was read, together with everything it calls; when a test touched a session, `AgentServices.shared`, the socket, Agents on/off, a window, a view or the fixture server, or when that was unclear, it stayed in E2E.
+196 tests moved from 19 E2E classes (45 files); 195 remain after main's agents redesign deleted one (see "After merging main" below). Whole methods were moved, never rewritten: names, bodies and `scenario(...)` names are unchanged; only the class changed. Every candidate was read, together with everything it calls; when a test touched a session, `AgentServices.shared`, the socket, Agents on/off, a window, a view or the fixture server, or when that was unclear, it stayed in E2E.
 
-Proof, from a script that parses both targets at the base commit and in the new tree:
+Proof, from a script that parses both targets at the base commit and in the new tree (the "After" column is the tree after merging main's agents redesign, compared with `origin/main`):
 
-| | Before | After |
-|---|---|---|
-| `func test…` declarations in code (outside strings and comments) in `Aere BrowserE2ETests` + `Aere BrowserUnitTests` | 1,971 + 0 = 1,971 | 1,775 + 196 = 1,971 |
-| …of which XCTest test methods (no parameters; the other 3 are E2E helpers: `AgentIdentity.test(_:)`, `testExtensionManifest(name:)`, `testExtensionFiles(name:key:popupBody:)`) | 1,968 + 0 = 1,968 | 1,772 + 196 = 1,968 |
-| Moved tests matched to exactly one old test (same method name) | | 196 of 196; no E2E test gone without a unit twin |
-| Assertion lines (`XCTAssert*` / `XCTFail` / `XCTUnwrap` / `#expect`) in the moved tests | 1,348 | 1,348; no test's multiset of assertion lines differs |
-| Moved tests whose whole body is byte-identical to the old one | | 196 of 196 |
+| | Before (base `3e15af5`) | `origin/main` (`f71b15c`) | After (this branch + main) |
+|---|---|---|---|
+| `func test…` declarations in code (outside strings and comments) in `Aere BrowserE2ETests` + `Aere BrowserUnitTests` | 1,971 + 0 = 1,971 | 1,973 + 0 = 1,973 | 1,778 + 195 = 1,973 |
+| …of which XCTest test methods (no parameters; the other 3 are E2E helpers: `AgentIdentity.test(_:)`, `testExtensionManifest(name:)`, `testExtensionFiles(name:key:popupBody:)`) | 1,968 + 0 = 1,968 | 1,970 + 0 = 1,970 | 1,775 + 195 = 1,970 |
+| Test method names, E2E + unit, against `origin/main`'s E2E names (as a multiset) | | | equal: none missing, none extra |
+| Moved tests matched to exactly one old test (same method name) | | | 195 of 195; no E2E test gone without a unit twin |
+| Assertion lines (`XCTAssert*` / `XCTFail` / `XCTUnwrap` / `#expect`) in the moved tests | 1,348 | | 1,344 (the deleted test's 4 are gone); no test's multiset of assertion lines differs |
+| Moved tests whose whole body is byte-identical to the old one (and to `origin/main`'s) | | | 195 of 195 |
+
+### After merging main (agents redesign PR 2, test runner #92)
+
+Main changed four of the files tests moved out of; every moved test was checked against `git diff 3e15af5 origin/main` of its original file:
+- `AgentPaneE2ETests+Chooser.swift`: deleted on main with the chooser (`AgentPaneChooser.swift`), including `AgentPaneController.lastChatLine`. Its moved test `testLastChatLineSaysTitleAndWhen` is deleted from `AgentPaneUnitTests+Rules.swift` too (the function it tested is gone).
+- `AgentPaneE2ETests+Setup.swift`: main replaced three pane tests below the moved ones (`testSignedOutAgentSaysToSignInFromSettings` now); the seven moved installer tests and their helpers were untouched, so the unit copies stand and the E2E file is main's minus them.
+- `AgentPaneE2ETests+ChatRedesign.swift`, `+ProjectSpaces.swift`: main changed pane tests only; `testPermissionDefaultMatchesEachAgentsOwnModes` and `testAtAgentRowsInTheCommandBar` are as main has them.
+- Every app symbol the unit target uses (`Type.member` and type names, in the tests and `Support/`) still exists on main; `AgentPaneServices.resetForTests()` now also clears Recent, the agent used last, signed-out agents and the switch hint, all plain defaults keys, so it still needs no session.
+- New tests main added to these files stay in E2E.
 
 Notable tests that stayed in E2E, and why:
 - `AgentBridgeE2ETests.testConnectDefaultNeverPointsAtTheRealHome` (now in `+ConnectDefault.swift`): it reads the running session's storage folder.
@@ -207,7 +217,6 @@ Notable tests that stayed in E2E, and why:
 | `AgentPaneE2ETests.testQAStartAfterCloseStartsNoProcess` | `AgentPaneUnitTests.testQAStartAfterCloseStartsNoProcess` | AgentPaneE2ETests+ProtocolQA.swift → AgentPaneUnitTests+QA.swift |
 | `AgentPaneE2ETests.testQAUnsupportedAndOddRequestsAreAnsweredNeverCrash` | `AgentPaneUnitTests.testQAUnsupportedAndOddRequestsAreAnsweredNeverCrash` | AgentPaneE2ETests+ProtocolQA.swift → AgentPaneUnitTests+QA.swift |
 | `AgentPaneE2ETests.testAtAgentRowsInTheCommandBar` | `AgentPaneUnitTests.testAtAgentRowsInTheCommandBar` | AgentPaneE2ETests+ProjectSpaces.swift → AgentPaneUnitTests+Rules.swift |
-| `AgentPaneE2ETests.testLastChatLineSaysTitleAndWhen` | `AgentPaneUnitTests.testLastChatLineSaysTitleAndWhen` | AgentPaneE2ETests+Chooser.swift → AgentPaneUnitTests+Rules.swift |
 | `AgentPaneE2ETests.testPermissionDefaultMatchesEachAgentsOwnModes` | `AgentPaneUnitTests.testPermissionDefaultMatchesEachAgentsOwnModes` | AgentPaneE2ETests+ChatRedesign.swift → AgentPaneUnitTests+Rules.swift |
 | `AgentPaneE2ETests.testTheCommandBarOffersProjectRows` | `AgentPaneUnitTests.testTheCommandBarOffersProjectRows` | AgentPaneE2ETests+ProjectFlipSide.swift → AgentPaneUnitTests+Rules.swift |
 | `AgentPaneE2ETests.testTheProjectSkillIsWrittenOnceAndHoldsNoKey` | `AgentPaneUnitTests.testTheProjectSkillIsWrittenOnceAndHoldsNoKey` | AgentPaneE2ETests+ProjectLead.swift → AgentPaneUnitTests+Rules.swift |

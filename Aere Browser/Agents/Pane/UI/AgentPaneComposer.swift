@@ -6,7 +6,13 @@
 //
 //      [ file chips + context tokens ]            files attached / what goes with the message ("This page ×")
 //      [ Ask Claude Code…               ]          the message (`aere.agentPane.composer`)
-//      (+)  [Opus 4.5 ⌄] [Auto ⌄] [Think: high ⌄] (↑)   add menu, model, permission mode, other options, Send / Stop
+//      (+) [✳ Claude Code ⌄] [Opus 4.5 ⌄] [aere-browser ⌄] [Own copy ⌄] [Auto ⌄] [Think: high ⌄] (↑)
+//
+//  (Agents redesign PR 2) The agent is a chip (`aere.agentPane.agentChip`): its menu picks the agent of a new chat, or
+//  continues a chat in a new one with another agent. The model chip (`aere.agentPane.modelChip`) reads the agent's own
+//  list ("Default model" until it is known). Before the first message, when a folder applies, the folder chip
+//  (`aere.agentPane.folderChip`) and, for a git project, the copy chip (`aere.agentPane.copyChip`) say where the chat
+//  works. Chips that don't fit on one line go on to a second.
 //
 //  + (`aere.agentPane.add`) opens the add menu: a row of icons (Files ⌘U, Photos, Screenshot) and what goes with the
 //  message (`aere.agentPane.chip.<kind>`: This page, All tabs, History). The model pill (`aere.agentPane.model`) and the options pill
@@ -199,6 +205,9 @@ final class AgentPanePillButton: ScribbleDrawnButton {
     private var trackingArea: NSTrackingArea?
     /// Drawn with a red loop while its menu is open.
     var isOpen = false { didSet { if isOpen != oldValue { needsDisplay = true } } }
+    /// (Agents redesign PR 2) A logo before the label (the agent chip).
+    var logo: AgentBrandLogo? { didSet { if logo != oldValue { invalidateIntrinsicContentSize(); needsDisplay = true } } }
+    private var logoWidth: CGFloat { logo == nil ? 0 : 18 }
     /// "…" while a change is on its way to the agent.
     var isBusy = false { didSet { if isBusy != oldValue { needsDisplay = true; invalidateIntrinsicContentSize() } } }
     static let height: CGFloat = 24
@@ -227,7 +236,7 @@ final class AgentPanePillButton: ScribbleDrawnButton {
 
     override var intrinsicContentSize: NSSize {
         let w = ceil((shown as NSString).size(withAttributes: [.font: labelFont]).width)
-        return NSSize(width: w + 30, height: Self.height)
+        return NSSize(width: w + 30 + logoWidth, height: Self.height)
     }
 
     override func updateTrackingAreas() {
@@ -262,7 +271,11 @@ final class AgentPanePillButton: ScribbleDrawnButton {
         style.lineBreakMode = .byTruncatingTail
         let attributes: [NSAttributedString.Key: Any] = [.font: labelFont, .foregroundColor: color, .paragraphStyle: style]
         let size = (shown as NSString).size(withAttributes: attributes)
-        let textRect = NSRect(x: 10, y: (bounds.height - size.height) / 2, width: max(0, bounds.width - 30), height: size.height)
+        if let logo {
+            logo.draw(in: CGRect(x: 8, y: (bounds.height - 14) / 2, width: 14, height: 14), ctx: ctx, dark: dark)
+        }
+        let textRect = NSRect(x: 10 + logoWidth, y: (bounds.height - size.height) / 2, width: max(0, bounds.width - 30 - logoWidth),
+                              height: size.height)
         (shown as NSString).draw(with: textRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attributes)
         // Chevron.
         let x = bounds.width - 15, y = bounds.height / 2 - 1.5
@@ -352,7 +365,12 @@ final class AgentPaneComposerView: FlippedDrawnView {
     let scroll = NSScrollView()
     let textView: AgentPaneComposerTextView
     let addButton = AgentPaneRoundButton(glyph: .plus, identifier: "aere.agentPane.add", label: "Add files or photos")
-    let modelButton = AgentPanePillButton(identifier: "aere.agentPane.model", label: "Model")
+    /// (Agents redesign PR 2) The chat's agent.
+    let agentButton = AgentPanePillButton(identifier: "aere.agentPane.agentChip", label: "Agent")
+    let modelButton = AgentPanePillButton(identifier: "aere.agentPane.modelChip", label: "Model")
+    /// (Agents redesign PR 2) Where a new chat works: its folder, and for a git project its own copy or the folder.
+    let folderButton = AgentPanePillButton(identifier: "aere.agentPane.folderChip", label: "Folder")
+    let copyButton = AgentPanePillButton(identifier: "aere.agentPane.copyChip", label: "Own copy or this folder")
     let permissionButton = AgentPanePillButton(identifier: "aere.agentPane.permissions", label: "Permissions")
     let optionsButton = AgentPanePillButton(identifier: "aere.agentPane.options", label: "Options")
     let sendButton = AgentPaneRoundButton(glyph: .send, identifier: "aere.agentPane.send", label: "Send")
@@ -405,7 +423,11 @@ final class AgentPaneComposerView: FlippedDrawnView {
         hint.alignment = .right
         hint.maximumNumberOfLines = 1
         ScribbleLabels.identify(hint, "aere.agentPane.chipHint", label: "What goes with the message")
-        [scroll, addButton, modelButton, permissionButton, optionsButton, hint, sendButton, stopButton].forEach(addSubview)
+        [scroll, addButton, agentButton, modelButton, folderButton, copyButton, permissionButton, optionsButton, hint, sendButton,
+         stopButton].forEach(addSubview)
+        agentButton.isHidden = true
+        folderButton.isHidden = true
+        copyButton.isHidden = true
         modelButton.isHidden = true
         permissionButton.isHidden = true
         optionsButton.isHidden = true
@@ -471,8 +493,37 @@ final class AgentPaneComposerView: FlippedDrawnView {
 
     func height(forWidth width: CGFloat) -> CGFloat {
         let inner = max(40, width - 2 * Self.pad - AereTheme.compactShadowOffset)
-        return Self.pad + attachmentsHeight(inner, apply: false) + textHeight(inner) + Self.barHeight + 4
+        return Self.pad + attachmentsHeight(inner, apply: false) + textHeight(inner) + barHeight(width: width) + 4
             + AereTheme.compactShadowOffset
+    }
+
+    /// The chips in the bar, in order (hidden ones left out).
+    private var pills: [AgentPanePillButton] {
+        [agentButton, modelButton, folderButton, copyButton, permissionButton, optionsButton].filter { !$0.isHidden }
+    }
+
+    /// (Agents redesign PR 2) The chips line by line: the first line starts after +, every line ends before Send.
+    private func barLines(width: CGFloat) -> [[AgentPanePillButton]] {
+        let off = AereTheme.compactShadowOffset
+        let side = AgentPaneRoundButton.side
+        let start = Self.pad - 4 + side + 6
+        let right = width - off - Self.pad + 4 - side - 8
+        var lines: [[AgentPanePillButton]] = [[]]
+        var x = start
+        for pill in pills {
+            let w = pill.intrinsicContentSize.width
+            if !lines[lines.count - 1].isEmpty, x + w > right {
+                lines.append([])
+                x = start
+            }
+            lines[lines.count - 1].append(pill)
+            x += w + 6
+        }
+        return lines
+    }
+
+    private func barHeight(width: CGFloat) -> CGFloat {
+        Self.barHeight + CGFloat(max(0, barLines(width: width).count - 1)) * (AgentPanePillButton.height + 6)
     }
 
     override func layout() {
@@ -484,26 +535,30 @@ final class AgentPaneComposerView: FlippedDrawnView {
         scroll.frame = NSRect(x: Self.pad - 2, y: y, width: inner + 4, height: th)
         textView.frame.size.width = scroll.contentSize.width
         y += th
-        let barY = bounds.height - off - Self.barHeight + 2
+        let barTop = bounds.height - off - barHeight(width: bounds.width) + 2
         let side = AgentPaneRoundButton.side
-        addButton.frame = NSRect(x: Self.pad - 4, y: barY + 1, width: side, height: side)
-        var x = addButton.frame.maxX + 6
+        addButton.frame = NSRect(x: Self.pad - 4, y: barTop + 1, width: side, height: side)
+        let start = addButton.frame.maxX + 6
         let right = bounds.width - off - Self.pad + 4
         let action = isTurnRunning ? stopButton : sendButton
         sendButton.isHidden = isTurnRunning
         stopButton.isHidden = !isTurnRunning
-        action.frame = NSRect(x: right - side, y: barY + 1, width: side, height: side)
-        let room = action.frame.minX - 8
-        // A tight bar uses the short labels, the options pill first, then the permission pill.
-        let pills = [modelButton, permissionButton, optionsButton].filter { !$0.isHidden }
-        pills.forEach { $0.usesCompact = false }
-        func total() -> CGFloat { pills.reduce(0) { $0 + $1.intrinsicContentSize.width + 6 } }
-        for pill in [optionsButton, permissionButton] where !pill.isHidden && x + total() > room { pill.usesCompact = true }
-        for pill in pills {
-            let w = min(pill.intrinsicContentSize.width, max(40, room - x))
-            pill.frame = NSRect(x: x, y: barY + 3, width: w, height: AgentPanePillButton.height)
-            x += w + 6
+        let room = right - side - 8
+        // (Agents redesign PR 2) Chips that don't fit go on to the next line (full labels; no short ones).
+        let lines = barLines(width: bounds.width)
+        let lineHeight = AgentPanePillButton.height + 6
+        var x = start
+        for (index, line) in lines.enumerated() {
+            x = start
+            for pill in line {
+                let w = min(pill.intrinsicContentSize.width, max(40, room - x))
+                pill.frame = NSRect(x: x, y: barTop + 3 + CGFloat(index) * lineHeight, width: w, height: AgentPanePillButton.height)
+                x += w + 6
+            }
         }
+        let lastLineY = barTop + CGFloat(max(0, lines.count - 1)) * lineHeight
+        action.frame = NSRect(x: right - side, y: lastLineY + 1, width: side, height: side)
+        let barY = lastLineY
         let hintWidth = max(0, room - x)
         hint.isHidden = hintWidth < 50 || hint.stringValue.isEmpty
         hint.frame = NSRect(x: x, y: barY + 9, width: hintWidth, height: 14)
