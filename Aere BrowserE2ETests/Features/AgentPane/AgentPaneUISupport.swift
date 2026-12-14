@@ -13,6 +13,8 @@ import XCTest
 ///   `[tools]`  thinks, runs three tools (one with input and output), sends a plan, then answers;
 ///   `[ask]`    asks permission (allow_once / reject_once) and answers with the option chosen (or ends `cancelled`);
 ///   `[exit]`   the "process" exits with code 3;
+///   `[lines]`  answers a line (~70 characters) per chunk every `lineDelay`, like Antigravity, with one tool call
+///              between two lines (smooth reveal);
 ///   anything else echoes the message and every context block it got ("You said: …", "---", block text).
 /// The final pane tests also run through the real launcher and the fake ACP agent process (acp-client stream).
 @MainActor
@@ -29,6 +31,8 @@ final class FakePaneChatClient: AgentChatClient {
     private var cancelled = false
     private var permissionWaiter: CheckedContinuation<AgentChatPermissionAnswer, Never>?
     var chunkDelay: TimeInterval = 0.01
+    /// (Smooth reveal) The pause after each `[lines]` chunk.
+    var lineDelay: TimeInterval = 0.15
     var acceptsEmbeddedContext = true
     /// (Chat redesign) Whether it takes pictures, the settings it offers after `newSession`, and the changes asked for.
     var acceptsImages = false
@@ -131,6 +135,15 @@ final class FakePaneChatClient: AgentChatClient {
         ]),
     ]
 
+    /// (Smooth reveal) Line-sized chunks, as Antigravity sends them (one line of about 70 characters each).
+    static let sampleLines = [
+        "The first line of the answer arrives in one piece, the way some do.\n",
+        "A second line follows about a hundred and fifty milliseconds later.\n",
+        "Each piece is real text the agent sent; nothing here is made up.\n",
+        "After a tool call, the answer carries on in a new paragraph below.\n",
+        "And the last line closes the answer before the turn comes to an end.\n",
+    ]
+
     static let sampleMarkdown = """
         # Release notes
 
@@ -195,6 +208,16 @@ final class FakePaneChatClient: AgentChatClient {
             emit(.toolCall(AgentChatToolCall(id: "e2", title: "swift build", kind: "execute", status: .failed, output: "error: boom")))
             await pause()
             emit(.messageChunk("Edited."))
+            return .endTurn
+        }
+        if message.contains("[lines]") {
+            for (number, line) in Self.sampleLines.enumerated() {
+                if number == 3 {
+                    emit(.toolCall(AgentChatToolCall(id: "l1", title: "read the page", kind: "read", status: .completed)))
+                }
+                emit(.messageChunk(line))
+                try? await Task.sleep(nanoseconds: UInt64(lineDelay * 1_000_000_000))
+            }
             return .endTurn
         }
         if message.contains("[slow]") {
