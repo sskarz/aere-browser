@@ -51,7 +51,10 @@ enum AgentConnectFlow {
     }
 
     static func describe(_ error: Error) -> String {
-        let text = (error as? LocalizedError)?.errorDescription ?? (error as NSError).localizedDescription
+        // (2026-12-14) An `AgentError` (e.g. "This copy of Aere runs from a temporary folder…") says its own sentence;
+        // before, it showed as "The operation couldn't be completed. (Aere_Browser.AgentError error 1.)".
+        let text = (error as? AgentError)?.description ?? (error as? LocalizedError)?.errorDescription
+            ?? (error as NSError).localizedDescription
         return String(text.prefix(200))
     }
 

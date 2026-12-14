@@ -108,6 +108,8 @@ extension AgentBridgeUnitTests {
             XCTFail("a temporary copy connected an agent")
         } catch let error as AgentError {
             XCTAssertEqual(error.code, .unsupported)
+            // Settings shows the sentence, not "The operation couldn't be completed".
+            XCTAssertTrue(AgentConnectFlow.describe(error).hasPrefix("This copy of Aere runs from a temporary folder"))
         }
         XCTAssertEqual(repairRead(home, ".codex/config.toml"), before)
         XCTAssertNil(repairRead(home, ".agents/skills/aere/aere"))
