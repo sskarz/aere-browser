@@ -27,9 +27,19 @@ enum AgentConnectFlow {
         }
     }
 
+    /// (2026-12-14) Whether agents are connected (and skills added) without a press in this copy: the person's choice,
+    /// and only in the Release app from a lasting place (`AgentConnectPolicy`). A Dev or /tmp build never rewrites the
+    /// person's agent settings by itself.
+    static var connectsAutomatically: Bool { autoConnect && AgentConnectPolicy.current.mayConnectAutomatically }
+
     /// Connects `target` and adds its skill. Throws when connecting failed; returns a problem when only the skill
     /// couldn't be added (the agent is connected all the same).
     static func connect(_ target: AgentConnectTarget, using connectors: any AgentConnecting) async throws -> String? {
+        // (2026-12-14) A copy in a temporary folder never points an agent at itself (it would lose Aere once deleted).
+        guard AgentConnectPolicy.current.mayWriteAgentSettings else {
+            throw AgentError(code: .unsupported, message: AgentConnectPolicy.temporaryCopyMessage,
+                             nextStep: AgentConnectPolicy.temporaryCopyNextStep)
+        }
         let preview = try await connectors.preview(target)
         if !preview.isAlreadyConnected { try await connectors.apply(preview) }
         do {
@@ -41,7 +51,10 @@ enum AgentConnectFlow {
     }
 
     static func describe(_ error: Error) -> String {
-        let text = (error as? LocalizedError)?.errorDescription ?? (error as NSError).localizedDescription
+        // (2026-12-14) An `AgentError` (e.g. "This copy of Aere runs from a temporary folder…") says its own sentence;
+        // before, it showed as "The operation couldn't be completed. (Aere_Browser.AgentError error 1.)".
+        let text = (error as? AgentError)?.description ?? (error as? LocalizedError)?.errorDescription
+            ?? (error as NSError).localizedDescription
         return String(text.prefix(200))
     }
 
