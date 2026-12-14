@@ -183,7 +183,12 @@ nonisolated enum CaptureImage {
     static func thumbnailData(of image: CGImage) -> Data? {
         let size = thumbnailSize(width: image.width, height: image.height)
         guard size.width < image.width || size.height < image.height else { return nil }
-        return reduced(image, maxWidth: size.width, maxHeight: .max).flatMap(pngData)   // the whole height, never cut
+        // Exactly `size` (the whole picture, never cut): deriving the height from the rounded width would drift a few
+        // pixels on a long page.
+        guard let context = bitmapContext(width: size.width, height: size.height) else { return nil }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: size.width, height: size.height))
+        return context.makeImage().flatMap(pngData)
     }
 
     /// (Add to Easel) The picture as a PNG a clip card can keep: at most `maxPixelWidth` wide and `maxBytes` of file.
