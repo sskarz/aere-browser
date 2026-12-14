@@ -273,20 +273,16 @@ final class AgentPaneController {
         select(nil)
     }
 
-    /// "Ask a question, or describe a job…" (in a project Space: "…for <project>").
+    /// "Ask a question, or describe a job…" (on a project's page: "…for <project>").
     var newChatPlaceholder: String {
-        if currentProjectSpaceID != nil, let name = browser?.currentSpace.name, !name.isEmpty {
+        if let name = browser?.openProject?.name, !name.isEmpty {
             return "Ask a question, or describe a job for \(name)…"
         }
         return "Ask a question, or describe a job…"
     }
 
-    /// The window's Space when it is a project with a folder on this Mac (its new chats are the project's threads).
-    var currentProjectSpaceID: UUID? {
-        guard let space = browser?.currentSpace, let folder = space.projectFolder, AgentWorkplaceMemory.isFolder(folder.path)
-        else { return nil }
-        return space.id
-    }
+    /// (Agents redesign PR 3) The project open on the window's Agents side: its new chats are the project's threads.
+    var currentProjectSpaceID: UUID? { browser?.openProjectID }
 
     /// Puts the focus in the message field (when the chat shows one).
     func focusComposer() {
@@ -710,14 +706,14 @@ final class AgentPaneController {
         }
         // (Project Spaces, step 2) A new chat in a project Space is a thread of the project: it works in the project's
         // folder, or (a git project, unless the picker says "In this folder") its own copy of it.
-        if project == nil, resume == nil, workplace == nil, let space = browser?.currentSpace, let folder = space.projectFolder,
-           AgentWorkplaceMemory.isFolder(folder.path) {
-            // The picker's "In this folder" counts once it knows the folder (while it still looks, the project's default).
-            let picked = workplacePickerIsChecking || pickerProjectSpaceID != space.id ? nil : nextWorkplace
-            let start = AgentProjectStart(spaceID: space.id, firstMessage: firstMessage)
+        if project == nil, resume == nil, workplace == nil, let current = browser?.openProject {
+            // The copy chip's "In this folder" counts once it knows the folder (while it still looks, the folder's own
+            // mode). Only a one-folder project has the chip.
+            let picked = workplacePickerIsChecking || pickerProjectSpaceID != current.id || current.singleFolder == nil ? nil : nextWorkplace
+            let start = AgentProjectStart(spaceID: current.id, firstMessage: firstMessage)
             pendingStarts += 1
             Task { [weak self] in
-                var (place, notice) = await ProjectSpaces.workplaceSaying(for: folder, ownCopy: picked?.mode != .sameFolder)
+                var (place, notice) = await ProjectSpaces.workplaceSaying(for: current, ownCopy: picked.map { $0.mode != .sameFolder })
                 if let picked, picked.mode == .sameFolder, let pickedFolder = picked.folder {
                     place = .sameFolder(pickedFolder)
                     notice = nil
@@ -758,6 +754,7 @@ final class AgentPaneController {
             carriedAttachments = []
         }
         chat.homeWindow = browser
+        chat.profileID = browser?.currentSpace.profileID
         if let project {
             chat.projectSpaceID = project.spaceID
             chat.isLead = project.isLead
@@ -1015,6 +1012,7 @@ final class AgentPaneController {
     /// with uncommitted changes is kept, unless the person (asked, when `ask`) deletes it.
     private func finishWorkplace(of chat: AgentPaneChat, ask: Bool) {
         let workplace = chat.workplace
+        if workplace.mode == .workbench, workplace.workbench != nil { return finishWorkbench(of: chat, ask: ask) }
         guard workplace.mode == .ownCopy, let copy = workplace.copy else { return }
         // (Project Spaces, step 3) A chat it was handed to works on in the copy: it stays.
         if AgentPaneController.all.contains(where: { $0.chats.contains { $0 !== chat && $0.workplace.workingFolder?.standardizedFileURL == copy.standardizedFileURL } }) {
@@ -1059,6 +1057,37 @@ final class AgentPaneController {
         }
     }
 
+    /// (Agents redesign PR 3) After a thread of a project with several folders ends: its workbench goes (clean copies,
+    /// their branches unless they have commits, and the links); with uncommitted changes in a copy it is kept unless the
+    /// person (asked, when `ask`) deletes it.
+    private func finishWorkbench(of chat: AgentPaneChat, ask: Bool) {
+        let workplace = chat.workplace
+        guard let bench = workplace.workbench else { return }
+        // A chat it was handed to works on in the workbench: it stays.
+        if AgentPaneController.all.contains(where: { $0.chats.contains { $0 !== chat && $0.workplace.workingFolder?.standardizedFileURL == bench.standardizedFileURL } }) {
+            keptCopies.append(bench)
+            return
+        }
+        Task { [weak self] in
+            await chat.waitForAgentToEnd(within: AgentChatProcess.terminateGraceSeconds + 1)
+            let dirty = await AgentWorkbench.hasUncommittedChanges(workplace)
+            var delete = !dirty
+            if dirty, ask { delete = await self?.askToDeleteCopy(workplace) ?? false }
+            var removal: AgentWorkbench.Removal?
+            if delete { removal = try? await AgentWorkbench.remove(workplace, discardChanges: dirty) }
+            guard let self else { return }
+            if let removal, removal.removed {
+                if !removal.branchesWithCommits.isEmpty {
+                    let branches = removal.branchesWithCommits.joined(separator: ", ")
+                    self.browser?.rootView.pageNotice.show("The thread's commits are kept on \(branches).", kind: .saved)
+                }
+            } else {
+                self.keptCopies.append(bench)
+                self.browser?.rootView.pageNotice.show("The thread's folders have changes, so they're kept in \(ProjectSpaces.shortPath(bench)).", kind: .saved)
+            }
+        }
+    }
+
     private func askToDeleteCopy(_ workplace: AgentChatWorkplace) async -> Bool {
         if let answer = Self.testCopyAnswer { return answer }
         guard let window = browser?.window else { return false }
@@ -1087,12 +1116,26 @@ final class AgentPaneController {
         // (Project Spaces, step 2) In a project Space new chats are its threads: they work in the project's folder (once
         // per Space it is set for; the person can still pick another mode). Back in an ordinary Space the folder picked
         // last comes back.
-        let space = browser?.currentSpace
-        if let space, let project = space.projectFolder, AgentWorkplaceMemory.isFolder(project.path) {
-            if pickerProjectSpaceID != space.id || pickerProjectFolder != project {
-                pickerProjectSpaceID = space.id
-                pickerProjectFolder = project
-                setNextFolder(project, mode: AgentWorkplaceMemory.mode, remember: false)
+        if let project = browser?.openProject {
+            if let folder = project.singleFolder, AgentWorkplaceMemory.isFolder(folder.path) {
+                if pickerProjectSpaceID != project.id || pickerProjectFolder != folder.url {
+                    pickerProjectSpaceID = project.id
+                    pickerProjectFolder = folder.url
+                    setNextFolder(folder.url, mode: folder.mode == .ownCopy ? .ownCopy : .sameFolder, remember: false)
+                    return
+                }
+            } else {
+                // (PR 3) No folder (a scratch folder) or several (a workbench): the project decides, no picker.
+                folderCheckGeneration += 1
+                pickerProjectSpaceID = project.id
+                pickerProjectFolder = nil
+                nextWorkplace = .none
+                nextFolderKind = nil
+                refreshChips()
+                if restartsNewChatForWorkplace {
+                    restartsNewChatForWorkplace = false
+                    restartNewChat()
+                }
                 return
             }
         } else if pickerProjectSpaceID != nil {
@@ -1124,7 +1167,10 @@ final class AgentPaneController {
     /// screen works; changing them starts the new chat again there.
     private func refreshWorkplaceChips() {
         guard let card = view?.composerCard else { return }
-        guard let chat, chat.isNewChat, chat.entries.isEmpty, let folderName = chat.workplace.folderName ?? nextWorkplace.folderName,
+        // (PR 3) A project without folders works in its scratch folder: nothing to show or change.
+        let scratch = chat?.projectSpaceID.flatMap { AereProjects.project($0) }?.folders.isEmpty ?? false
+        guard let chat, chat.isNewChat, chat.entries.isEmpty, !scratch,
+              let folderName = chat.workplace.folderName ?? nextWorkplace.folderName,
               chat.workplace.mode != .none || workplacePickerIsChecking else {
             card.folderButton.isHidden = true
             card.copyButton.isHidden = true
@@ -1178,7 +1224,7 @@ final class AgentPaneController {
     /// Whether the picker has found out what its folder is (tests).
     /// (Review) Outside a project Space, "Work in" goes back to the remembered folder if it still shows a project's.
     func leaveProjectFolderOutsideProjects() {
-        guard pickerProjectSpaceID != nil, browser?.currentSpace.projectFolder == nil else { return }
+        guard pickerProjectSpaceID != nil, browser?.openProject == nil else { return }
         pickerProjectSpaceID = nil
         pickerProjectFolder = nil
         setNextFolder(AgentWorkplaceMemory.folder, mode: AgentWorkplaceMemory.mode, remember: false)
@@ -1225,6 +1271,18 @@ final class AgentPaneController {
         var items: [AgentPaneMenuItem] = [.heading("Work in")]
         recentFolderRows = [:]
         // (Agents redesign PR 2) A project's threads work in its folder.
+        // (PR 3) A project with several folders: its threads work in all of them.
+        if let chat, let project = chat.projectSpaceID.flatMap({ AereProjects.project($0) }), project.folders.count > 1 {
+            for (index, folder) in project.folders.enumerated() {
+                var item = AgentPaneMenuItem(kind: .choice, id: "aere.agentPane.workIn.projectFolder.\(index)", title: folder.name,
+                                             detail: (folder.path as NSString).abbreviatingWithTildeInPath
+                                                 + (folder.mode == .ownCopy && folder.isGit ? " · own copy" : " · right in it"))
+                item.isOn = true
+                items.append(item)
+            }
+            items.append(.note("Threads of this project work in all its folders. Change them from the project's ··· menu, Folders…."))
+            return items
+        }
         if let chat, chat.projectSpaceID != nil, let folder = nextWorkplace.folder ?? chat.workplace.folder {
             var item = AgentPaneMenuItem(kind: .choice, id: "aere.agentPane.workIn.project", title: FileManager.default.displayName(atPath: folder.path),
                                          detail: (folder.path as NSString).abbreviatingWithTildeInPath)
@@ -1702,6 +1760,7 @@ final class AgentPaneController {
             // (PR 2 review) From an own copy: a copy of its own, started from the earlier chat's branch, so the two
             // never edit the same files. Changes not committed yet can't be carried over: then the two share the copy
             // and the earlier chat rests (the last of them to end cleans the copy up).
+            if source.mode == .workbench, source.workbench != nil { place = source }
             if source.mode == .ownCopy, let project = source.folder, let branch = source.branch, source.copy != nil {
                 let state = await AgentWorktrees.state(of: source)
                 if state.exists, !state.hasUncommittedChanges {
@@ -1774,7 +1833,7 @@ final class AgentPaneController {
             items.append(AgentPaneRecentItem(kind: saved.kind, title: title, state: AgentPaneRecentItem.day(saved.savedAt),
                                              target: .saved(saved)))
         }
-        let name = project.flatMap { id in browser?.currentSpace.id == id ? browser?.currentSpace.name : nil }
+        let name = project.flatMap { AereProjects.project($0)?.name }
         pane.recentList.show(Array(items.prefix(5)), projectName: name)
         pane.needsLayout = true
     }
@@ -2262,6 +2321,11 @@ enum AgentPaneFeature {
     private static func foldersInUse() -> Set<String> {
         var keeping = Set<String>()
         if let cwd = AgentPaneLastChat.load()?.cwd { keeping.insert(cwd) }
+        // (PR 3 review) A recent thread's workbench stays too: reopening it needs its folders.
+        let benches = AgentWorkbench.root.standardizedFileURL.path + "/"
+        for saved in AgentPaneRecentChats.load() {
+            if let cwd = saved.cwd, URL(fileURLWithPath: cwd).standardizedFileURL.path.hasPrefix(benches) { keeping.insert(cwd) }
+        }
         for controller in AgentPaneController.all {
             for chat in controller.chats {
                 for folder in [chat.workplace.copy, chat.workplace.workingFolder, chat.workplace.folder].compactMap({ $0 }) {

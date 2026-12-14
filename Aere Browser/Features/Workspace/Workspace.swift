@@ -54,10 +54,6 @@ final class Space {
     /// (2026-12-10) One emoji or `sf:<symbol>` (`SpaceIcon`), nil = the coloured dot. Saved through
     /// `AereStore.setSpaceIcon` (schema v21), never part of `SpaceRecord`.
     var icon: String?
-    /// (Project Spaces, step 2) The folder this Space is a project of (nil = an ordinary Space). Agents started here
-    /// work in it, or in their own copy of it. Saved through `AereStore.setSpaceProjectFolder` (schema v30), never part
-    /// of `SpaceRecord`.
-    var projectFolder: URL?
     var sortOrder: Int
     var selectedItemID: UUID?
     let createdAt: Date
@@ -496,48 +492,13 @@ final class Workspace {
         liveFolders.scheduleLaunchCatchUp()
         BackgroundTabBudget.shared.register(self)
         loadSpaceIcons()
-        loadProjectFolders()
+        // (Agents redesign PR 3) The profile's projects, and project Spaces moved over to them (once).
+        AereProjects.load(for: self)
     }
 
-    /// (Project Spaces, step 2) Project folders live beside the Space rows (schema v30): read after the workspace is
-    /// made. A folder that is gone shows as missing (the project stays until the person changes it).
-    private func loadProjectFolders() {
-        guard let store, !isIncognito else { return }
-        Task { [weak self] in
-            let stored = await store.spaceProjectFolders()
-            guard let self, !stored.isEmpty else { return }
-            var changed = false
-            for space in self.spaces where space.projectFolder == nil && !self.projectsEdited.contains(space.id) {
-                if let path = stored[space.id], path.hasPrefix("/") {
-                    space.projectFolder = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
-                    changed = true
-                }
-            }
-            if changed {
-                self.notify()
-                NotificationCenter.default.post(name: Workspace.projectsDidChangeNotification, object: self)
-            }
-        }
-    }
-
-    /// Spaces whose project folder was set in this session (a late launch read must not undo them).
-    private var projectsEdited = Set<UUID>()
-
-    /// (Project Spaces, step 2) Posted (object: the workspace) when a Space becomes a project, changes folder or stops
-    /// being one.
+    /// (Project Spaces, step 2) Posted (object: the workspace) when a Space's project changed. (Agents redesign PR 3)
+    /// Projects are no longer Spaces: kept for observers that refresh with them.
     static let projectsDidChangeNotification = Notification.Name("aere.workspace.projectsDidChange")
-
-    /// Makes `id` a project of `folder` (nil: an ordinary Space again). Private windows have no projects.
-    func setProjectFolder(_ id: UUID, folder: URL?) {
-        guard let space = space(id), !isIncognito else { return }
-        let folder = folder?.standardizedFileURL
-        projectsEdited.insert(id)
-        guard space.projectFolder != folder else { return }
-        space.projectFolder = folder
-        store?.setSpaceProjectFolder(spaceID: id, path: folder?.path)
-        notify()
-        NotificationCenter.default.post(name: Workspace.projectsDidChangeNotification, object: self)
-    }
 
     /// (2026-12-10) Space icons live beside the Space rows (schema v21), not in `SpaceRecord`: read them right after
     /// the workspace is made and show them in one pass. An icon chosen before the read finishes wins.

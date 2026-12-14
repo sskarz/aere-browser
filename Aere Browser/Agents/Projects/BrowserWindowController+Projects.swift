@@ -29,8 +29,8 @@ extension BrowserWindowController {
         section.onCloseTab = { [weak self] id in self?.requestCloseTab(id: id) }
         section.onNewThread = { [weak self] _ in self?.newProjectThread() }
         section.onInbox = { [weak self] button in
-            guard let self, self.currentSpace.projectFolder != nil else { return }
-            self.popUpProjectMenu(self.projectInboxMenu(for: self.currentSpace.id), from: button)
+            guard let self, let project = self.openProjectID else { return }
+            self.popUpProjectMenu(self.projectInboxMenu(for: project), from: button)
         }
         section.onFolder = { [weak self] in self?.revealProjectFolder() }
         section.offersLead = true
@@ -45,27 +45,42 @@ extension BrowserWindowController {
         }
         section.onStartAgent = { [weak self] kind in self?.startAgentThread(kind, task: "") }
         section.onSetUpAgent = { AgentPaneController.openAgentSettings() }
-        commandBar.agentThreadsInProjectProvider = { [weak self] in self?.currentSpace.projectFolder != nil }
+        // (Agents redesign PR 3) The Agents side's lists.
+        section.onNewChat = { [weak self] in self?.newPlainChat() }
+        section.onNewProject = { [weak self] in self?.newProject() }
+        section.onOpenProject = { [weak self] id in
+            guard let self else { return }
+            // The open project's row again: back to the plain chats.
+            self.openProjectPage(self.openProjectID == id && self.showsProjectDesk ? nil : id)
+        }
+        section.projectMenu = { [weak self] id in self?.projectMenu(id) }
+        section.onProjectMore = { [weak self] id, button in
+            guard let self, let menu = self.projectMenu(id) else { return }
+            self.popUpProjectMenu(menu, from: button)
+        }
+        section.onOpenChat = { [weak self] row in self?.openSidebarChat(row) }
+        section.onArchived = { [weak self] button in
+            guard let self else { return }
+            self.popUpProjectMenu(self.archivedProjectsMenu(), from: button)
+        }
+        commandBar.agentThreadsInProjectProvider = { [weak self] in self?.openProjectID != nil }
         projectObserver = NotificationCenter.default.addObserver(forName: ProjectSpaces.didChangeNotification, object: nil,
                                                                  queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, !self.isClosingWindow else { return }
-                // Only a project Space (or one that just stopped being one) shows any of it.
-                if self.currentSpace.projectFolder != nil || !self.rootView.sidebar.projectSection.isHidden {
-                    // (Review) Another window flipped this Space to Tabs: the chat filling this one goes too.
-                    if self.hasAgentPaneController, self.agentPaneController.isDesk, !self.showsProjectDesk {
-                        self.agentPaneController.leaveDesk()
-                    }
-                    self.reloadSidebar()
-                    self.refreshProjectDesk()
-                    // (Front door) The first-run card lists the agents set up here: look once if nobody has yet.
-                    let checked = ProjectSpaces.availableKindsCheckedAt.map { Date().timeIntervalSince($0) < 60 } ?? false
-                    if !checked, !self.isIncognito, self.rootView.sidebar.projectSection.model?.threads.isEmpty ?? false {
-                        self.lookForAvailableAgents()
-                    }
-                    // A picker on screen follows a project made, changed or stopped here.
-                    if self.hasAgentPaneController { self.agentPaneController.projectContextChanged() }
+                guard let self, !self.isClosingWindow, !self.isIncognito else { return }
+                // (Review) Another window flipped this Space to Tabs: the chat filling this one goes too.
+                if self.hasAgentPaneController, self.agentPaneController.isDesk, !self.showsProjectDesk {
+                    self.agentPaneController.leaveDesk()
                 }
+                self.reloadSidebar()
+                self.refreshProjectDesk()
+                // (Front door) The first-run card lists the agents set up here: look once if nobody has yet.
+                let checked = ProjectSpaces.availableKindsCheckedAt.map { Date().timeIntervalSince($0) < 60 } ?? false
+                if !checked, self.openProjectID != nil, self.rootView.sidebar.projectSection.model?.threads.isEmpty ?? false {
+                    self.lookForAvailableAgents()
+                }
+                // A chat box on screen follows a project opened, changed or archived here.
+                if self.hasAgentPaneController { self.agentPaneController.projectContextChanged() }
             }
         }
     }
@@ -76,171 +91,191 @@ extension BrowserWindowController {
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.bounds.height + 4), in: view)
     }
 
-    // MARK: Making a project
+    // MARK: Making a project (PR 3)
 
-    /// The Space menu's project items.
-    func addProjectMenuItems(to menu: NSMenu, space: Space) {
-        guard !isIncognito else { return }
-        menu.addItem(.separator())
-        if space.projectFolder == nil {
-            menu.addAction("Make This a Project…", "aere.menu.makeProject") { [weak self] in self?.chooseProjectFolder(for: space.id) }
-        } else {
-            menu.addAction("Change Project Folder…", "aere.menu.changeProjectFolder") { [weak self] in
-                self?.chooseProjectFolder(for: space.id)
-            }
-            let muted = ProjectSpaces.isMuted(space.id)
-            menu.addAction(muted ? "Unmute This Project" : "Mute This Project", "aere.menu.muteProject") {
-                ProjectSpaces.setMuted(space.id, !muted)
-            }
-            menu.addAction("Stop Being a Project", "aere.menu.stopProject") { [weak self] in
-                guard let self else { return }
-                if self.currentSpace.id == space.id, self.hasAgentPaneController { self.agentPaneController.leaveDesk() }
-                self.workspace.setProjectFolder(space.id, folder: nil)
-                ProjectSides.forget(space.id)
-            }
-        }
-    }
+    /// (Tests) What the New project sheet answers (it isn't shown): gets the folders it was opened with.
+    static var testNewProjectAnswer: (([URL]) -> ProjectSheetResult?)?
+    /// (Tests) The sheet the last "New project" / "Rename and change icon…" opened (shown or not).
+    static var lastProjectSheet: ProjectSheetController?
 
-    /// Asks for the project's folder (a git project or any folder) and makes the Space a project of it.
-    func chooseProjectFolder(for spaceID: UUID) {
-        if isTesting || Self.testProjectFolderPanelResult != nil {
-            if let folder = Self.testProjectFolderPanelResult { makeProject(spaceID, folder: folder) }
-            return
-        }
-        guard let window else { return }
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.canCreateDirectories = true
-        panel.prompt = "Make Project"
-        panel.message = "Pick the project's folder. Agents you start in this Space work there, or in their own copy of it."
-        panel.directoryURL = workspace.space(spaceID)?.projectFolder ?? AgentWorkplaceMemory.folder
-        panel.beginSheetModal(for: window) { [weak self] response in
-            guard response == .OK, let url = panel.url else { return }
-            MainActor.assumeIsolated { self?.makeProject(spaceID, folder: url) }
-        }
-    }
-
-    func makeProject(_ spaceID: UUID, folder: URL) {
-        guard AgentWorkplaceMemory.isFolder(folder.standardizedFileURL.path) else {
-            rootView.pageNotice.show("That folder isn't there any more.", kind: .problem)
-            return
-        }
-        // (Review) One project per folder in a profile: another Space that already is it says so and changes nothing.
-        if let existing = existingProject(for: folder, profileID: workspace.space(spaceID)?.profileID ?? currentSpace.profileID),
-           existing.id != spaceID {
-            rootView.pageNotice.show("\(existing.name) is already the project for \(ProjectSpaces.name(of: folder)).", kind: .problem)
-            return
-        }
-        // (Flip side) A Space with nothing in it opens on its Agents side; one with tabs of its own keeps showing them
-        // (the switch is right there). (Beta 26 review)
-        if let space = workspace.space(spaceID), space.projectFolder == nil {
-            let hasTabs = !workspace.todayTree(in: space).isEmpty || !workspace.pinnedTree(in: space).isEmpty
-            ProjectSides.start(spaceID, on: hasTabs ? .tabs : .agents, keeping: Set(workspace.spaces.map(\.id)))
-        }
-        workspace.setProjectFolder(spaceID, folder: folder)
-        let name = ProjectSpaces.name(of: folder)
-        rootView.pageNotice.show("Agents in this Space now work in \(name).", kind: .saved)
-        Task { _ = await ProjectSpaces.kind(of: folder) }
-    }
-
-    // MARK: Front door: a new project from a folder
-
-    /// "New Project from a Folder…" (the + menu, File menu, Command Bar): pick a folder; a new Space named after it
-    /// becomes its project and opens on its Agents side. `then` gets the project's Space once it is on screen.
-    func newProjectFromFolder(then: ((UUID) -> Void)? = nil) {
+    /// "New project" (the + by Projects, the Command Bar, the + menu, File ▸ New Project…, folders dropped on the
+    /// sidebar): the New project sheet; the project made opens. `then` gets it once it is open.
+    func newProject(folders: [URL] = [], then: ((UUID) -> Void)? = nil) {
         guard !isIncognito else {
             rootView.pageNotice.show("Projects aren't available in private windows.", kind: .problem)
             return
         }
-        if isTesting || Self.testProjectFolderPanelResult != nil {
-            if let folder = Self.testProjectFolderPanelResult, let space = createProject(from: folder) { then?(space) }
+        guard AereSettings.shared.agentsEnabled else {
+            rootView.pageNotice.show("Agents are switched off. Turn them on in Settings ▸ AI Agents.", kind: .problem)
             return
         }
-        guard let window else { return }
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.canCreateDirectories = true
-        panel.prompt = "Make Project"
-        panel.message = "Pick a folder. Aere makes a Space for it, where agents work on it side by side."
-        panel.directoryURL = AgentWorkplaceMemory.folder
-        panel.beginSheetModal(for: window) { [weak self] response in
-            guard response == .OK, let url = panel.url else { return }
-            MainActor.assumeIsolated {
-                guard let self, let space = self.createProject(from: url) else { return }
-                then?(space)
-            }
+        let sheet = ProjectSheetController(mode: .new, folders: folders.map(\.standardizedFileURL),
+                                           coordinator: AgentPaneLastAgent.load())
+        Self.lastProjectSheet = sheet
+        let finish: (ProjectSheetResult?) -> Void = { [weak self] result in
+            guard let self, let result else { return }
+            let project = self.createProject(result)
+            then?(project.id)
         }
+        if let answer = Self.testNewProjectAnswer {
+            finish(answer(folders))
+            return
+        }
+        guard !isTesting, let window else { return }
+        sheet.begin(in: window, done: finish)
     }
 
-    /// Makes a new project Space for `folder` and shows it (a Space of this profile that already is that folder's
-    /// project is shown instead). Returns the Space, or nil after saying why not.
+    /// Makes the project of `result` in this profile and opens its page.
     @discardableResult
-    func createProject(from folder: URL) -> UUID? {
-        guard !isIncognito else { return nil }
-        let folder = folder.standardizedFileURL
-        guard AgentWorkplaceMemory.isFolder(folder.path) else {
-            rootView.pageNotice.show("That folder isn't there any more.", kind: .problem)
-            return nil
-        }
-        let name = ProjectSpaces.name(of: folder)
-        if let existing = existingProject(for: folder, profileID: currentSpace.profileID) {
-            // (Review) No slide: a caller's next step (a thread for its task) acts on the Space shown.
-            if existing.id != currentSpaceID { switchToSpace(existing.id, animated: false) }
-            rootView.pageNotice.show("\(existing.name) is already the project for \(name).", kind: .saved)
-            return existing.id
-        }
-        let theme = SpaceTheme.allCases.first { theme in !workspace.spaces.contains { $0.theme == theme } } ?? .paper
-        let space: Space
-        do {
-            space = try workspace.createSpace(name: workspace.uniqueSpaceName(name), theme: theme, profileID: currentSpace.profileID)
-        } catch {
-            rootView.pageNotice.show(error.localizedDescription, kind: .problem)
-            return nil
-        }
-        ProjectSides.start(space.id, on: .agents, keeping: Set(workspace.spaces.map(\.id)))
-        workspace.setProjectFolder(space.id, folder: folder)
-        switchToSpace(space.id)
-        rootView.pageNotice.show("\(name) is a project now. Start a thread to put an agent to work.", kind: .saved)
-        Task { _ = await ProjectSpaces.kind(of: folder) }
+    func createProject(_ result: ProjectSheetResult) -> AereProject {
+        let project = AereProjects.create(name: result.name, icon: result.icon, folders: result.folders,
+                                          coordinator: result.coordinator, profileID: currentSpace.profileID)
+        openProjectPage(project.id)
+        rootView.pageNotice.show("\(project.name) is ready. Start a thread to put an agent to work.", kind: .saved)
         if ProjectSpaces.availableKinds == nil { lookForAvailableAgents() }
-        return space.id
+        Task { for folder in project.folders { _ = await ProjectSpaces.kind(of: folder.url) } }
+        return project
     }
 
-    /// The Space of `profileID` whose project folder is `folder` (symlinks resolved, so /tmp and /private/tmp match).
-    func existingProject(for folder: URL, profileID: UUID) -> Space? {
-        let path = folder.standardizedFileURL.resolvingSymlinksInPath().path
-        return workspace.spaces.first {
-            $0.profileID == profileID && $0.projectFolder?.standardizedFileURL.resolvingSymlinksInPath().path == path
-        }
-    }
-
-    /// A folder dropped on the sidebar: on an ordinary Space's dot that Space becomes its project; anywhere else (or on
-    /// a project's dot) a new project Space is made for it.
+    /// A folder dropped on the sidebar: the New project sheet with it (a folder that already has its project opens
+    /// that project instead).
     func dropProjectFolder(_ folder: URL, on spaceID: UUID?) -> Bool {
-        guard !isIncognito else { return false }
-        // A folder that already has its project: the drop goes there (createProject shows it).
-        // (Review) The dot's own profile: another profile's Space dot asks about that profile's projects.
-        let profile = spaceID.flatMap { workspace.space($0)?.profileID } ?? currentSpace.profileID
-        if existingProject(for: folder, profileID: profile) == nil,
-           let spaceID, let space = workspace.space(spaceID), space.projectFolder == nil {
-            makeProject(spaceID, folder: folder)
-            guard space.projectFolder != nil else { return false }
-            if spaceID != currentSpaceID { switchToSpace(spaceID, animated: true) }
+        guard !isIncognito, AereSettings.shared.agentsEnabled else { return false }
+        if let spaceID, spaceID != currentSpaceID { switchToSpace(spaceID, animated: true) }
+        if let existing = AereProjects.project(with: folder, profileID: currentSpace.profileID) {
+            openProjectPage(existing.id)
+            rootView.pageNotice.show("\(existing.name) already works in \(ProjectSpaces.name(of: folder)).", kind: .saved)
             return true
         }
-        return createProject(from: folder) != nil
+        newProject(folders: [folder])
+        return true
     }
 
+    /// The open project's folder in Finder (several folders, or none: Folders…).
     func revealProjectFolder() {
-        guard let folder = currentSpace.projectFolder, AgentWorkplaceMemory.isFolder(folder.path) else {
-            chooseProjectFolder(for: currentSpace.id)
+        guard let project = openProject else { return }
+        guard let folder = project.singleFolder, AgentWorkplaceMemory.isFolder(folder.path) else {
+            editProject(project.id, focus: .folders)
             return
         }
-        if AgentPaneController.testRevealsInFinder, !isTesting { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
+        if AgentPaneController.testRevealsInFinder, !isTesting { NSWorkspace.shared.activateFileViewerSelecting([folder.url]) }
+    }
+
+    // MARK: The project's ··· menu (PR 3)
+
+    func projectMenu(_ id: UUID) -> NSMenu? {
+        guard let project = AereProjects.project(id) else { return nil }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.addAction("Rename and change icon…", "aere.menu.project.rename") { [weak self] in self?.editProject(id, focus: .name) }
+        menu.addAction("Folders…", "aere.menu.project.folders") { [weak self] in self?.editProject(id, focus: .folders) }
+        let agents = NSMenu()
+        agents.autoenablesItems = false
+        let fill: (Set<AgentPaneAgentKind>?) -> Void = { [weak agents] kinds in
+            guard let agents else { return }
+            agents.removeAllItems()
+            for agent in AgentThreadCommand.aliases where kinds?.contains(agent.kind) ?? true {
+                let item = agents.addAction(agent.name, "aere.menu.project.coordinator.\(agent.kind.rawValue)") {
+                    AereProjects.edit(id) { $0.coordinator = agent.kind }
+                }
+                item.state = AereProjects.project(id)?.coordinator == agent.kind ? .on : .off
+            }
+            if agents.items.isEmpty {
+                let none = NSMenuItem(title: "No agent is ready yet. Add one in Settings ▸ AI Agents.", action: nil, keyEquivalent: "")
+                none.isEnabled = false
+                agents.addItem(none)
+            }
+        }
+        fill(ProjectSpaces.availableKinds)
+        menu.addSubmenu("Change coordinator agent…", "aere.menu.project.coordinator", agents)
+        let seen = ProjectSpaces.availableKinds
+        Task { @MainActor in
+            _ = await ProjectSpaces.availableChoice(AgentThreadCommand.aliases.first?.kind ?? .claude)
+            if let now = ProjectSpaces.availableKinds, now != seen { fill(now) }
+        }
+        let finished = menu.addAction("Show threads that finished", "aere.menu.project.showFinished") {
+            AereProjects.edit(id) { $0.showsFinished.toggle() }
+        }
+        finished.state = project.showsFinished ? .on : .off
+        let muted = ProjectSpaces.isMuted(id)
+        menu.addAction(muted ? "Unmute this project" : "Mute this project (no notifications)", "aere.menu.muteProject") {
+            ProjectSpaces.setMuted(id, !muted)
+        }
+        menu.addItem(.separator())
+        menu.addAction("Archive project", "aere.menu.project.archive") { [weak self] in self?.archiveProject(id) }
+        Self.lastProjectMenu = menu
+        return menu
+    }
+
+    /// Edits a project in the project sheet ("Rename and change icon…", "Folders…").
+    func editProject(_ id: UUID, focus: ProjectSheetController.Focus) {
+        guard let project = AereProjects.project(id) else { return }
+        let sheet = ProjectSheetController(mode: .edit(project), focus: focus)
+        Self.lastProjectSheet = sheet
+        let finish: (ProjectSheetResult?) -> Void = { result in
+            guard let result else { return }
+            AereProjects.edit(id) { project in
+                project.name = result.name
+                project.icon = result.icon
+                project.folders = result.folders
+                project.coordinator = result.coordinator
+            }
+        }
+        if let answer = Self.testNewProjectAnswer {
+            finish(answer(project.folders.map(\.url)))
+            return
+        }
+        guard !isTesting, let window else { return }
+        sheet.begin(in: window, done: finish)
+    }
+
+    /// Archives a project: it leaves the list (its threads keep working until they end); "Archived" brings it back.
+    func archiveProject(_ id: UUID) {
+        guard let project = AereProjects.project(id) else { return }
+        AereProjects.edit(id) { $0.isArchived = true }
+        for space in workspace.spaces where AereProjects.openProject(in: space.id) == id {
+            AereProjects.setOpenProject(nil, in: space.id)
+        }
+        rootView.pageNotice.show("\(project.name) is archived. Find it under Archived at the end of Projects.", kind: .saved)
+    }
+
+    func archivedProjectsMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for project in AereProjects.list(profileID: currentSpace.profileID, archived: true) {
+            menu.addAction("Bring back \(project.name)", "aere.menu.project.unarchive.\(project.id.uuidString)") { [weak self] in
+                AereProjects.edit(project.id) { $0.isArchived = false }
+                self?.openProjectPage(project.id)
+            }
+        }
+        Self.lastProjectMenu = menu
+        return menu
+    }
+
+    // MARK: Chats outside projects (PR 3)
+
+    /// "+ New chat": a chat that belongs to no project.
+    func newPlainChat() {
+        guard projectSide != nil else {
+            agentPaneController.openForNewChat(animated: true)
+            return
+        }
+        openProjectPage(nil)
+    }
+
+    /// A row of the Agents side's "Chats": an open chat shows; a recent one reopens.
+    func openSidebarChat(_ row: ProjectSectionModel.ChatRow) {
+        if projectSide == .tabs { ProjectSides.set(.agents, for: currentSpace.id) }
+        AereProjects.setOpenProject(nil, in: currentSpace.id)
+        switch row.id {
+        case .open(let key):
+            openProjectThread(key)
+        case .recent(let saved):
+            let pane = agentPaneController
+            pane.openAsDesk()
+            pane.recentPicked(AgentPaneRecentItem(kind: saved.kind, title: row.title, state: "", target: .saved(saved)))
+        }
+        reloadSidebar()
     }
 
     // MARK: Threads
@@ -253,7 +288,9 @@ extension BrowserWindowController {
         if let other = owner.browser, other !== self, !isTesting {
             other.window?.makeKeyAndOrderFront(nil)
         }
-        if let browser = owner.browser, browser.projectSide == .agents, chat.projectSpaceID == browser.currentSpace.id {
+        // (PR 3) The Agents side of the window that holds it opens the thread's project (or no project) under it.
+        if let browser = owner.browser, browser.projectSide == .agents {
+            AereProjects.setOpenProject(chat.projectSpaceID, in: browser.currentSpace.id)
             owner.openAsDesk()
         }
         owner.show(chat)
@@ -262,11 +299,7 @@ extension BrowserWindowController {
     /// + in the project's header: the pane's agent picker, for a new thread of this project. (Flip side) From the Tabs
     /// side it flips to Agents, where threads live.
     func newProjectThread() {
-        if projectSide == .tabs { setProjectSide(.agents) }
-        let pane = agentPaneController
-        if projectSide == .agents { pane.openAsDesk() }
-        pane.openForNewChat(animated: true)
-        pane.focusComposer()
+        openProjectPage(openProjectID)
     }
 
     /// (Front door) Asks which agents are set up (the first-run card lists them), then redraws.
@@ -360,7 +393,7 @@ extension BrowserWindowController {
         }
         menu.addItem(.separator())
         let muted = ProjectSpaces.isMuted(spaceID)
-        menu.addAction(muted ? "Unmute This Project" : "Mute This Project (no notifications)", "aere.menu.muteProject") {
+        menu.addAction(muted ? "Unmute this project" : "Mute this project (no notifications)", "aere.menu.muteProject") {
             ProjectSpaces.setMuted(spaceID, !muted)
         }
         return menu
@@ -379,6 +412,7 @@ extension BrowserWindowController {
             return
         }
         let pane = agentPaneController
+        let project = openProject
         let space = currentSpace
         // (Agents redesign PR 2) The pane opens for this thread: no new chat box of its own meanwhile.
         pane.holdNewChatBox()
@@ -393,16 +427,16 @@ extension BrowserWindowController {
                 return
             }
             let first: (text: String, from: String?)? = task.isEmpty ? nil : (task, nil)
-            if let folder = space.projectFolder, AgentWorkplaceMemory.isFolder(folder.path) {
+            if let project, let current = AereProjects.project(project.id), !current.isArchived {
                 // (Flip side) A thread lives on the Agents side: there its chat fills the window.
                 // (Review) Only while that project is still on screen (the person may have moved on during the wait).
-                if self.currentSpace.id == space.id {
+                if self.currentSpace.id == space.id, self.openProjectID == project.id {
                     if self.projectSide == .tabs { self.setProjectSide(.agents) }
                     self.openAgentPaneForProject()
                 }
-                let (place, notice) = await ProjectSpaces.workplaceSaying(for: folder)
+                let (place, notice) = await ProjectSpaces.workplaceSaying(for: current)
                 pane.replaceEmptyNewChat()
-                if pane.startChat(choice, workplace: place, project: AgentProjectStart(spaceID: space.id, firstMessage: first)) != nil,
+                if pane.startChat(choice, workplace: place, project: AgentProjectStart(spaceID: project.id, firstMessage: first)) != nil,
                    let notice {
                     self.rootView.pageNotice.show(notice, kind: .info)
                 }
@@ -423,8 +457,7 @@ extension BrowserWindowController {
 
     /// "Add a Lead…": the agents set up on this Mac.
     func showLeadMenu(from view: NSView) {
-        let space = currentSpace
-        guard space.projectFolder != nil, ProjectSpaces.lead(in: space.id) == nil else { return }
+        guard let project = openProject, ProjectSpaces.lead(in: project.id) == nil else { return }
         Task { [weak self] in
             var available: [AgentPaneAgentChoice] = []
             for agent in AgentThreadCommand.aliases {
@@ -439,20 +472,27 @@ extension BrowserWindowController {
             menu.addItem(heading)
             for choice in available {
                 menu.addAction(choice.displayName, "aere.menu.lead.\(choice.kind.rawValue)") { [weak self] in
-                    self?.addLead(choice, to: space.id)
+                    self?.addLead(choice, to: project.id)
                 }
             }
             self.popUpProjectMenu(menu, from: view)
         }
     }
 
-    /// Starts `choice` as the Lead of the project in Space `spaceID`: an ordinary chat in the project folder that also
-    /// gets the project tools, with the "Aere projects" skill in its skills folder.
+    /// Starts `choice` as the Lead of project `spaceID` (its id): an ordinary chat that also gets the project tools,
+    /// with the "Aere projects" skill in its skills folder. It works right in the project's folder (several: the first;
+    /// none: the project's scratch folder). (PR 3) Its agent becomes the project's coordinator.
     @discardableResult
     func addLead(_ choice: AgentPaneAgentChoice, to spaceID: UUID) -> AgentPaneChat? {
-        guard !isIncognito, AereSettings.shared.agentsEnabled else { return nil }
-        guard let folder = workspace.space(spaceID)?.projectFolder, AgentWorkplaceMemory.isFolder(folder.path) else {
-            rootView.pageNotice.show("The project's folder isn't there any more. Pick it again from the Space's menu.", kind: .problem)
+        guard !isIncognito, AereSettings.shared.agentsEnabled, let project = AereProjects.project(spaceID) else { return nil }
+        let place: AgentChatWorkplace
+        if project.folders.isEmpty {
+            guard let scratch = AereProjects.scratchFolder(for: project) else { return nil }
+            place = .sameFolder(scratch)
+        } else if let folder = project.folders.first(where: { AgentWorkplaceMemory.isFolder($0.path) }) {
+            place = .sameFolder(folder.url)
+        } else {
+            rootView.pageNotice.show("The project's folders aren't there any more. Change them in the project's Folders….", kind: .problem)
             return nil
         }
         if let lead = ProjectSpaces.lead(in: spaceID) {
@@ -460,10 +500,13 @@ extension BrowserWindowController {
             return lead
         }
         ProjectSkill.install(for: choice.kind)
+        if project.coordinator != choice.kind { AereProjects.edit(spaceID) { $0.coordinator = choice.kind } }
         let pane = agentPaneController
-        if currentSpace.id == spaceID, projectSide == .tabs { setProjectSide(.agents) }
-        if currentSpace.id == spaceID { openAgentPaneForProject() } else if !pane.isOpen { pane.open(animated: true) }
-        let lead = pane.startChat(choice, workplace: .sameFolder(folder), project: AgentProjectStart(spaceID: spaceID, isLead: true))
+        let shown = openProjectID == spaceID
+        if shown, projectSide == .tabs { setProjectSide(.agents) }
+        if shown { openAgentPaneForProject() } else if !pane.isOpen { pane.open(animated: true) }
+        pane.replaceEmptyNewChat()
+        let lead = pane.startChat(choice, workplace: place, project: AgentProjectStart(spaceID: spaceID, isLead: true))
         if lead != nil {
             // Short enough for the notice bar (a longer one is cut in the middle); the Lead's row and docs say the rest.
             rootView.pageNotice.show("\(choice.displayName) now leads this project.", kind: .saved)
@@ -521,14 +564,16 @@ extension BrowserWindowController {
             let sourceLives = ProjectSpaces.controller(of: chat) != nil
             if let folder = source.workingFolder, AgentWorkplaceMemory.isFolder(folder.path), sourceLives || source.mode != .ownCopy {
                 place = .sameFolder(folder)
-            } else if let folder = self.workspace.space(spaceID)?.projectFolder {
-                let found = await ProjectSpaces.workplaceSaying(for: folder)
+            } else if let project = AereProjects.project(spaceID) {
+                let found = await ProjectSpaces.workplaceSaying(for: project)
                 place = found.place
                 notice = found.notice
             } else {
                 place = .none
             }
             if source.mode == .ownCopy, place.mode == .sameFolder { place.branch = source.branch }
+            // (PR 3) A workbench is shared as it is (the last chat in it to end cleans it up).
+            if source.mode == .workbench, source.workbench != nil, sourceLives { place = source }
             let start = AgentProjectStart(spaceID: spaceID, firstMessage: (note, "\(title) (hand-off)"))
             // (Nightly review) Resolved after the note sheet: the source's window may have closed meanwhile, and a chat
             // must never start in a pane that's gone. This window's pane takes it then.

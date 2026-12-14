@@ -18,7 +18,7 @@ extension AgentPaneE2ETests {
                 controller.spaceSlide.finishNow()
                 ProjectSpaces.resetForTests()
                 BrowserWindowController.testProjectFolderPanelResult = nil
-                controller.workspace.setProjectFolder(original, folder: nil)
+                paneRemoveProject(controller, original)
                 controller.switchToSpace(original)
                 for space in controller.workspace.spaces where !before.contains(space.id) {
                     try? controller.workspace.deleteSpace(space.id)
@@ -44,16 +44,23 @@ extension AgentPaneE2ETests {
         let (controller, window) = try paneWindow()
         frontDoorCleanup(controller)
         let spacesBefore = controller.workspace.spaces.count
+        var made: [UUID] = []
+        addTeardownBlock { MainActor.assumeIsolated { made.forEach { paneRemoveProject(controller, $0) } } }
+        // (PR 3) The sheet isn't shown under tests: it answers with the folders it was opened with.
+        BrowserWindowController.testNewProjectAnswer = { folders in
+            ProjectSheetResult(name: "aere-site", icon: .stamp(.leaf, .moss), folders: folders.map { self.paneFolder($0) }, coordinator: nil)
+        }
+        addTeardownBlock { MainActor.assumeIsolated { BrowserWindowController.testNewProjectAnswer = nil } }
 
         // The + by the Space dots offers it, where Spaces are made.
         controller.showNewMenu()
         let item = try XCTUnwrap(driver.findView(identifier: "aere.menu.newProject", in: window) as? NSButton)
-        BrowserWindowController.testProjectFolderPanelResult = folder
         item.performClick(nil)
-        _ = await waitUntil(timeout: 2) { controller.currentSpace.projectFolder == folder }
-        XCTAssertEqual(controller.workspace.spaces.count, spacesBefore + 1, "a new Space for the folder")
-        XCTAssertEqual(controller.currentSpace.name, "aere-site", "named after the folder")
-        XCTAssertEqual(controller.currentSpace.projectFolder, folder)
+        let project = try XCTUnwrap(controller.openProject)
+        made.append(project.id)
+        XCTAssertEqual(controller.workspace.spaces.count, spacesBefore, "(PR 3) a project is no longer a Space")
+        XCTAssertEqual(project.name, "aere-site")
+        XCTAssertEqual(project.folders, [])
         XCTAssertEqual(controller.projectSide, .agents, "a new project opens on Agents")
         window.layoutIfNeeded()
 
@@ -66,32 +73,26 @@ extension AgentPaneE2ETests {
         XCTAssertNotNil(driver.findView(identifier: "aere.project.empty", in: window))
         XCTAssertTrue(section.inboxButton.isHidden, "nothing needs you: no pill")
         XCTAssertFalse(section.addLeadButton.isHidden, "Add a Lead is a quiet link")
-        let dot = try XCTUnwrap(sidebar.spaceDots.first { $0.entry.id == controller.currentSpace.id })
-        XCTAssertTrue(dot.entry.isProject, "its dot carries the folder mark")
         await paneSnapshot(window, "project-front-door-first-run-light")
         await paneSnapshot(window, "project-front-door-first-run-dark")
 
-        // The same folder again shows the project it already has (no second Space).
-        let project = controller.currentSpace.id
-        controller.switchToSpace(try XCTUnwrap(controller.workspace.spaces.first { $0.id != project }).id)
-        controller.newProjectFromFolder()
-        XCTAssertEqual(controller.workspace.spaces.count, spacesBefore + 1)
-        _ = await waitUntil(timeout: 3) { controller.currentSpaceID == project }
-        XCTAssertEqual(controller.currentSpaceID, project)
+        // A folder dropped on the sidebar makes a project that works in it; the same folder again opens that one.
+        XCTAssertTrue(controller.dropProjectFolder(folder, on: nil))
+        let second = try XCTUnwrap(controller.openProject)
+        made.append(second.id)
+        XCTAssertEqual(second.folders.map(\.url), [folder])
+        controller.openProjectPage(nil)
+        XCTAssertTrue(controller.dropProjectFolder(folder, on: nil))
+        XCTAssertEqual(controller.openProjectID, second.id, "no second project for the same folder")
+        XCTAssertEqual(AereProjects.list(profileID: controller.currentSpace.profileID).filter { $0.name == "aere-site" }.count, 2)
     }
 
     func testTheCommandBarOffersProjectRows() {
-        let one = UUID(), two = UUID()
-        CommandBarSuggestion.projectSpaceIDs = [two]
-        addTeardownBlock { MainActor.assumeIsolated { CommandBarSuggestion.projectSpaceIDs = [] } }
-        let rows = CommandBarSuggestion.suggestions(for: "project", entries: [], spaces: [(one, "Work"), (two, "aere-site")], history: [],
+        let rows = CommandBarSuggestion.suggestions(for: "project", entries: [], spaces: [], history: [],
                                                     searchTemplate: "https://duckduckgo.com/?q=%s",
-                                                    commands: [.newProject, .makeProject])
-        XCTAssertEqual(rows.first?.action, .command(.newProject), "a new project from a folder comes first")
-        XCTAssertTrue(rows.contains { $0.action == .command(.makeProject) })
-        let go = try? XCTUnwrap(rows.first { $0.action == .switchSpace(two) })
-        XCTAssertEqual(go?.subtitle, "Go to project")
-        XCTAssertFalse(rows.contains { $0.action == .switchSpace(one) }, "only projects for \"project\"")
+                                                    commands: [.newProject])
+        XCTAssertEqual(rows.first?.action, .command(.newProject), "New project comes first")
+        XCTAssertEqual(AppCommand.newProject.title, "New Project")
 
         // "@claude …" outside a project also offers to start a project for the task.
         let agent = AgentThreadCommand.rows(for: "@claude fix the hero on mobile", inProject: false) ?? []
@@ -101,12 +102,18 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(AgentThreadCommand.rows(for: "@claude fix it", inProject: true)?.count, 1, "not inside a project")
     }
 
-    func testAFolderDroppedOnASpaceDotMakesThatSpaceAProject() async throws {
+    func testAFolderDroppedOnTheSidebarMakesAProject() async throws {
         _ = paneRig()
         let folder = try makePlainFolder("dropped-site")
         let (controller, window) = try paneWindow()
         frontDoorCleanup(controller)
         let space = controller.currentSpace
+        var made: [UUID] = []
+        addTeardownBlock { MainActor.assumeIsolated { made.forEach { paneRemoveProject(controller, $0) } } }
+        BrowserWindowController.testNewProjectAnswer = { folders in
+            ProjectSheetResult(name: "dropped", icon: .stamp(.star, .ink), folders: folders.map { self.paneFolder($0) }, coordinator: nil)
+        }
+        addTeardownBlock { MainActor.assumeIsolated { BrowserWindowController.testNewProjectAnswer = nil } }
         // A dropped folder that isn't a folder (an app) or two folders are not offered.
         let board = NSPasteboard(name: .init("aere.test.\(UUID().uuidString)"))
         board.clearContents()
@@ -116,27 +123,19 @@ extension AgentPaneE2ETests {
         board.writeObjects([folder as NSURL, folder.deletingLastPathComponent() as NSURL])
         XCTAssertNil(SidebarView.projectFolder(in: board))
 
-        XCTAssertTrue(controller.dropProjectFolder(folder, on: space.id))
-        XCTAssertEqual(space.projectFolder, folder, "the dot's Space became the project")
-        window.layoutIfNeeded()
-        // Dropped anywhere else (or on a project's dot): a new project Space.
-        let other = try makePlainFolder("other-site")
         let count = controller.workspace.spaces.count
-        XCTAssertTrue(controller.dropProjectFolder(other, on: space.id))
-        XCTAssertEqual(controller.workspace.spaces.count, count + 1)
-        XCTAssertEqual(controller.currentSpace.projectFolder, other)
+        XCTAssertTrue(controller.dropProjectFolder(folder, on: space.id))
+        let project = try XCTUnwrap(controller.openProject)
+        made.append(project.id)
+        XCTAssertEqual(project.folders.map(\.url), [folder])
+        XCTAssertEqual(controller.workspace.spaces.count, count, "no new Space")
+        window.layoutIfNeeded()
         // (Play-test) A folder that already has its project: the hint says so, and the drop goes there (no second one).
-        XCTAssertEqual(controller.rootView.sidebar.projectSpaceName(folder, nil), space.name)
+        XCTAssertEqual(controller.rootView.sidebar.projectSpaceName(folder, nil), "dropped")
         XCTAssertNil(controller.rootView.sidebar.projectSpaceName(try makePlainFolder("fresh-site"), nil))
-        let spaces = controller.workspace.spaces.count
+        controller.openProjectPage(nil)
         XCTAssertTrue(controller.dropProjectFolder(folder, on: nil))
-        XCTAssertEqual(controller.workspace.spaces.count, spaces, "no second project for the same folder")
-        XCTAssertEqual(controller.currentSpace.id, space.id, "the drop went to the folder's project")
-        // Making another Space that folder's project is refused too.
-        let plain = try controller.workspace.createSpace(name: controller.workspace.uniqueSpaceName("Plain"), theme: .paper,
-                                                         profileID: space.profileID)
-        controller.makeProject(plain.id, folder: folder)
-        XCTAssertNil(plain.projectFolder)
+        XCTAssertEqual(controller.openProjectID, project.id, "the drop went to the folder's project")
     }
 
     /// (Play-test) A fresh `git init` (no commits) has nothing to copy: its threads work in the folder itself. A project
@@ -163,11 +162,11 @@ extension AgentPaneE2ETests {
         frontDoorCleanup(controller)
         let space = controller.currentSpace
         _ = controller.openTab(url: nil)  // a tab of its own
-        controller.makeProject(space.id, folder: try makePlainFolder("tabs-site"))
+        paneMakeProject(controller, space.id, folder: try makePlainFolder("tabs-site"))
         XCTAssertEqual(controller.projectSide, .tabs, "its tabs stay in front")
         let empty = try controller.workspace.createSpace(name: controller.workspace.uniqueSpaceName("Empty"), theme: .paper,
                                                          profileID: space.profileID)
-        controller.makeProject(empty.id, folder: try makePlainFolder("empty-site"))
+        paneMakeProject(controller, empty.id, folder: try makePlainFolder("empty-site"))
         XCTAssertEqual(ProjectSides.side(of: empty.id), .agents, "nothing to hide: Agents first")
 
         controller.agentTabsFolderExpanded = true
@@ -186,7 +185,7 @@ extension AgentPaneE2ETests {
         frontDoorCleanup(controller)
         let mine = try await openTabAndWait(fixtureURL("/pane/page"))
         let space = controller.currentSpace
-        controller.makeProject(space.id, folder: folder)
+        paneMakeProject(controller, space.id, folder: folder)
         // A Space with tabs keeps its Tabs side when it becomes a project: the switch brings Agents in front (at once).
         XCTAssertEqual(controller.projectSide, .tabs)
         controller.setProjectSide(.agents)
@@ -213,8 +212,10 @@ extension AgentPaneE2ETests {
         controller.setProjectSide(.tabs)
         let plain = try controller.workspace.createSpace(name: "Plain flip", theme: .blue)
         controller.switchToSpace(plain.id)
-        XCTAssertNil(controller.projectSide, "an ordinary Space has no sides")
-        controller.flipProjectSide()  // says what ⌘J is for; nothing else
+        // (PR 3) Every Space has both sides; each remembers its own.
+        XCTAssertEqual(controller.projectSide, .tabs, "an ordinary Space starts on its tabs")
+        controller.flipProjectSide()
+        XCTAssertEqual(controller.projectSide, .agents)
         controller.switchToSpace(space.id)
         XCTAssertEqual(controller.projectSide, .tabs, "remembered per Space")
 
@@ -230,7 +231,7 @@ extension AgentPaneE2ETests {
         let (controller, window) = try paneWindow()
         frontDoorCleanup(controller)
         let space = controller.currentSpace
-        controller.makeProject(space.id, folder: folder)
+        paneMakeProject(controller, space.id, folder: folder)
         ProjectSides.set(.agents, for: space.id)  // (a Space with tabs keeps its Tabs side when it becomes a project)
         _ = try await paneOpenChat(rig, in: controller, window: window)
         let panes = controller.agentPaneController
@@ -286,7 +287,7 @@ extension AgentPaneE2ETests {
         let (controller, window) = try paneWindow()
         frontDoorCleanup(controller)
         let space = controller.currentSpace
-        controller.makeProject(space.id, folder: folder)
+        paneMakeProject(controller, space.id, folder: folder)
         ProjectSides.set(.agents, for: space.id)  // (a Space with tabs keeps its Tabs side when it becomes a project)
         _ = try await paneOpenChat(rig, in: controller, window: window)
         let panes = controller.agentPaneController

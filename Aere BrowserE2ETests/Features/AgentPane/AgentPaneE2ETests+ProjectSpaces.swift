@@ -12,26 +12,18 @@ import XCTest
 extension AgentPaneE2ETests {
     // MARK: Making a project
 
-    func testASpaceBecomesAProjectAndItsThreadsShowInTheSidebar() async throws {
+    func testANewProjectListsItsThreadsOnTheAgentsSide() async throws {
         let rig = paneRig()
         addTeardownBlock { MainActor.assumeIsolated { ProjectSpaces.resetForTests() } }
         let folder = try makePlainFolder("notes-site")
         let (controller, window) = try paneWindow()
         let space = controller.currentSpace
-        addTeardownBlock { MainActor.assumeIsolated { controller.workspace.setProjectFolder(space.id, folder: nil) } }
-
-        // The Space's menu makes it a project (the folder panel answers with `folder` under tests).
-        BrowserWindowController.testProjectFolderPanelResult = folder
-        addTeardownBlock { MainActor.assumeIsolated { BrowserWindowController.testProjectFolderPanelResult = nil } }
-        let menu = try XCTUnwrap(controller.menu(for: .space(space.id)))
-        let make = try XCTUnwrap(menu.item(withIdentifier: "aere.menu.makeProject"))
-        menu.performActionForItem(at: menu.index(of: make))
-        XCTAssertEqual(space.projectFolder, folder)
-        ProjectSides.set(.agents, for: space.id)  // (a Space with tabs keeps its Tabs side when it becomes a project)
+        paneMakeProject(controller, space.id, folder: folder)
         window.layoutIfNeeded()
         let section = controller.rootView.sidebar.projectSection
-        XCTAssertFalse(section.isHidden, "a project Space shows its project section")
+        XCTAssertFalse(section.isHidden, "the Agents side shows the projects")
         XCTAssertEqual(section.model?.name, "notes-site")
+        XCTAssertEqual(section.openProjectRow?.title, "notes-site")
         XCTAssertNotNil(driver.findView(identifier: "aere.project.empty", in: window), "no threads yet: a plain line says how to start one")
 
         // A chat started here is a thread of the project, working right in the (plain) folder.
@@ -58,17 +50,15 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 3) { controller.agentPaneController.isOpen }
         XCTAssertTrue(controller.agentPaneController.chat === chat)
 
-        // The project is remembered (schema v30).
+        // The project is remembered (schema v31).
         let store = try XCTUnwrap(controller.workspace.store)
-        let stored = await store.spaceProjectFolders()
-        XCTAssertEqual(stored[space.id], folder.path)
+        let stored = await store.projects()
+        XCTAssertEqual(stored.first { $0.id == space.id }?.name, "notes-site")
 
-        // "Stop Being a Project": the section goes; the thread stays a chat of the window.
-        let again = try XCTUnwrap(controller.menu(for: .space(space.id)))
-        let stop = try XCTUnwrap(again.item(withIdentifier: "aere.menu.stopProject"))
-        again.performActionForItem(at: again.index(of: stop))
-        _ = await waitUntil(timeout: 2) { section.isHidden }
-        XCTAssertTrue(section.isHidden)
+        // Archived: the project leaves the list; the thread stays a chat of the window.
+        controller.archiveProject(space.id)
+        _ = await waitUntil(timeout: 2) { section.model?.projects.contains { $0.id == space.id } == false }
+        XCTAssertNil(controller.openProject)
         XCTAssertEqual(controller.agentPaneController.chats.count, 1)
     }
 
@@ -84,7 +74,7 @@ extension AgentPaneE2ETests {
         let plain = try controller.workspace.createSpace(name: "Plain", theme: .blue)
         addTeardownBlock {
             MainActor.assumeIsolated {
-                controller.workspace.setProjectFolder(projectSpace.id, folder: nil)
+                paneRemoveProject(controller, projectSpace.id)
                 controller.switchToSpace(projectSpace.id)
                 try? controller.workspace.deleteSpace(plain.id)
             }
@@ -93,7 +83,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(panePressShortcut(in: window))
         _ = try paneView(controller)
 
-        controller.makeProject(projectSpace.id, folder: first)
+        paneMakeProject(controller, projectSpace.id, folder: first)
         ProjectSides.set(.agents, for: projectSpace.id)  // (a Space with tabs keeps its Tabs side when it becomes a project)
         _ = await waitUntil(timeout: 3) { panes.nextWorkplace.folder == first }
         XCTAssertEqual(panes.nextWorkplace.folder, first, "the open picker shows the new project's folder")
@@ -106,7 +96,7 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 3) { panes.nextWorkplace.folder == first }
         XCTAssertEqual(panes.nextWorkplace.folder, first, "back in the project Space")
 
-        controller.makeProject(projectSpace.id, folder: second)
+        paneMakeProject(controller, projectSpace.id, folder: second)
         ProjectSides.set(.agents, for: projectSpace.id)  // (a Space with tabs keeps its Tabs side when it becomes a project)
         _ = await waitUntil(timeout: 3) { panes.nextWorkplace.folder == second }
         XCTAssertEqual(panes.nextWorkplace.folder, second, "a changed project folder shows at once")
@@ -124,9 +114,9 @@ extension AgentPaneE2ETests {
         }
         let (controller, window) = try paneWindow()
         let space = controller.currentSpace
-        controller.makeProject(space.id, folder: project)
+        paneMakeProject(controller, space.id, folder: project)
         ProjectSides.set(.agents, for: space.id)  // (a Space with tabs keeps its Tabs side when it becomes a project)
-        addTeardownBlock { MainActor.assumeIsolated { controller.workspace.setProjectFolder(space.id, folder: nil) } }
+        addTeardownBlock { MainActor.assumeIsolated { paneRemoveProject(controller, space.id) } }
         XCTAssertTrue(panePressShortcut(in: window))
         let panes = controller.agentPaneController
         let pane = try paneView(controller)
@@ -162,9 +152,9 @@ extension AgentPaneE2ETests {
         let folder = try makePlainFolder("inbox-site")
         let (controller, window) = try paneWindow()
         let space = controller.currentSpace
-        controller.makeProject(space.id, folder: folder)
+        paneMakeProject(controller, space.id, folder: folder)
         ProjectSides.set(.agents, for: space.id)  // (a Space with tabs keeps its Tabs side when it becomes a project)
-        addTeardownBlock { MainActor.assumeIsolated { controller.workspace.setProjectFolder(space.id, folder: nil) } }
+        addTeardownBlock { MainActor.assumeIsolated { paneRemoveProject(controller, space.id) } }
         let panes = controller.agentPaneController
         _ = try await paneOpenChat(rig, in: controller, window: window)
         let asking = try XCTUnwrap(panes.chat)
@@ -208,7 +198,7 @@ extension AgentPaneE2ETests {
         ProjectSpaces.setMuted(space.id, true)
         if let session = asking.openSessionID { XCTAssertTrue(AgentAttentionSignals.isMuted(session)) }
         let muteItem = controller.projectInboxMenu(for: space.id).item(withIdentifier: "aere.menu.muteProject")
-        XCTAssertEqual(muteItem?.title, "Unmute This Project")
+        XCTAssertEqual(muteItem?.title, "Unmute this project")
     }
 
     /// (#1960, beta 25) A new project (with a Lead, no threads) showed a grey "Needs you" pill whose menu only said
@@ -220,18 +210,14 @@ extension AgentPaneE2ETests {
         let folder = try makePlainFolder("pill-site")
         let (controller, window) = try paneWindow()
         let space = controller.currentSpace
-        addTeardownBlock { MainActor.assumeIsolated { controller.workspace.setProjectFolder(space.id, folder: nil) } }
-        BrowserWindowController.testProjectFolderPanelResult = folder
-        addTeardownBlock { MainActor.assumeIsolated { BrowserWindowController.testProjectFolderPanelResult = nil } }
-        let make = try XCTUnwrap(controller.menu(for: .space(space.id)))
-        make.performActionForItem(at: make.index(of: try XCTUnwrap(make.item(withIdentifier: "aere.menu.makeProject"))))
+        paneMakeProject(controller, space.id, folder: folder)
         window.layoutIfNeeded()
         let section = controller.rootView.sidebar.projectSection
         let pill = section.inboxButton
         XCTAssertFalse(section.isHidden)
         XCTAssertEqual(section.model?.inboxCount, 0)
         XCTAssertTrue(pill.isHiddenOrHasHiddenAncestor, "a new project: nothing needs you, no pill")
-        let nameWidth = try XCTUnwrap(driver.findView(identifier: "aere.project.name", in: window)).frame.width
+        let folderWidth = try XCTUnwrap(driver.findView(identifier: "aere.project.folder", in: window)).frame.width
         await paneSnapshot(window, "project-space-no-pill-light")
 
         // A Lead with no threads, idle, doesn't need you.
@@ -245,14 +231,14 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(pill.isHiddenOrHasHiddenAncestor, "a Lead with no threads isn't something that needs you")
         let quietHeight = section.preferredHeight
 
-        // Mute is in the Space's menu while there's no pill.
-        let spaceMenu = try XCTUnwrap(controller.menu(for: .space(space.id)))
+        // (PR 3) Mute is in the project's ··· menu while there's no pill.
+        let spaceMenu = try XCTUnwrap(controller.projectMenu(space.id))
         let mute = try XCTUnwrap(spaceMenu.item(withIdentifier: "aere.menu.muteProject"))
-        XCTAssertEqual(mute.title, "Mute This Project")
+        XCTAssertEqual(mute.title, "Mute this project (no notifications)")
         spaceMenu.performActionForItem(at: spaceMenu.index(of: mute))
         XCTAssertTrue(ProjectSpaces.isMuted(space.id))
-        let unmute = try XCTUnwrap(controller.menu(for: .space(space.id))?.item(withIdentifier: "aere.menu.muteProject"))
-        XCTAssertEqual(unmute.title, "Unmute This Project")
+        let unmute = try XCTUnwrap(controller.projectMenu(space.id)?.item(withIdentifier: "aere.menu.muteProject"))
+        XCTAssertEqual(unmute.title, "Unmute this project")
         ProjectSpaces.setMuted(space.id, false)
 
         // A permission question (here the Lead's own): "Needs you · 1" appears, red.
@@ -268,7 +254,7 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(pill.faceSwatch, .accent)
         XCTAssertEqual(shown.accessibilityValue() as? String, "1")
         XCTAssertEqual(section.preferredHeight, quietHeight, "the pill sits in the header: nothing below moves")
-        XCTAssertLessThan(try XCTUnwrap(driver.findView(identifier: "aere.project.name", in: window)).frame.width, nameWidth)
+        XCTAssertLessThan(try XCTUnwrap(driver.findView(identifier: "aere.project.folder", in: window)).frame.width, folderWidth)
         await paneSnapshot(window, "project-space-needs-you-pill-light")
         await paneSnapshot(window, "project-space-needs-you-pill-dark")
 
@@ -405,9 +391,9 @@ extension AgentPaneE2ETests {
         let folder = try makePlainFolder("cli-tool")
         let (controller, _) = try paneWindow()
         let space = controller.currentSpace
-        controller.makeProject(space.id, folder: folder)
+        paneMakeProject(controller, space.id, folder: folder)
         ProjectSides.set(.agents, for: space.id)  // (a Space with tabs keeps its Tabs side when it becomes a project)
-        addTeardownBlock { MainActor.assumeIsolated { controller.workspace.setProjectFolder(space.id, folder: nil) } }
+        addTeardownBlock { MainActor.assumeIsolated { paneRemoveProject(controller, space.id) } }
         controller.startAgentThread(.claude, task: "add a --version flag")
         let panes = controller.agentPaneController
         let started = await waitUntil(timeout: 8) { rig.launcher.clients.last?.prompts.count == 1 }
@@ -428,9 +414,9 @@ extension AgentPaneE2ETests {
         try git(["init", "-q", "-b", "main"], in: folder)
         let (controller, _) = try paneWindow()
         let space = controller.currentSpace
-        controller.makeProject(space.id, folder: folder)
+        paneMakeProject(controller, space.id, folder: folder)
         ProjectSides.set(.agents, for: space.id)
-        addTeardownBlock { MainActor.assumeIsolated { controller.workspace.setProjectFolder(space.id, folder: nil) } }
+        addTeardownBlock { MainActor.assumeIsolated { paneRemoveProject(controller, space.id) } }
         controller.startAgentThread(.claude, task: "add a readme")
         let started = await waitUntil(timeout: 8) { rig.launcher.clients.last?.prompts.count == 1 }
         XCTAssertTrue(started)

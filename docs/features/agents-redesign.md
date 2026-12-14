@@ -323,3 +323,129 @@ The agent is a chip in the composer, not a first step. There is no chooser scree
 - Opening the pane starts an agent process (and, in own-copy mode, a git worktree) before anything is typed. Both go
   away with the empty chat.
 - Not play-tested in the real app yet (screen access pending): see the PR 2 report for what to try by hand.
+
+## PR 3: Projects as labels
+
+Projects stop being Spaces. A project is a label of a profile, like Claude Projects: a name, an icon, the folders
+agents may work in, and a coordinator agent. Every Space shows the same projects on its Agents side.
+
+### The project
+
+- `AereProject` (`Agents/Projects/AereProjects.swift`): id, name, icon, folders, coordinator, archived, "show threads
+  that finished". Stored in AereStore's `projects` table (schema v31, `AereStore+Projects.swift`), per profile.
+- Icon: one of 12 hand-drawn stamps (star, rocket, leaf, bolt, heart, flag, book, pencil, flask, globe, moon, spiral)
+  in one of 6 inks (red, blue, moss, ochre, plum, ink), stuck on a little crooked like a sticker; or any picture
+  dropped in (kept as a PNG of at most 128 pt). `ProjectStamps.swift` draws them, light and dark.
+- Folders: a path and a mode. Git folders default to "Each thread gets its own copy" (or "Work right in it"); plain
+  folders always work right in them. No folders is fine: threads share an empty scratch folder for the project
+  (next to the copies folder, `scratch/<name>-<id>`).
+- Coordinator: the agent the Lead uses; defaults to the agent used last. Threads can use any agent. PR 4 turns the
+  project page into the coordinator's chat.
+
+### The Agents side
+
+Every Space has the Tabs | Agents switch (⌘J flips it). The Agents side lists:
+
+- "+ New chat ⌘N": a chat outside projects.
+- PROJECTS with +: each project's stamp and name, and a red count while a thread needs the person. The open project
+  shows its ··· menu and, under its row, what the old project section showed: its folders, "Needs you · N", + (a new
+  thread), the Lead, the threads with their tabs, the first-run card, and finished threads when asked for.
+  "Archived · N" at the end brings archived projects back.
+- CHATS: chats outside projects (open ones, then recent ones), with the agent's logo, title and how long ago.
+
+Clicking a project opens its page: the chat box (placeholder "…for <project>"), with folder and copy chips when the
+project has one folder, and "Recent in <project>". Clicking the open project again goes back to plain chats. The
+project a Space has open is remembered per Space (`aere.projects.openIn`).
+
+### New project
+
+From + by Projects, the Command Bar ("New Project"), File ▸ New Project…, the + menu by the Space dots, or folders
+dropped on the sidebar (a folder that already has its project opens that project). The sheet
+(`ProjectSheet.swift`): "New project", "A name, an icon, and the folders agents may work in.", the name, the 12
+stamps and 6 colours ("or drop in any picture"), "Folders agents can work in" with + Add folder (each row: name,
+parent path · git / plain folder, the mode menu, ×), the note about scratch folders, the coordinator menu ("The one
+you used last. Threads can use any agent."), Cancel and Create project. Only the name is required.
+
+The ··· menu: Rename and change icon…, Folders… (both open the same sheet, editing), Change coordinator agent…,
+Show threads that finished, Mute this project, Archive project.
+
+### Several folders
+
+A thread of a project with two or more folders gets a **workbench**: `<copies>/workbench/<project>/<thread>/`, with a
+git worktree for each own-copy folder and a link for each work-in-it folder. The agent works in the workbench.
+Agents that advertise ACP `sessionCapabilities.additionalDirectories` also get the real folders (the copies and
+the linked folders) in `session/new` and `session/load`; others, Codex included, just get the workbench. Nothing
+else about how an agent runs changes. Closing the thread removes the workbench (asking first if a copy has
+uncommitted changes); the launch sweep removes workbenches left behind, the way it removes copies, and only ever
+removes the links, never the folders they point at.
+
+### Moving project Spaces over
+
+At launch, once per store: every Space with a folder (schema v30 `spaces.project_folder`) becomes a project with
+the Space's name, its folder (own copy for a git project, as before), a star stamp in the Space's colour, and the
+Lead's agent (or the one used last) as coordinator. The project keeps the Space's id, so threads, reports, muting
+and the Lead carry over. The Space stays an ordinary Space and opens its Agents side on the project. The folder is
+cleared only after the project is saved, so running it again changes nothing.
+
+Removed: "Make This a Project…" and "Stop Being a Project". "New Project from a Folder…" is now "New Project…".
+
+### Ids
+
+`aere.agents.newChat`, `aere.agents.newProject`, `aere.agents.project.<n>`, `aere.project.menu` (···),
+`aere.agents.archived`, `aere.agents.chat.<n>`, `aere.agents.finished.<n>`; menu items `aere.menu.project.rename`,
+`.folders`, `.coordinator(.<agent>)`, `.showFinished`, `.archive`, `.unarchive.<id>`, `aere.menu.muteProject`; the
+sheet `aere.projectSheet` with `.name`, `.stamp.<shape>`, `.color.<colour>`, `.picture`, `.addFolder`,
+`.folder.<n>(.mode/.remove)`, `.coordinator`, `.cancel`, `.create`.
+
+### Tests
+
+`AgentPaneE2ETests+Projects.swift`: a project with a name only (scratch folder), with two folders and a picture
+(saved and read back), the ··· menu (rename, folders, coordinator, finished threads, archive and back), project
+Spaces moved over once (run twice), a two-folder thread's workbench (worktree and link; removed on close), the sweep
+removing a workbench (and only the link), `additionalDirectories` only for a fake ACP agent that advertises it, and
+the Agents side with Projects and Chats in an ordinary Space (⌘J there). The older project tests now make
+projects with `paneMakeProject` (the project takes the Space's id, as a moved-over one does).
+
+### Screenshots
+
+`docs/screenshots/agents-redesign/pr3/`: the Agents side with a two-folder project's thread, the New project sheet
+(empty, and with two folders and a picture), and the project page with its ··· button, light and dark. The ··· menu
+itself is a system menu and is not captured offscreen; its items are listed above.
+
+### Review fixes (own review)
+
+- A workbench of own copies only is reported removed (removing the last copy had already taken the empty folder).
+- The launch sweep never follows a link, checks again that no chat works in a workbench right before removing its
+  copies and links, and removes a workbench's links only when the workbench itself goes (a kept one still reaches
+  its folders).
+- A project Space whose folder is missing at move-over time keeps the own-copy default.
+- Scratch folders are named by the project's id, so renaming keeps them.
+- `start_thread` with `workplace: project_folder` works right in every folder of a several-folder project.
+
+### Second review (PR 96)
+
+- Moving project Spaces over clears a Space's folder only once its project's row is read back from the store (a
+  failed save is tried again at the next launch).
+- Projects are loaded once per store by identity; a new store (a relaunch in the same process) starts from its own
+  rows.
+- Saved chats carry their profile: Chats on the Agents side lists only the window profile's (older records, which
+  have none, aren't listed there).
+- The Command Bar lists the profile's projects again ("Open project", with the stamp): by name, and all of them for
+  "project".
+- Workbenches: a folder meant to get its own copy that can't (no longer git, no commits) is linked and the chat says
+  so; a folder inside a bigger git project gets a copy of the whole project, the agent is told the folder inside it
+  (and the chat says so); entry names never start with "."; empty folders are removed with `rmdir` only.
+- `additionalDirectories` leaves out doubles, the working folder itself and folders that are gone.
+- Whether a project's folder is there is checked off the main thread for the sidebar (a slow or unplugged disk can't
+  stall the window).
+- A dropped picture is read as a 128 px thumbnail off the main thread (files over 64 MB refused); nothing is decoded
+  while dragging over.
+- The launch sweep keeps the workbenches of recent threads; Folders… looks at each folder again (one that became a
+  git project can get its own copy).
+
+### Open
+
+- Downgrading below schema 31 isn't supported: an older Aere would see none of the projects, and moved-over Spaces
+  would no longer be projects there.
+- Projects of a deleted profile stay in memory until the next launch (they're never listed; the store drops them).
+- Not play-tested in the real app yet.
