@@ -430,7 +430,7 @@ final class SectionHeaderView: NSView {
 // MARK: - New Tab row
 
 final class NewTabRowButton: NSButton {
-    private var isHovering = false { didSet { needsDisplay = true } }
+    private var isHovering = false { didSet { if isHovering != oldValue { needsDisplay = true } } }
     private var trackingArea: NSTrackingArea?
 
     override init(frame frameRect: NSRect) {

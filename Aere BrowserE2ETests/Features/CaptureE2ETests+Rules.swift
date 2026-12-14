@@ -10,7 +10,7 @@ import XCTest
 /// Scenarios merged out of `CaptureRulesE2ETests` (see the test list in `CaptureE2ETests.swift`).
 @MainActor
 extension CaptureE2ETests {
-    func partAnEaselOrANoteHasNothingToCaptureAndAPeekOverItDoes() async throws {
+    func partAnEaselOrANoteHasNoPageButARegionOfTheWindowCanStillBeCaptured() async throws {
         let window = relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
         let browser = try browser
         _ = try await openTabAndWait(fixtureURL("/capture/blocks"))
@@ -18,27 +18,48 @@ extension CaptureE2ETests {
         window.layoutIfNeeded()
         let easelID = try XCTUnwrap(browser.selectedEaselID)
 
+        // (2026-12-14) No page: Capture Whole Page is quiet, the region commands are offered and work on the window.
         let beeps = AereSound.silencedBeeps
         let offered = Set(browser.availableCommands)
-        for command in [AppCommand.captureRegion, .captureWholePage, .captureToClipboard, .captureToEasel] {
-            XCTAssertFalse(offered.contains(command), "\(command.title) isn't offered with a Sketchbook selected")
-            let before = browser.ignoredPageRequests
-            browser.run(command)
-            XCTAssertEqual(browser.ignoredPageRequests, before + 1, "\(command.title) did nothing")
+        XCTAssertFalse(offered.contains(.captureWholePage), "Capture Whole Page isn't offered with a Sketchbook selected")
+        var before = browser.ignoredPageRequests
+        browser.run(.captureWholePage)
+        XCTAssertEqual(browser.ignoredPageRequests, before + 1, "Capture Whole Page did nothing")
+        for command in [AppCommand.captureRegion, .captureToClipboard, .captureToEasel] {
+            XCTAssertTrue(offered.contains(command), "\(command.title) is offered on a Sketchbook")
         }
-        let before = browser.ignoredPageRequests
+        before = browser.ignoredPageRequests
         XCTAssertTrue(pressCaptureShortcut(in: window))
-        XCTAssertEqual(browser.ignoredPageRequests, before + 1, "⇧⌘2 did nothing on a Sketchbook")
-        XCTAssertNil(browser.capture.overlay)
-        XCTAssertNil(browser.capture.card)
-        XCTAssertFalse(browser.capture.isRunning)
-        XCTAssertEqual(AereSound.silencedBeeps, beeps, "Quiet: no beep")
+        let up = await waitForPicker(in: browser)
+        XCTAssertTrue(up, "⇧⌘2 opens the picker over a Sketchbook")
+        XCTAssertEqual(browser.ignoredPageRequests, before, "⇧⌘2 isn't ignored on a Sketchbook")
+        let overlay = try XCTUnwrap(browser.capture.overlay)
+        XCTAssertTrue(overlay.pageless, "Over the window alone")
+        XCTAssertTrue(browser.capture.isPageless)
+        XCTAssertEqual(AereSound.silencedBeeps, beeps, "No beep")
         XCTAssertEqual(PageMenuModel.shared.pageActionsEnabled, false)
-        for title in captureTitles where menuItem(title) != nil || NSApp.mainMenu == nil {
-            XCTAssertEqual(PageMenuModel.shared.menuItemIsEnabled(title), false, "\"\(title)\" is disabled on a Sketchbook")
+        if NSApp.mainMenu != nil {
+            XCTAssertEqual(PageMenuModel.shared.menuItemIsEnabled("Capture Whole Page"), false, "Capture Whole Page is disabled")
+            if let enabled = PageMenuModel.shared.menuItemIsEnabled("Capture Region") { XCTAssertTrue(enabled, "Capture Region stays enabled") }
         }
+        // Over the Sketchbook itself: a part of the window, and a drag captures the window as it is.
+        let root = browser.rootView
+        let content = root.container.convert(root.container.bounds, to: root)
+        overlay.hover(at: overlay.convert(NSPoint(x: content.midX, y: content.midY), from: root))
+        XCTAssertEqual(overlay.snapped?.isWindow, true, "Only the window's own parts (got \(String(describing: overlay.snapped?.label)))")
+        let finished = browser.capture.finishedCount
+        let from = root.convert(NSPoint(x: content.midX - 80, y: content.midY - 60), to: nil)
+        let to = root.convert(NSPoint(x: content.midX + 80, y: content.midY + 60), to: nil)
+        driver.dragPath(from: from, to: to, steps: 6, in: window)
+        let outcome = await waitForCaptureOutcome(after: finished, in: browser)
+        guard case .captured(let width, _, .region)? = outcome else { return XCTFail("Outcome \(String(describing: outcome))") }
+        XCTAssertEqual(Double(width), 160 * window.backingScaleFactor, accuracy: 3, "The dragged area")
+        XCTAssertEqual(browser.capture.picture?.title, "Aere window")
+        XCTAssertNil(browser.capture.picture?.sourceURL, "No page address for a picture of the window")
+        XCTAssertEqual(browser.selectedEaselID, easelID, "Still on the Sketchbook")
+        browser.dismissCaptureCard()
 
-        // A Peek on top of the Easel is a page again.
+        // A Peek on top of the Easel is a page again: the picker is over its page.
         browser.showPeek(fixtureURL("/capture/blocks?t=Over+The+Sketchbook"))
         let opened = await waitUntil { browser.peek != nil }
         XCTAssertTrue(opened)
@@ -47,10 +68,11 @@ extension CaptureE2ETests {
         XCTAssertTrue(loaded)
         XCTAssertEqual(browser.selectedEaselID, easelID)
         XCTAssertTrue(PageMenuModel.shared.pageActionsEnabled)
-        XCTAssertTrue(Set(browser.availableCommands).contains(.captureRegion))
+        XCTAssertTrue(Set(browser.availableCommands).contains(.captureWholePage))
         pressCaptureShortcut(in: window)
-        let up = await waitForPicker(in: browser)
-        XCTAssertTrue(up, "The picker opens over the Fold on a Sketchbook")
+        let peekUp = await waitForPicker(in: browser)
+        XCTAssertTrue(peekUp, "The picker opens over the Peek on a Sketchbook")
+        XCTAssertEqual(browser.capture.overlay?.pageless, false, "Over the Peek's page")
         XCTAssertNotNil(browser.cancelCapture() ? true : nil)
     }
 

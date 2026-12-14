@@ -39,8 +39,12 @@ final class CaptureOverlayView: ScribbleDrawnView {
     /// The hint at the bottom of the page.
     static let hint = "Click to capture the outlined part  ·  Drag to pick any area  ·  ↑ ↓ bigger or smaller, up to the whole window"
 
-    /// The page's rectangle in this view's coordinates (nil: the page went away; the overlay cancels itself).
+    /// The page's rectangle in this view's coordinates (nil: the page went away; the overlay cancels itself). With no
+    /// page (`pageless`) it is the whole window.
     var target: () -> NSRect? = { nil }
+    /// No page in front (the agent chat, a Sketchbook, a note, the start page): everything under the veil is a part of
+    /// the window, and every pick and drag is of the window as it is on screen.
+    var pageless = false
     /// A drag finished: the rectangle in web view points.
     var onComplete: ((CGRect) -> Void)?
     /// A part of the page was picked (a click, Return or Space on an outlined part).
@@ -85,6 +89,8 @@ final class CaptureOverlayView: ScribbleDrawnView {
     /// Where the page was (this view's coordinates) when `snapChain` was measured: the window's parts are kept
     /// relative to it, so a page that moves (the sidebar collapsing, the window resizing) makes them stale.
     private var chainOrigin: CGPoint?
+    /// The window's size when `snapChain` was measured (a picker over the window alone).
+    private var chainSize: CGSize?
     /// A click is waiting for the parts under it before it captures.
     private(set) var isResolvingClick = false
     /// Queries asked of the page (tests).
@@ -140,8 +146,35 @@ final class CaptureOverlayView: ScribbleDrawnView {
         }
     }
 
-    /// Whether the outline on screen is of a part of the window (it then moves to another window part at once).
-    private var shownIsWindow = false
+    /// Tooltips taken off the window's views while a picker is up (they showed over the veil, and showing one sent
+    /// every tracking area "exited" and back), to give back when it ends.
+    private static let quietedToolTips = NSMapTable<NSView, NSString>.weakToStrongObjects()
+
+    /// Takes the tooltips off the views under `root` (`quiet`), or gives them back.
+    static func quietToolTips(in root: NSView, _ quiet: Bool) {
+        if quiet {
+            func walk(_ view: NSView) {
+                // A hidden view shows no tooltip, and one taken off and given back while hidden never came back once it
+                // showed again (the dev-mode toolbar under a Sketchbook): hidden views are left alone.
+                guard !view.isHidden else { return }
+                if let tip = view.toolTip, !tip.isEmpty, !(view is CaptureOverlayView) {
+                    quietedToolTips.setObject(tip as NSString, forKey: view)
+                    view.toolTip = nil
+                }
+                view.subviews.forEach(walk)
+            }
+            walk(root)
+        } else {
+            // Every view of this window, also one taken out of it meanwhile (a Sketchbook or the chat left the front
+            // and the picker went with it): it may come back.
+            for view in quietedToolTips.keyEnumerator().allObjects.compactMap({ $0 as? NSView })
+            where view.window == nil || view.window === root.window {
+                // A view that set a new tooltip of its own meanwhile keeps it.
+                if view.toolTip == nil, let tip = quietedToolTips.object(forKey: view) { view.toolTip = tip as String }
+                quietedToolTips.removeObject(forKey: view)
+            }
+        }
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -173,6 +206,9 @@ final class CaptureOverlayView: ScribbleDrawnView {
     // MARK: Geometry
 
     private var targetRect: NSRect { target() ?? .zero }
+
+    /// Whether `point` (this view's coordinates) is over the page in front (never without one).
+    private func isOverPage(_ point: NSPoint) -> Bool { !pageless && targetRect.contains(point) }
 
     /// The outline in this view's coordinates.
     private var shownRectInView: NSRect? {
@@ -206,6 +242,10 @@ final class CaptureOverlayView: ScribbleDrawnView {
 
     override func mouseExited(with event: NSEvent) {
         guard !isDragging else { return }
+        // (2026-12-14) AppKit sometimes sends every tracking area of the window "exited" and then "entered" again while
+        // the pointer rests (a tooltip or a view redrawing under the veil): the outline stays while the pointer is still
+        // over the window.
+        if let window, bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)) { return }
         hover(at: nil)
     }
 
@@ -219,7 +259,7 @@ final class CaptureOverlayView: ScribbleDrawnView {
             return
         }
         pointer = relative(point)
-        if targetRect.contains(point) {
+        if isOverPage(point) {
             query(relative(point))
         } else {
             // The window's own parts are measured at once (no page to ask).
@@ -246,7 +286,7 @@ final class CaptureOverlayView: ScribbleDrawnView {
             guard !parts.contains(where: { Self.sameBox($0.frame, frame) }) else { continue }
             parts.append(CaptureSnap(frame: frame, visible: frame, scroll: .zero, isPinned: true, label: part.label, isWindow: true))
         }
-        let overPage = targetRect.contains(viewPoint)
+        let overPage = isOverPage(viewPoint)
         return CaptureSnapChain(parts: parts, startsBare: overPage && page.parts.isEmpty && !parts.isEmpty)
     }
 
@@ -299,8 +339,9 @@ final class CaptureOverlayView: ScribbleDrawnView {
             levelChosen = false
         }
         snapPoint = snapped == nil || scrolled ? nil : point
-        let moved = chainOrigin != targetRect.origin
+        let moved = chainOrigin != targetRect.origin || (pageless && chainSize != bounds.size)
         chainOrigin = targetRect.origin
+        chainSize = bounds.size
         outlineChanged()
         if moved {
             needsLayout = true
@@ -412,7 +453,7 @@ final class CaptureOverlayView: ScribbleDrawnView {
         let picked = selection.integral
         // A drag that starts in the page stays the page's (overshooting its edge is clamped to it, as always); one that
         // starts on the window's own parts is the window's.
-        if let anchor, page.contains(anchor) {
+        if let anchor, !pageless, page.contains(anchor) {
             onComplete?(picked.intersection(page))
         } else {
             // Past the page: the window as it is, chrome and all.
@@ -440,7 +481,7 @@ final class CaptureOverlayView: ScribbleDrawnView {
             return
         }
         let origin = targetRect.origin
-        if !targetRect.contains(NSPoint(x: point.x + origin.x, y: point.y + origin.y)) {
+        if !isOverPage(NSPoint(x: point.x + origin.x, y: point.y + origin.y)) {
             // The window's own parts: measured now.
             dropQueries()
             setChain(windowChain(at: point, page: .empty), at: point)
@@ -541,12 +582,10 @@ final class CaptureOverlayView: ScribbleDrawnView {
         if glide == nil, !selectionView.isHidden, let shownRect, Self.sameBox(shownRect, goal) { return redrawOutline() }
         selectionView.setAccessibilityValue(Self.value(of: goal))
         selectionView.isHidden = false
-        // From one part of the window to another (row to row, row to its section) the outline moves at once: the
-        // window's parts sit edge to edge, so a sweep across the sidebar crosses a new one every frame or two, and a
-        // glide each time kept the outline behind the pointer (and redrawing) all the way.
-        let windowToWindow = shownIsWindow && snapped?.isWindow == true
-        shownIsWindow = snapped?.isWindow == true
-        if let from = shownRect, !Self.sameBox(from, goal), !windowToWindow,
+        // (2026-12-14) The outline glides between the window's parts as it does between a page's: jumping at once from
+        // box to box (28 times a second on a fast sweep over the sidebar) read as choppy even with no frame dropped. A
+        // glide already on its way starts again from where the outline is now, so it never jumps back.
+        if let from = shownRect, !Self.sameBox(from, goal),
            let plan = AereMotion.plan(.captureSnap, window: window), !plan.reduced {
             glide = (from, goal, CACurrentMediaTime(), plan.duration)
             if glideLink == nil {
@@ -590,8 +629,12 @@ final class CaptureOverlayView: ScribbleDrawnView {
             DispatchQueue.main.async { [weak self] in self?.cancel() }
         }
         // The page moved under the window's parts: they are measured again where the pointer is.
-        if let chainOrigin, chainOrigin != targetRect.origin, snapChain.parts.contains(where: \.isWindow), !isDragging {
+        // Over the window alone the "page" is the whole window: a relayout (the sidebar collapsing, a resize) shows as
+        // a new size instead.
+        let relaid = chainOrigin.map { $0 != targetRect.origin } == true || (pageless && chainSize != nil && chainSize != bounds.size)
+        if relaid, snapChain.parts.contains(where: \.isWindow), !isDragging {
             self.chainOrigin = nil
+            chainSize = nil
             snapChain = .empty
             snapLevel = 0
             levelChosen = false
@@ -722,8 +765,16 @@ final class CaptureOverlayView: ScribbleDrawnView {
     /// room). The size is the whole selection's, even where a part runs past the screen.
     private static func sizeTag(for whole: NSRect, visible rect: NSRect, within area: NSRect) -> (text: NSAttributedString, box: NSRect) {
         let text = "\(Int(whole.width.rounded())) × \(Int(whole.height.rounded()))"
-        let string = NSAttributedString(string: text, attributes: sizeTagAttributes)
-        let size = string.size()
+        // (2026-12-14) Measured once per text: this runs on every pointer move (measuring was most of a move's cost).
+        let (string, size): (NSAttributedString, NSSize)
+        if let cached = sizeTagCache[text] {
+            (string, size) = cached
+        } else {
+            let made = NSAttributedString(string: text, attributes: sizeTagAttributes)
+            (string, size) = (made, made.size())
+            if sizeTagCache.count > 400 { sizeTagCache.removeAll(keepingCapacity: true) }
+            sizeTagCache[text] = (string, size)
+        }
         let tag = NSSize(width: ceil(size.width) + 16, height: ceil(size.height) + 8)
         var origin = NSPoint(x: rect.maxX - tag.width, y: rect.maxY + 6)
         if origin.y + tag.height > area.maxY - 2 { origin.y = rect.minY - tag.height - 6 }
@@ -731,6 +782,8 @@ final class CaptureOverlayView: ScribbleDrawnView {
         origin.x = min(max(origin.x, area.minX + 2), area.maxX - tag.width - 2)
         return (string, NSRect(origin: origin, size: tag))
     }
+
+    private static var sizeTagCache: [String: (NSAttributedString, NSSize)] = [:]
 
     private func drawSizeTag(_ ctx: CGContext, _ string: NSAttributedString, in box: NSRect, dark: Bool) {
         let seed = AereTheme.seed(for: "captureSizeLabel")
@@ -754,6 +807,9 @@ extension ScribbleIconButton: CaptureHoverQuieting {}
 extension PinnedHomeButton: CaptureHoverQuieting {}
 extension ProjectThreadRowView: CaptureHoverQuieting {}
 extension ProjectTabRowView: CaptureHoverQuieting {}
+extension AgentPaneChooserCard: CaptureHoverQuieting {}
+extension AgentPaneChatChip: CaptureHoverQuieting {}
+extension AgentPaneLinkButton: CaptureHoverQuieting {}
 
 /// Holds the outline and clips it to the page. Takes no clicks.
 final class CaptureClipView: NSView {

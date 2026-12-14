@@ -46,8 +46,15 @@ final class DevModeActionButton: ScribbleIconButton {
 
     // (#1143) `ScribbleIconButton` already keeps the one hover area (`updateTrackingAreas` → `refreshHoverArea`);
     // a second area here was added again after every resize. The overrides below only note the hover.
-    override func mouseEntered(with event: NSEvent) { super.mouseEntered(with: event); hovering = true }
-    override func mouseExited(with event: NSEvent) { super.mouseExited(with: event); hovering = false }
+    /// (2026-12-14) Like every hover view of the window: no highlight under a capture picker's veil.
+    private var pointerInside = false
+    override func mouseEntered(with event: NSEvent) { super.mouseEntered(with: event); pointerInside = true; refreshOwnHover() }
+    override func mouseExited(with event: NSEvent) { super.mouseExited(with: event); pointerInside = false; refreshOwnHover() }
+    override func refreshHoverForCapture() {
+        super.refreshHoverForCapture()
+        refreshOwnHover()
+    }
+    private func refreshOwnHover() { hovering = pointerInside && !CaptureOverlayView.isPicking(in: window) }
 
     private func glyphPath(in r: CGRect) -> CGPath {
         let path = CGMutablePath()

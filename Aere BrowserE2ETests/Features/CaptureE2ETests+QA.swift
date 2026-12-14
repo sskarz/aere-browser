@@ -352,25 +352,31 @@ extension CaptureE2ETests {
         let window = start()
         let browser = try browser
 
-        // about:blank has no page; a data: page can't be captured; neither opens a picker.
+        // about:blank has no page; a data: page can't be captured. Capture Whole Page refuses both; a region is picked
+        // from the window instead (2026-12-14: capturing a region works everywhere).
         let blank = browser.openTab(url: URL(string: "about:blank")!)
         _ = await waitUntil { !blank.state.isLoading }
-        var finished = browser.capture.finishedCount
         browser.run(.captureRegion)
-        XCTAssertNil(browser.capture.overlay)
-        XCTAssertEqual(browser.capture.lastOutcome, .refused(.noPage))
-        XCTAssertEqual(browser.capture.finishedCount, finished + 1)
-        finished = browser.capture.finishedCount
+        var up = await waitForPicker(in: browser)
+        XCTAssertTrue(up, "about:blank: the picker is over the window")
+        XCTAssertEqual(browser.capture.overlay?.pageless, true)
+        XCTAssertTrue(browser.cancelCapture())
+        var finished = browser.capture.finishedCount
         browser.run(.captureWholePage)
         let blankOutcome = await waitForCaptureOutcome(after: finished, in: browser)
         XCTAssertEqual(blankOutcome, .refused(.noPage))
         XCTAssertFalse(browser.capture.isRunning)
         let dataTab = browser.openTab(url: URL(string: "data:text/html,<title>Data</title><h1>hello</h1>")!)
         _ = await waitForLoad(of: dataTab, title: "Data")
-        finished = browser.capture.finishedCount
         browser.run(.captureRegion)
-        XCTAssertNil(browser.capture.overlay)
-        XCTAssertEqual(browser.capture.lastOutcome, .refused(.unsupportedPage))
+        up = await waitForPicker(in: browser)
+        XCTAssertTrue(up, "A data: page: the picker is over the window")
+        XCTAssertEqual(browser.capture.overlay?.pageless, true)
+        XCTAssertTrue(browser.cancelCapture())
+        finished = browser.capture.finishedCount
+        browser.run(.captureWholePage)
+        let dataOutcome = await waitForCaptureOutcome(after: finished, in: browser)
+        XCTAssertEqual(dataOutcome, .refused(.unsupportedPage))
 
         // A crashed page: refused with the crash message; nothing left running.
         let (crashTab, _) = try await openCapturePage("/capture/blocks?t=Crash")
@@ -380,11 +386,18 @@ extension CaptureE2ETests {
         let crashed = await waitUntil(timeout: 10) { webTab.state.isCrashed }
         XCTAssertTrue(crashed)
         finished = browser.capture.finishedCount
-        browser.run(.captureRegion)
-        XCTAssertNil(browser.capture.overlay)
-        XCTAssertEqual(browser.capture.lastOutcome, .refused(.crashed))
+        browser.run(.captureWholePage)
+        let crashOutcome = await waitForCaptureOutcome(after: finished, in: browser)
+        XCTAssertEqual(crashOutcome, .refused(.crashed))
         XCTAssertFalse(browser.capture.isRunning)
         XCTAssertEqual(browser.rootView.pageNotice.message, CaptureError.crashed.message)
+        // A region of a crashed page's window (its crash notice) can still be picked.
+        browser.run(.captureRegion)
+        up = await waitForPicker(in: browser)
+        XCTAssertTrue(up)
+        XCTAssertEqual(browser.capture.overlay?.pageless, true)
+        XCTAssertTrue(browser.cancelCapture())
+        XCTAssertFalse(browser.capture.isRunning)
         _ = window
     }
 
@@ -838,23 +851,35 @@ extension CaptureE2ETests {
         let noteID = try XCTUnwrap(browser.newNote())
         XCTAssertEqual(browser.selectedNoteID, noteID)
         let beeps = AereSound.silencedBeeps
-        for command in [AppCommand.captureRegion, .captureWholePage, .captureToClipboard, .captureToEasel] {
-            XCTAssertFalse(browser.availableCommands.contains(command), "\(command.title) isn't offered on a note")
-            let before = browser.ignoredPageRequests
+        // (2026-12-14) Capture Whole Page needs a page: quiet on a note.
+        XCTAssertFalse(browser.availableCommands.contains(.captureWholePage), "Capture Whole Page isn't offered on a note")
+        var before = browser.ignoredPageRequests
+        browser.run(.captureWholePage)
+        XCTAssertEqual(browser.ignoredPageRequests, before + 1, "Capture Whole Page")
+        XCTAssertFalse(browser.capture.isRunning)
+        // A region can be captured anywhere: each region route opens the picker over the window, and Esc leaves nothing.
+        for command in [AppCommand.captureRegion, .captureToClipboard, .captureToEasel] {
+            XCTAssertTrue(browser.availableCommands.contains(command), "\(command.title) is offered on a note")
+            before = browser.ignoredPageRequests
             browser.run(command)
-            XCTAssertEqual(browser.ignoredPageRequests, before + 1, command.title)
+            let up = await waitForPicker(in: browser)
+            XCTAssertTrue(up, "\(command.title) opens the picker on a note")
+            XCTAssertEqual(browser.capture.overlay?.pageless, true, command.title)
+            XCTAssertEqual(browser.ignoredPageRequests, before, command.title)
+            XCTAssertTrue(browser.cancelCapture(), command.title)
+            XCTAssertFalse(browser.capture.isRunning, command.title)
         }
-        let before = browser.ignoredPageRequests
         pressCaptureShortcut(in: window)
-        XCTAssertEqual(browser.ignoredPageRequests, before + 1)
+        let up = await waitForPicker(in: browser)
+        XCTAssertTrue(up, "⇧⌘2 opens the picker on a note")
+        XCTAssertTrue(browser.cancelCapture())
         XCTAssertNil(browser.capture.overlay)
         XCTAssertNil(browser.capture.card)
         XCTAssertFalse(browser.capture.isRunning)
+        XCTAssertEqual(browser.selectedNoteID, noteID, "Still on the note")
         XCTAssertEqual(AereSound.silencedBeeps, beeps, "Quiet")
         XCTAssertFalse(PageMenuModel.shared.pageActionsEnabled)
-        for title in ["Capture Region", "Capture Whole Page", "Capture Region to Clipboard", "Capture Region to Sketchbook"] {
-            XCTAssertEqual(PageMenuModel.shared.menuItemIsEnabled(title), false, title)
-        }
+        XCTAssertEqual(PageMenuModel.shared.menuItemIsEnabled("Capture Whole Page"), false, "Capture Whole Page")
         // The Command Bar doesn't list them either.
         browser.showCommandBar(.currentTab)
         browser.commandBar.dismiss()

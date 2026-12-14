@@ -132,8 +132,12 @@ final class AgentPaneChatChip: ScribbleNSButton {
 
     override var intrinsicContentSize: NSSize { NSSize(width: preferredWidth(maxTitle: 140), height: Self.height) }
     override func hitTest(_ point: NSPoint) -> NSView? { !isHidden && frame.contains(point) ? self : nil }
-    override func mouseEntered(with event: NSEvent) { hovering = true }
-    override func mouseExited(with event: NSEvent) { hovering = false }
+    /// The pointer is over the view, whether or not it lights up (it doesn't under a capture picker's veil).
+    private var pointerInside = false
+    override func mouseEntered(with event: NSEvent) { pointerInside = true; refreshHoverForCapture() }
+    override func mouseExited(with event: NSEvent) { pointerInside = false; refreshHoverForCapture() }
+    /// Lights up while the pointer is over it, except while a capture picker is up in its window.
+    func refreshHoverForCapture() { hovering = pointerInside && !CaptureOverlayView.isPicking(in: window) }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
@@ -429,8 +433,12 @@ final class AgentPaneLinkButton: ScribbleDrawnButton {
         refreshHoverArea(&trackingArea, active: .activeInActiveApp)
     }
 
-    override func mouseEntered(with event: NSEvent) { hovering = true }
-    override func mouseExited(with event: NSEvent) { hovering = false }
+    /// The pointer is over the view, whether or not it lights up (it doesn't under a capture picker's veil).
+    private var pointerInside = false
+    override func mouseEntered(with event: NSEvent) { pointerInside = true; refreshHoverForCapture() }
+    override func mouseExited(with event: NSEvent) { pointerInside = false; refreshHoverForCapture() }
+    /// Lights up while the pointer is over it, except while a capture picker is up in its window.
+    func refreshHoverForCapture() { hovering = pointerInside && !CaptureOverlayView.isPicking(in: window) }
 
     override func draw(_ dirtyRect: NSRect) {
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
