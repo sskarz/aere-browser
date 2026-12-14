@@ -4,8 +4,8 @@
 //
 //  (Media controls 2026-12-13, lessons #1900–#1903) Skip back / forward (10 s), the timeline with elapsed / remaining
 //  time and previous / next track in the sidebar media card, the miniplayer and Now Playing; live streams get no
-//  timeline and never skip past the live edge. The media card's Picture in Picture button asks for Apple's own PiP
-//  window (a dry run under the test host, #241), also while the miniplayer shows the video (#1901). The miniplayer
+//  timeline and never skip past the live edge. The media card's Picture in Picture button opens Aere's own miniplayer
+//  (2026-12-14); while the miniplayer shows the video the card offers Close Miniplayer instead. The miniplayer
 //  resizes from a wider grab zone along its edges and corners without taking clicks from its controls (#1902).
 //  Every press here is a real mouse event posted to the window (no `performClick`).
 //
@@ -282,11 +282,11 @@ extension MediaE2ETests {
         }
     }
 
-    /// (#1901) The media card's Picture in Picture button while the miniplayer shows the video: it offers Picture in
-    /// Picture (not "Exit"), and pressing it asks for Apple's window instead of only closing the miniplayer. The video
-    /// keeps playing and the card stays. Audio-only media has no PiP button.
-    func testMediaCardPictureInPictureButtonAsksForSystemPictureInPictureFromTheMiniplayer() async throws {
-        try await scenario("Media card PiP with the miniplayer up: a system PiP request, the card stays (#1901)") {
+    /// (2026-12-14, owner's ask; was #1901's Apple-window hand-over) While the miniplayer shows the video, the media card
+    /// offers "Close Miniplayer" instead of Picture in Picture; pressing it closes the miniplayer and the video keeps
+    /// playing in its tab, the card staying. Audio-only media has no PiP button.
+    func testMediaCardOffersCloseMiniplayerWhileTheMiniplayerShowsTheVideo() async throws {
+        try await scenario("Media card with the miniplayer up: Close Miniplayer, the video keeps playing") {
             let env = try await self.firstContactStart()
             defer { self.firstContactFinish() }
             let browser = env.browser
@@ -294,26 +294,28 @@ extension MediaE2ETests {
             let card = try self.mc_card(in: env.window)
             let shown = await self.waitUntil { !card.isHidden && browser.mediaItemID == env.video.id }
             XCTAssertTrue(shown, "The card shows the popped-out video")
-            let inPiP = await self.waitUntil { env.video.state.media?.isInPictureInPicture == true }
-            XCTAssertTrue(inPiP, "The miniplayer's presentation reads as picture in picture to the page")
-            browser.updateMediaControls()
-            XCTAssertFalse(card.pipButton.isHidden, "The card offers Picture in Picture while the miniplayer is up")
-            XCTAssertTrue(card.exitPiPButton.isHidden, "…not an Exit that only closed the miniplayer")
-            _ = await (env.video as? WebKitTab)?.evaluateInAereWorld("window.__aereMedia.lastPiPCandidate = null; return 0;")
+            let offered = await self.waitUntil { card.pipButton.isHidden && !card.exitPiPButton.isHidden }
+            XCTAssertTrue(offered, "The card offers Close Miniplayer while the miniplayer is up")
+            XCTAssertEqual(card.exitPiPButton.accessibilityLabel(), "Close Miniplayer")
+            XCTAssertEqual(card.exitPiPButton.toolTip, "Close Miniplayer")
 
-            self.mc_click(card.pipButton, in: env.window)
-            let answered = await self.waitUntil(timeout: 8) { browser.lastPictureInPictureResult != nil }
-            XCTAssertTrue(answered, "The page was asked for picture in picture")
-            XCTAssertEqual(browser.lastPictureInPictureResult, "ok")
-            let candidate = await (env.video as? WebKitTab)?.evaluateInAereWorld(
-                "return window.__aereMedia.lastPiPCandidate || null;") as? String
-            XCTAssertEqual(candidate, "sp-video", "The request was for the playing video")
-            XCTAssertFalse(miniplayer.isPresented, "The miniplayer handed the video over")
+            self.mc_click(card.exitPiPButton, in: env.window)
+            let closed = await self.waitUntil(timeout: 8) { !miniplayer.isPresented }
+            XCTAssertTrue(closed, "Close Miniplayer closes it")
             XCTAssertFalse(card.isHidden, "The media card stays")
+            let pipBack = await self.waitUntil(timeout: 8) { !card.pipButton.isHidden && card.exitPiPButton.isHidden }
+            XCTAssertTrue(pipBack, "…and offers Picture in Picture again")
             try await Task.sleep(for: .milliseconds(800))
             let playing = try await self.spikePlayback(env.videoWV)
-            XCTAssertFalse(playing.paused, "The video keeps playing through the hand-over: \(playing)")
+            XCTAssertFalse(playing.paused, "The video keeps playing in its tab: \(playing)")
             XCTAssertFalse(NSApp.windows.contains { NSStringFromClass(type(of: $0)).contains("PIP") }, "No system PiP window")
+
+            // Picture in Picture from the card opens the miniplayer again (never Apple's window).
+            self.mc_click(card.pipButton, in: env.window)
+            let reopened = await self.waitUntil(timeout: 8) {
+                miniplayer.isPresented && miniplayer.hostedItemID == env.video.id
+            }
+            XCTAssertTrue(reopened, "The card's Picture in Picture opens Aere's miniplayer")
             XCTAssertEqual(VideoOnlyPresentation.shared.passedThroughPresentations, 0)
         }
 

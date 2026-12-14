@@ -239,16 +239,16 @@ final class MediaE2ETests: AereE2ETestCase {
             let exited = await waitUntil(timeout: 8) { video.state.media?.isInPictureInPicture == false }
             XCTAssertTrue(exited, "closeAllMediaPresentations leaves PiP")
         } else {
-            // (Media controls 2026-12-13, #1901) The button asks for Apple's own picture in picture (a dry run under the
-            // test host: the page picked the video and answered "ok"); it no longer opens the miniplayer.
+            // (2026-12-14, owner's ask) The button opens Aere's own miniplayer, never Apple's picture-in-picture window.
             let miniplayer = browser.autoPictureInPicture.miniplayer
-            XCTAssertFalse(miniplayer.isPresented, "The PiP button asks for system picture in picture, not the miniplayer")
-            let candidate = await (video as? WebKitTab)?.evaluateInAereWorld("return window.__aereMedia.lastPiPCandidate || null;")
-            XCTAssertEqual(candidate as? String, "video", "The request picked the page's video")
-            let extra = Self.ownWindowNumbers().subtracting(windowsBefore)
-            XCTAssertEqual(Self.onScreen(extra), [], "No window appeared")
+            XCTAssertTrue(miniplayer.isPresented, "The PiP button opens the miniplayer")
+            XCTAssertEqual(miniplayer.hostedItemID, video.id)
+            _ = windowsBefore
             XCTAssertFalse(NSApp.windows.contains { NSStringFromClass(type(of: $0)).contains("PIP") }, "No system PiP window")
             XCTAssertFalse(bar.isHidden, "The media card stays")
+            XCTAssertTrue(driver.pressElement(identifier: "aere.mediaExitPiPButton", in: window), "Close Miniplayer")
+            let closed = await waitUntil(timeout: 8) { !miniplayer.isPresented }
+            XCTAssertTrue(closed)
         }
 
         // A video that disables PiP: no PiP button, and a request anyway is refused and reported.

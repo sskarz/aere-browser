@@ -95,6 +95,9 @@ final class MiniplayerController {
     var onDidReplaceHostedTab: ((UUID) -> Void)?
     /// (PiP build) A video-only presentation has ended (WebKit put the video back inline), next turn.
     var onVideoOnlyPresentationEnded: (() -> Void)?
+    /// (2026-12-14) The miniplayer let go of its video (any way: back to the tab, ×, Minimize, the tab shown again).
+    /// The media card follows it ("Close Miniplayer" turns back into Picture in Picture). Called in the next turn.
+    var onDidLetGo: (() -> Void)?
     var hostWindowProvider: (() -> NSWindow?)?
 
     var isPresented: Bool { panel.isVisible && hostedItemID != nil }
@@ -542,18 +545,6 @@ final class MiniplayerController {
         }
     }
 
-    /// (Media controls 2026-12-13, #1901) Gives `tab`'s video up for Apple's picture-in-picture window: the panel goes
-    /// as Minimize does (the video keeps playing in its tab) and `then` runs once WebKit has put the video back inline
-    /// (at most `closeCap`), when a new picture-in-picture request is no longer dropped.
-    func handOff(tab: WebKitTab, then: @escaping @MainActor () -> Void) {
-        minimizeKeepingPlayback()
-        guard let webView = tab.webView else {
-            then()
-            return
-        }
-        whenPreviousPresentationEnded(of: webView, then)
-    }
-
     /// Restores the `WKWebView` and DOM cleanly and jumps back to the hosted tab.
     func returnToTab() {
         guard let itemID = hostedItemID ?? pendingItemID else { return }
@@ -848,6 +839,9 @@ final class MiniplayerController {
         videoOnlySession = nil
         presentation = .none
         lastMediaState = MiniplayerMediaState()
+        if itemID != nil {
+            DispatchQueue.main.async { [weak self] in self?.onDidLetGo?() }
+        }
 
         // B goes first (exactly what was added is removed), then a claim WebKit hasn't answered is withdrawn.
         removeStyleSheet()

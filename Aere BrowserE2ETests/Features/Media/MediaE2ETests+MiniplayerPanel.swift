@@ -132,11 +132,40 @@ extension MediaE2ETests {
         }
         XCTAssertTrue(barShown)
         XCTAssertTrue(driver.pressElement(identifier: "aere.mediaPiPButton", in: window))
-        // (Media controls 2026-12-13, #1901) The card's button asks for Apple's picture in picture (the test host's dry
-        // run answers "ok"), not the miniplayer.
-        let manualAsked = await waitUntil(timeout: 8) { browser.lastPictureInPictureResult == "ok" }
-        XCTAssertTrue(manualAsked, "The media card's PiP button asks the page for picture in picture")
-        XCTAssertFalse(auto.miniplayer.isPresented, "…not the miniplayer")
+        // (2026-12-14, owner's ask) The card's button opens Aere's own miniplayer, not Apple's window.
+        let manualShown = await waitUntil(timeout: 8) {
+            auto.miniplayer.isPresented && auto.miniplayer.hostedItemID == video.id
+                && browser.lastPictureInPictureResult == "ok"
+        }
+        XCTAssertTrue(manualShown, "The media card's PiP button opens the miniplayer")
+        // While the miniplayer shows it, the card offers to close the miniplayer (not a second PiP).
+        let closeOffered = await waitUntil {
+            self.driver.findView(identifier: "aere.mediaExitPiPButton", in: window)?.isHidden == false
+                && self.driver.findView(identifier: "aere.mediaPiPButton", in: window)?.isHidden == true
+        }
+        XCTAssertTrue(closeOffered)
+        XCTAssertEqual(driver.findView(identifier: "aere.mediaExitPiPButton", in: window)?.accessibilityLabel(),
+                       "Close Miniplayer")
+        XCTAssertTrue(driver.pressElement(identifier: "aere.mediaExitPiPButton", in: window))
+        let closedFromCard = await waitUntil(timeout: 8) { !auto.miniplayer.isPresented }
+        XCTAssertTrue(closedFromCard, "Close Miniplayer closes it")
+        let pipOfferedAgain = await waitUntil(timeout: 8) {
+            self.driver.findView(identifier: "aere.mediaPiPButton", in: window)?.isHidden == false
+        }
+        XCTAssertTrue(pipOfferedAgain, "…and the card offers Picture in Picture again")
+        XCTAssertEqual(video.state.media?.isPlaying, true, "The video keeps playing in its tab")
+
+        // (2026-12-14, owner's ask) Back to Tab from the miniplayer brings the window forward (from another app or
+        // macOS Space) as well as selecting the tab. Under the test host the call is only counted.
+        XCTAssertTrue(driver.pressElement(identifier: "aere.mediaPiPButton", in: window))
+        let shownAgain = await waitUntil(timeout: 8) { auto.miniplayer.isPresented }
+        XCTAssertTrue(shownAgain)
+        let forwardBefore = browser.windowBroughtForwardCount
+        auto.miniplayer.returnToTab()
+        XCTAssertEqual(browser.selectedTabID, video.id)
+        XCTAssertEqual(browser.windowBroughtForwardCount, forwardBefore + 1, "Back to Tab brings the window forward")
+        let backInPage = await waitUntil(timeout: 8) { !auto.miniplayer.isPresented && originalWebView.window === window }
+        XCTAssertTrue(backInPage)
         XCTAssertFalse(NSApp.isActive)
     }
 

@@ -240,8 +240,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                 || (AereAppController.shared.contentServices?.extensions.performCommand(for: event, in: self) ?? false)
         }
         autoPictureInPicture.hostWindowProvider = { [weak self] in self?.window }
-        autoPictureInPicture.onJumpToTab = { [weak self] id in self?.jumpToTab(id: id) }
+        // (2026-12-14) The miniplayer's "back to the tab" also brings this window forward: from another app or another
+        // macOS Space the panel used to go and leave the person where they were, the tab shown in a window out of sight.
+        autoPictureInPicture.onJumpToTab = { [weak self] id in
+            self?.bringWindowForward()
+            self?.jumpToTab(id: id)
+        }
         autoPictureInPicture.onRestoreTabView = { [weak self] _ in self?.refreshSelection() }
+        autoPictureInPicture.miniplayer.onDidLetGo = { [weak self] in self?.updateMediaControls() }
         startFollowingScreenPresence()
         window.pointerEventInterceptor = { [weak self] event in
             guard let self, !self.privateLock.isLocked else { return false }
@@ -354,7 +360,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             guard let self else { return }
             if id == self.agentTabsFolderRowID { self.toggleAgentTabsFolder() } else { self.toggleFolder(id) }
         }
-        sidebar.onNewFolder = { [weak self] in self?.newFolder() }
+        sidebar.onNewFolder = { [weak self] in self?.newFolderNamingIt() }
         sidebar.onNewEasel = { [weak self] in self?.newEasel() }
         sidebar.onTidyTabs = { [weak self] in self?.tidyToday() }
         sidebar.onCancelTidy = { [weak self] in self?.cancelTidy() }
@@ -432,7 +438,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             guard let tab = self?.mediaTab else { return }
             MediaTransport.changeTrack(tab, next: next)
         }
-        media.onPiP = { [weak self] in self?.enterSystemPictureInPicture() }
+        media.onPiP = { [weak self] in self?.enterPictureInPicture() }
         media.onExitPiP = { [weak self] in self?.exitPictureInPicture() }
 
         let header = rootView.header
@@ -1001,6 +1007,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
     /// Esc closes the topmost transient surface (Peek or another overlay card, then the find bar).
     private func handleEscape() -> Bool {
+        // (2026-12-14) Naming a folder in its row: Esc belongs to the name box (it keeps the old name), not to the find
+        // bar or a card that happens to be open.
+        if let editor = window?.firstResponder as? NSTextView,
+           (editor.delegate as? NSTextField)?.identifier?.rawValue == FolderRowView.renameFieldIdentifier {
+            return false
+        }
         // (Ink Nudge) A back / forward swipe in progress ends without going anywhere.
         if historySwipe.abort() { return true }
         // (M18 Phase 5) A running Agent-pane turn stops when the pane has the focus or asks a permission question.
@@ -1323,6 +1335,50 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         workspace.newFolder(in: currentSpace, parentID: parentID, containing: itemID)
     }
 
+    /// (2026-12-14) A folder the person made (the New Folder button, New Folder with Tab / Inside / in Today): it opens
+    /// straight into naming it, the default name selected; nothing typed keeps the default. Folders Aere makes itself
+    /// (Tidy Tabs, Live Folders, imports) keep their names and don't ask.
+    @discardableResult
+    func newFolderNamingIt(containing itemID: UUID? = nil, parentID: UUID? = nil) -> SidebarItem {
+        let folder = newFolder(containing: itemID, parentID: parentID)
+        beginRenamingFolder(folder.id)
+        return folder
+    }
+
+    /// Names a folder in place in its sidebar row. Its parents open so the row is shown, the sidebar comes out if it
+    /// was hidden, and the row scrolls into view. A name that can't be used (too long) leaves the folder as it was.
+    func beginRenamingFolder(_ id: UUID) {
+        guard let folder = workspace.items[id], folder.kind == .folder else { return }
+        var parentID = folder.parentID
+        while let pid = parentID, let parent = workspace.items[pid] {
+            if !parent.isExpanded { workspace.setFolderExpanded(pid, true) }
+            parentID = parent.parentID
+        }
+        // A hidden sidebar slides in over the page (as for a card opened from it) and stays until the name is in.
+        let floats = rootView.floatsSidebar
+        if floats { rootView.floating.holdForOverlay() }
+        reloadSidebar()
+        rootView.sidebar.layoutSubtreeIfNeeded()
+        let sidebar = rootView.sidebar
+        guard let row = (sidebar.pinnedRows + sidebar.todayRows).lazy.compactMap({ $0 as? FolderRowView })
+            .first(where: { $0.itemID == id }) else {
+            if floats { rootView.floating.overlayDidDismiss() }
+            return
+        }
+        row.scrollToVisible(row.bounds)
+        let original = folder.title
+        row.beginInlineRename { [weak self] typed in
+            guard let self else { return }
+            if floats { self.rootView.floating.overlayDidDismiss() }
+            // Untouched (or Esc): nothing to do, and a rename made meanwhile some other way is kept.
+            guard let typed, self.workspace.items[id] != nil else { return }
+            let cleaned = Workspace.cleanedName(typed)
+            guard !cleaned.isEmpty, cleaned != Workspace.cleanedName(original),
+                  cleaned != self.workspace.items[id]?.title else { return }
+            do { try self.workspace.renameFolder(id, to: cleaned) } catch { NSSound.beep() }
+        }
+    }
+
     // MARK: WorkspaceObserver
 
     func workspaceDidChange(_ workspace: Workspace) {
@@ -1465,7 +1521,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                            // Also just after ours ended, while the page's flag hasn't caught up (#965).
                            autoPictureInPicture.miniplayer.ownsPictureInPicture(of: $0)
                                || autoPictureInPicture.miniplayer.pictureInPictureIsOurs(of: $0)
-                       } ?? false)
+                       } ?? false,
+                       inMiniplayer: autoPictureInPicture.miniplayer.activeOrPendingItemID == item.id)
         if controls.isHidden {
             controls.isHidden = false
             rootView.sidebar.needsLayout = true
@@ -1488,6 +1545,21 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
         showTabsSide(forOwnTab: id)
         selectTab(id: id)
+    }
+
+    /// (Tests) How many times `bringWindowForward()` ran.
+    private(set) var windowBroughtForwardCount = 0
+
+    /// (2026-12-14) Shows this window to the person wherever they are: un-minimizes it, activates Aere and orders the
+    /// window front, which switches to the macOS Space it is on. Under the test host nothing comes forward (a test
+    /// window never takes over the owner's screen); the call is only counted.
+    func bringWindowForward() {
+        guard let window else { return }
+        windowBroughtForwardCount += 1
+        guard !isTesting else { return }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
     }
 
     /// Brings this browser window forward when an extension requests window focus (`chrome.windows.update`).
@@ -1542,30 +1614,22 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         activeExtensionSidePanelID = nil
     }
 
-    /// Picture in Picture / custom floating miniplayer, run as a user action.
+    /// (2026-12-14) The media card's Picture in Picture button: the video goes into Aere's own miniplayer (WebKit's
+    /// native picture in picture only when `AutoPictureInPicture.useNativePiP` is set), never Apple's window by default.
     func enterPictureInPicture() {
         guard let id = mediaItemID else { return }
         lastPictureInPictureResult = nil
         autoPictureInPicture.enterManual(itemID: id, workspace: workspace) { [weak self] result in
             self?.lastPictureInPictureResult = result
+            self?.updateMediaControls()  // the card's button follows the miniplayer (Close Miniplayer)
         }
-    }
-
-    /// (Media controls 2026-12-13, #1901) The media card's Picture in Picture button: Apple's own PiP window for the
-    /// card's video. When the miniplayer is showing that video it hands it over (the miniplayer's presentation ends
-    /// keeping the video playing, then the page is asked for picture in picture); the request is a dry run under the
-    /// test host unless real PiP was asked for (#241).
-    func enterSystemPictureInPicture() {
-        guard let id = mediaItemID else { return }
-        lastPictureInPictureResult = nil
-        autoPictureInPicture.enterSystemPictureInPicture(itemID: id, workspace: workspace) { [weak self] result in
-            self?.lastPictureInPictureResult = result
-        }
+        updateMediaControls()
     }
 
     func exitPictureInPicture() {
         guard let id = mediaItemID else { return }
         autoPictureInPicture.exitManual(itemID: id, workspace: workspace)
+        updateMediaControls()
     }
 
     // MARK: Sidebar
@@ -1737,6 +1801,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         updateMediaControls()
         autoPictureInPicture.update(displayed: isAwayFromScreen ? [] : Set(displayedItemIDs), workspace: workspace,
                                     enabled: AereSettings.shared.autoPictureInPicture)
+        // (2026-12-14) A pop-out that just started shows on the card (Close Miniplayer) at once.
+        if autoPictureInPicture.miniplayer.activeOrPendingItemID != nil { updateMediaControls() }
         let identity = selected.map(ObjectIdentifier.init)
         guard identity != boundTab else { return }
         boundTab = identity
@@ -2497,7 +2563,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                 }
                 if isPinned, !workspace.liveFolders.isLiveFolder(id) {
                     menu.addAction("New Folder Inside", "aere.menu.newSubfolder") { [weak self] in
-                        self?.newFolder(parentID: id)
+                        self?.newFolderNamingIt(parentID: id)
                     }
                 }
                 menu.addItem(.separator())
@@ -2550,13 +2616,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                     self?.workspace.addToFavorites(id)
                 }
                 menu.addAction("New Folder with Tab", "aere.menu.newFolder") { [weak self] in
-                    self?.newFolder(containing: id)
+                    self?.newFolderNamingIt(containing: id)
                 }
                 if isToday {
                     // (Tidy Tabs) Folders in Today: a new one around this tab, and a list to move it between them.
                     menu.addAction("New Folder in Today with Tab", "aere.menu.newTodayFolder") { [weak self] in
                         guard let self else { return }
-                        self.workspace.newTodayFolder(in: self.currentSpace, containing: id)
+                        let folder = self.workspace.newTodayFolder(in: self.currentSpace, containing: id)
+                        self.beginRenamingFolder(folder.id)
                     }
                 }
                 let folders = isToday ? workspace.todayFolders(in: currentSpace).filter { $0.id != item.parentID }
@@ -2590,7 +2657,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                 let submenu = NSMenu()
                 for space in others {
                     submenu.addAction(space.name, "aere.menu.moveToSpace.\(space.name)") { [weak self] in
-                        self?.workspace.moveToSpace(id, spaceID: space.id)
+                        // (2026-12-14, owner's ask) The window follows the tab to its new Space, the tab selected.
+                        guard let self else { return }
+                        self.workspace.moveToSpace(id, spaceID: space.id)
+                        if self.workspace.items[id]?.spaceID == space.id { self.jumpToTab(id: id) }
                     }
                 }
                 menu.addSubmenu("Move to Space", "aere.menu.moveToSpace", submenu)

@@ -187,6 +187,10 @@ extension SpacesSidebarE2ETests {
         XCTAssertEqual(try item(pinned.id).section, .pinned, "A pinned tab stays pinned")
         XCTAssertNil(try item(pinned.id).parentID)
         XCTAssertEqual(workspace.pinnedTree(in: other, visibleOnly: false).first?.item.id, pinned.id, "At the top of Pinned")
+        // (2026-12-14, owner's ask) The window follows the tab to Other, the tab selected.
+        XCTAssertEqual(browser.currentSpaceID, other.id, "Move to Space follows the tab")
+        XCTAssertEqual(browser.selectedTabID, pinned.id)
+        browser.switchToSpace(home.id)
 
         // From a pinned folder: top level of the target's Pinned.
         let nested = try await openTabAndWait(fixtureURL("/page-b"))
@@ -198,6 +202,7 @@ extension SpacesSidebarE2ETests {
         XCTAssertNil(try item(nested.id).parentID, "Out of its folder (the folder isn't in that Space)")
         XCTAssertEqual(try item(nested.id).spaceID, other.id)
         XCTAssertEqual(workspace.pinnedTree(in: other, visibleOnly: false).first?.item.id, nested.id)
+        browser.switchToSpace(home.id)
 
         // A Today tab still goes to Today.
         let loose = try await openTabAndWait(fixtureURL("/page-a?today"))
@@ -235,6 +240,8 @@ extension SpacesSidebarE2ETests {
         try chooseMenuItem("aere.menu.moveToSpace.Other", for: .item(moved.tab), in: browser)
         XCTAssertNil(workspace.items[moved.folder], "Move to Space: the emptied folder goes")
         XCTAssertEqual(workspace.items[moved.tab]?.spaceID, other.id)
+        XCTAssertEqual(browser.currentSpaceID, other.id, "Move to Space follows the tab")
+        browser.switchToSpace(space.id)
 
         let left = try await folderWithOneTab("Left")
         let target = try await folderWithOneTab("Target")
