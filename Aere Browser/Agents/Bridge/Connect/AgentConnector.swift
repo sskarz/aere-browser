@@ -125,6 +125,9 @@ final class AgentConnector: AgentConnecting {
     /// own key, and the key store keeps one per target, so the file could end up with the key that was replaced
     /// (the agent then shows as not connected and meets the consent card). Found by the parallel unit tier.
     private var applying: [AgentConnectTarget: Task<Void, Error>] = [:]
+    /// (Review, 2026-12-14) The same for skills: two overlapping installs could leave the wrapper with one key and the
+    /// store with the other (the launch repair is one more caller).
+    private var installingSkill: [AgentConnectTarget: Task<String, Error>] = [:]
     /// (2026-12-14) Refuse to write any agent's settings while `helperPath` sits somewhere that goes away (a /tmp build,
     /// Xcode's build products): the agent would lose Aere once that copy is deleted. On for real launches
     /// (`makeDefault`); tests that write into a temp home turn it on only where they check it.
@@ -292,6 +295,17 @@ final class AgentConnector: AgentConnecting {
 
     func installSkill(for target: AgentConnectTarget) async throws -> String {
         try checkLastingHelper()
+        let previous = installingSkill[target]
+        let task = Task {
+            _ = try? await previous?.value
+            return try await self.installSkillNow(for: target)
+        }
+        installingSkill[target] = task
+        defer { if installingSkill[target] == task { installingSkill[target] = nil } }
+        return try await task.value
+    }
+
+    private func installSkillNow(for target: AgentConnectTarget) async throws -> String {
         let home = self.home
         guard let relative = Self.skillFolder(for: target) else {
             throw AgentError(code: .unsupported, message: "\(target.displayName) has no skills folder Aere can use.",

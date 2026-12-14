@@ -35,7 +35,24 @@ nonisolated enum AgentConnectPlacement {
                 where candidate.contains(part) { return true }
         }
         let temp = (NSTemporaryDirectory() as NSString).standardizingPath
-        return temp.count > 1 && (standard == temp || standard.hasPrefix(temp + "/"))
+        if temp.count > 1 && (standard == temp || standard.hasPrefix(temp + "/")) { return true }
+        // (Review) A copy run straight from a mounted disk image or a removable drive goes away on eject.
+        return isOnPassingVolume(standard)
+    }
+
+    /// `/Volumes/<name>/…` on a read-only, removable or ejectable volume (a mounted disk image, a USB stick).
+    static func isOnPassingVolume(_ path: String) -> Bool {
+        guard let root = volumeRoot(path), FileManager.default.fileExists(atPath: root) else { return false }
+        let values = try? URL(fileURLWithPath: root, isDirectory: true)
+            .resourceValues(forKeys: [.volumeIsReadOnlyKey, .volumeIsRemovableKey, .volumeIsEjectableKey])
+        return values?.volumeIsReadOnly == true || values?.volumeIsRemovable == true || values?.volumeIsEjectable == true
+    }
+
+    /// `/Volumes/<name>` for a path under it, else nil.
+    static func volumeRoot(_ path: String) -> String? {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: true)
+        guard parts.count >= 2, parts[0] == "Volumes" else { return nil }
+        return "/Volumes/\(parts[1])"
     }
 
     /// An `aere` command that Aere itself wrote: the helper inside an Aere app bundle.
@@ -43,9 +60,13 @@ nonisolated enum AgentConnectPlacement {
         command.hasPrefix("/") && command.hasSuffix(".app/Contents/Helpers/aere")
     }
 
-    /// Aere's own helper that is gone, or sits somewhere that goes away.
+    /// Aere's own helper that is gone, or sits somewhere that goes away. (Review) A helper on a drive that simply isn't
+    /// mounted right now is left alone: it comes back when the drive does.
     static func isStaleHelper(_ command: String, fileExists: (String) -> Bool) -> Bool {
-        isAereHelper(command) && (isTemporary(command) || !fileExists(command))
+        guard isAereHelper(command) else { return false }
+        if isTemporary(command) { return true }
+        if let root = volumeRoot(command), !FileManager.default.fileExists(atPath: root) { return false }
+        return !fileExists(command)
     }
 }
 
@@ -139,7 +160,8 @@ enum AgentConnectRepair {
         }
     }
 
-    /// The helper an `aere` skill wrapper (`exec '<helper>' "$@"`) runs, if the folder has one Aere wrote.
+    /// The helper an `aere` skill wrapper (`exec '<helper>' "$@"`) runs, if the folder has one Aere wrote. A path with a
+    /// single quote in it (written `'\''`) reads short and so never counts as stale: a safe miss.
     nonisolated static func wrapperCommand(_ folder: URL) -> String? {
         guard let data = try? AgentConnectFiles.read(folder.appendingPathComponent("aere")),
               let text = String(data: data, encoding: .utf8), text.contains("Written by Aere Browser"),
@@ -151,10 +173,17 @@ enum AgentConnectRepair {
 
     /// Points every stale entry and skill wrapper under `connector`'s home at `connector`'s helper.
     static func repair(using connector: AgentConnector,
-                       fileExists: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }) async -> Outcome {
-        let found = stale(home: connector.home, helper: connector.helperPath, fileExists: fileExists)
+                       fileExists: @escaping @Sendable (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) },
+                       shouldContinue: () -> Bool = { true }) async -> Outcome {
+        let home = connector.home
+        let helper = connector.helperPath
+        // (Review) The files (~/.claude.json can be megabytes) are read off the main actor.
+        let found = await staleOffMain(home: home, helper: helper, fileExists: fileExists)
         var outcome = Outcome()
+        guard !found.isEmpty else { return outcome }
         for target in found.entries {
+            // (Review) Agents turned off (or the launch's connector replaced) mid-way: write nothing more.
+            guard shouldContinue() else { return outcome }
             do {
                 if let problem = try await AgentConnectFlow.connect(target, using: connector) {
                     outcome.problems.append("\(target.displayName): \(problem)")
@@ -165,8 +194,9 @@ enum AgentConnectRepair {
             }
         }
         // A wrapper whose entry was fine (or was just repaired, which wrote a new skill too) is replaced on its own.
-        let stillStale = stale(home: connector.home, helper: connector.helperPath, fileExists: fileExists).skills
+        let stillStale = found.skills.isEmpty ? [] : await staleOffMain(home: home, helper: helper, fileExists: fileExists).skills
         for target in stillStale where found.skills.contains(target) {
+            guard shouldContinue() else { return outcome }
             do {
                 _ = try await connector.installSkill(for: target)
                 outcome.skills.append(target)
@@ -177,13 +207,26 @@ enum AgentConnectRepair {
         return outcome
     }
 
+    @concurrent
+    private nonisolated static func staleOffMain(home: URL, helper: String,
+                                                 fileExists: @escaping @Sendable (String) -> Bool) async -> Stale {
+        stale(home: home, helper: helper, fileExists: fileExists)
+    }
+
+    /// Whether a launch repair may run now: the Release app from a lasting place, Agents on, and (review) the person's
+    /// "Connect agents automatically" on, since a repair writes agents' settings without a press.
+    static var mayRunAtLaunch: Bool {
+        AgentConnectPolicy.current.mayRepairAtLaunch && AereSettings.shared.agentsEnabled && AgentConnectFlow.autoConnect
+    }
+
     /// Once per launch, with Agents on, in the Release app from a lasting place: repair what a deleted copy left behind.
     static func runAtLaunchIfNeeded() {
-        guard !ranThisLaunch, AgentConnectPolicy.current.mayRepairAtLaunch, AereSettings.shared.agentsEnabled,
-              let connector = AgentServices.shared.connectors as? AgentConnector else { return }
+        guard !ranThisLaunch, mayRunAtLaunch, let connector = AgentServices.shared.connectors as? AgentConnector else { return }
         ranThisLaunch = true
         Task { @MainActor in
-            let outcome = await repair(using: connector)
+            let outcome = await repair(using: connector, shouldContinue: {
+                mayRunAtLaunch && AgentServices.shared.connectors === connector
+            })
             lastOutcome = outcome
             if !outcome.repaired.isEmpty || !outcome.skills.isEmpty || !outcome.problems.isEmpty {
                 let names = (outcome.repaired + outcome.skills).map(\.rawValue).joined(separator: ", ")

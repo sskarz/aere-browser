@@ -140,6 +140,55 @@ extension AgentBridgeUnitTests {
         XCTAssertNil(repairRead(home, ".agents/skills/aere/aere"))
     }
 
+    /// (Review) A helper on a drive that isn't mounted right now is left alone; a disk image's root is recognised.
+    func testRepairVolumesAreHandled() {
+        XCTAssertEqual(AgentConnectPlacement.volumeRoot("/Volumes/Aere Browser/Aere Browser.app"), "/Volumes/Aere Browser")
+        XCTAssertNil(AgentConnectPlacement.volumeRoot("/Applications/Aere Browser.app"))
+        let unmounted = "/Volumes/no-such-drive-\(UUID().uuidString)/Aere Browser.app/Contents/Helpers/aere"
+        XCTAssertFalse(AgentConnectPlacement.isTemporary(unmounted))
+        XCTAssertFalse(AgentConnectPlacement.isStaleHelper(unmounted, fileExists: { _ in false }))
+    }
+
+    /// (Review) The launch repair writes without a press, so it needs the Release policy, Agents on and the person's
+    /// "Connect agents automatically".
+    func testRepairAtLaunchFollowsPolicyAgentsAndAutoConnect() {
+        let savedAuto = AgentConnectFlow.autoConnect
+        let savedAgents = AereSettings.shared.agentsEnabled
+        defer {
+            AgentConnectFlow.autoConnect = savedAuto
+            AereSettings.shared.setAgentsEnabled(savedAgents)
+            AgentConnectPolicy.overrideForTests = nil
+        }
+        let release = AgentConnectPolicy.evaluate(isDev: false, isTestProcess: false, bundlePath: "/Applications/Aere Browser.app")
+        AgentConnectPolicy.overrideForTests = release
+        AereSettings.shared.setAgentsEnabled(true)
+        AgentConnectFlow.autoConnect = true
+        XCTAssertTrue(AgentConnectRepair.mayRunAtLaunch)
+        AgentConnectFlow.autoConnect = false
+        XCTAssertFalse(AgentConnectRepair.mayRunAtLaunch)
+        AgentConnectFlow.autoConnect = true
+        AereSettings.shared.setAgentsEnabled(false)
+        XCTAssertFalse(AgentConnectRepair.mayRunAtLaunch)
+        AereSettings.shared.setAgentsEnabled(true)
+        for policy in [AgentConnectPolicy.evaluate(isDev: true, isTestProcess: false, bundlePath: "/Users/a/Applications/Aere Browser Dev.app"),
+                       AgentConnectPolicy.evaluate(isDev: true, isTestProcess: true, bundlePath: "/private/tmp/dd/Aere Browser Dev.app")] {
+            AgentConnectPolicy.overrideForTests = policy
+            XCTAssertFalse(AgentConnectRepair.mayRunAtLaunch)
+        }
+    }
+
+    /// (Review) A repair stops writing as soon as it's told to (Agents turned off mid-way).
+    func testRepairStopsWhenToldTo() async throws {
+        let home = try repairTempHome()
+        let codex = "[mcp_servers.aere]\ncommand = \"\(Self.repairGoneHelper)\"\nargs = [\"mcp\"]\n"
+        try repairWrite(home, ".codex/config.toml", codex)
+        let connector = AgentConnector(home: home, helperPath: Self.repairReleaseHelper, environment: .none)
+        let outcome = await AgentConnectRepair.repair(using: connector, fileExists: { $0 == Self.repairReleaseHelper },
+                                                      shouldContinue: { false })
+        XCTAssertEqual(outcome, AgentConnectRepair.Outcome())
+        XCTAssertEqual(repairRead(home, ".codex/config.toml"), codex)
+    }
+
     // MARK: Finding stale entries
 
     func testRepairFindsOnlyAereEntriesOnAGoneOrTemporaryCopy() throws {
