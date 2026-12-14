@@ -276,6 +276,9 @@ final class FakePaneChatClient: AgentChatClient {
             case .selected(let option):
                 emit(.messageChunk("Answer: \(option)"))
                 return .endTurn
+            case .answered(let words):
+                emit(.messageChunk("Answer: \(words.joined(separator: ", "))"))
+                return .endTurn
             }
         }
         // Echo, chunked.

@@ -1059,12 +1059,13 @@ final class AgentPaneChat {
         case .refusal: appendEntry(.notice(text: "The agent declined.", isProblem: true))
         case .maxTokens, .maxTurnRequests: appendEntry(.notice(text: "The agent hit its limit for one turn.", isProblem: true))
         }
-        endTurn(outcome: switch reason {
+        let outcome: TurnOutcome = switch reason {
         case .endTurn: .finished
         case .cancelled: .stopped
         case .refusal: .failed("The agent declined.")
         case .maxTokens, .maxTurnRequests: .failed("The agent hit its limit for one turn.")
-        })
+        }
+        endTurn(outcome: outcome)
     }
 
     /// (Coordinator inbox) How a turn ended, for the coordinator's card and note.

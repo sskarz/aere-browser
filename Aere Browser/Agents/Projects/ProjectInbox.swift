@@ -305,7 +305,7 @@ enum ProjectInbox {
 
     // MARK: Saving
 
-    struct Saved: Codable, Equatable {
+    nonisolated struct Saved: Codable, Equatable {
         var projectID: UUID
         var cards: [AgentPaneCard] = []
         var notes: [String] = []
@@ -314,7 +314,7 @@ enum ProjectInbox {
 
     /// (Tests) Where the files go instead of the app's storage folder.
     static var folderOverride: URL?
-    private static let queue = DispatchQueue(label: "aere.projectInbox", qos: .utility)
+    nonisolated private static let queue = DispatchQueue(label: "aere.projectInbox", qos: .utility)
     private static var pendingSaves: Set<UUID> = []
     private static var forgotten: Set<UUID> = []
 
