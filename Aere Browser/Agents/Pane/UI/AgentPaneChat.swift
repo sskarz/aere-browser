@@ -13,6 +13,13 @@
 //  (`flushDelay`), with the indexes of the entries that changed, so a fast agent never makes the transcript relayout per
 //  chunk.
 //
+//  (2026-12-14, smooth reveal) Some agents send their answer a line at a time (Antigravity: ~70 characters every
+//  ~150 ms; Claude Code: ~15 every ~50 ms). A chunk bigger than `revealBurstCharacters`, or any chunk while earlier text
+//  still waits, goes to `revealBacklog` and is typed out over about the time between the agent's chunks (never more
+//  than `revealMaxDelay`), word by word, one frame at a time. Only text that really arrived is shown: nothing is made up
+//  and nothing is held back longer than that. Anything else that adds a row (a tool call, a thought, a notice, the
+//  turn's end, closing) first shows everything still waiting, so rows keep the agent's order. Replays aren't paced.
+//
 //  (Session history) A chat can reopen one of the agent's OWN sessions (`resume`: any session the agent lists, also one
 //  started in a terminal) when the agent says it can (`canLoadSessions`): the agent replays the transcript (the person's
 //  messages become `.user` rows, the agent's answers and activity rows as usual, all finished), then the chat is ready.
@@ -169,6 +176,18 @@ final class AgentPaneChat {
     /// How long the pane waits to gather chunks before redrawing (one 60 Hz frame).
     static var flushDelay: TimeInterval = 1.0 / 60
 
+    // (Smooth reveal) See the header.
+    /// Off: every chunk shows at once. Off under tests (most read an answer right after its chunks) unless one turns it on.
+    static var smoothReveal = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
+    /// A chunk up to this many characters shows at once when nothing waits (Claude Code's token-sized chunks).
+    static let revealBurstCharacters = 24
+    /// Text that arrived is shown within about this long (the reveal speeds up to keep to it).
+    static let revealMaxDelay: TimeInterval = 0.25
+    /// How often waiting text is revealed (one 60 Hz frame).
+    static let revealTick: TimeInterval = 1.0 / 60
+    /// More than this many characters waiting (a flood): all of it shows at once.
+    static let revealMaxBacklog = 4_000
+
     // (#1738) What one chat keeps, whatever the agent sends: the transcript stays responsive and its memory bounded.
     /// One answer's text (characters); the rest is dropped with one note.
     static let maxReplyCharacters = 60_000
@@ -261,6 +280,15 @@ final class AgentPaneChat {
     private var cappedReplies = Set<Int>()
     /// UTF-16 length of the last agent entry's text (kept so the cap check is O(1) per chunk).
     private var lastReplyLength = 0
+    /// (Smooth reveal) Answer text that arrived and isn't shown yet, its length in characters, and how fast it is shown.
+    private var revealBacklog = ""
+    private var revealBacklogCount = 0
+    private var revealRate: Double = 0
+    /// (Smooth reveal) The usual time between two answer chunks this turn (smoothed), and when the last one came.
+    private var revealGap: TimeInterval = 0.1
+    private var lastChunkAt: Date?
+    private var lastRevealAt: Date?
+    private var revealScheduled = false
     /// The turn's start (the header's "working · 0:42").
     private(set) var turnStartedAt: Date?
 
@@ -326,6 +354,10 @@ final class AgentPaneChat {
     // Counters (tests).
     private(set) var flushCount = 0
     private(set) var chunkCount = 0
+    /// (Smooth reveal) Reveal steps that showed waiting text.
+    private(set) var revealStepCount = 0
+    /// (Smooth reveal) Characters that arrived and aren't shown yet.
+    var pendingRevealCharacters: Int { revealBacklogCount }
     private(set) var cancelCount = 0
     private(set) var closeCount = 0
 
@@ -534,6 +566,7 @@ final class AgentPaneChat {
         entries.removeAll()
         cappedReplies.removeAll()
         lastReplyLength = 0
+        clearReveal()
         droppedEntries = 0
         dirty.removeAll()
         needsReload = true
@@ -692,6 +725,8 @@ final class AgentPaneChat {
         sessionOnDisk = true
         setPhase(.running)
         turnStartedAt = Date()
+        lastChunkAt = nil
+        revealGap = 0.1
         plan = []
         onChange?(.plan)
         let turnEndsBefore = turnEndsSeen
@@ -703,6 +738,9 @@ final class AgentPaneChat {
             do {
                 let reason = try await client.prompt(content)
                 await self?.drainEvents(expectTurnEnd: true, turnEndsBefore: turnEndsBefore)
+                // (Smooth reveal) The answer's last line types out before the turn ends (at most `revealMaxDelay`);
+                // a stopped turn shows what's waiting at once (`endTurn`).
+                if reason != .cancelled { await self?.waitForReveal() }
                 self?.turnEnded(reason)
             } catch {
                 await self?.drainEvents(expectTurnEnd: false, turnEndsBefore: turnEndsBefore)
@@ -790,6 +828,7 @@ final class AgentPaneChat {
     }
 
     private func endTurn() {
+        revealAll()
         turnStartedAt = nil
         lastTurnEndedAt = Date()
         if !isOnScreen() { hasUnseenFinish = true }
@@ -954,7 +993,7 @@ final class AgentPaneChat {
         case .messageChunk(let raw):
             chunkCount += 1
             finishActivity()
-            appendReply(Self.displayText(raw))
+            receiveReply(Self.displayText(raw))
         case .userMessageChunk(let raw):
             // (Session history) The person's own earlier message, replayed: chunks in a row make one row. Only while
             // a reopened session replays (a live echo of what was just sent would show it twice).
@@ -1098,6 +1137,8 @@ final class AgentPaneChat {
     }
 
     private func appendEntry(_ kind: AgentPaneEntry.Kind) {
+        // (Smooth reveal) A new row of another kind comes after the answer text that arrived before it.
+        if case .agent = kind {} else { revealAll() }
         entries.append(AgentPaneEntry(id: nextEntryID, kind: kind))
         nextEntryID += 1
         if case .agent(let text) = kind { lastReplyLength = text.utf16.count }
@@ -1233,6 +1274,96 @@ final class AgentPaneChat {
         switch scalar.properties.generalCategory {
         case .control, .format, .lineSeparator, .paragraphSeparator: return false
         default: return true
+        }
+    }
+
+    // MARK: Smooth reveal (2026-12-14)
+
+    /// An answer chunk: shown at once, or (bigger ones, or while earlier text waits) queued and typed out.
+    private func receiveReply(_ text: String) {
+        guard !text.isEmpty else { return }
+        let now = Date()
+        if let lastChunkAt {
+            let gap = min(Self.revealMaxDelay, max(Self.revealTick, now.timeIntervalSince(lastChunkAt)))
+            revealGap = revealGap * 0.7 + gap * 0.3
+        }
+        lastChunkAt = now
+        guard Self.smoothReveal, !isReplayingHistory, phase == .running else {
+            revealAll()
+            appendReply(text)
+            return
+        }
+        if revealBacklog.isEmpty, text.utf16.count <= Self.revealBurstCharacters {
+            appendReply(text)
+            return
+        }
+        revealBacklog += text
+        // Recounted: a character can join across two chunks (an emoji sequence).
+        revealBacklogCount = revealBacklog.count
+        guard revealBacklogCount <= Self.revealMaxBacklog else {
+            revealAll()
+            return
+        }
+        // Everything waiting is shown in about the time until the agent's next chunk.
+        revealRate = Double(revealBacklogCount) / max(Self.revealTick, revealGap)
+        if lastRevealAt == nil { lastRevealAt = now }
+        scheduleReveal()
+    }
+
+    private func scheduleReveal() {
+        guard !revealScheduled else { return }
+        revealScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.revealTick) { [weak self] in
+            MainActor.assumeIsolated { self?.revealStep() }
+        }
+    }
+
+    /// Shows the next few words of the waiting text (as many as the rate allows since the last step).
+    private func revealStep() {
+        revealScheduled = false
+        guard !revealBacklog.isEmpty else { return }
+        let now = Date()
+        let elapsed = min(0.1, max(Self.revealTick, now.timeIntervalSince(lastRevealAt ?? now)))
+        lastRevealAt = now
+        let take = max(1, Int((revealRate * elapsed).rounded(.up)))
+        // Whole words: carry on to the next space (a few characters at most).
+        var end = revealBacklog.index(revealBacklog.startIndex, offsetBy: take, limitedBy: revealBacklog.endIndex) ?? revealBacklog.endIndex
+        var extra = 0
+        while end < revealBacklog.endIndex, extra < 8, !revealBacklog[end].isWhitespace {
+            end = revealBacklog.index(after: end)
+            extra += 1
+        }
+        let piece = String(revealBacklog[..<end])
+        revealBacklog.removeSubrange(..<end)
+        revealBacklogCount = revealBacklog.isEmpty ? 0 : max(0, revealBacklogCount - take - extra)
+        revealStepCount += 1
+        appendReply(piece)
+        if revealBacklog.isEmpty {
+            lastRevealAt = nil
+        } else {
+            scheduleReveal()
+        }
+    }
+
+    /// Shows everything still waiting at once (another row comes, the turn ends, the chat closes).
+    private func revealAll() {
+        guard !revealBacklog.isEmpty else { return }
+        let rest = revealBacklog
+        clearReveal()
+        appendReply(rest)
+    }
+
+    private func clearReveal() {
+        revealBacklog = ""
+        revealBacklogCount = 0
+        lastRevealAt = nil
+    }
+
+    /// Waits (at most `revealMaxDelay` and a frame) until the waiting text is shown.
+    private func waitForReveal() async {
+        let deadline = Date().addingTimeInterval(Self.revealMaxDelay + Self.revealTick)
+        while !revealBacklog.isEmpty, phase == .running, Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
         }
     }
 
@@ -1457,6 +1588,7 @@ final class AgentPaneChat {
 
     /// Stops the process, revokes the key, closes the session (the transcript and phase stay).
     private func shutDownAgent() {
+        revealAll()
         attachments.removeAll()
         releaseSlot()
         cancelRest()

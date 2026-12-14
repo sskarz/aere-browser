@@ -2029,6 +2029,7 @@ enum AgentPaneFeature {
         routesExpandUnderTests = false
         for controller in AgentPaneController.all { controller.close(animated: false) }
         AgentPaneChat.flushDelay = 1.0 / 60
+        AgentPaneChat.smoothReveal = false
         AgentPanePermissionCard.answerGuardDelay = 0.5
         BrowserRootView.holdsAgentPaneClock = false
         AgentPaneContext.resetForTests()
