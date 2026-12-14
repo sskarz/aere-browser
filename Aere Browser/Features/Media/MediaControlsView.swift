@@ -124,8 +124,8 @@ final class MediaControlsView: NSView {
     override var mouseDownCanMoveWindow: Bool { false }
 
     /// Shows `media`. `pictureInPictureIsOurs`: the page's picture in picture is the miniplayer's own presentation,
-    /// so the card offers Picture in Picture (Apple's window) rather than "Exit Picture in Picture".
-    func apply(title: String, media: MediaState, pictureInPictureIsOurs: Bool = false) {
+    /// not Apple's window. `inMiniplayer`: Aere's miniplayer is showing this video now.
+    func apply(title: String, media: MediaState, pictureInPictureIsOurs: Bool = false, inMiniplayer: Bool = false) {
         self.media = media
         titleButton.attributedTitle = NSAttributedString(string: title, attributes: [
             .font: AereTheme.nsBodyFont(size: 12.5, weight: .medium), .foregroundColor: AereTheme.Swatch.ink.nsColor,
@@ -138,11 +138,17 @@ final class MediaControlsView: NSView {
         muteButton.setAccessibilityLabel(media.isMuted ? "Unmute" : "Mute")
         muteButton.setAccessibilityValue(media.isMuted ? "muted" : "unmuted")
         // (Media controls 2026-12-13, #1901) The miniplayer shows a video through WebKit's picture-in-picture mode, so
-        // the page reports picture in picture while the miniplayer is up. That is not Apple's PiP window: the card
-        // keeps offering Picture in Picture there instead of an "Exit" that only closed the miniplayer.
-        let inSystemPiP = media.isInPictureInPicture && !pictureInPictureIsOurs
-        pipButton.isHidden = !media.allowsPictureInPicture || inSystemPiP
-        exitPiPButton.isHidden = !inSystemPiP
+        // the page reports picture in picture while the miniplayer is up. That is not Apple's PiP window (#1901).
+        // (2026-12-14) Picture in Picture opens Aere's own miniplayer; while the miniplayer shows the video the card
+        // offers "Close Miniplayer" (the video goes back into its tab, still playing), and only a page in Apple's own
+        // window (its own PiP button) gets "Exit Picture in Picture".
+        let inSystemPiP = media.isInPictureInPicture && !pictureInPictureIsOurs && !inMiniplayer
+        let offersExit = inSystemPiP || inMiniplayer
+        pipButton.isHidden = !media.allowsPictureInPicture || offersExit
+        exitPiPButton.isHidden = !offersExit
+        let exitLabel = inMiniplayer ? "Close Miniplayer" : "Exit Picture in Picture"
+        exitPiPButton.setAccessibilityLabel(exitLabel)
+        exitPiPButton.toolTip = exitLabel
         let tracks = media.supportsSessionActions && media.offersTrackChange
         previousTrackButton.isHidden = !tracks
         nextTrackButton.isHidden = !tracks

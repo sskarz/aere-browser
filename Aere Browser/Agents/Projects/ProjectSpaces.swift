@@ -49,7 +49,10 @@ enum ProjectSpaces {
         // (PR 4) Saved coordinator chats and threads; the project skill as agents last got it, brought up to date.
         ProjectChatStore.load()
         ProjectInbox.install()
-        Task.detached(priority: .utility) { ProjectSkill.migrateInstalled() }
+        // (2026-12-14) Only the Release app updates skills in the real home by itself (never a Dev, /tmp or test build).
+        if ProjectSkill.homeOverride != nil || AgentConnectPolicy.current.mayRepairAtLaunch {
+            Task.detached(priority: .utility) { ProjectSkill.migrateInstalled() }
+        }
         observers.append(NotificationCenter.default.addObserver(forName: AgentRunSlots.didChangeNotification, object: nil,
                                                                 queue: .main) { _ in
             MainActor.assumeIsolated { changed() }

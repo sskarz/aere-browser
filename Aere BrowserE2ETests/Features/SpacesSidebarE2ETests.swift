@@ -199,8 +199,10 @@ final class SpacesSidebarE2ETests: AereE2ETestCase {
         let other = try workspace.createSpace(name: "Other", theme: .blue)
         try chooseMenuItem("aere.menu.moveToSpace.Other", for: .item(d.id), in: browser)
         XCTAssertEqual(try item(d.id).spaceID, other.id)
-        XCTAssertNil(driver.findView(identifier: "aere.tabRow.\(d.id.uuidString)", in: window))
-        browser.switchToSpace(other.id)
+        // (2026-12-14, owner's ask) The window follows D to Other, D selected.
+        XCTAssertEqual(browser.currentSpaceID, other.id)
+        XCTAssertEqual(browser.selectedTabID, d.id)
+        XCTAssertNotNil(driver.findView(identifier: "aere.tabRow.\(d.id.uuidString)", in: window))
         XCTAssertEqual(browser.tabs.map(\.id), [d.id])
         XCTAssertNotNil(driver.findView(identifier: "aere.favoriteTile.0", in: window),
                         "Favorites are per profile, so Other (same profile) shows them too")
@@ -552,11 +554,15 @@ final class SpacesSidebarE2ETests: AereE2ETestCase {
         driver.release(at: point(in: dot, fy: 0.5), in: window)
         XCTAssertEqual(try item(d.id).spaceID, work.id)
         XCTAssertEqual(workspace.todayItems(in: work).first?.id, d.id)
-        XCTAssertNil(driver.findView(identifier: "aere.tabRow.\(d.id.uuidString)", in: window), "D left this Space")
         XCTAssertTrue(try webView(of: d) === webD)
         let tokenAfter = try await loadToken(of: d)
         XCTAssertEqual(tokenAfter, tokenD)
-        XCTAssertEqual(browser.currentSpaceID, space.id, "Dropping on a dot doesn't switch Space")
+        // (2026-12-14, owner's ask) Dropping on a dot follows the tab to that Space, D selected (was: stays here).
+        let followed = await waitUntil { browser.currentSpaceID == work.id }
+        XCTAssertTrue(followed, "Dropping on a dot follows the tab")
+        XCTAssertEqual(browser.selectedTabID, d.id)
+        browser.switchToSpace(space.id)
+        XCTAssertNil(driver.findView(identifier: "aere.tabRow.\(d.id.uuidString)", in: window), "D left this Space")
 
         // 4. Drop rules.
         let folder = workspace.newFolder(in: space, name: "Box")

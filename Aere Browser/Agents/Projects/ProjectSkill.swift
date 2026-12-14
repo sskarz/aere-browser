@@ -67,9 +67,15 @@ nonisolated enum ProjectSkill {
 
     """
 
+    /// Whether this copy may write the skill into the person's real home folder (`AgentConnectPolicy`).
+    static var mayWriteRealHome: Bool {
+        AgentConnectPolicy.current.mayWriteAgentSettings && (AgentConnectPolicy.overrideForTests != nil || !AereBuildIdentity.isTestProcess)
+    }
+
     /// (PR 4) The skill as an earlier Aere wrote it (the Lead's) is brought up to date wherever it is installed: only
     /// Aere's own file, and only when its text changed. Off the main thread.
     static func migrateInstalled(home given: URL? = nil) {
+        if given == nil && homeOverride == nil && !mayWriteRealHome { return }
         let home = given ?? homeOverride ?? FileManager.default.homeDirectoryForCurrentUser
         for kind in AgentPaneAgentKind.allCases {
             guard let relative = relativeFolder(for: kind) else { continue }
@@ -84,6 +90,9 @@ nonisolated enum ProjectSkill {
     /// Writes the skill for `kind` under `home` unless it's already there with this text. Returns where (nil: none).
     @discardableResult
     static func install(for kind: AgentPaneAgentKind, home given: URL? = nil) -> String? {
+        // (2026-12-14, #2002) The person's real home is written only by a copy that may write agents' settings (never
+        // one in /tmp or build products, never the test host): a /tmp Dev build rewrote this skill on every project chat.
+        if given == nil && homeOverride == nil && !mayWriteRealHome { return nil }
         let home = given ?? homeOverride ?? FileManager.default.homeDirectoryForCurrentUser
         guard let relative = relativeFolder(for: kind) else { return nil }
         let file = home.appendingPathComponent(relative, isDirectory: true).appendingPathComponent("SKILL.md")
