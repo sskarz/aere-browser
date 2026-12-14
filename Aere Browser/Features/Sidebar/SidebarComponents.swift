@@ -1106,6 +1106,7 @@ final class FolderRowView: ScribbleDrawnView, SidebarDraggable, NSTextFieldDeleg
     // MARK: Inline rename (2026-12-14)
 
     /// The name being typed, in a paper box over the row's title (a folder the person just made, or Rename Folder).
+    static let renameFieldIdentifier = "aere.folderRenameField"
     private var renameBox: ScribbleFieldBox?
     private var renameDone: ((String?) -> Void)?
     private var renameClickMonitor: Any?
@@ -1116,7 +1117,7 @@ final class FolderRowView: ScribbleDrawnView, SidebarDraggable, NSTextFieldDeleg
     /// for Escape.
     func beginInlineRename(_ done: @escaping (String?) -> Void) {
         guard renameBox == nil, let window else { return }
-        let box = ScribbleFieldBox(identifier: "aere.folderRenameField", placeholder: "Folder name")
+        let box = ScribbleFieldBox(identifier: Self.renameFieldIdentifier, placeholder: "Folder name")
         box.field.font = AereTheme.nsBodyFont(size: 13, weight: .medium)
         box.field.stringValue = name
         box.field.delegate = self
@@ -1133,9 +1134,9 @@ final class FolderRowView: ScribbleDrawnView, SidebarDraggable, NSTextFieldDeleg
         // sidebar rows don't take first responder, so the field wouldn't notice on its own.
         renameClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
             MainActor.assumeIsolated {
-                guard let self, let field = self.renameBox?.field else { return }
-                let inside = event.window === field.window
-                    && field.bounds.contains(field.convert(event.locationInWindow, from: nil))
+                guard let self, let box = self.renameBox else { return }
+                let inside = event.window === box.window
+                    && box.bounds.contains(box.convert(event.locationInWindow, from: nil))
                 if !inside { self.endInlineRename(commit: true) }
             }
             return event
@@ -1143,7 +1144,10 @@ final class FolderRowView: ScribbleDrawnView, SidebarDraggable, NSTextFieldDeleg
     }
 
     /// Ends the rename (no-op when none is running): `commit` hands the typed text on, otherwise nil.
-    func endInlineRename(commit: Bool) {
+    /// `fromEndEditing`: called from the field's own end of editing (it is giving up the focus already; the box is
+    /// removed a turn later, not under its own callback). `deferDone`: the answer goes out a turn later (the row is
+    /// being taken out of the sidebar, in the middle of the sidebar's own rebuild).
+    func endInlineRename(commit: Bool, fromEndEditing: Bool = false, deferDone: Bool = false) {
         guard let box = renameBox else { return }
         let text = box.field.stringValue
         renameBox = nil
@@ -1154,15 +1158,25 @@ final class FolderRowView: ScribbleDrawnView, SidebarDraggable, NSTextFieldDeleg
             renameClickMonitor = nil
         }
         box.field.delegate = nil
-        if let editor = box.field.currentEditor(), window?.firstResponder === editor { window?.makeFirstResponder(nil) }
-        box.removeFromSuperview()
+        if fromEndEditing {
+            box.isHidden = true
+            DispatchQueue.main.async { box.removeFromSuperview() }
+        } else {
+            if let editor = box.field.currentEditor(), window?.firstResponder === editor { window?.makeFirstResponder(nil) }
+            box.removeFromSuperview()
+        }
         titleLabel.isHidden = false
         detailLabel.isHidden = detailLabel.stringValue.isEmpty
         needsLayout = true
-        done?(commit ? text : nil)
+        let answer = commit ? text : nil
+        if deferDone {
+            DispatchQueue.main.async { done?(answer) }
+        } else {
+            done?(answer)
+        }
     }
 
-    func controlTextDidEndEditing(_ obj: Notification) { endInlineRename(commit: true) }
+    func controlTextDidEndEditing(_ obj: Notification) { endInlineRename(commit: true, fromEndEditing: true) }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         switch commandSelector {
@@ -1179,7 +1193,7 @@ final class FolderRowView: ScribbleDrawnView, SidebarDraggable, NSTextFieldDeleg
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         // The row leaves the sidebar (a Space switch, the folder deleted): what was typed so far is kept.
-        if newWindow == nil { endInlineRename(commit: true) }
+        if newWindow == nil { endInlineRename(commit: true, deferDone: true) }
         super.viewWillMove(toWindow: newWindow)
     }
 
@@ -1192,7 +1206,7 @@ final class FolderRowView: ScribbleDrawnView, SidebarDraggable, NSTextFieldDeleg
     }
     // (M9) Toggle on release unless the press became a drag.
     override func mouseDown(with event: NSEvent) {
-        if isVirtual { return }
+        if isVirtual || isRenaming { return }  // a press in the name box's margin is not a toggle
         if let sidebar = enclosingSidebar { sidebar.beginPress(self, event: event) } else { onToggle?() }
     }
     override func mouseDragged(with event: NSEvent) {
@@ -1200,6 +1214,7 @@ final class FolderRowView: ScribbleDrawnView, SidebarDraggable, NSTextFieldDeleg
         enclosingSidebar?.continuePress(event)
     }
     override func mouseUp(with event: NSEvent) {
+        if isRenaming { return }
         if isVirtual {
             if bounds.contains(convert(event.locationInWindow, from: nil)) { onToggle?() }
             return

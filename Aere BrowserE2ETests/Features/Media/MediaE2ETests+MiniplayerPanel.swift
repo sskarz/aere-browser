@@ -135,9 +135,9 @@ extension MediaE2ETests {
         // (2026-12-14, owner's ask) The card's button opens Aere's own miniplayer, not Apple's window.
         let manualShown = await waitUntil(timeout: 8) {
             auto.miniplayer.isPresented && auto.miniplayer.hostedItemID == video.id
+                && browser.lastPictureInPictureResult == "ok"
         }
         XCTAssertTrue(manualShown, "The media card's PiP button opens the miniplayer")
-        XCTAssertEqual(browser.lastPictureInPictureResult, "ok")
         // While the miniplayer shows it, the card offers to close the miniplayer (not a second PiP).
         let closeOffered = await waitUntil {
             self.driver.findView(identifier: "aere.mediaExitPiPButton", in: window)?.isHidden == false

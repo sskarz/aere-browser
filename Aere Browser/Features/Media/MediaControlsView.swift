@@ -148,6 +148,7 @@ final class MediaControlsView: NSView {
         exitPiPButton.isHidden = !offersExit
         let exitLabel = inMiniplayer ? "Close Miniplayer" : "Exit Picture in Picture"
         exitPiPButton.setAccessibilityLabel(exitLabel)
+        exitPiPButton.toolTip = exitLabel
         let tracks = media.supportsSessionActions && media.offersTrackChange
         previousTrackButton.isHidden = !tracks
         nextTrackButton.isHidden = !tracks

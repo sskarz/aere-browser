@@ -243,8 +243,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         // (2026-12-14) The miniplayer's "back to the tab" also brings this window forward: from another app or another
         // macOS Space the panel used to go and leave the person where they were, the tab shown in a window out of sight.
         autoPictureInPicture.onJumpToTab = { [weak self] id in
-            self?.jumpToTab(id: id)
             self?.bringWindowForward()
+            self?.jumpToTab(id: id)
         }
         autoPictureInPicture.onRestoreTabView = { [weak self] _ in self?.refreshSelection() }
         autoPictureInPicture.miniplayer.onDidLetGo = { [weak self] in self?.updateMediaControls() }
@@ -1007,6 +1007,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
     /// Esc closes the topmost transient surface (Peek or another overlay card, then the find bar).
     private func handleEscape() -> Bool {
+        // (2026-12-14) Naming a folder in its row: Esc belongs to the name box (it keeps the old name), not to the find
+        // bar or a card that happens to be open.
+        if let editor = window?.firstResponder as? NSTextView,
+           (editor.delegate as? NSTextField)?.identifier?.rawValue == FolderRowView.renameFieldIdentifier {
+            return false
+        }
         // (Ink Nudge) A back / forward swipe in progress ends without going anywhere.
         if historySwipe.abort() { return true }
         // (M18 Phase 5) A running Agent-pane turn stops when the pane has the focus or asks a permission question.
@@ -1348,17 +1354,27 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             if !parent.isExpanded { workspace.setFolderExpanded(pid, true) }
             parentID = parent.parentID
         }
-        if rootView.isSidebarCollapsed { rootView.setSidebarCollapsed(false, animated: false) }
+        // A hidden sidebar slides in over the page (as for a card opened from it) and stays until the name is in.
+        let floats = rootView.floatsSidebar
+        if floats { rootView.floating.holdForOverlay() }
         reloadSidebar()
         rootView.sidebar.layoutSubtreeIfNeeded()
         let sidebar = rootView.sidebar
         guard let row = (sidebar.pinnedRows + sidebar.todayRows).lazy.compactMap({ $0 as? FolderRowView })
-            .first(where: { $0.itemID == id }) else { return }
+            .first(where: { $0.itemID == id }) else {
+            if floats { rootView.floating.overlayDidDismiss() }
+            return
+        }
         row.scrollToVisible(row.bounds)
+        let original = folder.title
         row.beginInlineRename { [weak self] typed in
-            guard let self, let typed else { return }
+            guard let self else { return }
+            if floats { self.rootView.floating.overlayDidDismiss() }
+            // Untouched (or Esc): nothing to do, and a rename made meanwhile some other way is kept.
+            guard let typed, self.workspace.items[id] != nil else { return }
             let cleaned = Workspace.cleanedName(typed)
-            guard !cleaned.isEmpty, cleaned != self.workspace.items[id]?.title else { return }
+            guard !cleaned.isEmpty, cleaned != Workspace.cleanedName(original),
+                  cleaned != self.workspace.items[id]?.title else { return }
             do { try self.workspace.renameFolder(id, to: cleaned) } catch { NSSound.beep() }
         }
     }
@@ -1785,6 +1801,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         updateMediaControls()
         autoPictureInPicture.update(displayed: isAwayFromScreen ? [] : Set(displayedItemIDs), workspace: workspace,
                                     enabled: AereSettings.shared.autoPictureInPicture)
+        // (2026-12-14) A pop-out that just started shows on the card (Close Miniplayer) at once.
+        if autoPictureInPicture.miniplayer.activeOrPendingItemID != nil { updateMediaControls() }
         let identity = selected.map(ObjectIdentifier.init)
         guard identity != boundTab else { return }
         boundTab = identity

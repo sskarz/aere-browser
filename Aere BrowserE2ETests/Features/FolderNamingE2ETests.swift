@@ -118,14 +118,32 @@ final class FolderNamingE2ETests: AereE2ETestCase {
         XCTAssertEqual(another.title, defaultName)
     }
 
-    func testNewFolderWhileTheSidebarIsHiddenBringsItOut() async throws {
+    func testNewFolderWhileTheSidebarIsHiddenSlidesItIn() async throws {
         let window = relaunchSession(storageID: nil, arguments: light)
         let browser = try browser
         let tab = try await openTabAndWait(fixtureURL("/page-a"))
         browser.rootView.setSidebarCollapsed(true, animated: false)
         XCTAssertTrue(browser.isSidebarCollapsed)
         try chooseMenuItem("aere.menu.newFolder", for: .item(tab.id), in: browser)
-        XCTAssertFalse(browser.isSidebarCollapsed, "The row to name has to be seen")
+        XCTAssertTrue(browser.isSidebarCollapsed, "The sidebar stays hidden as the person set it…")
+        XCTAssertTrue(browser.rootView.isSidebarRevealed, "…but slides in so the row to name is seen")
+        let field = try XCTUnwrap(renameField(in: window))
+        driver.typeText("Later", into: field)
+        XCTAssertTrue(driver.performTextCommand(#selector(NSResponder.insertNewline(_:)), in: field))
+        XCTAssertEqual(browser.workspace.items[tab.id].flatMap { $0.parentID }.flatMap { browser.workspace.items[$0]?.title },
+                       "Later")
+        XCTAssertTrue(browser.rootView.floating.isHidePending, "Once named, it slides away as usual")
+    }
+
+    /// (Review) A rename made some other way while the box sat untouched is kept when the box later loses focus.
+    func testAnUntouchedBoxDoesNotUndoAnotherRename() async throws {
+        let window = relaunchSession(storageID: nil, arguments: light)
+        let browser = try browser
+        XCTAssertTrue(driver.pressElement(identifier: "aere.newFolderButton", in: window))
+        let folder = try XCTUnwrap(folders(in: browser).first)
         XCTAssertNotNil(renameField(in: window))
+        try browser.workspace.renameFolder(folder.id, to: "Elsewhere")
+        window.makeFirstResponder(nil)
+        XCTAssertEqual(folder.title, "Elsewhere")
     }
 }

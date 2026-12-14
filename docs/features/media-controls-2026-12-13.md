@@ -69,13 +69,14 @@ built" below.
   Enabled: skips with `canSeek`, the position slider with `hasTimeline`, next / previous with `offersTrackChange`. The
   published elapsed time is `MediaState.elapsed()` (#1903); the rate is the page's; a live stream sets
   `MPNowPlayingInfoPropertyIsLiveStream` and no duration or elapsed time.
-- **System PiP from the card** (#1901): `BrowserWindowController.enterSystemPictureInPicture()` →
-  `AutoPictureInPicture.enterSystemPictureInPicture(itemID:workspace:completion:)`. Without the miniplayer on that tab:
-  `__aereMedia.enterPiP()` (`enterPiP(true)`, the dry run, under the test host, #241). With it:
-  `MiniplayerController.handOff(tab:then:)` closes the panel as Minimize does (the video keeps playing) and requests
-  once WebKit has put the video back inline (`whenPreviousPresentationEnded`, at most `closeCap` 1.5 s: a request made
-  while the old presentation is still ending is dropped). The tab leaves `poppedOut`, so returning to it doesn't close
-  the person's PiP window. `useNativePiP` still only decides what the automatic pop-out uses.
+- **Picture in Picture from the card** (changed 2026-12-14, owner's ask; #1901's Apple-window hand-over removed): the
+  card's button runs `BrowserWindowController.enterPictureInPicture()` → `AutoPictureInPicture.enterManual`, Aere's own
+  miniplayer (WebKit's native PiP only with `useNativePiP`). While the miniplayer shows the card's video
+  (`apply(…, inMiniplayer:)`) the card shows the exit button labelled "Close Miniplayer" (`exitManual`: the video goes
+  back into its tab, still playing); "Exit Picture in Picture" is only for a page in Apple's own window.
+  `MiniplayerController.onDidLetGo` refreshes the card when the miniplayer closes any way. The miniplayer's Back to Tab
+  also brings the window forward (`bringWindowForward()`: un-minimize, activate, order front, which switches to its
+  macOS Space).
 - **Grab zones** (#1902): `MiniplayerHUDView.resizeHandle(at:)` → `.corner(_)` (26 pt squares, `cornerGrabSize`) or
   `.edge(_)` (12 pt bands, `edgeGrabSize`), both narrower on a small card (a quarter / a sixth of its short side),
   never over a shown button or the timeline. `resizeCorner(at:)` is kept for the corner case. An edge drag is a corner drag on one axis
