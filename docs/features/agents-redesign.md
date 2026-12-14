@@ -555,7 +555,7 @@ Cards are entries that the person sees; none of them is sent to the agent.
   (`ProjectMCPTools.coordinatorRole` / `threadRole`, from `AgentMCPServer.instructions(for:)`). The coordinator's says
   it coordinates the project, and that a request with independent parts (several sites, stores, places, sources, files
   or questions) gets one thread per part, all started in the same turn, with the reports combined for the person; one
-  short step it does itself; under Plans first it proposes the same threads. A thread's says to do its piece and
+  short step, or steps that depend on each other, it does itself; it proposes threads only when the person asks to decide first. The text names no coordinator mode. A thread's says to do its piece and
   `report`. It is part of Aere's MCP answer, like the tool descriptions: no prompt is sent, and nothing the person or
   a page wrote is in it. Outside a project the instructions are unchanged. `start_thread` and `propose_threads` say
   when to use them in the same words, and the skill has a "Split the work" rule (it used to say "start few threads")
