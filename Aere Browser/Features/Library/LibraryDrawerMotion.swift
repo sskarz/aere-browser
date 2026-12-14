@@ -179,6 +179,7 @@ extension LibraryCard: OverlayChoreography {
             return
         }
         wantsLayer = true
+        fadesAsOne()
         layoutSubtreeIfNeeded()
         superview?.layoutSubtreeIfNeeded()
         entrancesPlayed += 1
@@ -257,6 +258,7 @@ extension LibraryCard: OverlayChoreography {
             done()
             return
         }
+        fadesAsOne()
         let run = LibraryDrawerRun { [weak self] in
             self?.restorePage()
             self?.motionRun = nil
@@ -297,6 +299,12 @@ extension LibraryCard: OverlayChoreography {
         }
         run.start()
         lastMotion = .out
+    }
+
+    /// (Play-test) The drawer fades as one picture: with group opacity its text and rows are composited with the
+    /// face, so they can't look solid over a half-faded background while it opens or closes.
+    private func fadesAsOne() {
+        layer?.allowsGroupOpacity = true
     }
 
     func landMotion() {

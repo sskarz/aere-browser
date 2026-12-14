@@ -142,6 +142,7 @@ extension LibraryE2ETests {
             let card = try XCTUnwrap(browser.libraryCard)
             XCTAssertEqual(card.entrancesPlayed, 1)
             XCTAssertEqual(card.lastMotion, .in)
+            XCTAssertEqual(card.layer?.allowsGroupOpacity, true, "(Play-test) The drawer fades as one picture")
             XCTAssertTrue(card.isMoving, "The entrance is running")
             XCTAssertNotNil(card.pageLift, "The sidebar's tab list is lifted as a page")
             XCTAssertEqual(browser.rootView.sidebar.scrollView.alphaValue, 0, "…and the real list hides under it")
