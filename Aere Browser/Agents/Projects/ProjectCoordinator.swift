@@ -591,6 +591,18 @@ enum ProjectCoordinator {
         return true
     }
 
+    /// (2026-12-14) A question card's own-answer field: answers the thread's question in the person's words (only while
+    /// it is the one the thread waits on, and only a question that takes words).
+    @discardableResult
+    static func answerQuestion(thread key: UUID, requestID: String, words: [String]) -> Bool {
+        guard let thread = ProjectSpaces.allChats.first(where: { $0.projectKey == key }),
+              let request = thread.permissionQueue.first, request.id == requestID,
+              let question = request.question, question.allowsOther, !question.isSecret,
+              !words.isEmpty else { return false }
+        thread.answerQuestion(requestID: requestID, words: words)
+        return true
+    }
+
     /// A permission card's button: answers the thread's question (only while it still waits).
     @discardableResult
     static func answer(_ answer: Answer, thread key: UUID, requestID: String) -> Bool {

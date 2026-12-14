@@ -18,6 +18,10 @@ import SwiftUI
 
 final class AgentPaneCardRow: AgentPaneRowView {
     var onAction: ((AgentPaneCard, String) -> Void)?
+    /// (2026-12-14) A question answered in the person's own words (its field and Send).
+    var onWords: ((AgentPaneCard, [String]) -> Void)?
+    /// (2026-12-14) A waiting question's field for the person's own answer (`aere.card.<entry id>.other`), when it takes one.
+    private(set) var otherField: NSTextField?
     private let heading = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 10.5, weight: .bold), swatch: .inkSecondary, selectable: false)
     private let body = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12.5), selectable: true)
     private let logo = AgentBrandLogoView(logo: nil, size: 16)
@@ -62,6 +66,8 @@ final class AgentPaneCardRow: AgentPaneRowView {
         buttons = []
         actions = []
         planRows = []
+        otherField?.removeFromSuperview()
+        otherField = nil
         isChip = false
         isNeedsYou = false
         logo.isHidden = true
@@ -118,18 +124,35 @@ final class AgentPaneCardRow: AgentPaneRowView {
             if let position = question.position { text += " (\(position.index + 1) of \(position.count))" }
             if question.multiSelect { text += "\nPick any of: " + question.options.map(\.label).joined(separator: ", ") }
             body.stringValue = text
+            let oneChoice = !question.multiSelect && !question.isSecret && !question.options.isEmpty
+            // (2026-12-14) The person's own words, here too (the thread's card had the field, this one didn't).
+            let ownWords = !question.multiSelect && !question.isSecret && question.allowsOther
             if answer == nil {
-                if !question.multiSelect, !question.isSecret, !question.options.isEmpty {
+                if oneChoice {
                     for (index, option) in question.options.enumerated() {
                         add(AgentAttentionCaption.singleLine(option.label, limit: 40), "choice.\(index)", primary: index == 0)
                         buttons.last?.toolTip = option.detail
                     }
+                }
+                if ownWords {
+                    let field = NSTextField(frame: .zero)
+                    field.placeholderString = question.options.isEmpty ? "Your answer…" : "Or your own answer…"
+                    field.font = AereTheme.nsBodyFont(size: 12.5)
+                    field.identifier = NSUserInterfaceItemIdentifier("aere.card.\(entry.id).other")
+                    field.setAccessibilityLabel(field.placeholderString)
+                    field.target = self
+                    field.action = #selector(otherSubmitted(_:))
+                    addSubview(field)
+                    otherField = field
+                    add("Send", "other", primary: !oneChoice)
+                }
+                if oneChoice {
                     add("Skip", "skip")
-                } else {
+                } else if !ownWords {
                     add("Answer in thread", "view", primary: true)
                 }
             }
-            if answer != nil || !question.multiSelect && !question.isSecret && !question.options.isEmpty { add("View thread", "view") }
+            if answer != nil || oneChoice || ownWords { add("View thread", "view") }
             value = answer == nil ? "waiting" : answer!
         case .plan(let items):
             heading.stringValue = "PLAN · \(items.count) THREAD\(items.count == 1 ? "" : "S")"
@@ -164,7 +187,24 @@ final class AgentPaneCardRow: AgentPaneRowView {
 
     @objc private func pressed(_ sender: NSButton) {
         guard let card, let index = buttons.firstIndex(where: { $0 === sender }) else { return }
+        if actions[index] == "other" { return sendOwnWords() }
         onAction?(card, actions[index])
+    }
+
+    /// Return in the field sends it.
+    @objc private func otherSubmitted(_ sender: NSTextField) { sendOwnWords() }
+
+    private func sendOwnWords() {
+        guard let card else { return }
+        let words = otherField?.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !words.isEmpty else { return NSSound.beep() }
+        onWords?(card, [words])
+    }
+
+    /// (Tests) Types `text` in the own-answer field and presses Send.
+    func sendOwnAnswer(_ text: String) {
+        otherField?.stringValue = text
+        sendOwnWords()
     }
 
     /// The plan's task texts as shown (tests).
@@ -223,6 +263,10 @@ final class AgentPaneCardRow: AgentPaneRowView {
             }
             y += max(Self.buttonHeight, 18 + th) + 8
             planButtons += 1
+        }
+        if let otherField {
+            if place { otherField.frame = NSRect(x: Self.pad, y: y, width: inner, height: 24) }
+            y += 24 + 8
         }
         // The other buttons flow in rows.
         var x = Self.pad

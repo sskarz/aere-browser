@@ -404,6 +404,7 @@ final class AgentPaneController {
         pane.transcript.onOpenLink = { [weak self] url in self?.openLink(url) }
         // (PR 4) The coordinator chat's header and cards.
         pane.transcript.onCardAction = { [weak self] card, action in self?.cardAction(card, action) }
+        pane.transcript.onCardWords = { [weak self] card, words in self?.cardWords(card, words) }
         pane.onCoordinatorMore = { [weak self] view in self?.coordinatorMorePressed(view) }
         pane.onCoordinatorFolder = { url in
             if AgentPaneController.testRevealsInFinder { NSWorkspace.shared.activateFileViewerSelecting([url]) }
@@ -2208,8 +2209,12 @@ final class AgentPaneController {
         let entries = AgentMonitorCenter.shared.entries
         var rows: [AgentPaneExternalRow] = []
         var seen = Set<AgentSessionID>()
+        // (2026-12-14) This chat's own agent driving the browser through the `aere` command line (its skill) is this
+        // chat's work, not "another agent": no row with Take over / Stop for it (its steps show in the transcript).
+        let ownProcess = chat?.agentProcessIdentifier
         for entry in entries where entry.sessionID != mine {
             guard let session = AgentSessionManager.shared.sessions[entry.sessionID], session.agent.kind != .pane else { continue }
+            if let ownProcess, AgentBridgeCLI.shared.session(entry.sessionID, wasStartedUnder: ownProcess) { continue }
             seen.insert(entry.sessionID)
             let row: AgentPaneExternalRow
             if let existing = externalRows[entry.sessionID] {
@@ -2242,9 +2247,8 @@ final class AgentPaneController {
             case .done: state = "done"
             case .failed(let reason): state = "failed: \(reason)"
             }
-            row.show(summary: "\(AgentAttentionCaption.singleLine(entry.agentName, limit: 30)) · \(state)", history: history)
-            row.watchButton.isHidden = entry.tabID == nil
-            row.takeOverButton.isHidden = entry.tabID == nil
+            row.show(summary: "\(AgentAttentionCaption.singleLine(entry.agentName, limit: 30)) · \(state)", history: history,
+                     canWatch: entry.tabID != nil)
             rows.append(row)
         }
         for id in externalRows.keys where !seen.contains(id) {
@@ -2280,8 +2284,13 @@ final class AgentPaneController {
     }
 
     @objc private func externalStopPressed(_ sender: NSView) {
-        guard let id = sessionID(of: sender), let tab = AgentMonitorCenter.shared.entry(for: id)?.tabID else { return }
-        AgentSessionManager.shared.stop(tab: tab)
+        guard let id = sessionID(of: sender) else { return }
+        // (2026-12-14) A session with no tab yet stops too (Stop showed and did nothing).
+        if let tab = AgentMonitorCenter.shared.entry(for: id)?.tabID {
+            AgentSessionManager.shared.stop(tab: tab)
+        } else {
+            AgentSessionManager.shared.sessions[id]?.stop()
+        }
     }
 
     // MARK: History (the agent's own earlier chats)

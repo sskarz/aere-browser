@@ -187,7 +187,11 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSSearchFieldDelegate {
     func apply(_ model: ProjectThreadsModel) {
         let old = self.model
         self.model = model
-        backButton.isHidden = !model.showsBack
+        // (2026-12-14) Laid out again when it shows or hides: it kept a zero frame (cut off) when a thread opened.
+        if backButton.isHidden == model.showsBack {
+            backButton.isHidden = !model.showsBack
+            needsLayout = true
+        }
         rebuild(previous: old)
     }
 

@@ -44,18 +44,19 @@ final class AgentPanePermissionCard: ScribbleDrawnView {
             setUpQuestion(question, agentName: agentName)
             return
         }
-        let what = AgentAttentionCaption.singleLine(request.toolCall.title, limit: 120)
-        let title = "\(agentName) asks: \(what.isEmpty ? "may it go on?" : what)"
+        // (2026-12-14) Aere's own tools (ask_person, start_thread…) and JSON arguments read as words, not raw JSON.
+        let shown = AgentPanePermissionText.present(request.toolCall, agentName: agentName)
+        let title = shown.title
         ScribbleLabels.identify(self, "aere.agentPane.permissionCard", label: title)
         setAccessibilityValue(title)
         titleLabel.stringValue = title
         titleLabel.font = AereTheme.nsTitleFont(size: 14, weight: .bold)
         titleLabel.textColor = AereTheme.Swatch.ink.nsColor
         titleLabel.maximumNumberOfLines = 3
-        detailLabel.stringValue = AgentAttentionCaption.singleLine(request.toolCall.detail ?? "", limit: 240)
-        detailLabel.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+        detailLabel.stringValue = shown.detail
+        detailLabel.font = shown.isProse ? AereTheme.nsBodyFont(size: 12) : NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
         detailLabel.textColor = AereTheme.Swatch.inkSecondary.nsColor
-        detailLabel.maximumNumberOfLines = 3
+        detailLabel.maximumNumberOfLines = shown.isProse ? 5 : 3
         detailLabel.isHidden = detailLabel.stringValue.isEmpty
         // (Security audit 2026-12-12) The card shows 240 characters of the command; the rest of a longer one (where a
         // prompt-injected agent could put the harmful part) is in the tooltip, so the person can read all of it first.
@@ -260,5 +261,137 @@ final class AgentPanePermissionCard: ScribbleDrawnView {
         ScribbleCardPainter.drawCard(ctx, rect: cardRect, seed: seed, dark: dark, anchored: true)
         let width = min(titleLabel.frame.width, titleLabel.attributedStringValue.size().width + 6)
         ScribbleCardPainter.drawUnderline(ctx, under: titleLabel.frame, textWidth: width, seed: seed, dark: dark)
+    }
+}
+
+/// (2026-12-14, chat UI while agents work) What a permission card says for a tool call. Agents that ask before every
+/// MCP tool (Antigravity) sent Aere's own tools as their raw name and JSON ("mcp_aere_ask_person {"question":…}"):
+/// those now read as a sentence ("Antigravity wants to ask you something") with the question under it, and any other
+/// call whose input is a JSON object shows it as "key: value" lines. Nothing is hidden: the whole input stays in the
+/// detail's tooltip (security audit 2026-12-12).
+enum AgentPanePermissionText {
+    struct Shown: Equatable {
+        var title: String
+        var detail: String
+        /// The detail is words (body font), not a command (mono).
+        var isProse: Bool
+    }
+
+    /// Aere's own project tools, longest first (so "read_thread" isn't taken for "read_threads"-like names).
+    static let aereTools: [String] = Array(Set(ProjectMCPTools.coordinatorTools + ProjectMCPTools.threadTools + [ProjectMCPTools.askTool]))
+        .sorted { $0.count > $1.count }
+
+    /// The Aere tool `call` is, from its title ("ask_person", "mcp_aere_ask_person", "aere.ask_person", "aere/ask_person").
+    static func aereTool(_ call: AgentChatToolCall) -> String? {
+        let title = call.title.lowercased()
+        guard !title.isEmpty else { return nil }
+        let joins: (Character) -> Bool = { $0.isLetter || $0.isNumber || $0 == "_" }
+        for name in aereTools {
+            var from = title.startIndex
+            while let range = title.range(of: name, range: from..<title.endIndex) {
+                from = range.upperBound
+                // A whole name: nothing that makes it part of a longer one after it, and before it either nothing of
+                // a name or Aere's own prefix ("mcp_aere_", "mcp__aere__", "aere.", "aere/", "aere:").
+                let before = title[..<range.lowerBound]
+                let afterOK = range.upperBound == title.endIndex || !joins(title[range.upperBound])
+                let beforeOK = before.last.map { !joins($0) } ?? true
+                    || ["aere_", "aere__"].contains { before.hasSuffix($0) }
+                if afterOK, beforeOK { return name }
+            }
+        }
+        return nil
+    }
+
+    static func present(_ call: AgentChatToolCall, agentName: String) -> Shown {
+        let rawTitle = call.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Some agents put the arguments in the title ("ask_person({…})" or just "{…}").
+        let titleJSON = jsonObject(in: rawTitle)
+        let arguments = jsonObject(in: call.detail ?? "") ?? titleJSON
+        if let tool = aereTool(call) ?? (titleJSON?["question"] != nil ? ProjectMCPTools.askTool : nil) {
+            return Shown(title: "\(agentName) \(phrase(tool, arguments ?? [:]))", detail: aereDetail(tool, arguments ?? [:]), isProse: true)
+        }
+        var what = rawTitle
+        if titleJSON != nil, let brace = rawTitle.firstIndex(of: "{") {
+            what = String(rawTitle[..<brace]).trimmingCharacters(in: CharacterSet(charactersIn: " (:"))
+        }
+        what = AgentAttentionCaption.singleLine(what, limit: 120)
+        let title = "\(agentName) asks: \(what.isEmpty ? "may it go on?" : what)"
+        if let arguments, !arguments.isEmpty {
+            return Shown(title: title, detail: readable(arguments, limit: 240), isProse: false)
+        }
+        return Shown(title: title, detail: AgentAttentionCaption.singleLine(call.detail ?? "", limit: 240), isProse: false)
+    }
+
+    private static func phrase(_ tool: String, _ arguments: [String: Any]) -> String {
+        let thread = (arguments["thread"] as? String).map { " \(AgentAttentionCaption.singleLine($0, limit: 12))" } ?? ""
+        switch tool {
+        case ProjectMCPTools.askTool: return "wants to ask you something"
+        case "start_thread": return "wants to start a thread"
+        case "propose_threads": return "wants to suggest threads for you to start"
+        case "message_thread": return "wants to message thread\(thread)"
+        case "read_thread": return "wants to read thread\(thread)"
+        case "list_threads": return "wants to see the project's threads"
+        case "read_reports": return "wants to read the threads' reports"
+        case "ask_coordinator": return "wants to ask the coordinator something"
+        case "report": return "wants to report back to the coordinator"
+        default: return "wants to use Aere's \(tool) tool"
+        }
+    }
+
+    private static func aereDetail(_ tool: String, _ arguments: [String: Any]) -> String {
+        func string(_ key: String) -> String? {
+            (arguments[key] as? String).map { AgentAttentionCaption.singleLine($0, limit: 400) }.flatMap { $0.isEmpty ? nil : $0 }
+        }
+        switch tool {
+        case ProjectMCPTools.askTool:
+            var lines: [String] = []
+            if let question = string("question") { lines.append("“\(question)”") }
+            let options = (arguments["options"] as? [Any] ?? []).compactMap { $0 as? String }
+            if !options.isEmpty { lines.append("Choices: " + AgentAttentionCaption.singleLine(options.joined(separator: " · "), limit: 240)) }
+            return lines.joined(separator: "\n")
+        case "start_thread":
+            let agent = string("agent").map { "\($0): " } ?? ""
+            return string("task").map { agent + $0 } ?? ""
+        case "message_thread", "report":
+            return string("text") ?? ""
+        case "ask_coordinator":
+            return string("question") ?? ""
+        case "propose_threads":
+            let titles = (arguments["threads"] as? [[String: Any]] ?? []).compactMap { $0["title"] as? String }
+            return AgentAttentionCaption.singleLine(titles.joined(separator: " · "), limit: 240)
+        default:
+            return arguments.isEmpty ? "" : readable(arguments, limit: 240)
+        }
+    }
+
+    /// The JSON object in `text` (the whole text, or from its first "{" to its last "}"), nil when there is none.
+    static func jsonObject(in text: String) -> [String: Any]? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let open = trimmed.firstIndex(of: "{"), let close = trimmed.lastIndex(of: "}"), open < close else { return nil }
+        let candidate = String(trimmed[open...close])
+        guard candidate.utf8.count <= 64 * 1024,
+              let object = try? JSONSerialization.jsonObject(with: Data(candidate.utf8)) as? [String: Any] else { return nil }
+        return object
+    }
+
+    /// "command: ls -la · cwd: /tmp" (keys in order, nested values as compact text).
+    static func readable(_ object: [String: Any], limit: Int) -> String {
+        let parts = object.keys.sorted().map { key -> String in
+            let value: String
+            let raw: Any = object[key] ?? NSNull()
+            switch raw {
+            case let text as String: value = text
+            case let number as NSNumber: value = number.stringValue
+            case is NSNull: value = ""
+            case let list as [Any] where list.allSatisfy({ $0 is String || $0 is NSNumber }):
+                value = list.map { ($0 as? String) ?? (($0 as? NSNumber)?.stringValue ?? "") }.joined(separator: ", ")
+            default:
+                value = JSONSerialization.isValidJSONObject(raw)
+                    ? (try? JSONSerialization.data(withJSONObject: raw, options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? ""
+                    : String(describing: raw)
+            }
+            return "\(key): \(value)"
+        }
+        return AgentAttentionCaption.singleLine(parts.joined(separator: " · "), limit: limit)
     }
 }

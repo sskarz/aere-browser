@@ -165,3 +165,44 @@ nonisolated struct AgentBridgeCaller: Equatable, Sendable {
         return "\(identifier), \(unverifiedSignature)"
     }
 }
+
+/// (2026-12-14, chat UI while agents work) The programs that used each bridge session (command line or MCP): the
+/// calling helper's parent and every process above it. An Agent pane chat's own agent that drives the browser through
+/// its `aere` skill (Antigravity does) opens a session of its own; this lets the pane tell that it is the chat's own
+/// work and not show it as "another agent" with Take over / Stop. Display only: grants, consent and safety don't use it.
+@MainActor
+enum AgentSessionCallers {
+    private static var ancestors: [AgentSessionID: Set<pid_t>] = [:]
+    /// How far up the process tree a caller is followed.
+    static let maxDepth = 24
+
+    static func note(_ session: AgentSessionID, caller: AgentBridgeCaller?) {
+        guard let caller, caller.parentPID > 0 else { return }
+        ancestors[session, default: []].formUnion(chain(from: caller.parentPID))
+        // Sessions that ended are forgotten (a pid can be reused later).
+        if ancestors.count > 32 {
+            let open = AgentServices.shared.sessions?.openSessionIDs ?? []
+            ancestors = ancestors.filter { open.contains($0.key) }
+        }
+    }
+
+    static func session(_ id: AgentSessionID, wasStartedUnder pid: pid_t) -> Bool {
+        pid > 0 && (ancestors[id]?.contains(pid) ?? false)
+    }
+
+    static func forget(_ id: AgentSessionID) { ancestors[id] = nil }
+
+    /// `pid` and its parents, up to `maxDepth`, stopping at launchd.
+    nonisolated static func chain(from pid: pid_t) -> [pid_t] {
+        var out: [pid_t] = []
+        var current = pid
+        while current > 1, out.count < maxDepth, !out.contains(current) {
+            out.append(current)
+            var info = proc_bsdinfo()
+            let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+            guard proc_pidinfo(current, PROC_PIDTBSDINFO, 0, &info, size) == size else { break }
+            current = pid_t(info.pbi_ppid)
+        }
+        return out
+    }
+}
