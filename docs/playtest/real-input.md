@@ -56,6 +56,10 @@ Queries match title, description, value, help, placeholder or identifier (case-i
 
 - Input only reaches the play-test app: ptool brings it to the front first and refuses if it isn't frontmost, and
   refuses a pointer action whose point is covered by another app's window (`--force` skips only that check).
+- Before every single event it checks the play-test app is still frontmost; if anything takes the front mid-command
+  (another thread's Dev Aere launched by hand, a system dialog), it stops with exit status 5 and "lost the front",
+  never reporting success for input that may have gone elsewhere. `pt start` warns about other Aere copies running
+  (`pt others` lists them). Launching a Dev build by hand takes no lock, so threads that do should use `pt` instead.
 - It refuses any target that isn't a Dev Aere bundle id (`--any-app` on purpose only, e.g. comparing with Safari).
 - One play-test per Mac at a time (one pointer): `pt start` takes `/tmp/aere-playtest-<user>/input.lock`;
   `--wait[=MIN]` queues behind another checkout's play-test. A lock whose app has gone is taken over.

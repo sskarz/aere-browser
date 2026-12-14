@@ -29,6 +29,7 @@
 //   ptool type <text>                           → types text as keystrokes (Unicode, layout independent)
 //   ptool press <query> [--index N]             → AXPress on an element (not real input; fallback only)
 //   ptool shot <path.png> [--window I | --screen] → screenshot of the target's front window (or whole screen)
+//   ptool others                                → other running Aere copies (any flavor) that could take the front
 //   ptool pointer                               → {"x", "y"} of the real pointer
 //   ptool park                                  → moves the pointer to the top-left corner (out of tests' way)
 //
@@ -324,7 +325,19 @@ func ownerAt(_ point: CGPoint) -> (pid: pid_t, name: String)? {
     return nil
 }
 
-func frontmostPID() -> pid_t { NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0 }
+/// The app that receives keys now. Asked of the accessibility system each time: NSWorkspace's frontmostApplication is
+/// only refreshed by a run loop, which this tool doesn't run, so it can be stale.
+func frontmostPID() -> pid_t {
+    let system = AXUIElementCreateSystemWide()
+    AXUIElementSetMessagingTimeout(system, 2)
+    if let focused = attribute(system, kAXFocusedApplicationAttribute) {
+        var pid: pid_t = 0
+        if AXUIElementGetPid(focused as! AXUIElement, &pid) == .success, pid > 0 { return pid }
+    }
+    return NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
+}
+
+func frontmostApp() -> NSRunningApplication? { NSRunningApplication(processIdentifier: frontmostPID()) }
 
 @discardableResult
 func bringToFront(_ pid: pid_t, timeout: TimeInterval = 3) -> Bool {
@@ -347,8 +360,10 @@ func bringToFront(_ pid: pid_t, timeout: TimeInterval = 3) -> Bool {
 }
 
 func requireFront(_ pid: pid_t) {
+    focusTarget = 0
+    defer { focusTarget = pid }
     guard bringToFront(pid) else {
-        let other = NSWorkspace.shared.frontmostApplication
+        let other = frontmostApp()
         fail("could not bring the play-test app to the front (frontmost: \(other?.localizedName ?? "?") pid \(other?.processIdentifier ?? 0)); no input sent", code: 5)
     }
 }
@@ -367,10 +382,25 @@ func requireOwns(_ pid: pid_t, _ point: CGPoint, force: Bool) {
 
 // MARK: - Real input (CGEvent, HID tap)
 
+/// The app input is meant for; every event is preceded by a check that it is still frontmost, so input never lands
+/// in another app that took the front mid-command (another thread's Dev Aere, a dialog).
+var focusTarget: pid_t = 0
+var eventsSent = 0
+
+func guardFocus(_ what: String) {
+    guard focusTarget != 0 else { return }
+    if frontmostPID() != focusTarget {
+        let other = frontmostApp()
+        fail("the play-test app lost the front to \(other?.localizedName ?? "?") (pid \(other?.processIdentifier ?? 0), \(other?.bundleIdentifier ?? "?")) before \(what); stopped after \(eventsSent) event(s)", code: 5)
+    }
+}
+
 let source = CGEventSource(stateID: .hidSystemState)
 
-func post(_ e: CGEvent?) {
+func post(_ e: CGEvent?, _ what: String = "an event") {
+    guardFocus(what)
     e?.post(tap: .cghidEventTap)
+    eventsSent += 1
 }
 
 func modifierFlags(_ raw: String?) -> CGEventFlags {
@@ -493,7 +523,12 @@ func scroll(dx: Int32, dy: Int32, at point: CGPoint?, gesture: Bool, steps: Int)
 
 // MARK: - Commands
 
-func waitSettled() { usleep(150000) }
+/// Lets the app take the input in, then checks it still has the front (focus moving mid-command means some of the
+/// input may have gone elsewhere: reported as a failure, never as success).
+func waitSettled() {
+    usleep(150000)
+    guardFocus("the end of the command")
+}
 
 switch command {
 case "perm":
@@ -709,8 +744,13 @@ case "shot":
     if !screen {
         // Normal windows (layer 0) of the target, front to back; menus and popovers are separate windows, so use
         // --screen to catch an open menu.
-        let wins = windowsOf(pid).filter { ($0[kCGWindowLayer as String] as? Int ?? 0) == 0 }
-        guard wins.indices.contains(windowIndex) else { fail("the app has \(wins.count) normal window(s) on screen", code: 4) }
+        // (Prefer layer-0 windows; fall back to any window of the app's, biggest first, so a window on another
+        // level is still caught rather than reported missing.)
+        var wins = windowsOf(pid).filter { ($0[kCGWindowLayer as String] as? Int ?? 0) == 0 && bounds($0).width > 60 }
+        if wins.isEmpty {
+            wins = windowsOf(pid).filter { bounds($0).width > 60 }.sorted { bounds($0).width * bounds($0).height > bounds($1).width * bounds($1).height }
+        }
+        guard wins.indices.contains(windowIndex) else { fail("the app has \(wins.count) window(s) on screen", code: 4) }
         args.append("-l\(wins[windowIndex][kCGWindowNumber as String] as? Int ?? 0)")
     }
     args.append(path)
@@ -725,6 +765,15 @@ case "shot":
         out["pixels"] = [rep.pixelsWide, rep.pixelsHigh]
     }
     emit(out)
+
+case "others":
+    // Other running Dev Aere copies (another thread's build, a test host): they can take the front mid-play-test.
+    let mine = pidOption.flatMap(pid_t.init) ?? pid_t(ProcessInfo.processInfo.environment["AERE_PLAYTEST_PID"] ?? "") ?? 0
+    let others = NSWorkspace.shared.runningApplications.filter {
+        ($0.bundleIdentifier ?? "").hasPrefix("com.sanskarthapa.Aere-Browser") && $0.processIdentifier != mine && !$0.isTerminated
+    }
+    emit(["others": others.map { ["pid": Int($0.processIdentifier), "bundleId": $0.bundleIdentifier ?? "",
+                                  "regular": $0.activationPolicy == .regular, "path": $0.bundleURL?.path ?? ""] }])
 
 case "pointer":
     let p = currentPointer()

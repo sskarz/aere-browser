@@ -220,6 +220,10 @@ cmd_start() {
     sleep 0.5
   done
   tool front >/dev/null
+  # Another thread's Dev Aere launched by hand takes no lock; it can take the front. ptool then stops with "lost the
+  # front" rather than typing into it, but say so up front.
+  local others; others="$(tool others | grep -o '"regular":true' | wc -l | tr -d ' ')"
+  (( others > 0 )) && print -u2 "pt: warning: $others other Aere window app(s) running ($(tool others)); if one takes the front, input stops with \"lost the front\""
   print "==> Play-test app running: pid $pid ($mode mode, $([[ $keep == 1 ]] && print "kept data" || print "fresh data")); shots go to $SESSION/shots"
 }
 
