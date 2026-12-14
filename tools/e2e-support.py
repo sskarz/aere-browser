@@ -539,6 +539,8 @@ def cmd_name_attachments(args):
         if exported and human:
             src = os.path.join(args.folder, exported)
             ext = os.path.splitext(exported)[1]
+            # Xcode appends "_<n>_<UUID>" to the name the test gave; drop it (clashes get "-2", "-3" below).
+            human = re.sub(r"_\d+_[0-9A-Fa-f]{8}-[0-9A-Fa-f-]{27}(?=\.\w+$|$)", "", human)
             stem = safe("{}--{}".format(test, os.path.splitext(human)[0]) if test else os.path.splitext(human)[0])
             dst = os.path.join(args.folder, stem + ext)
             n = 2
