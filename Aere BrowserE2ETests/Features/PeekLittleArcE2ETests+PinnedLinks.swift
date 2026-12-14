@@ -339,48 +339,6 @@ extension PeekLittleArcE2ETests {
         XCTAssertFalse(NSApp.isActive)
     }
 
-    /// (SEC-W2) A page in a pinned tab's sign-in Peek can't steer the pinned tab: its script's `location = <pinned site>`
-    /// loads in the Peek, and the pinned tab keeps (reloads) its own page instead of taking the script's address.
-    func testPinnedTabSignInPeekIgnoresScriptNavigationsBackToThePinnedSite() async throws {
-        relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
-        let browser = try browser
-        let workspace = try workspace
-        let app = registerSignInPages()
-        let appBase = app.absoluteString.replacingOccurrences(of: "/signin/app", with: "")
-        fixtureServer.registerRoute("/signin/elsewhere") { _ in
-            .html("<!doctype html><html><head><title>Elsewhere</title></head><body>elsewhere</body></html>")
-        }
-        fixtureServer.registerRoute("/signin/provider-script") { _ in
-            .html("""
-            <!doctype html><html><head><meta charset="utf-8"><title>Scripted provider</title></head><body>
-            <script>setTimeout(() => { location.href = '\(appBase)/signin/elsewhere?from=script'; }, 600);</script>
-            </body></html>
-            """)
-        }
-        let tab = try await openTabAndWait(app)
-        workspace.pin(tab.id)
-        let web = try webView(of: tab)
-        let provider = fixtureURL("/signin/provider-script", secondary: true).absoluteString
-        _ = try await web.evaluateJavaScript("""
-        const a = document.createElement('a'); a.id = 'scripted'; a.textContent = 'Sign in (scripted)';
-        a.style.cssText = 'display:block;margin:8px;padding:12px;font-size:18px';
-        a.href = '\(provider)?redirect_uri=' + encodeURIComponent('\(appBase)/signin/callback');
-        document.body.prepend(a); 0
-        """)
-        let clicked = try await clickElement("#scripted", in: web)
-        XCTAssertTrue(clicked)
-        let peeked = await waitUntil { browser.peek != nil }
-        XCTAssertTrue(peeked, "the provider opens in Peek")
-        let reached = await waitUntil(timeout: 5) { self.fixtureServer.requestCount(matchingPath: "/signin/elsewhere") >= 1 }
-        XCTAssertTrue(reached, "the script's navigation went ahead in the Peek")
-        try await Task.sleep(for: .seconds(1))
-        XCTAssertEqual(tab.state.url?.path, "/signin/app", "the pinned tab never took the script's address")
-        XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/signin/elsewhere"), 1, "only the Peek loaded it")
-        XCTAssertEqual(workspace.items[tab.id]?.section, .pinned)
-        if browser.peek != nil { browser.dismissOverlay() }
-        XCTAssertFalse(NSApp.isActive)
-    }
-
     /// (Beta 26 review) Which Peeks hand a way back to the pinned tab: only a sign-in start that names the pinned site as
     /// where to come back, never the link's own site.
     func testSignInReturnSitesNeedTheLinkToNameThePinnedSite() {

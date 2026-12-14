@@ -1425,11 +1425,7 @@ extension WebKitTab: WKNavigationDelegate {
             // (Beta 26 review) A Peek opened from a pinned tab gives a navigation back to the pinned tab's own site
             // (the end of a "Sign in with …" flow, a redirect included) to the pinned tab, before it is sent: a
             // one-time sign-in code is used once, by the tab that should be signed in.
-            // (SEC-W2) Only a navigation the person started (a click, a form they sent, and the redirects that follow):
-            // a page's script (`location = …`) can't steer the pinned tab. It loads in the Peek instead; if it lands on
-            // the pinned site the pinned tab just reloads its own page.
             if isMainFrame, navigationAction.targetFrame != nil, ["http", "https"].contains(scheme), let host,
-               PopupBlocker.isUserInitiated(navigationAction, in: webView),
                host.tab(self, takesMainFrameNavigationTo: url,
                         method: (navigationAction.request.httpMethod ?? "GET").uppercased()) {
                 decisionHandler(.cancel)
