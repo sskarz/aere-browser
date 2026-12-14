@@ -1121,7 +1121,11 @@ final class AgentPaneController {
         // per Space it is set for; the person can still pick another mode). Back in an ordinary Space the folder picked
         // last comes back.
         if let project = browser?.openProject {
-            if let folder = project.singleFolder, AgentWorkplaceMemory.isFolder(folder.path) {
+            // (Nightly review B10) This runs on every project change in every window: a folder the picker already shows
+            // is looked at off the main thread (`ProjectFolderPresence`); only a new one, or one seen missing, is stat'ed.
+            if let folder = project.singleFolder,
+               (pickerProjectSpaceID == project.id && pickerProjectFolder == folder.url && pickerProjectMode == folder.mode
+                && !ProjectFolderPresence.isMissing(folder.path)) || AgentWorkplaceMemory.isFolder(folder.path) {
                 if pickerProjectSpaceID != project.id || pickerProjectFolder != folder.url || pickerProjectMode != folder.mode {
                     // The same project's folder or mode changed: a new chat box already started there starts again.
                     if pickerProjectSpaceID == project.id, chat?.isNewChat == true { restartsNewChatForWorkplace = true }
@@ -1153,7 +1157,8 @@ final class AgentPaneController {
             setNextFolder(AgentWorkplaceMemory.folder, mode: AgentWorkplaceMemory.mode, remember: false)
             return
         }
-        if nextWorkplace.folder == nil || !AgentWorkplaceMemory.isFolder(nextWorkplace.folder?.path ?? "") {
+        if nextWorkplace.folder == nil || (ProjectFolderPresence.isMissing(nextWorkplace.folder?.path ?? "")
+            && !AgentWorkplaceMemory.isFolder(nextWorkplace.folder?.path ?? "")) {
             if let remembered = AgentWorkplaceMemory.folder {
                 setNextFolder(remembered, mode: AgentWorkplaceMemory.mode, remember: false)
                 return
