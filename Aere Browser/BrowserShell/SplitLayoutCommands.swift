@@ -160,9 +160,15 @@ extension BrowserWindowController {
             source.autoPictureInPicture.forget(id)
         }
         guard workspace.drop(id, on: target, in: currentSpace, foreign: foreign) else { return false }
-        // Dropped on a Space dot it lands in that Space, not on screen here.
-        if foreign, source !== self {
-            if case .space = target {} else { selectTab(id: id) }
+        if case .space(let spaceID) = target {
+            // (2026-12-14, owner's ask) Dropped on a Space dot: the window follows the tab there, the tab selected (as
+            // Move to Space does). A turn later, once the drag has wound down in the sidebar it started in.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.workspace.items[id]?.spaceID == spaceID else { return }
+                self.jumpToTab(id: id)
+            }
+        } else if foreign, source !== self {
+            selectTab(id: id)
         }
         return true
     }
