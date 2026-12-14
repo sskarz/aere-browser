@@ -11,6 +11,7 @@ Aere BrowserUnitTests/                     # folder-synchronized, bundle.unit-te
 ├── Support/
 │   ├── AereUnitTestCase.swift             # continueAfterFailure = false; scenario(...) (sync / async) and waitUntil, as in AereE2ETestCase
 │   ├── UnitTestDefaults.swift             # removes keys from AereSettings.shared.defaults; removes the host's .uitest.<uuid> suite at class end
+│   ├── UnitHostLedger.swift               # records the host's storage id for tools/unit.sh's cleanup (TEST_RUNNER_AERE_UNIT_HOSTS_DIR)
 │   ├── AgentPaneProtocolSupport.swift     # copies of the pane protocol helpers (scratch folder, event log, fake agent launch)
 │   └── AgentFakeCLIs.swift                # copy of Harness/AgentSettingsFixtures.swift's AgentFakeCLIs (fake login shell and CLIs)
 └── <Feature>/<Feature>UnitTests.swift (+ `+Topic` files)
@@ -32,11 +33,20 @@ A unit test:
 ```bash
 tools/unit.sh                                                        # the whole unit target
 tools/unit.sh -only-testing:"Aere BrowserUnitTests/AgentPaneUnitTests"
+tools/unit.sh -test-iterations 3 -run-tests-until-failure            # extra xcodebuild arguments go through as they are
 tools/unit.sh --verbose ...                                          # the whole xcodebuild log
 AERE_UNIT_DD=/tmp/aere-dd-unit-2 tools/unit.sh                       # own derived data (default /tmp/aere-dd-unit)
 ```
 
-`tools/unit.sh` runs `xcodebuild test -only-testing:"Aere BrowserUnitTests…" -parallel-testing-enabled YES AERE_BUNDLE_SUFFIX=.unit`. The `.unit` suffix gives the host its own bundle id (`com.sanskarthapa.Aere-Browser.dev.unit`), apart from `tools/e2e.sh`'s slots. It refuses `Aere BrowserUITests`, `Aere BrowserE2ETests`, other targets, test plans and `.xctestrun` files, and prints the result from the `.xcresult`, like `tools/e2e.sh`. `tools/e2e-affected.py` ignores `Aere BrowserUnitTests/` (no E2E class depends on it).
+`tools/unit.sh` runs `xcodebuild test -scheme "Aere Browser Unit" -only-testing:"Aere BrowserUnitTests…" -parallel-testing-enabled YES AERE_BUNDLE_SUFFIX=.unit`.
+
+- **Its own scheme.** `Aere Browser Unit.xcscheme` builds the app and has one testable, `Aere BrowserUnitTests` (`parallelizable = "YES"`). The main `Aere Browser` scheme no longer lists the unit target, so `tools/e2e.sh`'s `build-for-testing` never compiles it and `tools/unit.sh` never compiles the E2E target.
+- The `.unit` suffix gives the host its own bundle id (`com.sanskarthapa.Aere-Browser.dev.unit`), apart from `tools/e2e.sh`'s slots.
+- It refuses `Aere BrowserUITests`, `Aere BrowserE2ETests`, other targets, test plans and `.xctestrun` files. `-only-testing` (joined with `:` or as a separate argument) must be exactly `Aere BrowserUnitTests` or `Aere BrowserUnitTests/…` (not a prefix such as `Aere BrowserUnitTestsX`); `-skip-testing` likewise. It sets `-scheme`, `-project`, `-destination`, `-derivedDataPath` and `-resultBundlePath` itself.
+- It runs `tools/ai-guard.sh` first, like `tools/e2e.sh`, and takes a lock on its derived data (`<derived data>.lock`, a folder holding the owner's pid; a stale lock from a dead run is taken over), so a second run on the same folder fails at once (exit 75); give it its own `AERE_UNIT_DD`.
+- **Cleanup.** Every test host makes its own `/tmp/aere-uitest-<uuid>/` folder and `<bundle id>.uitest.<uuid>` defaults suite. `tools/unit.sh` sets `TEST_RUNNER_AERE_UNIT_HOSTS_DIR`; each host records its id there once (`Support/UnitHostLedger.swift`, from `AereUnitTestCase.setUpWithError`). After the run the script removes those hosts' folders and their `com.sanskarthapa.Aere-Browser.dev.unit.uitest.<uuid>.plist` files when cfprefsd wrote them back empty (as `tools/e2e.sh` does for its slot), only when newer than the run's start and owned by you. Another run's files, unit or E2E, are never touched.
+- It prints the result from the `.xcresult`, like `tools/e2e.sh`. `tools/e2e-affected.py` ignores `Aere BrowserUnitTests/` (no E2E class depends on it), so **`tools/e2e.sh --changed` never covers unit tests**; run `tools/unit.sh` as well.
+- **Before every merge** `tools/unit.sh` runs together with the full `tools/e2e.sh` suite (`docs/development.md`, "Parallel work").
 
 ## What moved (2026-12-14)
 
@@ -46,7 +56,8 @@ Proof, from a script that parses both targets at the base commit and in the new 
 
 | | Before | After |
 |---|---|---|
-| `func test` in `Aere BrowserE2ETests` + `Aere BrowserUnitTests` | 1,992 + 0 = 1,992 | 1,796 + 196 = 1,992 |
+| `func test…` declarations in code (outside strings and comments) in `Aere BrowserE2ETests` + `Aere BrowserUnitTests` | 1,971 + 0 = 1,971 | 1,775 + 196 = 1,971 |
+| …of which XCTest test methods (no parameters; the other 3 are E2E helpers: `AgentIdentity.test(_:)`, `testExtensionManifest(name:)`, `testExtensionFiles(name:key:popupBody:)`) | 1,968 + 0 = 1,968 | 1,772 + 196 = 1,968 |
 | Moved tests matched to exactly one old test (same method name) | | 196 of 196; no E2E test gone without a unit twin |
 | Assertion lines (`XCTAssert*` / `XCTFail` / `XCTUnwrap` / `#expect`) in the moved tests | 1,348 | 1,348; no test's multiset of assertion lines differs |
 | Moved tests whose whole body is byte-identical to the old one | | 196 of 196 |

@@ -4,14 +4,18 @@
 #
 #   tools/unit.sh                                          the whole unit target
 #   tools/unit.sh -only-testing:"Aere BrowserUnitTests/CommandBarCommandsUnitTests"
+#   tools/unit.sh -test-iterations 3 -run-tests-until-failure ...   extra xcodebuild arguments go through as they are
 #   tools/unit.sh --verbose ...                            stream the whole xcodebuild log
 #   AERE_UNIT_DD=/tmp/aere-dd-unit-x tools/unit.sh ...     own derived data (default /tmp/aere-dd-unit)
 #
-# It always runs `test` with -only-testing:"Aere BrowserUnitTests…" (the whole target when none is given), XCTest parallel
-# testing on, and the host app's bundle id suffixed `.unit` (its own UserDefaults domain, apart from tools/e2e.sh's slots).
-# It refuses anything naming Aere BrowserUITests or another target, a test plan or an .xctestrun. Extra arguments go to
-# xcodebuild as they are. Prints the result (total / passed / failed / skipped, from the .xcresult). Exit status is
-# xcodebuild's.
+# It always runs `test` on the "Aere Browser Unit" scheme (the unit target only; tools/e2e.sh's "Aere Browser" scheme
+# doesn't build it) with -only-testing "Aere BrowserUnitTests" or "Aere BrowserUnitTests/…" (the whole target when none
+# is given), XCTest parallel testing on, and the host app's bundle id suffixed `.unit` (its own UserDefaults domain,
+# apart from tools/e2e.sh's slots). It refuses anything naming Aere BrowserUITests or another target, a test plan or an
+# .xctestrun, and runs tools/ai-guard.sh first. One run per derived-data folder at a time (a lock in <derived data>.lock).
+# Afterwards it removes this run's hosts' /tmp/aere-uitest-<uuid>/ folders and empty
+# <bundle id>.uitest.<uuid>.plist files (recorded by the hosts, UnitHostLedger), never another run's. Prints the result
+# (total / passed / failed / skipped, from the .xcresult). Exit status is xcodebuild's.
 set -uo pipefail
 
 ROOT="${0:A:h:h}"
@@ -22,56 +26,116 @@ args=()
 while (( $# )); do
   case "$1" in
     --verbose) verbose=1; shift ;;
-    -h|--help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) args+=("$1"); shift ;;
   esac
 done
 
+# is_unit_selector <value>: the whole unit target or something inside it, never a prefix such as "Aere BrowserUnitTestsX".
+is_unit_selector() { [[ "$1" == "Aere BrowserUnitTests" || "$1" == "Aere BrowserUnitTests/"?* ]]; }
+
 has_only=0
-expect_only_value=0
+only_values=()
+expect_value=""      # the option whose separate value comes next (-only-testing, -test-iterations, ...)
 for a in "${args[@]}"; do
-  if (( expect_only_value )); then
-    expect_only_value=0
-    [[ "$a" == "Aere BrowserUnitTests"* ]] || { echo "error: -only-testing must name Aere BrowserUnitTests (got '$a')" >&2; exit 64; }
-    continue
-  fi
   case "$a" in
     *"Aere BrowserUITests"*|*"Aere%20BrowserUITests"*)
       echo "error: refusing to run Aere BrowserUITests (XCUITest takes over the desktop; docs/development.md)" >&2; exit 64 ;;
     *"Aere BrowserE2ETests"*|*"Aere%20BrowserE2ETests"*)
       echo "error: tools/unit.sh runs only Aere BrowserUnitTests; E2E tests run with tools/e2e.sh" >&2; exit 64 ;;
+  esac
+  if [[ -n "$expect_value" ]]; then
+    if [[ "$expect_value" == -only-testing ]]; then
+      is_unit_selector "$a" || { echo "error: -only-testing must name Aere BrowserUnitTests or Aere BrowserUnitTests/... (got '$a')" >&2; exit 64; }
+      only_values+=("$a")
+    elif [[ "$expect_value" == -skip-testing ]]; then
+      is_unit_selector "$a" || { echo "error: -skip-testing must name Aere BrowserUnitTests/... (got '$a')" >&2; exit 64; }
+    fi
+    expect_value=""
+    continue
+  fi
+  case "$a" in
     -testPlan*|-xctestrun*|-only-test-configuration*|-skip-test-configuration*)
       echo "error: $a is not allowed here; select tests with -only-testing:\"Aere BrowserUnitTests/...\"" >&2; exit 64 ;;
+    -scheme|-project|-workspace|-target|-destination|-derivedDataPath|-resultBundlePath|-scheme=*|-project=*|-workspace=*)
+      echo "error: tools/unit.sh sets $a itself (AERE_UNIT_DD picks the derived data)" >&2; exit 64 ;;
     -only-testing)
-      has_only=1; expect_only_value=1 ;;
+      has_only=1; expect_value=-only-testing ;;
     -only-testing:*)
       has_only=1
-      [[ "${a#-only-testing:}" == "Aere BrowserUnitTests"* ]] || { echo "error: -only-testing must name Aere BrowserUnitTests (got '$a')" >&2; exit 64; } ;;
+      is_unit_selector "${a#-only-testing:}" || { echo "error: -only-testing must name Aere BrowserUnitTests or Aere BrowserUnitTests/... (got '$a')" >&2; exit 64; }
+      only_values+=("${a#-only-testing:}") ;;
+    -skip-testing)
+      expect_value=-skip-testing ;;
+    -skip-testing:*)
+      is_unit_selector "${a#-skip-testing:}" || { echo "error: -skip-testing must name Aere BrowserUnitTests/... (got '$a')" >&2; exit 64; } ;;
+    # xcodebuild options whose value is a separate argument: the value is never read as an action.
+    -test-iterations|-test-repetition-relaunch-enabled|-parallel-testing-worker-count|-maximum-parallel-testing-workers|\
+    -parallel-testing-enabled|-test-timeouts-enabled|-default-test-execution-time-allowance|\
+    -maximum-test-execution-time-allowance|-collect-test-diagnostics|-maximum-concurrent-test-device-destinations|\
+    -configuration|-sdk|-arch|-jobs|-toolchain|-xcconfig)
+      expect_value="$a" ;;
     test|build|build-for-testing|test-without-building|clean|archive|analyze)
       echo "error: don't pass an xcodebuild action ('$a'); tools/unit.sh always runs 'test'" >&2; exit 64 ;;
   esac
 done
-(( expect_only_value )) && { echo "error: -only-testing needs a value" >&2; exit 64; }
-(( has_only )) || args=(-only-testing:"Aere BrowserUnitTests" "${args[@]}")
+[[ -n "$expect_value" ]] && { echo "error: $expect_value needs a value" >&2; exit 64; }
+if (( ! has_only )); then
+  args=(-only-testing:"Aere BrowserUnitTests" "${args[@]}")
+  only_values=("Aere BrowserUnitTests")
+fi
 
 dd="${AERE_UNIT_DD:-/tmp/aere-dd-unit}"
+dd="${dd%/}"
 # /tmp is shared by every account: never build from derived data someone else owns or can write (audit SC-2).
 if [[ -e "$dd" || -L "$dd" ]] && { [[ -L "$dd" || ! -O "$dd" ]] || [[ -n "$(find "$dd" -maxdepth 0 -perm -0002)" ]]; }; then
   echo "error: $dd is not a folder owned by $(id -un) and closed to others; remove it or set AERE_UNIT_DD" >&2; exit 1
 fi
 
+# One run per derived-data folder: a lock folder holding the owner's pid, as tools/e2e.sh's slot lock (a stale lock
+# from a dead run is taken over). Another unit run at the same time needs its own AERE_UNIT_DD.
+lock="$dd.lock"
+while ! mkdir "$lock" 2>/dev/null; do
+  owner="$(cat "$lock/pid" 2>/dev/null || true)"
+  if [[ -n "$owner" ]] && kill -0 "$owner" 2>/dev/null; then
+    echo "error: $dd is in use (tools/unit.sh pid $owner); wait for it or set AERE_UNIT_DD" >&2
+    exit 75
+  fi
+  rm -rf "$lock"
+done
+echo $$ > "$lock/pid"
+# INT/TERM must end the script (a zsh trap without `exit` runs and then carries on).
+trap 'rm -rf "$lock"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# AI is on-device only: refuse to test a tree that names Apple's server-side model, `fm` or a model provider.
+"$ROOT/tools/ai-guard.sh" >/dev/null || { "$ROOT/tools/ai-guard.sh" >&2; exit 65; }
+
 stamp="$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$dd/Logs/unit"
 result="$dd/Logs/unit/unit-$stamp.xcresult"
 log="$dd/Logs/unit/unit-$stamp.log"
+# Each test host records its storage id in $hosts (UnitHostLedger; xcodebuild passes TEST_RUNNER_* to the host without
+# the prefix), so the cleanup below touches only this run's files. $run_start is the run's start for the age checks.
+hosts="$dd/Logs/unit/unit-$stamp.hosts"
+run_start="$dd/Logs/unit/unit-$stamp.start"
+rm -rf "$hosts"
+mkdir -p "$hosts"
+: > "$run_start"
+export TEST_RUNNER_AERE_UNIT_HOSTS_DIR="$hosts"
+bundle_id="com.sanskarthapa.Aere-Browser.dev.unit"
+
 echo "==> Unit tier: derived data $dd"
-echo "    tests: ${(j: :)${(@M)args:#-only-testing*}}"
+shown_joined=() shown_separate=()
+for v in "${only_values[@]}"; do shown_joined+=("-only-testing:\"$v\""); shown_separate+=("-only-testing \"$v\""); done
+echo "    tests: ${(j: :)shown_joined}  (same as: ${(j: :)shown_separate})"
 echo "    log: $log"
 
 started=$SECONDS
 cmd=(xcodebuild test -skipPackagePluginValidation
   -project "Aere Browser.xcodeproj"
-  -scheme "Aere Browser"
+  -scheme "Aere Browser Unit"
   -destination "platform=macOS"
   -derivedDataPath "$dd"
   -parallel-testing-enabled YES
@@ -106,4 +170,25 @@ for f in s.get("testFailures", [])[:20]:
 else
   echo "    no result bundle (xcodebuild stopped before testing; see $log)"
 fi
+# Remove what this run's hosts left: their /tmp/aere-uitest-<uuid>/ session folders and their defaults suites' plists
+# when cfprefsd wrote them back empty (as tools/e2e.sh does for its slot). Only ids the hosts recorded in $hosts, only
+# files and folders made after the run started and owned by this account; other runs' files are never touched.
+sleep 2
+removed_folders=0
+removed_prefs=0
+for entry in "$hosts"/*(N); do
+  id="${entry:t}"
+  [[ "$id" =~ '^[A-Za-z0-9_-]+$' ]] || continue
+  folder="/tmp/aere-uitest-$id"
+  if [[ -d "$folder" && ! -L "$folder" && -O "$folder" && "$folder" -nt "$run_start" ]]; then
+    rm -rf "$folder" && (( removed_folders++ ))
+  fi
+  f="$HOME/Library/Preferences/$bundle_id.uitest.$id.plist"
+  if [[ -f "$f" && ! -L "$f" && -O "$f" && "$f" -nt "$run_start" ]] && [[ $(stat -f %z "$f") -le 256 ]] \
+     && [[ "$(/usr/bin/plutil -convert json -o - "$f" 2>/dev/null)" == "{}" ]]; then
+    rm -f "$f" && (( removed_prefs++ ))
+  fi
+done
+echo "    cleaned up: $removed_folders /tmp/aere-uitest-* folders, $removed_prefs empty $bundle_id.uitest.*.plist files"
+rm -rf "$hosts" "$run_start"
 exit $rc

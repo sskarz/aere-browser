@@ -11,6 +11,8 @@ class AereUnitTestCase: XCTestCase {
         try super.setUpWithError()
         // As in the E2E tier: a failed check ends the test, so later checks don't run on a broken state.
         continueAfterFailure = false
+        // tools/unit.sh cleans up after this host's session folder and defaults suite (UnitHostLedger).
+        UnitHostLedger.recordOnce()
     }
 
     /// Polls `condition` on the main actor until it holds or `timeout` passes (the E2E harness's `waitUntil`, without

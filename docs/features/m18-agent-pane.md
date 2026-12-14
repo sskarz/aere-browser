@@ -36,7 +36,9 @@ one press runs `AgentPaneLaunching.setUp(.claude)` and then starts the chat. `Ag
 --ignore-scripts` on the login-shell PATH (never global, never sudo); it needs Node.js 22+, and says so in one sentence
 when it's missing or old. The launcher uses an adapter on the PATH first, else Aere's copy. Settings' Claude Code row reads
 the same choices: "✓ Connected · chat needs setup" with a Set up button, and Connect on Claude Code does the setup in the
-same press. Tests: `AgentPaneE2ETests+Setup.swift`, `AgentSettingsE2ETests+ChatSetup.swift`.
+same press. Tests: `AgentPaneUnitTests+Setup.swift` (unit tier: the Claude choice's setup offer, the installer's Node
+and npm handling), `AgentPaneE2ETests+Setup.swift` (one press sets Claude up and starts the chat; a failure stays under
+the button), `AgentSettingsE2ETests+ChatSetup.swift`.
 
 ### Capabilities
 
@@ -251,7 +253,7 @@ Owner: "if it's not fully set up, just set it up for the user. If they are missi
 - **Settings ▸ AI Agents**: a connected agent whose chat isn't set up is now set up by the page itself, once per launch, with its progress in the message line; "Set up" stays as a retry after a failure.
 - **Onboarding**: finishing with "Use your coding agents in Aere" on also finishes, in the background, the setup of agents already on the Mac (`setUpAgentsAlreadyHere`); it never installs an agent the person doesn't have. A setup already running is joined, never started twice (the launcher keeps one task per agent).
 
-Tests: `AgentPaneE2ETests+Setup.swift` (fake Node tarball: download, hash check, unpack, npm on Aere's Node with its cache in Aere's folder; wrong hash refused and nothing left; user's own Node 22+ used; install offer, progress and "what's left" in the pane; sign-in opened for a signed-out agent; onboarding sets up only agents already here), `AgentSettingsE2ETests+ChatSetup.swift` (set up without a press, failure leaves Set up for a retry).
+Tests: `AgentPaneUnitTests+Setup.swift` (unit tier: fake Node tarball: download, hash check, unpack, npm on Aere's Node with its cache in Aere's folder; wrong hash refused and nothing left; user's own Node 22+ used; Node versions and npm errors read; sign-in commands point at Aere's own programs), `AgentPaneE2ETests+Setup.swift` (install offer, progress and "what's left" in the pane; sign-in opened for a signed-out agent; onboarding sets up only agents already here), `AgentSettingsE2ETests+ChatSetup.swift` (set up without a press, failure leaves Set up for a retry).
 
 ## Antigravity replaces Gemini CLI (beta 21, 2026-12-12)
 
@@ -276,7 +278,10 @@ didn't check properly." Google moved Gemini CLI users to the Antigravity CLI, `a
   Antigravity row counts as installed with its app, its CLI folder (`~/.gemini/antigravity-cli`) or `~/.local/bin/agy`,
   and now takes Aere's skill in `~/.gemini/skills/aere` (read by both the app and the CLI).
 - Full environment for every agent (see Launch commands), `AgentPaneUnitTests+LoginEnvironment.swift` (unit tier).
-- Tests: `AgentPaneE2ETests+Antigravity.swift`; Settings and Connect tests moved from Gemini CLI to Antigravity.
+- Tests: `AgentPaneUnitTests+Antigravity.swift` (unit tier: found in its installer folder outside the login PATH, Google's
+  pinned build installed into Aere's folder, a wrong hash refused, Gemini becomes Antigravity everywhere) and
+  `AgentPaneE2ETests+Antigravity.swift` (the pane offers Antigravity and starts `agy acp`); Settings and Connect tests moved
+  from Gemini CLI to Antigravity.
 
 ## Chat redesign, "Notebook" (2026-12-12)
 
