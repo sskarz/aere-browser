@@ -86,6 +86,17 @@ final class AgentPaneCardRow: AgentPaneRowView {
             body.stringValue = text
             add("Open thread", "open")
             value = "report"
+        case .ended(_, let from, let text, let how):
+            // (Coordinator inbox) A thread that ended without a report: its last words, so nothing goes unseen.
+            heading.stringValue = "\(how) without a report · \(from)".uppercased()
+            body.stringValue = text
+            add("Open thread", "open")
+            value = "ended"
+        case .catchUp(let lines, let away):
+            // (Away mode) One card for everything routine that happened while Aere was in the background.
+            heading.stringValue = "WHILE YOU WERE AWAY · \(away)".uppercased()
+            body.stringValue = lines.map { "• \($0)" }.joined(separator: "\n")
+            value = "catchUp"
         case .permission(_, let thread, _, let tool, let kind, let always, let answer):
             isNeedsYou = answer == nil
             heading.stringValue = answer == nil ? "NEEDS YOU · \(thread)" : "\(answer!.uppercased()) · \(thread)"

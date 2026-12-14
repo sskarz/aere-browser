@@ -367,6 +367,8 @@ final class AgentPaneChat {
     /// (PR 97 review) Reopened from its record only to take a message (`message_thread`): if its agent can't start,
     /// it goes back to sleep. Cleared once it starts.
     var wokenForMessage = false
+    /// (Coordinator inbox) The thread called `report` during the turn that runs (or ran last): its end needs no card.
+    var reportedThisTurn = false
     /// (Project Spaces, step 3) The thread's number in its project ("t3" to the project tools); nil for the coordinator
     /// and chats outside a project.
     var projectThreadNumber: Int?
@@ -518,6 +520,8 @@ final class AgentPaneChat {
             entries[entries.count - 1].from = item.from
         }
         scheduleFlush()
+        // (Coordinator inbox) A reopened coordinator gets what was kept for it.
+        if isCoordinator { ProjectInbox.coordinatorReady(self) }
     }
 
     var isNewChat: Bool {
@@ -891,10 +895,14 @@ final class AgentPaneChat {
         return from == "the coordinator" || from == "the coordinator's plan" || from.hasPrefix("thread ")
     }
 
+    /// (Coordinator inbox) Who Aere's own short notes to the coordinator come from ("t3 finished…").
+    static let aereNoteSource = "Aere · thread updates"
+
     /// (PR 97 review) The text of a message as the agent gets it and as its bubble shows it (one function, so they
     /// can't differ). A message from another agent starts with a line Aere writes, saying who sent it and that it
     /// isn't the person: provenance doesn't depend on the sending agent.
     static func sentText(_ text: String, from: String?) -> String {
+        if from == aereNoteSource { return "From Aere (an update about this project's threads, not the person):\n\(text)" }
         guard isAgentSource(from), let from else { return text }
         return "From \(from) (an agent, not the person):\n\(text)"
     }
@@ -917,6 +925,8 @@ final class AgentPaneChat {
             let line = AgentAttentionCaption.singleLine(text.replacingOccurrences(of: "`", with: ""), limit: 80)
             if !line.isEmpty { title = line }
         }
+        // (Coordinator inbox) Cards kept while the coordinator chat wasn't there come first.
+        if isCoordinator { ProjectInbox.coordinatorReady(self) }
         appendEntry(.user(text: text, context: contextNames))
         entries[entries.count - 1].attachments = files
         entries[entries.count - 1].from = from
@@ -956,6 +966,7 @@ final class AgentPaneChat {
             return
         }
         sessionOnDisk = true
+        reportedThisTurn = false
         setPhase(.running)
         turnStartedAt = Date()
         lastChunkAt = nil
@@ -1048,8 +1059,16 @@ final class AgentPaneChat {
         case .refusal: appendEntry(.notice(text: "The agent declined.", isProblem: true))
         case .maxTokens, .maxTurnRequests: appendEntry(.notice(text: "The agent hit its limit for one turn.", isProblem: true))
         }
-        endTurn()
+        endTurn(outcome: switch reason {
+        case .endTurn: .finished
+        case .cancelled: .stopped
+        case .refusal: .failed("The agent declined.")
+        case .maxTokens, .maxTurnRequests: .failed("The agent hit its limit for one turn.")
+        })
     }
+
+    /// (Coordinator inbox) How a turn ended, for the coordinator's card and note.
+    enum TurnOutcome: Equatable { case finished, stopped, failed(String) }
 
     private func turnFailed(_ error: Error) {
         guard phase == .running else { return }
@@ -1061,10 +1080,10 @@ final class AgentPaneChat {
             repeated = last == text || last == AgentAttentionCaption.singleLine(text, limit: 300)
         }
         if !repeated { appendEntry(.notice(text: text, isProblem: true)) }
-        endTurn()
+        endTurn(outcome: .failed(AgentAttentionCaption.singleLine(text, limit: 300)))
     }
 
-    private func endTurn() {
+    private func endTurn(outcome: TurnOutcome) {
         revealAll()
         turnStartedAt = nil
         lastTurnEndedAt = Date()
@@ -1075,6 +1094,7 @@ final class AgentPaneChat {
         if let agentSessionID, let last = AgentPaneLastChat.load(), last.sessionID == agentSessionID { AgentPaneLastChat.save(last) }
         if phase == .running { setPhase(.ready) }
         ProjectCoordinator.persist(self)
+        ProjectInbox.turnEnded(self, outcome: outcome)
     }
 
     // MARK: Settings (model, mode, thinking)
