@@ -144,8 +144,29 @@ final class CaptureOverlayView: ScribbleDrawnView {
         }
     }
 
-    /// Whether the outline on screen is of a part of the window (it then moves to another window part at once).
-    private var shownIsWindow = false
+    /// Tooltips taken off the window's views while a picker is up (they showed over the veil, and showing one sent
+    /// every tracking area "exited" and back), to give back when it ends.
+    private static let quietedToolTips = NSMapTable<NSView, NSString>.weakToStrongObjects()
+
+    /// Takes the tooltips off the views under `root` (`quiet`), or gives them back.
+    static func quietToolTips(in root: NSView, _ quiet: Bool) {
+        if quiet {
+            func walk(_ view: NSView) {
+                if let tip = view.toolTip, !tip.isEmpty, !(view is CaptureOverlayView) {
+                    quietedToolTips.setObject(tip as NSString, forKey: view)
+                    view.toolTip = nil
+                }
+                view.subviews.forEach(walk)
+            }
+            walk(root)
+        } else {
+            for view in quietedToolTips.keyEnumerator().allObjects.compactMap({ $0 as? NSView }) where view.isDescendant(of: root) {
+                // A view that set a new tooltip of its own meanwhile keeps it.
+                if view.toolTip == nil, let tip = quietedToolTips.object(forKey: view) { view.toolTip = tip as String }
+                quietedToolTips.removeObject(forKey: view)
+            }
+        }
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -213,6 +234,10 @@ final class CaptureOverlayView: ScribbleDrawnView {
 
     override func mouseExited(with event: NSEvent) {
         guard !isDragging else { return }
+        // (2026-12-14) AppKit sometimes sends every tracking area of the window "exited" and then "entered" again while
+        // the pointer rests (a tooltip or a view redrawing under the veil): the outline stays while the pointer is still
+        // over the window.
+        if let window, bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)) { return }
         hover(at: nil)
     }
 
@@ -548,12 +573,10 @@ final class CaptureOverlayView: ScribbleDrawnView {
         if glide == nil, !selectionView.isHidden, let shownRect, Self.sameBox(shownRect, goal) { return redrawOutline() }
         selectionView.setAccessibilityValue(Self.value(of: goal))
         selectionView.isHidden = false
-        // From one part of the window to another (row to row, row to its section) the outline moves at once: the
-        // window's parts sit edge to edge, so a sweep across the sidebar crosses a new one every frame or two, and a
-        // glide each time kept the outline behind the pointer (and redrawing) all the way.
-        let windowToWindow = shownIsWindow && snapped?.isWindow == true
-        shownIsWindow = snapped?.isWindow == true
-        if let from = shownRect, !Self.sameBox(from, goal), !windowToWindow,
+        // (2026-12-14) The outline glides between the window's parts as it does between a page's: jumping at once from
+        // box to box (28 times a second on a fast sweep over the sidebar) read as choppy even with no frame dropped. A
+        // glide already on its way starts again from where the outline is now, so it never jumps back.
+        if let from = shownRect, !Self.sameBox(from, goal),
            let plan = AereMotion.plan(.captureSnap, window: window), !plan.reduced {
             glide = (from, goal, CACurrentMediaTime(), plan.duration)
             if glideLink == nil {
@@ -729,8 +752,16 @@ final class CaptureOverlayView: ScribbleDrawnView {
     /// room). The size is the whole selection's, even where a part runs past the screen.
     private static func sizeTag(for whole: NSRect, visible rect: NSRect, within area: NSRect) -> (text: NSAttributedString, box: NSRect) {
         let text = "\(Int(whole.width.rounded())) × \(Int(whole.height.rounded()))"
-        let string = NSAttributedString(string: text, attributes: sizeTagAttributes)
-        let size = string.size()
+        // (2026-12-14) Measured once per text: this runs on every pointer move (measuring was most of a move's cost).
+        let (string, size): (NSAttributedString, NSSize)
+        if let cached = sizeTagCache[text] {
+            (string, size) = cached
+        } else {
+            let made = NSAttributedString(string: text, attributes: sizeTagAttributes)
+            (string, size) = (made, made.size())
+            if sizeTagCache.count > 400 { sizeTagCache.removeAll(keepingCapacity: true) }
+            sizeTagCache[text] = (string, size)
+        }
         let tag = NSSize(width: ceil(size.width) + 16, height: ceil(size.height) + 8)
         var origin = NSPoint(x: rect.maxX - tag.width, y: rect.maxY + 6)
         if origin.y + tag.height > area.maxY - 2 { origin.y = rect.minY - tag.height - 6 }
@@ -738,6 +769,8 @@ final class CaptureOverlayView: ScribbleDrawnView {
         origin.x = min(max(origin.x, area.minX + 2), area.maxX - tag.width - 2)
         return (string, NSRect(origin: origin, size: tag))
     }
+
+    private static var sizeTagCache: [String: (NSAttributedString, NSSize)] = [:]
 
     private func drawSizeTag(_ ctx: CGContext, _ string: NSAttributedString, in box: NSRect, dark: Bool) {
         let seed = AereTheme.seed(for: "captureSizeLabel")

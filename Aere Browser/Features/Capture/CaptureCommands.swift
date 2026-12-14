@@ -205,6 +205,7 @@ extension BrowserWindowController {
         rootView.addSubview(overlay)
         capture.overlay = overlay
         CaptureOverlayView.refreshHover(in: rootView)
+        CaptureOverlayView.quietToolTips(in: rootView, true)
         overlay.needsLayout = true
         overlay.layoutSubtreeIfNeeded()
         window?.invalidateCursorRects(for: overlay)
@@ -416,6 +417,7 @@ extension BrowserWindowController {
         capture.overlay = nil
         overlay.markFinished()
         CaptureOverlayView.refreshHover(in: rootView)
+        CaptureOverlayView.quietToolTips(in: rootView, false)
         if window?.firstResponder === overlay { window?.makeFirstResponder(nil) }
         blendCaptureOverlay(overlay, appearing: false)
         restoreCaptureFocus()
