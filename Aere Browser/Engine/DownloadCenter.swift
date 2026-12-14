@@ -60,6 +60,9 @@ final class DownloadItem: Identifiable {
     /// (AI extras, Tidy Downloads) The title of the page the download started from, read when it was tracked (never
     /// loads or wakes anything). Untrusted text.
     let pageTitle: String?
+    /// (SEC-W3) The page the download started on (the tab's committed address then), for the quarantine origin. Read
+    /// when it was tracked, never when it finishes: a page can navigate away meanwhile to look like another site.
+    var pageURL: URL?
     var filename = ""
     var destination: URL?
     /// (Tidy Downloads) The name WebKit saved the file under, kept while a tidy name is in place so "Keep Original Name"
@@ -155,9 +158,12 @@ final class DownloadCenter: NSObject {
         self.directory = directory
     }
 
-    func track(_ download: WKDownload, sourceURL: URL?, profile: TabProfile? = nil) {
+    /// `pageURL`: the page the download started on (SEC-W3), the committed address, never `webView.url` (which may
+    /// already be a pending navigation's).
+    func track(_ download: WKDownload, sourceURL: URL?, profile: TabProfile? = nil, pageURL: URL? = nil) {
         let item = DownloadItem(sourceURL: sourceURL ?? download.originalRequest?.url, profile: profile,
                                 pageTitle: download.webView?.title)
+        item.pageURL = pageURL
         item.restartURL = Self.restartURL(of: download.originalRequest)
         items.append(item)
         attach(download, to: item)
@@ -958,7 +964,7 @@ extension DownloadCenter: WKDownloadDelegate {
                     item.filename = destination.lastPathComponent
                     item.partialFile = nil
                     item.continuesFrom = nil
-                    markFinished(item, pageURL: download.webView?.url)
+                    markFinished(item, pageURL: item.pageURL)
                 } else {
                     item.continuesFrom = nil
                     item.status = .failed("The site didn’t send the file (error \(http.statusCode)).")
@@ -1102,7 +1108,8 @@ extension DownloadCenter: WKDownloadDelegate {
             return
         }
         itemsByDownload[key] = nil
-        let pageURL = download.webView?.url
+        // (SEC-W3) The page recorded when the download started, not whatever the tab shows now.
+        let pageURL = item.pageURL
         // (Decisions 2026-12-13) A carried-on download: the rest is added to the kept bytes, which then take the real name.
         if let rest = item.restFile, let partial = item.partialFile, let destination = item.destination {
             detach(item)

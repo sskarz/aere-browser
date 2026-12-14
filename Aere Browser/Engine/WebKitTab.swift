@@ -1636,7 +1636,8 @@ extension WebKitTab: WKNavigationDelegate {
         contextMenuDownloads += 1
         let original = download.originalRequest?.url
         let inline = ["data", "blob"].contains(original?.scheme?.lowercased() ?? "")
-        engine?.downloads.track(download, sourceURL: inline ? (state.url ?? webView.url) : original, profile: profile)
+        engine?.downloads.track(download, sourceURL: inline ? (state.url ?? webView.url) : original, profile: profile,
+                                pageURL: state.currentItemURL)
         trackPageDownload()
     }
 
@@ -1646,7 +1647,7 @@ extension WebKitTab: WKNavigationDelegate {
             downloadedNavigationURLs.append(url)
             if downloadedNavigationURLs.count > 8 { downloadedNavigationURLs.removeFirst() }
         }
-        engine?.downloads.track(download, sourceURL: url, profile: profile)
+        engine?.downloads.track(download, sourceURL: url, profile: profile, pageURL: state.currentItemURL)
         trackPageDownload()
     }
 

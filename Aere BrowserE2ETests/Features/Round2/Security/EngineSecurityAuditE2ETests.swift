@@ -120,6 +120,53 @@ final class EngineSecurityAuditE2ETests: AereE2ETestCase {
         XCTAssertNil(privateMark[kLSQuarantineOriginURLKey as String])
     }
 
+    /// SEC-W3 (nightly 2026-12-14): the quarantine origin is the page the download started on, even when the page goes
+    /// to another site before the last byte lands (the tab's address then is never used).
+    func testDownloadOriginIsThePageItStartedOn() async throws {
+        fixtureServer.registerRoute("/w3/file.bin") { _ in
+            LocalHTTPFixtureServer.HTTPResponse(contentType: "application/octet-stream",
+                                                headers: ["Content-Disposition": "attachment; filename=\"w3-origin.bin\""],
+                                                body: Data(repeating: 7, count: 64 * 1024), trickle: 2, chunks: 8)
+        }
+        fixtureServer.registerRoute("/w3/elsewhere") { _ in
+            .html("<!doctype html><html><head><title>Elsewhere</title></head><body>elsewhere</body></html>")
+        }
+        fixtureServer.registerRoute("/w3/start") { _ in
+            .html("""
+            <!doctype html><html><head><meta charset="utf-8"><title>Start</title></head><body>
+            <a id="dl" href="/w3/file.bin" style="display:block;width:200px;height:40px">Get it</a></body></html>
+            """)
+        }
+        let browser = try browser
+        let downloads = browser.engine.downloads
+        let start = fixtureURL("/w3/start")
+        let elsewhere = fixtureURL("/w3/elsewhere", secondary: true)
+        let tab = try await openTabAndWait(start)
+        let web = try webView(of: tab)
+        let before = downloads.items.count
+        let clicked = try await clickElement("#dl", in: web)
+        XCTAssertTrue(clicked)
+        let started = await waitUntil(timeout: 5) { downloads.items.count > before }
+        XCTAssertTrue(started, "The download started")
+        let item = try XCTUnwrap(downloads.items.last)
+        _ = try? await evaluateJavaScript("location.href = '\(elsewhere.absoluteString)'; 0", in: web)
+        let moved = await waitForLoad(of: tab, title: "Elsewhere")
+        XCTAssertTrue(moved, "The page went elsewhere while the file was still coming")
+        let finished = await waitUntil(timeout: 15) { item.status == .finished }
+        XCTAssertTrue(finished)
+        XCTAssertEqual(item.pageURL?.path, "/w3/start", "Recorded when the download started")
+        let file = try XCTUnwrap(item.destination)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let mark = try XCTUnwrap(try file.resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties)
+        let origin = (mark[kLSQuarantineOriginURLKey as String] as? URL)?.absoluteString
+            ?? mark[kLSQuarantineOriginURLKey as String] as? String
+        // As with the data address (EN-4 above), macOS may keep the origin elsewhere; when it is returned it is the start.
+        if let origin {
+            XCTAssertEqual(URL(string: origin)?.path, "/w3/start", origin)
+            XCTAssertNotEqual(origin, elsewhere.absoluteString)
+        }
+    }
+
     /// EX-3 / EN-6: a web page may only open an extension page the manifest lists as web-accessible for its site.
     func testExtensionPageWebAccessibleMatching() {
         XCTAssertTrue(ExtensionManager.resourceGlob("images/*", matches: "images/logo.png"))
