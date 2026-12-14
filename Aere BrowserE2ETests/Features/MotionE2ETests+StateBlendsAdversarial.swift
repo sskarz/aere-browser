@@ -324,7 +324,12 @@ extension MotionE2ETests {
             _ = await waitUntil(timeout: 3) { root.overlay != nil }
             guard let overlay = root.overlay else { XCTFail("\(name): no card"); continue }
             XCTAssertGreaterThan(root.overlayBlendsStarted, startedBefore, "\(name): animates in")
-            XCTAssertEqual(opacity(overlay.layer), 0, accuracy: 0.01, "\(name): starts invisible")
+            if let drawer = overlay.card as? LibraryCard {
+                // (2026-12-14) The Library drawer plays its own entrance (it slides and fades its face, not the overlay).
+                XCTAssertEqual(drawer.lastMotion, .in, "\(name): the drawer's entrance plays")
+            } else {
+                XCTAssertEqual(opacity(overlay.layer), 0, accuracy: 0.01, "\(name): starts invisible")
+            }
             await spin()
             // Esc while it is still coming in: from wherever focus is (the card or a field of it).
             at(0.3)

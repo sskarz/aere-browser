@@ -292,8 +292,9 @@ final class ScenariosE2ETests: AereE2ETestCase {
         XCTAssertEqual(item.filename, "aere-sample.txt")
         XCTAssertEqual(try Data(contentsOf: try XCTUnwrap(item.destination)).count, 1024)
         browser.showDownloads()
-        let card = try XCTUnwrap(driver.findView(identifier: "aere.downloadsPopover", in: window) as? DownloadsCard)
-        XCTAssertEqual(card.rows.first?.item.filename, "aere-sample.txt")
+        let card = try XCTUnwrap(driver.findView(identifier: "aere.libraryCard", in: window) as? LibraryCard)
+        XCTAssertEqual(card.section, .downloads)
+        XCTAssertEqual(card.shown.downloads.first?.item.filename, "aere-sample.txt")
         browser.dismissOverlay()
     }
 
@@ -745,7 +746,7 @@ final class ScenariosE2ETests: AereE2ETestCase {
         // Accessibility audit of the window and the cards people open most.
         var problems: [String] = auditControls(in: try XCTUnwrap(window.contentView))
         let cards: [(String, () -> Void)] = [
-            ("aere.downloadsPopover", { browser.showDownloads() }),
+            ("aere.libraryCard", { browser.showDownloads() }),
             ("aere.sitePermissionsCard", { browser.showSiteSettings() }),
             ("aere.boostsEditor", { browser.showBoosts() }),
             ("aere.atcRulesCard", { browser.showAirTrafficControl() }),

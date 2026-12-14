@@ -492,13 +492,13 @@ final class AuditsE2ETests: AereE2ETestCase {
                 ("new-space", "aere.spaceEditorPopover", { browser.showSpaceEditor(editing: nil) }),
                 ("profile-switcher", "aere.profileSwitcher", { browser.showProfileSwitcher() }),
                 ("profiles-manager", "aere.profilesManagerSheet", { browser.showProfilesManager() }),
-                ("archive", "aere.archiveDrawer", { browser.showArchiveDrawer() }),
+                ("archive", "aere.libraryCard", { browser.showArchiveDrawer() }),
                 ("rename-folder", "aere.renameCard", { browser.showRenameFolder(folder.id) }),
                 ("air-traffic", "aere.atcRulesCard", { browser.showAirTrafficControl() }),
                 ("content-blocking", "aere.contentBlockingCard", { browser.showContentBlocking() }),
                 ("boosts", "aere.boostsEditor", { browser.showBoosts() }),
                 ("extensions", "aere.extensionsManager", { browser.showExtensions() }),
-                ("downloads", "aere.downloadsPopover", { browser.showDownloads() }),
+                ("downloads", "aere.libraryCard", { browser.showDownloads() }),
                 ("site-settings", "aere.sitePermissionsCard", { browser.showSiteSettings() }),
             ]
             for (name, identifier, open) in cards {
@@ -834,8 +834,8 @@ final class AuditsE2ETests: AereE2ETestCase {
 
         // Archive drawer, empty.
         browser.showArchiveDrawer()
-        _ = await waitUntil { self.driver.findView(identifier: "aere.archiveEmptyLabel", in: window) != nil }
-        let empty = try XCTUnwrap(driver.findView(identifier: "aere.archiveEmptyLabel", in: window) as? NSTextField)
+        _ = await waitUntil { self.driver.findView(identifier: "aere.libraryEmptyLabel", in: window) != nil }
+        let empty = try XCTUnwrap(driver.findView(identifier: "aere.libraryEmptyLabel", in: window) as? NSTextField)
         XCTAssertFalse(empty.isHidden)
         XCTAssertFalse(empty.stringValue.isEmpty, "The empty archive says so")
         browser.dismissOverlay()

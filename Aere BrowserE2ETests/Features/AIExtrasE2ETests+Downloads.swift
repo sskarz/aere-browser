@@ -350,17 +350,17 @@ extension AIExtrasE2ETests {
         XCTAssertEqual(item.filename, "Kyoto temple photos.jpg")
 
         browser.showDownloads()
-        let buttonID = "aere.downloadKeepOriginal.Kyoto temple photos.jpg"
+        let buttonID = self.downloadID(.keepOriginal, "Kyoto temple photos.jpg")
         let shown = await waitUntil { self.driver.findView(identifier: buttonID, in: window).map { !$0.isHidden } ?? false }
         XCTAssertTrue(shown, "A renamed finished download offers its original name in the Downloads card")
-        XCTAssertNotNil(driver.findView(identifier: "aere.downloadRevealButton.Kyoto temple photos.jpg", in: window),
+        XCTAssertNotNil(driver.findView(identifier: self.downloadID(.reveal, "Kyoto temple photos.jpg"), in: window),
                         "Show in Finder stays")
         XCTAssertTrue(driver.pressElement(identifier: buttonID, in: window))
         XCTAssertEqual(item.filename, "IMG_20261207_8841.jpg")
         XCTAssertNil(item.originalFilename)
         XCTAssertEqual(names(in: downloadsFolder), ["IMG_20261207_8841.jpg"])
         let hidden = await waitUntil {
-            self.driver.findView(identifier: "aere.downloadKeepOriginal.IMG_20261207_8841.jpg", in: window).map(\.isHidden) ?? true
+            self.driver.findView(identifier: self.downloadID(.keepOriginal, "IMG_20261207_8841.jpg"), in: window).map(\.isHidden) ?? true
         }
         XCTAssertTrue(hidden, "The action is gone once the name is back")
         browser.dismissOverlay()

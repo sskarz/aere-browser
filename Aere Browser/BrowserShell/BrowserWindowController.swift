@@ -361,7 +361,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         observeTidySettings()
         beginTidyTitles()
         sidebar.menuProvider = { [weak self] target in self?.menu(for: target) }
-        sidebar.onShowDownloads = { [weak self] in self?.showDownloads() }
+        sidebar.onShowLibrary = { [weak self] in self?.showLibraryFromFooter() }
         sidebar.onToggleAgentPane = { [weak self] in _ = self?.toggleAgentPane() }
         installProjectSection()  // (Project Spaces, step 2) BrowserWindowController+Projects.swift
         rootView.downloadTag.onOpen = { [weak self] in self?.showDownloads() }
@@ -1097,21 +1097,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
     }
 
+    /// (2026-12-14) Downloads (the + card, the Command Bar, the download tag): the Library drawer on Downloads.
     func showDownloads() {
-        commandBar.dismiss()
-        let card = DownloadsCard(center: engine.downloads) { [weak self] item in self?.listsDownload(item) ?? false }
-        card.onSeen = { [weak self] ids in self?.markDownloadsSeen(ids) }
-        rootView.downloadTag.fold()  // (2026-12-11) the card says it all now
-        // (2026-12-13) The footer shows Downloads only while something downloads or waits to be seen; otherwise the
-        // card opens by the + (whose menu offers it).
-        let sidebar = rootView.sidebar
-        if !sidebar.downloadsButton.isHidden {
-            presentCard(card, besides: sidebar.downloadsButton)
-        } else if !sidebar.newSpaceButton.isHidden {
-            presentCard(card, besides: sidebar.newSpaceButton)
-        } else {
-            presentCard(card, .centered)  // a private window has no +
-        }
+        showLibrary(section: .downloads)
     }
 
     /// (2026-12-10) What the sidebar's Downloads button shows: running downloads (overall progress), else finished
@@ -1144,7 +1132,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         let landed = running.isEmpty && !finishedInRun.isEmpty
         if running.isEmpty { downloadRunFinishedIDs = [] }
         runningDownloadIDs = running
-        rootView.sidebar.downloadsButton.show(activity, landed: landed)
+        rootView.sidebar.libraryButton.show(activity, landed: landed)
         noticeDownloads(listed: listed, started: started, landed: landed ? finishedInRun : [], failed: failedNow)
     }
 
@@ -2855,24 +2843,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
     }
 
+    /// (2026-12-14) Archived Tabs (the + card, the Command Bar): the Library drawer on History's "Tabs put away".
     func showArchiveDrawer() {
         guard !isIncognito else { return }
-        commandBar.dismiss()
-        let profileID = currentSpace.profileID
-        Task { [weak self] in
-            guard let self else { return }
-            let records = await self.workspace.archivedTabs(for: profileID)
-            guard self.window != nil else { return }
-            let card = ArchiveDrawerCard(records: records, retention: self.workspace.archiveRetention)
-            card.onRestore = { [weak self] id in self?.restoreArchived(id) }
-            card.onClear = { [weak self] in
-                guard let self else { return }
-                self.workspace.clearArchive(for: profileID)
-                self.dismissOverlay()
-            }
-            // (2026-12-13) The footer's Archived Tabs button is gone: the card opens by the +, whose menu offers it.
-            self.presentCard(card, besides: self.rootView.sidebar.newSpaceButton)
-        }
+        showLibrary(section: .history, filter: .away)
     }
 
     // MARK: History (M12a)

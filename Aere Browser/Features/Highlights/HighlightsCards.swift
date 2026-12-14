@@ -264,7 +264,7 @@ final class HighlightsCard: OverlayCardView {
         sendAllButton.isEnabled = !isPrivate && !records.isEmpty
         easelPicker.button.isEnabled = !isPrivate && !records.isEmpty
         list.makeCell = { [weak self] index in self?.makeRow(index) ?? NSView() }
-        list.reload(count: rows.count, style: .rows(height: LibraryRowView.height), resetScroll: false)
+        list.reload(count: rows.count, style: .rows(heights: Array(repeating: LibraryRowView.height, count: rows.count)), resetScroll: false)
         needsLayout = true
     }
 

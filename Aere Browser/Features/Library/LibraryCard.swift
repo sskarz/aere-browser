@@ -2,28 +2,47 @@
 //  LibraryCard.swift
 //  Aere Browser
 //
-//  (M14 Library) Arc's Library, drawn in Scribble: one in-window card (`aere.libraryCard`) over a window's
-//  Downloads, Reading List (2026-12-10 round 2), Easels, Notes, Captures and Spaces.
+//  (2026-12-14, Library drawer; owner-approved design) The Library as a drawer over the sidebar's column
+//  (`aere.libraryCard`, ⇧⌘L, Window ▸ Library, the Command Bar's "Library", the footer's Library button). It replaced
+//  the floating M14 Library card. A paper panel about 470 pt wide, 8 pt from the window's edges, 2.5 pt ink border and
+//  the checker shadow of every Aere card:
+//  - LEFT an 84 pt icon rail (a slightly darker paper, a hairline on its right): the five sections stacked and centred
+//    (`aere.library.section.<name>`: Downloads, History, Notes, Sketchbooks, Captures), each a 22 pt Scribble glyph
+//    over a small label; a red hand-drawn loop round the chosen one; the back arrow at the bottom closes
+//    (`aere.library.close`).
+//  - RIGHT the pane: a big title (21 pt heavy) with a short red ink wave under it, a one-line subtitle, History's filter
+//    (Everything / Tabs put away / Pages visited, `aere.library.historyFilter.<raw>`), a search field
+//    ("Search <Section>…", `aere.librarySearchField`, filters the section), the list (`aere.libraryList`: rows
+//    `aere.libraryRow.<section>.<id>`, headings `aere.library.header.<slug>`), the Captures detail pane
+//    (`aere.libraryCaptureDetail`) and a footer line (`aere.libraryNotice`; Downloads: "Click to open · drag a file
+//    anywhere", Open folder `aere.library.openDownloadsFolder`, Clear `aere.library.clearDownloads`).
 //
-//  Layout: a title, a row of section tabs (`aere.library.section.<name>`, each with its number of matches), a search
-//  field (`aere.librarySearchField`, filters every section as you type), the chosen section's list (`aere.libraryList`:
-//  rows `aere.libraryRow.<section>.<id>`, a grid of thumbnails for Captures) and a line for notices
-//  (`aere.libraryNotice`). The Captures section has a detail pane under its grid for the selected capture
-//  (`aere.libraryCaptureDetail`) with Copy, Add to Easel, Show in Finder, Open Page and Delete.
+//  Sections:
+//  - Downloads: a file-type tag, the name, "size · Done · time", grouped Today / Earlier. A click on a finished row opens
+//    the file with its default app (like Chrome); the folder button shows it in Finder; a running row keeps Pause /
+//    Cancel and a red progress line and isn't clickable; right-click: Open, Show in Finder, Copy Download Link, Remove
+//    from List; a finished row drags out to Finder as the file.
+//  - History: the archive merged in (owner's call 2026-12-14): "Tabs you put away · kept 30 days" first (favicon with a
+//    tiny archive box, the Space on the right, a Restore pill while pointed at), then the pages visited by day, the
+//    time on the right; a click opens the page in a new tab.
+//  - Notes: cards (bold title, first line, "Space · date"); Sketchbooks: two columns of tiles with the drawing;
+//    Captures: three columns of thumbnails with the detail pane's Copy, Add to Sketchbook, Show in Finder, Open Page,
+//    Delete.
+//  Incognito windows list Downloads only (their own).
 //
-//  The card never reads a store or deletes anything itself: `LibraryCommands.swift` hands it content and runs the
-//  actions it asks for. It builds only the rows in view (`LibraryListView`), decodes pictures off the main actor
-//  (`LibraryThumbnails`), and ticks nothing while idle.
+//  The drawer never reads a store or deletes anything itself: `LibraryCommands.swift` hands it content and runs the
+//  actions it asks for. It builds only the rows in view (`LibraryListView`), decodes pictures off the main actor, and
+//  ticks nothing while idle. Motion is in `LibraryDrawerMotion.swift`.
 //
-//  Delete (Reading List, Easels, Notes, Captures) takes two presses on the same button: the first arms it (the row says "Delete
-//  “name”? Press × again", the button value is "armed"), the second deletes. Anything else (another row, a search, a
-//  section) disarms it.
+//  Delete (Sketchbooks, Notes, Captures) takes two presses on the same button: the first arms it (the row says "Delete
+//  “name”? Press × again", the value is "armed"), the second deletes. Anything else disarms it.
 //
 
 import AppKit
 import Foundation
+import SwiftUI
 
-/// What the Library asks of its window. Each closure is optional so a test card can run without a window.
+/// What the Library asks of its window. Each closure is optional so a test drawer can run without a window.
 struct LibraryActions {
     var openDownload: (DownloadItem) -> Void = { _ in }
     var revealDownload: (DownloadItem) -> Void = { _ in }
@@ -35,18 +54,22 @@ struct LibraryActions {
     var retryDownload: (DownloadItem) -> Void = { _ in }
     /// (Tidy Downloads) Puts a renamed download's original file name back.
     var keepOriginalDownloadName: (DownloadItem) -> Void = { _ in }
-    /// (2026-12-10 round 2) Reading List: open (marks it read), mark read / unread, delete (with its saved copy).
-    var openReadingItem: (LibraryReadingListEntry) -> Void = { _ in }
-    var setReadingItemRead: (LibraryReadingListEntry, Bool) -> Void = { _, _ in }
-    var deleteReadingItem: (LibraryReadingListEntry) -> Void = { _ in }
+    /// (2026-12-14) Copy Download Link, Open folder, Clear (the finished, cancelled and failed ones).
+    var copyDownloadLink: (DownloadItem) -> Void = { _ in }
+    var openDownloadsFolder: () -> Void = {}
+    var clearDownloads: () -> Void = {}
+    /// Finished downloads the drawer showed (the footer button's red dot goes).
+    var markDownloadsSeen: ([UUID]) -> Void = { _ in }
+    /// (2026-12-14) History: restore a tab put away to its Space, open a visited page, clear the archive.
+    var restoreArchived: (LibraryArchivedEntry) -> Void = { _ in }
+    var openVisit: (LibraryVisitEntry) -> Void = { _ in }
+    var clearArchive: () -> Void = {}
+    /// A page's icon if it is known (memory only).
+    var favicon: (URL?) -> NSImage? = { _ in nil }
     var openEasel: (LibraryEaselEntry) -> Void = { _ in }
     var deleteEasel: (LibraryEaselEntry) -> Void = { _ in }
     var openNote: (LibraryNoteEntry) -> Void = { _ in }
     var deleteNote: (LibraryNoteEntry) -> Void = { _ in }
-    var switchToSpace: (LibrarySpaceEntry) -> Void = { _ in }
-    /// (Reading round) Opens a highlight's page scrolled to it / deletes it.
-    var openHighlight: (HighlightRecord) -> Void = { _ in }
-    var deleteHighlight: (HighlightRecord) -> Void = { _ in }
     var copyCapture: (CaptureRecord) -> Void = { _ in }
     var addCaptureToEasel: (CaptureRecord) -> Void = { _ in }
     var revealCapture: (CaptureRecord) -> Void = { _ in }
@@ -60,12 +83,39 @@ struct LibraryActions {
     var liveEaselDocument: (LibraryEaselEntry) -> EaselDocument? = { _ in nil }
 }
 
+/// One line of a row-style section's list.
+enum LibraryListItem {
+    case header(title: String, slug: String)
+    case download(LibraryDownloadEntry)
+    case archived(LibraryArchivedEntry)
+    case visit(LibraryVisitEntry)
+    case note(LibraryNoteEntry)
+
+    var height: CGFloat {
+        switch self {
+        case .header: LibraryHeaderCell.height
+        case .download: 58
+        case .archived: 52
+        case .visit: 48
+        case .note: LibraryNoteCardCell.height
+        }
+    }
+}
+
 final class LibraryCard: OverlayCardView {
-    let searchBox = ScribbleFieldBox(identifier: "aere.librarySearchField", placeholder: "Search the Library")
+    let searchBox = ScribbleFieldBox(identifier: "aere.librarySearchField", placeholder: "Search Downloads…")
+    let rail = LibraryRailView()
     private(set) var tabs: [LibrarySection: LibraryTabButton] = [:]
     let list = LibraryListView(identifier: "aere.libraryList")
+    private let subtitleLabel = ScribbleLabels.body("", size: 12, swatch: .inkSecondary, weight: .medium)
+    let wave = InkLayerView()
+    private(set) var waveShape: CAShapeLayer!
+    let historyFilter = LibraryFilterControl()
     private let emptyLabel = ScribbleLabels.body("", size: 12.5)
-    private let noticeLabel = ScribbleLabels.body("", size: 11.5, swatch: .inkSecondary, weight: .medium)
+    private let noticeLabel = ScribbleLabels.body("", size: 11, swatch: .inkSecondary, weight: .medium)
+    let openFolderLink = LibraryLinkButton(title: "Open folder", identifier: "aere.library.openDownloadsFolder")
+    let clearDownloadsLink = LibraryLinkButton(title: "Clear", identifier: "aere.library.clearDownloads")
+    let clearArchiveLink = LibraryLinkButton(title: "Clear put-away tabs", identifier: "aere.library.clearArchive")
     let thumbnails = LibraryThumbnails()
     var actions = LibraryActions()
 
@@ -80,12 +130,16 @@ final class LibraryCard: OverlayCardView {
     private(set) var deleteButton: ScribbleNSButton!
     private let detailBox = FlippedView()
 
-    /// The sections this card shows (an incognito window's card has only Downloads).
+    /// The sections this drawer shows (an incognito window's has only Downloads).
     let sections: [LibrarySection]
     private(set) var section: LibrarySection
+    /// History's filter.
+    private(set) var filter: LibraryHistoryFilter = .everything
     /// Everything, and what the search leaves.
     private(set) var content = LibraryContent()
     private(set) var shown = LibraryContent()
+    /// The chosen section's lines (row-style sections; grids list `shown` directly).
+    private(set) var items: [LibraryListItem] = []
     private(set) var searchWords: [String] = []
     private(set) var selectedCaptureID: UUID?
     /// The Delete that is waiting for a second press: "<section>.<id>".
@@ -94,40 +148,79 @@ final class LibraryCard: OverlayCardView {
     let isPrivate: Bool
     /// Called with the chosen section when it changes (the window remembers it).
     var onSectionChange: ((LibrarySection) -> Void)?
+    /// The archive is kept this long (History's heading says so).
+    var archiveRetention: TimeInterval = ArchivePolicy.retention
     private var downloadsProvider: () -> [DownloadItem] = { [] }
     private var downloadsBinding: ObservationLoop?
     private var downloadsSignature = ""
     /// The text of the notice line (tests).
     private(set) var noticeText = ""
 
-    static let width: CGFloat = 720
-    static let height: CGFloat = 600
-    static let detailHeight: CGFloat = 150
+    // Motion (LibraryDrawerMotion.swift).
+    /// The sidebar's tab list, which turns away like a page while the drawer opens (nil: nothing to lift).
+    var pageSource: (() -> NSView?)?
+    /// The drawer opens from the window's right edge (a sidebar on the right).
+    var opensFromTrailingEdge = false
+    var pageLift: LibraryPageLiftView?
+    var liftedList: NSView?
+    var motionRun: LibraryDrawerRun?
+    enum Motion { case none, `in`, out, reducedIn, reducedOut }
+    /// The last entrance / exit and how it ran (tests).
+    var lastMotion = Motion.none
+    var entrancesPlayed = 0
+    var exitsPlayed = 0
+    var switchesPlayed = 0
+    var isMoving: Bool { motionRun != nil }
+
+    static let width: CGFloat = 470
+    static let inset: CGFloat = 8
+    static let detailHeight: CGFloat = 148
 
     init(isPrivate: Bool, section: LibrarySection) {
         self.isPrivate = isPrivate
         sections = isPrivate ? [.downloads] : LibrarySection.allCases
-        self.section = isPrivate ? .downloads : section
+        self.section = isPrivate ? .downloads : (LibrarySection.allCases.contains(section) ? section : .downloads)
         detailPicture = LibraryPictureView(seed: AereTheme.seed(for: "aere.libraryCaptureDetail.picture"))
         super.init(identifier: "aere.libraryCard", title: "Library")
+        setAccessibilityLabel("Library")
+        titleLabel.font = AereTheme.nsBodyFont(size: 21, weight: .heavy)
+        titleLabel.textColor = AereTheme.Swatch.ink.nsColor
+        ScribbleLabels.identify(titleLabel, "aere.library.title")
+        ScribbleLabels.identify(subtitleLabel, "aere.library.subtitle")
         searchBox.field.delegate = self
+        var railTabs: [LibraryTabButton] = []
         for section in sections {
             let tab = LibraryTabButton(section: section)
             tab.target = self
             tab.action = #selector(tabPressed(_:))
             tabs[section] = tab
-            addSubview(tab)
+            railTabs.append(tab)
         }
+        rail.setTabs(railTabs)
+        rail.closeButton.target = self
+        rail.closeButton.action = #selector(closePressed)
+        waveShape = wave.addShape(.accent, width: AereTheme.marker)
+        historyFilter.onChange = { [weak self] filter in self?.setFilter(filter) }
         ScribbleLabels.identify(emptyLabel, "aere.libraryEmptyLabel")
         emptyLabel.setAccessibilityElement(true)
         emptyLabel.lineBreakMode = .byWordWrapping
-        emptyLabel.maximumNumberOfLines = 2
+        emptyLabel.maximumNumberOfLines = 0
+        emptyLabel.cell?.wraps = true
         emptyLabel.isHidden = true
         ScribbleLabels.identify(noticeLabel, "aere.libraryNotice")
         noticeLabel.setAccessibilityElement(true)
+        noticeLabel.lineBreakMode = .byTruncatingTail
+        openFolderLink.target = self
+        openFolderLink.action = #selector(openFolderPressed)
+        clearDownloadsLink.target = self
+        clearDownloadsLink.action = #selector(clearDownloadsPressed)
+        clearArchiveLink.target = self
+        clearArchiveLink.action = #selector(clearArchivePressed)
         ScribbleLabels.identify(detailTitle, "aere.libraryCaptureTitle")
         ScribbleLabels.identify(detailInfo, "aere.libraryCaptureInfo")
         ScribbleLabels.identify(detailBox, "aere.libraryCaptureDetail")
+        detailInfo.lineBreakMode = .byWordWrapping
+        detailInfo.maximumNumberOfLines = 2
         detailBox.setAccessibilityElement(true)
         detailBox.setAccessibilityRole(.group)
         detailBox.isHidden = true
@@ -136,18 +229,24 @@ final class LibraryCard: OverlayCardView {
         revealButton = .make("Show in Finder", identifier: "aere.libraryCaptureRevealButton", target: self, action: #selector(revealPressed))
         pageButton = .make("Open Page", identifier: "aere.libraryCapturePageButton", target: self, action: #selector(pagePressed))
         deleteButton = .make("Delete", identifier: "aere.libraryCaptureDeleteButton", target: self, action: #selector(deletePressed))
+        for button in [copyButton!, easelButton!, revealButton!, pageButton!, deleteButton!] { button.titleSize = 11.5 }
         [detailPicture, detailTitle, detailInfo, copyButton, easelButton, revealButton, pageButton, deleteButton].forEach(detailBox.addSubview)
-        [searchBox, list, emptyLabel, noticeLabel, detailBox].forEach(addSubview)
+        [rail, wave, subtitleLabel, historyFilter, searchBox, list, emptyLabel, detailBox, noticeLabel, openFolderLink,
+         clearDownloadsLink, clearArchiveLink].forEach(addSubview)
         tabs[self.section]?.isChosen = true
+        applySectionChrome()
         onSubmit = { [weak self] in self?.activateFirst() }
         focus(searchBox.field)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    /// Called once when the card has left the window.
+    /// The rail's sections, top to bottom.
+    var railTabs: [LibraryTabButton] { rail.tabs }
+
+    /// Called once when the drawer has started leaving the window.
     var onClosed: (() -> Void)?
-    /// Entries deleted from this card (a stored list that was already on its way can't bring them back).
+    /// Entries deleted from this drawer (a stored list that was already on its way can't bring them back).
     private(set) var removedIDs: Set<UUID> = []
 
     override func overlayDidDismiss() {
@@ -156,24 +255,32 @@ final class LibraryCard: OverlayCardView {
         onClosed?()
     }
 
-    /// Takes a deleted (or vanished) Easel, Note or capture off the lists.
+    override var entryScale: CGFloat { 1 }
+
+    /// Takes a deleted (restored, or vanished) entry off the lists.
     func remove(id: UUID) {
         removedIDs.insert(id)
         armedKey = nil
         updateContent { content in
             content.easels.removeAll { $0.id == id }
             content.notes.removeAll { $0.id == id }
-            content.highlights.removeAll { $0.id == id }
             content.captures.removeAll { $0.id == id }
-            content.readingList.removeAll { $0.id == id }
+            content.archived.removeAll { $0.id == id }
         }
     }
+
+    /// Takes a page off History's visited list.
+    func removeVisit(_ url: URL) {
+        updateContent { $0.visits.removeAll { $0.hit.url == url } }
+    }
+
+    @objc private func closePressed() { onCancel?() }
 
     // MARK: Content
 
     var searchText: String { searchBox.field.stringValue }
 
-    /// Gives the card its content (the whole of it: the search filters it again).
+    /// Gives the drawer its content (the whole of it: the search filters it again).
     func setContent(_ content: LibraryContent) {
         self.content = content
         if let selected = selectedCaptureID, !content.captures.contains(where: { $0.id == selected }) { selectedCaptureID = nil }
@@ -187,7 +294,7 @@ final class LibraryCard: OverlayCardView {
         setContent(next)
     }
 
-    /// Follows the window's downloads while the card is open: a new download, progress, a finished one.
+    /// Follows the window's downloads while the drawer is open: a new download, progress, a finished one.
     func followDownloads(_ provider: @escaping () -> [DownloadItem]) {
         downloadsProvider = provider
         downloadsBinding = ObservationLoop { [weak self] in self?.downloadsChanged() }
@@ -213,6 +320,19 @@ final class LibraryCard: OverlayCardView {
         armedKey = nil
         for (key, tab) in tabs { tab.isChosen = key == section }
         onSectionChange?(section)
+        applySectionChrome()
+        refresh(resetScroll: true)
+        rail.needsLayout = true
+        rail.layoutSubtreeIfNeeded()
+        playSwitch()
+    }
+
+    /// History's filter (the window may open History on "Tabs put away").
+    func setFilter(_ filter: LibraryHistoryFilter) {
+        guard filter != self.filter else { return }
+        self.filter = filter
+        historyFilter.set(filter)
+        armedKey = nil
         refresh(resetScroll: true)
     }
 
@@ -234,67 +354,170 @@ final class LibraryCard: OverlayCardView {
 
     func setNotice(_ text: String) {
         noticeText = text
-        noticeLabel.stringValue = text
+        noticeLabel.stringValue = text.isEmpty ? footerHint : text
         noticeLabel.setAccessibilityValue(text)
-        noticeLabel.toolTip = text
+        noticeLabel.toolTip = noticeLabel.stringValue
+    }
+
+    /// The footer's quiet line when there is no notice.
+    private var footerHint: String {
+        switch section {
+        case .downloads: "Click to open · drag a file anywhere"
+        case .history: "Click a page to open it in a new tab"
+        case .notes, .easels: "Click to open"
+        case .captures: "Click a capture to see it larger"
+        }
+    }
+
+    /// Title, subtitle, search placeholder, filter and footer for the chosen section.
+    private func applySectionChrome() {
+        titleLabel.stringValue = section.title
+        subtitleLabel.stringValue = isPrivate && section == .downloads ? "Files saved from this private window" : section.subtitle
+        let placeholder = "Search \(section.title)…"
+        searchBox.field.placeholderAttributedString = NSAttributedString(string: placeholder, attributes: [
+            .font: AereTheme.nsBodyFont(size: 14), .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor,
+        ])
+        searchBox.field.setAccessibilityLabel(placeholder)
+        historyFilter.isHidden = section != .history
+        openFolderLink.isHidden = section != .downloads
+        clearDownloadsLink.isHidden = section != .downloads
+        clearArchiveLink.isHidden = section != .history || filter == .visited
+        if noticeText.isEmpty { setNotice("") }
+        needsLayout = true
+        needsDisplay = true
     }
 
     private func refresh(resetScroll: Bool) {
         shown = content.filtered(by: searchWords)
-        for (key, tab) in tabs {
-            tab.setCount(shown.total(key))
-        }
+        for (key, tab) in tabs { tab.setCount(shown.total(key)) }
+        clearArchiveLink.isHidden = section != .history || filter == .visited || content.archived.isEmpty
+        clearDownloadsLink.isHidden = section != .downloads || !content.downloads.contains { !$0.item.status.isActive }
+        items = Self.items(for: section, shown: shown, filter: filter, retention: archiveRetention)
         needsLayout = true
         updateList(resetScroll: resetScroll)
         updateDetail()
         defer { if window != nil { layoutSubtreeIfNeeded() } }
-        let count = shown.total(section)
+        let count = shownCount
         emptyLabel.isHidden = count > 0
         if count == 0 {
-            emptyLabel.stringValue = content.total(section) == 0 || searchWords.isEmpty
-                ? section.emptyMessage
-                : "Nothing in \(section.title) matches “\(searchText.trimmingCharacters(in: .whitespacesAndNewlines))”."
+            let typed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !searchWords.isEmpty, content.total(section) > 0 {
+                emptyLabel.stringValue = "Nothing in \(section.title) matches “\(typed)”."
+            } else if section == .history, filter == .away {
+                emptyLabel.stringValue = "No tabs put away. Today tabs you leave alone, and closed Sketchbooks and Notes, move here."
+            } else {
+                emptyLabel.stringValue = section.emptyMessage
+            }
             emptyLabel.setAccessibilityValue(emptyLabel.stringValue)
         }
         list.isHidden = count == 0
+        if section == .downloads, window != nil {
+            let finished = shown.downloads.filter { $0.item.status == .finished }.map(\.id)
+            if !finished.isEmpty { actions.markDownloadsSeen(finished) }
+        }
+    }
+
+    /// The lines a row-style section lists (Downloads grouped Today / Earlier; History's archive then its days).
+    static func items(for section: LibrarySection, shown: LibraryContent, filter: LibraryHistoryFilter,
+                      retention: TimeInterval, now: Date = Date()) -> [LibraryListItem] {
+        var items: [LibraryListItem] = []
+        switch section {
+        case .downloads:
+            let calendar = Calendar.current
+            let today = shown.downloads.filter { calendar.isDate($0.item.startedAt, inSameDayAs: now) }
+            let earlier = shown.downloads.filter { !calendar.isDate($0.item.startedAt, inSameDayAs: now) }
+            if !today.isEmpty { items.append(.header(title: "Today", slug: "today")) }
+            items += today.map(LibraryListItem.download)
+            if !earlier.isEmpty { items.append(.header(title: "Earlier", slug: "earlier")) }
+            items += earlier.map(LibraryListItem.download)
+        case .history:
+            if filter != .visited, !shown.archived.isEmpty {
+                let days = Int((retention / 86_400).rounded())
+                items.append(.header(title: "Tabs you put away · kept \(days) days", slug: "away"))
+                items += shown.archived.map(LibraryListItem.archived)
+            }
+            if filter != .away {
+                var day = ""
+                for visit in shown.visits {
+                    let heading = LibraryFormat.day(visit.hit.lastVisitAt, now: now)
+                    if heading != day {
+                        day = heading
+                        items.append(.header(title: heading, slug: "day." + heading.lowercased().replacingOccurrences(of: " ", with: "-")
+                            .replacingOccurrences(of: ",", with: "")))
+                    }
+                    items.append(.visit(visit))
+                }
+            }
+        case .notes:
+            items = shown.notes.map(LibraryListItem.note)
+        case .easels, .captures:
+            break
+        }
+        return items
     }
 
     // MARK: List
 
-    /// Entries the chosen section shows now.
-    var shownCount: Int { shown.total(section) }
+    /// Entries the chosen section shows now (headings not counted).
+    var shownCount: Int {
+        switch section {
+        case .easels: shown.easels.count
+        case .captures: shown.captures.count
+        default: items.filter { if case .header = $0 { false } else { true } }.count
+        }
+    }
 
     private func updateList(resetScroll: Bool) {
-        let style: LibraryListView.Style = section == .captures
-            ? .grid(cell: LibraryCaptureCell.size, spacing: 8) : .rows(height: LibraryRowView.height)
+        let style: LibraryListView.Style
+        let count: Int
+        switch section {
+        case .easels:
+            style = .grid(columns: 2, height: LibrarySketchTile.height, spacing: 10)
+            count = shown.easels.count
+        case .captures:
+            style = .grid(columns: 3, height: LibraryCaptureCell.height, spacing: 8)
+            count = shown.captures.count
+        default:
+            style = .rows(heights: items.map(\.height))
+            count = items.count
+        }
         let chosen = section
         list.makeCell = { [weak self] index in self?.makeCell(chosen, index) ?? NSView() }
-        list.reload(count: shown.total(section), style: style, resetScroll: resetScroll)
+        list.reload(count: count, style: style, resetScroll: resetScroll)
     }
 
     private func makeCell(_ section: LibrarySection, _ index: Int) -> NSView {
         switch section {
-        case .downloads: return downloadRow(shown.downloads[index])
-        case .readingList: return readingListRow(shown.readingList[index])
-        case .easels: return easelRow(shown.easels[index])
-        case .notes: return noteRow(shown.notes[index])
-        case .highlights: return highlightRow(shown.highlights, index)
+        case .easels: return easelTile(shown.easels[index])
         case .captures: return captureCell(shown.captures[index])
-        case .spaces: return spaceRow(shown.spaces[index])
+        default:
+            guard items.indices.contains(index) else { return NSView() }
+            switch items[index] {
+            case .header(let title, let slug): return LibraryHeaderCell(title: title, identifier: "aere.library.header.\(slug)")
+            case .download(let entry): return downloadRow(entry)
+            case .archived(let entry): return archivedRow(entry)
+            case .visit(let entry): return visitRow(entry)
+            case .note(let entry): return noteCard(entry)
+            }
         }
     }
 
     private func rowID(_ section: LibrarySection, _ id: UUID) -> String { "aere.libraryRow.\(section.rawValue).\(id.uuidString)" }
 
-    private func downloadRow(_ entry: LibraryDownloadEntry) -> NSView {
-        let item = entry.item
+    /// "1.2 MB · Done · 3:42 PM" (finished), "Downloading 42 % · 3:42 PM" (running).
+    static func downloadDetail(_ item: DownloadItem, now: Date = Date()) -> String {
         var parts: [String] = []
         if item.status == .finished, let destination = item.destination,
            let size = (try? FileManager.default.attributesOfItem(atPath: destination.path))?[.size] as? NSNumber {
             parts.append(LibraryFormat.size(size.int64Value))
         }
-        parts.append(LibraryFormat.date(item.startedAt))
-        parts.append(LibraryFormat.status(of: item))
+        parts.append(LibraryFormat.state(of: item))
+        parts.append(LibraryFormat.time(item.startedAt, now: now))
+        return parts.joined(separator: " · ")
+    }
+
+    private func downloadRow(_ entry: LibraryDownloadEntry) -> NSView {
+        let item = entry.item
         let id = item.id.uuidString
         var buttons: [LibraryRowView.ButtonSpec] = []
         switch item.status {
@@ -335,67 +558,121 @@ final class LibraryCard: OverlayCardView {
                 self?.actions.removeDownload(item)
             })
         }
-        let row = LibraryRowView(identifier: rowID(.downloads, item.id), title: item.displayName, detail: parts.joined(separator: " · "),
-                                 leading: LibraryGlyphView(glyph: .download, seed: AereTheme.seed(for: id)), buttons: buttons,
-                                 primaryLabel: "Open")
-        row.onPrimary = { [weak self] in
-            self?.disarm()
-            self?.actions.openDownload(item)
+        let finished = item.status == .finished
+        let row = LibraryRowView(identifier: rowID(.downloads, item.id), title: item.displayName, detail: Self.downloadDetail(item),
+                                 leading: FileTypeTagView(fileName: item.displayName, seed: AereTheme.seed(for: id)), buttons: buttons,
+                                 primaryLabel: finished ? "Open" : "")
+        if item.status == .inProgress {
+            row.progressLine = max(0, item.progress)
         }
+        row.isInert = !finished
+        if finished {
+            row.onPrimary = { [weak self] in
+                self?.disarm()
+                self?.actions.openDownload(item)
+            }
+            row.dragFileURL = item.destination
+        }
+        row.contextMenu = { [weak self] in self?.downloadMenu(item) }
+        // What the row says it is doing: "Finished", "Downloading… 42 %", "Paused — 42 %", "Cancelled", "Failed".
+        row.setAccessibilityValue(LibraryFormat.status(of: item))
         return row
     }
 
-    /// (2026-12-10 round 2) A Reading List item: an unread dot, the title, host · excerpt, a "Saved copy" badge, Mark
-    /// Read / Mark Unread and a two-press Delete. The row's value: "unread" / "read", "saved copy" / "no saved copy"
-    /// (or "armed").
-    private func readingListRow(_ entry: LibraryReadingListEntry) -> NSView {
+    /// Right-click on a download: Open, Show in Finder, Copy Download Link, Remove from List.
+    func downloadMenu(_ item: DownloadItem) -> NSMenu {
+        let menu = NSMenu()
+        let finished = item.status == .finished
+        let open = menu.addAction("Open", "aere.library.menu.open") { [weak self] in self?.actions.openDownload(item) }
+        open.isEnabled = finished
+        let reveal = menu.addAction("Show in Finder", "aere.library.menu.reveal") { [weak self] in self?.actions.revealDownload(item) }
+        reveal.isEnabled = finished
+        let copy = menu.addAction("Copy Download Link", "aere.library.menu.copyLink") { [weak self] in self?.actions.copyDownloadLink(item) }
+        copy.isEnabled = item.sourceURL.map { ["http", "https"].contains($0.scheme?.lowercased() ?? "") } ?? false
+        menu.addItem(.separator())
+        let remove = menu.addAction("Remove from List", "aere.library.menu.remove") { [weak self] in self?.actions.removeDownload(item) }
+        remove.isEnabled = !item.status.isActive
+        menu.autoenablesItems = false
+        return menu
+    }
+
+    private func archivedRow(_ entry: LibraryArchivedEntry) -> NSView {
         let record = entry.record
-        let key = "readingList.\(record.id.uuidString)"
-        let armed = armedKey == key
-        let info = [record.host, record.excerpt].filter { !$0.isEmpty }.joined(separator: " · ")
-        let detail = armed ? "Delete “\(record.title)”? Press × again." : (info.isEmpty ? LibraryFormat.date(record.addedAt) : info)
-        let id = record.id.uuidString
-        let toggle = LibraryRowView.ButtonSpec(glyph: .reader, identifier: "aere.libraryReadButton.readingList.\(id)",
-                                               label: entry.isUnread ? "Mark Read" : "Mark Unread") { [weak self] in
-            self?.disarm()
-            self?.actions.setReadingItemRead(entry, entry.isUnread)
+        let glyph: ScribbleGlyph? = record.kind == "easel" ? .sketchbook : record.kind == "note" ? .note : nil
+        let url = record.url.flatMap(URL.init(string:))
+        let icon = LibraryFaviconView(image: glyph == nil ? actions.favicon(url) : nil, title: entry.title, glyph: glyph, archived: true,
+                                      seed: AereTheme.seed(for: record.id.uuidString))
+        var detail = entry.host
+        if let left = ArchivePolicy.expiryNote(archivedAt: record.archivedAt, retention: archiveRetention, now: Date()) {
+            detail += detail.isEmpty ? left : " · \(left)"
         }
-        let delete = LibraryRowView.ButtonSpec(glyph: .close, identifier: "aere.libraryDeleteButton.readingList.\(id)",
-                                               label: armed ? "Delete — press again" : "Delete from Reading List") { [weak self] in
-            self?.pressDelete(key: key) { self?.actions.deleteReadingItem(entry) }
+        let row = LibraryRowView(identifier: rowID(.history, record.id), title: entry.title, detail: detail,
+                                 accessory: entry.spaceName.isEmpty ? nil : entry.spaceName, leading: icon, buttons: [],
+                                 primaryLabel: "Restore")
+        row.setPill("Restore", identifier: "aere.library.restore.\(record.id.uuidString)") { [weak self] in
+            self?.actions.restoreArchived(entry)
         }
-        let row = LibraryRowView(identifier: rowID(.readingList, record.id), title: record.title, detail: detail,
-                                 accessory: entry.hasCopy ? "Saved copy" : "No saved copy",
-                                 leading: ReadingListRowMark(unread: entry.isUnread, seed: AereTheme.seed(for: id)),
-                                 buttons: [toggle, delete], primaryLabel: "Open")
-        row.setAccessibilityValue(armed ? "armed"
-                                  : "\(entry.isUnread ? "unread" : "read"), \(entry.hasCopy ? "saved copy" : "no saved copy")")
-        row.onPrimary = { [weak self] in
-            self?.disarm()
-            self?.actions.openReadingItem(entry)
-        }
+        row.onPrimary = { [weak self] in self?.actions.restoreArchived(entry) }
+        row.setAccessibilityValue("put away")
         return row
     }
 
-    private func easelRow(_ entry: LibraryEaselEntry) -> NSView {
+    private func visitRow(_ entry: LibraryVisitEntry) -> NSView {
+        let hit = entry.hit
+        let icon = LibraryFaviconView(image: actions.favicon(hit.url), title: hit.title.isEmpty ? (hit.url.host() ?? "") : hit.title,
+                                      archived: false, seed: AereTheme.seed(for: hit.url.absoluteString))
+        let title = hit.title.isEmpty ? (hit.url.host() ?? hit.url.absoluteString) : hit.title
+        let row = LibraryRowView(identifier: "aere.libraryRow.history.visit.\(AereTheme.seed(for: hit.url.absoluteString))", title: title,
+                                 detail: hit.url.host() ?? hit.url.absoluteString,
+                                 accessory: hit.lastVisitAt.formatted(date: .omitted, time: .shortened), leading: icon, buttons: [],
+                                 primaryLabel: "Open in a New Tab")
+        row.setAccessibilityValue(hit.url.absoluteString)
+        row.onPrimary = { [weak self] in self?.actions.openVisit(entry) }
+        return row
+    }
+
+    private func meta(space: String, date: Date, place: LibraryPlace) -> String {
+        let when = place == .archived ? "Put away \(LibraryFormat.shortDay(date))" : LibraryFormat.shortDay(date)
+        return space.isEmpty ? when : "\(space) · \(when)"
+    }
+
+    private func noteCard(_ entry: LibraryNoteEntry) -> NSView {
+        let key = "notes.\(entry.id.uuidString)"
+        let armed = armedKey == key
+        let when = "\(entry.place == .archived ? "Archived " : "Edited ")\(LibraryFormat.date(entry.updatedAt))"
+        let snippet = armed ? "Delete “\(entry.title)”? Press × again." : (entry.snippet.isEmpty ? " " : entry.snippet)
+        let cell = LibraryNoteCardCell(identifier: rowID(.notes, entry.id), title: entry.title, snippet: snippet,
+                                       meta: meta(space: entry.spaceName, date: entry.updatedAt, place: entry.place),
+                                       deleteIdentifier: "aere.libraryDeleteButton.notes.\(entry.id.uuidString)",
+                                       deleteLabel: armed ? "Delete Note — press again" : "Delete Note")
+        cell.isArmed = armed
+        cell.setAccessibilityValue(armed ? "armed" : when)
+        cell.onDelete = { [weak self] in self?.pressDelete(key: key) { self?.actions.deleteNote(entry) } }
+        cell.onPrimary = { [weak self] in
+            self?.disarm()
+            self?.actions.openNote(entry)
+        }
+        return cell
+    }
+
+    private func easelTile(_ entry: LibraryEaselEntry) -> NSView {
         let key = "easels.\(entry.id.uuidString)"
         let armed = armedKey == key
-        let thumb = EaselThumbView(seed: AereTheme.seed(for: entry.id.uuidString))
-        loadPreview(for: entry, into: thumb)
-        let detail = armed ? "Delete “\(entry.title)”? Press × again." : "\(entry.spaceName.isEmpty ? "" : "\(entry.spaceName) · ")\(entry.place == .archived ? "Archived " : "Edited ")\(LibraryFormat.date(entry.updatedAt))"
-        let delete = LibraryRowView.ButtonSpec(glyph: .close, identifier: "aere.libraryDeleteButton.easels.\(entry.id.uuidString)",
-                                               label: armed ? "Delete Sketchbook — press again" : "Delete Sketchbook") { [weak self] in
-            self?.pressDelete(key: key) { self?.actions.deleteEasel(entry) }
-        }
-        let row = LibraryRowView(identifier: rowID(.easels, entry.id), title: entry.title, detail: detail, accessory: entry.place.title,
-                                 leading: thumb, buttons: [delete], primaryLabel: entry.place == .archived ? "Restore" : "Open")
-        thumb.frame.size = NSSize(width: 64, height: 44)
-        row.onPrimary = { [weak self] in
+        let meta = armed ? "Delete “\(entry.title)”? Press × again." : meta(space: entry.spaceName, date: entry.updatedAt, place: entry.place)
+        let tile = LibrarySketchTile(identifier: rowID(.easels, entry.id), title: entry.title, meta: meta,
+                                     seed: AereTheme.seed(for: entry.id.uuidString),
+                                     deleteIdentifier: "aere.libraryDeleteButton.easels.\(entry.id.uuidString)",
+                                     deleteLabel: armed ? "Delete Sketchbook — press again" : "Delete Sketchbook")
+        tile.isArmed = armed
+        loadPreview(for: entry, into: tile.thumb)
+        tile.onDelete = { [weak self] in self?.pressDelete(key: key) { self?.actions.deleteEasel(entry) } }
+        tile.onPrimary = { [weak self] in
             self?.disarm()
             self?.actions.openEasel(entry)
         }
-        if armed { row.setAccessibilityValue("armed") }
-        return row
+        tile.setAccessibilityHelp(entry.place == .archived ? "Restore" : "Open")
+        if armed { tile.setAccessibilityValue("armed") }
+        return tile
     }
 
     private func loadPreview(for entry: LibraryEaselEntry, into thumb: EaselThumbView) {
@@ -416,64 +693,6 @@ final class LibraryCard: OverlayCardView {
         }
     }
 
-    private func noteRow(_ entry: LibraryNoteEntry) -> NSView {
-        let key = "notes.\(entry.id.uuidString)"
-        let armed = armedKey == key
-        let when = "\(entry.place == .archived ? "Archived " : "Edited ")\(LibraryFormat.date(entry.updatedAt))"
-        let detail = armed ? "Delete “\(entry.title)”? Press × again."
-            : (entry.snippet.isEmpty ? when : entry.snippet)
-        let delete = LibraryRowView.ButtonSpec(glyph: .close, identifier: "aere.libraryDeleteButton.notes.\(entry.id.uuidString)",
-                                               label: armed ? "Delete Note — press again" : "Delete Note") { [weak self] in
-            self?.pressDelete(key: key) { self?.actions.deleteNote(entry) }
-        }
-        let row = LibraryRowView(identifier: rowID(.notes, entry.id), title: entry.title, detail: detail, accessory: entry.place.title,
-                                 leading: LibraryGlyphView(glyph: .note, seed: AereTheme.seed(for: entry.id.uuidString)),
-                                 buttons: [delete], primaryLabel: entry.place == .archived ? "Restore" : "Open")
-        row.setAccessibilityValue(armed ? "armed" : when)
-        row.onPrimary = { [weak self] in
-            self?.disarm()
-            self?.actions.openNote(entry)
-        }
-        return row
-    }
-
-    /// A highlight: the quote, its page (title · host, the first row of each page says so), its note.
-    private func highlightRow(_ entries: [LibraryHighlightEntry], _ index: Int) -> NSView {
-        let record = entries[index].record
-        let key = "highlights.\(record.id.uuidString)"
-        let armed = armedKey == key
-        let page = record.pageTitle.isEmpty ? record.host : "\(record.pageTitle) · \(record.host)"
-        let firstOfPage = index == 0 || entries[index - 1].record.pageKey != record.pageKey
-        var detail = firstOfPage ? page : "↳ \(record.host)"
-        if !record.note.isEmpty { detail += " · \(record.note.split(whereSeparator: \.isNewline).joined(separator: " "))" }
-        if armed { detail = "Delete this highlight? Press × again." }
-        let delete = LibraryRowView.ButtonSpec(glyph: .close, identifier: "aere.libraryDeleteButton.highlights.\(record.id.uuidString)",
-                                               label: armed ? "Delete Highlight — press again" : "Delete Highlight") { [weak self] in
-            self?.pressDelete(key: key) { self?.actions.deleteHighlight(record) }
-        }
-        let row = LibraryRowView(identifier: rowID(.highlights, record.id), title: "“\(record.oneLine)”", detail: detail,
-                                 accessory: LibraryFormat.date(record.createdAt), leading: HighlightDotView(color: record.color),
-                                 buttons: [delete], primaryLabel: "Open")
-        row.setAccessibilityValue(armed ? "armed" : record.pageKey)
-        row.onPrimary = { [weak self] in
-            self?.disarm()
-            self?.actions.openHighlight(record)
-        }
-        return row
-    }
-
-    private func spaceRow(_ entry: LibrarySpaceEntry) -> NSView {
-        let counts = "\(entry.pinned) pinned · \(entry.today) in Today"
-        let row = LibraryRowView(identifier: rowID(.spaces, entry.id), title: entry.name, detail: counts,
-                                 accessory: entry.isCurrent ? "Current" : nil,
-                                 leading: LibrarySpaceDot(theme: entry.theme, color: entry.color, icon: entry.icon), buttons: [], primaryLabel: "Switch to Space")
-        row.onPrimary = { [weak self] in
-            self?.disarm()
-            self?.actions.switchToSpace(entry)
-        }
-        return row
-    }
-
     private func captureCell(_ entry: LibraryCaptureEntry) -> NSView {
         let record = entry.record
         let cell = LibraryCaptureCell(record: record)
@@ -489,6 +708,10 @@ final class LibraryCard: OverlayCardView {
     }
 
     // MARK: Actions
+
+    @objc private func openFolderPressed() { actions.openDownloadsFolder() }
+    @objc private func clearDownloadsPressed() { actions.clearDownloads() }
+    @objc private func clearArchivePressed() { actions.clearArchive() }
 
     func disarm() {
         guard armedKey != nil else { return }
@@ -514,13 +737,15 @@ final class LibraryCard: OverlayCardView {
     func activateFirst() {
         switch section {
         case .downloads:
-            if let item = shown.downloads.first?.item, item.status == .finished { actions.openDownload(item) }
-        case .readingList: if let entry = shown.readingList.first { actions.openReadingItem(entry) }
+            if let item = shown.downloads.first(where: { $0.item.status == .finished })?.item { actions.openDownload(item) }
+        case .history:
+            for item in items {
+                if case .archived(let entry) = item { return actions.restoreArchived(entry) }
+                if case .visit(let entry) = item { return actions.openVisit(entry) }
+            }
         case .easels: if let entry = shown.easels.first { actions.openEasel(entry) }
         case .notes: if let entry = shown.notes.first { actions.openNote(entry) }
-        case .highlights: if let entry = shown.highlights.first { actions.openHighlight(entry.record) }
         case .captures: if let entry = shown.captures.first { selectCapture(entry.id) }
-        case .spaces: if let entry = shown.spaces.first { actions.switchToSpace(entry) }
         }
     }
 
@@ -581,83 +806,118 @@ final class LibraryCard: OverlayCardView {
 
     // MARK: Layout
 
-    /// Widths for the section tabs that together fill `available` and never pass it: a tab whose title and count need
-    /// more than an equal share gets what it needs, and the others share what is left equally. (A longer title such as
-    /// "Sketchbooks" used to widen its own tab and push the last one, Spaces, out of the card.) If even the needed
-    /// widths don't fit, every tab gives up the same fraction of its need.
-    static func tabWidths(fitted: [CGFloat], available: CGFloat) -> [CGFloat] {
-        guard !fitted.isEmpty, available > 0 else { return fitted.map { _ in 0 } }
-        let needed = fitted.reduce(0, +)
-        if needed >= available { return fitted.map { floor($0 * available / needed) } }
-        var widths = fitted
-        var flexible = Set(fitted.indices)
-        var left = available
-        while !flexible.isEmpty {
-            let share = left / CGFloat(flexible.count)
-            let wide = flexible.filter { fitted[$0] > share }
-            if wide.isEmpty {
-                for index in flexible { widths[index] = share }
-                break
-            }
-            for index in wide {
-                widths[index] = fitted[index]
-                left -= fitted[index]
-                flexible.remove(index)
-            }
-        }
-        return widths
+    override func preferredSize(maxWidth: CGFloat) -> NSSize {
+        NSSize(width: min(Self.width, maxWidth), height: 600)
     }
 
-    override func preferredSize(maxWidth: CGFloat) -> NSSize {
-        NSSize(width: min(Self.width, maxWidth), height: Self.height)
+    /// The drawer's face: the whole view less the checker shadow.
+    override var faceRect: NSRect {
+        let off = AereTheme.shadowOffset
+        return NSRect(x: 1.5, y: 1.5, width: bounds.width - off - 3, height: bounds.height - off - 3)
+    }
+
+    /// The pane's column (right of the rail).
+    private var paneRect: NSRect {
+        let face = faceRect
+        let left = face.minX + LibraryRailView.width + 20
+        return NSRect(x: left, y: face.minY + 20, width: max(0, face.maxX - 18 - left), height: max(0, face.height - 34))
     }
 
     override func layout() {
         super.layout()
-        let r = contentRect
-        // Tabs: equal widths, but never narrower than the title and count need.
-        let gap: CGFloat = 4
-        let tabList = sections.compactMap { tabs[$0] }
-        let fitted = tabList.map(\.preferredWidth)
-        let available = r.width - gap * CGFloat(max(0, tabList.count - 1))
-        let widths = Self.tabWidths(fitted: fitted, available: available)
-        var x = r.minX
-        for (tab, width) in zip(tabList, widths) {
-            tab.frame = NSRect(x: x, y: r.minY, width: width, height: 38)
-            x += width + gap
+        let face = faceRect
+        rail.frame = NSRect(x: face.minX + 1.5, y: face.minY + 1.5, width: LibraryRailView.width, height: face.height - 3)
+        let pane = paneRect
+        titleLabel.frame = NSRect(x: pane.minX, y: pane.minY + 4, width: pane.width, height: 28)
+        let titleWidth = min(pane.width, ceil(titleLabel.attributedStringValue.size().width))
+        let waveRect = NSRect(x: pane.minX - 1, y: titleLabel.frame.maxY - 1, width: max(48, min(96, titleWidth * 0.62)), height: 12)
+        wave.frame = waveRect
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        waveShape.path = Self.wavePath(in: wave.bounds, seed: AereTheme.seed(for: "aere.library.wave.\(section.rawValue)"))
+        CATransaction.commit()
+        subtitleLabel.frame = NSRect(x: pane.minX, y: waveRect.maxY + 4, width: pane.width, height: 17)
+        var y = subtitleLabel.frame.maxY + 12
+        if !historyFilter.isHidden {
+            historyFilter.frame = NSRect(x: pane.minX, y: y, width: pane.width, height: 30)
+            y += 30 + 10
         }
-        var y = r.minY + 38 + 10
-        searchBox.frame = NSRect(x: r.minX, y: y, width: r.width, height: 38)
-        y += 38 + 10
-        let noticeHeight: CGFloat = 18
+        searchBox.frame = NSRect(x: pane.minX, y: y, width: pane.width, height: 36)
+        y += 36 + 10
+        let footerHeight: CGFloat = 20
+        let footerY = pane.maxY - footerHeight
+        var right = pane.maxX
+        for link in [openFolderLink, clearDownloadsLink, clearArchiveLink] where !link.isHidden {
+            let size = link.intrinsicContentSize
+            link.frame = NSRect(x: right - size.width, y: footerY + (footerHeight - size.height) / 2, width: size.width, height: size.height)
+            right = link.frame.minX - 12
+        }
+        noticeLabel.frame = NSRect(x: pane.minX, y: footerY + 2, width: max(0, right - pane.minX), height: 16)
+        let bottom = footerY - 8
         let detailVisible = !detailBox.isHidden
-        let bottom = r.maxY - noticeHeight - 6
         let detailTop = detailVisible ? bottom - Self.detailHeight : bottom
-        list.frame = NSRect(x: r.minX - 6, y: y, width: r.width + 12, height: max(0, detailTop - (detailVisible ? 8 : 0) - y))
-        emptyLabel.frame = NSRect(x: r.minX, y: y + 6, width: r.width, height: 36)
-        detailBox.frame = NSRect(x: r.minX, y: detailTop, width: r.width, height: detailVisible ? Self.detailHeight : 0)
-        noticeLabel.frame = NSRect(x: r.minX, y: r.maxY - noticeHeight, width: r.width, height: noticeHeight)
+        list.frame = NSRect(x: pane.minX - 6, y: y, width: pane.width + 12, height: max(0, detailTop - (detailVisible ? 8 : 0) - y))
+        // As many lines as the sentence needs (#1925: a fixed box cut the archive's sentence short).
+        let emptyHeight = emptyLabel.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: pane.width, height: .greatestFiniteMagnitude)).height ?? 36
+        emptyLabel.frame = NSRect(x: pane.minX, y: y + 6, width: pane.width, height: ceil(emptyHeight) + 2)
+        detailBox.frame = NSRect(x: pane.minX, y: detailTop, width: pane.width, height: detailVisible ? Self.detailHeight : 0)
         if detailVisible { layoutDetail() }
     }
 
     private func layoutDetail() {
         let w = detailBox.bounds.width
-        detailPicture.frame = NSRect(x: 0, y: 6, width: 156, height: 108)
-        let left: CGFloat = 156 + 14
+        detailPicture.frame = NSRect(x: 0, y: 4, width: 96, height: 72)
+        let left: CGFloat = 96 + 12
         let textWidth = max(0, w - left)
-        detailTitle.frame = NSRect(x: left, y: 8, width: textWidth, height: 18)
-        detailInfo.frame = NSRect(x: left, y: 28, width: textWidth, height: 16)
+        detailTitle.frame = NSRect(x: left, y: 4, width: textWidth, height: 18)
+        detailInfo.frame = NSRect(x: left, y: 24, width: textWidth, height: 30)
         let buttons = [copyButton!, easelButton!, revealButton!, pageButton!, deleteButton!]
-        var x = left
-        var y: CGFloat = 60
+        var x: CGFloat = 0
+        var y: CGFloat = 82
         for button in buttons {
             let size = button.intrinsicContentSize
-            if x + size.width > w, x > left {
-                x = left
-                y += size.height + 6
+            if x + size.width > w, x > 0 {
+                x = 0
+                y += min(size.height, 30) + 2
             }
-            button.frame = NSRect(x: x, y: y, width: size.width, height: size.height)
-            x += size.width + 8
+            button.frame = NSRect(x: x, y: y, width: size.width, height: min(size.height, 30))
+            x += size.width + 4
         }
+    }
+
+    /// The title's short red ink wave (the Ink tap stroke, stretched along the title).
+    static func wavePath(in rect: CGRect, seed: Int) -> CGPath {
+        let path = CGMutablePath()
+        let y = rect.midY
+        let amplitude = rect.height * 0.3
+        let humps = 3
+        let step = (rect.width - 4) / CGFloat(humps)
+        var x = rect.minX + 2
+        path.move(to: CGPoint(x: x, y: y + amplitude * 0.4))
+        for i in 0..<humps {
+            let j = CGFloat(ScribblePen.jitter(seed, i)) * amplitude * 0.25
+            let up = i % 2 == 0 ? -1.0 : 1.0
+            path.addCurve(to: CGPoint(x: x + step, y: y + j * 0.3),
+                          control1: CGPoint(x: x + step * 0.35, y: y + CGFloat(up) * amplitude * 1.4 + j),
+                          control2: CGPoint(x: x + step * 0.65, y: y + CGFloat(up) * amplitude * 1.4 - j))
+            x += step
+        }
+        return path
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let seed = AereTheme.seed(for: "aere.libraryCard")
+        let face = faceRect
+        ScribbleCardPainter.drawCard(ctx, rect: face, seed: seed, dark: dark, radius: 14, offset: AereTheme.shadowOffset,
+                                     face: .paper, lineWidth: 2.5, wobble: 0.5)
+        // The rail's darker paper, inside the face's rounded corners.
+        ctx.saveGState()
+        ctx.addPath(ScribblePen.roughRoundedRect(face.insetBy(dx: 1.5, dy: 1.5), radius: 13, seed: seed, wobble: 0.5, outline: false).cgPath)
+        ctx.clip()
+        ctx.setFillColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark).copy(alpha: dark ? 0.24 : 0.2)!)
+        ctx.fill(NSRect(x: face.minX, y: face.minY, width: LibraryRailView.width + 1.5, height: face.height))
+        ctx.restoreGState()
     }
 }

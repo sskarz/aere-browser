@@ -14,6 +14,17 @@
 
 import AppKit
 
+/// (2026-12-14, Library drawer) A card that plays its own entrance and exit instead of the overlay fade. The root view
+/// calls `playEntrance` once the card is laid out in the window, and on dismissal `playExit`, which must call `done`
+/// exactly once when the card may leave the window (at once when nothing animates). `landMotion` ends anything in
+/// flight at its final state (the window went away).
+@MainActor
+protocol OverlayChoreography: AnyObject {
+    func playEntrance()
+    func playExit(_ done: @escaping () -> Void)
+    func landMotion()
+}
+
 /// The card itself. Subclasses add controls and lay them out inside `contentRect`.
 class OverlayCardView: ScribbleDrawnView, NSTextFieldDelegate {
     let titleLabel: NSTextField
@@ -113,6 +124,9 @@ final class OverlayView: ScribbleDrawnView {
         case centered
         /// Next to `anchor` (root-view coordinates), opening above it if there's room.
         case anchored(NSRect)
+        /// (2026-12-14) A drawer over the sidebar's column: full height minus `inset`, from the window's leading edge
+        /// (`trailing`: its right edge, for a sidebar on the right). No scrim: the page stays in view beside it.
+        case drawer(trailing: Bool, inset: CGFloat)
     }
 
     let card: OverlayCardView
@@ -169,6 +183,12 @@ final class OverlayView: ScribbleDrawnView {
         switch placement {
         case .centered:
             origin = NSPoint(x: (bounds.width - width) / 2, y: max(margin, (bounds.height - height) * 0.32))
+        case .drawer(let trailing, let inset):
+            let drawerWidth = min(size.width, bounds.width - 2 * inset)
+            let drawerHeight = max(0, bounds.height - 2 * inset)
+            card.frame = NSRect(x: trailing ? bounds.width - inset - drawerWidth : inset, y: inset, width: drawerWidth,
+                                height: drawerHeight)
+            return
         case .anchored(let anchor):
             // (M13a) A control in the right half (a sidebar on the right) gets the card's right edge on its own,
             // so the card opens toward the page instead of running off the window.

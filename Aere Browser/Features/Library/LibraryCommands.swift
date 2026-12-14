@@ -2,24 +2,24 @@
 //  LibraryCommands.swift
 //  Aere Browser
 //
-//  (M14 Library) The Library in a browser window: ⇧⌘L (a rebindable `BrowserShortcut.showLibrary`), Window ▸ Library,
-//  the Command Bar's "Library". Asked again while it is open, it closes.
+//  (M14 Library; 2026-12-14 the drawer) The Library in a browser window: ⇧⌘L (a rebindable
+//  `BrowserShortcut.showLibrary`), Window ▸ Library, the Command Bar's "Library" and the sidebar footer's Library button
+//  open the drawer over the sidebar's column; asked again while it is open, it closes (with its exit motion). The +
+//  card's and the Command Bar's Downloads and Archived Tabs open it on Downloads, and on History's "Tabs put away".
 //
 //  What it lists (everything of the current Space's profile; no schema change, it reads what is already stored):
-//  - Downloads: this window's `DownloadCenter` items (the same ones the Downloads card lists), newest first.
-//  - Reading List (2026-12-10 round 2): the profile's `reading_list` rows, newest first, each with whether its saved
-//    copy is on disk (checked off the main actor).
-//  - Easels: every Easel of the profile in Today or Pinned (in memory) and the archived ones (the archive table).
+//  - Downloads: this window's `DownloadCenter` items, newest first.
+//  - History: the archive (tabs, Sketchbooks and Notes put away, newest first) and the profile's visited pages
+//    (`historyEntries`, the newest `historyLimit`).
+//  - Sketchbooks: every Easel of the profile in Today or Pinned (in memory) and the archived ones (the archive table).
 //  - Notes: the same for Notes, with the start of their text (one read over `notes`).
 //  - Captures: `CaptureStore.list` (decoded thumbnails come later, off the main actor).
-//  - Spaces: the profile's Spaces with their pinned and Today counts.
 //
-//  The card opens at once with what is in memory (downloads, the live Easels and Notes by title, Spaces) and fills in
-//  the stored lists when the store answers (`library.loadCount`); each answer replaces the card's content, minus
-//  anything the card already deleted. Nothing is read again until it is opened again or an action changes a list.
+//  The drawer opens at once with what is in memory (downloads, the live Easels and Notes by title) and fills in the
+//  stored lists when the store answers (`library.loadCount`); each answer replaces the drawer's content, minus anything
+//  the drawer already deleted. Nothing is read again until it is opened again or an action changes a list.
 //
-//  Incognito windows open the same card with only Downloads (this window's own): no Easels, Notes, Captures or Spaces
-//  are listed there, because a private window keeps none of them.
+//  Incognito windows open the same drawer with only Downloads (this window's own).
 //
 
 import AppKit
@@ -56,18 +56,34 @@ extension BrowserWindowController {
 
     // MARK: Opening
 
-    /// ⇧⌘L, Window ▸ Library, "Library": the card over the window (closed again by asking again).
-    func showLibrary() {
+    /// The footer's Library button: while downloads have something to show (running, paused, new) it opens on Downloads.
+    func showLibraryFromFooter() {
+        showLibrary(section: rootView.sidebar.libraryButton.activity == .idle || libraryCard != nil ? nil : .downloads)
+    }
+
+    /// How many visited pages History lists.
+    static let libraryHistoryLimit = 400
+
+    /// ⇧⌘L, Window ▸ Library, "Library", the footer's Library button: the drawer over the sidebar's column (closed
+    /// again by asking again). `section` opens it on that section (Downloads, Archived Tabs); asked with a section
+    /// while it is open, it switches to that section instead of closing.
+    func showLibrary(section: LibrarySection? = nil, filter: LibraryHistoryFilter? = nil) {
         commandBar.dismiss()
         if let card = libraryCard {
-            _ = card
-            dismissOverlay()
+            if let section, card.sections.contains(section), section != card.section || (filter != nil && filter != card.filter) {
+                card.select(section)
+                if let filter { card.setFilter(filter) }
+            } else {
+                dismissOverlay()
+            }
             return
         }
         let started = CFAbsoluteTimeGetCurrent()
         let profileID = currentSpace.profileID
         let remembered = AereSettings.shared.librarySection.flatMap(LibrarySection.init(rawValue:)) ?? .downloads
-        let card = LibraryCard(isPrivate: isIncognito, section: remembered)
+        let card = LibraryCard(isPrivate: isIncognito, section: section ?? remembered)
+        if let filter { card.setFilter(filter) }
+        card.archiveRetention = workspace.archiveRetention
         card.actions = libraryActions(for: card)
         card.onSectionChange = { [weak self] section in
             if self?.isIncognito == false { AereSettings.shared.setLibrarySection(section.rawValue) }
@@ -84,14 +100,20 @@ extension BrowserWindowController {
             card.setNotice(text)
             if case .addedToEasel? = outcome { self.reloadLibrary(card, profileID: profileID) }
         }
+        // The sidebar's tab list turns away like a page while the drawer opens (not when the sidebar floats hidden).
+        card.opensFromTrailingEdge = rootView.isSidebarOnRight
+        card.pageSource = { [weak self] in
+            guard let self, !self.rootView.floatsSidebar else { return nil }
+            return self.rootView.sidebar.scrollView
+        }
         library.generation += 1
         let generation = library.generation
         let live = libraryLiveContent(profileID: profileID)
         library.listSignature = Self.librarySignature(of: live)
-        library.spacesSignature = Self.librarySpacesSignature(of: live)
         card.setContent(live)
         card.followDownloads { [weak self] in self?.libraryDownloads() ?? [] }
-        presentCard(card, .centered, identifier: "aere.libraryOverlay")
+        rootView.downloadTag.fold()  // the drawer says it all now
+        presentCard(card, .drawer(trailing: rootView.isSidebarOnRight, inset: LibraryCard.inset), identifier: "aere.libraryOverlay")
         card.layoutSubtreeIfNeeded()
         library.openCount += 1
         library.lastOpenSeconds = CFAbsoluteTimeGetCurrent() - started
@@ -109,17 +131,14 @@ extension BrowserWindowController {
             async let captures: [CaptureRecord] = Task.detached(priority: .userInitiated) {
                 captureStore?.list(profileID: profileID) ?? []
             }.value
-            async let reading = Self.libraryReadingList(profileID: profileID)
-            async let highlights = HighlightsController.shared.allRecords(profileID: profileID)
-            let (archivedRecords, noteSummaries, captureRecords, highlightRecords) = await (archived, summaries, captures, highlights)
-            let readingEntries = await reading
+            async let visits = self.workspace.historyEntries(profileID: profileID, limit: Self.libraryHistoryLimit)
+            let (archivedRecords, noteSummaries, captureRecords, visitHits) = await (archived, summaries, captures, visits)
             guard let card, self.library.generation == generation, self.libraryCard === card else { return }
             card.updateContent { content in
                 var next = self.libraryLiveContent(profileID: profileID)
                 self.mergeLibraryStored(into: &next, archived: archivedRecords, summaries: noteSummaries, captures: captureRecords,
                                         removed: card.removedIDs)
-                next.readingList = readingEntries.filter { !card.removedIDs.contains($0.id) }
-                next.highlights = Self.libraryHighlights(highlightRecords, removed: card.removedIDs)
+                next.visits = visitHits.map(LibraryVisitEntry.init(hit:))
                 content = next
             }
             self.library.lastLoadSeconds = CFAbsoluteTimeGetCurrent() - started
@@ -127,19 +146,17 @@ extension BrowserWindowController {
         }
     }
 
-    /// (QA, #597) The workspace changed while the card is open (an Easel or Note created, renamed, archived, restored or
-    /// deleted in another window, a Space created, renamed or deleted): the card follows. A change to what the lists
-    /// show re-reads the stored lists (the answer is merged by generation); a change to the Spaces' counts or look only
-    /// replaces the Spaces. Everything else the workspace announces (a page title, a load) costs two string compares.
+    /// (QA, #597) The workspace changed while the drawer is open (an Easel or Note created, renamed, archived, restored or
+    /// deleted in another window, a Space created, renamed or deleted): the drawer follows. A change to what the lists
+    /// show re-reads the stored lists (the answer is merged by generation). Everything else the workspace announces (a
+    /// page title, a load) costs one string compare.
     func libraryWorkspaceDidChange() {
         guard let card = libraryCard, !isIncognito else { return }
         let profileID = currentSpace.profileID
         let live = libraryLiveContent(profileID: profileID)
         let list = Self.librarySignature(of: live)
-        let spaces = Self.librarySpacesSignature(of: live)
         if list != library.listSignature {
             library.listSignature = list
-            library.spacesSignature = spaces
             // At once: the live Easels and Notes (a note keeps its text snippet when only its place did not change).
             card.updateContent { content in
                 let oldNotes = Dictionary(content.notes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -149,12 +166,8 @@ extension BrowserWindowController {
                     if let old = oldNotes[entry.id], old.title == entry.title, old.place == entry.place, old.spaceID == entry.spaceID { return old }
                     return entry
                 } + content.notes.filter { $0.place == .archived && !liveIDs.contains($0.id) }
-                content.spaces = live.spaces
             }
             reloadLibrary(card, profileID: profileID)
-        } else if spaces != library.spacesSignature {
-            library.spacesSignature = spaces
-            card.updateContent { $0.spaces = live.spaces }
         }
     }
 
@@ -162,29 +175,8 @@ extension BrowserWindowController {
         var parts: [String] = []
         for entry in content.easels { parts.append("e|\(entry.id)|\(entry.title)|\(entry.place.rawValue)|\(entry.spaceID?.uuidString ?? "")") }
         for entry in content.notes { parts.append("n|\(entry.id)|\(entry.title)|\(entry.place.rawValue)|\(entry.spaceID?.uuidString ?? "")") }
-        for space in content.spaces { parts.append("s|\(space.id)|\(space.name)") }
+        for entry in content.archived { parts.append("a|\(entry.id)") }
         return parts.joined(separator: "\n")
-    }
-
-    private static func librarySpacesSignature(of content: LibraryContent) -> String {
-        content.spaces.map { "\($0.id)|\($0.name)|\($0.theme)|\(String(describing: $0.color))|\($0.pinned)|\($0.today)|\($0.isCurrent)" }
-            .joined(separator: "\n")
-    }
-
-    /// (2026-12-10 round 2) A profile's Reading List with each saved copy checked on disk.
-    private static func libraryReadingList(profileID: UUID) async -> [LibraryReadingListEntry] {
-        let records = await ReadingList.items(profileID: profileID)
-        let withCopy = records.filter { $0.archivePath != nil }.map { (profile: $0.profileID, id: $0.id) }
-        let onDisk = withCopy.isEmpty ? [] : await ReadingList.archives.existing(withCopy)
-        return records.map { LibraryReadingListEntry(record: $0, hasCopy: onDisk.contains($0.id)) }
-    }
-
-    /// (2026-12-10 round 2) The Reading List changed (an add, read / unread, a delete, removed after reading): an open
-    /// card of a normal window reads its lists again.
-    func libraryReadingListDidChange(removed: UUID? = nil) {
-        guard let card = libraryCard, !isIncognito else { return }
-        if let removed { card.remove(id: removed) }
-        reloadLibrary(card, profileID: currentSpace.profileID)
     }
 
     /// Rebuilds the card's lists after an action changed them (a capture added to a new Easel).
@@ -195,7 +187,7 @@ extension BrowserWindowController {
 
     // MARK: Content
 
-    /// What is in memory: downloads, the live Easels and Notes (titles only), the Spaces with their counts.
+    /// What is in memory: downloads, the live Easels and Notes (titles only).
     private func libraryLiveContent(profileID: UUID) -> LibraryContent {
         var content = LibraryContent()
         content.downloads = libraryDownloads().map(LibraryDownloadEntry.init(item:))
@@ -203,14 +195,8 @@ extension BrowserWindowController {
         let spaces = workspace.spaces.filter { $0.profileID == profileID }
         var names: [UUID: String] = [:]
         for space in spaces { names[space.id] = space.name }
-        var counts: [UUID: (pinned: Int, today: Int)] = [:]
         for item in workspace.items.values where item.profileID == profileID {
             guard let spaceID = item.spaceID else { continue }
-            switch item.section {
-            case .pinned where item.kind != .folder: counts[spaceID, default: (0, 0)].pinned += 1
-            case .today where item.kind != .folder: counts[spaceID, default: (0, 0)].today += 1
-            default: break
-            }
             let place: LibraryPlace = item.section == .pinned ? .pinned : .today
             switch item.kind {
             case .easel:
@@ -226,11 +212,6 @@ extension BrowserWindowController {
         }
         content.easels.sort { $0.updatedAt != $1.updatedAt ? $0.updatedAt > $1.updatedAt : $0.id.uuidString < $1.id.uuidString }
         content.notes.sort { $0.updatedAt != $1.updatedAt ? $0.updatedAt > $1.updatedAt : $0.id.uuidString < $1.id.uuidString }
-        content.spaces = spaces.sorted { $0.sortOrder < $1.sortOrder }.map { space in
-            LibrarySpaceEntry(id: space.id, name: space.name, theme: space.theme, color: space.color, icon: space.icon,
-                              pinned: counts[space.id]?.pinned ?? 0, today: counts[space.id]?.today ?? 0,
-                              isCurrent: space.id == currentSpaceID)
-        }
         return content
     }
 
@@ -262,34 +243,15 @@ extension BrowserWindowController {
         content.easels.sort { $0.updatedAt != $1.updatedAt ? $0.updatedAt > $1.updatedAt : $0.id.uuidString < $1.id.uuidString }
         content.notes.sort { $0.updatedAt != $1.updatedAt ? $0.updatedAt > $1.updatedAt : $0.id.uuidString < $1.id.uuidString }
         content.captures = captures.filter { !removed.contains($0.id) }.map(LibraryCaptureEntry.init(record:))
-    }
-
-    /// (Reading round) Highlights grouped by page: pages by their newest highlight (newest first), a page's highlights
-    /// in the order they were made.
-    static func libraryHighlights(_ records: [HighlightRecord], removed: Set<UUID>) -> [LibraryHighlightEntry] {
-        var pages: [String: [HighlightRecord]] = [:]
-        var newest: [String: Date] = [:]
-        for record in records where !removed.contains(record.id) {
-            pages[record.pageKey, default: []].append(record)
-            newest[record.pageKey] = max(newest[record.pageKey] ?? .distantPast, record.createdAt)
-        }
-        let order = pages.keys.sorted { (newest[$0] ?? .distantPast, $1) > (newest[$1] ?? .distantPast, $0) }
-        return order.flatMap { key in
-            (pages[key] ?? []).sorted { $0.createdAt != $1.createdAt ? $0.createdAt < $1.createdAt : $0.id.uuidString < $1.id.uuidString }
-                .map(LibraryHighlightEntry.init(record:))
-        }
+        // History's "Tabs you put away": everything the archive holds (tabs, Sketchbooks, Notes), newest first.
+        content.archived = archived.filter { !removed.contains($0.id) }.sorted { $0.archivedAt > $1.archivedAt }
+            .map { LibraryArchivedEntry(record: $0, spaceName: $0.spaceID.flatMap { names[$0] } ?? "") }
     }
 
     // MARK: Actions
 
     private func libraryActions(for card: LibraryCard) -> LibraryActions {
         var actions = LibraryActions()
-        actions.openHighlight = { [weak self] record in self?.openHighlight(record) }
-        actions.deleteHighlight = { [weak card] record in
-            HighlightsController.shared.removeStored(record)
-            card?.remove(id: record.id)
-            card?.setNotice("Deleted the highlight")
-        }
         actions.openDownload = { [weak self] item in self?.engine.downloads.open(item) }
         actions.revealDownload = { [weak self] item in self?.engine.downloads.reveal(item) }
         actions.removeDownload = { [weak self] item in self?.engine.downloads.remove(item) }
@@ -298,25 +260,58 @@ extension BrowserWindowController {
         actions.resumeDownload = { [weak self] item in self?.engine.downloads.resume(item) }
         actions.retryDownload = { [weak self] item in self?.engine.downloads.retry(item) }
         actions.keepOriginalDownloadName = { [weak self] item in self?.engine.downloads.restoreOriginalName(item) }
-        actions.openReadingItem = { [weak self] entry in
+        actions.copyDownloadLink = { [weak card] item in
+            guard let url = item.sourceURL else { return }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(url.absoluteString, forType: .string)
+            card?.setNotice("Copied the download link")
+        }
+        actions.openDownloadsFolder = { [weak self] in self?.engine.downloads.openFolder() }
+        actions.clearDownloads = { [weak self] in
+            guard let self else { return }
+            self.engine.downloads.clearInactive { self.listsDownload($0) }
+        }
+        actions.markDownloadsSeen = { [weak self] ids in self?.markDownloadsSeen(ids) }
+        actions.favicon = { [weak self] url in
+            guard let self, let url, let profile = self.currentProfile?.tabProfile else { return nil }
+            return self.workspace.engine.favicon(for: url, profile: profile)
+        }
+        actions.restoreArchived = { [weak self, weak card] entry in
+            guard let self else { return }
+            // Back to the Space it came from (the current one when that Space is gone).
+            let space = entry.record.spaceID.flatMap { self.workspace.space($0) } ?? self.currentSpace
+            Task { [weak self, weak card] in
+                guard let self else { return }
+                let item = await self.workspace.restoreArchived(entry.id, into: space)
+                guard let item else {
+                    card?.remove(id: entry.id)
+                    card?.setNotice("That tab is gone: it expired or was deleted.")
+                    return
+                }
+                card?.remove(id: entry.id)
+                self.dismissOverlay()
+                if self.currentSpaceID != space.id, self.workspace.space(space.id) != nil {
+                    self.switchToSpace(space.id, animated: true)
+                }
+                if self.currentSpaceID == space.id { self.selectTab(id: item.id) }
+            }
+        }
+        actions.clearArchive = { [weak self, weak card] in
+            guard let self, let card else { return }
+            self.workspace.clearArchive(for: self.currentSpace.profileID)
+            card.updateContent { content in
+                for entry in content.archived where entry.record.kind != "tab" {
+                    content.easels.removeAll { $0.id == entry.id && $0.place == .archived }
+                    content.notes.removeAll { $0.id == entry.id && $0.place == .archived }
+                }
+                content.archived = []
+            }
+            card.setNotice("Cleared the tabs you put away")
+        }
+        actions.openVisit = { [weak self] entry in
             guard let self else { return }
             self.dismissOverlay()
-            ReadingList.open(entry.record, in: self)
-        }
-        actions.setReadingItemRead = { [weak card] entry, read in
-            card?.updateContent { content in
-                guard let index = content.readingList.firstIndex(where: { $0.id == entry.id }) else { return }
-                var record = content.readingList[index].record
-                record.readAt = read ? Date() : nil
-                content.readingList[index] = LibraryReadingListEntry(record: record, hasCopy: content.readingList[index].hasCopy)
-            }
-            ReadingList.setRead(read, id: entry.id)
-        }
-        actions.deleteReadingItem = { [weak card] entry in
-            guard let card else { return }
-            card.remove(id: entry.id)
-            ReadingList.delete(entry.record)
-            card.setNotice("Deleted “\(entry.record.title)” from the Reading List")
+            _ = self.openTab(url: entry.hit.url)
         }
         actions.openEasel = { [weak self, weak card] entry in self?.openFromLibrary(id: entry.id, card: card) }
         actions.openNote = { [weak self, weak card] entry in self?.openFromLibrary(id: entry.id, card: card) }
@@ -341,11 +336,6 @@ extension BrowserWindowController {
             }
             card.remove(id: entry.id)
             card.setNotice("Deleted “\(entry.title)”")
-        }
-        actions.switchToSpace = { [weak self] entry in
-            guard let self else { return }
-            self.dismissOverlay()
-            if entry.id != self.currentSpaceID, self.workspace.space(entry.id) != nil { self.switchToSpace(entry.id, animated: true) }
         }
         actions.captureFile = { [weak self] record in
             self?.workspace.captures?.fileURL(profileID: record.profileID, id: record.id) ?? URL(fileURLWithPath: "/dev/null")

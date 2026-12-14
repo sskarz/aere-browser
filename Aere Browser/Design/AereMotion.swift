@@ -106,6 +106,58 @@ enum AereMotion {
         ]
         /// No transition is longer than this.
         static let cap: TimeInterval = 0.25
+
+        /// (2026-12-14, Library drawer) The drawer's choreography, as the owner approved it in the mockup ("Page lift +
+        /// Ink in", about 0.5 s in and 0.6 s out). A showpiece like the download landing burst, so it is longer than
+        /// `cap` on purpose and is not in `all`; nothing waits for it (the drawer takes clicks and keys at once).
+        /// Reduce Motion: cross-fades only (`reducedFade`), the ink already drawn.
+        enum LibraryDrawer {
+            // Open
+            /// The sidebar's tab list turns away like a notebook page.
+            static let pageTurn: TimeInterval = 0.46
+            /// The drawer slides 18 pt in from its edge and fades in, starting `drawerInDelay` in.
+            static let drawerIn: TimeInterval = 0.38
+            static let drawerInDelay: TimeInterval = 0.09
+            /// Each rail icon draws itself, top to bottom `iconStagger` apart from `iconStart`.
+            static let iconDraw: TimeInterval = 0.34
+            static let iconStart: TimeInterval = 0.12
+            static let iconStagger: TimeInterval = 0.035
+            /// The red loop round the chosen section.
+            static let loopDraw: TimeInterval = 0.42
+            /// The title's ink wave, from `waveDelay`.
+            static let waveDraw: TimeInterval = 0.52
+            static let waveDelay: TimeInterval = 0.16
+            /// Rows rise 8 pt and fade in, `rowStagger` apart from `rowStart` (at most `rowStaggerCount` staggered).
+            static let rowRise: TimeInterval = 0.26
+            static let rowStart: TimeInterval = 0.2
+            static let rowStagger: TimeInterval = 0.035
+            static let rowStaggerCount = 10
+            // Switch section
+            static let switchRowStart: TimeInterval = 0.04
+            // Close
+            /// Rows sink 6 pt and fade.
+            static let rowsOut: TimeInterval = 0.18
+            /// The loop and the wave un-ink.
+            static let unInk: TimeInterval = 0.22
+            /// The drawer slides out and fades, from `drawerOutDelay`.
+            static let drawerOut: TimeInterval = 0.28
+            static let drawerOutDelay: TimeInterval = 0.09
+            /// The tab page turns back in, from `pageBackDelay`.
+            static let pageBack: TimeInterval = 0.42
+            static let pageBackDelay: TimeInterval = 0.14
+            /// Reduce Motion's cross-fade (≤ `reducedMaximum`).
+            static let reducedFade: TimeInterval = 0.1
+            /// How far the drawer slides, and the rows rise / sink (points).
+            static let slide: CGFloat = 18
+            static let rowRiseDistance: CGFloat = 8
+            static let rowSinkDistance: CGFloat = 6
+            /// How far the tab page turns (degrees) and the perspective it turns in (points to the eye).
+            static let pageAngle: CGFloat = -88
+            static let perspective: CGFloat = 700
+
+            static var openTotal: TimeInterval { max(drawerInDelay + drawerIn, pageTurn, waveDelay + waveDraw) }
+            static var closeTotal: TimeInterval { max(drawerOutDelay + drawerOut, pageBackDelay + pageBack) }
+        }
     }
 
     /// A cubic Bézier easing (CSS style: control points (x1, y1), (x2, y2) between (0, 0) and (1, 1)). Core
@@ -143,6 +195,8 @@ enum AereMotion {
         /// For fades drawn by hand at 30 fps (the Space colour fade, 6 frames): a gentler start, so a frame or two
         /// lands in the middle instead of the first tick already being most of the way.
         static let softStart = Curve(x1: 0.25, y1: 0.46, x2: 0.45, y2: 0.94)
+        /// (2026-12-14) Library drawer's page turn: a plain ease-in-out (the page leaves and lands softly).
+        static let easeInOut = Curve(x1: 0.42, y1: 0, x2: 0.58, y2: 1)
         /// Leaving: a short fade / shrink that starts at once and speeds up a little.
         static let exit = Curve(x1: 0.3, y1: 0, x2: 0.9, y2: 0.6)
         /// Even pace (a cross-fade between two pictures of a page).
@@ -229,17 +283,34 @@ enum AereMotion {
     private(set) static var finishedCount = 0
     private(set) static var startedByKind: [Kind: Int] = [:]
     /// Runs still going (tests: zero after every interruption / when idle).
-    static var activeCount: Int { active.count }
+    static var activeCount: Int { active.count + choreographies.count }
     private(set) static var active: [Run] = []
+    /// (2026-12-14) Choreographies with timing of their own (the Library drawer's `LibraryDrawerRun`): counted as
+    /// active and landed by `finishAll` / `advanceAll(toFraction: 1)` like any run.
+    private(set) static var choreographies: [any Choreography] = []
+
+    @MainActor protocol Choreography: AnyObject {
+        func finish()
+    }
+
+    static func register(_ choreography: any Choreography) {
+        choreographies.append(choreography)
+    }
+
+    static func unregister(_ choreography: any Choreography) {
+        choreographies.removeAll { $0 === choreography }
+    }
 
     /// Tests: moves every held run to `fraction` of its duration (1 finishes it).
     static func advanceAll(toFraction fraction: CGFloat) {
         for run in active { run.advance(toFraction: fraction) }
+        if fraction >= 1 { for choreography in choreographies { choreography.finish() } }
     }
 
     /// Tests: ends every run at once.
     static func finishAll() {
         for run in active { run.finish() }
+        for choreography in choreographies { choreography.finish() }
     }
 
     // MARK: Runs

@@ -944,7 +944,7 @@ final class DownloadTagView: FlippedDrawnView {
 // MARK: - The window
 
 extension BrowserRootView {
-    /// Lays the tag at the Downloads button (or, with the sidebar away, at the page card's corner on the sidebar's
+    /// Lays the tag at the Library button (or, with the sidebar away, at the page card's corner on the sidebar's
     /// side). `sidebarFrame` / `card` are this layout pass's rects.
     func layoutDownloadTag(sidebarFrame: NSRect, card: NSRect, sidebarAway: Bool) {
         let size = DownloadTagView.cardSize
@@ -968,12 +968,12 @@ extension BrowserRootView {
         }
     }
 
-    /// The Downloads button in this view's coordinates for a sidebar at `sidebarFrame`. The button keeps its distance
+    /// The Library button in this view's coordinates for a sidebar at `sidebarFrame`. The button keeps its distance
     /// from the sidebar's right and bottom edges, so it is read from the sidebar's last layout and moved with the frame
     /// (the sidebar itself may not have been laid out for this frame yet).
     func downloadsButtonRect(sidebarFrame: NSRect) -> NSRect? {
-        let button = sidebar.downloadsButton.frame
-        guard sidebar.bounds.width > 0, button.width > 0, !sidebar.downloadsButton.isHidden else { return nil }
+        let button = sidebar.libraryButton.frame
+        guard sidebar.bounds.width > 0, button.width > 0, !sidebar.libraryButton.isHidden else { return nil }
         let fromRight = sidebar.bounds.width - button.minX
         let fromBottom = sidebar.bounds.height - button.minY
         return NSRect(x: sidebarFrame.maxX - fromRight, y: sidebarFrame.maxY - fromBottom, width: button.width,
@@ -1000,7 +1000,7 @@ extension BrowserRootView {
         flight.pendingContent = content
         flight.onLanded = { [weak self, weak flight] in
             guard let self else { return }
-            self.sidebar.downloadsButton.gulp()
+            self.sidebar.libraryButton.gulp()
             if let content = flight?.pendingContent { self.downloadTag.present(content) }
         }
         flight.onFinished = { [weak self, weak flight] in

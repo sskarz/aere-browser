@@ -5334,3 +5334,28 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Files / Symbols:** `Features/CommandBar/OpenedNameAddresses.swift`, `CommandBarSuggestion.suggestions(…, openedName:)`, `CommandBarController.openedNameProvider`, `BrowserWindowController.commit`, `Workspace.tabDidFinishNavigation` / `clearBrowsingData`, `PrivacyHousekeeping`.
 - **Fix / Mitigation:** A small synchronous per-profile list of opened names (origins, in the app's defaults), consulted when the rows are built; never written or read in private windows; cleared with History, Forget This Site and a deleted profile. Lesson: when Return must act on "seen before", keep that fact where the first render can read it.
 - **Verification:** `CommandBarCommandsE2ETests/testOpenedIntranetNameOpensFirstPerProfileAndIsForgotten`, `testIntranetNamesSearchFirstUntilOpenedThenOpenFirst`.
+
+## Library drawer (2026-12-14)
+
+### 2100. An overlay with its own exit must stay in the window until the exit ends (2026-12-14)
+- **Area:** AppKit / Motion
+- **Symptom (owner, mockup review):** "Exiting the library drawer has no exit animation, makes it feel choppy." The overlay path faded the card out with one `overlayOut` step. A choreography of several steps (rows sink, ink un-draws, drawer slides out, page turns back) has no single step to hang the removal on.
+- **Root Cause:** `dismissOverlay` removed the view when its one run finished. Anything longer either vanished early or needed a timer per frame.
+- **Files / Symbols:** `OverlayChoreography` (`BrowserShell/OverlayView.swift`), `BrowserRootView.blendIn` / `dismissOverlay` / `viewDidMoveToWindow`, `Features/Library/LibraryDrawerMotion.swift` (`LibraryDrawerRun`), `AereMotion.Choreography`.
+- **Fix / Mitigation:** A card that adopts `OverlayChoreography` plays its own entrance and exit. On dismiss the overlay is marked outgoing at once (no clicks, hidden from queries, first responder resigned), kept in `outgoingOverlays`, and removed in `playExit`'s completion. All steps are `CABasicAnimation`s with start offsets. The model values are set to the end state first, so `finish()` or a window that goes away (`landMotion`) lands on the final picture. Each run registers with `AereMotion`, so `activeCount`, `finishAll()` and `advanceAll(toFraction: 1)` see it, and under `holdsClock` it waits for them.
+- **Verification:** `LibraryE2ETests/testFooterButtonOpensTheDrawerSectionsSwitchAndEveryCloseAnimates`. For each of the four ways to close, the drawer is gone for queries at once, still in the window and moving, and gone once the exit ends; `AereMotion.activeCount == 0` afterwards.
+
+### 2101. Tests that named rows by index or file name broke when a card became a section (2026-12-14)
+- **Area:** E2E
+- **Symptom:** About forty assertions across Easels, Spaces, Notes, Audits, Profiles and Downloads tests named the old cards' ids: `aere.archivedRow.0`, `aere.archivedRestoreButton.0`, and `aere.downloadRow.<file name>`. The drawer names rows by id (`aere.libraryRow.history.<uuid>`).
+- **Fix / Mitigation:** Helpers in `Harness/LibraryDrawerTestSupport.swift` keep the tests' meaning: `archivedRow(i)` and `pressArchivedRestore(i)` (the i-th tab put away, newest first, as the old index was), and `downloadID(.row, "slow.bin")`. Lesson: ids made from an index or a display name tie the tests to one card's layout. A helper that turns "the i-th / the one named X" into the real id lets a feature move between cards without rewriting each test.
+- **Verification:** the full E2E suite with 2 workers.
+
+### 2102. The rail's icons drew under their labels, and the loop round the wrong section (2026-12-14)
+- **Area:** AppKit / Core Animation
+- **Symptom:** In the first drawer snapshots every rail icon sat on top of its label, and the red loop circled the section mirrored from the chosen one (History chosen → loop on Sketchbooks).
+- **Root Cause:** `InkLayerView` flipped its root layer when `layer.contentsAreFlipped()` was false. For a flipped view's backing layer AppKit already gives sublayers y-down geometry, and `contentsAreFlipped()` still reports false there, so the paths were flipped twice. Converting layer rects to the window's layer did not reveal it either.
+- **Files / Symbols:** `Features/Library/LibraryViews.swift` (`InkLayerView.placeRoot`).
+- **Fix / Mitigation:** The root layer is never flipped; the paths are y-down like the flipped views they live in. Lesson: for shape layers in a flipped layer-backed view, check a real picture, not `contentsAreFlipped()`.
+- **Verification:** `LibraryE2ETests/testTheDrawerInDark` (`assertRailInkIsUpright`) and the snapshots in `docs/screenshots/library-drawer/`.
+

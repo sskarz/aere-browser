@@ -83,6 +83,7 @@ browser/
 │       ├── m14-live-folders.md      # M14 Live Folders: feed folders, schema v18, fetch / parse caps, item-removal rule, launch flags, QA findings
 │       ├── m14-capture.md           # M14 Capture: region / whole-page captures, result card destinations, ⇧⌘2, Captures/ store (CaptureStore API), incognito rules, QA findings
 │       ├── m14-library.md           # M14 Library: card sections, search, open / restore / two-press delete, ⇧⌘L, incognito Downloads only, LIBRARY-METRIC, QA findings
+│       ├── library-drawer-2026-12-14.md # (2026-12-14) The Library as a drawer over the sidebar: footer Library button (download ring / dot), icon rail of five sections, History with tabs put away + Restore, click-to-open downloads, page-lift + ink motion (Core Animation), tests
 │       ├── zen-space-swipe.md       # (2026-12-05 round 2) Zen / Gecko swipe research with citations, SpaceSwipeModel rules before / after, claim-cost follow-up (prepared previews), QA findings
 │       ├── instant-space-switch.md  # (2026-12-05 round 2) Why the other Space's page appeared late (woken at landing), neighbour warming, live page preview in the slide, before / after times + memory, QA findings
 │       ├── outline-corners.md       # (2026-12-05 round 2) Corner hooks / double outline during collapse and resize: cause, anchored rough boxes, self-made strip pictures + nine-slice, checker shadow redrawn, before / after sheets, QA findings
@@ -259,7 +260,7 @@ browser/
 │       ├── PrivacyReport/           # (Gap round 2) PrivacyReportRecorder (batched, third-party only, 2 s flush), PrivacyReport (entry, summary), PrivacyReportCard (aere.privacyReportCard)
 │       ├── ListenToPage/            # (Gap round 2) ListenSpeech (synthesizer seam), ListenPlan (paragraphs / sentences off-main), ListenToPage (the one session), ListenPlayerView, ListenToPageFeature (install)
 │       ├── Highlights/              # (Gap round 2) HighlightModel, HighlightsScript (aere world, CSS Custom Highlight API), HighlightsController (aereHighlights handler), HighlightsCards, HighlightDestinations
-│       ├── ReadingList/             # (Gap round 2) ReadingListModel, ReadingList (add / open / remove, caps), ReadingListViewer (sandboxed copy viewer), ReadingListViews; Library gets a Reading List and a Highlights section
+│       ├── ReadingList/             # (Gap round 2) ReadingListModel, ReadingList (add / open / remove, caps), ReadingListViewer (sandboxed copy viewer), ReadingListViews; (2026-12-14: no longer listed in the Library drawer)
 │       ├── WebApps/                 # (Gap round 2) WebAppManifest / WebAppFetcher (credential-less, off-main), WebAppLauncher (script app in ~/Applications/Aere Web Apps), WebAppCenter (aere-webapp:// handling), WebAppWindowController, WebAppCards
 │       ├── PrivateLock/             # (Gap round 2) PrivateLockController (screen lock / saver / sleep / command, one LocalAuthentication prompt), PrivateLockView (lock card replacing the window's content view)
 │       ├── SearchSuggestions/       # (Gap round 2) SearchSuggestionPolicy (what may be sent), fetcher (ephemeral session), SearchSuggestionsController (debounce, generations); rows in the Command Bar
@@ -276,7 +277,7 @@ browser/
 │       ├── TidyTabs/                # (M16b) TidyTabsPlanner (strategies, prompts, validation / repair), TidyClustering (embedding clusters), TidyTabsModel, TidyTabsCommands (broom, ⌃⌘T, undo), WorkspaceTidy (stamp, apply / rollback), FakeTidyResponder
 │       ├── LinkPreview/             # (M16d) LinkSafety (no local / private targets), LinkFetcher (credential-less), HTMLText, LinkPreviewService / Controller / Card (⇧-hover)
 │       ├── HistoryIndex/            # (M16d) PageEmbedder (NLContextualEmbedding / fake), VectorMath, HistoryVectorIndex (page_vectors, dwell, meaning search)
-│       ├── Library/                 # (M14) LibraryModel, LibraryViews, LibraryCard (aere.libraryCard), LibraryCommands (⇧⌘L)
+│       ├── Library/                 # (M14; 2026-12-14 drawer) LibraryModel, LibraryViews, LibraryCard (the drawer, aere.libraryCard), LibraryDrawerMotion (page lift + ink), LibraryCommands (⇧⌘L, footer Library button)
 │       ├── Addresses/               # (M12f) AddressModel (SavedAddress, AddressPolicy incl. card-number refusal, AddressRegions), AddressPageScript (in AerePageScript), AddressManager (suggestions, fill, save offers), AddressViews (aere.addressSuggestions, AddressesCard)
 │       ├── Notifications/           # (M12e) NotificationPageScript (the page-world `Notification` shim + NotificationMessageRouter), NotificationManager (NotificationPolicy parse/caps, permissions, prompt, events), NotificationSink (System + Recording)
 │       ├── Translation/             # (M12d) TranslationPageScript (in AerePageScript), PageTranslator (Apple + Fake), PageTranslationManager (detection, batches, restore), TranslationCard (aere.translateCard), TranslationCommands

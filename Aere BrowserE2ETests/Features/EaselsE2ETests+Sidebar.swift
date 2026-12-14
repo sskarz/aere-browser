@@ -103,9 +103,9 @@ extension EaselsE2ETests {
         // Restore from the drawer in this session.
         let listed = await openArchive(in: window)
         XCTAssertTrue(listed)
-        XCTAssertEqual(driver.findView(identifier: "aere.archivedRow.0", in: window)?.accessibilityLabel(), "Sketchbook")
-        saveSnapshot(of: try XCTUnwrap(driver.findView(identifier: "aere.archiveDrawer", in: window)), "easel-sidebar-archive-drawer")
-        XCTAssertTrue(driver.pressElement(identifier: "aere.archivedRestoreButton.0", in: window))
+        XCTAssertEqual(self.archivedRow(0, in: window)?.accessibilityLabel(), "Sketchbook")
+        saveSnapshot(of: try XCTUnwrap(driver.findView(identifier: "aere.libraryCard", in: window)), "easel-sidebar-archive-drawer")
+        XCTAssertTrue(self.pressArchivedRestore(0, in: window))
         let back = await waitUntil { workspace.items[id] != nil && browser.selectedEaselID == id }
         XCTAssertTrue(back, "Restored, in Today, selected")
         XCTAssertEqual(workspace.items[id]?.section, .today)
@@ -124,7 +124,7 @@ extension EaselsE2ETests {
         XCTAssertNil(workspace.items[id], "Still archived after a relaunch")
         let listedAfter = await openArchive(in: window)
         XCTAssertTrue(listedAfter)
-        XCTAssertTrue(driver.pressElement(identifier: "aere.archivedRestoreButton.0", in: window))
+        XCTAssertTrue(self.pressArchivedRestore(0, in: window))
         let afterRelaunch = await waitUntil { workspace.items[id] != nil && browser.selectedEaselID == id }
         XCTAssertTrue(afterRelaunch)
         XCTAssertEqual(try shownCanvas(in: window).document, drawn, "The drawing survives archive + relaunch + restore")
@@ -244,7 +244,7 @@ extension EaselsE2ETests {
         // And the archived one comes back whole.
         let listed = await openArchive(in: window)
         XCTAssertTrue(listed)
-        XCTAssertTrue(driver.pressElement(identifier: "aere.archivedRestoreButton.0", in: window))
+        XCTAssertTrue(self.pressArchivedRestore(0, in: window))
         let back = await waitUntil { browser.selectedEaselID == todayEasel }
         XCTAssertTrue(back)
         XCTAssertEqual(try shownCanvas(in: window).document, drawn)

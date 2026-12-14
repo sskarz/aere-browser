@@ -70,12 +70,12 @@ extension EaselsE2ETests {
 
         // The fresher Easel still restores with its drawing.
         XCTAssertTrue(driver.pressElement(identifier: "aere.newSpaceButton", in: window) && driver.pressElement(identifier: "aere.menu.archivedTabs", in: window), "+ ▸ Archived Tabs")
-        let listed = await waitUntil { self.driver.findView(identifier: "aere.archivedRow.0", in: window) != nil }
+        let listed = await waitUntil { self.archivedRow(0, in: window) != nil }
         XCTAssertTrue(listed)
-        let rows = (0..<2).compactMap { driver.findView(identifier: "aere.archivedRow.\($0)", in: window)?.accessibilityLabel() }
+        let rows = (0..<2).compactMap { self.archivedRow($0, in: window)?.accessibilityLabel() }
         XCTAssertEqual(rows.count, 2)
         let easelRow = try XCTUnwrap(rows.firstIndex { $0.hasPrefix("Sketchbook") })
-        XCTAssertTrue(driver.pressElement(identifier: "aere.archivedRestoreButton.\(easelRow)", in: window))
+        XCTAssertTrue(self.pressArchivedRestore(easelRow, in: window))
         let back = await waitUntil { workspace.items[freshEasel.id] != nil && browser.selectedEaselID == freshEasel.id }
         XCTAssertTrue(back)
         XCTAssertEqual(try shownCanvas(in: window).document, drawn, "Restoring before expiry brings the drawing back")
@@ -146,21 +146,21 @@ extension EaselsE2ETests {
         let archived = await waitUntilAsync { await self.archivedIDs(workspace, browser).contains(easel.id) }
         XCTAssertTrue(archived)
         XCTAssertTrue(driver.pressElement(identifier: "aere.newSpaceButton", in: window) && driver.pressElement(identifier: "aere.menu.archivedTabs", in: window), "+ ▸ Archived Tabs")
-        let listed = await waitUntil { self.driver.findView(identifier: "aere.archivedRow.0", in: window) != nil }
+        let listed = await waitUntil { self.archivedRow(0, in: window) != nil }
         XCTAssertTrue(listed)
-        let detail = try XCTUnwrap(driver.findView(identifier: "aere.archivedDetail.0", in: window)).accessibilityLabel() ?? ""
+        let detail = self.archivedDetail(0, in: window) ?? ""
         XCTAssertTrue(detail.contains("expires in 2 days"), detail)
-        saveSnapshot(of: try XCTUnwrap(driver.findView(identifier: "aere.archiveDrawer", in: window)), "G-archive-ttl-drawer")
+        saveSnapshot(of: try XCTUnwrap(driver.findView(identifier: "aere.libraryCard", in: window)), "G-archive-ttl-drawer")
 
         let now = Date()
-        XCTAssertNil(ArchiveDrawerCard.expiryNote(archivedAt: now, retention: ArchivePolicy.retention, now: now))
-        XCTAssertNil(ArchiveDrawerCard.expiryNote(archivedAt: now.addingTimeInterval(-26 * 86_400),
+        XCTAssertNil(ArchivePolicy.expiryNote(archivedAt: now, retention: ArchivePolicy.retention, now: now))
+        XCTAssertNil(ArchivePolicy.expiryNote(archivedAt: now.addingTimeInterval(-26 * 86_400),
                                                   retention: ArchivePolicy.retention, now: now))
-        XCTAssertEqual(ArchiveDrawerCard.expiryNote(archivedAt: now.addingTimeInterval(-27.5 * 86_400),
+        XCTAssertEqual(ArchivePolicy.expiryNote(archivedAt: now.addingTimeInterval(-27.5 * 86_400),
                                                     retention: ArchivePolicy.retention, now: now), "expires in 2 days")
-        XCTAssertEqual(ArchiveDrawerCard.expiryNote(archivedAt: now.addingTimeInterval(-28 * 86_400 - 60),
+        XCTAssertEqual(ArchivePolicy.expiryNote(archivedAt: now.addingTimeInterval(-28 * 86_400 - 60),
                                                     retention: ArchivePolicy.retention, now: now), "expires in 1 day")
-        XCTAssertEqual(ArchiveDrawerCard.expiryNote(archivedAt: now.addingTimeInterval(-29.9 * 86_400),
+        XCTAssertEqual(ArchivePolicy.expiryNote(archivedAt: now.addingTimeInterval(-29.9 * 86_400),
                                                     retention: ArchivePolicy.retention, now: now), "expires today")
     }
 

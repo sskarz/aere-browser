@@ -137,15 +137,28 @@ extension LibraryE2ETests {
             let window = relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
             let browser = try browser
             browser.showLibrary()
-            let overlay = try XCTUnwrap(browser.rootView.overlay)
-            CATransaction.flush()
-            XCTAssertEqual(overlay.layer?.presentation()?.opacity ?? overlay.layer?.opacity ?? -1, 0, accuracy: 0.01, "Starts transparent")
+            // (2026-12-14 drawer) The drawer plays its own entrance: the tab list turns away, the drawer slides in, the
+            // ink draws (LibraryDrawerMotion.swift).
+            let card = try XCTUnwrap(browser.libraryCard)
+            XCTAssertEqual(card.entrancesPlayed, 1)
+            XCTAssertEqual(card.lastMotion, .in)
+            XCTAssertTrue(card.isMoving, "The entrance is running")
+            XCTAssertNotNil(card.pageLift, "The sidebar's tab list is lifted as a page")
+            XCTAssertEqual(browser.rootView.sidebar.scrollView.alphaValue, 0, "…and the real list hides under it")
             XCTAssertNotNil(driver.findView(identifier: "aere.libraryCard", in: window), "Findable at once")
             AereMotion.advanceAll(toFraction: 1)
+            XCTAssertFalse(card.isMoving)
             browser.dismissOverlay()
             XCTAssertNil(driver.findView(identifier: "aere.libraryOverlay", in: window), "Closing hides it from queries at once")
+            XCTAssertNil(browser.libraryCard)
+            XCTAssertEqual(card.exitsPlayed, 1)
+            XCTAssertEqual(card.lastMotion, .out, "Closing animates")
+            XCTAssertNotNil(card.window, "The drawer stays on screen while it leaves")
             AereMotion.finishAll()
+            XCTAssertNil(card.window, "…and is gone when its exit ends")
             XCTAssertNil(browser.rootView.overlay)
+            XCTAssertNil(card.pageLift)
+            XCTAssertEqual(browser.rootView.sidebar.scrollView.alphaValue, 1, "The tab list is back")
             XCTAssertEqual(AereMotion.activeCount, 0)
         }
 
@@ -166,7 +179,6 @@ extension LibraryE2ETests {
             let easel = try seedEasel("Sketch Alpha", in: browser)
             let note = try seedNote("Groceries\nmilk and eggs", in: browser)
             let capture = try seedCapture("Red Square", in: browser, url: "http://localhost/page")
-            let second = try workspace.createSpace(name: "Reading", theme: .blue)
             browser.openTab(url: fixtureURL("/download/sample.txt"))
             let finished = await waitUntil { engine.downloads.items.first { $0.filename == "aere-sample.txt" }?.status == .finished }
             XCTAssertTrue(finished)
@@ -177,7 +189,7 @@ extension LibraryE2ETests {
             XCTAssertEqual(tabCount(.easels, in: window), 1)
             XCTAssertEqual(tabCount(.notes, in: window), 1)
             XCTAssertEqual(tabCount(.captures, in: window), 1)
-            XCTAssertEqual(tabCount(.spaces, in: window), 2)
+            XCTAssertNotNil(tabCount(.history, in: window), "History is a section")
 
             choose(.downloads, in: window)
             XCTAssertNotNil(row(.downloads, download.id, in: window))
@@ -188,12 +200,6 @@ extension LibraryE2ETests {
             XCTAssertEqual(noteRow.accessibilityLabel(), "Groceries")
             choose(.captures, in: window)
             XCTAssertNotNil(row(.captures, capture.id, in: window))
-            choose(.spaces, in: window)
-            XCTAssertNotNil(row(.spaces, second.id, in: window))
-            XCTAssertNotNil(row(.spaces, browser.currentSpace.id, in: window))
-            // Clicking a Space switches to it.
-            try clickRow(.spaces, second.id, in: window)
-            XCTAssertEqual(browser.currentSpace.id, second.id)
         }
 
         try await scenario("LibrarySmokeE2ETests.testSearchFiltersAcrossSectionsWithRealTyping") {
@@ -214,7 +220,6 @@ extension LibraryE2ETests {
             XCTAssertEqual(tabCount(.easels, in: window), 1)
             XCTAssertEqual(tabCount(.notes, in: window), 1)
             XCTAssertEqual(tabCount(.captures, in: window), 1)
-            XCTAssertEqual(tabCount(.spaces, in: window), 0)
             XCTAssertEqual(card.shownCount, 1)
             // A second word narrows further: nothing matches both.
             try typeSearch(" zebra", in: window)
@@ -475,7 +480,7 @@ extension LibraryE2ETests {
             guard !view.isHidden, view.alphaValue > 0.01 else { return }
             let inRow = inRow || view is LibraryRowView || view is LibraryCaptureCell
             if let label = view as? NSTextField, !label.isEditable, !label.stringValue.isEmpty, label.frame.width > 0,
-               !inRow, label.fittingSize.width > label.frame.width + 1.5 {
+               !inRow, label.cell?.wraps != true, label.fittingSize.width > label.frame.width + 1.5 {
                 problems.append("truncated (\(Int(label.fittingSize.width)) > \(Int(label.frame.width))): " + name(label, label.stringValue))
             }
             if let button = view as? NSButton, !button.title.isEmpty, button.frame.width > 0 {

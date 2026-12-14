@@ -1144,36 +1144,39 @@ final class BrowserShellE2ETests: AereE2ETestCase {
         XCTAssertTrue(started)
         let slow = try XCTUnwrap(downloads.items.first { $0.filename == "slow-large.bin" })
 
-        XCTAssertTrue(driver.pressElement(identifier: "aere.downloadsButton", in: window))
-        XCTAssertNotNil(driver.findView(identifier: "aere.downloadsPopover", in: window))
+        XCTAssertTrue(driver.pressElement(identifier: "aere.sidebar.libraryButton", in: window))
+        XCTAssertNotNil(driver.findView(identifier: "aere.libraryCard", in: window))
         let rows = await waitUntil {
-            self.driver.findView(identifier: "aere.downloadRow.slow-large.bin", in: window) != nil
-                && self.driver.findView(identifier: "aere.downloadRow.aere-sample.txt", in: window) != nil
+            self.driver.findView(identifier: self.downloadID(.row, "slow-large.bin"), in: window) != nil
+                && self.driver.findView(identifier: self.downloadID(.row, "aere-sample.txt"), in: window) != nil
         }
         XCTAssertTrue(rows)
         let progressing = await waitUntil(timeout: 8) { slow.progress > 0.02 && slow.status == .inProgress }
         XCTAssertTrue(progressing, "The slow download reports progress (got \(slow.progress))")
-        let slowRow = try XCTUnwrap(driver.findView(identifier: "aere.downloadRow.slow-large.bin", in: window))
+        let slowRow = try XCTUnwrap(driver.findView(identifier: self.downloadID(.row, "slow-large.bin"), in: window))
         let showsPercent = await waitUntil { (slowRow.accessibilityValue() as? String)?.hasSuffix("%") == true }
         XCTAssertTrue(showsPercent)
         saveSnapshot(window: window, "m5-downloads")
 
-        XCTAssertTrue(driver.pressElement(identifier: "aere.downloadCancelButton.slow-large.bin", in: window))
+        XCTAssertTrue(driver.pressElement(identifier: self.downloadID(.cancel, "slow-large.bin"), in: window))
         XCTAssertEqual(slow.status, .cancelled)
-        let rowCancelled = await waitUntil { slowRow.accessibilityValue() as? String == "Cancelled" }
+        // (2026-12-14) The drawer rebuilds the row when its state changes: read the one shown now.
+        let rowCancelled = await waitUntil {
+            self.driver.findView(identifier: self.downloadID(.row, "slow-large.bin"), in: window)?.accessibilityValue() as? String == "Cancelled"
+        }
         XCTAssertTrue(rowCancelled)
         let partialGone = await waitUntil {
             slow.destination.map { !FileManager.default.fileExists(atPath: $0.path) } ?? true
         }
         XCTAssertTrue(partialGone, "Cancelling removes the partial file")
 
-        XCTAssertTrue(driver.pressElement(identifier: "aere.downloadRevealButton.aere-sample.txt", in: window))
+        XCTAssertTrue(driver.pressElement(identifier: self.downloadID(.reveal, "aere-sample.txt"), in: window))
         XCTAssertEqual(downloads.revealedURLs.last?.lastPathComponent, "aere-sample.txt")
 
-        XCTAssertTrue(driver.pressElement(identifier: "aere.downloadsClearButton", in: window))
+        XCTAssertTrue(driver.pressElement(identifier: "aere.library.clearDownloads", in: window))
         let clearedRows = await waitUntil {
-            self.driver.findView(identifier: "aere.downloadRow.slow-large.bin", in: window) == nil
-                && self.driver.findView(identifier: "aere.downloadRow.aere-sample.txt", in: window) == nil
+            self.driver.findView(identifier: self.downloadID(.row, "slow-large.bin"), in: window) == nil
+                && self.driver.findView(identifier: self.downloadID(.row, "aere-sample.txt"), in: window) == nil
         }
         XCTAssertTrue(clearedRows)
         XCTAssertTrue(downloads.items.isEmpty)

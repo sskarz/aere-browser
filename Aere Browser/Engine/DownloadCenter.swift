@@ -137,6 +137,8 @@ final class DownloadCenter: NSObject {
     @ObservationIgnored private(set) var revealedURLs: [URL] = []
     /// (M14 Library) Under tests "Open" is recorded here instead of launching the file's application.
     @ObservationIgnored private(set) var openedURLs: [URL] = []
+    /// (2026-12-14 Library drawer) Under tests "Open folder" is counted here instead of opening Finder.
+    @ObservationIgnored private(set) var folderOpenCount = 0
     /// (M12b) "Ask where to save each download" (read at each download; set by the app from AereSettings).
     @ObservationIgnored var asksWhereToSave: () -> Bool = { false }
     /// (M12b) Shows the save panel (WebKitTabEngine.presentSavePanel, which tests answer through a hook).
@@ -703,6 +705,15 @@ final class DownloadCenter: NSObject {
             openedURLs.append(destination)
         } else {
             NSWorkspace.shared.open(destination)
+        }
+    }
+
+    /// (2026-12-14 Library drawer) "Open folder": the downloads folder in Finder (counted, not opened, under tests).
+    func openFolder() {
+        if isTesting {
+            folderOpenCount += 1
+        } else {
+            NSWorkspace.shared.open(directory)
         }
     }
 

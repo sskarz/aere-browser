@@ -470,7 +470,7 @@ final class SpaceSlideController: NSObject {
         clip.addSubview(ghost)
         ghost.apply(inputs.content)
         // (2026-12-13) Downloads shows in the footer only while active: the preview's footer matches the live one.
-        ghost.downloadsButton.activity = sidebar.downloadsButton.activity
+        ghost.libraryButton.activity = sidebar.libraryButton.activity
         Self.hideFromAccessibility(ghost)
         ghost.addressPill.bind(to: inputs.selected.flatMap { owner.workspace.items[$0] }.flatMap { owner.workspace.tab(for: $0) })
         ghost.layoutSubtreeIfNeeded()

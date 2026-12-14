@@ -1,5 +1,7 @@
 # M14: Library
 
+> **2026-12-14:** the card described below became the **Library drawer**: a drawer over the sidebar's column with an icon rail of five sections (Downloads, History, Notes, Sketchbooks, Captures), opened from the footer's always-visible Library button. Reading List, Highlights and Spaces left it. What changed is in [library-drawer-2026-12-14.md](library-drawer-2026-12-14.md); the search, the two-press delete, the thumbnails and the lazy list below still hold.
+
 Arc's Library, drawn in Scribble: one card that lists what the person has collected, in five sections. No SQLite schema change (the next free version stays v19): it reads what is already stored.
 
 ## Opening

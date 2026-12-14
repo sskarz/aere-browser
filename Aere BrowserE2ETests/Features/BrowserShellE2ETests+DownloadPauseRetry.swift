@@ -79,18 +79,18 @@ extension BrowserShellE2ETests {
         XCTAssertEqual(item.progress, kept, "Progress stays put while paused")
 
         // The footer keeps Downloads while something is paused (it hides when idle), so Resume stays a click away.
-        let footerButton = try XCTUnwrap(driver.findView(identifier: "aere.downloadsButton", in: window))
+        let footerButton = try XCTUnwrap(driver.findView(identifier: "aere.sidebar.libraryButton", in: window))
         let footerKept = await waitUntil { footerButton.accessibilityValue() as? String == "paused" }
         XCTAssertTrue(footerKept, "Downloads stays in the footer while paused: \(String(describing: footerButton.accessibilityValue()))")
         XCTAssertFalse(footerButton.isHidden)
         let firstKeptSize = try XCTUnwrap(DownloadCenter.fileSize(try XCTUnwrap(item.partialFile)))
         // The Downloads card: "Paused — N %", Resume and Cancel.
-        XCTAssertTrue(driver.pressElement(identifier: "aere.downloadsButton", in: window))
-        let row = try XCTUnwrap(driver.findView(identifier: "aere.downloadRow.slow.bin", in: window))
+        XCTAssertTrue(driver.pressElement(identifier: "aere.sidebar.libraryButton", in: window))
+        let row = try XCTUnwrap(driver.findView(identifier: self.downloadID(.row, "slow.bin"), in: window))
         XCTAssertEqual(row.accessibilityValue() as? String, "Paused — \(Int((kept * 100).rounded())) %")
-        XCTAssertNotNil(driver.findView(identifier: "aere.downloadCancelButton.slow.bin", in: window))
+        XCTAssertNotNil(driver.findView(identifier: self.downloadID(.cancel, "slow.bin"), in: window))
         saveSnapshot(window: window, "download-paused-card")
-        try await pressDownloadControl("aere.downloadResumeButton.slow.bin", in: window)
+        try await pressDownloadControl(self.downloadID(.resume, "slow.bin"), in: window)
         let resumed = await waitUntil(timeout: 5) { item.status == .inProgress }
         XCTAssertTrue(resumed)
         let rangeAsked = await waitUntil(timeout: 5) { !log.ranges(for: "/dl/slow.bin").isEmpty }
@@ -102,7 +102,7 @@ extension BrowserShellE2ETests {
         let further = await waitUntil(timeout: 8) { item.progress > kept + 0.05 }
         XCTAssertTrue(further, "It carries on from where it stopped (\(item.progress) vs \(kept))")
         XCTAssertGreaterThanOrEqual(item.progress, kept - 0.001, "Never back to 0 on a server that honours ranges")
-        try await pressDownloadControl("aere.downloadPauseButton.slow.bin", in: window)
+        try await pressDownloadControl(self.downloadID(.pause, "slow.bin"), in: window)
         let pausedAgain = await waitUntil(timeout: 8) { item.status == .paused && item.partialFile != nil }
         XCTAssertTrue(pausedAgain)
         // What arrived since the Resume is added to the kept bytes first (the hidden `.rest.partial` goes when it's done).
@@ -114,7 +114,7 @@ extension BrowserShellE2ETests {
         // (#1802) A resumed download's own resume data counts the first part twice: the second Resume asks for exactly
         // the bytes after those kept on disk instead.
         let keptSize = try XCTUnwrap(DownloadCenter.fileSize(try XCTUnwrap(item.partialFile)))
-        try await pressDownloadControl("aere.downloadResumeButton.slow.bin", in: window)
+        try await pressDownloadControl(self.downloadID(.resume, "slow.bin"), in: window)
         let askedRest = await waitUntil(timeout: 5) { log.ranges(for: "/dl/slow.bin").count >= 2 }
         XCTAssertTrue(askedRest)
         XCTAssertEqual(log.ranges(for: "/dl/slow.bin").last, "bytes=\(keptSize)-", "The rest after the bytes on disk")
@@ -315,7 +315,7 @@ extension BrowserShellE2ETests {
         let second = try XCTUnwrap(downloads.items.last)
         // The Downloads card (what the + menu and the Command Bar open) offers Try Again too.
         browser.showDownloads()
-        let inCard = await waitUntil { self.driver.findView(identifier: "aere.downloadRetryButton.again.bin", in: window) != nil }
+        let inCard = await waitUntil { self.driver.findView(identifier: self.downloadID(.retry, "again.bin"), in: window) != nil }
         XCTAssertTrue(inCard, "The Downloads card offers Try Again for the failed download")
         browser.dismissOverlay()
         browser.showLibrary()

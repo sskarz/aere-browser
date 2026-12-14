@@ -47,6 +47,9 @@ nonisolated enum ScribbleGlyph: String {
     case clock
     // (Media controls 2026-12-13) Previous / next track: a small triangle against a bar.
     case previousTrack, nextTrack
+    // (2026-12-14, Library drawer) The footer's Library button (three book spines on a shelf, the third leaning), a
+    // Sketchbook (an easel with a squiggle on its board) and Captures (four corner brackets round a circle).
+    case library, sketchbook, captures
 
     /// (2026-12-13) The Ink tap mark's stroke inside `rect`: a short wave leaving the dot, in a 24-unit grid centred
     /// on `rect` (y-down). The `.agent` glyph strokes it in ink; `agentTip(in:)` is its red ink.
@@ -559,6 +562,66 @@ nonisolated enum ScribbleGlyph: String {
             }
             let dot = s * 0.12
             path.addEllipse(in: CGRect(x: box.midX - dot / 2, y: box.midY - dot / 2, width: dot, height: dot))
+        case .library:
+            // Three spines standing on a shelf line; the third leans on the second.
+            let s = min(r.width, r.height)
+            let shelfY = r.midY + s * 0.3
+            ScribblePen.stroke(path, CGPoint(x: r.midX - s * 0.36, y: shelfY), CGPoint(x: r.midX + s * 0.36, y: shelfY),
+                               seed: seed, wobble: 0.3)
+            let spineW = s * 0.13
+            let spines: [(x: CGFloat, h: CGFloat)] = [(r.midX - s * 0.27, s * 0.5), (r.midX - s * 0.1, s * 0.58)]
+            for (i, spine) in spines.enumerated() {
+                let box = CGRect(x: spine.x, y: shelfY - spine.h, width: spineW, height: spine.h)
+                path.addPath(ScribblePen.roughRoundedRect(box, radius: 1.2, seed: seed &+ i &+ 1, wobble: 0.25,
+                                                          outline: true).cgPath)
+                ScribblePen.stroke(path, CGPoint(x: box.minX + 1.2, y: box.minY + spine.h * 0.24),
+                                   CGPoint(x: box.maxX - 1.2, y: box.minY + spine.h * 0.24), seed: seed &+ i &+ 5, wobble: 0.1)
+            }
+            // The leaning one: its foot on the shelf, its top against the second spine.
+            let foot = CGPoint(x: r.midX + s * 0.28, y: shelfY)
+            let top = CGPoint(x: r.midX + s * 0.05 + spineW, y: shelfY - s * 0.5)
+            let dx = (top.x - foot.x), dy = (top.y - foot.y)
+            let len = max(0.001, hypot(dx, dy))
+            let nx = -dy / len * spineW, ny = dx / len * spineW
+            let a = foot, b = top, c = CGPoint(x: top.x + nx, y: top.y + ny), d = CGPoint(x: foot.x + nx, y: foot.y + ny)
+            ScribblePen.stroke(path, a, b, seed: seed &+ 7, wobble: 0.2)
+            ScribblePen.stroke(path, b, c, seed: seed &+ 8, wobble: 0.15)
+            ScribblePen.stroke(path, c, d, seed: seed &+ 9, wobble: 0.2)
+        case .sketchbook:
+            // An easel's board on two legs, with a squiggle drawn on the board.
+            let w = r.width * 0.56, h = r.height * 0.4
+            let board = CGRect(x: r.midX - w / 2, y: r.midY - h * 0.85, width: w, height: h)
+            path.addPath(ScribblePen.roughRoundedRect(board, radius: 1.5, seed: seed, wobble: 0.3, outline: true).cgPath)
+            ScribblePen.stroke(path, CGPoint(x: board.midX - w * 0.2, y: board.maxY),
+                               CGPoint(x: board.midX - w * 0.36, y: r.midY + r.height * 0.32), seed: seed &+ 1)
+            ScribblePen.stroke(path, CGPoint(x: board.midX + w * 0.2, y: board.maxY),
+                               CGPoint(x: board.midX + w * 0.36, y: r.midY + r.height * 0.32), seed: seed &+ 2)
+            path.move(to: CGPoint(x: board.minX + w * 0.18, y: board.midY + h * 0.12))
+            path.addCurve(to: CGPoint(x: board.midX, y: board.midY), control1: CGPoint(x: board.minX + w * 0.3, y: board.minY + h * 0.1),
+                          control2: CGPoint(x: board.midX - w * 0.1, y: board.maxY - h * 0.1))
+            path.addCurve(to: CGPoint(x: board.maxX - w * 0.16, y: board.midY - h * 0.12),
+                          control1: CGPoint(x: board.midX + w * 0.12, y: board.minY + h * 0.1),
+                          control2: CGPoint(x: board.maxX - w * 0.26, y: board.maxY - h * 0.15))
+        case .captures:
+            // Four corner brackets round a small circle (a capture's frame and its subject).
+            let s = min(r.width, r.height)
+            let box = CGRect(x: r.midX - s * 0.34, y: r.midY - s * 0.3, width: s * 0.68, height: s * 0.6)
+            let arm = s * 0.15
+            let corners: [(CGFloat, CGFloat, CGFloat, CGFloat)] = [(box.minX, box.minY, 1, 1), (box.maxX, box.minY, -1, 1),
+                                                                    (box.minX, box.maxY, 1, -1), (box.maxX, box.maxY, -1, -1)]
+            for (i, corner) in corners.enumerated() {
+                let p = CGPoint(x: corner.0, y: corner.1)
+                ScribblePen.stroke(path, CGPoint(x: p.x + arm * corner.2, y: p.y), p, seed: seed &+ i, wobble: 0.15)
+                ScribblePen.stroke(path, p, CGPoint(x: p.x, y: p.y + arm * corner.3), seed: seed &+ i &+ 7, wobble: 0.15)
+            }
+            let radius = s * 0.13
+            var points: [CGPoint] = []
+            for i in 0...24 {
+                let a = CGFloat(i) / 24 * 2 * .pi - .pi / 2
+                let k = 1 + CGFloat(ScribbleNoise.wobble(Double(a), seed: seed)) * 0.06
+                points.append(CGPoint(x: box.midX + cos(a) * radius * k, y: box.midY + sin(a) * radius * k))
+            }
+            path.addPath(ScribblePen.curve(through: points).cgPath)
         case .clock:
             let s = min(r.width, r.height)
             let center = CGPoint(x: r.midX, y: r.midY)

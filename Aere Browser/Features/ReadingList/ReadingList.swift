@@ -265,12 +265,8 @@ enum ReadingList {
         listsDidChange(removed: record.id)
     }
 
-    /// Open Library cards follow every change.
-    private static func listsDidChange(removed: UUID? = nil) {
-        for controller in AereAppController.shared.browserControllers {
-            controller.libraryReadingListDidChange(removed: removed)
-        }
-    }
+    /// (2026-12-14) The Library drawer no longer lists the Reading List: nothing to tell.
+    private static func listsDidChange(removed: UUID? = nil) {}
 
     // MARK: Opening
 

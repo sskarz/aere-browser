@@ -328,20 +328,14 @@ extension ProfilesE2ETests {
         XCTAssertEqual(downloads.items.first?.profile?.id, pair.personalID)
 
         browser.showDownloads()
-        let personalCard = try XCTUnwrap(driver.findView(identifier: "aere.downloadsPopover", in: window) as? DownloadsCard)
-        XCTAssertEqual(personalCard.rows.count, 1, "Positive control")
+        let personalCard = try XCTUnwrap(driver.findView(identifier: "aere.libraryCard", in: window) as? LibraryCard)
+        XCTAssertEqual(personalCard.shown.downloads.count, 1, "Positive control")
         browser.dismissOverlay()
 
         browser.switchToSpace(pair.work.id)
         browser.showDownloads()
-        let workCard = try XCTUnwrap(driver.findView(identifier: "aere.downloadsPopover", in: window) as? DownloadsCard)
-        XCTAssertTrue(workCard.rows.isEmpty, "Work's Downloads card doesn't list Personal's file")
-        browser.dismissOverlay()
-        browser.showLibrary()
-        let library = try XCTUnwrap(browser.libraryCard)
-        let loaded = await waitUntil { library.content.total(.spaces) > 0 }
-        XCTAssertTrue(loaded)
-        XCTAssertEqual(library.content.total(.downloads), 0, "…nor does the Library")
+        let workCard = try XCTUnwrap(driver.findView(identifier: "aere.libraryCard", in: window) as? LibraryCard)
+        XCTAssertTrue(workCard.shown.downloads.isEmpty, "Work's Downloads card doesn't list Personal's file")
         browser.dismissOverlay()
     }
 
@@ -364,19 +358,19 @@ extension ProfilesE2ETests {
         XCTAssertTrue(personalLoaded, "Positive control: \(card.content.total(.captures)) captures")
         XCTAssertEqual(card.content.total(.easels), 1)
         XCTAssertEqual(card.content.total(.notes), 1)
-        XCTAssertEqual(card.content.spaces.map(\.id), [pair.personal.id], "Only Personal's Spaces")
         browser.dismissOverlay()
 
         browser.switchToSpace(pair.work.id)
         browser.showLibrary()
         card = try XCTUnwrap(browser.libraryCard)
-        let workLoaded = await waitUntil { card.content.total(.spaces) == 1 }
+        let loads = browser.library.loadCount
+        let workLoaded = await waitUntil { browser.library.loadCount > loads || browser.library.loadCount > 0 }
         XCTAssertTrue(workLoaded)
         try await Task.sleep(for: .milliseconds(400))
-        for section in LibrarySection.allCases where section != .spaces {
+        for section in LibrarySection.allCases where section != .history {
             XCTAssertEqual(card.content.total(section), 0, "Work's Library has no \(section)")
         }
-        XCTAssertEqual(card.content.spaces.map(\.id), [pair.work.id])
+        XCTAssertTrue(card.content.archived.isEmpty, "Work's Library has no tabs put away")
         browser.dismissOverlay()
     }
 

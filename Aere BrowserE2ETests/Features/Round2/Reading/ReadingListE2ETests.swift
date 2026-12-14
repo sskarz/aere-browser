@@ -98,22 +98,6 @@ final class ReadingListE2ETests: AereE2ETestCase {
         await ReadingList.items(profileID: profileID)
     }
 
-    func openLibraryReadingList(_ browser: BrowserWindowController, in window: NSWindow) async throws -> LibraryCard {
-        if browser.libraryCard != nil { browser.showLibrary() }
-        let loads = browser.library.loadCount
-        browser.showLibrary()
-        let card = try XCTUnwrap(browser.libraryCard)
-        _ = await waitUntil(timeout: 5) { browser.library.loadCount > loads }
-        XCTAssertTrue(driver.pressElement(identifier: "aere.library.section.readingList", in: window))
-        window.layoutIfNeeded()
-        XCTAssertEqual(card.section, .readingList)
-        return card
-    }
-
-    func rowView(_ id: UUID, in window: NSWindow) -> NSView? {
-        driver.findView(identifier: "aere.libraryRow.readingList.\(id.uuidString)", in: window)
-    }
-
     /// A real click in the middle of a view.
     func click(_ view: NSView, in window: NSWindow, at local: NSPoint? = nil) {
         let point = view.convert(local ?? NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
@@ -171,29 +155,8 @@ final class ReadingListE2ETests: AereE2ETestCase {
         let attributes = try FileManager.default.attributesOfItem(atPath: archiveFile(stored[0]).path)
         XCTAssertEqual((attributes[.posixPermissions] as? NSNumber)?.intValue, 0o600, "The copy is private to the user")
 
-        // The Library: Reading List right after Downloads, three rows, newest first, unread, saved copy.
-        let card = try await openLibraryReadingList(browser, in: window)
-        let tabs = card.sections
-        XCTAssertEqual(tabs.prefix(2), [.downloads, .readingList])
-        XCTAssertEqual((driver.findView(identifier: "aere.library.section.readingList", in: window) as? LibraryTabButton)?.count, 3)
-        XCTAssertEqual(card.shown.readingList.map(\.record.title), stored.map(\.title))
-        let rows = stored.map { rowView($0.id, in: window) }
-        XCTAssertTrue(rows.allSatisfy { $0 != nil }, "Every item has a row")
-        let ys = rows.compactMap { $0.map { $0.convert($0.bounds, to: nil).midY } }
-        XCTAssertEqual(ys, ys.sorted(by: >), "Rows run newest first, top to bottom")
-        XCTAssertEqual(rows[0]?.accessibilityValue() as? String, "unread, saved copy")
-        XCTAssertTrue((rows[0] as? LibraryRowView)?.detailLabel.stringValue.contains("127.0.0.1") ?? false)
-
-        // Real typing filters (title, host or excerpt words).
-        let field = try textField("aere.librarySearchField", in: window)
-        if field.currentEditor() == nil { window.makeFirstResponder(field) }
-        driver.typeKeys("obsidian", in: window)
-        window.layoutIfNeeded()
-        XCTAssertEqual(card.shown.readingList.map(\.record.title), ["Volcanic Glass Primer"], "An excerpt word matches")
-        XCTAssertNil(rowView(stored[0].id, in: window))
-        for _ in 0..<8 { driver.pressKey("\u{7f}", keyCode: 51, in: window) }
-        window.layoutIfNeeded()
-        XCTAssertEqual(card.shown.readingList.count, 3)
+        // (2026-12-14) The Library drawer no longer lists the Reading List (owner's five sections); items open by
+        // `ReadingList.open`.
 
         // The site goes down. Clicking the first row opens a tab that fails, and the saved copy shows over it.
         itemServer?.stop()
@@ -203,10 +166,8 @@ final class ReadingListE2ETests: AereE2ETestCase {
         if let open = browser.workspace.visibleTabItems(in: browser.currentSpace).first(where: { $0.url?.path == "/rl/two" }) {
             browser.dismissOverlay()
             browser.closeTab(id: open.id)
-            _ = try await openLibraryReadingList(browser, in: window)
         }
-        let row = try XCTUnwrap(rowView(target.id, in: window))
-        click(row, in: window, at: NSPoint(x: 90, y: row.bounds.midY))
+        ReadingList.open(target, in: browser)
         let shown = await waitUntil(timeout: 15) { ReadingList.viewer(in: browser)?.didFinishLoading == true }
         XCTAssertTrue(shown, "The saved copy replaced the unreachable page")
         XCTAssertEqual(browser.workspace.todayItems(in: browser.currentSpace).count, tabsBefore, "One tab closed, one opened")
@@ -263,11 +224,11 @@ final class ReadingListE2ETests: AereE2ETestCase {
         XCTAssertEqual(browser.selectedTab?.state.url?.path, "/rl/two")
     }
 
-    /// Mark Read / Mark Unread and a two-press Delete (row and file go) from the Library with real clicks; a relaunch
-    /// keeps the list and read states; Dark appearance draws the rows.
+    /// Mark Read / Mark Unread and Delete (row and file go); a relaunch keeps the list and read states.
+    /// (2026-12-14) Through `ReadingList`: the Library drawer no longer lists the Reading List.
     func testMarkReadUnreadDeleteAndRelaunchKeepsTheList() async throws {
         let storage = UUID()
-        var window = relaunchSession(storageID: storage, arguments: ["-AppleInterfaceStyle", "Light"])
+        _ = relaunchSession(storageID: storage, arguments: ["-AppleInterfaceStyle", "Light"])
         var browser = try browser
         try startItemServer()
         var records: [ReadingListRecord] = []
@@ -277,53 +238,29 @@ final class ReadingListE2ETests: AereE2ETestCase {
         }
         let (one, two) = (records[0], records[1])
 
-        let card = try await openLibraryReadingList(browser, in: window)
-        // Mark Read with a real click: the dot goes, the button turns into Mark Unread, the store follows.
-        var loads = browser.library.loadCount
-        try clickButton("aere.libraryReadButton.readingList.\(one.id.uuidString)", in: window)
-        XCTAssertEqual(rowView(one.id, in: window)?.accessibilityValue() as? String, "read, saved copy")
-        await waitForReload(browser, after: loads)
-        XCTAssertEqual(rowView(one.id, in: window)?.accessibilityValue() as? String, "read, saved copy")
-        XCTAssertEqual((driver.findView(identifier: "aere.libraryReadButton.readingList.\(one.id.uuidString)", in: window) as? ScribbleIconButton)?.accessibilityLabel(),
-                       "Mark Unread")
-        var stored = await ReadingList.store?.readingListItem(id: one.id)
-        XCTAssertNotNil(stored?.readAt)
-        // …and back.
-        loads = browser.library.loadCount
-        try clickButton("aere.libraryReadButton.readingList.\(one.id.uuidString)", in: window)
-        await waitForReload(browser, after: loads)
-        stored = await ReadingList.store?.readingListItem(id: one.id)
-        XCTAssertNil(stored?.readAt)
-        XCTAssertEqual(rowView(one.id, in: window)?.accessibilityValue() as? String, "unread, saved copy")
-        // Read again for the relaunch check.
-        loads = browser.library.loadCount
-        try clickButton("aere.libraryReadButton.readingList.\(one.id.uuidString)", in: window)
-        await waitForReload(browser, after: loads)
+        ReadingList.setRead(true, id: one.id)
+        var marked = await waitUntilAsync(timeout: 5) { await ReadingList.store?.readingListItem(id: one.id)?.readAt != nil }
+        XCTAssertTrue(marked, "Marked read")
+        ReadingList.setRead(false, id: one.id)
+        marked = await waitUntilAsync(timeout: 5) { await ReadingList.store?.readingListItem(id: one.id)?.readAt == nil }
+        XCTAssertTrue(marked, "Marked unread again")
+        ReadingList.setRead(true, id: one.id)
+        _ = await waitUntilAsync(timeout: 5) { await ReadingList.store?.readingListItem(id: one.id)?.readAt != nil }
 
-        // Delete takes two presses; the first only arms it.
-        let deleteID = "aere.libraryDeleteButton.readingList.\(two.id.uuidString)"
-        try clickButton(deleteID, in: window)
-        XCTAssertEqual(rowView(two.id, in: window)?.accessibilityValue() as? String, "armed")
         XCTAssertTrue(FileManager.default.fileExists(atPath: archiveFile(two).path))
-        try clickButton(deleteID, in: window)
-        XCTAssertNil(rowView(two.id, in: window), "Second press deletes")
-        XCTAssertEqual(card.noticeText, "Deleted “Volcanic Glass Primer” from the Reading List")
+        ReadingList.delete(two)
         ReadingList.archives.drain()
+        let deleted = await waitUntilAsync(timeout: 5) { await ReadingList.store?.readingListItem(id: two.id) == nil }
+        XCTAssertTrue(deleted)
         XCTAssertFalse(FileManager.default.fileExists(atPath: archiveFile(two).path), "Its saved copy is gone")
-        let gone = await ReadingList.store?.readingListItem(id: two.id)
-        XCTAssertNil(gone)
 
-        // Relaunch (Dark): the list and its read state are kept.
-        window = relaunchSession(storageID: storage, arguments: ["-AppleInterfaceStyle", "Dark"])
+        // Relaunch: the list and its read state are kept.
+        _ = relaunchSession(storageID: storage, arguments: ["-AppleInterfaceStyle", "Dark"])
         browser = try self.browser
-        let relaunched = try await openLibraryReadingList(browser, in: window)
-        XCTAssertEqual(relaunched.shown.readingList.map(\.id), [one.id])
-        XCTAssertEqual(rowView(one.id, in: window)?.accessibilityValue() as? String, "read, saved copy")
+        let kept = await storedItems(browser.currentSpace.profileID)
+        XCTAssertEqual(kept.map(\.id), [one.id])
+        XCTAssertNotNil(kept.first?.readAt)
         XCTAssertTrue(FileManager.default.fileExists(atPath: archiveFile(one).path))
-        if let face = driver.findView(identifier: "aere.libraryCard", in: window) {
-            XCTAssertTrue(AereTheme.Swatch.isDark(face.effectiveAppearance), "Dark appearance")
-        }
-        saveSnapshot(window: window, "reading-list-library-dark")
     }
 
     /// A private window doesn't offer it and refuses it quietly (nothing stored); another profile has its own empty
@@ -350,8 +287,6 @@ final class ReadingListE2ETests: AereE2ETestCase {
         XCTAssertEqual(incognito.rootView.pageNotice.message, "Private windows don't keep a Reading List.")
         let direct = await ReadingList.add(tab: try XCTUnwrap(privateTab as? WebKitTab), in: incognito)
         XCTAssertNil(direct)
-        incognito.showLibrary()
-        XCTAssertNil(driver.findView(identifier: "aere.library.section.readingList", in: try XCTUnwrap(incognito.window)))
         incognito.window?.close()
         let personalItems = await storedItems(personal)
         XCTAssertEqual(personalItems.map(\.id), [first.id], "Nothing from the private window")
@@ -360,10 +295,8 @@ final class ReadingListE2ETests: AereE2ETestCase {
         let (work, workSpace) = try makeWorkSpace(in: browser)
         browser.switchToSpace(workSpace.id)
         XCTAssertEqual(browser.currentSpace.profileID, work.id)
-        let workCard = try await openLibraryReadingList(browser, in: window)
-        XCTAssertEqual(workCard.shown.readingList.count, 0, "Another profile sees none of Personal's items")
-        XCTAssertNotNil(driver.findView(identifier: "aere.libraryEmptyLabel", in: window))
-        browser.dismissOverlay()
+        let workItems = await storedItems(work.id)
+        XCTAssertEqual(workItems.count, 0, "Another profile sees none of Personal's items")
         let workRecord = try await addByPageMenu(try await openTabAndWait(try itemURL("/rl/three")), in: browser)
         XCTAssertEqual(workRecord.profileID, work.id)
         let workFolder = ReadingList.archives.folder(profileID: work.id)
@@ -478,11 +411,7 @@ final class ReadingListE2ETests: AereE2ETestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: archiveFile(three).path), "The newest copy is kept")
         items = await storedItems(profileID)
         XCTAssertNil(items.first { $0.id == quokka.id }?.archivePath, "Its row says no saved copy")
-        let card = try await openLibraryReadingList(browser, in: window)
-        XCTAssertEqual(rowView(quokka.id, in: window)?.accessibilityValue() as? String, "unread, no saved copy")
-        XCTAssertEqual(rowView(huge.id, in: window)?.accessibilityValue() as? String, "unread, no saved copy")
-        browser.dismissOverlay()
-        _ = card
+        XCTAssertNil(items.first { $0.id == huge.id }?.archivePath)
         ReadingList.maxTotalBytes = ReadingList.defaultMaxTotalBytes
 
         // Adding Quokka again (read meanwhile): same item, back on top, unread, with a fresh copy.
@@ -528,9 +457,7 @@ final class ReadingListE2ETests: AereE2ETestCase {
 
         // Already open: opening selects that tab, no new tab.
         let count = browser.workspace.todayItems(in: browser.currentSpace).count
-        _ = try await openLibraryReadingList(browser, in: window)
-        let row = try XCTUnwrap(rowView(one.id, in: window))
-        click(row, in: window, at: NSPoint(x: 90, y: row.bounds.midY))
+        ReadingList.open(one, in: browser)
         XCTAssertEqual(browser.selectedItemID, oneTab.id, "The tab showing it is selected")
         XCTAssertEqual(browser.workspace.todayItems(in: browser.currentSpace).count, count)
         // Off: leaving the page keeps the item.
@@ -544,9 +471,7 @@ final class ReadingListE2ETests: AereE2ETestCase {
         // On: leaving the page removes it (row and copy).
         AereSettings.shared.setReadingListRemovesAfterReading(true)
         for tab in browser.workspace.todayItems(in: browser.currentSpace) where tab.url?.path == "/rl/two" { browser.closeTab(id: tab.id) }
-        _ = try await openLibraryReadingList(browser, in: window)
-        let twoRow = try XCTUnwrap(rowView(two.id, in: window))
-        click(twoRow, in: window, at: NSPoint(x: 90, y: twoRow.bounds.midY))
+        ReadingList.open(two, in: browser)
         let twoTab = try XCTUnwrap(browser.selectedTab)
         let twoLoaded = await waitForLoad(of: twoTab, title: "Volcanic Glass Primer")
         XCTAssertTrue(twoLoaded)
@@ -559,9 +484,7 @@ final class ReadingListE2ETests: AereE2ETestCase {
 
         // On: closing the tab (a real ⌘W) removes it too.
         for tab in browser.workspace.todayItems(in: browser.currentSpace) where tab.url?.path == "/rl/three" { browser.closeTab(id: tab.id) }
-        _ = try await openLibraryReadingList(browser, in: window)
-        let threeRow = try XCTUnwrap(rowView(three.id, in: window))
-        click(threeRow, in: window, at: NSPoint(x: 90, y: threeRow.bounds.midY))
+        ReadingList.open(three, in: browser)
         let threeTab = try XCTUnwrap(browser.selectedTab)
         _ = await waitForLoad(of: threeTab, title: "Sourdough Starter Diary")
         XCTAssertTrue(driver.sendKeyEquivalent(characters: "w", modifierFlags: .command, keyCode: 13, in: window))

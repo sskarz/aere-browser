@@ -1098,12 +1098,12 @@ final class ProfilesE2ETests: AereE2ETestCase {
 
         // The normal window lists only its own download; the incognito window only its own.
         browser.showDownloads()
-        let normalCard = try XCTUnwrap(driver.findView(identifier: "aere.downloadsPopover", in: window) as? DownloadsCard)
-        XCTAssertEqual(normalCard.rows.map(\.item.id), [downloads.items[0].id])
+        let normalCard = try XCTUnwrap(driver.findView(identifier: "aere.libraryCard", in: window) as? LibraryCard)
+        XCTAssertEqual(normalCard.shown.downloads.map(\.item.id), [downloads.items[0].id])
         browser.dismissOverlay()
         incognito.showDownloads()
-        let privateCard = try XCTUnwrap(driver.findView(identifier: "aere.downloadsPopover", in: privateWindow) as? DownloadsCard)
-        XCTAssertEqual(privateCard.rows.map(\.item.id), [privateItem.id])
+        let privateCard = try XCTUnwrap(driver.findView(identifier: "aere.libraryCard", in: privateWindow) as? LibraryCard)
+        XCTAssertEqual(privateCard.shown.downloads.map(\.item.id), [privateItem.id])
         incognito.dismissOverlay()
 
         privateWindow.performClose(nil)
@@ -1113,8 +1113,8 @@ final class ProfilesE2ETests: AereE2ETestCase {
         XCTAssertFalse(downloads.items.contains { $0.isPrivate })
         XCTAssertTrue(FileManager.default.fileExists(atPath: privateFile.path), "…but not the saved file")
         browser.showDownloads()
-        let after = try XCTUnwrap(driver.findView(identifier: "aere.downloadsPopover", in: window) as? DownloadsCard)
-        XCTAssertEqual(after.rows.count, 1)
+        let after = try XCTUnwrap(driver.findView(identifier: "aere.libraryCard", in: window) as? LibraryCard)
+        XCTAssertEqual(after.shown.downloads.count, 1)
         browser.dismissOverlay()
     }
 

@@ -98,7 +98,8 @@ final class SidebarView: FlippedDrawnView {
     /// (M16b) The broom was pressed / the cancel button while the model works.
     var onTidyTabs: (() -> Void)?
     var onCancelTidy: (() -> Void)?
-    var onShowDownloads: (() -> Void)?
+    /// (2026-12-14) The footer's Library button: opens / closes the Library drawer.
+    var onShowLibrary: (() -> Void)?
     /// (2026-12-11) The footer's Agent button was pressed.
     var onToggleAgentPane: (() -> Void)?
     var onReader: (() -> Void)?
@@ -143,10 +144,11 @@ final class SidebarView: FlippedDrawnView {
     let listView = FlippedView()
     private let spaceSwitcher = NSView()
     let newSpaceButton = ScribbleIconButton(glyph: .plus, identifier: "aere.newSpaceButton", label: "New Space")
-    /// (2026-12-10) Draws this window's download activity around its arrow (`DownloadsActivityButton`). (2026-12-13)
-    /// Shown only while its activity isn't idle (downloading, or finished files not yet seen); the + menu, the Command
-    /// Bar and the Library open Downloads at any time.
-    let downloadsButton = DownloadsActivityButton()
+    /// (2026-12-14 Library drawer) The footer's Library button (`aere.sidebar.libraryButton`, a shelf mark), always
+    /// shown left of the +: it opens and closes the Library drawer. It wears this window's download activity (the red
+    /// progress ring while a download runs, the red dot for a finished one not yet seen; `DownloadsActivityButton`), and
+    /// a download's flying slip lands on it.
+    let libraryButton = DownloadsActivityButton()
     /// (2026-12-11) Opens / closes this window's Agent pane (as ⇧⌘A). Hidden in private windows.
     let agentButton = AgentPaneButton()
     /// Page tools over the right end of the address pill.
@@ -269,11 +271,9 @@ final class SidebarView: FlippedDrawnView {
         newSpaceButton.target = self
         newSpaceButton.action = #selector(newSpaceClicked)
         newSpaceButton.toolTip = "New Space, Profiles, Archived Tabs, Downloads"
-        downloadsButton.target = self
-        downloadsButton.action = #selector(downloadsClicked)
-        downloadsButton.glyphColor = .inkSecondary
-        downloadsButton.isHidden = true
-        downloadsButton.onActivityChange = { [weak self] in self?.refreshDownloadsShown() }
+        libraryButton.target = self
+        libraryButton.action = #selector(libraryClicked)
+        libraryButton.glyphColor = .inkSecondary
         agentButton.target = self
         agentButton.action = #selector(agentClicked)
         readerModeButton.target = self
@@ -321,7 +321,7 @@ final class SidebarView: FlippedDrawnView {
         projectSection.isHidden = true
         extensionsToolbar.isHidden = true
         [addressPill, devModeBar, readerModeButton, sitePermissionsButton, translateButton, aiButton, extensionsToolbar, favoritesGrid, scrollView, incognitoTag,
-         downloadsButton, agentButton, spaceSwitcher, newSpaceButton, mediaControls, updateCard]
+         libraryButton, agentButton, spaceSwitcher, newSpaceButton, mediaControls, updateCard]
             .forEach(addSubview)
         mediaControls.isHidden = true
         addSubview(dropIndicator)
@@ -707,19 +707,7 @@ final class SidebarView: FlippedDrawnView {
     }
 
     @objc private func newSpaceClicked() { onNewSpace?() }
-    @objc private func downloadsClicked() { onShowDownloads?() }
-
-    /// (2026-12-13) Downloads sits in the footer only while it has something to show (downloading, paused, or finished files
-    /// not yet seen). Laid out at once, so a download's flying slip lands on it in the same turn.
-    private func refreshDownloadsShown() {
-        let shown = downloadsButton.activity != .idle
-        guard downloadsButton.isHidden == shown else { return }
-        downloadsButton.isHidden = !shown
-        needsLayout = true
-        // The window places the download tag and the slip's target from the button (`BrowserRootView.layout`), so it
-        // lays out again too: the flight that follows in this turn lays the window out before it starts.
-        superview?.needsLayout = true
-    }
+    @objc private func libraryClicked() { onShowLibrary?() }
     @objc private func agentClicked() { onToggleAgentPane?() }
     @objc private func readerClicked() { onReader?() }
     @objc private func siteSettingsClicked() { onSiteSettings?() }
@@ -813,14 +801,13 @@ final class SidebarView: FlippedDrawnView {
         favoritesGrid.frame = NSRect(x: inset, y: extensionsToolbar.frame.maxY + (gridHeight > 0 ? 12 : 0), width: innerWidth,
                                      height: gridHeight)
 
-        // (2026-12-13) Footer, one row: Agent (or "Incognito"), the Space icons, Downloads (while active) and "+".
-        // The Spaces are centred between the Agent button and Downloads' place, which is kept even while Downloads is
-        // hidden, so they don't jump when a download starts.
+        // (2026-12-13) Footer, one row: Agent (or "Incognito"), the Space icons, Library and "+" (2026-12-14: Library is
+        // always there; a private window, which has no +, puts it in the +'s place). The Spaces are centred between.
         let footerY = h - Self.footerHeight - 4
         let rowY = footerY + (Self.footerHeight - 30) / 2
         let plusSize: CGFloat = 28
         newSpaceButton.frame = NSRect(x: w - inset - plusSize, y: rowY + 1, width: plusSize, height: plusSize)
-        downloadsButton.frame = newSpaceButton.frame.offsetBy(dx: -30, dy: 0)
+        libraryButton.frame = newSpaceButton.isHidden ? newSpaceButton.frame : newSpaceButton.frame.offsetBy(dx: -30, dy: 0)
         agentButton.frame = NSRect(x: inset, y: rowY + 1, width: 34, height: 28)
         let tagSize = incognitoTag.fittingSize
         incognitoTag.frame = NSRect(x: inset + 4, y: rowY + (30 - tagSize.height) / 2, width: tagSize.width,
@@ -828,9 +815,7 @@ final class SidebarView: FlippedDrawnView {
         let leading = !agentButton.isHidden ? agentButton.frame.maxX + 4
             : (!incognitoTag.isHidden ? incognitoTag.frame.maxX + 8 : inset)
         let count = CGFloat(max(1, spaceDots.count))
-        // Many Spaces in a narrow sidebar may also use Downloads' place while it is hidden; they never overflow.
-        var trailing = downloadsButton.frame.minX - 4
-        if downloadsButton.isHidden, (trailing - leading) / count < 24 { trailing = newSpaceButton.frame.minX - 4 }
+        let trailing = libraryButton.frame.minX - 4
         let available = max(0, trailing - leading)
         let dotSize = max(1, min(30, floor(available / count)))
         let dotsWidth = CGFloat(spaceDots.count) * dotSize
