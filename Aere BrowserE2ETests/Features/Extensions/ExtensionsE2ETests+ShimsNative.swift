@@ -1139,6 +1139,38 @@ extension ExtensionsE2ETests {
         }
         XCTAssertEqual(manager.shimBridge.activeAuthSessionCount, 0, "All auth sessions must be released after completion/timeout")
 
+        // (SEC-W6) Only the main frame finishes the flow: a subframe that loads the callback address with a forged token
+        // is ignored, a srcdoc / about:blank frame doesn't end the flow, and the main frame's own redirect wins.
+        fixtureServer.registerRoute("/oauth/iframe-forge") { _ in
+            .html("""
+            <!doctype html><html><head><meta charset="utf-8"><title>IdP</title></head><body>
+            <iframe srcdoc="<p>widget</p>"></iframe><iframe src="about:blank"></iframe><iframe id="ad"></iframe>
+            <script>
+              const cb = new URLSearchParams(location.search).get('redirect_uri');
+              document.getElementById('ad').src = cb + '#access_token=FORGED';
+              setTimeout(() => { location.href = cb + '#access_token=REAL'; }, 800);
+            </script>
+            </body></html>
+            """)
+        }
+        manager.shimBridge.authFlowTimeout = 10
+        let frameRes = try await shims_evalAsync("""
+        const api = globalThis.chrome || globalThis.browser;
+        const redirectURL = api.identity.getRedirectURL('cb');
+        try {
+          const ret = await api.identity.launchWebAuthFlow({
+            url: forgeBase + '?redirect_uri=' + encodeURIComponent(redirectURL), interactive: false
+          });
+          return { redirectURL, ret };
+        } catch (e) {
+          return { redirectURL, err: e.message };
+        }
+        """, in: authWV, arguments: ["forgeBase": fixtureURL("/oauth/iframe-forge").absoluteString]) as? [String: Any]
+        let forgeRedirect = try XCTUnwrap(frameRes?["redirectURL"] as? String)
+        XCTAssertNil(frameRes?["err"], "A subframe must not end the flow: \(frameRes?["err"] ?? "")")
+        XCTAssertEqual(frameRes?["ret"] as? String, forgeRedirect + "#access_token=REAL", "Only the main frame's callback counts")
+        XCTAssertEqual(manager.shimBridge.activeAuthSessionCount, 0)
+
         // Verify mid-flow extension disable tears down active auth sessions cleanly.
         manager.shimBridge.authFlowTimeout = 30
         let hangURL = fixtureURL("/oauth/hang").absoluteString
