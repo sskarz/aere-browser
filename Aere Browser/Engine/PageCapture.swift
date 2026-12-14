@@ -69,7 +69,8 @@ nonisolated struct RenderedCapture: Sendable {
     var png: Data
     var pixelWidth: Int
     var pixelHeight: Int
-    /// A PNG at most `CaptureImage.thumbnailWidth` px wide and `thumbnailMaxHeight` tall (the top of a tall page).
+    /// The whole picture, reduced to fit `CaptureImage.thumbnailMaxShortSide` / `thumbnailMaxPixels` (never cut: the
+    /// result card shows all of it, scrolling when its shape is extreme). The full PNG when it is small enough already.
     var thumbnail: Data
 }
 
@@ -109,8 +110,11 @@ nonisolated enum CaptureImage {
     static let pixelBudget: CGFloat = 40_000_000
     /// A region smaller than this (points, either side) is a click, not a capture.
     static let minimumRegion: CGFloat = 4
-    static let thumbnailWidth = 560
-    static let thumbnailMaxHeight = 420
+    /// (2026-12-14) The result card's picture keeps the whole capture, uniformly reduced: its shorter side at most this
+    /// (pixels)…
+    static let thumbnailMaxShortSide: CGFloat = 1_600
+    /// …and at most this many pixels, so a page capture 20 screens tall stays a light picture to draw.
+    static let thumbnailMaxPixels: CGFloat = 4_000_000
 
     /// PNG bytes + thumbnail of `image` (nil if encoding failed).
     static func encode(_ image: CGImage) -> RenderedCapture? {
@@ -157,8 +161,20 @@ nonisolated enum CaptureImage {
         return context.makeImage()
     }
 
+    /// The thumbnail's pixel size for a picture of `width` × `height` px: the same shape, reduced (never enlarged) to
+    /// stay inside `thumbnailMaxShortSide` and `thumbnailMaxPixels`.
+    static func thumbnailSize(width: Int, height: Int) -> (width: Int, height: Int) {
+        let w = CGFloat(max(1, width)), h = CGFloat(max(1, height))
+        let scale = min(1, thumbnailMaxShortSide / min(w, h), (thumbnailMaxPixels / (w * h)).squareRoot())
+        return (max(1, Int((w * scale).rounded())), max(1, Int((h * scale).rounded())))
+    }
+
+    /// The whole picture reduced for the result card, or nil when it is small enough to be its own thumbnail (or
+    /// reducing failed): `encode` then uses the full PNG.
     static func thumbnailData(of image: CGImage) -> Data? {
-        reduced(image, maxWidth: thumbnailWidth, maxHeight: thumbnailMaxHeight).flatMap(pngData)
+        let size = thumbnailSize(width: image.width, height: image.height)
+        guard size.width < image.width || size.height < image.height else { return nil }
+        return reduced(image, maxWidth: size.width, maxHeight: .max).flatMap(pngData)   // the whole height, never cut
     }
 
     /// (Add to Easel) The picture as a PNG a clip card can keep: at most `maxPixelWidth` wide and `maxBytes` of file.
