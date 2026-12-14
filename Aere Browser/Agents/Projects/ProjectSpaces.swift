@@ -8,7 +8,7 @@
 //  (Project Spaces, step 2, 2026-12-13) A Space with a folder is a project. Agent chats started in it are its threads:
 //  each works in the project's folder or (in a git project, by default) its own copy of it. The project's sidebar shows
 //  the threads with their state and, under each, the tabs that agent opened; its inbox lists what needs the person.
-//  (Step 3) A project can have one Lead: an ordinary agent chat that also gets Aere's project tools.
+//  (Step 3) A project can have one coordinator: an ordinary agent chat that also gets Aere's project tools.
 //
 //  Nothing here starts anything: chats live in their window's `AgentPaneController` as before; this only reads them,
 //  tells windows when something they show changed (`didChangeNotification`, at most once per run-loop turn) and keeps
@@ -31,13 +31,13 @@ enum AgentPaneLog {
 
 @MainActor
 enum ProjectSpaces {
-    /// Posted (no object) when a thread, the Lead, the inbox or a project changed.
+    /// Posted (no object) when a thread, the coordinator, the inbox or a project changed.
     static let didChangeNotification = Notification.Name("aere.projectSpaces.didChange")
     static let mutedKey = "aere.projects.muted"
     static let handOffToldKey = "aere.projects.handOffTold"
-    /// At most this many threads per project at once (the Lead can't start more; the person can, as before, up to the
+    /// At most this many threads per project at once (the coordinator can't start more; the person can, as before, up to the
     /// window's chat limit).
-    static var maxThreadsForLead = 6
+    static var maxThreadsForCoordinator = 6
     /// Reports kept per project (newest last).
     static let maxReports = 20
 
@@ -46,6 +46,9 @@ enum ProjectSpaces {
 
     static func install() {
         guard observers.isEmpty else { return }
+        // (PR 4) Saved coordinator chats and threads; the project skill as agents last got it, brought up to date.
+        ProjectChatStore.load()
+        Task.detached(priority: .utility) { ProjectSkill.migrateInstalled() }
         observers.append(NotificationCenter.default.addObserver(forName: AgentRunSlots.didChangeNotification, object: nil,
                                                                 queue: .main) { _ in
             MainActor.assumeIsolated { changed() }
@@ -84,33 +87,36 @@ enum ProjectSpaces {
         allChats.first { ObjectIdentifier($0) == key }
     }
 
-    /// The project's threads (its Lead left out), oldest first. Ended ones are gone (their chat closed).
+    /// The project's threads (its coordinator left out), oldest first. Ended ones are gone (their chat closed).
     static func threads(in spaceID: UUID) -> [AgentPaneChat] {
         // (PR 2 review) A new chat box nobody has written in yet isn't a thread (no row, no number, not in list_threads).
-        allChats.filter { $0.projectSpaceID == spaceID && !$0.isLead && $0.phase != .closed && !$0.isNewChat }
+        allChats.filter { $0.projectSpaceID == spaceID && !$0.isCoordinator && $0.phase != .closed && !$0.isNewChat }
     }
 
-    /// The project's Lead, if it has one.
-    static func lead(in spaceID: UUID) -> AgentPaneChat? {
-        allChats.first { $0.projectSpaceID == spaceID && $0.isLead && $0.phase != .closed }
+    /// The project's coordinator chat, if it has one (on screen as its new chat box before the first message).
+    static func coordinator(in spaceID: UUID) -> AgentPaneChat? {
+        allChats.first { $0.projectSpaceID == spaceID && $0.isCoordinator && $0.phase != .closed }
     }
 
     private static var threadCounters: [UUID: Int] = [:]
 
     /// The next thread number of a project (1, 2, 3…; never reused while Aere runs).
     static func nextThreadNumber(in spaceID: UUID) -> Int {
-        let next = (threadCounters[spaceID] ?? 0) + 1
+        // (PR 4) Saved threads (from before a quit) keep their numbers.
+        let next = max(threadCounters[spaceID] ?? 0, ProjectChatStore.maxNumber(in: spaceID)) + 1
         threadCounters[spaceID] = next
         return next
     }
 
     /// (PR 2 review) A project's thread gets its number when its first message goes (an empty box burns none).
     static func numberIfNeeded(_ chat: AgentPaneChat) {
-        guard let spaceID = chat.projectSpaceID, !chat.isLead, chat.projectThreadNumber == nil else { return }
+        guard let spaceID = chat.projectSpaceID, !chat.isCoordinator, chat.projectThreadNumber == nil else { return }
         chat.projectThreadNumber = nextThreadNumber(in: spaceID)
+        // (PR 4) A chip in the coordinator chat, once the first message gave it its title.
+        Task { @MainActor [weak chat] in if let chat { ProjectCoordinator.threadStarted(chat) } }
     }
 
-    /// "t3": how the Lead's tools name a thread.
+    /// "t3": how the coordinator's tools name a thread.
     static func threadID(of chat: AgentPaneChat) -> String? { chat.projectThreadNumber.map { "t\($0)" } }
 
     /// The project's thread named `id` ("t3", "3" or "T3").
@@ -255,7 +261,7 @@ enum ProjectSpaces {
     /// What needs the person in the project: questions first, then failures, finished work and reports, newest first.
     static func inbox(in spaceID: UUID) -> [InboxItem] {
         var items: [InboxItem] = []
-        let chats = threads(in: spaceID) + (lead(in: spaceID).map { [$0] } ?? [])
+        let chats = threads(in: spaceID) + (coordinator(in: spaceID).map { [$0] } ?? [])
         for chat in chats {
             let status = status(of: chat)
             let title = title(of: chat)
@@ -303,7 +309,7 @@ enum ProjectSpaces {
     private(set) static var reports: [UUID: [Report]] = [:]
     static let maxReportCharacters = 2_000
 
-    /// A thread (or the Lead) reports back to its project: the text goes to the inbox and to the Lead.
+    /// A thread (or the coordinator) reports back to its project: the text goes to the inbox and to the coordinator.
     static func addReport(from chat: AgentPaneChat, text: String) {
         guard let space = chat.projectSpaceID else { return }
         let clean = AgentAttentionCaption.singleLine(text, limit: maxReportCharacters)
@@ -312,6 +318,7 @@ enum ProjectSpaces {
         list.append(Report(chatKey: chat.projectKey, from: "\(title(of: chat)) · \(chat.choice.displayName)", text: clean, at: Date()))
         if list.count > maxReports { list.removeFirst(list.count - maxReports) }
         reports[space] = list
+        ProjectCoordinator.reported(chat, text: clean)
         changed()
     }
 
@@ -337,7 +344,7 @@ enum ProjectSpaces {
     }
 
     /// What one window's sidebar shows: the Tabs | Agents switch (every Space), and on the Agents side the profile's
-    /// projects (the open one with its Lead and threads) and its other chats. Nil: a private window or Agents off.
+    /// projects (the open one with its coordinator and threads) and its other chats. Nil: a private window or Agents off.
     static func sectionModel(for space: Space, in browser: BrowserWindowController) -> ProjectSectionModel? {
         // (Play-test) With Agents switched off nothing agent-related shows.
         guard !browser.isIncognito, AereSettings.shared.agentsEnabled else { return nil }
@@ -384,7 +391,7 @@ enum ProjectSpaces {
                 }
             }
             // (Play-test) Said in every state, not only once it's done.
-            if chat.startedByLead { line = "from the Lead · " + line }
+            if chat.startedByCoordinator { line = "from the coordinator · " + line }
             let tabs = tabsOf(chat, space: space, in: browser)
             let showsTabs = tabs.contains { $0.id == selected }
             // (Flip side) The tabs themselves sit in the desk's column: the row says how many.
@@ -395,7 +402,6 @@ enum ProjectSpaces {
                                               tabs: tabs, showsTabs: showsTabs)
         }
         if let open {
-            model.lead = lead(in: open.id).map(row)
             model.threads = threads(in: open.id).map(row)
             model.workingCount = model.threads.filter { $0.status == .working }.count
             if open.showsFinished {
@@ -470,12 +476,12 @@ enum ProjectSpaces {
         return (ids, threadsWithTabs)
     }
 
-    /// (PR 3) Every project's Leads and threads (their tabs fold into the Tabs side's "Agent tabs" in any Space).
+    /// (PR 3) Every project's Coordinators and threads (their tabs fold into the Tabs side's "Agent tabs" in any Space).
     static var projectChats: [AgentPaneChat] {
-        allChats.filter { $0.projectSpaceID != nil && $0.phase != .closed && !$0.isNewChat }.sorted { a, b in a.isLead && !b.isLead }
+        allChats.filter { $0.projectSpaceID != nil && $0.phase != .closed && !$0.isNewChat }.sorted { a, b in a.isCoordinator && !b.isCoordinator }
     }
 
-    /// The thread (or Lead) of any project whose agent opened tab `id` (tabs of every project's threads count,
+    /// The thread (or coordinator) of any project whose agent opened tab `id` (tabs of every project's threads count,
     /// whichever Space shows them).
     static func chat(owningTab id: UUID) -> AgentPaneChat? {
         projectChats.first { chat in
@@ -506,8 +512,9 @@ enum ProjectSpaces {
         availableKinds = nil
         availableKindsCheckedAt = nil
         threadCounters = [:]
-        maxThreadsForLead = 6
+        maxThreadsForCoordinator = 6
         ProjectSides.resetForTests()
+        ProjectCoordinator.resetForTests()
         for key in [mutedKey, handOffToldKey] { AereSettings.shared.defaults.removeObject(forKey: key) }
     }
 }
@@ -515,9 +522,9 @@ enum ProjectSpaces {
 /// (Project Spaces) How a chat starts as part of a project.
 struct AgentProjectStart {
     var spaceID: UUID
-    var isLead = false
-    var startedByLead = false
-    /// Sent as soon as the agent is ready ("From the Lead" when `from` says so).
+    var isCoordinator = false
+    var startedByCoordinator = false
+    /// Sent as soon as the agent is ready ("From the coordinator" when `from` says so).
     var firstMessage: (text: String, from: String?)? = nil
 }
 
@@ -590,7 +597,6 @@ struct ProjectSectionModel: Equatable {
     var folderMissing: Bool
     var inboxCount = 0
     var isMuted = false
-    var lead: Thread?
     var threads: [Thread] = []
     var workingCount = 0
     /// (Flip side) Which face shows, how many of the person's own tabs the Tabs side holds, and what waits on them.
@@ -606,6 +612,6 @@ struct ProjectSectionModel: Equatable {
     var finished: [Finished] = []
     /// Waiting on the person across the profile's projects (the switch's red count on the Tabs side).
     var waitingCount = 0
-    /// Leads and threads of the profile's projects (the switch's Agents count).
+    /// Coordinators and threads of the profile's projects (the switch's Agents count).
     var agentsCount = 0
 }

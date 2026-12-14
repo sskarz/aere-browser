@@ -192,12 +192,13 @@ extension AgentPaneE2ETests {
         let box = try XCTUnwrap(panes.chat)
         XCTAssertNil(box.projectThreadNumber, "no number before a message")
         XCTAssertTrue(ProjectSpaces.threads(in: space.id).isEmpty, "not a thread yet")
+        // (PR 4) The project's box is its coordinator chat: it stays when a thread starts.
+        XCTAssertTrue(box.isCoordinator)
 
         controller.startAgentThread(.claude, task: "add a --version flag")
         let started = await waitUntil(timeout: 8) { rig.launcher.clients.last?.prompts.count == 1 }
         XCTAssertTrue(started)
-        let closed = await waitUntil(timeout: 3) { !panes.chats.contains { $0 === box } }
-        XCTAssertTrue(closed, "the empty box gave way")
+        XCTAssertTrue(panes.chats.contains { $0 === box }, "the coordinator chat stays")
         XCTAssertEqual(ProjectSpaces.threads(in: space.id).count, 1)
         XCTAssertEqual(ProjectSpaces.threads(in: space.id).first?.projectThreadNumber, 1, "the first thread is t1")
     }

@@ -1,0 +1,229 @@
+//
+//  AgentPaneCards.swift
+//  Aere Browser
+//
+//  (Agents redesign PR 4, 2026-12-14) Aere's cards in a coordinator chat (`AgentPaneCard`), drawn in Scribble: a
+//  thread started (a chip that opens it), a report, a thread's permission question ("Needs you · <thread>": Allow once
+//  / Always allow in this project / Deny / View thread) and a plan of threads (Start per thread, Start all). They are
+//  rows of the transcript, never sent to the agent.
+//
+//  Identifiers: the card `aere.card.<entry id>` (value: its kind, and "waiting" / the answer for a question), its
+//  buttons `aere.card.<entry id>.<action>` (allowOnce, allowAlways, deny, view, open, start.<n>, startAll).
+//
+
+import AppKit
+import Foundation
+import SwiftUI
+
+final class AgentPaneCardRow: AgentPaneRowView {
+    var onAction: ((AgentPaneCard, String) -> Void)?
+    private let heading = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 10.5, weight: .bold), swatch: .inkSecondary, selectable: false)
+    private let body = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12.5), selectable: true)
+    private let logo = AgentBrandLogoView(logo: nil, size: 16)
+    private(set) var buttons: [ScribbleNSButton] = []
+    /// A plan's rows: logo, title, task, and its Start button (or "Started t3").
+    private var planRows: [(logo: AgentBrandLogoView, title: NSTextField, task: NSTextField)] = []
+    private var card: AgentPaneCard? { if case .card(let card) = entry.kind { card } else { nil } }
+    private var isChip = false
+    private var isNeedsYou = false
+
+    override init(entry: AgentPaneEntry) {
+        super.init(entry: entry)
+        heading.maximumNumberOfLines = 1
+        heading.lineBreakMode = .byTruncatingTail
+        [heading, body, logo].forEach(addSubview)
+        apply()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func update(_ entry: AgentPaneEntry) {
+        let old = card
+        super.update(entry)
+        if old != card { apply() }
+    }
+
+    private func button(_ title: String, _ action: String, primary: Bool = false) -> ScribbleNSButton {
+        let button = ScribbleNSButton.make(title, identifier: "aere.card.\(entry.id).\(action)", style: primary ? .primary : .secondary,
+                                           target: self, action: #selector(pressed(_:)))
+        button.refusesFirstResponder = true
+        button.identifier = NSUserInterfaceItemIdentifier("aere.card.\(entry.id).\(action)")
+        return button
+    }
+
+    /// The action of each button, by its place in `buttons`.
+    private var actions: [String] = []
+
+    private func apply() {
+        guard let card else { return }
+        buttons.forEach { $0.removeFromSuperview() }
+        planRows.forEach { $0.logo.removeFromSuperview(); $0.title.removeFromSuperview(); $0.task.removeFromSuperview() }
+        buttons = []
+        actions = []
+        planRows = []
+        isChip = false
+        isNeedsYou = false
+        logo.isHidden = true
+        var value = ""
+        func add(_ title: String, _ action: String, primary: Bool = false) {
+            let made = button(title, action, primary: primary)
+            addSubview(made)
+            buttons.append(made)
+            actions.append(action)
+        }
+        switch card.kind {
+        case .threadStarted(_, let label, let agent, let title):
+            isChip = true
+            logo.logo = AgentBrandLogo.forAgent(agent.rawValue)
+            logo.isHidden = false
+            heading.stringValue = ""
+            body.stringValue = "Started \(label.isEmpty ? "a thread" : label) · \(title)"
+            body.isSelectable = false
+            add("Open", "open")
+            value = "thread"
+        case .report(_, let from, let text):
+            heading.stringValue = "REPORT · \(from)".uppercased()
+            body.stringValue = text
+            add("Open thread", "open")
+            value = "report"
+        case .permission(_, let thread, _, let tool, let kind, let always, let answer):
+            isNeedsYou = answer == nil
+            heading.stringValue = answer == nil ? "NEEDS YOU · \(thread)" : "\(answer!.uppercased()) · \(thread)"
+            body.stringValue = "\(ProjectCoordinator.kindName(kind)): \(tool)"
+            if answer == nil {
+                add("Allow once", "allowOnce", primary: true)
+                if always { add("Always allow in this project", "allowAlways") }
+                add("Deny", "deny")
+            }
+            add("View thread", "view")
+            value = answer == nil ? "waiting" : answer!
+        case .plan(let items):
+            heading.stringValue = "PLAN · \(items.count) THREAD\(items.count == 1 ? "" : "S")"
+            body.stringValue = "Nothing starts until you press Start."
+            for (index, item) in items.enumerated() {
+                let rowLogo = AgentBrandLogoView(logo: AgentBrandLogo.forAgent(item.agent.rawValue), size: 16)
+                let title = AgentPaneRowView.label(item.title, font: AereTheme.nsBodyFont(size: 12.5, weight: .semibold), selectable: false)
+                title.maximumNumberOfLines = 1
+                title.lineBreakMode = .byTruncatingTail
+                let task = AgentPaneRowView.label(AgentAttentionCaption.singleLine(item.task, limit: 160), font: AereTheme.nsBodyFont(size: 11.5),
+                                                  swatch: .inkSecondary, selectable: false)
+                task.maximumNumberOfLines = 2
+                [rowLogo, title, task].forEach(addSubview)
+                planRows.append((rowLogo, title, task))
+                if let started = item.started {
+                    add(started == "…" ? "Starting…" : "Started \(started)", "started.\(index)")
+                    buttons.last?.isEnabled = false
+                } else {
+                    add("Start", "start.\(index)", primary: false)
+                }
+            }
+            if items.contains(where: { $0.started == nil }), items.count > 1 { add("Start all", "startAll", primary: true) }
+            value = "plan"
+        }
+        ScribbleLabels.identify(self, "aere.card.\(entry.id)", label: heading.stringValue.isEmpty ? body.stringValue : heading.stringValue)
+        setAccessibilityValue(value)
+        needsLayout = true
+        needsDisplay = true
+        onHeightChange?()
+    }
+
+    @objc private func pressed(_ sender: NSButton) {
+        guard let card, let index = buttons.firstIndex(where: { $0 === sender }) else { return }
+        onAction?(card, actions[index])
+    }
+
+    /// The button for `action` (tests).
+    func button(for action: String) -> ScribbleNSButton? {
+        actions.firstIndex(of: action).map { buttons[$0] }
+    }
+
+    // MARK: Layout
+
+    private static let pad: CGFloat = 12
+    private static let buttonHeight: CGFloat = 26
+
+    override func height(forWidth width: CGFloat) -> CGFloat { measure(width: width, place: false) }
+
+    override func layout() {
+        super.layout()
+        _ = measure(width: bounds.width, place: true)
+    }
+
+    @discardableResult
+    private func measure(width: CGFloat, place: Bool) -> CGFloat {
+        if isChip {
+            let open = buttons.first
+            let ow = open?.intrinsicContentSize.width ?? 0
+            let tw = max(40, width - 2 * Self.pad - 24 - ow - 8)
+            if place {
+                logo.frame = NSRect(x: Self.pad, y: 7, width: 16, height: 16)
+                body.frame = NSRect(x: Self.pad + 22, y: 6, width: tw, height: 18)
+                open?.frame = NSRect(x: width - Self.pad - ow, y: 2, width: ow, height: Self.buttonHeight)
+            }
+            body.maximumNumberOfLines = 1
+            body.lineBreakMode = .byTruncatingTail
+            return 30
+        }
+        let inner = max(60, width - 2 * Self.pad - 4)
+        var y: CGFloat = 10
+        if place { heading.frame = NSRect(x: Self.pad, y: y, width: inner, height: 14) }
+        y += 18
+        let bh = Self.textHeight(body, width: inner)
+        if place { body.frame = NSRect(x: Self.pad, y: y, width: inner, height: bh) }
+        y += bh + 8
+        var planButtons = 0
+        for (index, row) in planRows.enumerated() {
+            let start = buttons[index]
+            let sw = start.intrinsicContentSize.width
+            let textWidth = max(40, inner - 22 - sw - 8)
+            let th = min(32, Self.textHeight(row.task, width: textWidth))
+            if place {
+                row.logo.frame = NSRect(x: Self.pad, y: y + 2, width: 16, height: 16)
+                row.title.frame = NSRect(x: Self.pad + 22, y: y, width: textWidth, height: 18)
+                row.task.frame = NSRect(x: Self.pad + 22, y: y + 18, width: textWidth, height: th)
+                start.frame = NSRect(x: Self.pad + inner - sw, y: y, width: sw, height: Self.buttonHeight)
+            }
+            y += max(Self.buttonHeight, 18 + th) + 8
+            planButtons += 1
+        }
+        // The other buttons flow in rows.
+        var x = Self.pad
+        var rowTop = y
+        for button in buttons.dropFirst(planButtons) {
+            let w = button.intrinsicContentSize.width
+            if x + w > Self.pad + inner, x > Self.pad {
+                x = Self.pad
+                rowTop += Self.buttonHeight + 6
+            }
+            if place { button.frame = NSRect(x: x, y: rowTop, width: w, height: Self.buttonHeight) }
+            x += w + 6
+        }
+        if buttons.count > planButtons { y = rowTop + Self.buttonHeight + 4 }
+        return y + 10
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let seed = AereTheme.seed(for: "aere.card.\(entry.id)")
+        if isChip {
+            let rect = bounds.insetBy(dx: 2, dy: 1)
+            ctx.addPath(ScribblePen.roughRoundedRect(rect, radius: rect.height / 2, seed: seed, wobble: 0.4, outline: true).cgPath)
+            ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
+            ctx.setLineWidth(1.2)
+            ctx.strokePath()
+            return
+        }
+        let rect = NSRect(x: 2, y: 2, width: bounds.width - 4 - AereTheme.shadowOffset, height: bounds.height - 4 - AereTheme.shadowOffset)
+        ScribbleCardPainter.drawCard(ctx, rect: rect, seed: seed, dark: dark, anchored: true)
+        if isNeedsYou {
+            // The one red mark: a bar down the card's left edge while it waits on the person.
+            ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
+            ctx.setLineWidth(2.5)
+            ctx.setLineCap(.round)
+            ctx.move(to: CGPoint(x: 6, y: 10))
+            ctx.addLine(to: CGPoint(x: 6.6, y: rect.maxY - 10))
+            ctx.strokePath()
+        }
+    }
+}
