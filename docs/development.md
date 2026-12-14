@@ -5,7 +5,7 @@ How the project is laid out, how to build and test it, the conventions every cha
 ## Rules for every change
 
 1. **Tests never take over your desktop.** Run E2E tests only through `tools/e2e.sh [--slot N] [-only-testing:"Aere BrowserE2ETests/<Class>"]` (or `xcodebuild test … -only-testing:"Aere BrowserE2ETests"`). The app-hosted `Aere BrowserE2ETests` target runs behind your other windows. Never run `Aere BrowserUITests`: XCUITest puts macOS in Automation Mode and takes over the mouse and keyboard. `xcodebuild build-for-testing` is safe (it only compiles).
-2. **Write E2E tests with every feature or fix,** in the feature's test class (see "Non-Intrusive E2E Testing Conventions" below).
+2. **Write E2E tests with every feature or fix,** in the feature's test class (see "Non-Intrusive E2E Testing Conventions" below). Before merging a change that adds or changes tests, run `tools/e2e.sh --no-build --verify` (the changed test methods 10 times in one host, then 3 times on a busy CPU): a new test that fails once in 13 is a flake on main tomorrow. A run's verdict lists FLAKY tests (failed, then passed alone) apart from FAILED ones; a NEW flaky test is fixed, not added to `tools/e2e-expectations.txt`.
 3. **Keep the docs current:** with every feature or fix, update this file and `docs/` (`docs/architecture.md`, `docs/bugs-and-lessons.md`, `docs/features/*.md`) with concrete explanations of what changed and any bugs or lessons found.
 4. **Clean up after a run:** remove worktrees and branches you made, your slot's derived data (`/tmp/aere-dd-slotN`), snapshots, logs and leftover `/tmp/aere-uitest-<uuid>/` folders. `~/Library/WebKit/<bundle id>/WebsiteDataStore/` must be empty for every slot you used (`tools/e2e.sh` prints the count). Put the display back at 120 Hz after 60 Hz benchmarks.
 5. **A feature isn't done until its real path has run (owner's rule 2026-12-10, after #1415).** Tests on fakes (`FakeAIEngine`, `FakePageEmbedder`, fixture servers, recording sinks) prove the plumbing, not that the feature works. Before calling a feature done:
@@ -134,7 +134,8 @@ browser/
 │   ├── ai-guard.sh                  # (M16) Fails if the server model, `/usr/bin/fm`, `model-provider` or a `LanguageModel` conformance is named under "Aere Browser/" (first app build phase; also e2e.sh, dmg script)
 │   ├── e2e.sh                       # THE way to run E2E tests: `[--slot N]` (own bundle id / derived data / snapshots), always -only-testing:"Aere BrowserE2ETests…", prints xcresult summary + data stores left; --build-only / --no-build, --workers 1–3, --changed, --timings
 │   ├── e2e-affected.py              # Picks the E2E classes a branch touches (tools/e2e.sh --changed); prints class names, ALL or nothing
-│   ├── e2e-solo.txt                 # Tests that need the pointer / screen to themselves: run alone after a --workers pass
+│   ├── e2e-expectations.txt         # The special tests, each with a date and reason: [solo] (alone after a --workers pass), [flaky], [slow], [quarantined] (must expire), [nightly], [ultrawide]; checked against the real tests before every run
+│   ├── e2e-support.py               # tools/e2e.sh's helper: expectations check, failures of a result bundle, retry verdict + flake log, --flake-report, the changed test methods for --verify
 │   ├── install-dev.sh               # Optimized "Aere Browser Dev.app" (Release config, AERE_FLAVOR=dev) → ~/Applications (or --dest <dir>); never launches it
 │   ├── check-no-coverage.sh         # Fails if any Mach-O file in an .app has coverage counters (__llvm_prf_cnts); run by install-dev.sh and the dmg script
 │   ├── make-aere-browser-dmg.sh     # Release build (AERE_FLAVOR=release, universal, no get-task-allow; checks the bundle id; version from VERSION, build = git commit count; refuses a dirty tree unless --allow-dirty; checks Sparkle is embedded and, with tools/check-no-coverage.sh, that no binary is coverage-instrumented) → signed dist/Aere-Browser-<version>-<build>.dmg
@@ -356,6 +357,8 @@ tools/e2e.sh --slot 3 --wait -only-testing:"Aere BrowserE2ETests/SpaceSwipeE2ETe
 tools/e2e.sh --slot 7 --build-only
 tools/e2e.sh --slot 7 --no-build --workers 3 --timings
 tools/e2e.sh --slot 7 --no-build --changed
+tools/e2e.sh --slot 7 --no-build --verify          # gate: this branch's new / changed test methods, 10 + 3 runs
+tools/e2e.sh --flake-report                        # which tests failed or flaked in the last 7 days (flake log)
 
 # Opt-in real-website tests (loads public sites, read-only; never part of the default offline suite)
 tools/e2e.sh --real-sites -only-testing:"Aere BrowserE2ETests/RealSiteRenderingE2ETests"

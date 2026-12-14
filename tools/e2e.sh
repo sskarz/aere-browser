@@ -29,6 +29,24 @@
 #                                                  picked by tools/e2e-affected.py; for review runs, never for releases
 #   tools/e2e.sh --timings ...                     also print the slowest classes and tests from the result
 #
+# Flakes and new tests (docs/features/build-flavors-and-parallel-testing.md, "Flakes, retries and --verify"):
+#   Every run retries each failed test once, alone (one worker, after the other passes), and reports it as
+#   FLAKY (failed, then passed alone) or FAILED. A flaky result doesn't fail the run but always shows in the verdict
+#   and goes into the flake log (~/Library/Logs/Aere/e2e-flakes.tsv, or $AERE_E2E_FLAKE_LOG).
+#   tools/e2e.sh --strict ...                      no retry: any failure fails the run (releases, flake hunting)
+#   tools/e2e.sh --verify[=N] [...]                gate for new and changed tests: runs the test methods this branch
+#                                                  adds or changes (or the -only-testing ones) N times in one host
+#                                                  (default 10, 10-20), then 3 times more while the CPU is busy; stops
+#                                                  at the first failure; 20-minute cap. Needs a build (--no-build ok)
+#   tools/e2e.sh --flake-report[=DAYS]             top offenders in the flake log (default 7 days), then exit
+#   tools/e2e.sh --include-quarantined ...         also run the [quarantined] tests of tools/e2e-expectations.txt
+#   tools/e2e.sh --nightly ...                     also run the [nightly] tests
+#   tools/e2e.sh --no-preflight ...                skip the checks before a run (cursor, memory, leftovers, display)
+#
+# tools/e2e-expectations.txt lists the special tests (solo, flaky, slow, quarantined, nightly, ultrawide), each with
+# a date and a reason. It is checked against the real tests before every run: a missing test or an expired
+# quarantine stops the run.
+#
 # Slot   bundle id                                  derived data          snapshots
 # (none) com.sanskarthapa.Aere-Browser.dev          /tmp/aere-dd          /tmp/aere-e2e-snapshots/
 # N      com.sanskarthapa.Aere-Browser.dev.slotN    /tmp/aere-dd-slotN    /tmp/aere-e2e-snapshots-slotN/
@@ -61,6 +79,12 @@ no_build=0
 workers=1
 changed=""
 timings=0
+strict=0
+verify=0
+flake_report=""
+include_quarantined=0
+nightly=0
+preflight=1
 args=()
 while (( $# )); do
   case "$1" in
@@ -80,10 +104,26 @@ while (( $# )); do
     --changed) changed="origin/main"; shift ;;
     --changed=*) changed="${1#--changed=}"; shift ;;
     --timings) timings=1; shift ;;
-    -h|--help) sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --strict) strict=1; shift ;;
+    --verify) verify=10; shift ;;
+    --verify=*) verify="${1#--verify=}"; shift ;;
+    --flake-report) flake_report=7; shift ;;
+    --flake-report=*) flake_report="${1#--flake-report=}"; shift ;;
+    --include-quarantined) include_quarantined=1; shift ;;
+    --nightly) nightly=1; shift ;;
+    --no-preflight) preflight=0; shift ;;
+    -h|--help) sed -n '2,64p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) args+=("$1"); shift ;;
   esac
 done
+
+support=(/usr/bin/python3 -I "$ROOT/tools/e2e-support.py")
+flake_log="${AERE_E2E_FLAKE_LOG:-$HOME/Library/Logs/Aere/e2e-flakes.tsv}"
+
+if [[ -n "$flake_report" ]]; then
+  [[ "$flake_report" =~ '^[0-9]+$' ]] || { echo "error: --flake-report takes whole days (got '$flake_report')" >&2; exit 64; }
+  exec "${support[@]}" flake-report --days "$flake_report" --log "$flake_log"
+fi
 
 if [[ ! "$wait_minutes" =~ '^[0-9]+$' ]]; then
   echo "error: --wait takes whole minutes (got '$wait_minutes')" >&2; exit 64
@@ -118,6 +158,17 @@ for a in "${args[@]}"; do
 done
 
 (( build_only && no_build )) && { echo "error: --build-only and --no-build don't go together" >&2; exit 64; }
+if (( verify )); then
+  [[ "$verify" =~ '^[0-9]+$' ]] && (( verify >= 2 && verify <= 100 )) || { echo "error: --verify takes a repeat count from 2 to 100 (got '$verify')" >&2; exit 64; }
+  (( build_only )) && { echo "error: --verify runs tests; drop --build-only" >&2; exit 64; }
+  [[ -n "$changed" ]] && { echo "error: --verify picks the changed test methods itself; drop --changed" >&2; exit 64; }
+  (( strict )) && echo "note: --verify never retries; --strict changes nothing" >&2
+  (( workers > 1 )) && echo "note: --verify runs in one host; --workers is ignored" >&2
+  workers=1
+fi
+
+# The expectations file must name real tests, and no quarantine may have expired.
+"${support[@]}" expectations check || { echo "error: fix tools/e2e-expectations.txt first" >&2; exit 65; }
 if [[ ! "$workers" =~ '^[1-3]$' ]]; then
   echo "error: --workers takes 1, 2 or 3 (got '$workers'); more copies of the host than that swap on a 16 GB Mac" >&2; exit 64
 fi
@@ -135,10 +186,24 @@ if [[ -n "$changed" ]]; then
     echo "==> --changed: nothing here can change what a test sees (docs, art, benchmarks); no tests to run"
     exit 0
   else
-    for c in ${(f)picked}; do args+=("-only-testing:Aere BrowserE2ETests/$c"); done
+    picked_classes=(${(f)picked})
+    for c in "${picked_classes[@]}"; do args+=("-only-testing:Aere BrowserE2ETests/$c"); done
     has_only=1
-    echo "==> --changed: ${#${(f)picked}} classes against $changed"
+    echo "==> --changed: ${#picked_classes} classes against $changed"
   fi
+fi
+# --verify: the test methods this branch adds or changes against origin/main, unless the caller named tests.
+if (( verify )) && (( ! has_only )); then
+  picked="$("${support[@]}" changed-tests --base origin/main)" || { echo "error: could not work out the changed tests" >&2; exit 65; }
+  if [[ -z "$picked" ]]; then
+    echo "==> --verify: this branch adds or changes no test methods; nothing to verify"
+    exit 0
+  fi
+  picked_tests=(${(f)picked})
+  for t in "${picked_tests[@]}"; do args+=("-only-testing:Aere BrowserE2ETests/$t"); done
+  has_only=1
+  echo "==> --verify: ${#picked_tests} changed test methods against origin/main"
+  (( ${#picked_tests} > 30 )) && echo "    note: that many tests may not finish $verify runs inside the 20-minute cap; name fewer with -only-testing" >&2
 fi
 (( has_only )) || args+=("-only-testing:Aere BrowserE2ETests")
 
@@ -186,7 +251,7 @@ done
 echo $$ > "$lock/pid"
 # INT/TERM must end the script: a zsh trap without `exit` runs and then carries on, which would start the next
 # xcodebuild pass after the lock was already released.
-trap 'rm -rf "$lock"' EXIT
+trap 'rm -rf "$lock"' EXIT     # replaced below once the run's helpers exist
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
@@ -195,6 +260,7 @@ for other in /tmp/aere-e2e-slot-*.lock(N); do
   p="$(cat "$other/pid" 2>/dev/null || true)"
   [[ -n "$p" ]] && kill -0 "$p" 2>/dev/null && (( busy++ ))
 done
+others=$(( busy > 0 ? busy - 1 : 0 ))     # busy counts this run's own lock too
 (( busy > 3 )) && echo "warning: $busy E2E runs at once; more than 2–3 slows every run and invites timeouts" >&2
 
 # AI is on-device only: refuse to test a tree that names Apple's server-side model, `fm` or a model provider.
@@ -248,50 +314,66 @@ echo "==> E2E slot '$name': bundle id $bundle_id, derived data $dd"
 echo "    tests: ${(j: :)${(@M)args:#-only-testing*}}"
 echo "    log: $log"
 
-# --workers: tests that need the pointer, the key window or full screen to themselves (tools/e2e-solo.txt) are
-# skipped in the parallel pass and run afterwards on one worker, on the same build.
+# Who runs where. The caller's selection (-only-testing / -skip-testing values) decides which entries of
+# tools/e2e-expectations.txt matter for this run.
+only_values=()
+skip_values=()
+passthrough=()     # the caller's arguments without their test selection, for the solo and retry passes
+next=""
+for a in "${args[@]}"; do
+  if [[ -n "$next" ]]; then
+    [[ "$next" == only ]] && only_values+=("$a") || { skip_values+=("$a"); passthrough+=("$a"); }
+    next=""; continue
+  fi
+  case "$a" in
+    -only-testing) next=only ;;
+    -only-testing:*) only_values+=("${a#-only-testing:}") ;;
+    -skip-testing) next=skip; passthrough+=("$a") ;;
+    -skip-testing:*) skip_values+=("${a#-skip-testing:}"); passthrough+=("$a") ;;
+    *) passthrough+=("$a") ;;
+  esac
+done
+covered() {   # covered <full test id> <selector values...>: is the test inside any of the selectors?
+  local full="$1"; shift
+  local v
+  for v in "$@"; do [[ "$full" == "$v" || "$full" == "$v/"* ]] && return 0; done
+  return 1
+}
+named_exactly() {   # named_exactly <id>: did the caller pick exactly this test (or class) by name?
+  local v
+  for v in "${only_values[@]}"; do [[ "$v" == "Aere BrowserE2ETests/$1" ]] && return 0; done
+  return 1
+}
+expectation_ids() { "${support[@]}" expectations list "$@" || { echo "error: tools/e2e-expectations.txt" >&2; exit 65; }; }
+
+# [quarantined] and [nightly] tests are skipped unless asked for (or named exactly with -only-testing).
+held=()
+held_sections=()
+(( include_quarantined )) || held_sections+=(quarantined)
+(( nightly )) || held_sections+=(nightly)
+if (( ${#held_sections} )); then
+  for id in ${(f)"$(expectation_ids "${held_sections[@]}")"}; do
+    [[ -z "$id" ]] && continue
+    full="Aere BrowserE2ETests/$id"
+    covered "$full" "${only_values[@]}" || continue
+    covered "$full" "${skip_values[@]}" && continue
+    named_exactly "$id" && continue
+    held+=("$id")
+    args+=("-skip-testing:$full"); passthrough+=("-skip-testing:$full")
+  done
+  (( ${#held} )) && echo "    held back (tools/e2e-expectations.txt [${(j:/:)held_sections}]): ${#held} — ${(j:, :)held}"
+fi
+
+# --workers: tests that need the pointer, the key window or full screen to themselves ([solo] in
+# tools/e2e-expectations.txt) are skipped in the parallel pass and run afterwards on one worker, on the same build.
 solo=()
-passthrough=()     # the caller's arguments without their test selection, for the solo pass
-if (( workers > 1 )); then
-  only_values=()
-  skip_values=()
-  next=""
-  for a in "${args[@]}"; do
-    if [[ -n "$next" ]]; then
-      [[ "$next" == only ]] && only_values+=("$a") || skip_values+=("$a")
-      next=""; continue
-    fi
-    case "$a" in
-      -only-testing) next=only ;;
-      -only-testing:*) only_values+=("${a#-only-testing:}") ;;
-      -skip-testing) next=skip ;;
-      -skip-testing:*) skip_values+=("${a#-skip-testing:}") ;;
-    esac
-  done
-  # Everything but -only-testing (with its value) goes to the solo pass too: the caller's -skip-testing,
-  # retries, timeouts, settings.
-  next=""
-  for a in "${args[@]}"; do
-    if [[ "$next" == only ]]; then next=""; continue; fi
-    if [[ "$next" == skip ]]; then passthrough+=("$a"); next=""; continue; fi
-    case "$a" in
-      -only-testing) next=only ;;
-      -only-testing:*) ;;
-      -skip-testing) next=skip; passthrough+=("$a") ;;
-      *) passthrough+=("$a") ;;
-    esac
-  done
-  covered() {   # covered <full test id> <selector values...>: is the test inside any of the selectors?
-    local full="$1"; shift
-    local v
-    for v in "$@"; do [[ "$full" == "$v" || "$full" == "$v/"* ]] && return 0; done
-    return 1
-  }
-  for id in ${(f)"$(sed -e 's/#.*//' -e 's/[[:space:]]*$//' "$ROOT/tools/e2e-solo.txt" 2>/dev/null)"}; do
+if (( workers > 1 && ! verify )); then
+  for id in ${(f)"$(expectation_ids solo)"}; do
     [[ -z "$id" ]] && continue
     full="Aere BrowserE2ETests/$id"
     covered "$full" "${only_values[@]}" || continue
     covered "$full" "${skip_values[@]}" && continue     # the caller skipped it
+    (( ${held[(Ie)$id]} )) && continue
     solo+=("$id")
   done
   # A run of nothing but solo tests just runs them, on one pass.
@@ -366,24 +448,162 @@ if (( build_only )); then
   exit 0
 fi
 
-cmd=(xcodebuild test-without-building "${base[@]}" -resultBundlePath "$result" "${args[@]}")
-# The scheme keeps parallel testing off; --workers turns it on for this run only. Classes are the unit XCTest
-# hands out, so a slow class still runs on one worker.
-(( workers > 1 )) && cmd+=(-parallel-testing-enabled YES -parallel-testing-worker-count "$workers"
-                           -maximum-parallel-testing-workers "$workers")
-run_xcodebuild "$log" "${cmd[@]}"
-results=("$result")
+# Preflight: what a failure needs to be read later, and what would make tests fail for reasons of their own.
+# It only looks and reports; the one thing it changes is the pointer's position, and only when no other run is
+# going (tests that use the real pointer fail when it is parked bottom-right, and another run's pointer tests
+# must not be disturbed).
+display="?"
+if (( preflight )); then
+  echo "==> Preflight"
+  display="$(/usr/bin/osascript -l JavaScript -e '
+ObjC.import("AppKit");
+var screens = $.NSScreen.screens, main = $.NSScreen.mainScreen, f = main.frame;
+Math.round(f.size.width) + "x" + Math.round(f.size.height) + " @" + main.backingScaleFactor + "x, " + screens.count + " display(s)"' 2>/dev/null)" || display="?"
+  echo "    display: ${display:-?}"
+  if (( others == 0 )); then
+    # CGWarpMouseCursorPosition moves the pointer without posting an event (no Accessibility needed).
+    if /usr/bin/osascript -l JavaScript -e 'ObjC.import("CoreGraphics"); $.CGWarpMouseCursorPosition({x: 120, y: 120}); "ok"' >/dev/null 2>&1; then
+      echo "    pointer: parked near the top-left of the main display"
+    else
+      echo "    warning: could not park the pointer; tests that use the real pointer can fail if it sits bottom-right" >&2
+    fi
+  else
+    echo "    pointer: left where it is ($others other run(s) going)"
+  fi
+  free_pct="$(sysctl -n kern.memorystatus_level 2>/dev/null)"
+  echo "    memory: ${free_pct:-?}% available, swap ${swap_before:-?} MB used"
+  if [[ -n "$free_pct" ]] && (( free_pct < 20 )); then
+    echo "    warning: only ${free_pct}% of memory is available; expect timeouts (close Simulators or other runs first)" >&2
+  fi
+  sims="$(pgrep -x Simulator | wc -l | tr -d ' ')"
+  booted="$(xcrun simctl list devices booted 2>/dev/null | grep -c '(Booted)')"
+  (( sims > 0 || booted > 0 )) && echo "    warning: Simulator is open ($sims app, $booted booted devices); it costs memory the test hosts need" >&2
+  # Test hosts from runs that are not going any more (another slot's hosts are fine). Reported, never killed.
+  hosts=(${(f)"$(pgrep -f 'Build/Products/Debug/Aere Browser.app/Contents/MacOS/Aere Browser' 2>/dev/null)"})
+  if (( ${#hosts} > 0 && others == 0 )); then
+    echo "    warning: ${#hosts} Aere test host(s) still running with no other run going (pids ${(j:, :)hosts}): left by a dead run?" >&2
+  elif (( ${#hosts} > 0 )); then
+    echo "    test hosts already running: ${#hosts} (from $others other run(s))"
+  fi
+fi
 
-if (( ${#solo} )); then
-  main_rc=$rc
-  solo_result="$dd/Logs/e2e/e2e-$stamp-solo.xcresult"
-  solo_log="$dd/Logs/e2e/e2e-$stamp-solo.log"
-  echo "==> ${#solo} tests that need the pointer or the screen to themselves, on one worker (tools/e2e-solo.txt)"
-  solo_cmd=(xcodebuild test-without-building "${base[@]}" -resultBundlePath "$solo_result" "${passthrough[@]}")
-  for id in "${solo[@]}"; do solo_cmd+=("-only-testing:Aere BrowserE2ETests/$id"); done
-  run_xcodebuild "$solo_log" "${solo_cmd[@]}"
-  (( main_rc != 0 )) && rc=$main_rc
-  results+=("$solo_result")
+# watchdog <seconds> <unique text of the xcodebuild command line>: stops that xcodebuild (as Ctrl-C does, so it
+# ends its test hosts) when time is up, and leaves a flag file behind.
+capped_flag="$dd/Logs/e2e/e2e-$stamp.capped"
+watchdog_pid=""
+start_watchdog() {
+  ( sleep "$1"
+    if pkill -INT -f -- "$2"; then
+      : > "$capped_flag"
+      sleep 30
+      pkill -KILL -f -- "$2"
+    fi ) &!
+  watchdog_pid=$!
+}
+stop_watchdog() { [[ -n "$watchdog_pid" ]] && kill "$watchdog_pid" 2>/dev/null; watchdog_pid=""; }
+
+load_pids=()
+stop_load() { (( ${#load_pids} )) && kill "${load_pids[@]}" 2>/dev/null; load_pids=(); }
+trap 'stop_load; stop_watchdog; rm -rf "$lock"' EXIT
+
+results=()
+retry_results=()
+verdict_rc=-1
+if (( verify )); then
+  # --verify: N runs in one host, stopping at the first failure, then 3 more while the CPU is busy. 20 min in all.
+  cap=$(( 20 * 60 ))
+  started=$SECONDS
+  echo "==> --verify: $verify runs in one host (-test-iterations $verify -run-tests-until-failure)"
+  cmd=(xcodebuild test-without-building "${base[@]}" -resultBundlePath "$result" "${args[@]}"
+       -test-iterations "$verify" -run-tests-until-failure)
+  start_watchdog "$cap" "$result"
+  run_xcodebuild "$log" "${cmd[@]}"
+  stop_watchdog
+  results+=("$result")
+  if (( rc == 0 )) && [[ ! -e "$capped_flag" ]]; then
+    load_result="$dd/Logs/e2e/e2e-$stamp-load.xcresult"
+    load_log="$dd/Logs/e2e/e2e-$stamp-load.log"
+    cores="$(sysctl -n hw.ncpu 2>/dev/null || echo 8)"
+    n=$(( cores / 2 )); (( n < 1 )) && n=1
+    echo "==> --verify: 3 more runs while $n busy loops load the CPU"
+    for i in {1..$n}; do nice -n 10 /usr/bin/yes >/dev/null & load_pids+=($!); done
+    left=$(( cap - (SECONDS - started) )); (( left < 60 )) && left=60
+    start_watchdog "$left" "$load_result"
+    run_xcodebuild "$load_log" xcodebuild test-without-building "${base[@]}" -resultBundlePath "$load_result" "${args[@]}" \
+      -test-iterations 3 -run-tests-until-failure
+    stop_watchdog
+    stop_load
+    results+=("$load_result")
+  fi
+  if [[ -e "$capped_flag" ]]; then
+    echo "==> --verify stopped at the 20-minute cap"
+    failures="$("${support[@]}" failures "${results[@]}")"
+    if [[ -z "$failures" ]]; then
+      echo "    no failure before the cap: counted as passed (run fewer tests or a lower count for a full gate)"
+      rc=0
+    else
+      rc=1
+    fi
+  fi
+else
+  cmd=(xcodebuild test-without-building "${base[@]}" -resultBundlePath "$result" "${args[@]}")
+  # The scheme keeps parallel testing off; --workers turns it on for this run only. Classes are the unit XCTest
+  # hands out, so a slow class still runs on one worker.
+  (( workers > 1 )) && cmd+=(-parallel-testing-enabled YES -parallel-testing-worker-count "$workers"
+                             -maximum-parallel-testing-workers "$workers")
+  run_xcodebuild "$log" "${cmd[@]}"
+  first_rc=$rc
+  results=("$result")
+
+  if (( ${#solo} )); then
+    solo_result="$dd/Logs/e2e/e2e-$stamp-solo.xcresult"
+    solo_log="$dd/Logs/e2e/e2e-$stamp-solo.log"
+    echo "==> ${#solo} tests that need the pointer or the screen to themselves, on one worker ([solo] in tools/e2e-expectations.txt)"
+    solo_cmd=(xcodebuild test-without-building "${base[@]}" -resultBundlePath "$solo_result" "${passthrough[@]}")
+    for id in "${solo[@]}"; do solo_cmd+=("-only-testing:Aere BrowserE2ETests/$id"); done
+    run_xcodebuild "$solo_log" "${solo_cmd[@]}"
+    (( first_rc == 0 )) && first_rc=$rc
+    results+=("$solo_result")
+  fi
+  rc=$first_rc
+
+  # Retry each failure once, alone: one worker, after everything else, on the same build. More than
+  # $retry_cap failures is a real break, not flakes, so those aren't retried.
+  retry_cap=25
+  failed_ids=()
+  if (( rc != 0 )); then
+    failed_ids=(${(fu)"$("${support[@]}" failures "${results[@]}" | cut -f1)"})
+  fi
+  if (( ${#failed_ids} && ! strict )); then
+    if (( ${#failed_ids} > retry_cap )); then
+      echo "==> ${#failed_ids} tests failed: more than $retry_cap, so not retried (that is a break, not flakes)"
+    else
+      retry_result="$dd/Logs/e2e/e2e-$stamp-retry.xcresult"
+      retry_log="$dd/Logs/e2e/e2e-$stamp-retry.log"
+      echo "==> Retrying ${#failed_ids} failed test(s) once, alone"
+      retry_cmd=(xcodebuild test-without-building "${base[@]}" -resultBundlePath "$retry_result" "${passthrough[@]}")
+      for id in "${failed_ids[@]}"; do retry_cmd+=("-only-testing:Aere BrowserE2ETests/$id"); done
+      run_xcodebuild "$retry_log" "${retry_cmd[@]}"
+      retry_results=("$retry_result")
+    fi
+  fi
+  if (( ${#failed_ids} )) || (( rc == 0 )); then
+    commit="$(git rev-parse --short HEAD 2>/dev/null)"
+    branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null)"
+    verdict_args=(verdict --main "${results[@]}" --log "$flake_log" --commit "${commit:-?}" --branch "${branch:-?}"
+                  --slot "${slot:-default}" --workers "$workers")
+    (( ${#retry_results} )) && verdict_args+=(--retry "${retry_results[@]}")
+    (( strict )) && verdict_args+=(--no-retry)
+    verdict_out="$("${support[@]}" "${verdict_args[@]}")"
+    verdict_rc=$?
+  fi
+  # A run whose failures all passed alone is green: flaky, not broken. Anything the verdict couldn't read
+  # (no result, a build or launch error with no failed test) keeps xcodebuild's status.
+  if (( rc != 0 && ${#failed_ids} > 0 && verdict_rc == 0 )); then
+    rc=0
+  elif (( rc == 0 && verdict_rc == 1 )); then
+    rc=1
+  fi
 fi
 
 elapsed=$SECONDS
@@ -460,6 +680,28 @@ for t, n in sorted(tests, reverse=True)[:10]:
 else
   echo "    no result bundle (xcodebuild stopped before testing; see ${result%.xcresult}.log)"
 fi
+done
+
+if (( ${#retry_results} )) && [[ -d "${retry_results[1]}" ]]; then
+  echo "    retry pass: ${retry_results[1]}"
+fi
+[[ -n "${verdict_out:-}" ]] && echo "$verdict_out"
+
+# Failure evidence: each failing test attaches a screenshot of the app's windows and their view tree (the
+# record(_:) override in AereE2ETestCase). Export them next to the result so they open without Xcode.
+evidence="$dd/Logs/e2e/e2e-$stamp-failures"
+for result in "${results[@]}" "${retry_results[@]}"; do
+  [[ -d "$result" ]] || continue
+  "${support[@]}" failures "$result" | grep -q . || continue
+  out="$evidence/${result:t:r}"
+  mkdir -p "$out"
+  if xcrun xcresulttool export attachments --path "$result" --output-path "$out" --only-failures >/dev/null 2>&1; then
+    count=$(find "$out" -type f ! -name manifest.json | wc -l | tr -d ' ')
+    echo "    failure evidence: $out ($count files: window screenshots, view trees)"
+  else
+    rmdir "$out" 2>/dev/null
+    echo "    failure evidence: in the result bundle's attachments (open ${result:t} in Xcode)"
+  fi
 done
 
 # cfprefsd writes a test session's emptied defaults suite back as an empty plist after the session deleted it
