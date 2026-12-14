@@ -8,7 +8,8 @@ Run with /usr/bin/python3 -I (no third-party modules). Subcommands:
                                      ultrawide), one per line
   failures <xcresult>...             print the failed tests of result bundles: "<id>\t<seconds>\t<first message line>"
   verdict ...                        combine the main / solo / retry passes into passed, flaky and failed, append
-                                     them to the flake log and print the summary (see `verdict --help`)
+                                     them to the flake log and print the summary. Exit 0 clean (or only known
+                                     flaky), 1 failed, 2 a result bundle unreadable (a failure), 3 only NEW flaky
   flake-report [--days N] [--log P]  top offenders in the flake log
   changed-tests [--base REF]         the test methods the branch adds or changes against REF (default origin/main),
                                      committed or not, as <Class>/<testMethod>
@@ -345,12 +346,19 @@ def append_log(path, rows):
             f.write("\t".join(str(row.get(k, "")).replace("\t", " ").replace("\n", " ") for k in LOG_FIELDS) + "\n")
 
 
+# Verdict exit codes (tools/e2e.sh maps them to its own exit status).
+VERDICT_OK, VERDICT_FAILED, VERDICT_UNREADABLE, VERDICT_NEW_FLAKY = 0, 1, 2, 3
+
+
 def cmd_verdict(args):
+    """0: nothing failed, or every failure passed alone and is listed under [flaky]. 1: a test failed again alone (or
+    wasn't retried), or something failed outside a test. 2: a result bundle (main or solo) couldn't be read: the run
+    can't be trusted, a failure. 3: the only problem is NEW flaky tests (failed, passed alone, not listed)."""
     outside = []
     main, main_ok = load_cases(args.main, outside)
-    if not main_ok or not main:
-        print("    (could not read the test results; the exit status is xcodebuild's)")
-        return 2
+    if not main:
+        print("    (could not read the test results; the run counts as failed)")
+        return VERDICT_UNREADABLE
     failed_first = {i: c for i, c in main.items() if c[0] == "Failed"}
     retry, retry_ok = load_cases(args.retry) if args.retry else ({}, True)
     known_flaky = set()
@@ -387,11 +395,16 @@ def cmd_verdict(args):
         except OSError as e:
             print("    (could not write the flake log {}: {})".format(args.log, e))
 
-    print("==> Verdict: {} passed, {} flaky, {} failed, {} skipped{}".format(
-        passed, len(flaky), len(failed), skipped, ", {} failure(s) outside a test".format(len(outside)) if outside else ""))
+    new_flaky = [ident for ident in flaky if not is_known(ident)]
+    print("==> Verdict: {} passed, {} flaky ({} new), {} failed, {} skipped{}".format(
+        passed, len(flaky), len(new_flaky), len(failed), skipped,
+        ", {} failure(s) outside a test".format(len(outside)) if outside else ""))
     for ident in flaky:
-        tag = "known flaky (tools/e2e-expectations.txt)" if is_known(ident) else "NEW flaky: failed, then passed alone"
-        print("    FLAKY {}  [{}]".format(ident, tag))
+        if is_known(ident):
+            print("    FLAKY {}  [known flaky (tools/e2e-expectations.txt)]".format(ident))
+        else:
+            # (Review C2) Fails the run: an order-dependent regression looks exactly like this.
+            print("    NEW FLAKY {}  [failed in the run, passed alone, not listed under [flaky]: fails the run]".format(ident))
         print("          first failure: {}".format(failed_first[ident][2][:200]))
     for ident in failed:
         why = "failed again alone" if ident in retry else ("not retried" if args.no_retry or not args.retry else "failed; no retry result")
@@ -402,9 +415,18 @@ def cmd_verdict(args):
         print("          {}".format(message[:200]))
     if args.retry and not retry_ok:
         print("    (the retry pass left no readable result; its failures count as failed)")
+    if not main_ok:
+        print("    (a result bundle of the run (main or solo pass) could not be read: its tests may not have run;"
+              " the run counts as failed)")
     if rows and args.log:
         print("    flake log: {} (tools/e2e.sh --flake-report)".format(args.log))
-    return 1 if failed or outside else 0
+    if failed or outside:
+        return VERDICT_FAILED
+    if not main_ok:
+        return VERDICT_UNREADABLE
+    if new_flaky:
+        return VERDICT_NEW_FLAKY
+    return VERDICT_OK
 
 
 def read_log(path):

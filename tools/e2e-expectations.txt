@@ -6,7 +6,8 @@
 # [solo]         needs the pointer, the key window or the screen to itself: skipped in a --workers pass and run
 #                afterwards on one worker (same build)
 # [flaky]        known intermittent: still runs; when it fails and then passes on the retry it is reported as
-#                "known flaky" instead of "NEW flaky". Fix these; don't park them here forever (give an expiry).
+#                "known flaky" instead of "NEW flaky" (a NEW flaky test fails the run: tools/e2e.sh exits 3).
+#                Fix these; don't park them here forever (give an expiry).
 #                A test that turns flaky within 7 days of landing gets its change fixed or reverted, not listed here.
 # [slow]         longer than ~60 s alone; for splitting and balancing the workers (informational for now)
 # [quarantined]  skipped in every run unless --include-quarantined or named exactly with -only-testing; MUST have an
