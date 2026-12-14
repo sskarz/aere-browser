@@ -154,6 +154,9 @@ final class CaptureOverlayView: ScribbleDrawnView {
     static func quietToolTips(in root: NSView, _ quiet: Bool) {
         if quiet {
             func walk(_ view: NSView) {
+                // A hidden view shows no tooltip, and one taken off and given back while hidden never came back once it
+                // showed again (the dev-mode toolbar under a Sketchbook): hidden views are left alone.
+                guard !view.isHidden else { return }
                 if let tip = view.toolTip, !tip.isEmpty, !(view is CaptureOverlayView) {
                     quietedToolTips.setObject(tip as NSString, forKey: view)
                     view.toolTip = nil
