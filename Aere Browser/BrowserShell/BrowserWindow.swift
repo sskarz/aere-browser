@@ -53,10 +53,11 @@ enum BrowserShortcut: Hashable {
     case selectSpace(Int)
 
     /// (Easel canvas round) Shortcuts that act on the page of the selected tab. While an Easel is selected they do
-    /// nothing (quietly) and their menu items are disabled.
+    /// nothing (quietly) and their menu items are disabled. (2026-12-14) ⇧⌘2 isn't one: it captures any part of the
+    /// window, page or not (the agent chat, a Sketchbook, a note).
     var actsOnSelectedPage: Bool {
         switch self {
-        case .reload, .stop, .back, .forward, .find, .findNext, .findPrevious, .toggleInspector, .reader, .print, .savePageAs, .copyURL, .captureRegion, .summarisePage, .addSplitPane, .removeSplitPane, .duplicateTab: true
+        case .reload, .stop, .back, .forward, .find, .findNext, .findPrevious, .toggleInspector, .reader, .print, .savePageAs, .copyURL, .summarisePage, .addSplitPane, .removeSplitPane, .duplicateTab: true
         default: false
         }
     }

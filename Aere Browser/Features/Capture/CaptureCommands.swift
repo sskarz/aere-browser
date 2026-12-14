@@ -5,9 +5,10 @@
 //  (M14 Capture) Capture Region (⇧⌘2, File ▸ Capture Region, the Command Bar), Capture Whole Page, and the two
 //  commands that send a region straight to a destination (the clipboard, an Easel).
 //
-//  The page in front is an open Peek's, else the focused tab's (the focused pane of a Split View); with an Easel or a
-//  note selected there is no page and every capture command is quiet (the `hasNoPageSelected` rule, shared with the
-//  other page commands).
+//  The page in front is an open Peek's, else the focused tab's (the focused pane of a Split View). (2026-12-14) Capture
+//  Region works everywhere in the window: with no page to capture (the agent chat, a Sketchbook, a note, the start
+//  page, a page that can't be captured) the picker still comes up, and everything under it is a part of the window
+//  (pictures of the window as it is on screen). Capture Whole Page still needs a page.
 //
 //  A capture's life: pick (region only: `CaptureOverlayView`) → render (`WebKitTab.captureRegion` / `capturePage`, off
 //  the main actor for encoding) → keep (normal windows only: `CaptureStore`, for the Library) → deliver: the result
@@ -50,6 +51,13 @@ struct CapturedPicture {
     var record: CaptureRecord?
 }
 
+/// What a window shows in front (a picker over the window alone goes when it changes).
+struct CaptureFront: Equatable {
+    var item: UUID?
+    var agentChat: Bool
+    var peek: ObjectIdentifier?
+}
+
 /// What the last capture request of a window came to (tests wait on `capture.finishedCount`).
 enum CaptureOutcome: Equatable {
     case cancelled
@@ -73,6 +81,9 @@ final class CaptureState {
     var destination = CaptureDestination.card
     /// The tab the picker is over, and the mark made in its document when the picker opened.
     weak var tab: WebKitTab?
+    /// The picker is over the window alone (no page in front to pick from), and what was in front when it opened.
+    var isPageless = false
+    var pagelessFront: CaptureFront?
     var markTask: Task<String?, Never>?
     /// The picture the card shows, or the last one delivered.
     var picture: CapturedPicture?
@@ -150,22 +161,27 @@ extension BrowserWindowController {
             _ = cancelCapture()
             return
         }
-        guard let tab = beginCapture(destination: destination) else { return }
-        guard captureTargetRect(of: tab) != nil else {
-            finishCapture(.refused(.noPage))
-            return
-        }
+        guard beginRegionCapture(destination: destination) else { return }
+        // The page in front, if there is one that can be captured; otherwise the picker is over the window alone.
+        let tab = regionCaptureTab
         capture.tab = tab
+        capture.isPageless = tab == nil
+        capture.pagelessFront = tab == nil ? whatIsInFront : nil
         capture.destination = destination
         capture.pickCount += 1
-        capture.markTask = Task { await tab.beginCaptureMark() }
+        capture.markTask = tab.map { tab in Task { await tab.beginCaptureMark() } }
         capture.previousResponder = window?.firstResponder
         let overlay = CaptureOverlayView(frame: rootView.bounds)
-        overlay.target = { [weak self, weak tab] in tab.flatMap { self?.captureTargetRect(of: $0) } }
+        if let tab {
+            overlay.target = { [weak self, weak tab] in tab.flatMap { self?.captureTargetRect(of: $0) } }
+            overlay.findParts = { [weak tab] point in await tab?.captureSnapChain(at: point) ?? .empty }
+        } else {
+            overlay.pageless = true
+            overlay.target = { [weak overlay] in overlay?.bounds }
+        }
         overlay.onComplete = { [weak self] rect in self?.completeRegion(rect) }
         overlay.onSnapComplete = { [weak self] snap in self?.completeSnap(snap) }
         overlay.onWindowComplete = { [weak self] rect in self?.completeWindowArea(rect) }
-        overlay.findParts = { [weak tab] point in await tab?.captureSnapChain(at: point) ?? .empty }
         overlay.findWindowParts = { [weak self, weak overlay] point in
             guard let self, let overlay else { return [] }
             return CaptureWindowParts.parts(at: self.rootView.convert(point, from: overlay), in: self.rootView, skipping: overlay)
@@ -262,11 +278,49 @@ extension BrowserWindowController {
     /// front goes.
     func cancelCaptureIfTargetChanged() {
         guard capture.overlay != nil else { return }
-        if let tab = capture.tab, tab === captureTab, captureTargetRect(of: tab) != nil { return }
+        if capture.isPageless {
+            // Over the window alone: it stays while the same thing is in front (another tab, the chat leaving, a Peek:
+            // the picker goes, as it does over a page).
+            if whatIsInFront == capture.pagelessFront { return }
+        } else if let tab = capture.tab, regionCaptureTab === tab {
+            return
+        }
         _ = cancelCapture()
     }
 
     // MARK: Start
+
+    /// What the window shows in front: the selected item, the agent chat over it, a Peek.
+    private var whatIsInFront: CaptureFront {
+        CaptureFront(item: selectedItemID, agentChat: isShowingAgentChat, peek: peek.map { ObjectIdentifier($0) })
+    }
+
+    /// The page a region capture picks from: the page in front when it is shown and can be captured, else nil (the
+    /// agent chat over it, a Sketchbook, a note, the start page, a crashed page): the picker is then over the window.
+    private var regionCaptureTab: WebKitTab? {
+        guard !hasNoPageSelected, let tab = captureTab, tab.captureProblem == nil,
+              let webView = tab.webView, !webView.isHiddenOrHasHiddenAncestor, captureTargetRect(of: tab) != nil else { return nil }
+        return tab
+    }
+
+    /// The rules for a region capture, which needs no page: none while another runs, none to a Sketchbook from a
+    /// private window, none in a locked private window. Otherwise marks the request as running.
+    private func beginRegionCapture(destination: CaptureDestination) -> Bool {
+        if privateLock.isLocked { return false }
+        if capture.isRunning {
+            AereSound.beep()
+            return false
+        }
+        if destination == .easel, isIncognito {
+            AereSound.beep()
+            finishCapture(.refused(.failed("Private windows have no Sketchbooks.")))
+            return false
+        }
+        dismissCaptureCard()
+        if peek == nil { dismissOverlay() }
+        capture.isRunning = true
+        return true
+    }
 
     /// The tab to capture, after the rules: no capture while another runs, none of an Easel or note, none to an Easel
     /// from incognito, none of a page that can't be captured. Otherwise marks the request as running.
@@ -302,7 +356,7 @@ extension BrowserWindowController {
     // MARK: Picking
 
     private func completeRegion(_ rect: CGRect) {
-        guard let overlay = capture.overlay, let tab = capture.tab else { return }
+        guard let overlay = capture.overlay, let tab = capture.tab, !capture.isPageless else { return }
         endCapturePicker(overlay)
         let markTask = capture.markTask
         capture.renderTask = Task { @MainActor [weak self] in
@@ -318,7 +372,7 @@ extension BrowserWindowController {
 
     /// A part of the page was picked: fitted to its edges, whole even where it runs past the screen.
     private func completeSnap(_ snap: CaptureSnap) {
-        guard let overlay = capture.overlay, let tab = capture.tab else { return }
+        guard let overlay = capture.overlay, let tab = capture.tab, !capture.isPageless else { return }
         endCapturePicker(overlay)
         let markTask = capture.markTask
         capture.renderTask = Task { @MainActor [weak self] in
@@ -335,7 +389,8 @@ extension BrowserWindowController {
     /// A part of the window (or a drag reaching past the page) was picked: the window as it is on screen, chrome and
     /// pages together (`rect` in the root view's coordinates).
     private func completeWindowArea(_ rect: CGRect) {
-        guard let overlay = capture.overlay, let tab = capture.tab else { return }
+        guard let overlay = capture.overlay else { return }
+        let tab = capture.tab
         // The window's views stay unlit (no hover highlight in the picture) until it is drawn.
         overlay.holdsHover = true
         endCapturePicker(overlay)
@@ -403,9 +458,9 @@ extension BrowserWindowController {
 
     /// A picture was made: kept for the Library, then shown on the card or sent where the command said.
     /// `ofWindow`: a picture of the window (its chrome, maybe several pages), kept without the page's address.
-    private func deliver(_ rendered: RenderedCapture, kind: CaptureKind, tab: WebKitTab, cutNote: String?, ofWindow: Bool = false) {
-        let source = ofWindow ? nil : tab.state.url.map(URLCopier.shareable).map(CaptureStore.bounded)
-        let title = ofWindow ? "Aere window" : PageText.singleLine(tab.state.displayTitle)
+    private func deliver(_ rendered: RenderedCapture, kind: CaptureKind, tab: WebKitTab?, cutNote: String?, ofWindow: Bool = false) {
+        let source = ofWindow ? nil : tab?.state.url.map(URLCopier.shareable).map(CaptureStore.bounded)
+        let title = ofWindow || tab == nil ? "Aere window" : PageText.singleLine(tab?.state.displayTitle ?? "")
         var picture = CapturedPicture(rendered: rendered, kind: kind, sourceURL: source, title: title, cutNote: cutNote)
         // Normal windows keep it for the Library; incognito keeps nothing.
         if !isIncognito, let store = workspace.captures {

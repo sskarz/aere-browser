@@ -1556,18 +1556,17 @@ struct BrowserCommands: Commands {
                 .disabled(!PageMenuModel.shared.pageActionsEnabled)
         }
         // (M14 Capture) File ▸ Capture Region (⇧⌘2, rebindable), Capture Whole Page, and a region straight to the
-        // clipboard or an Easel (no Easels in incognito windows).
+        // clipboard or an Easel (no Easels in incognito windows). (2026-12-14) A region can be captured anywhere in
+        // the window, page or not; only Capture Whole Page needs a page.
         CommandGroup(after: .printItem) {
             Divider()
             Button("Capture Region") { perform(.captureRegion) }
                 .keyboardShortcut(key(.captureRegion))
-                .disabled(!PageMenuModel.shared.pageActionsEnabled)
             Button("Capture Whole Page") { AereAppController.shared.currentBrowser?.run(.captureWholePage) }
                 .disabled(!PageMenuModel.shared.pageActionsEnabled)
             Button("Capture Region to Clipboard") { AereAppController.shared.currentBrowser?.run(.captureToClipboard) }
-                .disabled(!PageMenuModel.shared.pageActionsEnabled)
             Button("Capture Region to Sketchbook") { AereAppController.shared.currentBrowser?.run(.captureToEasel) }
-                .disabled(!PageMenuModel.shared.pageActionsEnabled || NotesMenuModel.shared.isIncognito)
+                .disabled(NotesMenuModel.shared.isIncognito)
         }
         // (M13b) Edit ▸ Copy URL (a key Little Arc window copies its own page).
         CommandGroup(after: .pasteboard) {

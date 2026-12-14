@@ -512,9 +512,10 @@ enum AppCommand: String, CaseIterable, Equatable {
                                                .splitStacked, .splitGrid, .duplicateTab, .developerMode, .darkAppearance]
 
     /// (Easel canvas round) Commands that act on the page of the selected tab: with an Easel or a note (M14) selected
-    /// they are not offered, and running one does nothing.
+    /// they are not offered, and running one does nothing. (2026-12-14) Capturing a region isn't one: it works
+    /// everywhere in the window (`captureRegionCommands`).
     static let selectedPageCommands: [AppCommand] = [.clipToEasel, .boosts, .printPage, .exportPDF, .savePageAs, .translatePage, .copyURL, .summarisePage,
-                                                    .captureRegion, .captureWholePage, .captureToClipboard, .captureToEasel,
+                                                    .captureWholePage,
                                                     .backToPinnedURL, .muteTab, .splitSideBySide, .splitStacked, .splitGrid, .duplicateTab, .developerMode, .darkAppearance,
                                                     .addToDock, .listenToPage, .addToReadingList, .showHighlights, .highlightSelection]
 

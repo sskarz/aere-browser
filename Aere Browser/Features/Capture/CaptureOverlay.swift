@@ -39,8 +39,12 @@ final class CaptureOverlayView: ScribbleDrawnView {
     /// The hint at the bottom of the page.
     static let hint = "Click to capture the outlined part  ·  Drag to pick any area  ·  ↑ ↓ bigger or smaller, up to the whole window"
 
-    /// The page's rectangle in this view's coordinates (nil: the page went away; the overlay cancels itself).
+    /// The page's rectangle in this view's coordinates (nil: the page went away; the overlay cancels itself). With no
+    /// page (`pageless`) it is the whole window.
     var target: () -> NSRect? = { nil }
+    /// No page in front (the agent chat, a Sketchbook, a note, the start page): everything under the veil is a part of
+    /// the window, and every pick and drag is of the window as it is on screen.
+    var pageless = false
     /// A drag finished: the rectangle in web view points.
     var onComplete: ((CGRect) -> Void)?
     /// A part of the page was picked (a click, Return or Space on an outlined part).
@@ -174,6 +178,9 @@ final class CaptureOverlayView: ScribbleDrawnView {
 
     private var targetRect: NSRect { target() ?? .zero }
 
+    /// Whether `point` (this view's coordinates) is over the page in front (never without one).
+    private func isOverPage(_ point: NSPoint) -> Bool { !pageless && targetRect.contains(point) }
+
     /// The outline in this view's coordinates.
     private var shownRectInView: NSRect? {
         shownRect.map { $0.offsetBy(dx: targetRect.minX, dy: targetRect.minY) }
@@ -219,7 +226,7 @@ final class CaptureOverlayView: ScribbleDrawnView {
             return
         }
         pointer = relative(point)
-        if targetRect.contains(point) {
+        if isOverPage(point) {
             query(relative(point))
         } else {
             // The window's own parts are measured at once (no page to ask).
@@ -246,7 +253,7 @@ final class CaptureOverlayView: ScribbleDrawnView {
             guard !parts.contains(where: { Self.sameBox($0.frame, frame) }) else { continue }
             parts.append(CaptureSnap(frame: frame, visible: frame, scroll: .zero, isPinned: true, label: part.label, isWindow: true))
         }
-        let overPage = targetRect.contains(viewPoint)
+        let overPage = isOverPage(viewPoint)
         return CaptureSnapChain(parts: parts, startsBare: overPage && page.parts.isEmpty && !parts.isEmpty)
     }
 
@@ -412,7 +419,7 @@ final class CaptureOverlayView: ScribbleDrawnView {
         let picked = selection.integral
         // A drag that starts in the page stays the page's (overshooting its edge is clamped to it, as always); one that
         // starts on the window's own parts is the window's.
-        if let anchor, page.contains(anchor) {
+        if let anchor, !pageless, page.contains(anchor) {
             onComplete?(picked.intersection(page))
         } else {
             // Past the page: the window as it is, chrome and all.
@@ -440,7 +447,7 @@ final class CaptureOverlayView: ScribbleDrawnView {
             return
         }
         let origin = targetRect.origin
-        if !targetRect.contains(NSPoint(x: point.x + origin.x, y: point.y + origin.y)) {
+        if !isOverPage(NSPoint(x: point.x + origin.x, y: point.y + origin.y)) {
             // The window's own parts: measured now.
             dropQueries()
             setChain(windowChain(at: point, page: .empty), at: point)

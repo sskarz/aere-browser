@@ -330,7 +330,8 @@ final class CaptureE2ETests: AereE2ETestCase {
     func testWhichPageIsCapturedAPeekTheFocusedSplitPaneAndNothingOnAnEaselOrNote() async throws {
         try await scenario("CaptureDestinationsE2ETests.testCaptureInsideAPeekIsOfThePeekedPageAndLeavesThePeekOpen") { self.resetHooks(); try self.resetOutputFolder(); try await self.partCaptureInsideAPeekIsOfThePeekedPageAndLeavesThePeekOpen() }
         try await scenario("CaptureDestinationsE2ETests.testCaptureInASplitViewIsOfTheFocusedPane") { self.resetHooks(); try self.resetOutputFolder(); try await self.partCaptureInASplitViewIsOfTheFocusedPane() }
-        try await scenario("CaptureRulesE2ETests.testAnEaselOrANoteHasNothingToCaptureAndAPeekOverItDoes") { self.resetHooks(); try self.resetOutputFolder(); try await self.partAnEaselOrANoteHasNothingToCaptureAndAPeekOverItDoes() }
+        try await scenario("CaptureRulesE2ETests.testAnEaselOrANoteHasNoPageButARegionOfTheWindowCanStillBeCaptured") { self.resetHooks(); try self.resetOutputFolder(); try await self.partAnEaselOrANoteHasNoPageButARegionOfTheWindowCanStillBeCaptured() }
+        try await scenario("CaptureAnywhere.theAgentChatTabIsCapturedAsTheWindowAndTheShortcutWorksFromItsComposer") { self.resetHooks(); try self.resetOutputFolder(); try await self.partTheAgentChatTabIsCapturedAsTheWindow() }
         try await scenario("AdversarialCaptureQAE2ETests.testEveryCaptureRouteIsQuietOnANoteAndAPeekOverItGivesThePageBack") { self.resetHooks(); try self.resetOutputFolder(); try await self.partEveryCaptureRouteIsQuietOnANoteAndAPeekOverItGivesThePageBack() }
     }
 
