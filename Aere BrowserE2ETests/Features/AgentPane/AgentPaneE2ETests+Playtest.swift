@@ -55,20 +55,18 @@ extension AgentPaneE2ETests {
         return copies
     }
 
-    /// ⇧⌘A, "Work in" `project` (its own copy), then a real click on Claude Code; returns the ready chat.
+    /// ⇧⌘A, Claude Code, then "Work in" `project` (its own copy): the new chat starts again there; returns it ready.
     private func playtestOpenCopyChat(project: URL, controller: BrowserWindowController, window: NSWindow) async throws -> AgentPaneChat {
         let panes = controller.agentPaneController
         AgentPaneController.testFolderPanelResult = project
         if !controller.isAgentPaneOpen { XCTAssertTrue(panePressShortcut(in: window)) }
-        let pane = try paneView(controller)
-        _ = await waitUntil(timeout: 3) { pane.chooserButtons.contains { $0.choice.kind == .claude } }
+        try await panePickAgent(.claude, window: window)
         if panes.nextWorkplace.folder != project {
             panes.chooseFolder()
             _ = await waitUntil(timeout: 10) { !panes.workplacePickerIsChecking && panes.nextWorkplace.folder != nil }
         }
         XCTAssertEqual(panes.nextWorkplace.mode, .ownCopy)
-        paneClick(try paneFind("aere.agentPane.agent.claude", in: window), in: window)
-        let ready = await waitUntil(timeout: 20) { panes.chat?.phase == .ready }
+        let ready = await waitUntil(timeout: 20) { panes.chat?.phase == .ready && panes.chat?.workplace.mode == .ownCopy }
         XCTAssertTrue(ready, "\(String(describing: panes.chat?.phase)): \(paneTranscriptText(controller))")
         return try XCTUnwrap(panes.chat)
     }
@@ -109,10 +107,12 @@ extension AgentPaneE2ETests {
         let gone = await waitUntil(timeout: 10) { !FileManager.default.fileExists(atPath: copy.path) }
         XCTAssertTrue(gone, "the unused copy went")
 
-        // "Keep going" reopens the chat with its transcript, in its copy again (not an empty temporary folder).
+        // Recent's top row ("Keep going") reopens the chat with its transcript, in its copy again (not an empty
+        // temporary folder).
         let pane = try paneView(controller)
-        _ = await waitUntil(timeout: 5) { pane.mode == .chooser && !pane.resumeLastButton.isHiddenOrHasHiddenAncestor }
-        paneClick(try paneFind("aere.agentPane.resumeLast", in: window), in: window)
+        _ = await waitUntil(timeout: 5) { pane.recentList.rows.count >= 1 && panes.chat != nil }
+        window.layoutIfNeeded()
+        paneClick(try paneFind("aere.agentPane.recent.0", in: window), in: window)
         let resumed = await waitUntil(timeout: 20) { panes.chat.map { $0 !== first && $0.phase == .ready } ?? false }
         XCTAssertTrue(resumed, "\(String(describing: panes.chat?.phase))")
         let second = try XCTUnwrap(panes.chat)
@@ -131,7 +131,7 @@ extension AgentPaneE2ETests {
         paneClick(try paneFind("aere.agentPane.chatClose", in: window), in: window)
         let goneAgain = await waitUntil(timeout: 10) { !FileManager.default.fileExists(atPath: copy.path) }
         XCTAssertTrue(goneAgain)
-        let choice = try XCTUnwrap(pane.chooserButtons.first { $0.choice.kind == .claude }?.choice)
+        let choice = try XCTUnwrap(panes.readyChoices.first { $0.kind == .claude })
         let third = try XCTUnwrap(panes.startChat(choice, resume: AgentPaneResume(id: sessionID, cwd: copy.path, title: "stream please")))
         let reopened = await waitUntil(timeout: 20) { third.phase == .ready }
         XCTAssertTrue(reopened, "\(third.phase)")
@@ -175,8 +175,9 @@ extension AgentPaneE2ETests {
         defer { _ = try? git(["worktree", "remove", "--force", elsewhere.path], in: project) }
 
         let pane = try paneView(controller)
-        _ = await waitUntil(timeout: 5) { pane.mode == .chooser }
-        let choice = try XCTUnwrap(pane.chooserButtons.first { $0.choice.kind == .claude }?.choice)
+        _ = await waitUntil(timeout: 5) { panes.chat != nil && !panes.readyChoices.isEmpty }
+        _ = pane
+        let choice = try XCTUnwrap(panes.readyChoices.first { $0.kind == .claude })
         let reopened = try XCTUnwrap(panes.startChat(choice, resume: AgentPaneResume(id: sessionID, cwd: copy.path,
                                                                                       title: "stream please")))
         let ready = await waitUntil(timeout: 20) { reopened.phase == .ready }
@@ -208,8 +209,7 @@ extension AgentPaneE2ETests {
         let (controller, window) = try paneWindow()
         XCTAssertTrue(panePressShortcut(in: window))
         let pane = try paneView(controller)
-        _ = await waitUntil(timeout: 3) { pane.chooserButtons.contains { $0.choice.kind == .claude } }
-        paneClick(try paneFind("aere.agentPane.agent.claude", in: window), in: window)
+        try await panePickAgent(.claude, window: window)
         let ready = await waitUntil(timeout: 15) { controller.agentPaneController.chat?.phase == .ready }
         XCTAssertTrue(ready, paneTranscriptText(controller))
         let agentPid = await scratch.awaitPid("agent-1.pid")

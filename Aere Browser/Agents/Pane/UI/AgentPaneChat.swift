@@ -104,8 +104,10 @@ nonisolated struct AgentPaneLastChat: Codable, Equatable, Sendable {
     var sessionID: String
     var cwd: String?
     var title: String?
-    /// (2026-12-13) When it was last saved (the chooser's "2 h ago"); nil in records from before.
+    /// (2026-12-13) When it was last saved ("Yesterday" in the new chat's Recent list); nil in records from before.
     var savedAt: Date?
+    /// (Agents redesign PR 2) The project Space the chat was a thread of (its Recent list is that project's).
+    var spaceID: UUID?
 
     init(kind: AgentPaneAgentKind, sessionID: String, cwd: String?, title: String?) {
         self.kind = kind
@@ -131,11 +133,52 @@ nonisolated struct AgentPaneLastChat: Codable, Equatable, Sendable {
         chat.savedAt = Date()
         guard let data = try? JSONEncoder().encode(chat) else { return }
         AereSettings.shared.defaults.set(data, forKey: defaultsKey)
+        AgentPaneRecentChats.record(chat)
     }
 
     @MainActor
     static func clear() {
         AereSettings.shared.defaults.removeObject(forKey: defaultsKey)
+    }
+}
+
+/// (Agents redesign PR 2) The new chat's "Recent" list: the last few chats that can be reopened (agents that reopen
+/// their sessions), newest first. Kept in Aere's defaults (`aere.agentPane.recentChats`) like the last chat: ids, a
+/// folder path, a one-line title and when, never the transcript. Clicking one reopens it ("Keep going" is the top row).
+enum AgentPaneRecentChats {
+    static let defaultsKey = "aere.agentPane.recentChats"
+    static let maxKept = 12
+
+    @MainActor
+    static func load() -> [AgentPaneLastChat] {
+        guard let data = AereSettings.shared.defaults.data(forKey: defaultsKey), data.count <= 64 * 1024,
+              let list = try? JSONDecoder().decode([AgentPaneLastChat].self, from: data) else { return [] }
+        return Array(list.filter { !$0.sessionID.isEmpty }.prefix(maxKept))
+    }
+
+    /// Puts `chat` first (an older record of the same session goes).
+    @MainActor
+    static func record(_ chat: AgentPaneLastChat) {
+        var list = load().filter { $0.sessionID != chat.sessionID || $0.kind != chat.kind }
+        list.insert(chat, at: 0)
+        save(Array(list.prefix(maxKept)))
+    }
+
+    /// Forgets one session (it couldn't be reopened).
+    @MainActor
+    static func remove(_ sessionID: String) {
+        let list = load()
+        let kept = list.filter { $0.sessionID != sessionID }
+        if kept.count != list.count { save(kept) }
+    }
+
+    @MainActor
+    static func clear() { AereSettings.shared.defaults.removeObject(forKey: defaultsKey) }
+
+    @MainActor
+    private static func save(_ list: [AgentPaneLastChat]) {
+        guard let data = try? JSONEncoder().encode(list) else { return }
+        AereSettings.shared.defaults.set(data, forKey: defaultsKey)
     }
 }
 
@@ -334,6 +377,10 @@ final class AgentPaneChat {
     @discardableResult
     func deliver(_ text: String, from: String?) -> Bool {
         switch phase {
+        case .failed, .closed: break
+        default: ProjectSpaces.numberIfNeeded(self)
+        }
+        switch phase {
         case .failed, .closed: return false
         case .ready, .resting:
             if queuedMessages.isEmpty { return send(text, context: [], contextNames: nil, from: from) }
@@ -383,6 +430,22 @@ final class AgentPaneChat {
     /// waiting to be sent, not a Lead and not a thread the Lead started (it is still starting, its task queued).
     var isDisposableWhenEmpty: Bool {
         entries.isEmpty && !isBusy && queuedMessages.isEmpty && !isLead && !startedByLead
+    }
+
+    /// (Agents redesign PR 2) Nothing was said yet (no message from the person or anyone, no answer): the pane shows the
+    /// new chat box, and the agent chip swaps this chat's agent instead of starting another chat. A start that failed
+    /// (its notice is the only row) counts as nothing said.
+    /// The start failed (or the agent stopped for good).
+    var hasFailed: Bool { if case .failed = phase { true } else { false } }
+
+    var isNewChat: Bool {
+        // (Review) A reopened chat (its replay may still be on its way) is never the new chat box.
+        resume == nil && !isBusy && queuedMessages.isEmpty && !isLead && !startedByLead && !entries.contains { entry in
+            switch entry.kind {
+            case .user, .agent, .activity: true
+            case .notice: false
+            }
+        }
     }
 
     /// Where this chat's waiting message is in line (1 = next), nil when nothing waits.
@@ -443,7 +506,8 @@ final class AgentPaneChat {
                 setStartingNote("making its own copy…")
                 var made: AgentChatWorkplace?
                 do {
-                    made = try await AgentWorktrees.makeCopy(of: project, agent: choice.displayName, at: workplace.remakeCopyAt)
+                    made = try await AgentWorktrees.makeCopy(of: project, agent: choice.displayName, at: workplace.remakeCopyAt,
+                                                            startPoint: workplace.copyStartPoint)
                 } catch where workplace.remakeCopyAt != nil {
                     // (Playtest) A reopened chat's copy that can't be made again: as before, no folder, and it says why.
                     made = nil
@@ -494,6 +558,8 @@ final class AgentPaneChat {
                         dropReplayedEntries()
                         droppedStaleReplay = true
                     } else {
+                        // (Agents redesign PR 2) Reopened from Recent but gone: said once, and gone from Recent too.
+                        if Self.isMissingSession(error) { forgetLastChat(resume.id) }
                         appendEntry(.notice(text: "Couldn't reopen that chat: \(Self.reopenReason(error, agent: choice.displayName)). This is a new one.",
                                             isProblem: true))
                     }
@@ -522,7 +588,8 @@ final class AgentPaneChat {
             if info.canLoadSessions {
                 let cwd = await client.sessionWorkingDirectory() ?? (reopened ? resume?.cwd : nil)
                 guard phase == .starting else { return }
-                let last = AgentPaneLastChat(kind: choice.kind, sessionID: id, cwd: cwd, title: reopened ? resume?.title : nil)
+                var last = AgentPaneLastChat(kind: choice.kind, sessionID: id, cwd: cwd, title: reopened ? resume?.title : nil)
+                last.spaceID = projectSpaceID
                 if reopened { AgentPaneLastChat.save(last) } else { unsavedLastChat = last }
             } else if AgentPaneLastChat.load()?.kind == choice.kind {
                 // This agent's chats can't be reopened; another agent's last chat (another window) stays.
@@ -543,20 +610,25 @@ final class AgentPaneChat {
                 shutDownAgent()
                 return
             }
-            if case .notSignedIn = error as? AgentChatError { AgentPaneSignInMemory.set(choice.kind, needsSignIn: true) }
-            // (Agent setup) An agent Aere installed isn't signed in yet: open its sign-in in Terminal and say so.
-            if case .notSignedIn = error as? AgentChatError, let launcher = AgentPaneServices.launcher,
-               launcher.openSignIn(choice.kind) {
-                fail("Sign in to \(choice.displayName) in the Terminal window Aere just opened, then start a new chat.")
+            // (Agents redesign PR 2) Why it couldn't start, in the transcript. Signed out: sign in from Settings ▸ AI
+            // Agents (the notice links there); the chat never offers a sign-in of its own. Until a chat with this agent
+            // starts again (or Settings ▸ AI Agents is opened), the agent menu leaves it out.
+            let why: String
+            if case .notSignedIn = error as? AgentChatError {
+                AgentPaneSignInMemory.set(choice.kind, needsSignIn: true)
+                why = Self.signedOutLine(choice.displayName)
             } else {
-                fail(Self.describe(error, agent: choice.displayName))
+                why = Self.describe(error, agent: choice.displayName)
             }
+            appendEntry(.notice(text: why, isProblem: true))
+            fail(why)
             shutDownAgent()
         }
     }
 
     /// (Session history) Forgets the saved last chat when it is still `sessionID` (another window may have saved a newer one).
     private func forgetLastChat(_ sessionID: String) {
+        AgentPaneRecentChats.remove(sessionID)
         if AgentPaneLastChat.load()?.sessionID == sessionID { AgentPaneLastChat.clear() }
     }
 
@@ -646,6 +718,15 @@ final class AgentPaneChat {
         }
     }
 
+    /// (Agents redesign PR 2) A start that failed because the agent isn't signed in. "Settings ▸ AI Agents" is a link in
+    /// the transcript (`AgentPaneNoticeRow`).
+    static func signedOutLine(_ agent: String) -> String {
+        "\(agent) isn't signed in. Sign in from \(settingsPlace), then start a new chat."
+    }
+
+    /// Where agents are set up and signed in; a notice naming it links there.
+    static let settingsPlace = "Settings ▸ AI Agents"
+
     /// The error as people read it. `agent` names the agent ("Claude Code didn't answer in time.").
     static func describe(_ error: Error, agent: String? = nil) -> String {
         if let chat = error as? AgentChatError {
@@ -671,6 +752,7 @@ final class AgentPaneChat {
     /// (`.waiting`) and starts on its own. A resting chat wakes first.
     @discardableResult
     func send(_ text: String, context: [AgentChatContent], contextNames: String?, from: String? = nil) -> Bool {
+        ProjectSpaces.numberIfNeeded(self)
         guard phase == .ready && client != nil || phase == .resting else { return false }
         hasUnseenFinish = false
         let files = attachments.takePending()

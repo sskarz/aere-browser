@@ -217,3 +217,109 @@ remove, fold / unfold More, onboarding without Cursor) are covered by the tests 
     - `testKeysTableOtherAddressWithAKey`
     - `testKeysChecksAskNothingOnThisMacWithoutAFixture`
   - in `+FourBlocks.swift`: `testRetiredCursorKeysAreDroppedAndAntigravityCanBeSetUp`
+
+## PR 2: Agent chip
+
+The agent is a chip in the composer, not a first step. There is no chooser screen
+(`AgentPaneChooser.swift` became `AgentPaneNewChat.swift`; the hero card, rows, "Set it up" / "Sign in" and the
+"Work in" card are gone).
+
+### The new chat box
+
+- Opening the pane (or New Chat) shows **"What should we work on?"** (`aere.agentPane.heading`) over the composer,
+  placeholder "Ask a question, or describe a job…" ("…for <project>" in a project Space). Return sends.
+- **A new chat starts at once** with the default agent: the one used last (`AgentPaneLastAgent`), else the first ready
+  agent in roster order (`AgentPaneAgentPicking.defaultChoice`). The empty chat *is* the box, so the model chip can
+  be live and attachments work before the first message. It is disposable: closing the pane, New Chat or picking
+  another agent / folder ends it (its own copy with it).
+- **Chip row** (`AgentPaneComposerCard`; it wraps onto more lines when narrow):
+  - `aere.agentPane.agentChip`: the agent's logo and name.
+  - `aere.agentPane.modelChip`: read live from the agent; "Default model" while it starts; hidden when the agent
+    offers no models. Never a hard-coded name.
+  - `aere.agentPane.folderChip` and `aere.agentPane.copyChip` ("Own copy" / "In this folder"): only before the
+    first message and only when a folder applies (a project Space, or one picked). Outside projects, **+ ▸ Folder**
+    (`aere.agentPane.add.folder`) picks one. Changing either starts the new chat again there.
+  - Then the permission pill and send, as before.
+- **Recent** under the box (`aere.agentPane.recent`, rows `aere.agentPane.recent.<n>`; "Recent in <project>" in a
+  project): this window's other chats with their state ("Working · 4 min", "Ready to review ✓", "Needs you…"), then
+  saved chats (`AgentPaneRecentChats`, `aere.agentPane.recentChats`, 12 kept, ids and titles only) whose agent is
+  ready, newest first, five at most. A click reopens the chat; the top row replaces "Keep going" (the pane no longer
+  reopens the last chat by itself).
+
+### The agent menu
+
+- Before the first message: **"Pick an agent"**. Only ready agents, each with its logo, name and a plain line
+  ("Last used · ready", "Ready · signs in with ChatGPT", "Ready", "Uses your keys or a local model"), footnote "Only
+  agents that are ready show here. Models and modes come from the agent you pick." Items keep
+  `aere.agentPane.agent.<kind>`.
+- Not installed, can't chat, or just said it isn't signed in (`AgentPaneSignInMemory`, cleared when Settings ▸ AI
+  Agents loads or a chat with it starts): not listed. Setup lives only in Settings and onboarding.
+- **No agent ready:** one quiet line, "No agent is ready yet. Add one in Settings ▸ AI Agents."
+  (`aere.agentPane.noAgent`), opening Settings ▸ AI Agents (`AgentPaneController.openAgentSettings()`). A project's
+  first-run card says the same (`aere.project.noAgent`).
+- **Signed out at start:** the transcript says "<Agent> isn't signed in. Sign in from Settings ▸ AI Agents, then start
+  a new chat." with a link (`aere.agentPane.notice.<id>.settings`). Aere never opens Terminal to sign in.
+
+### Switch agent (mid-chat)
+
+- After the first message the chip's menu is **"Switch agent"**: the current agent says "This chat", the others
+  "Continue in a new chat", with the note "Each agent keeps its own memory of a chat, so switching starts a new chat
+  that gets a short summary of this one. Nothing is lost here."
+- Picking one starts a new chat in the same folder (and branch, for an own copy) whose first message is Hand to's
+  summary (`BrowserWindowController.handOffNote(for:)`), shown in the transcript as Aere's message "From your chat
+  with <agent>". Nothing is injected into how the agent runs. The old chat stays in the strip.
+
+### Project Spaces
+
+- In a project Space the new chat is the project's thread and works in its folder ("Recent in <project>").
+- The "isn't set up yet. Open the Agent pane to set it up." notices now say "isn't ready yet. Add it in Settings ▸ AI
+  Agents." and don't open the pane.
+
+### Tests
+
+- New `AgentPaneE2ETests+AgentChip.swift`: chip defaults to the agent used last; menu lists only ready agents (a
+  not-installed and a signed-out agent don't appear); zero-ready line opens Settings; switching mid-chat starts a new
+  chat with the summary and keeps the old one; model chip hidden when the agent offers none.
+- `+Setup.swift`: `testSignedOutAgentSaysToSignInFromSettings` replaces the Terminal sign-in test; the pane's
+  install / one-press setup tests are gone with the UI. `+Chooser.swift` is deleted. `+AgentLists.swift`
+  compares Settings (every agent) with the menu (ready agents only).
+- Tests that drove the chooser use `panePickAgent(_:window:)` (waits for the auto-started chat, picks another agent
+  in the chip's menu if needed).
+- Screenshots: `docs/screenshots/agents-redesign/pr2/` (new chat box, agent menu, no agent ready, switch agent; light
+  and dark).
+
+### Review fixes (same PR)
+
+- A reopened chat (history, Recent) is never the "new chat box", so a project Space no longer swaps it for a new
+  thread while its replay loads.
+- A new chat box that had to wait (a project's folder, a folder check) doesn't start once the pane closed, the window
+  closed, or another chat was picked meanwhile (`mayStillStart`).
+- Reopening from Recent, starting a project thread or "@agent" replaces an empty box with nothing typed
+  (`replaceEmptyNewChat`); "@agent" holds the box's own start meanwhile (`holdNewChatBox`).
+- Switch agent from an own copy shares the copy: the last of the two chats to end cleans it up.
+- A full window (8 chats) says so in the box instead of showing a box that does nothing.
+- Leaving the Agents side ends the empty box instead of leaving it running off screen.
+
+### Second review (PR 93)
+
+- A new chat box (no message yet, a failed start too) is never a thread: no row, no number, not in `list_threads`
+  or the Inbox. A thread is numbered when its first message goes (`ProjectSpaces.numberIfNeeded`). Any chat that
+  starts on screen replaces the box, whatever its Space; a chat started out of sight at the 8-chat limit closes an
+  empty box to make room.
+- Signed-out agents are remembered in memory only and forgotten whenever the agents are looked for again or
+  Settings ▸ AI Agents opens.
+- Failed empty boxes close wherever empty chats close (the pane's ×, New Chat, leaving the Agents side).
+- Switch agent shows Hand to's editable note sheet ("Continue in a new chat with …"), with the one-time provider
+  line. From an own copy the new chat gets its own copy, started from the earlier chat's branch
+  (`AgentChatWorkplace.copyStartPoint`); with uncommitted changes the two share the copy and the earlier chat rests.
+- Files added to the box survive it starting again (agent, folder or copy change).
+- Test state (Recent, agent used last, signed-out agents, the switch line) is reset in
+  `AgentPaneServices.resetForTests()`.
+- Not done: making the own copy only at the first message. The agent's working folder is fixed when its session
+  starts, so the box would have to start again on send; left for later.
+
+### Open
+
+- Opening the pane starts an agent process (and, in own-copy mode, a git worktree) before anything is typed. Both go
+  away with the empty chat.
+- Not play-tested in the real app yet (screen access pending): see the PR 2 report for what to try by hand.

@@ -134,5 +134,10 @@ enum AgentPaneServices {
         AereAgentRoster.lastSeen = nil
         // (Session history) No test reopens another test's chat.
         AgentPaneLastChat.clear()
+        // (Agents redesign PR 2) Nor sees another test's Recent, agent used last or signed-out agents.
+        AgentPaneRecentChats.clear()
+        AereSettings.shared.defaults.removeObject(forKey: AgentPaneLastAgent.defaultsKey)
+        AgentPaneSignInMemory.clear()
+        AereSettings.shared.defaults.removeObject(forKey: AgentPaneController.toldAboutSwitchKey)
     }
 }

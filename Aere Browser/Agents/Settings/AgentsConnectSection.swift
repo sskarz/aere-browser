@@ -183,6 +183,8 @@ final class AgentsConnectSection: AgentsSectionView {
 
     private func reload() {
         loadedAt = Date()
+        // (Agents redesign PR 2) This is where people sign agents in: the agent menu offers every ready agent again.
+        AgentPaneSignInMemory.clear()
         isLoading = true
         loadGeneration += 1
         let mine = loadGeneration
