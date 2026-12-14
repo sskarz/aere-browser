@@ -20,7 +20,7 @@ the owner ticks **Claude** in System Settings ▸ Privacy & Security ▸ Accessi
 cd /tmp/<your worktree>
 tools/playtest/pt build                 # Debug build of this checkout's own copy (bundle id …dev.playtest<checkout>)
 tools/playtest/pt start                 # fresh data, onboarding skipped, window in front
-tools/playtest/pt key cmd+t
+tools/playtest/pt key cmd+t && tools/playtest/pt wait role:AXTextField --timeout 5
 tools/playtest/pt type "example.com"
 tools/playtest/pt key return
 tools/playtest/pt wait "Example Domain" --timeout 20
@@ -37,6 +37,13 @@ Look before you click: `pt tree --depth 8` prints the front window's accessibili
 `pt find role:AXButton Settings` lists matches with their centres (`cx`, `cy`), `pt text` reads the visible text.
 **Look at every screenshot you take** (Read the PNG) and judge it like a person would; a step that "ran" proves
 nothing. Coordinates are global screen points, top-left origin, the same as the frames `find` and `tree` print.
+
+`type` presses the real keys of this Mac's keyboard layout (with real ⇧/⌥) and, when a text field has focus,
+checks the text arrived: it exits 7 ("doesn't show the text") instead of claiming success. After a shortcut that
+opens a field (⌘T, ⌘L), wait for it first: `pt wait role:AXTextField --timeout 5`, then `pt type`.
+
+`pt shot` captures the screen area under all the app's windows (panels such as the Command Bar are separate windows),
+so whatever lies on top there shows up too, as a person would see it. `--window 0` is one window only.
 
 Queries match title, description, value, help, placeholder or identifier (case-insensitive substring). Narrow with
 `role:AXButton`, `title:=Exact_Name` (`_` for spaces), `id:`, `desc:`, `value:`; `--index N` picks the Nth match.

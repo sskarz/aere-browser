@@ -16,14 +16,16 @@
 #   pt stop [--keep]              quit the app, wipe its data (unless --keep), park the pointer, free the lock
 #   pt restart                    quit and relaunch keeping the data (session restore, relaunch flows)
 #   pt status                     what is running, from which checkout
-#   pt shot [name] [--screen]     screenshot of the front window (or the whole screen: open menus are separate
-#                                 windows) into the session's shots folder; prints the path
+#   pt shot [name] [--screen | --window I]
+#                                 screenshot of the screen area under all the app's windows (main window, panels,
+#                                 menus; what a person sees there), or the whole screen, or one window only; into the
+#                                 session's shots folder; prints the path
 #   pt clean [--dd]               stop, wipe data, remove the session folder (and, with --dd, the build)
 #   pt <command> …                any ptool command against the running app: click, move, drag, scroll, key, type,
 #                                 find, wait, tree, text, windows, front, press, pointer, park, perm (see ptool.swift)
 #
 # Examples:
-#   pt start && pt key cmd+t && pt type "example.com" && pt key return && pt wait "Example Domain" && pt shot loaded
+#   pt start && pt key cmd+t && pt wait role:AXTextField && pt type "example.com" && pt key return && pt wait "Example Domain"
 #   pt click "New Tab"; pt click 120 300 --right; pt drag 100 200 100 400; pt scroll 0 -600 --at 800 500
 #   pt find role:AXButton Settings; pt tree --depth 6; pt text
 #
@@ -281,13 +283,18 @@ cmd_status() {
 
 cmd_shot() {
   local name="" screen=""
+  local -a win
   while (( $# )); do
-    case "$1" in --screen) screen=--screen; shift ;; *) name="$1"; shift ;; esac
+    case "$1" in
+      --screen) screen=--screen; shift ;;
+      --window) win=(--window "${2:?--window needs a number}"); shift 2 ;;
+      *) name="$1"; shift ;;
+    esac
   done
   local n=$(( $(ls "$SESSION/shots" 2>/dev/null | wc -l) + 1 ))
   local file="$SESSION/shots/$(printf %03d $n)${name:+-${name//[^A-Za-z0-9_-]/_}}.png"
   require_running
-  tool shot "$file" ${screen:+$screen}
+  tool shot "$file" ${screen:+$screen} "${win[@]}"
 }
 
 cmd_clean() {
@@ -304,10 +311,10 @@ require_running() {
   export AERE_PLAYTEST_PID="$pid" AERE_PLAYTEST_BUNDLE="$BUNDLE_ID"
 }
 
-(( $# )) || { sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
+(( $# )) || { sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
 cmd="$1"; shift
 case "$cmd" in
-  -h|--help|help) sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//' ;;
+  -h|--help|help) sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//' ;;
   build) cmd_build "$@" ;;
   start) cmd_start "$@" ;;
   stop) cmd_stop "$@" ;;

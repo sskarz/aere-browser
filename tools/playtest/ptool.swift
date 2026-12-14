@@ -37,6 +37,7 @@
 // substring). Narrow with prefixes joined by spaces: role:AXButton, title:=Exact, id:foo, desc:bar, value:baz.
 // Coordinates are global screen points, top-left origin (the same as accessibility frames and `windows`).
 import AppKit
+import Carbon
 import ApplicationServices
 import CoreGraphics
 import Foundation
@@ -391,6 +392,11 @@ func requireOwns(_ pid: pid_t, _ point: CGPoint, force: Bool) {
     // The target's own menu bar titles (not other apps' status items on the right).
     if frontmostPID() == pid, let bar = attribute(appElement(pid), kAXMenuBarAttribute),
        children(bar as! AXUIElement).contains(where: { frame(of: $0)?.contains(point) ?? false }) { return }
+    // Another app's window on top (one that opened without taking the front): raise ours once and look again.
+    if let o = ownerAt(point), o.pid != pid, let w = axWindows(pid).first(where: { frame(of: $0)?.contains(point) ?? false }) {
+        AXUIElementPerformAction(w, kAXRaiseAction as CFString)
+        usleep(300000)
+    }
     guard let owner = ownerAt(point) else { fail("nothing of the play-test app at (\(Int(point.x)), \(Int(point.y))); no input sent (--force to send anyway)", code: 6) }
     guard owner.pid == pid else {
         fail("(\(Int(point.x)), \(Int(point.y))) is covered by \(owner.name) (pid \(owner.pid)); no input sent (--force to send anyway)", code: 6)
@@ -531,18 +537,89 @@ func pressKey(_ combo: String) {
     }
 }
 
+/// Character → (key code, needs ⇧, needs ⌥) for the keyboard layout in use, read from the layout itself
+/// (UCKeyTranslate), so typing presses the same keys a person would on this Mac's layout.
+let layoutKeys: [Character: (CGKeyCode, Bool, Bool)] = {
+    var map: [Character: (CGKeyCode, Bool, Bool)] = [:]
+    guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+          let raw = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return map }
+    let data = Unmanaged<CFData>.fromOpaque(raw).takeUnretainedValue() as Data
+    data.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) in
+        guard let layout = buffer.baseAddress?.assumingMemoryBound(to: UCKeyboardLayout.self) else { return }
+        // Plain first, so a character reachable both ways uses the simplest keys.
+        for (shift, option) in [(false, false), (true, false), (false, true), (true, true)] {
+            let mods = UInt32(((shift ? shiftKey : 0) | (option ? optionKey : 0)) >> 8) & 0xFF
+            for code in 0..<128 {
+                var dead: UInt32 = 0
+                var chars = [UniChar](repeating: 0, count: 4)
+                var length = 0
+                let status = UCKeyTranslate(layout, UInt16(code), UInt16(kUCKeyActionDown), mods, UInt32(LMGetKbdType()),
+                                            OptionBits(1 << kUCKeyTranslateNoDeadKeysBit), &dead, 4, &length, &chars)
+                guard status == noErr, length == 1, let ch = String(utf16CodeUnits: chars, count: 1).first,
+                      !ch.isNewline, ch != "\t", map[ch] == nil else { continue }
+                // Skip the keypad (codes 65–92 hold its digits and operators; the main row comes first anyway).
+                if (65...92).contains(code) { continue }
+                map[ch] = (CGKeyCode(code), shift, option)
+            }
+        }
+    }
+    return map
+}()
+
 func typeText(_ text: String) {
     for ch in text {
         if ch == "\n" { pressKey("return"); continue }
         if ch == "\t" { pressKey("tab"); continue }
-        let units = Array(String(ch).utf16)
-        for down in [true, false] {
-            let e = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down)
-            e?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
-            post(e)
-            usleep(down ? 12000 : 18000)
+        if let (code, shift, option) = layoutKeys[ch] {
+            // The real key, with real ⇧ / ⌥ around it: text fields that ignore synthetic Unicode-only events
+            // (virtual key 0 + a Unicode string) still take these.
+            var flags: CGEventFlags = []
+            if shift { flags.insert(.maskShift) }
+            if option { flags.insert(.maskAlternate) }
+            var mods: [CGKeyCode] = []
+            if shift { mods.append(56) }
+            if option { mods.append(58) }
+            var held: CGEventFlags = []
+            for (key, mask) in zip(mods, [shift ? CGEventFlags.maskShift : .maskAlternate, .maskAlternate]) {
+                held.insert(mask)
+                let e = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: true)
+                e?.type = .flagsChanged; e?.flags = held
+                post(e, "typing")
+            }
+            for down in [true, false] {
+                let e = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down)
+                e?.flags = flags
+                post(e, "typing")
+                usleep(down ? 12000 : 18000)
+            }
+            for key in mods.reversed() {
+                held.remove(key == 56 ? .maskShift : .maskAlternate)
+                let e = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false)
+                e?.type = .flagsChanged; e?.flags = held
+                post(e, "typing")
+            }
+        } else {
+            // A character the layout has no key for (emoji, other scripts): a Unicode key event, as input methods send.
+            let units = Array(String(ch).utf16)
+            for down in [true, false] {
+                let e = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down)
+                e?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+                post(e, "typing")
+                usleep(down ? 12000 : 18000)
+            }
         }
     }
+}
+
+/// The focused element's value, when it is a text control (to confirm typing landed).
+func focusedTextValue() -> (role: String, value: String)? {
+    let system = AXUIElementCreateSystemWide()
+    AXUIElementSetMessagingTimeout(system, 2)
+    guard let focused = attribute(system, kAXFocusedUIElementAttribute) else { return nil }
+    let e = focused as! AXUIElement
+    let role = string(e, kAXRoleAttribute) ?? ""
+    guard ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"].contains(role) else { return nil }
+    return (role, (attribute(e, kAXValueAttribute) as? String) ?? "")
 }
 
 func scroll(dx: Int32, dy: Int32, at point: CGPoint?, gesture: Bool, steps: Int) {
@@ -784,9 +861,19 @@ case "type":
     let text = positional().joined(separator: " ")
     guard !text.isEmpty else { fail("usage: ptool type <text>", code: 64) }
     requireFront(pid)
+    let before = focusedTextValue()
     typeText(text)
     waitSettled()
-    emit(["typed": text.count])
+    var out: [String: Any] = ["typed": text.count]
+    // Confirm it arrived when a text control has focus (web pages and custom views may not say; then "landed" is
+    // absent, not true).
+    if let after = focusedTextValue() {
+        let landed = after.value.contains(text) || (before.map { after.value.count >= $0.value.count + text.count } ?? false)
+        out["landed"] = landed
+        out["field"] = ["role": after.role, "value": after.value.count > 200 ? String(after.value.suffix(200)) : after.value]
+        if !landed { emit(out.merging(["error": "typed, but the focused \(after.role) doesn't show the text"]) { $1 }); exit(7) }
+    }
+    emit(out)
 
 case "press":
     let pid = targetPID()
@@ -800,10 +887,18 @@ case "press":
 case "shot":
     let pid = targetPID()
     let screen = flag("--screen")
-    let windowIndex = option("--window").flatMap(Int.init) ?? 0
+    let windowIndex = argv.firstIndex(of: "--window").flatMap { argv.indices.contains($0 + 1) ? Int(argv[$0 + 1]) : nil } ?? 0
     guard let path = argv.first else { fail("usage: ptool shot <path.png> [--window I | --screen]", code: 64) }
     var args = ["-x", "-o", "-t", "png"]
-    if !screen {
+    let single = argv.contains("--window")
+    if !screen && !single {
+        // Default: the screen region covering all of the app's windows (main window, panels, popovers, menus), as a
+        // person sees it, including anything of another app's lying on top (which a person would see too).
+        let all = windowsOf(pid).map(bounds).filter { $0.width > 4 && $0.height > 4 }
+        guard let first = all.first else { fail("the app has no window on screen", code: 4) }
+        let r = all.dropFirst().reduce(first) { $0.union($1) }
+        args.append("-R\(Int(r.minX)),\(Int(r.minY)),\(Int(r.width)),\(Int(r.height))")
+    } else if !screen {
         // Normal windows (layer 0) of the target, front to back; menus and popovers are separate windows, so use
         // --screen to catch an open menu.
         // (Prefer layer-0 windows; fall back to any window of the app's, biggest first, so a window on another
