@@ -54,6 +54,11 @@ final class AgentsSitesSection: AgentsSectionView, NSTextFieldDelegate {
 
     private var rows: [Row] = []
     private(set) var grants: [AgentStoredGrant] = []
+    /// (Agents redesign, PR 1) Told the number of sites (not counting the reserved history key) after each render,
+    /// nil until the list has loaded: the page's "Browse with Aere" row shows it.
+    var onSitesCounted: ((Int?) -> Void)?
+    /// The number of sites shown in "Browse with Aere" (nil until loaded).
+    var siteCount: Int? { hasLoaded ? grants.filter { !AgentOrigin.isReserved($0.origin) }.count : nil }
     private var hasLoaded = false
     private var loadedAt: Date?
     private var generation = 0
@@ -96,7 +101,7 @@ final class AgentsSitesSection: AgentsSectionView, NSTextFieldDelegate {
 
     override func refresh() {
         guard agentsOn, window != nil, source != nil else { render(); return }
-        if hasLoaded, let loadedAt, Date().timeIntervalSince(loadedAt) < AgentsInstalledSection.staleAfter { return }
+        if hasLoaded, let loadedAt, Date().timeIntervalSince(loadedAt) < AgentsLayout.staleAfter { return }
         reload()
     }
 
@@ -198,6 +203,7 @@ final class AgentsSitesSection: AgentsSectionView, NSTextFieldDelegate {
             }
         }
         AgentsLayout.setControls(in: self, enabled: agentsOn)
+        onSitesCounted?(siteCount)
         relayout()
     }
 

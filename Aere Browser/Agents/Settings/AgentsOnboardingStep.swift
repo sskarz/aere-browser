@@ -247,12 +247,12 @@ final class AgentsOnboardingStepView: NSView {
 
     func setMissing(_ names: [String]?, nothingFound: Bool, notes: [String] = []) {
         if nothingFound {
-            let installable = AereAgent.allCases.filter { $0.paneKind != nil }.map(\.displayName)
+            let installable = AereAgent.allCases.map(\.displayName)
             let list = installable.dropLast().joined(separator: ", ") + " or " + (installable.last ?? "")
-            missingLabel.stringValue = "Aere didn't find a coding agent on this Mac. You can install \(list) with one click from "
-                + "the Agent pane (⇧⌘A) whenever you like."
+            missingLabel.stringValue = "Aere didn't find a coding agent on this Mac. You can set up \(list) with one click in "
+                + "Settings ▸ AI Agents whenever you like."
         } else if let names, !names.isEmpty {
-            missingLabel.stringValue = "Not on this Mac: \(names.joined(separator: ", ")). You can add them later from the Agent pane."
+            missingLabel.stringValue = "Not on this Mac: \(names.joined(separator: ", ")). You can set them up later in Settings ▸ AI Agents."
         } else {
             missingLabel.stringValue = ""
         }

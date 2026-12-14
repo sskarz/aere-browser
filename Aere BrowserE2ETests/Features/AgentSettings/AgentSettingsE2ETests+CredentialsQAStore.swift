@@ -122,6 +122,8 @@ extension AgentSettingsE2ETests {
             fixture.install()
             AgentCredentials.shared.resetForTests()
             AgentCredentials.shared.openRouterConfig = fixture.openRouterConfig
+            // (Agents redesign PR 1) The minted key is checked before it is kept: against the local fixture.
+            AgentServiceCheckFixture(server: fixtureServer).install()
             let credentials = AgentCredentials.shared
             let ghost = UUID()
             let gate = OSAllocatedUnfairLock<CheckedContinuation<Void, Never>?>(initialState: nil)

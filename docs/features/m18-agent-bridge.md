@@ -188,7 +188,7 @@ Not fixed / for the Lead: the consent card is lost when its host window is close
 | Codex | `~/.codex/config.toml`, table `[mcp_servers.aere]` (`command`, `args`) | OpenAI Codex configuration (`mcp_servers.<name>`) |
 | Gemini CLI | `~/.gemini/settings.json`, `mcpServers.aere` | geminicli.com docs (MCP servers in `settings.json`) |
 | Antigravity | `~/.gemini/config/mcp_config.json`, `mcpServers.aere` | antigravity.google/docs/mcp: global file is `~/.gemini/config/mcp_config.json` (`~/.gemini/antigravity/` holds generated data and OAuth tokens, not the config). The docs vary by version; the app's "Copy Config File Path" shows the real one |
-| Cursor | `~/.cursor/mcp.json`, `mcpServers.aere` | Cursor MCP docs |
+| Cursor (removed in the Agents redesign PR 1; Aere no longer writes this file) | `~/.cursor/mcp.json`, `mcpServers.aere` | Cursor MCP docs |
 
 Skills (`installSkill(for:)`, since #1662 with an `aere` wrapper script next to `SKILL.md`, 0700, that runs the helper with the agent's own key; the skill tells the agent to run the wrapper): Claude Code `~/.claude/skills/aere/SKILL.md`; Codex `~/.agents/skills/aere/SKILL.md` (OpenAI's skills page lists `$HOME/.agents/skills` as the user location and does not mention `~/.codex/skills`, so the plan's `~/.codex/skills` was replaced); Gemini CLI `~/.gemini/skills/aere/SKILL.md` (geminicli.com: user skills live in `~/.gemini/skills`; the docs call skills experimental in some versions, so a user may have to switch them on). Antigravity and Cursor: `.unsupported` (no skills folder verified). Folders 0700, file 0600; only Aere's own `aere/` folder and file are written.
 

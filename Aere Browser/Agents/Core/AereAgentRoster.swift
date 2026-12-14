@@ -7,16 +7,18 @@
 //  agents", the Agent pane's chooser, the onboarding agents step, "@agent" in the Command Bar, "Hand to" and "Add a
 //  Lead".
 //
-//  Why (Sanskar's report, beta): Settings listed Claude Code, Codex, Antigravity and Cursor but not GitHub Copilot; the
-//  pane listed Claude Code, Codex, Antigravity and GitHub Copilot but not Cursor. The two lists were two different sets:
-//  Settings drew `AgentConnectTarget.allCases` (the agents Aere can connect for browsing, i.e. write its MCP entry into:
-//  Cursor yes, Copilot no), the pane drew `AgentPaneAgentKind.allCases` (the agents whose chats Aere can host over ACP /
-//  codex app-server: Copilot yes, Cursor no), and each had its own names ("GitHub Copilot CLI", "GitHub Copilot").
+//  Why (Sanskar's report, beta): Settings and the Agent pane listed different agents, because Settings drew
+//  `AgentConnectTarget.allCases` (the agents Aere can connect for browsing, i.e. write its MCP entry into) and the pane
+//  `AgentPaneAgentKind.allCases` (the agents whose chats Aere can host over ACP / codex app-server), each with its own
+//  names ("GitHub Copilot CLI", "GitHub Copilot").
+//  (Agents redesign PR 1, 2026-12-14) Cursor is gone from the roster: Aere could only write its browsing entry, never run
+//  its chats, and it is now "Grok Build". Its command line (`agent acp`) could come back later as an ACP chat agent.
+//  Every agent here chats in the Agent pane (`paneKind`); some can't be connected for browsing (`connectTarget` nil).
 //
 //  The state is merged here too (`AereAgentRoster.merge`), from both detections at once, so the two places can't say
 //  different things about the same agent:
 //    • on this Mac or not: the chat detection (`AgentPaneLaunching.choices()`, the program on the login PATH or Aere's own
-//      copy) for agents Aere can chat with; the connector's config-folder check for the others (Cursor);
+//      copy), the connector's config-folder check where the chat detection can't be trusted (the test host);
 //    • connected or not: the connector (`AgentConnecting.targets()`), for agents Aere can connect.
 //  Nothing here starts a process or changes an agent: it only reads what the two detections found.
 //
@@ -25,7 +27,7 @@ import Foundation
 
 /// A coding agent Aere knows. Raw values are the Settings identifiers (`aere.settings.agents.connectStatus.<raw>`).
 nonisolated enum AereAgent: String, CaseIterable, Sendable {
-    case claudeCode, codex, antigravity, copilot, opencode, cursor
+    case claudeCode, codex, antigravity, copilot, opencode
 
     var displayName: String {
         switch self {
@@ -34,7 +36,6 @@ nonisolated enum AereAgent: String, CaseIterable, Sendable {
         case .antigravity: "Antigravity"
         case .copilot: "GitHub Copilot"
         case .opencode: "OpenCode"
-        case .cursor: "Cursor"
         }
     }
 
@@ -45,19 +46,17 @@ nonisolated enum AereAgent: String, CaseIterable, Sendable {
         case .codex: .codex
         case .antigravity: .antigravity
         case .copilot, .opencode: nil
-        case .cursor: .cursor
         }
     }
 
-    /// How the Agent pane runs its chats, nil when Aere can't.
-    var paneKind: AgentPaneAgentKind? {
+    /// How the Agent pane runs its chats.
+    var paneKind: AgentPaneAgentKind {
         switch self {
         case .claudeCode: .claude
         case .codex: .codex
         case .antigravity: .antigravity
         case .copilot: .copilot
         case .opencode: .opencode
-        case .cursor: nil
         }
     }
 
@@ -80,13 +79,7 @@ nonisolated enum AereAgent: String, CaseIterable, Sendable {
         case .antigravity: ["antigravity", "agy", "gemini"]
         case .copilot: ["copilot", "github-copilot"]
         case .opencode: ["opencode", "open-code"]
-        case .cursor: ["cursor", "cursor-agent"]
         }
-    }
-
-    /// Said where people look for its chats (the Agent pane, "@cursor"), nil when Aere can run them.
-    var chatLimitation: String? {
-        paneKind == nil ? "\(displayName) can browse with Aere, but Aere can't run its chats yet." : nil
     }
 
     /// Said where people connect agents for browsing (Settings), nil when Aere can connect it.
@@ -151,7 +144,7 @@ enum AereAgentRoster {
     nonisolated static func merge(choices: [AgentPaneAgentChoice]?, statuses: [AgentConnectTargetStatus]?,
                                   trustsChoices: Bool = true) -> [AereAgentListing] {
         AereAgent.allCases.map { agent in
-            let choice = agent.paneKind.flatMap { kind in choices?.first { $0.kind == kind } }
+            let choice = choices?.first { $0.kind == agent.paneKind }
             let status = agent.connectTarget.flatMap { target in statuses?.first { $0.target == target } }
             let connected = status?.isConnected
             var state = AereAgentState(presence: .unknown, connected: connected, canInstall: false)
@@ -168,6 +161,9 @@ enum AereAgentRoster {
                 }
             } else if let status {
                 state.presence = status.isInstalled ? .onMac : .notOnMac
+                // (Agents redesign PR 1) Its presence came from the connector, but Aere can still install it: every agent
+                // that isn't here offers the same "Set it up" (Antigravity's row had none in that case).
+                if state.presence == .notOnMac, let choice { state.canInstall = choice.needsSetup && choice.setupInstallsAgent }
             }
             return AereAgentListing(agent: agent, state: state)
         }
@@ -177,10 +173,6 @@ enum AereAgentRoster {
     @MainActor static var lastSeen: [AereAgentListing]?
     /// The connector's statuses as last read (a list drawn before its own read uses them, so its words don't flip).
     @MainActor static var lastStatuses: [AgentConnectTargetStatus]?
-
-    @MainActor static func lastSeenState(_ agent: AereAgent) -> AereAgentState? {
-        lastSeen?.first { $0.agent == agent }?.state
-    }
 
     /// Whether the chat detection `launcher` gives can be trusted for presence (see `merge`).
     @MainActor static func trustsChoices(from launcher: (any AgentPaneLaunching)?) -> Bool {

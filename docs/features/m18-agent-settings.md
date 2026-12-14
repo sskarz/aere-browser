@@ -1,5 +1,7 @@
 # M18 Phase 4: Settings ▸ Agents, onboarding and credentials (settings area)
 
+> **Superseded in part (Agents redesign PR 1, 2026-12-14):** the page is now four blocks (Your agents · Your own keys · What agents can do · More). "Agent programs on this Mac", Developer tools (the console capture switch), "Other AI services", "Show advanced settings" and Cursor are gone. See `docs/features/agents-redesign.md`.
+
 Plan: `docs/features/m18-agents-plan.md` Phase 4. Groundwork: `docs/features/m18-agents-groundwork.md`. Lessons #1500–#1524. E2E slot 4,
 class `AgentSettingsE2ETests`.
 

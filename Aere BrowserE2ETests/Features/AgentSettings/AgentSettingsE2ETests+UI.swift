@@ -15,7 +15,7 @@ extension AgentSettingsE2ETests {
         AgentServices.shared.connectors = nil
         AgentServices.shared.grantEditor = nil
         AgentServices.shared.audit = nil
-        AgentsInstalledSection.staleAfter = 30
+        AgentsLayout.staleAfter = 30
         for window in uiWindows { window.orderOut(nil) }
         uiWindows = []
         for fake in uiFakeCLIs { fake.cleanup() }
@@ -29,9 +29,9 @@ extension AgentSettingsE2ETests {
     }
 
     /// The Settings window's tabs view on the Agents tab (the same hierarchy the real window has: sidebar, scroll view, page).
-    /// (Settings redesign) `advanced` shows the sections behind "Show advanced settings" (most of these tests use them);
-    /// the choice is in the session's own isolated defaults.
-    func openAgentsSettings(dark: Bool = false, advanced: Bool = true) -> (NSWindow, AereSettingsTabsView) {
+    /// (Agents redesign, PR 1) `advanced` unfolds "More" (most of these tests use its sections; the choice is in the
+    /// session's own isolated defaults) and `sites` unfolds the sites list under "Browse with Aere".
+    func openAgentsSettings(dark: Bool = false, advanced: Bool = true, sites: Bool = true) -> (NSWindow, AereSettingsTabsView) {
         AereSettings.shared.setSelectedSettingsTab("agents")
         AereSettings.shared.defaults.set(advanced, forKey: AgentsSettingsPageView.showAdvancedKey)
         let view = AereSettingsTabsView(frame: NSRect(origin: .zero, size: AereSettingsTabsView.size(for: "agents")))
@@ -42,6 +42,10 @@ extension AgentSettingsE2ETests {
         window.contentView = view
         window.orderBack(nil)
         view.layoutSubtreeIfNeeded()
+        if sites, let page = driver.findView(identifier: "aere.settings.page.agents", in: window) as? AgentsSettingsPageView {
+            page.setShowsSites(true)
+            view.layoutSubtreeIfNeeded()
+        }
         uiWindows.append(window)
         return (window, view)
     }
@@ -88,25 +92,37 @@ extension AgentSettingsE2ETests {
         XCTAssertTrue(AereSettings.shared.agentsConsoleCapture, "Console capture is on by default")
         XCTAssertEqual(AereSettings.agentsConsoleCaptureKey, "aere.agents.consoleCapture")
 
-        let (window, tabs) = openAgentsSettings(advanced: false)
-        // (Settings redesign) Advanced sections are hidden by default: out of the view tree until the button is pressed.
-        XCTAssertEqual(driver.findView(identifier: "aere.settings.agents.advancedToggle", in: window)?.accessibilityValue() as? String, "hidden")
-        for id in ["installed", "activeSessions", "allowedClients", "audit", "console"] {
-            XCTAssertNil(driver.findView(identifier: "aere.settings.agents.\(id)", in: window), "\(id) is hidden by default")
+        let (window, tabs) = openAgentsSettings(advanced: false, sites: false)
+        // (Agents redesign, PR 1) "More" is folded by default: its sections are out of the view tree until it is pressed.
+        XCTAssertEqual(agentValue("aere.settings.agents.moreToggle", in: window), "hidden")
+        XCTAssertEqual(agentText("aere.settings.agents.moreSummary", in: window),
+                       "Connect automatically · Running now · Activity log · Apps that connect without asking · Agents working at once")
+        for id in ["autoConnectSection", "autoConnect", "activeSessions", "allowedClients", "audit", "runLimitSection", "runLimit"] {
+            XCTAssertNil(driver.findView(identifier: "aere.settings.agents.\(id)", in: window), "\(id) is folded by default")
         }
-        XCTAssertNotNil(driver.findView(identifier: "aere.settings.agents.connect", in: window))
-        // OpenRouter, API keys and the local model are advanced too; only the ChatGPT sign-in (on the Codex row) stays.
-        XCTAssertNil(driver.findView(identifier: "aere.settings.agents.apiKeys", in: window), "API keys are hidden by default")
-        for option in ["anthropic", "openai", "gemini", "openrouterKey", "local"] {
+        // Developer tools and "Agent programs on this Mac" are gone; so are "Other AI services" and the old account rows.
+        for id in ["console", "consoleCapture", "installed", "advancedToggle", "apiKeys", "accounts.caption", "detectStatus"] {
+            XCTAssertNil(driver.findView(identifier: "aere.settings.agents.\(id)", in: window), "\(id) is gone")
+        }
+        for option in ["openrouter", "anthropic", "openai", "gemini", "openrouterKey", "local"] {
+            XCTAssertNil(driver.findView(identifier: "aere.settings.agents.account.\(option).connect", in: window), option)
             XCTAssertNil(driver.findView(identifier: "aere.settings.agents.account.\(option).field", in: window), option)
         }
+        XCTAssertNotNil(driver.findView(identifier: "aere.settings.agents.connect", in: window))
+        XCTAssertNotNil(driver.findView(identifier: "aere.settings.agents.keys", in: window), "Your own keys is on the main page")
         XCTAssertNotNil(driver.findView(identifier: "aere.settings.agents.account.chatgpt.connect", in: window))
-        XCTAssertNil(driver.findView(identifier: "aere.settings.agents.account.openrouter.connect", in: window))
-        XCTAssertNil(driver.findView(identifier: "aere.settings.agents.accounts.caption", in: window), "No profile caption on the main page")
-        XCTAssertNil(try page(in: window).apiKeys, "Nothing about the keys is loaded before advanced settings are shown")
-        press("aere.settings.agents.advancedToggle", in: window)
-        XCTAssertNotNil(driver.findView(identifier: "aere.settings.agents.account.anthropic.field", in: window))
-        XCTAssertEqual(driver.findView(identifier: "aere.settings.agents.advancedToggle", in: window)?.accessibilityValue() as? String, "shown")
+        // The sites list is folded under "Browse with Aere" (still in the tree, so its count is known).
+        XCTAssertEqual(agentValue("aere.settings.agents.sitesToggle", in: window), "hidden")
+        XCTAssertFalse(isShown("aere.settings.agents.sites", in: window))
+        // (Pressed with Agents on in testFourBlocksInOrderWithMoreFoldedAndRemembered; dimmed while they are off.)
+        try page(in: window).setShowsSites(true)
+        XCTAssertEqual(agentValue("aere.settings.agents.sitesToggle", in: window), "shown")
+        XCTAssertTrue(isShown("aere.settings.agents.sites", in: window))
+        try page(in: window).setShowsSites(false)
+        XCTAssertFalse(isShown("aere.settings.agents.sites", in: window))
+        press("aere.settings.agents.moreToggle", in: window)
+        XCTAssertNotNil(driver.findView(identifier: "aere.settings.agents.audit", in: window))
+        XCTAssertEqual(agentValue("aere.settings.agents.moreToggle", in: window), "shown")
         XCTAssertTrue(AereSettings.shared.defaults.bool(forKey: AgentsSettingsPageView.showAdvancedKey), "The choice is remembered")
         tabs.layoutSubtreeIfNeeded()
         // The Agents tab is the last of the sidebar and pressing it shows the page.
@@ -119,25 +135,25 @@ extension AgentSettingsE2ETests {
 
         let ids = [
             "aere.settings.page.agents", "aere.settings.agents.enabled", "aere.settings.agents.note",
-            "aere.settings.agents.installed", "aere.settings.agents.detectRefresh", "aere.settings.agents.detectStatus",
-            "aere.settings.agents.detectNote",
+            "aere.settings.agents.detectRefresh", "aere.settings.agents.connectSubtitle",
             "aere.settings.agents.connect", "aere.settings.agents.connectUnavailable",
             "aere.settings.agents.accounts",
+            "aere.settings.agents.keys", "aere.settings.agents.keys.note", "aere.settings.agents.keys.add",
+            "aere.settings.agents.keys.empty",
+            "aere.settings.agents.permissions", "aere.settings.agents.browse", "aere.settings.agents.browseNote",
+            "aere.settings.agents.sitesToggle",
             "aere.settings.agents.profile", "aere.settings.agents.profileNote", "aere.settings.agents.signedInSessions",
             "aere.settings.agents.sites", "aere.settings.agents.sitesUnavailable",
+            "aere.settings.agents.moreToggle", "aere.settings.agents.moreSummary",
+            "aere.settings.agents.autoConnectSection", "aere.settings.agents.runLimitSection",
             "aere.settings.agents.activeSessions", "aere.settings.agents.allowedClients",
             "aere.settings.agents.audit", "aere.settings.agents.auditUnavailable",
-            "aere.settings.agents.console", "aere.settings.agents.consoleCapture", "aere.settings.agents.consoleNote",
-        ] + AgentDetector.programNames.map { "aere.settings.agents.detected.\($0)" }
+        ]
         for id in ids { XCTAssertNotNil(driver.findView(identifier: id, in: window), "Missing \(id) while agents are off") }
 
-        // Defaults: master off, signed-in off, console on; nothing detected, nothing started.
+        // Defaults: master off, signed-in off; nothing detected, nothing started.
         XCTAssertFalse(try toggle("aere.settings.agents.enabled", in: window).isOn)
         XCTAssertFalse(try toggle("aere.settings.agents.signedInSessions", in: window).isOn)
-        XCTAssertTrue(try toggle("aere.settings.agents.consoleCapture", in: window).isOn)
-        for name in AgentDetector.programNames {
-            XCTAssertEqual(agentValue("aere.settings.agents.detected.\(name)", in: window), "unknown", name)
-        }
         XCTAssertEqual(AgentDetector.launchCount, launchesBefore, "No process starts while agents are off")
         // The sections are dimmed and their controls off while agents are off.
         XCTAssertFalse((driver.findView(identifier: "aere.settings.agents.detectRefresh", in: window) as? NSButton)?.isEnabled ?? true)
@@ -148,8 +164,8 @@ extension AgentSettingsE2ETests {
 
         // Section order, top to bottom.
         let page = try page(in: window)
-        let order = ["connect", "sites", "permissions", "profile", "pane", "monitor", "advancedToggle", "apiKeys", "console", "installed", "activeSessions",
-                     "allowedClients", "audit"]
+        let order = ["connect", "keys", "permissions", "browse", "profile", "pane", "monitor", "moreToggle", "autoConnectSection",
+                     "activeSessions", "audit", "allowedClients", "runLimitSection"]
             .map { "aere.settings.agents.\($0)" }
         var lastY: CGFloat = -1   // strictly increasing except where a section has no height yet
         for id in order {
@@ -164,8 +180,8 @@ extension AgentSettingsE2ETests {
         // The page's new height reaches the scroll view on the next turn of the run loop (AgentsSettingsPageView.layout).
         await pause(0.1)
         tabs.layoutSubtreeIfNeeded()
-        let audit = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.audit", in: window))
-        XCTAssertGreaterThanOrEqual(page.frame.height, page.convert(audit.bounds, from: audit).maxY)
+        let last = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.runLimitSection", in: window))
+        XCTAssertGreaterThanOrEqual(page.frame.height, page.convert(last.bounds, from: last).maxY)
 
         // The master switch: a real press turns Agents on (sections wake up), another turns them off.
         press("aere.settings.agents.enabled", in: window)
@@ -197,52 +213,59 @@ extension AgentSettingsE2ETests {
         try cli.install("claude-agent-acp", version: "0.9.0", in: extra)
         // codex-acp is nowhere. A relative PATH entry and a dead one are skipped.
         let shell = try cli.shell(path: "relative/dir:/nonexistent-folder:\(cli.bin.path):\(extra.path)")
-        AgentSettingsHooks.detectorEnvironment = cli.environment(shell: shell, versionTimeout: 0.6)
-        AereSettings.shared.setAgentsEnabled(true)
-
+        let environment = cli.environment(shell: shell, versionTimeout: 0.6)
+        // (Agents redesign, PR 1) The "Agent programs on this Mac" list is gone (folded into "Your agents"); the
+        // detector it showed still finds the programs for the agents' rows and the Agent pane.
         let started = Date()
         let launchesBefore = AgentDetector.launchCount
-        let (window, _) = openAgentsSettings()
-        var status = agentValue("aere.settings.agents.detectStatus", in: window)
-        XCTAssertEqual(status, "checking", "Detection starts when the page is shown with agents on")
-        XCTAssertEqual(agentValue("aere.settings.agents.detected.claude", in: window), "checking")
-        let done = await waitUntil(timeout: 15) { self.agentValue("aere.settings.agents.detectStatus", in: window) == "done" }
-        status = agentValue("aere.settings.agents.detectStatus", in: window)
-        XCTAssertTrue(done, "Status \(status ?? "nil")")
+        let found = await AgentDetector.detect(environment)
         XCTAssertLessThan(Date().timeIntervalSince(started), 8, "The hanging --version is killed after its timeout, not waited for")
-
-        XCTAssertEqual(agentValue("aere.settings.agents.detected.claude", in: window), "found:\(cli.bin.path)/claude")
-        XCTAssertTrue(try XCTUnwrap(agentText("aere.settings.agents.detected.claude", in: window)).contains("claude 2.1.0"))
-        XCTAssertEqual(agentValue("aere.settings.agents.detected.codex", in: window), "found:\(cli.bin.path)/codex")
-        XCTAssertEqual(agentValue("aere.settings.agents.detected.claude-agent-acp", in: window), "found:\(extra.path)/claude-agent-acp")
-        XCTAssertEqual(agentValue("aere.settings.agents.detected.codex-acp", in: window), "missing")
-        XCTAssertEqual(agentValue("aere.settings.agents.detected.copilot", in: window), "missing", "A file that isn't executable isn't a program")
-        // A program whose --version hangs is found, without a version, and says so. (Antigravity's `agy`, which
-        // replaced Gemini CLI: no "API key only" any more, it signs in with Google itself.)
-        XCTAssertEqual(agentValue("aere.settings.agents.detected.agy", in: window), "found:\(cli.bin.path)/agy")
-        let agy = try XCTUnwrap(agentText("aere.settings.agents.detected.agy", in: window))
-        XCTAssertTrue(agy.contains("version didn't answer"), agy)
-        XCTAssertFalse(agy.contains("API key only"), agy)
-        XCTAssertNil(driver.findView(identifier: "aere.settings.agents.detected.gemini", in: window), "Gemini CLI is gone")
+        XCTAssertEqual(found.program("claude")?.path, "\(cli.bin.path)/claude")
+        XCTAssertEqual(found.program("claude")?.version, "claude 2.1.0")
+        XCTAssertEqual(found.program("codex")?.path, "\(cli.bin.path)/codex")
+        XCTAssertEqual(found.program("claude-agent-acp")?.path, "\(extra.path)/claude-agent-acp")
+        XCTAssertNil(found.program("codex-acp")?.path)
+        XCTAssertNil(found.program("copilot")?.path, "A file that isn't executable isn't a program")
+        // A program whose --version hangs is found, without a version.
+        XCTAssertEqual(found.program("agy")?.path, "\(cli.bin.path)/agy")
+        XCTAssertNil(found.program("agy")?.version)
+        XCTAssertFalse(AgentDetector.programNames.contains("gemini"), "Gemini CLI is gone")
         // The shell was asked as a login shell for its PATH.
         let args = try XCTUnwrap(cli.recordedShellArguments)
         XCTAssertTrue(args.hasPrefix("-l -c"), args)
         XCTAssertTrue(args.contains("$PATH"), args)
         XCTAssertGreaterThan(AgentDetector.launchCount, launchesBefore)
-
-        // "Check again" runs it again.
-        let before = AgentDetector.launchCount
-        press("aere.settings.agents.detectRefresh", in: window)
-        XCTAssertEqual(agentValue("aere.settings.agents.detectStatus", in: window), "checking")
-        let again = await waitUntil(timeout: 15) { self.agentValue("aere.settings.agents.detectStatus", in: window) == "done" }
-        XCTAssertTrue(again)
-        XCTAssertGreaterThan(AgentDetector.launchCount, before)
-        // The UI stays free while a program hangs: the run loop turned many times during the wait above, and a removed
-        // program shows as missing at the next check.
+        // A removed program is missing at the next check.
         try FileManager.default.removeItem(at: cli.bin.appendingPathComponent("codex"))
+        let again = await AgentDetector.detect(environment)
+        XCTAssertNil(again.program("codex")?.path)
+    }
+
+    /// (Agents redesign, PR 1) "Check again" on "Your agents" makes the launcher look for the agents again, so an agent
+    /// installed since the page was opened is found; it does nothing while Agents are off.
+    func testCheckAgainLooksForTheAgentsAgain() async throws {
+        relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        let cli = try makeFakeCLIs()
+        AgentSettingsHooks.detectorEnvironment = try cli.environment(shell: cli.shell(path: cli.bin.path))
+        AgentServices.shared.connectors = FakeAgentConnector()
+        AgentConnectFlow.autoConnect = false
+        let saved = AgentPaneServices.launcher
+        AgentPaneLauncher.shared.resetForTests()
+        AgentPaneServices.launcher = AgentPaneLauncher.shared
+        defer { AgentPaneServices.launcher = saved; AgentPaneLauncher.shared.resetForTests() }
+        let (window, _) = openAgentsSettings()
+        press("aere.settings.agents.detectRefresh", in: window)   // disabled while off
+        await pause(0.3)
+        XCTAssertEqual(AgentPaneLauncher.shared.detectionRuns, 0, "Nothing runs while Agents are off")
+        press("aere.settings.agents.enabled", in: window)
+        let first = await waitUntil(timeout: 15) {
+            AgentPaneLauncher.shared.detectionRuns == 1 && !((try? self.page(in: window))?.connect.isLoading ?? true)
+        }
+        XCTAssertTrue(first, "runs: \(AgentPaneLauncher.shared.detectionRuns)")
+        XCTAssertEqual((driver.findView(identifier: "aere.settings.agents.detectRefresh", in: window) as? NSButton)?.title, "Check again")
         press("aere.settings.agents.detectRefresh", in: window)
-        _ = await waitUntil(timeout: 15) { self.agentValue("aere.settings.agents.detectStatus", in: window) == "done" }
-        XCTAssertEqual(agentValue("aere.settings.agents.detected.codex", in: window), "missing")
+        let second = await waitUntil(timeout: 15) { AgentPaneLauncher.shared.detectionRuns == 2 }
+        XCTAssertTrue(second, "Check again runs detection again (runs: \(AgentPaneLauncher.shared.detectionRuns))")
     }
 
     /// The detector on its own: a shell that fails, doesn't exist or hangs; fallback folders; versions optional.
@@ -282,14 +305,6 @@ extension AgentSettingsE2ETests {
         XCTAssertNil(AgentDetector.resolve("claude", inPath: "rel:/nonexistent"))
         XCTAssertNil(AgentDetector.resolve("bin", inPath: cli.root.path), "A directory isn't a program")
 
-        // On the page: a failing shell shows "shellFailed" and the fallback result, and the UI isn't blocked.
-        AgentSettingsHooks.detectorEnvironment = try cli.environment(shell: cli.failingShell(), fallback: [cli.bin.path])
-        AereSettings.shared.setAgentsEnabled(true)
-        let (window, _) = openAgentsSettings()
-        let finished = await waitUntil(timeout: 15) { self.agentValue("aere.settings.agents.detectStatus", in: window) == "shellFailed" }
-        XCTAssertTrue(finished)
-        XCTAssertEqual(agentValue("aere.settings.agents.detected.claude", in: window), "found:\(cli.bin.path)/claude")
-        XCTAssertTrue(try XCTUnwrap(agentText("aere.settings.agents.detectStatus", in: window)).contains("status 3"))
     }
 
     /// The off rule: no process, no connector call, no grants read while agents are off; turning it on starts them;
@@ -316,28 +331,18 @@ extension AgentSettingsE2ETests {
         XCTAssertEqual(connector.targetsCalls, 0)
         XCTAssertEqual(source.grantCalls, 0)
         XCTAssertEqual(source.auditCalls, 0)
-        XCTAssertEqual(agentValue("aere.settings.agents.detected.claude", in: window), "unknown")
 
         // On: everything wakes up.
         press("aere.settings.agents.enabled", in: window)
-        let found = await waitUntil(timeout: 15) { self.agentValue("aere.settings.agents.detected.claude", in: window)?.hasPrefix("found:") == true }
-        XCTAssertTrue(found)
         let loaded = await waitUntil(timeout: 5) { connector.targetsCalls >= 1 && source.grantCalls >= 1 && source.auditCalls >= 1 }
         XCTAssertTrue(loaded)
-        // Off again: the rows go back to unknown.
+        // Off again: nothing more is read.
         press("aere.settings.agents.enabled", in: window)
-        XCTAssertEqual(agentValue("aere.settings.agents.detected.claude", in: window), "unknown")
-
-        // Off while a check is running: its answer is dropped.
-        closeUIWindows()
-        AgentSettingsHooks.detectorEnvironment = try cli.environment(shell: cli.hangingShell(), shellTimeout: 1.2)
-        AereSettings.shared.setAgentsEnabled(true)
-        let (second, _) = openAgentsSettings()
-        XCTAssertEqual(agentValue("aere.settings.agents.detectStatus", in: second), "checking")
-        AereSettings.shared.setAgentsEnabled(false)
-        await pause(2)
-        XCTAssertEqual(agentValue("aere.settings.agents.detectStatus", in: second), "idle")
-        XCTAssertEqual(agentValue("aere.settings.agents.detected.claude", in: second), "unknown")
+        let calls = (connector.targetsCalls, source.grantCalls, source.auditCalls)
+        await pause(0.5)
+        XCTAssertEqual(connector.targetsCalls, calls.0)
+        XCTAssertEqual(source.grantCalls, calls.1)
+        XCTAssertEqual(source.auditCalls, calls.2)
     }
 
     // MARK: Connect
@@ -375,18 +380,22 @@ extension AgentSettingsE2ETests {
         let loaded = await waitUntil(timeout: 5) { self.agentValue("aere.settings.agents.connectStatus.codex", in: window) == "connected" }
         XCTAssertTrue(loaded)
         XCTAssertEqual(agentValue("aere.settings.agents.connectStatus.claudeCode", in: window), "notConnected")
-        XCTAssertEqual(agentValue("aere.settings.agents.connectStatus.cursor", in: window), "notFound")
+        XCTAssertEqual(agentValue("aere.settings.agents.connectStatus.antigravity", in: window), "notFound")
         XCTAssertFalse(isShown("aere.settings.agents.connectUnavailable", in: window))
         // Connected and not-on-this-Mac agents have no button; a not-connected one has one.
         XCTAssertFalse(isShown("aere.settings.agents.connect.codex", in: window), "No Connect on a connected agent")
-        XCTAssertFalse(isShown("aere.settings.agents.connect.cursor", in: window), "No Connect on an agent that isn't here")
+        // (PR 91 review) An agent that isn't here, and that Aere can install, offers "Set it up" (never Connect).
+        let antigravityButton = driver.findView(identifier: "aere.settings.agents.connect.antigravity", in: window) as? NSButton
+        if isShown("aere.settings.agents.connect.antigravity", in: window) {
+            XCTAssertEqual(antigravityButton?.title, "Set it up", "No Connect on an agent that isn't here")
+        }
         XCTAssertTrue(isShown("aere.settings.agents.connect.claudeCode", in: window))
         XCTAssertNil(driver.findView(identifier: "aere.settings.agents.installSkill.codex", in: window), "No Install skill button")
         XCTAssertNil(driver.findView(identifier: "aere.settings.agents.connectCard", in: window), "No preview card")
         // (Settings redesign) Agents not on this Mac are one quiet line; Codex's row carries its ChatGPT sign-in.
         // (Agent lists) Every agent has its row; one that isn't here says so (no separate "Not on this Mac" line).
-        XCTAssertTrue(isShown("aere.settings.agents.connectStatus.cursor", in: window), "Every agent has its row")
-        XCTAssertEqual(agentText("aere.settings.agents.connectStatus.cursor", in: window), "Not on this Mac yet")
+        XCTAssertTrue(isShown("aere.settings.agents.connectStatus.antigravity", in: window), "Every agent has its row")
+        XCTAssertEqual(agentText("aere.settings.agents.connectStatus.antigravity", in: window), "Not on this Mac yet")
         XCTAssertNil(driver.findView(identifier: "aere.settings.agents.connectMissing", in: window))
         XCTAssertTrue(isShown("aere.settings.agents.account.chatgpt.connect", in: window), "Sign in with ChatGPT is on the Codex row")
         let codexName = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.connectStatus.codex", in: window))
@@ -457,13 +466,7 @@ extension AgentSettingsE2ETests {
         XCTAssertTrue(done)
         XCTAssertEqual(connector.applied.count, applied)
         XCTAssertEqual(connector.skills.last, .claudeCode)
-        // An agent without a skills folder connects without a skill.
         connector.alreadyConnected = false
-        let skillCount = connector.skills.count
-        press("aere.settings.agents.connect.cursor", in: second)
-        let cursor = await waitUntil(timeout: 5) { self.agentValue("aere.settings.agents.connectStatus.cursor", in: second) == "connected" }
-        XCTAssertTrue(cursor)
-        XCTAssertEqual(connector.skills.count, skillCount)
 
         // No connector in this build: a note, no buttons.
         closeUIWindows()
@@ -546,35 +549,6 @@ extension AgentSettingsE2ETests {
         XCTAssertTrue(isShown("aere.settings.agents.consentCard", in: window))
         AereSettings.shared.setAgentsEnabled(false)
         XCTAssertFalse(isShown("aere.settings.agents.consentCard", in: window))
-    }
-
-    // MARK: Console capture
-
-    /// The console switch is on by default, lives under `aere.agents.consoleCapture`, and sticks across a relaunch.
-    ///
-    /// Guards: #1509.
-    func testConsoleCaptureSwitchPersists() async throws {
-        let storage = UUID()
-        relaunchSession(storageID: storage, arguments: ["-AppleInterfaceStyle", "Light"])
-        AereSettings.shared.setAgentsEnabled(true)
-        var (window, _) = openAgentsSettings()
-        XCTAssertTrue(try toggle("aere.settings.agents.consoleCapture", in: window).isOn)
-        XCTAssertNil(AereSettings.shared.defaults.object(forKey: "aere.agents.consoleCapture"), "Nothing is stored for the default")
-        press("aere.settings.agents.consoleCapture", in: window)
-        XCTAssertFalse(try toggle("aere.settings.agents.consoleCapture", in: window).isOn)
-        XCTAssertEqual(AereSettings.shared.defaults.object(forKey: "aere.agents.consoleCapture") as? Bool, false)
-        XCTAssertFalse(AereSettings.shared.agentsConsoleCapture)
-        closeUIWindows()
-        relaunchSession(storageID: storage, arguments: ["-AppleInterfaceStyle", "Light"])
-        XCTAssertFalse(AereSettings.shared.agentsConsoleCapture)
-        (window, _) = openAgentsSettings()
-        XCTAssertFalse(try toggle("aere.settings.agents.consoleCapture", in: window).isOn)
-        press("aere.settings.agents.consoleCapture", in: window)
-        XCTAssertTrue(AereSettings.shared.agentsConsoleCapture)
-        // A fresh storage starts on again.
-        closeUIWindows()
-        relaunchSession(storageID: nil)
-        XCTAssertTrue(AereSettings.shared.agentsConsoleCapture)
     }
 
     // MARK: Sites and audit log

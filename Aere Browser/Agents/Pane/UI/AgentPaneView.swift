@@ -187,9 +187,7 @@ final class AgentPaneView: ScribbleDrawnView {
                                                  font: AereTheme.nsBodyFont(size: 11), swatch: .inkSecondary, selectable: false)
     /// Every agent but the one on the big card, one row each.
     private(set) var chooserRows: [AgentPaneChooserRow] = []
-    /// (2026-12-13, agent lists) Agents Aere knows but can't run chats for (Cursor), each in its roster place.
-    private(set) var chooserNoChatRows: [AgentPaneChooserNoChatRow] = []
-    /// Every card under the big one, top to bottom (the chat rows and the no-chat rows in the roster's order).
+    /// Every card under the big one, top to bottom, in the roster's order.
     private(set) var chooserCards: [AgentPaneChooserCard] = []
     /// "Keep going" (the big card's resume button).
     var resumeLastButton: ScribbleNSButton { chooserHero.resumeButton }
@@ -309,13 +307,12 @@ final class AgentPaneView: ScribbleDrawnView {
 
     /// Shows the chooser: a big card for `last` (when its agent is ready), then a row for every other agent.
     /// `signedOut`: agents that last failed to start because they weren't signed in.
-    /// `listings`: the roster with its states (`AereAgentRoster`); rows follow its order and say its words, and agents
-    /// it lists that the pane can't chat with get a row saying so. Nil: only `choices`, in their own order.
+    /// `listings`: the roster with its states (`AereAgentRoster`); rows follow its order and say its words. Nil: only
+    /// `choices`, in their own order.
     func setChoices(_ choices: [AgentPaneAgentChoice], listings: [AereAgentListing]? = nil, last: AgentPaneChooserLast? = nil,
                     signedOut: Set<AgentPaneAgentKind> = [], target: AnyObject, action: Selector, resumeAction: Selector? = nil) {
         chooserCards.forEach { $0.removeFromSuperview() }
         chooserRows = []
-        chooserNoChatRows = []
         chooserCards = []
         // The roster's order: chat choices by their agent's place, then any choice the roster doesn't know.
         let order = AereAgent.allCases
@@ -336,23 +333,7 @@ final class AgentPaneView: ScribbleDrawnView {
         } else {
             chooserHero.hide()
         }
-        var noChat = (listings ?? []).filter { $0.agent.paneKind == nil }
-        func addNoChatRows(before agent: AereAgent?) {
-            let limit = agent.flatMap { order.firstIndex(of: $0) } ?? order.count
-            while let next = noChat.first, (order.firstIndex(of: next.agent) ?? 0) < limit {
-                noChat.removeFirst()
-                let row = AgentPaneChooserNoChatRow(agent: next.agent, state: next.state)
-                row.refusesFirstResponder = true
-                ScribbleLabels.identify(row, "aere.agentPane.agent.\(next.agent.rawValue)", label: next.agent.displayName)
-                row.setAccessibilityValue("noChat")
-                ScribbleLabels.identify(row.statusLabel, "aere.agentPane.agentReason.\(next.agent.rawValue)", label: row.statusLabel.stringValue)
-                chooser.addSubview(row)
-                chooserNoChatRows.append(row)
-                chooserCards.append(row)
-            }
-        }
         for choice in choices where choice.kind != heroChoice?.kind {
-            addNoChatRows(before: AereAgent(kind: choice.kind))
             let row = AgentPaneChooserRow(choice: choice, signedOut: signedOut.contains(choice.kind), state: state(AereAgent(kind: choice.kind)))
             row.refusesFirstResponder = true
             row.target = target
@@ -367,7 +348,6 @@ final class AgentPaneView: ScribbleDrawnView {
             chooserCards.append(row)
             entries.append((choice, row, row.showsReason ? row.statusLabel : nil))
         }
-        addNoChatRows(before: nil)
         chooserButtons = entries
         let showsHero = !chooserHero.isHidden
         chooserTitle.isHidden = showsHero

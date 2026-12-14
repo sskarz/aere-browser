@@ -203,8 +203,9 @@ extension AgentPaneE2ETests {
                        [.antigravity, .antigravity, .codex])
         XCTAssertThrowsError(try JSONDecoder().decode(AgentPaneAgentKind.self, from: Data(#""nope""#.utf8)))
         XCTAssertEqual(String(decoding: try JSONEncoder().encode(AgentPaneAgentKind.antigravity), as: UTF8.self), #""antigravity""#)
-        XCTAssertEqual(AgentConnectTarget.allCases, [.claudeCode, .codex, .antigravity, .cursor])
-        XCTAssertTrue(AgentConnectTarget.antigravity.takesSkill)
+        XCTAssertEqual(AgentConnectTarget.allCases, [.claudeCode, .codex, .antigravity])
+        // (Agents redesign PR 1) Cursor is gone: an old "cursor" value is refused (it is never decoded from storage).
+        XCTAssertNil(AgentConnectTarget(rawValue: "cursor"))
         XCTAssertEqual(try JSONDecoder().decode(AgentConnectTarget.self, from: Data(#""geminiCLI""#.utf8)), .geminiCLI,
                        "old records still read")
     }

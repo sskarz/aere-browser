@@ -446,7 +446,7 @@ resume for an agent without history; reopening goes back to the last chat). `+Ch
 
 The chooser lists every agent of the roster (`AereAgent`, see `m18-agent-settings.md` "One list of agents"), in its
 order, with the status words Settings shows (`AereAgentState.line`; "Signed out" and setup progress stay the pane's own).
-An agent Aere can't run chats for (Cursor) gets an `AgentPaneChooserNoChatRow` (`aere.agentPane.agent.cursor`, value
+(Agents redesign PR 1: Cursor and `AgentPaneChooserNoChatRow` are gone; every roster agent chats in the pane. See `agents-redesign.md`.) Before that, an agent Aere can't run chats for (Cursor) got an `AgentPaneChooserNoChatRow` (`aere.agentPane.agent.cursor`, value
 `noChat`, disabled; its line `aere.agentPane.agentReason.cursor`: "✓ Connected · Cursor can browse with Aere, but Aere
 can't run its chats yet."). The controller reads both detections through `AereAgentRoster.load(choices:)` when the
 chooser loads. `AgentPaneView.chooserCards` is every card under the big one, top to bottom; `chooserRows` stays the chat

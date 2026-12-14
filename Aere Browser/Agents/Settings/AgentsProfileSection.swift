@@ -2,7 +2,9 @@
 //  AgentsProfileSection.swift
 //  Aere Browser
 //
-//  (M18 Phase 4, settings-ui) Settings ▸ Agents ▸ "Agent profile and signed-in sessions" and ▸ "Console capture".
+//  (M18 Phase 4, settings-ui) Settings ▸ Agents ▸ "Agent profile and signed-in sessions". (Agents redesign PR 1) The
+//  "Developer tools" section (console capture switch) that lived here is gone: capture keeps its default (on) and any
+//  choice already stored (`AereSettings.agentsConsoleCapture`).
 //
 //    `aere.settings.agents.profile`              the section
 //    `aere.settings.agents.profileNote`          agents work in a hidden Agent profile with nothing signed in
@@ -10,11 +12,6 @@
 //    `aere.settings.agents.consentCard`          shown when the switch is turned on: `consentAgree` / `consentCancel`,
 //                                                guarded for 0.5 s; Agree stores the time (`aere.agents.signedInConsentAt`)
 //    `aere.settings.agents.consentInfo`          "You agreed on …" while the switch is on
-//
-//    `aere.settings.agents.console`              the section
-//    `aere.settings.agents.consoleCapture`       "Let agents read a tab's console and network log" (key
-//                                                `aere.agents.consoleCapture`, ON by default)
-//    `aere.settings.agents.consoleNote`
 //
 //  Turning the signed-in switch on never changes the setting by itself: the switch stays off until Agree. Turning it off
 //  needs no card and forgets the time. Each site still needs its own grant.
@@ -132,53 +129,5 @@ final class AgentsProfileSection: AgentsSectionView {
             y += height + 8
         }
         return y
-    }
-}
-
-final class AgentsConsoleSection: AgentsSectionView {
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    private(set) var toggle: ScribbleToggle!
-    let toggleLabel = ScribbleLabels.body("Let agents read a tab's console and network log", size: 13, swatch: .ink, weight: .medium)
-    let noteLabel = ScribbleLabels.body("Helps an agent debug a web page. Only for the agent's own tabs, kept in memory and dropped when it's done.",
-                                        size: 12, swatch: .inkSecondary)
-
-    init() {
-        super.init(title: "Developer tools", identifier: "aere.settings.agents.console")
-        toggle = ScribbleToggle(identifier: "aere.settings.agents.consoleCapture", label: "Let agents read a tab's console and network log",
-                                target: self, action: #selector(toggled))
-        AgentsLayout.wrap(noteLabel)
-        AgentsLayout.wrap(toggleLabel)
-        ScribbleLabels.identify(noteLabel, "aere.settings.agents.consoleNote")
-        [toggle!, toggleLabel, noteLabel].forEach(addSubview)
-        refresh()
-    }
-
-    override func refresh() { toggle.isOn = AereSettings.shared.agentsConsoleCapture }
-
-    @objc private func toggled() { AereSettings.shared.setAgentsConsoleCapture(toggle.isOn) }
-
-    override func height(forWidth width: CGFloat) -> CGFloat { plan(width: width, apply: false) }
-
-    override func layout() {
-        super.layout()
-        _ = plan(width: bounds.width, apply: true)
-    }
-
-    private func plan(width: CGFloat, apply: Bool) -> CGFloat {
-        var y: CGFloat = 0
-        let headerHeight = ceil(headerLabel.fittingSize.height)
-        if apply { headerLabel.frame = NSRect(x: 0, y: y, width: width, height: headerHeight) }
-        y += headerHeight + 8
-        let labelWidth = width - 28
-        let labelHeight = max(AgentsLayout.height(of: toggleLabel, width: labelWidth), 18)
-        if apply {
-            toggle.frame = NSRect(x: -3, y: y, width: 24, height: 24)
-            toggleLabel.frame = NSRect(x: 28, y: y + (24 - labelHeight) / 2, width: labelWidth, height: labelHeight)
-        }
-        y += 24 + 4
-        let noteHeight = AgentsLayout.height(of: noteLabel, width: labelWidth)
-        if apply { noteLabel.frame = NSRect(x: 28, y: y, width: labelWidth, height: noteHeight) }
-        return y + noteHeight
     }
 }

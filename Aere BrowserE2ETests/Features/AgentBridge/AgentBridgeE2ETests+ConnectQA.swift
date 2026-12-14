@@ -109,9 +109,9 @@ extension AgentBridgeE2ETests {
           }
         }
         """
-        try qaWrite(home, ".cursor/mcp.json", original)
-        try await qaApply(qaConnector(home), .cursor)
-        let data = try qaBytes(home, ".cursor/mcp.json")
+        try qaWrite(home, ".gemini/settings.json", original)
+        try await qaApply(qaConnector(home), .geminiCLI)
+        let data = try qaBytes(home, ".gemini/settings.json")
         let entry = try qaEntry(data)
         XCTAssertEqual(entry.command, Self.qaHelper)
         XCTAssertEqual(entry.args, ["mcp"])
@@ -140,9 +140,9 @@ extension AgentBridgeE2ETests {
     func testQACommentsBetweenKeyAndColonAndAfterValues() async throws {
         let home = try qaHome()
         let original = "{ /* a */ \"mcpServers\" /* b */ : /* c */ { // d\n  \"x\" // e\n : 1 } // f\n}\n"
-        try qaWrite(home, ".cursor/mcp.json", original)
-        try await qaApply(qaConnector(home), .cursor)
-        let result = try qaText(home, ".cursor/mcp.json")
+        try qaWrite(home, ".gemini/settings.json", original)
+        try await qaApply(qaConnector(home), .geminiCLI)
+        let result = try qaText(home, ".gemini/settings.json")
         for kept in ["/* a */", "/* b */", "/* c */", "// d", "// e", "// f"] { XCTAssertTrue(result.contains(kept), "lost \(kept)\n\(result)") }
         XCTAssertEqual(try qaEntry(Data(result.utf8)).command, Self.qaHelper)
     }
@@ -151,13 +151,13 @@ extension AgentBridgeE2ETests {
         for (index, original) in ["{}", "{\"mcpServers\":{}}", "{\n}\n", "{ /* only a comment */ }", "{\"mcpServers\":{ /* c */ }}",
                                   "{\"a\":1}", "{\"a\":1,}", "{\"mcpServers\":{\"o\":{},}}"].enumerated() {
             let home = try qaHome()
-            try qaWrite(home, ".cursor/mcp.json", original)
-            try await qaApply(qaConnector(home), .cursor)
-            let data = try qaBytes(home, ".cursor/mcp.json")
+            try qaWrite(home, ".gemini/settings.json", original)
+            try await qaApply(qaConnector(home), .geminiCLI)
+            let data = try qaBytes(home, ".gemini/settings.json")
             XCTAssertEqual(try qaEntry(data).command, Self.qaHelper, "case \(index): \(original)\n→\n\(String(decoding: data, as: UTF8.self))")
             if original.contains("only a comment") { XCTAssertTrue(String(decoding: data, as: UTF8.self).contains("/* only a comment */")) }
             // The result is itself connected, so a second round is a no-op.
-            let again = try await qaConnector(home).preview(.cursor)
+            let again = try await qaConnector(home).preview(.geminiCLI)
             XCTAssertTrue(again.isAlreadyConnected, "case \(index)")
         }
     }
@@ -165,8 +165,8 @@ extension AgentBridgeE2ETests {
     func testQAEmptyFileAndWhitespaceFileAreRefusedUntouched() async throws {
         for content in ["", "  \n\t\n", "\u{FEFF}"] {
             let home = try qaHome()
-            let file = try qaWrite(home, ".cursor/mcp.json", content)
-            let error = await qaRefused(qaConnector(home), .cursor)
+            let file = try qaWrite(home, ".gemini/settings.json", content)
+            let error = await qaRefused(qaConnector(home), .geminiCLI)
             XCTAssertEqual(error?.code, .invalidArguments)
             XCTAssertEqual(try Data(contentsOf: file), Data(content.utf8))
             XCTAssertFalse(FileManager.default.fileExists(atPath: file.path + ".aere-backup"))
@@ -175,9 +175,9 @@ extension AgentBridgeE2ETests {
 
     func testQAFileWithoutFinalNewlineKeepsItsEnding() async throws {
         let home = try qaHome()
-        try qaWrite(home, ".cursor/mcp.json", "{\n  \"mcpServers\": {\n    \"a\": {}\n  }\n}")
-        try await qaApply(qaConnector(home), .cursor)
-        let result = try qaText(home, ".cursor/mcp.json")
+        try qaWrite(home, ".gemini/settings.json", "{\n  \"mcpServers\": {\n    \"a\": {}\n  }\n}")
+        try await qaApply(qaConnector(home), .geminiCLI)
+        let result = try qaText(home, ".gemini/settings.json")
         XCTAssertTrue(result.hasSuffix("  }\n}"), result)
         XCTAssertEqual(try qaEntry(Data(result.utf8)).command, Self.qaHelper)
     }
@@ -186,11 +186,11 @@ extension AgentBridgeE2ETests {
     func testQADuplicateRootMcpServersEditsTheLast() async throws {
         let home = try qaHome()
         let original = "{\"mcpServers\":{\"first\":{}},\"mcpServers\":{\"second\":{}}}"
-        try qaWrite(home, ".cursor/mcp.json", original)
-        try await qaApply(qaConnector(home), .cursor)
-        let result = try qaText(home, ".cursor/mcp.json")
+        try qaWrite(home, ".gemini/settings.json", original)
+        try await qaApply(qaConnector(home), .geminiCLI)
+        let result = try qaText(home, ".gemini/settings.json")
         XCTAssertTrue(result.hasPrefix("{\"mcpServers\":{\"first\":{}},\"mcpServers\":{\"second\":{},"), result)
-        let again = try await qaConnector(home).preview(.cursor)
+        let again = try await qaConnector(home).preview(.geminiCLI)
         XCTAssertTrue(again.isAlreadyConnected, "the last mcpServers is the one parsers use")
     }
 
@@ -199,8 +199,8 @@ extension AgentBridgeE2ETests {
                      "{\"a\":1} // fine\n/* open", "{'a':1}", "{\"a\":01x}", "nul", "{\"a\":\"x\ny\"}"]
         for original in cases {
             let home = try qaHome()
-            let file = try qaWrite(home, ".cursor/mcp.json", original)
-            _ = await qaRefused(qaConnector(home), .cursor)
+            let file = try qaWrite(home, ".gemini/settings.json", original)
+            _ = await qaRefused(qaConnector(home), .geminiCLI)
             XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), original, "untouched: \(original)")
         }
     }
@@ -255,13 +255,13 @@ extension AgentBridgeE2ETests {
 
     func testQAFileOverTheCapIsRefusedWithoutReadingIt() async throws {
         let home = try qaHome()
-        let file = home.appendingPathComponent(".cursor/mcp.json")
+        let file = home.appendingPathComponent(".gemini/settings.json")
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         FileManager.default.createFile(atPath: file.path, contents: nil)
         let handle = try FileHandle(forWritingTo: file)
         try handle.truncate(atOffset: UInt64(AgentConnectFiles.maxFileBytes) + 1)   // sparse
         try handle.close()
-        let error = await qaRefused(qaConnector(home), .cursor)
+        let error = await qaRefused(qaConnector(home), .geminiCLI)
         XCTAssertTrue(error?.message.contains("larger than") ?? false, "\(String(describing: error))")
     }
 
@@ -353,8 +353,8 @@ extension AgentBridgeE2ETests {
         let helper = "/Users/a\"b\\c d/\u{E9}\u{1F600}/tab\there/Aere Browser Dev.app/Contents/Helpers/aere"
         let home = try qaHome()
         let connector = qaConnector(home, helper: helper)
-        try await qaApply(connector, .cursor)
-        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: try qaBytes(home, ".cursor/mcp.json")) as? [String: Any])
+        try await qaApply(connector, .geminiCLI)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: try qaBytes(home, ".gemini/settings.json")) as? [String: Any])
         XCTAssertEqual(((json["mcpServers"] as? [String: Any])?["aere"] as? [String: Any])?["command"] as? String, helper)
         try await qaApply(connector, .codex)
         let again9431 = try await connector.preview(.codex)
@@ -371,8 +371,8 @@ extension AgentBridgeE2ETests {
 
     func testQAConfigThatIsADirectoryOrUnreadable() async throws {
         let home = try qaHome()
-        try FileManager.default.createDirectory(at: home.appendingPathComponent(".cursor/mcp.json"), withIntermediateDirectories: true)
-        let dirError = await qaRefused(qaConnector(home), .cursor)
+        try FileManager.default.createDirectory(at: home.appendingPathComponent(".gemini/settings.json"), withIntermediateDirectories: true)
+        let dirError = await qaRefused(qaConnector(home), .geminiCLI)
         XCTAssertEqual(dirError?.code, .invalidArguments)
 
         let home2 = try qaHome()
@@ -390,22 +390,22 @@ extension AgentBridgeE2ETests {
 
     func testQAFIFOConfigDoesNotHang() async throws {
         let home = try qaHome()
-        let fifo = home.appendingPathComponent(".cursor/mcp.json")
+        let fifo = home.appendingPathComponent(".gemini/settings.json")
         try FileManager.default.createDirectory(at: fifo.deletingLastPathComponent(), withIntermediateDirectories: true)
         XCTAssertEqual(mkfifo(fifo.path, 0o600), 0)
-        let error = await qaRefused(qaConnector(home), .cursor)
+        let error = await qaRefused(qaConnector(home), .geminiCLI)
         XCTAssertEqual(error?.code, .invalidArguments)
     }
 
     func testQASymlinkLoopIsRefusedAndTheLinkStays() async throws {
         let home = try qaHome()
-        let dir = home.appendingPathComponent(".cursor")
+        let dir = home.appendingPathComponent(".gemini")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try FileManager.default.createSymbolicLink(atPath: dir.appendingPathComponent("mcp.json").path, withDestinationPath: "loop2.json")
-        try FileManager.default.createSymbolicLink(atPath: dir.appendingPathComponent("loop2.json").path, withDestinationPath: "mcp.json")
-        let error = await qaRefused(qaConnector(home), .cursor)
+        try FileManager.default.createSymbolicLink(atPath: dir.appendingPathComponent("settings.json").path, withDestinationPath: "loop2.json")
+        try FileManager.default.createSymbolicLink(atPath: dir.appendingPathComponent("loop2.json").path, withDestinationPath: "settings.json")
+        let error = await qaRefused(qaConnector(home), .geminiCLI)
         XCTAssertEqual(error?.code, .invalidArguments)
-        XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: dir.appendingPathComponent("mcp.json").path), "loop2.json")
+        XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: dir.appendingPathComponent("settings.json").path), "loop2.json")
     }
 
     /// A config linked to a file outside the home is written through (dotfile managers), the link survives, the
@@ -417,10 +417,10 @@ extension AgentBridgeE2ETests {
         let target = outside.appendingPathComponent("mcp.json")
         try Data("{\n  \"mcpServers\": {}\n}\n".utf8).write(to: target)
         chmod(target.path, 0o640)
-        let link = home.appendingPathComponent(".cursor/mcp.json")
+        let link = home.appendingPathComponent(".gemini/settings.json")
         try FileManager.default.createDirectory(at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
-        try await qaApply(qaConnector(home), .cursor)
+        try await qaApply(qaConnector(home), .geminiCLI)
         XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: link.path), target.path)
         XCTAssertEqual(try qaMode(target), 0o640)
         XCTAssertTrue(FileManager.default.fileExists(atPath: target.path + ".aere-backup"))
@@ -434,10 +434,10 @@ extension AgentBridgeE2ETests {
         let home = try qaHome()
         let outside = home.deletingLastPathComponent().appendingPathComponent("dotfiles2", isDirectory: true)
         try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
-        let link = home.appendingPathComponent(".cursor/mcp.json")
+        let link = home.appendingPathComponent(".gemini/settings.json")
         try FileManager.default.createDirectory(at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
         try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: outside.appendingPathComponent("new.json").path)
-        try await qaApply(qaConnector(home), .cursor)
+        try await qaApply(qaConnector(home), .geminiCLI)
         XCTAssertNotNil(try? FileManager.default.destinationOfSymbolicLink(atPath: link.path))
         XCTAssertEqual(try qaEntry(Data(contentsOf: outside.appendingPathComponent("new.json"))).command, Self.qaHelper)
     }
@@ -445,16 +445,16 @@ extension AgentBridgeE2ETests {
     /// The backup is taken once; an existing one (even a dangling link planted there) is never overwritten or followed.
     func testQABackupIsNeverOverwrittenOrFollowed() async throws {
         let home = try qaHome()
-        let file = try qaWrite(home, ".cursor/mcp.json", "{\"a\":1}")
+        let file = try qaWrite(home, ".gemini/settings.json", "{\"a\":1}")
         try Data("mine".utf8).write(to: URL(fileURLWithPath: file.path + ".aere-backup"))
-        try await qaApply(qaConnector(home), .cursor)
+        try await qaApply(qaConnector(home), .geminiCLI)
         XCTAssertEqual(try String(contentsOfFile: file.path + ".aere-backup", encoding: .utf8), "mine")
 
         let home2 = try qaHome()
-        let file2 = try qaWrite(home2, ".cursor/mcp.json", "{\"a\":1}")
+        let file2 = try qaWrite(home2, ".gemini/settings.json", "{\"a\":1}")
         let victim = home2.deletingLastPathComponent().appendingPathComponent("victim.txt")
         try FileManager.default.createSymbolicLink(atPath: file2.path + ".aere-backup", withDestinationPath: victim.path)
-        try await qaApply(qaConnector(home2), .cursor)
+        try await qaApply(qaConnector(home2), .geminiCLI)
         XCTAssertFalse(FileManager.default.fileExists(atPath: victim.path), "a planted backup link is not followed")
         XCTAssertEqual(try qaEntry(Data(contentsOf: file2)).command, Self.qaHelper)
     }
@@ -472,17 +472,17 @@ extension AgentBridgeE2ETests {
         XCTAssertEqual(try String(contentsOfFile: file.path + ".aere-backup", encoding: .utf8), "{\"apiKey\":\"secret\"}")
         XCTAssertEqual(try qaMode(home.appendingPathComponent(".gemini")), try qaMode(home.appendingPathComponent(".gemini")))
         let fresh = try qaHome()
-        try await qaApply(qaConnector(fresh), .cursor)
-        XCTAssertEqual(try qaMode(fresh.appendingPathComponent(".cursor/mcp.json")), 0o600)
-        XCTAssertEqual(try qaMode(fresh.appendingPathComponent(".cursor")), 0o700)
+        try await qaApply(qaConnector(fresh), .geminiCLI)
+        XCTAssertEqual(try qaMode(fresh.appendingPathComponent(".gemini/settings.json")), 0o600)
+        XCTAssertEqual(try qaMode(fresh.appendingPathComponent(".gemini")), 0o700)
     }
 
     /// A folder that can't be written: a clean error, the file untouched, no temp file left.
     func testQAUnwritableFolderLeavesNothingBehind() async throws {
         let home = try qaHome()
-        let file = try qaWrite(home, ".cursor/mcp.json", "{}")
+        let file = try qaWrite(home, ".gemini/settings.json", "{}")
         let connector = qaConnector(home)
-        let preview = try await connector.preview(.cursor)
+        let preview = try await connector.preview(.geminiCLI)
         chmod(file.deletingLastPathComponent().path, 0o500)
         do {
             try await connector.apply(preview)
@@ -493,36 +493,36 @@ extension AgentBridgeE2ETests {
         chmod(file.deletingLastPathComponent().path, 0o700)
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "{}")
         let names = try FileManager.default.contentsOfDirectory(atPath: file.deletingLastPathComponent().path)
-        XCTAssertEqual(names, ["mcp.json"])
+        XCTAssertEqual(names, ["settings.json"])
     }
 
     // MARK: Races and repeats
 
     func testQAPreviewEditPreviewApplyAndRapidRepeats() async throws {
         let home = try qaHome()
-        let file = try qaWrite(home, ".cursor/mcp.json", "{}")
+        let file = try qaWrite(home, ".gemini/settings.json", "{}")
         let connector = qaConnector(home)
-        let stale = try await connector.preview(.cursor)
+        let stale = try await connector.preview(.geminiCLI)
         try Data("{\"mcpServers\":{}}".utf8).write(to: file)
         let error = await { () -> AgentError? in
             do { try await connector.apply(stale); return nil } catch { return error as? AgentError }
         }()
         XCTAssertTrue(error?.message.contains("changed since the preview") ?? false, "\(String(describing: error))")
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "{\"mcpServers\":{}}")
-        let fresh = try await connector.preview(.cursor)
+        let fresh = try await connector.preview(.geminiCLI)
         try await connector.apply(fresh)
         let mtime = try FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date
         // A second press (double click) is a quiet no-op, not an error and not a rewrite.
         try await connector.apply(fresh)
         try await connector.apply(fresh)
         XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date, mtime)
-        XCTAssertEqual(try qaText(home, ".cursor/mcp.json").components(separatedBy: "\"aere\"").count, 2)
+        XCTAssertEqual(try qaText(home, ".gemini/settings.json").components(separatedBy: "\"aere\"").count, 2)
     }
 
     func testQAConcurrentSetupsOfDifferentTargetsAndTheSameTarget() async throws {
         let home = try qaHome()
         let connector = qaConnector(home)
-        let targets: [AgentConnectTarget] = [.codex, .geminiCLI, .antigravity, .cursor]
+        let targets: [AgentConnectTarget] = [.codex, .geminiCLI, .antigravity]
         try await withThrowingTaskGroup(of: Void.self) { group in
             for target in targets + targets {
                 group.addTask { @MainActor in try await connector.apply(try await connector.preview(target)) }
@@ -532,7 +532,9 @@ extension AgentBridgeE2ETests {
         for status in await connector.targets() where targets.contains(status.target) {
             XCTAssertTrue(status.isConnected, "\(status.target)")
         }
-        for relative in [".gemini/settings.json", ".gemini/config/mcp_config.json", ".cursor/mcp.json"] {
+        let geminiPreview = try await connector.preview(.geminiCLI)
+        XCTAssertTrue(geminiPreview.isAlreadyConnected, "geminiCLI")
+        for relative in [".gemini/settings.json", ".gemini/config/mcp_config.json"] {
             XCTAssertEqual(try qaText(home, relative).components(separatedBy: "\"aere\"").count, 2, relative)
         }
         XCTAssertEqual(try qaText(home, ".codex/config.toml").components(separatedBy: "[mcp_servers.aere]").count, 2)

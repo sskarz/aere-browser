@@ -32,7 +32,6 @@ enum AgentConnectFlow {
     static func connect(_ target: AgentConnectTarget, using connectors: any AgentConnecting) async throws -> String? {
         let preview = try await connectors.preview(target)
         if !preview.isAlreadyConnected { try await connectors.apply(preview) }
-        guard target.takesSkill else { return nil }
         do {
             _ = try await connectors.installSkill(for: target)
             return nil

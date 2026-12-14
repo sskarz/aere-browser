@@ -9,16 +9,14 @@
 //    • `AgentPaneChooserRow`: every other agent as a slim card row (the whole row is the button), with its logo, name,
 //      one plain status line and its next step on the right: an arrow (ready), "Sign in" (signed out) or "Set it up"
 //      (not on this Mac yet; the row is dashed and the logo faded).
-//    • (2026-12-13, agent lists) `AgentPaneChooserNoChatRow`: an agent Aere knows but can't run chats for (Cursor), in
-//      its place in the roster's order, with its state and why it can't be picked ("Cursor can browse with Aere, but
-//      Aere can't run its chats yet."). Row status lines are the roster's (`AereAgentState.line`), the same words
-//      Settings ▸ AI Agents ▸ "Your agents" shows; only "Signed out" and setup progress are the pane's own.
+//    Row status lines are the roster's (`AereAgentState.line`); only "Signed out" and setup progress are the pane's own.
+//    (Agents redesign PR 1) Settings ▸ AI Agents ▸ "Your agents" lists the same agents in the same order with the same
+//    state (`AereAgentState.value`), in its own longer words (how each agent signs in).
 //
 //  Nothing here names a model or changes how an agent runs: the rows only show what detection found.
 //
 //  Identifiers (tests): every agent's start button stays `aere.agentPane.agent.<kind>` (the hero's "New chat", or the
 //  row), its status line under trouble `aere.agentPane.agentReason.<kind>`; "Keep going" is `aere.agentPane.resumeLast`.
-//  An agent without chats: `aere.agentPane.agent.<roster raw>` (value "noChat"), its line `aere.agentPane.agentReason.<raw>`.
 //
 
 import AppKit
@@ -211,9 +209,8 @@ final class AgentPaneChooserHero: FlippedView {
 
 // MARK: - A row
 
-/// (2026-12-13, agent lists) One agent as a slim card: logo, name, one status line and its next step on the right. The
-/// chat rows (`AgentPaneChooserRow`) and the rows of agents Aere can't run chats for (`AgentPaneChooserNoChatRow`) are
-/// drawn alike, in the roster's order, so the chooser lists every agent Settings lists.
+/// (2026-12-13, agent lists) One agent as a slim card: logo, name, one status line and its next step on the right, in
+/// the roster's order, so the chooser lists every agent Settings lists.
 class AgentPaneChooserCard: ScribbleNSButton {
     let agent: AereAgent
     /// The roster's state (the same words Settings shows); nil when it isn't known.
@@ -424,21 +421,4 @@ final class AgentPaneChooserRow: AgentPaneChooserCard {
         }
         return state.line
     }
-}
-
-/// (2026-12-13, agent lists) An agent Aere knows but whose chats it can't run (Cursor): listed all the same, with its
-/// state and, in plain words, why it can't be picked. Not a button anyone can press.
-final class AgentPaneChooserNoChatRow: AgentPaneChooserCard {
-    init(agent: AereAgent, state: AereAgentState?) {
-        super.init(agent: agent, state: state, step: .unavailable, seedKey: agent.rawValue)
-        let limitation = agent.chatLimitation ?? "Aere can't run its chats yet."
-        if let state, state.presence != .unknown {
-            applyStep(line: "\(state.line) · \(limitation)")
-        } else {
-            applyStep(line: limitation)
-        }
-        statusLabel.setAccessibilityLabel(statusLabel.stringValue)
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 }

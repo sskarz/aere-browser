@@ -4,8 +4,9 @@ import AppKit
 import Foundation
 import XCTest
 
-/// (M18 Phase 4, credentials stream) The Accounts section driven through its real controls: type a key, press Save,
-/// two-press Remove, local model address, a full browser sign-in from the button.
+/// (M18 Phase 4, credentials stream) The ChatGPT line of the Codex row driven through its real controls: a full browser
+/// sign-in from the button, Sign Out, Cancel. (Agents redesign PR 1) Keys and the local address are "Your own keys",
+/// tested in AgentSettingsE2ETests+KeysTable.swift.
 extension AgentSettingsE2ETests {
     private struct AccountsHarness {
         var window: NSWindow
@@ -35,17 +36,6 @@ extension AgentSettingsE2ETests {
         (driver.findView(identifier: "aere.settings.agents.account.\(id).status", in: window) as? NSTextField)?.stringValue
     }
 
-    private func setField(_ id: String, _ text: String, in window: NSWindow) throws {
-        let field = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.account.\(id).field", in: window) as? NSTextField, id)
-        field.stringValue = text
-        field.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: field))
-    }
-
-    @discardableResult
-    private func press(_ id: String, _ part: String, in window: NSWindow) -> Bool {
-        driver.pressElement(identifier: "aere.settings.agents.account.\(id).\(part)", in: window)
-    }
-
     /// Every string a screen reader or a snapshot could get from the section's views.
     private func exposedStrings(in view: NSView) -> [String] {
         var strings: [String] = []
@@ -60,6 +50,11 @@ extension AgentSettingsE2ETests {
         return strings
     }
 
+    @discardableResult
+    private func press(_ id: String, _ part: String, in window: NSWindow) -> Bool {
+        driver.pressElement(identifier: "aere.settings.agents.account.\(id).\(part)", in: window)
+    }
+
     func testAccountsSectionSavesRemovesAndSignsInThroughRealControls() async throws {
         let fixture = AgentOAuthFixture(server: fixtureServer)
         fixture.install()
@@ -72,116 +67,6 @@ extension AgentSettingsE2ETests {
         // Each refresh asks (the fake) Codex again, not at most every 5 s.
         AgentAccountsSectionView.codexRefreshInterval = 0
         defer { window.close(); AgentAccountsSectionView.codexRefreshInterval = 5 }
-
-        let loaded = await waitUntil(timeout: 5) { self.statusText("anthropic", in: window) == "Not connected" }
-        XCTAssertTrue(loaded)
-
-        try scenario("the caption names the profile; Claude has a note and no sign-in button") {
-            let caption = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.accounts.caption", in: window) as? NSTextField)
-            XCTAssertTrue(caption.stringValue.contains(target.name), caption.stringValue)
-            XCTAssertEqual(caption.accessibilityHelp(), target.name)
-            let note = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.accounts.claudeNote", in: window) as? NSTextField)
-            XCTAssertTrue(note.stringValue.contains("installed Claude Code"))
-            XCTAssertNotNil(driver.findView(identifier: "aere.settings.agents.accounts.copilotNote", in: window))
-            for suffix in ["connect", "claude.connect"] {
-                XCTAssertNil(driver.findView(identifier: "aere.settings.agents.account.\(suffix)", in: window))
-            }
-            XCTAssertNil(AgentAccountCatalog.options.first { $0.title.contains("Sign in with Claude") })
-        }
-
-        try await scenario("a bad key is explained and not saved") {
-            try setField("anthropic", "abc", in: window)
-            XCTAssertTrue(press("anthropic", "save", in: window))
-            let shown = await waitUntil(timeout: 5) {
-                (self.driver.findView(identifier: "aere.settings.agents.account.anthropic.problem", in: window) as? NSTextField)?.stringValue.isEmpty == false
-            }
-            XCTAssertTrue(shown)
-            let stored = await credentials.accounts(profileID: target.id)
-            XCTAssertTrue(stored.isEmpty)
-        }
-
-        let key = "sk-ant-test-0123456789abcdef"
-        try await scenario("a good key is saved, masked, cleared from the field, and never exposed") {
-            try setField("anthropic", key, in: window)
-            let problemGone = await waitUntil(timeout: 2) {
-                (self.driver.findView(identifier: "aere.settings.agents.account.anthropic.problem", in: window) as? NSTextField)?.stringValue.isEmpty != false
-            }
-            XCTAssertTrue(problemGone, "typing clears the old problem")
-            XCTAssertTrue(press("anthropic", "save", in: window))
-            let connected = await waitUntil(timeout: 5) { self.statusValue("anthropic", in: window) == "connected" }
-            XCTAssertTrue(connected)
-            XCTAssertEqual(statusText("anthropic", in: window), "Key ••••cdef")
-            let field = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.account.anthropic.field", in: window) as? NSTextField)
-            XCTAssertEqual(field.stringValue, "", "the key is cleared once saved")
-            let saved = await credentials.store.credential(provider: .anthropic, account: "default", profileID: target.id)
-            XCTAssertEqual(saved?.secret, key)
-            XCTAssertEqual(saved?.metadata["hint"], "cdef")
-            for text in exposedStrings(in: harness.section) {
-                XCTAssertFalse(text.contains(key), "a view exposes the key")
-                XCTAssertFalse(text.contains("0123456789abcdef"), "a view exposes part of the key")
-            }
-            XCTAssertNil(statusValue("openai", in: window).flatMap { $0 == "connected" ? $0 : nil })
-        }
-
-        try await scenario("Remove takes two presses") {
-            let remove = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.account.anthropic.remove", in: window) as? NSButton)
-            XCTAssertFalse(remove.isHidden)
-            XCTAssertTrue(press("anthropic", "remove", in: window))
-            XCTAssertEqual(remove.accessibilityValue() as? String, "armed")
-            let still = await credentials.accounts(profileID: target.id)
-            XCTAssertEqual(still.count, 1, "one press only arms it")
-            XCTAssertTrue(press("anthropic", "remove", in: window))
-            let removed = await waitUntil(timeout: 5) { self.statusValue("anthropic", in: window) == "notConnected" }
-            XCTAssertTrue(removed)
-            let left = await credentials.accounts(profileID: target.id)
-            XCTAssertTrue(left.isEmpty)
-            XCTAssertTrue(remove.isHidden)
-        }
-
-        try await scenario("the armed state wears off") {
-            AgentAccountsSectionView.armSeconds = 0.3
-            try setField("openai", "sk-openai-test-0123456789", in: window)
-            XCTAssertTrue(press("openai", "save", in: window))
-            let connected = await waitUntil(timeout: 5) { self.statusValue("openai", in: window) == "connected" }
-            XCTAssertTrue(connected)
-            XCTAssertTrue(press("openai", "remove", in: window))
-            let remove = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.account.openai.remove", in: window) as? NSButton)
-            XCTAssertEqual(remove.accessibilityValue() as? String, "armed")
-            let disarmed = await waitUntil(timeout: 3) { (remove.accessibilityValue() as? String) == "" }
-            XCTAssertTrue(disarmed)
-            let kept = await credentials.accounts(profileID: target.id)
-            XCTAssertEqual(kept.count, 1)
-            AgentAccountsSectionView.armSeconds = 4
-        }
-
-        try await scenario("the OpenRouter key row is its own account, apart from Connect OpenRouter") {
-            try setField("openrouterKey", "sk-or-v1-handmade-0123456789", in: window)
-            XCTAssertTrue(press("openrouterKey", "save", in: window))
-            let connected = await waitUntil(timeout: 5) { self.statusValue("openrouterKey", in: window) == "connected" }
-            XCTAssertTrue(connected)
-            XCTAssertEqual(statusValue("openrouter", in: window), "notConnected")
-            let accounts = await credentials.accounts(profileID: target.id)
-            XCTAssertTrue(accounts.contains { $0.provider == .openrouter && $0.account == "key" })
-        }
-
-        try await scenario("a local model needs an http(s) address; presets fill it in") {
-            try setField("local", "ftp://nope", in: window)
-            XCTAssertTrue(press("local", "save", in: window))
-            let problem = await waitUntil(timeout: 5) {
-                (self.driver.findView(identifier: "aere.settings.agents.account.local.problem", in: window) as? NSTextField)?.stringValue.isEmpty == false
-            }
-            XCTAssertTrue(problem)
-            XCTAssertTrue(press("local", "preset.ollama", in: window))
-            let field = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.account.local.field", in: window) as? NSTextField)
-            XCTAssertEqual(field.stringValue, "http://127.0.0.1:11434")
-            XCTAssertTrue(press("local", "save", in: window))
-            let connected = await waitUntil(timeout: 5) { self.statusValue("local", in: window) == "connected" }
-            XCTAssertTrue(connected)
-            XCTAssertEqual(statusText("local", in: window), "http://127.0.0.1:11434")
-            let saved = await credentials.store.credential(provider: .localModel, account: "default", profileID: target.id)
-            XCTAssertEqual(saved?.metadata["baseURL"], "http://127.0.0.1:11434")
-            XCTAssertEqual(saved?.secret, "")
-        }
 
         try await scenario("Sign in with ChatGPT from the button runs Codex's own sign-in; Sign Out signs Codex out") {
             let file = try useFakeCodexAccount()
@@ -240,16 +125,6 @@ extension AgentSettingsE2ETests {
             XCTAssertFalse(button.isEnabled)
         }
 
-        await scenario("deleting the profile removes its accounts") {
-            credentials.profileWasDeleted(target.id)
-            let gone = await waitUntil(timeout: 5) {
-                harness.section.refresh()
-                return self.statusValue("openai", in: window) == "notConnected"
-            }
-            XCTAssertTrue(gone)
-            let accounts = await credentials.accounts(profileID: target.id)
-            XCTAssertTrue(accounts.isEmpty)
-        }
         harness.section.onNeedsRelayout = nil
     }
 }

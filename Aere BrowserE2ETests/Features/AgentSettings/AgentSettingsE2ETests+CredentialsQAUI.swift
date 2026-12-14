@@ -4,7 +4,8 @@ import AppKit
 import Foundation
 import XCTest
 
-/// (M18 Phase 4, credentials stream QA) The Accounts section through its real controls under rapid and hostile input.
+/// (M18 Phase 4, credentials stream QA) The ChatGPT line through its real controls under rapid input. (Agents redesign
+/// PR 1) Hostile keys and addresses go through "Your own keys": AgentSettingsE2ETests+KeysTable.swift.
 extension AgentSettingsE2ETests {
     private func qaOpenSection() -> (window: NSWindow, section: AccountsBothPartsView) {
         let width = AereSettingsTabsView.pageWidth
@@ -23,13 +24,6 @@ extension AgentSettingsE2ETests {
     private func qaID(_ id: String, _ part: String) -> String { "aere.settings.agents.account.\(id).\(part)" }
 
     private func qaStatus(_ id: String, _ window: NSWindow) -> String? { driver.findView(identifier: qaID(id, "status"), in: window)?.accessibilityHelp() }
-
-    private func qaSetField(_ id: String, _ text: String, _ window: NSWindow) throws -> NSTextField {
-        let field = try XCTUnwrap(driver.findView(identifier: qaID(id, "field"), in: window) as? NSTextField, id)
-        field.stringValue = text
-        field.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: field))
-        return field
-    }
 
     private func qaProblem(_ id: String, _ window: NSWindow) -> String {
         (driver.findView(identifier: qaID(id, "problem"), in: window) as? NSTextField)?.stringValue ?? ""
@@ -55,105 +49,9 @@ extension AgentSettingsE2ETests {
         AgentCredentials.shared.resetForTests()
         AgentCredentials.shared.chatGPTConfig = fixture.chatGPTConfig
         let credentials = AgentCredentials.shared
-        let target = try XCTUnwrap(credentials.target())
+        _ = try XCTUnwrap(credentials.target())
         let (window, section) = qaOpenSection()
         defer { section.onNeedsRelayout = nil; window.close() }
-        // "notConnected" is also the value while no profile is known: wait for the text of a loaded, enabled row.
-        let loaded = await waitUntil(timeout: 5) {
-            (self.driver.findView(identifier: self.qaID("anthropic", "status"), in: window) as? NSTextField)?.stringValue == "Not connected"
-        }
-        XCTAssertTrue(loaded)
-
-        try await scenario("wrong key shapes of every kind are explained, never saved, never echoed back") {
-            let secretish = "sk-ant-SHOULDNOTECHO"
-            let cases: [(String, String)] = [
-                ("", "empty"), ("   \n\t ", "whitespace"), (String(repeating: "k", count: 100_000), "100k characters"),
-                ("sk-ant-0123456789\nabcdef0123", "newline inside"), ("sk-ant-0123456789\tabcdef0123", "tab inside"),
-                ("sk-ant-0123456789\u{200B}abcdef", "zero width space"), ("sk-ant-0123456789é-abcdef", "non-ASCII"),
-                ("sk-ant-\u{7F}0123456789abcdef", "DEL"), ("sk-ant-0123456789\0abcdef", "NUL"), ("sk-ant-short", "too short"),
-                ("sk-OPENAI-0123456789abcdef", "wrong prefix"), (secretish + " " + secretish, "two keys pasted"),
-                ("😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀", "emoji"),
-            ]
-            for (text, name) in cases {
-                let field = try qaSetField("anthropic", text, window)
-                XCTAssertTrue(driver.pressElement(identifier: qaID("anthropic", "save"), in: window), name)
-                let shown = await waitUntil(timeout: 3) { !self.qaProblem("anthropic", window).isEmpty }
-                XCTAssertTrue(shown, name)
-                XCTAssertFalse(qaProblem("anthropic", window).contains("SHOULDNOTECHO"), name)
-                XCTAssertEqual(qaStatus("anthropic", window), "notConnected", name)
-                field.stringValue = ""
-            }
-            let stored = await credentials.accounts(profileID: target.id)
-            XCTAssertTrue(stored.isEmpty)
-        }
-
-        try await scenario("the key field never gives the key to a screen reader, before or after saving; padded pastes are trimmed") {
-            let key = "sk-ant-QA-0123456789ABCDEF"
-            let field = try qaSetField("anthropic", "  \(key)\n", window)
-            XCTAssertTrue(field is NSSecureTextField)
-            for text in qaAllStrings(section) + [String(describing: field.accessibilityValue() ?? "")] where !(text == field.stringValue) {
-                XCTAssertFalse(text.contains("0123456789ABCDEF"), "exposed before saving")
-            }
-            XCTAssertTrue(driver.pressElement(identifier: qaID("anthropic", "save"), in: window))
-            let saved = await waitUntil(timeout: 5) { self.qaStatus("anthropic", window) == "connected" }
-            XCTAssertTrue(saved)
-            let stored = await credentials.store.credential(provider: .anthropic, account: "default", profileID: target.id)
-            XCTAssertEqual(stored?.secret, key, "whitespace around a pasted key is trimmed")
-            for text in qaAllStrings(section) { XCTAssertFalse(text.contains("0123456789ABCDEF")) }
-        }
-
-        try await scenario("ten Save presses in a row make one account; a second key replaces the first and the hint follows") {
-            for index in 0..<10 {
-                _ = try qaSetField("openai", "sk-rapid-key-\(index)-0123456789", window)
-                XCTAssertTrue(driver.pressElement(identifier: qaID("openai", "save"), in: window))
-            }
-            let connected = await waitUntil(timeout: 5) { self.qaStatus("openai", window) == "connected" }
-            XCTAssertTrue(connected)
-            try await Task.sleep(nanoseconds: 300_000_000)
-            let accounts = await credentials.accounts(profileID: target.id).filter { $0.provider == .openai }
-            XCTAssertEqual(accounts.count, 1)
-            let stored = await credentials.store.credential(provider: .openai, account: "default", profileID: target.id)
-            XCTAssertEqual(stored?.metadata["hint"], String((stored?.secret ?? "").suffix(4)), "hint and secret are one write")
-            XCTAssertEqual((driver.findView(identifier: qaID("openai", "status"), in: window) as? NSTextField)?.stringValue,
-                           "Key ••••" + String((stored?.secret ?? "").suffix(4)))
-        }
-
-        try await scenario("saving a new key disarms a pending Remove, so the next press only arms it") {
-            AgentAccountsSectionView.armSeconds = 30
-            XCTAssertTrue(driver.pressElement(identifier: qaID("openai", "remove"), in: window))
-            let remove = try XCTUnwrap(driver.findView(identifier: qaID("openai", "remove"), in: window) as? NSButton)
-            XCTAssertEqual(remove.accessibilityValue() as? String, "armed")
-            _ = try qaSetField("openai", "sk-replacement-key-0123456789", window)
-            XCTAssertTrue(driver.pressElement(identifier: qaID("openai", "save"), in: window))
-            let disarmed = await waitUntil(timeout: 5) { (remove.accessibilityValue() as? String) == "" }
-            XCTAssertTrue(disarmed)
-            XCTAssertTrue(driver.pressElement(identifier: qaID("openai", "remove"), in: window))
-            try await Task.sleep(nanoseconds: 300_000_000)
-            let still = await credentials.accounts(profileID: target.id).filter { $0.provider == .openai }
-            XCTAssertEqual(still.count, 1, "one press after a re-save must not delete the new key")
-            AgentAccountsSectionView.armSeconds = 4
-        }
-
-        try await scenario("local model addresses: hostile ones are refused, the stored address never carries credentials") {
-            let refused = ["file:///etc/passwd", "javascript:alert(1)", "data:text/html,hi", "ftp://127.0.0.1", "//127.0.0.1", "http://", "http:///x",
-                           "http://user:pw@127.0.0.1:11434", "http://127.0.0.1:11434?token=1", "http://127.0.0.1:11434#frag", "http://127.0.0.1:0",
-                           "http://127.0.0.1:99999", "http://127.0.0.1:abc", "http://ho st", "http://[::1", "", "   ", "http://" + String(repeating: "a", count: 600)]
-            for raw in refused {
-                XCTAssertNil(AgentAccountCatalog.normalizedLocalURL(raw), raw)
-                _ = try qaSetField("local", raw, window)
-                XCTAssertTrue(driver.pressElement(identifier: qaID("local", "save"), in: window))
-                let shown = await waitUntil(timeout: 3) { !self.qaProblem("local", window).isEmpty }
-                XCTAssertTrue(shown, raw)
-                XCTAssertEqual(qaStatus("local", window), "notConnected", raw)
-            }
-            let accepted = ["http://127.0.0.1:11434/", "https://[::1]:8080/v1//", "HTTP://LOCALHOST:1234", " http://localhost \n"]
-            for raw in accepted {
-                let url = try XCTUnwrap(AgentAccountCatalog.normalizedLocalURL(raw), raw)
-                XCTAssertNil(url.user); XCTAssertNil(url.query); XCTAssertNil(url.fragment)
-                XCTAssertFalse(url.absoluteString.hasSuffix("/"))
-            }
-        }
-
         try await scenario("Sign In / Cancel pressed in quick succession ends in a clean state with Codex's sign-in cancelled") {
             let file = try useFakeCodexAccount()
             AgentAccountsSectionView.codexRefreshInterval = 0

@@ -2,8 +2,8 @@
 //  AgentConnectJSON.swift
 //  Aere Browser
 //
-//  (M18 Phase 3, connect-setup) A small tolerant JSON(C) editor for the agents' config files (Gemini CLI, Antigravity,
-//  Cursor, and the read-only look at Claude Code's `.claude.json`). It never re-serialises a file: it finds the byte
+//  (M18 Phase 3, connect-setup) A small tolerant JSON(C) editor for the agents' config files (Gemini CLI, Antigravity
+//  and the read-only look at Claude Code's `.claude.json`). It never re-serialises a file: it finds the byte
 //  ranges it must change and edits only those, so comments, trailing commas, indentation, line endings, a BOM, key
 //  order and every other server stay exactly as they were.
 //

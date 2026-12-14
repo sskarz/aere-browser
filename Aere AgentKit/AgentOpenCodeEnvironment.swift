@@ -16,6 +16,10 @@
 //      OPENCODE_CONFIG themselves, Aere adds nothing. (A base URL only in ~/.config/opencode is overridden for chats
 //      started in Aere, which is what saving an address in Aere asks for.)
 //
+//    • (Agents redesign PR 1) A key for that address (servers such as vLLM or LiteLLM), only when one was saved: the
+//      inline config names a variable in the provider's `env` list (OpenCode's documented way to give a provider its
+//      key) and that variable holds the key. With no key saved, the inline config is exactly what it was before.
+//
 //  The keys are in OpenCode's environment, so the commands it runs can read them too, exactly like a key exported in
 //  the person's shell profile; Settings says so (`AgentAccountCatalog.openCodeNote`).
 //
@@ -27,6 +31,8 @@ import Foundation
 nonisolated public enum AgentOpenCodeEnvironment {
     /// The variable OpenCode reads inline config from.
     public static let inlineConfigVariable = "OPENCODE_CONFIG_CONTENT"
+    /// The variable that holds the local address's key, named in the inline config's `env` (only when one was saved).
+    public static let localKeyVariable = "AERE_LOCAL_MODEL_KEY"
 
     /// The local servers OpenCode knows by name.
     public enum LocalServer: String, Sendable, Equatable {
@@ -67,7 +73,7 @@ nonisolated public enum AgentOpenCodeEnvironment {
     /// The variables to add: `keys` (provider → saved key) for each provider whose variable `inherited` doesn't set,
     /// and the local model's address when OpenCode wouldn't find it by itself. `inherited` is never changed.
     public static func additions(inherited: [String: String], keys: [AgentProvider: String], localModel: URL?,
-                                 server: LocalServer? = nil) -> [String: String] {
+                                 localModelKey: String? = nil, server: LocalServer? = nil) -> [String: String] {
         var added: [String: String] = [:]
         for provider in missingKeyProviders(inherited: inherited) {
             guard let name = keyVariables(for: provider).first,
@@ -75,9 +81,13 @@ nonisolated public enum AgentOpenCodeEnvironment {
                   !key.contains("\0") else { continue }
             added[name] = key
         }
+        let localKey = localModelKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let usableKey = !localKey.isEmpty && !localKey.contains("\0") && localKey.unicodeScalars.allSatisfy { $0.isASCII && $0.value > 32 }
         if let localModel, ownConfigVariables.allSatisfy({ isUnset(inherited[$0]) }),
-           let config = inlineConfig(for: localModel, server: server ?? LocalServer.guess(for: localModel)) {
+           let config = inlineConfig(for: localModel, server: server ?? LocalServer.guess(for: localModel),
+                                     keyVariable: usableKey ? localKeyVariable : nil) {
             added[inlineConfigVariable] = config
+            if usableKey { added[localKeyVariable] = localKey }
         }
         return added
     }
@@ -104,12 +114,14 @@ nonisolated public enum AgentOpenCodeEnvironment {
     /// "/v1", as OpenCode's docs show it ("/v1" is added to whatever path was saved; Ollama and LM Studio both serve
     /// their OpenAI-style API there). The key shape, `providers.<id>.settings.baseURL`, is OpenCode 2.5.1's own (checked
     /// with `opencode debug config`, 2026-12-13).
-    public static func inlineConfig(for url: URL, server: LocalServer) -> String? {
+    public static func inlineConfig(for url: URL, server: LocalServer, keyVariable: String? = nil) -> String? {
         guard !isFoundByOpenCode(url, server: server) else { return nil }
         var base = url.absoluteString
         while base.hasSuffix("/") { base.removeLast() }
         if !base.hasSuffix("/v1") { base += "/v1" }
-        let config: [String: Any] = ["providers": [server.rawValue: ["settings": ["baseURL": base]]]]
+        var provider: [String: Any] = ["settings": ["baseURL": base]]
+        if let keyVariable { provider["env"] = [keyVariable] }
+        let config: [String: Any] = ["providers": [server.rawValue: provider]]
         guard let data = try? JSONSerialization.data(withJSONObject: config, options: [.sortedKeys, .withoutEscapingSlashes]) else {
             return nil
         }
