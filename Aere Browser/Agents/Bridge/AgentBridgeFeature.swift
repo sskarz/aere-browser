@@ -48,6 +48,8 @@ enum AgentBridgeFeature {
         // Also here: a launch's defaults may be read after install (test sessions switch suites).
         AgentBridgeConsent.shared.dropLegacyAllowedClients()
         AgentClientTokens.shared.revokeRetiredTargets()
+        // (2026-12-14) An agent left pointing at a deleted or temporary copy of Aere is pointed back here (Release only).
+        AgentConnectRepair.runAtLaunchIfNeeded()
         let path = AereAppController.shared.launchOptions.agentSocketPath
         do {
             try AgentBridgeServer.shared.start(path: path)

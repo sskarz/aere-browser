@@ -125,6 +125,10 @@ final class AgentConnector: AgentConnecting {
     /// own key, and the key store keeps one per target, so the file could end up with the key that was replaced
     /// (the agent then shows as not connected and meets the consent card). Found by the parallel unit tier.
     private var applying: [AgentConnectTarget: Task<Void, Error>] = [:]
+    /// (2026-12-14) Refuse to write any agent's settings while `helperPath` sits somewhere that goes away (a /tmp build,
+    /// Xcode's build products): the agent would lose Aere once that copy is deleted. On for real launches
+    /// (`makeDefault`); tests that write into a temp home turn it on only where they check it.
+    var refusesTemporaryHelper = false
 
     init(home: URL, helperPath: String, environment: AgentConnectEnvironment) {
         self.homeProvider = { home }
@@ -148,8 +152,17 @@ final class AgentConnector: AgentConnecting {
                 AereAppController.shared.launchOptions.isolatedStorageRoot.appendingPathComponent("agent-home", isDirectory: true)
             }, helperPath: helper, environment: .none)
         }
-        return AgentConnector(homeProvider: { FileManager.default.homeDirectoryForCurrentUser }, helperPath: helper,
-                              environment: .live)
+        let connector = AgentConnector(homeProvider: { FileManager.default.homeDirectoryForCurrentUser }, helperPath: helper,
+                                       environment: .live)
+        connector.refusesTemporaryHelper = true
+        return connector
+    }
+
+    /// Throws when this copy may not write an agent's settings (see `refusesTemporaryHelper`).
+    private func checkLastingHelper() throws {
+        guard refusesTemporaryHelper, AgentConnectPlacement.isTemporary(helperPath) else { return }
+        throw AgentError(code: .unsupported, message: AgentConnectPolicy.temporaryCopyMessage,
+                         nextStep: AgentConnectPolicy.temporaryCopyNextStep)
     }
 
     var home: URL { homeProvider() }
@@ -198,6 +211,7 @@ final class AgentConnector: AgentConnecting {
     }
 
     func apply(_ preview: AgentConnectPreview) async throws {
+        try checkLastingHelper()
         let target = preview.target
         // A press while this target's apply runs waits for it, then is the "second press" below (a quiet no-op
         // when the file already says so); a first press that failed doesn't stop the next one.
@@ -247,7 +261,7 @@ final class AgentConnector: AgentConnecting {
     }
 
     /// The skills folder of `target` (relative to home), or nil when it has none.
-    private nonisolated static func skillFolder(for target: AgentConnectTarget) -> String? {
+    nonisolated static func skillFolder(for target: AgentConnectTarget) -> String? {
         switch target {
         case .claudeCode: ".claude/skills/aere"
         case .codex: ".agents/skills/aere"
@@ -277,6 +291,7 @@ final class AgentConnector: AgentConnecting {
     }
 
     func installSkill(for target: AgentConnectTarget) async throws -> String {
+        try checkLastingHelper()
         let home = self.home
         guard let relative = Self.skillFolder(for: target) else {
             throw AgentError(code: .unsupported, message: "\(target.displayName) has no skills folder Aere can use.",

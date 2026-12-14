@@ -176,6 +176,10 @@ Not fixed / for the Lead: the consent card is lost when its host window is close
 
 `Aere Browser/Agents/Bridge/Connect/` implements `AgentConnecting` as `AgentConnector`. It adds `aere mcp` to five coding agents after a preview and keeps everything else in their files byte for byte. `AgentConnector.makeDefault()` is what `AgentBridgeFeature.install()` puts into `AgentServices.shared.connectors` (added at merge).
 
+### Only lasting copies write, and the Release app repairs (2026-12-14, #2002)
+
+A copy of Aere running from a temporary place (`/tmp`, `/var/folders`, `DerivedData`, `Build/Products`, App Translocation, the Trash) never writes an agent's settings, not even on a press (`AgentConnectPolicy`, `AgentConnector.refusesTemporaryHelper`). Only the Release app from a lasting place connects agents, adds skills or updates the projects skill by itself; a Dev app in `~/Applications` connects on a press only. At launch with Agents on, the Release app points every `aere` entry and skill wrapper that runs a gone or temporary Aere helper back at itself (`AgentConnectRepair`, same preview + apply as Connect, new key); other installed copies and a person's own `aere` command are left alone.
+
 ### HOME is a parameter
 
 `AgentConnector(home:helperPath:environment:)`. Nothing reads `homeDirectoryForCurrentUser` / `NSHomeDirectory()` except `makeDefault()`. Under the XCTest host or `--ui-testing`, `makeDefault()` uses `<isolated storage root>/agent-home/` (resolved lazily on first use, because `install()` runs inside `AereAppController.init`) and `AgentConnectEnvironment.none` (no `claude` program, no runner). `helperPath` is `Bundle.main.bundleURL/Contents/Helpers/aere`; "Aere Browser Dev.app" has a space, so the path is escaped in JSON and TOML and shell-quoted in the preview text. Nothing runs, observes or ticks until a method is called.

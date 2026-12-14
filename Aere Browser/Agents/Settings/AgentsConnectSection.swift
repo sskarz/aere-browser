@@ -216,6 +216,8 @@ final class AgentsConnectSection: AgentsSectionView {
     /// A connected agent that takes a skill but has none (connected before skills were automatic, or by hand) gets it
     /// now, once per launch, without asking: connecting it was the go-ahead.
     private func installMissingSkills(_ connectors: any AgentConnecting) async {
+        // (2026-12-14) Only the Release app adds skills by itself: a Dev or /tmp build would point them at its own helper.
+        guard AgentConnectPolicy.current.mayConnectAutomatically else { return }
         for target in AgentConnectTarget.allCases where statuses[target]?.isConnected == true {
             guard !autoSkillTried.contains(target) else { continue }
             autoSkillTried.insert(target)
@@ -363,7 +365,7 @@ final class AgentsConnectSection: AgentsSectionView {
     /// "Connect agents automatically" (under More): every agent on this Mac that isn't connected yet is, one after
     /// another (each tried once per launch).
     func connectFoundAgents() {
-        guard agentsOn, AgentConnectFlow.autoConnect, working == nil, AgentServices.shared.connectors != nil else { return }
+        guard agentsOn, AgentConnectFlow.connectsAutomatically, working == nil, AgentServices.shared.connectors != nil else { return }
         // (2026-12-13) Only an agent the roster says is here: Codex's config folder without Codex isn't connected behind
         // a row that says "Not on this Mac yet" (the onboarding step lists it the same way).
         guard let next = AgentConnectTarget.allCases.first(where: { target in

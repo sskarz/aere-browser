@@ -136,6 +136,9 @@ final class AgentsOnboardingStep: NSObject, OnboardingAgentsStep {
 
     func commit(_ done: @escaping () -> Void) {
         AgentConnectFlow.autoConnect = connectAll
+        // (2026-12-14) A Dev or /tmp build records the choice but never rewrites the person's agent settings: clicking
+        // through onboarding in a test build pointed every agent at a copy that was deleted soon after.
+        guard AgentConnectPolicy.current.mayConnectAutomatically else { return done() }
         guard let connectors = AgentServices.shared.connectors else { return done() }
         let targets = found.filter { picked.contains($0.target) && !$0.isConnected }.map(\.target)
         guard !targets.isEmpty else { return done() }
