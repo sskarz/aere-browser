@@ -116,6 +116,9 @@ Not tested: real claude-agent-acp / codex-acp / gemini / copilot; a child that c
 - Width: `AgentPaneWidth.clamp` keeps the page at least `SidebarWidth.minimumPageWidth` (300 pt). One width for every window, saved under `aere.agentPane.width` (removed at the default). The divider `aere.agentPane.divider` (10 pt, centred in the gap, splitter role, resize cursor) drags it; a double click resets it. Hidden while the pane moves.
 - Opening / closing slides on a display link over `AereMotion.Timing.sidebarCollapse` (0.19 s, `fastStart`), started in the same turn as the key press; instant under the XCTest host unless `BrowserRootView.sidebarAnimationOverride` is set. Hooks: `holdsAgentPaneClock`, `advanceAgentPane(toFraction:)`, `landAgentPaneMotion()`, counters `agentPaneMotionsStarted/Finished`. A second toggle mid-flight lands the first; a window going away lands it.
 
+> **Superseded in part (Agents redesign PR 2, 2026-12-14).** The pane has no chooser screen any more: it opens on
+> the new chat box with an agent chip in the composer. See [agents-redesign.md](agents-redesign.md#pr-2-agent-chip).
+
 ### Opening it
 
 - ⇧⌘A in any browser window (until the Lead lands the rebindable `BrowserShortcut.toggleAgentPane`, a fixed fallback in `BrowserWindow.performKeyEquivalent`), and, with that change, View ▸ Agent Pane and the Command Bar's "Agent Pane" (`AppCommand.agentPane`).

@@ -1,0 +1,250 @@
+//
+//  AgentPaneNewChat.swift
+//  Aere Browser
+//
+//  (Agents redesign PR 2, "the agent is a chip, not a first step") What a new chat is made of, besides the composer:
+//
+//    • The agent it starts with (`AgentPaneAgentPicking`): the one used last (`AgentPaneLastAgent`) when it is ready,
+//      else the first ready agent in the roster's order. Only agents that are ready to chat are ever offered: an agent
+//      that isn't on this Mac, needs setting up or last failed because it was signed out (`AgentPaneSignInMemory`) is
+//      left out. Setting agents up and signing in happens only in Settings ▸ AI Agents and onboarding.
+//    • The heading over the box ("What should we work on?") and, when no agent is ready, one quiet line linking to
+//      Settings ▸ AI Agents (`AgentPaneEmptyView`, in AgentPaneView.swift).
+//    • "Recent" under the box (`AgentPaneRecentList`): this window's chats and the last few saved ones
+//      (`AgentPaneRecentChats`), each with its agent's logo, title and state; a click reopens it. "Keep going" is the
+//      top row.
+//
+//  Nothing here names a model or changes how an agent runs.
+//
+//  Identifiers (tests): the agent menu's rows `aere.agentPane.agent.<kind>`, the chip `aere.agentPane.agentChip`, the
+//  Recent rows `aere.agentPane.recent.<n>`, the zero-ready line `aere.agentPane.noAgent`.
+//
+
+import AppKit
+import Foundation
+import SwiftUI
+
+/// Agents that just failed to start because they weren't signed in. The failed chat's agent menu leaves them out
+/// (signing in happens in Settings). (PR 2 review) Kept in memory only, and forgotten whenever the agents are looked
+/// for again (the pane opens, New Chat) or Settings ▸ AI Agents opens, so an agent is never hidden for good.
+@MainActor
+enum AgentPaneSignInMemory {
+    private static var kinds: Set<AgentPaneAgentKind> = []
+
+    static func load() -> Set<AgentPaneAgentKind> { kinds }
+
+    static func set(_ kind: AgentPaneAgentKind, needsSignIn: Bool) {
+        if needsSignIn { kinds.insert(kind) } else { kinds.remove(kind) }
+    }
+
+    static func clear() { kinds = [] }
+}
+
+/// The agent whose chat started last (any agent; the last chat itself is only kept for agents that can reopen it).
+enum AgentPaneLastAgent {
+    static let defaultsKey = "aere.agentPane.lastAgent"
+
+    @MainActor
+    static func load() -> AgentPaneAgentKind? {
+        AereSettings.shared.defaults.string(forKey: defaultsKey).flatMap(AgentPaneAgentKind.init(rawValue:))
+    }
+
+    @MainActor
+    static func save(_ kind: AgentPaneAgentKind) {
+        AereSettings.shared.defaults.set(kind.rawValue, forKey: defaultsKey)
+    }
+}
+
+/// Which agents the agent chip offers, which one a new chat starts with, and the plain line under each.
+enum AgentPaneAgentPicking {
+    /// The agents ready to chat, in the roster's order (the order Settings ▸ AI Agents lists them in).
+    static func ready(_ choices: [AgentPaneAgentChoice], signedOut: Set<AgentPaneAgentKind>) -> [AgentPaneAgentChoice] {
+        let order = AereAgent.allCases
+        return choices.filter { $0.isAvailable && !signedOut.contains($0.kind) }.sorted { a, b in
+            (order.firstIndex(of: AereAgent(kind: a.kind)) ?? .max) < (order.firstIndex(of: AereAgent(kind: b.kind)) ?? .max)
+        }
+    }
+
+    /// The agent a new chat starts with: the one used last when it is ready, else the first ready one.
+    static func defaultChoice(_ ready: [AgentPaneAgentChoice], last: AgentPaneAgentKind?) -> AgentPaneAgentChoice? {
+        ready.first { $0.kind == last } ?? ready.first
+    }
+
+    /// One plain line under an agent in the menu: "Last used · ready", "Signs in with ChatGPT", "Ready", "Uses your
+    /// keys or a local model".
+    static func line(for kind: AgentPaneAgentKind, isLast: Bool) -> String {
+        if isLast { return "Last used · ready" }
+        switch kind {
+        case .codex: return "Ready · signs in with ChatGPT"
+        case .antigravity: return "Ready · uses your Google account"
+        case .copilot: return "Ready · uses your GitHub account"
+        case .opencode: return "Uses your keys or a local model"
+        default: return "Ready"
+        }
+    }
+
+    static let pickFootnote = "Only agents that are ready show here. Models and modes come from the agent you pick."
+    static let switchFootnote = "Each agent keeps its own memory of a chat, so switching starts a new chat that gets a short summary of this one. Nothing is lost here."
+    static let noAgentLine = "No agent is ready yet. Add one in Settings ▸ AI Agents."
+}
+
+// MARK: - Recent
+
+/// One row of "Recent": a chat of this window, or a saved one that can be reopened.
+struct AgentPaneRecentItem: Equatable {
+    enum Target: Equatable {
+        /// A chat of this window (its index in the controller's chats).
+        case open(ObjectIdentifier)
+        /// A saved chat (`AgentPaneRecentChats`).
+        case saved(AgentPaneLastChat)
+    }
+    var kind: AgentPaneAgentKind
+    var title: String
+    /// "Working · 4 min", "Ready to review ✓", "Yesterday".
+    var state: String
+    var target: Target
+
+    /// "Today", "Yesterday", "3 days ago", "12 Dec" for a saved chat.
+    static func day(_ date: Date?, now: Date = Date(), calendar: Calendar = .current) -> String {
+        guard let date else { return "Earlier" }
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? 0
+        switch days {
+        case ..<1: return "Today"
+        case 1: return "Yesterday"
+        case 2...6: return "\(days) days ago"
+        default:
+            let formatter = DateFormatter()
+            formatter.setLocalizedDateFormatFromTemplate("d MMM")
+            return formatter.string(from: date)
+        }
+    }
+}
+
+/// A Recent row: the agent's logo, the chat's title and its state on the right. The whole row is the button.
+final class AgentPaneRecentRow: ScribbleDrawnButton {
+    let item: AgentPaneRecentItem
+    private var isHovering = false { didSet { if isHovering != oldValue { needsDisplay = true } } }
+    private var trackingArea: NSTrackingArea?
+    static let height: CGFloat = 32
+    private static let titleFont = AereTheme.nsBodyFont(size: 12.5, weight: .medium)
+    private static let stateFont = AereTheme.nsBodyFont(size: 11)
+
+    init(item: AgentPaneRecentItem, index: Int) {
+        self.item = item
+        super.init(frame: .zero)
+        isBordered = false
+        title = ""
+        setButtonType(.momentaryChange)
+        focusRingType = .none
+        refusesFirstResponder = true
+        ScribbleLabels.identify(self, "aere.agentPane.recent.\(index)", label: item.title)
+        setAccessibilityValue(item.state)
+        setAccessibilityHelp("Open this chat")
+        toolTip = item.title
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea { removeTrackingArea(trackingArea) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { isHovering = true }
+    override func mouseExited(with event: NSEvent) { isHovering = false }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        if isHovering || isHighlighted {
+            let box = bounds.insetBy(dx: 0, dy: 1)
+            let path = ScribblePen.roughRoundedRect(box, radius: 8, seed: AereTheme.seed(for: identifier?.rawValue ?? "recent"),
+                                                    wobble: 0.4, outline: false).cgPath
+            ctx.addPath(path)
+            ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark))
+            ctx.fillPath()
+        }
+        let logoRect = CGRect(x: 8, y: (bounds.height - 18) / 2, width: 18, height: 18)
+        AgentBrandLogo.forAgent(item.kind.rawValue)?.draw(in: logoRect, ctx: ctx, dark: dark)
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingTail
+        let stateAttributes: [NSAttributedString.Key: Any] = [.font: Self.stateFont,
+                                                              .foregroundColor: AereTheme.Swatch.inkSecondary.resolved(dark: dark)]
+        let stateWidth = min(bounds.width * 0.45, ceil((item.state as NSString).size(withAttributes: stateAttributes).width))
+        let stateSize = (item.state as NSString).size(withAttributes: stateAttributes)
+        (item.state as NSString).draw(with: NSRect(x: bounds.width - 10 - stateWidth, y: (bounds.height - stateSize.height) / 2,
+                                                   width: stateWidth, height: stateSize.height),
+                                      options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                                      attributes: stateAttributes.merging([.paragraphStyle: style]) { $1 })
+        let titleAttributes: [NSAttributedString.Key: Any] = [.font: Self.titleFont, .foregroundColor: AereTheme.Swatch.ink.resolved(dark: dark),
+                                                              .paragraphStyle: style]
+        let titleHeight = (item.title as NSString).size(withAttributes: titleAttributes).height
+        (item.title as NSString).draw(with: NSRect(x: 34, y: (bounds.height - titleHeight) / 2,
+                                                   width: max(0, bounds.width - 34 - 10 - stateWidth - 12), height: titleHeight),
+                                      options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: titleAttributes)
+    }
+}
+
+/// "Recent" (in a project: "Recent in <project>") under the new chat box.
+final class AgentPaneRecentList: FlippedView {
+    let caption = AgentPaneRowView.label("RECENT", font: AereTheme.nsBodyFont(size: 10.5, weight: .heavy), swatch: .inkSecondary,
+                                         selectable: false)
+    private(set) var rows: [AgentPaneRecentRow] = []
+    var onPick: ((AgentPaneRecentItem) -> Void)?
+    /// Rows that fit (the rest aren't shown).
+    var maxRows = 5 { didSet { if maxRows != oldValue { needsLayout = true } } }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        ScribbleLabels.identify(self, "aere.agentPane.recent", label: "Recent chats")
+        caption.maximumNumberOfLines = 1
+        caption.lineBreakMode = .byTruncatingTail
+        caption.setAccessibilityElement(false)
+        addSubview(caption)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    var items: [AgentPaneRecentItem] { rows.map(\.item) }
+
+    func show(_ items: [AgentPaneRecentItem], projectName: String?) {
+        caption.stringValue = projectName.map { "RECENT IN \($0.uppercased())" } ?? "RECENT"
+        setAccessibilityLabel(projectName.map { "Recent in \($0)" } ?? "Recent chats")
+        guard items != self.items else { return }
+        rows.forEach { $0.removeFromSuperview() }
+        rows = items.enumerated().map { index, item in
+            let row = AgentPaneRecentRow(item: item, index: index)
+            row.target = self
+            row.action = #selector(rowPressed(_:))
+            addSubview(row)
+            return row
+        }
+        needsLayout = true
+    }
+
+    @objc private func rowPressed(_ sender: AgentPaneRecentRow) { onPick?(sender.item) }
+
+    func height(forRows count: Int) -> CGFloat {
+        count == 0 ? 0 : 20 + CGFloat(count) * AgentPaneRecentRow.height
+    }
+
+    var preferredHeight: CGFloat { height(forRows: min(rows.count, maxRows)) }
+
+    override func layout() {
+        super.layout()
+        caption.frame = NSRect(x: 8, y: 0, width: bounds.width - 16, height: 14)
+        var y: CGFloat = 20
+        for (index, row) in rows.enumerated() {
+            row.isHidden = index >= maxRows
+            guard !row.isHidden else { continue }
+            row.frame = NSRect(x: 0, y: y, width: bounds.width, height: AgentPaneRecentRow.height)
+            y += AgentPaneRecentRow.height
+        }
+    }
+}

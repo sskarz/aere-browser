@@ -500,12 +500,14 @@ extension AgentPaneE2ETests {
                 AgentWatchMode.resetForTests()
                 AereSettings.shared.defaults.removeObject(forKey: AereSettings.agentPaneWidthKey)
                 AereSettings.shared.defaults.removeObject(forKey: AgentPaneLastAgent.defaultsKey)
-                AereSettings.shared.defaults.removeObject(forKey: AgentPaneSignInMemory.defaultsKey)
+                AgentPaneSignInMemory.clear()
+                AgentPaneRecentChats.clear()
             }
         }
-        // (2026-12-13) The chooser's big card and "Signed out" lines start from nothing in every test.
+        // (2026-12-13) The agent used last, "Signed out" and (PR 2) Recent start from nothing in every test.
         AereSettings.shared.defaults.removeObject(forKey: AgentPaneLastAgent.defaultsKey)
-        AereSettings.shared.defaults.removeObject(forKey: AgentPaneSignInMemory.defaultsKey)
+        AgentPaneSignInMemory.clear()
+        AgentPaneRecentChats.clear()
         AereSettings.shared.setAgentsEnabled(agentsOn)
         return PaneRig(launcher: launcher, keys: keys, agentRig: agentRig)
     }
@@ -541,11 +543,13 @@ extension AgentPaneE2ETests {
         return try XCTUnwrap(driver.findView(identifier: id, in: window), "no \(id)")
     }
 
-    /// Opens a composer menu (`add`, `model`, `options`) by a real click on its button; returns the menu.
+    /// Opens a composer menu (`add`, `model`, `options`, `agent`, `workIn`, `copy`) by a real click on its button;
+    /// returns the menu.
     @discardableResult
     func paneOpenMenu(_ name: String, in window: NSWindow) throws -> AgentPaneMenuView {
         if let open = driver.findView(identifier: "aere.agentPane.menu", in: window) as? AgentPaneMenuView, open.name == name { return open }
-        paneClick(try paneFind("aere.agentPane.\(name)", in: window), in: window)
+        let button = ["agent": "agentChip", "model": "modelChip", "workIn": "folderChip", "copy": "copyChip"][name] ?? name
+        paneClick(try paneFind("aere.agentPane.\(button)", in: window), in: window)
         window.layoutIfNeeded()
         let menu = try XCTUnwrap(driver.findView(identifier: "aere.agentPane.menu", in: window) as? AgentPaneMenuView, "the \(name) menu opened")
         XCTAssertEqual(menu.name, name)
@@ -557,13 +561,27 @@ extension AgentPaneE2ETests {
         pane.transcript.working.isHidden ? nil : pane.transcript.working.label.stringValue
     }
 
-    /// Opens the pane by ⇧⌘A and picks Claude Code by a click; waits for the chat to be ready.
+    /// (Agents redesign PR 2) The pane starts a new chat by itself (the agent used last, else the first ready one).
+    /// Waits for it; when it isn't `kind`'s, picks `kind` in the agent chip's menu with real clicks.
+    func panePickAgent(_ kind: AgentPaneAgentKind, window: NSWindow) async throws {
+        let browser = try XCTUnwrap(AereAppController.shared.browserControllers.first { $0.window === window }, "the window's controller")
+        let panes = browser.agentPaneController
+        let started = await waitUntil(timeout: 5) { panes.chat != nil && panes.choicesLoaded }
+        XCTAssertTrue(started, "a new chat started by itself")
+        if panes.chat?.choice.kind == kind, panes.chat?.isNewChat == true { return }
+        _ = await waitUntil(timeout: 3) { panes.readyChoices.contains { $0.kind == kind } }
+        window.layoutIfNeeded()
+        _ = try paneOpenMenu("agent", in: window)
+        window.layoutIfNeeded()
+        paneClick(try paneFind("aere.agentPane.agent.\(kind.rawValue)", in: window), in: window)
+        let picked = await waitUntil(timeout: 5) { panes.chat?.choice.kind == kind }
+        XCTAssertTrue(picked, "\(kind.rawValue) picked")
+    }
+
+    /// Opens the pane by ⇧⌘A; the new chat starts with Claude Code. Waits for the chat to be ready.
     func paneOpenChat(_ rig: PaneRig, in controller: BrowserWindowController, window: NSWindow) async throws -> FakePaneChatClient {
         if !controller.isAgentPaneOpen { XCTAssertTrue(panePressShortcut(in: window), "⇧⌘A is handled") }
-        let pane = try paneView(controller)
-        _ = await waitUntil(timeout: 3) { pane.chooserButtons.contains { $0.choice.kind == .claude } }
-        let claude = try paneFind("aere.agentPane.agent.claude", in: window)
-        paneClick(claude, in: window)
+        try await panePickAgent(.claude, window: window)
         let ready = await waitUntil(timeout: 5) { controller.agentPaneController.chat?.phase == .ready }
         XCTAssertTrue(ready, "the chat started: \(String(describing: controller.agentPaneController.chat?.phase))")
         return try XCTUnwrap(rig.launcher.clients.last)

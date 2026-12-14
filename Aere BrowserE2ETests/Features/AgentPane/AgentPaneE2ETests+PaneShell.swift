@@ -43,15 +43,16 @@ extension AgentPaneE2ETests {
                        accuracy: 1, "the page card narrows by the pane and the gap")
         XCTAssertEqual(pane.frame.minY, root.container.frame.minY, accuracy: 0.5, "same height as the card")
         XCTAssertEqual(webView.frame.width, root.container.primaryPane.bounds.width, accuracy: 1, "the page fits its card")
-        XCTAssertTrue(rig.launcher.clients.isEmpty, "opening the pane starts nothing")
-        XCTAssertTrue(AgentSessionManager.shared.sessions.isEmpty)
-        XCTAssertEqual(controller.agentPaneController.statusValue, "choose")
-        _ = await waitUntil(timeout: 3) { pane.chooserButtons.count == 2 }
-        let codex = try paneFind("aere.agentPane.agent.codex", in: window)
-        XCTAssertEqual(codex.accessibilityValue() as? String, "unavailable")
-        let reason = try XCTUnwrap(driver.findView(identifier: "aere.agentPane.agentReason.codex", in: window) as? NSTextField)
-        XCTAssertTrue(reason.stringValue.contains("Not on this Mac"), "an unavailable agent says why: \(reason.stringValue)")
-        await paneSnapshot(window, "agent-pane-chooser")
+        // (Agents redesign PR 2) Opening the pane starts a new chat with the ready agent; the agent menu lists only it.
+        let started = await waitUntil(timeout: 5) { controller.agentPaneController.chat?.choice.kind == .claude }
+        XCTAssertTrue(started)
+        XCTAssertEqual(pane.mode, .chat)
+        window.layoutIfNeeded()
+        let menu = try paneOpenMenu("agent", in: window)
+        XCTAssertNotNil(menu.row("aere.agentPane.agent.claude"))
+        XCTAssertNil(menu.row("aere.agentPane.agent.codex"), "an agent that isn't on this Mac isn't offered")
+        pane.closeMenu()
+        await paneSnapshot(window, "agent-pane-new-chat")
 
         // A real drag on the divider widens it; the setting follows.
         let divider = try XCTUnwrap(driver.findView(identifier: "aere.agentPane.divider", in: window) as? AgentPaneDivider)
@@ -180,8 +181,8 @@ extension AgentPaneE2ETests {
 
         // Turning Agents on while it is open offers the agents.
         AereSettings.shared.setAgentsEnabled(true)
-        _ = await waitUntil(timeout: 3) { pane.mode == .chooser && !pane.chooserButtons.isEmpty }
-        XCTAssertEqual(pane.mode, .chooser)
+        _ = await waitUntil(timeout: 3) { pane.mode == .chat && controller.agentPaneController.chat != nil }
+        XCTAssertEqual(pane.mode, .chat)
 
         // A private window refuses the pane (its pages are never context).
         let incognito = AereAppController.shared.openIncognitoWindow()

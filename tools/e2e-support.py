@@ -1,0 +1,626 @@
+#!/usr/bin/env python3
+"""Helpers for tools/e2e.sh: the expectations file, result bundles, retries, the flake log and --verify.
+
+Run with /usr/bin/python3 -I (no third-party modules). Subcommands:
+
+  expectations check                 validate tools/e2e-expectations.txt against the test sources; exit 65 on errors
+  expectations list <section>...     print the ids in the given sections (solo, flaky, slow, quarantined, nightly,
+                                     ultrawide), one per line
+  failures <xcresult>...             print the failed tests of result bundles: "<id>\t<seconds>\t<first message line>"
+  verdict ...                        combine the main / solo / retry passes into passed, flaky and failed, append
+                                     them to the flake log and print the summary (see `verdict --help`)
+  flake-report [--days N] [--log P]  top offenders in the flake log
+  changed-tests [--base REF]         the test methods the branch adds or changes against REF (default origin/main),
+                                     committed or not, as <Class>/<testMethod>
+
+Test ids are written as <Class>/<testMethod> (no "()"), the form -only-testing takes after "Aere BrowserE2ETests/".
+"""
+import argparse
+import datetime as dt
+import json
+import os
+import re
+import subprocess
+import sys
+from collections import Counter, defaultdict
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TESTS_DIR = os.path.join(ROOT, "Aere BrowserE2ETests")
+EXPECTATIONS = os.path.join(ROOT, "tools", "e2e-expectations.txt")
+SECTIONS = ("solo", "flaky", "slow", "quarantined", "nightly", "ultrawide")
+DEFAULT_LOG = os.path.expanduser("~/Library/Logs/Aere/e2e-flakes.tsv")
+LOG_FIELDS = ("time", "commit", "branch", "slot", "workers", "test", "outcome", "seconds", "message")
+
+
+# MARK: Test sources
+
+MODIFIERS = r"(?:(?:public|internal|private|fileprivate|open|final|nonisolated|override|static|class|mutating)\s+)*"
+TYPE_RE = re.compile(r"^(?:@\w+(?:\([^)]*\))?\s+)*" + MODIFIERS + r"(class|extension|struct|enum|actor)\s+(\w+)\s*(?::\s*(\w+))?")
+FUNC_RE = re.compile(r"^\s*(?:@\w+(?:\([^)]*\))?\s+)*" + MODIFIERS + r"func\s+(\w+)\s*[(<]")
+LEAD_RE = re.compile(r"^\s*(?:///|//|@\w+)")       # doc comments and attributes belong to the method below
+
+
+def swift_files(folder=TESTS_DIR):
+    for base, dirs, files in os.walk(folder):
+        dirs.sort()
+        for name in sorted(files):
+            if name.endswith(".swift"):
+                yield os.path.join(base, name)
+
+
+def test_classes(files):
+    """Names of the XCTestCase subclasses declared in the files (directly or through another test class)."""
+    parents = {}
+    for path in files:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                m = TYPE_RE.match(line)
+                if m and m.group(1) == "class" and m.group(3):
+                    parents[m.group(2)] = m.group(3)
+    found = set()
+    for name in parents:
+        seen, cur = set(), name
+        while cur in parents and cur not in seen:
+            seen.add(cur)
+            cur = parents[cur]
+        if cur == "XCTestCase":
+            found.add(name)
+    found.discard("AereE2ETestCase")
+    return found
+
+
+def body_end(lines, start):
+    """1-based last line of the declaration starting on line `start`: where its braces balance again. Skips
+    comments and string literals (single-line and \"\"\"multi-line\"\"\"); interpolations hold no braces here."""
+    depth, opened = 0, False
+    in_block, in_multi = 0, False
+    for i in range(start - 1, len(lines)):
+        line = lines[i]
+        j, in_str = 0, False
+        while j < len(line):
+            two, ch = line[j:j + 2], line[j]
+            if in_block:
+                if two == "*/":
+                    in_block -= 1; j += 2; continue
+                if two == "/*":
+                    in_block += 1; j += 2; continue
+                j += 1; continue
+            if in_multi:
+                if line.startswith('"""', j):
+                    in_multi = False; j += 3; continue
+                j += 2 if ch == "\\" else 1; continue
+            if in_str:
+                if ch == "\\":
+                    j += 2; continue
+                if ch == '"':
+                    in_str = False
+                j += 1; continue
+            if two == "//":
+                break
+            if two == "/*":
+                in_block += 1; j += 2; continue
+            if line.startswith('"""', j):
+                in_multi = True; j += 3; continue
+            if ch == '"':
+                in_str = True
+            elif ch == "{":
+                depth += 1; opened = True
+            elif ch == "}":
+                depth -= 1
+                if opened and depth <= 0:
+                    return i + 1
+            j += 1
+    return len(lines)
+
+
+def test_methods(path, classes):
+    """[(class, method, first line, last line)] for the test methods in one file, first line including the doc
+    comment and attributes above the method, last line its closing brace. Lines are 1-based."""
+    with open(path, encoding="utf-8", errors="replace") as f:
+        lines = f.read().split("\n")
+    out = []
+    current_type = None
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        t = TYPE_RE.match(line)
+        if t and not line.startswith((" ", "\t")):
+            current_type = t.group(2) if t.group(2) in classes else None
+            i += 1
+            continue
+        m = FUNC_RE.match(line)
+        if m and current_type and m.group(1).startswith("test"):
+            first = i + 1
+            while first > 1 and LEAD_RE.match(lines[first - 2]):
+                first -= 1
+            last = body_end(lines, i + 1)
+            out.append((current_type, m.group(1), first, last))
+            i = last
+            continue
+        i += 1
+    return out
+
+
+def all_tests():
+    files = list(swift_files())
+    classes = test_classes(files)
+    tests = set()
+    for path in files:
+        for cls, method, _, _ in test_methods(path, classes):
+            tests.add("{}/{}".format(cls, method))
+    return classes, tests
+
+
+# MARK: Expectations file
+
+def parse_expectations(path=EXPECTATIONS):
+    """[(section, id, added, expires, reason, line number)] and a list of syntax errors."""
+    entries, errors = [], []
+    section = None
+    if not os.path.exists(path):
+        return entries, ["{} is missing".format(path)]
+    with open(path, encoding="utf-8") as f:
+        for n, raw in enumerate(f, 1):
+            line = raw.split("#", 1)[0].strip()
+            if not line:
+                continue
+            m = re.fullmatch(r"\[(\w+)\]", line)
+            if m:
+                section = m.group(1).lower()
+                if section not in SECTIONS:
+                    errors.append("line {}: unknown section [{}] (use {})".format(n, m.group(1), ", ".join(SECTIONS)))
+                continue
+            if section is None:
+                errors.append("line {}: entry before any [section]".format(n))
+                continue
+            parts = [p.strip() for p in line.split("|")]
+            if len(parts) != 4:
+                errors.append("line {}: expected '<test id> | <added> | <expires or -> | <reason>'".format(n))
+                continue
+            test_id, added, expires, reason = parts
+            dates = []
+            for label, value in (("added", added), ("expires", expires)):
+                if label == "expires" and value == "-":
+                    dates.append(None)
+                    continue
+                try:
+                    dates.append(dt.date.fromisoformat(value))
+                except ValueError:
+                    errors.append("line {}: {} date '{}' is not YYYY-MM-DD".format(n, label, value))
+                    dates.append(None)
+            if not reason:
+                errors.append("line {}: every entry needs a reason".format(n))
+            if section == "quarantined" and expires == "-":
+                errors.append("line {}: a quarantined test needs an expiry date".format(n))
+            entries.append((section, test_id, dates[0], dates[1], reason, n))
+    return entries, errors
+
+
+def check_expectations(today=None):
+    today = today or dt.date.today()
+    entries, errors = parse_expectations()
+    warnings = []
+    classes, tests = all_tests()
+    seen = {}
+    for section, test_id, added, expires, reason, n in entries:
+        cls, _, method = test_id.partition("/")
+        if method:
+            if test_id not in tests:
+                errors.append("line {}: no test {} in Aere BrowserE2ETests (renamed or deleted? update the file)".format(n, test_id))
+        elif cls not in classes:
+            errors.append("line {}: no test class {} in Aere BrowserE2ETests".format(n, cls))
+        if (section, test_id) in seen:
+            errors.append("line {}: {} is already in [{}] on line {}".format(n, test_id, section, seen[(section, test_id)]))
+        seen[(section, test_id)] = n
+        if expires and expires < today:
+            if section == "quarantined":
+                errors.append("line {}: the quarantine of {} expired on {}: fix the test or renew it with a reason".format(n, test_id, expires))
+            else:
+                warnings.append("line {}: [{}] {} expired on {}: is it still true?".format(n, section, test_id, expires))
+    return entries, errors, warnings
+
+
+# MARK: Result bundles
+
+def xcresult_tests(path):
+    """The `tests` JSON of a result bundle, or None."""
+    try:
+        out = subprocess.run(["xcrun", "xcresulttool", "get", "test-results", "tests", "--path", path, "--compact"],
+                             capture_output=True, text=True, check=False).stdout
+        return json.loads(out)
+    except Exception:
+        return None
+
+
+def secs(node):
+    d = node.get("durationInSeconds")
+    if isinstance(d, (int, float)):
+        return float(d)
+    total = 0.0
+    for part in str(node.get("duration", "")).split():
+        try:
+            if part.endswith("ms"):
+                total += float(part[:-2]) / 1000
+            elif part.endswith("s"):
+                total += float(part[:-1])
+            elif part.endswith("m"):
+                total += float(part[:-1]) * 60
+            elif part.endswith("h"):
+                total += float(part[:-1]) * 3600
+        except ValueError:
+            pass
+    return total
+
+
+def failures_outside_tests(root):
+    """Failure messages that belong to no test case: a class's setUp / tearDown, a crashed or never-started host.
+    [(where, message)]."""
+    found = []
+
+    def walk(node, where):
+        kind = node.get("nodeType", "")
+        if kind == "Test Case":
+            return
+        if kind == "Failure Message":
+            found.append((where, (node.get("name") or "").splitlines()[0] if node.get("name") else ""))
+            return
+        name = node.get("name") or where
+        for child in node.get("children", []) or []:
+            walk(child, name)
+
+    for node in (root or {}).get("testNodes", []) or []:
+        walk(node, "?")
+    return found
+
+
+def test_cases(root):
+    """{id: (result, seconds, first failure message)} for every test case in a `tests` JSON."""
+    cases = {}
+
+    def walk(node, cls=None):
+        kind = node.get("nodeType", "")
+        if kind == "Test Suite":
+            cls = node.get("name", cls)
+        if kind == "Test Case":
+            ident = node.get("nodeIdentifier") or "{}/{}".format(cls, node.get("name", "?"))
+            ident = ident.split("/", 1)[1] if ident.startswith("Aere BrowserE2ETests/") else ident
+            if ident.endswith("()"):
+                ident = ident[:-2]
+            message = ""
+            stack = list(node.get("children", []) or [])
+            while stack and not message:
+                child = stack.pop(0)
+                if child.get("nodeType") == "Failure Message":
+                    message = (child.get("name") or "").splitlines()[0] if child.get("name") else ""
+                stack.extend(child.get("children", []) or [])
+            result = node.get("result", "?")
+            prev = cases.get(ident)
+            if prev and prev[0] == "Failed":
+                result = "Failed"
+            cases[ident] = (result, secs(node), message)
+            return
+        for child in node.get("children", []) or []:
+            walk(child, cls)
+
+    for node in (root or {}).get("testNodes", []) or []:
+        walk(node)
+    return cases
+
+
+def cmd_failures(args):
+    for path in args.bundles:
+        root = xcresult_tests(path) if os.path.isdir(path) else None
+        for ident, (result, seconds, message) in sorted(test_cases(root).items()):
+            if result == "Failed":
+                print("{}\t{:.1f}\t{}".format(ident, seconds, message.replace("\t", " ")))
+    return 0
+
+
+# MARK: Verdict and flake log
+
+def load_cases(paths, outside=None):
+    merged, readable = {}, True
+    for path in paths:
+        root = xcresult_tests(path) if os.path.isdir(path) else None
+        if root is None:
+            readable = False
+            continue
+        for ident, case in test_cases(root).items():
+            if ident not in merged or case[0] == "Failed":
+                merged[ident] = case
+        if outside is not None:
+            outside.extend(failures_outside_tests(root))
+    return merged, readable
+
+
+def append_log(path, rows):
+    if not rows:
+        return
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    new = not os.path.exists(path)
+    with open(path, "a", encoding="utf-8") as f:
+        if new:
+            f.write("\t".join(LOG_FIELDS) + "\n")
+        for row in rows:
+            f.write("\t".join(str(row.get(k, "")).replace("\t", " ").replace("\n", " ") for k in LOG_FIELDS) + "\n")
+
+
+def cmd_verdict(args):
+    outside = []
+    main, main_ok = load_cases(args.main, outside)
+    if not main_ok or not main:
+        print("    (could not read the test results; the exit status is xcodebuild's)")
+        return 2
+    failed_first = {i: c for i, c in main.items() if c[0] == "Failed"}
+    retry, retry_ok = load_cases(args.retry) if args.retry else ({}, True)
+    known_flaky = set()
+    entries, _ = parse_expectations()
+    for section, test_id, *_ in entries:
+        if section == "flaky":
+            known_flaky.add(test_id)
+
+    def is_known(ident):
+        return ident in known_flaky or ident.split("/", 1)[0] in known_flaky
+
+    flaky, failed = [], []
+    for ident in sorted(failed_first):
+        r = retry.get(ident)
+        if r and r[0] in ("Passed", "Expected Failure"):
+            flaky.append(ident)
+        else:
+            failed.append(ident)
+    passed = sum(1 for c in main.values() if c[0] in ("Passed", "Expected Failure"))
+    skipped = sum(1 for c in main.values() if c[0] == "Skipped")
+
+    now = dt.datetime.now().astimezone().isoformat(timespec="seconds")
+    rows = []
+    for ident in sorted(failed_first):
+        outcome = "failed" if ident in failed else ("flaky-known" if is_known(ident) else "flaky")
+        if args.no_retry:
+            outcome = "failed-no-retry"
+        result, seconds, message = failed_first[ident]
+        rows.append(dict(time=now, commit=args.commit, branch=args.branch, slot=args.slot, workers=args.workers,
+                         test=ident, outcome=outcome, seconds="{:.1f}".format(seconds), message=message[:300]))
+    if args.log:
+        try:
+            append_log(args.log, rows)
+        except OSError as e:
+            print("    (could not write the flake log {}: {})".format(args.log, e))
+
+    print("==> Verdict: {} passed, {} flaky, {} failed, {} skipped{}".format(
+        passed, len(flaky), len(failed), skipped, ", {} failure(s) outside a test".format(len(outside)) if outside else ""))
+    for ident in flaky:
+        tag = "known flaky (tools/e2e-expectations.txt)" if is_known(ident) else "NEW flaky: failed, then passed alone"
+        print("    FLAKY {}  [{}]".format(ident, tag))
+        print("          first failure: {}".format(failed_first[ident][2][:200]))
+    for ident in failed:
+        why = "failed again alone" if ident in retry else ("not retried" if args.no_retry or not args.retry else "failed; no retry result")
+        print("    FAILED {}  [{}]".format(ident, why))
+        print("          {}".format(failed_first[ident][2][:200]))
+    for where, message in outside:
+        print("    FAILED outside a test, in {}  [a class's setUp/tearDown or the test host; never retried]".format(where))
+        print("          {}".format(message[:200]))
+    if args.retry and not retry_ok:
+        print("    (the retry pass left no readable result; its failures count as failed)")
+    if rows and args.log:
+        print("    flake log: {} (tools/e2e.sh --flake-report)".format(args.log))
+    return 1 if failed or outside else 0
+
+
+def read_log(path):
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding="utf-8", errors="replace") as f:
+        header = f.readline().rstrip("\n").split("\t")
+        return [dict(zip(header, line.rstrip("\n").split("\t"))) for line in f if line.strip()]
+
+
+def cmd_flake_report(args):
+    rows = read_log(args.log)
+    since = dt.datetime.now().astimezone() - dt.timedelta(days=args.days)
+    recent = []
+    for r in rows:
+        try:
+            if dt.datetime.fromisoformat(r.get("time", "")) >= since:
+                recent.append(r)
+        except ValueError:
+            pass
+    if not recent:
+        print("No failures logged in the last {} days ({}).".format(args.days, args.log))
+        return 0
+    entries, _ = parse_expectations()
+    listed = defaultdict(list)
+    for section, test_id, *_ in entries:
+        listed[test_id].append(section)
+    by_test = defaultdict(Counter)
+    for r in recent:
+        by_test[r.get("test", "?")][r.get("outcome", "?")] += 1
+    runs = len({(r.get("time"), r.get("slot")) for r in recent})
+    print("Failures in the last {} days ({} runs with a failure, {}):".format(args.days, runs, args.log))
+    print("  total  flaky  failed  test")
+    ranked = sorted(by_test.items(), key=lambda kv: (-sum(kv[1].values()), kv[0]))
+    for test, counts in ranked[:args.top]:
+        flaky = counts["flaky"] + counts["flaky-known"]
+        hard = counts["failed"] + counts["failed-no-retry"]
+        sections = listed.get(test) or listed.get(test.split("/", 1)[0]) or []
+        note = "  [{}]".format(", ".join(sections)) if sections else ("  <- not in tools/e2e-expectations.txt" if flaky >= 2 else "")
+        print("  {:5d}  {:5d}  {:6d}  {}{}".format(sum(counts.values()), flaky, hard, test, note))
+    return 0
+
+
+# MARK: Changed tests (--verify)
+
+def git(*cmd):
+    return subprocess.run(["git", "-C", ROOT, *cmd], capture_output=True, text=True, check=False)
+
+
+def changed_tests(base):
+    mb = git("merge-base", base, "HEAD")
+    if mb.returncode != 0:
+        raise SystemExit("error: no merge base with {} (fetch it first)".format(base))
+    merge_base = mb.stdout.strip()
+    rel_tests = os.path.relpath(TESTS_DIR, ROOT)
+    touched = defaultdict(set)    # file -> new-side line numbers (None = whole file)
+    diff = git("diff", "-U0", "--no-ext-diff", "--no-renames", merge_base, "--", rel_tests).stdout
+    current = None
+    for line in diff.splitlines():
+        if line.startswith("+++ "):
+            name = line[4:].rstrip("\t")    # git ends a name holding a space with a tab
+            if name.startswith('"'):
+                name = name[1:-1].encode("latin-1").decode("unicode_escape").encode("latin-1").decode("utf-8")
+            current = None if name == "/dev/null" else os.path.join(ROOT, name[2:] if name.startswith("b/") else name)
+        elif line.startswith("@@") and current:
+            m = re.match(r"@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", line)
+            if m:
+                start, count = int(m.group(1)), int(m.group(2) or "1")
+                touched[current].update(range(start, start + max(count, 1)))
+    untracked = git("ls-files", "-o", "--exclude-standard", "-z", "--", rel_tests).stdout
+    for name in filter(None, untracked.split("\0")):
+        touched[os.path.join(ROOT, name)] = None
+    files = list(swift_files())
+    classes = test_classes(files)
+    picked, helpers = [], set()
+    for path, lines in sorted(touched.items()):
+        if not path.endswith(".swift") or not os.path.exists(path):
+            continue
+        methods = test_methods(path, classes)
+        covered = set()
+        for cls, method, first, last in methods:
+            span = set(range(first, last + 1))
+            if lines is None or span & lines:
+                picked.append("{}/{}".format(cls, method))
+                covered |= span
+        if lines:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                text = f.read().split("\n")
+            outside = {n for n in lines - covered if 0 < n <= len(text) and text[n - 1].strip()}
+            if outside:
+                helpers.add(os.path.relpath(path, ROOT))
+    return sorted(set(picked)), sorted(helpers)
+
+
+def cmd_changed_tests(args):
+    picked, helpers = changed_tests(args.base)
+    for ident in picked:
+        print(ident)
+    for path in helpers:
+        print("note: {} changed outside test methods (helpers, fixtures); those changes are covered only by the tests above".format(path), file=sys.stderr)
+    return 0
+
+
+# MARK: Exported attachments
+
+def cmd_name_attachments(args):
+    """Rename the <UUID>.<ext> files `xcresulttool export attachments` writes to <test>--<attachment name>.<ext>,
+    from its manifest.json (the readable names live only there). The manifest stays as it is."""
+    path = os.path.join(args.folder, "manifest.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            manifest = json.load(f)
+    except (OSError, ValueError):
+        return 1
+
+    def safe(text):
+        return re.sub(r"[^A-Za-z0-9._-]+", "-", text).strip("-")[:120]
+
+    renamed = 0
+
+    def walk(node, test):
+        nonlocal renamed
+        if isinstance(node, list):
+            for item in node:
+                walk(item, test)
+            return
+        if not isinstance(node, dict):
+            return
+        test = node.get("testIdentifier") or node.get("testIdentifierString") or test
+        exported = node.get("exportedFileName")
+        human = node.get("suggestedHumanReadableName") or node.get("humanReadableName") or node.get("name")
+        if exported and human:
+            src = os.path.join(args.folder, exported)
+            ext = os.path.splitext(exported)[1]
+            # Xcode appends "_<n>_<UUID>" to the name the test gave; drop it (clashes get "-2", "-3" below).
+            human = re.sub(r"_\d+_[0-9A-Fa-f]{8}-[0-9A-Fa-f-]{27}(?=\.\w+$|$)", "", human)
+            stem = safe("{}--{}".format(test, os.path.splitext(human)[0]) if test else os.path.splitext(human)[0])
+            dst = os.path.join(args.folder, stem + ext)
+            n = 2
+            while os.path.exists(dst):
+                dst = os.path.join(args.folder, "{}-{}{}".format(stem, n, ext))
+                n += 1
+            if os.path.isfile(src):
+                os.rename(src, dst)
+                renamed += 1
+        for value in node.values():
+            if isinstance(value, (list, dict)):
+                walk(value, test)
+
+    walk(manifest, None)
+    print(renamed)
+    return 0
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    e = sub.add_parser("expectations")
+    e.add_argument("action", choices=("check", "list"))
+    e.add_argument("sections", nargs="*")
+    f = sub.add_parser("failures")
+    f.add_argument("bundles", nargs="+")
+    v = sub.add_parser("verdict")
+    v.add_argument("--main", nargs="+", required=True, help="result bundles of the first passes (parallel + solo)")
+    v.add_argument("--retry", nargs="*", default=[], help="result bundle of the retry pass")
+    v.add_argument("--no-retry", action="store_true", help="--strict: failures were not retried")
+    v.add_argument("--log", default="")
+    v.add_argument("--commit", default="")
+    v.add_argument("--branch", default="")
+    v.add_argument("--slot", default="")
+    v.add_argument("--workers", default="")
+    r = sub.add_parser("flake-report")
+    r.add_argument("--days", type=int, default=7)
+    r.add_argument("--top", type=int, default=25)
+    r.add_argument("--log", default=DEFAULT_LOG)
+    a = sub.add_parser("name-attachments")
+    a.add_argument("folder")
+    c = sub.add_parser("changed-tests")
+    c.add_argument("--base", default="origin/main")
+    args = p.parse_args()
+
+    if args.cmd == "expectations":
+        if args.action == "check":
+            _, errors, warnings = check_expectations()
+            for w in warnings:
+                print("warning: tools/e2e-expectations.txt " + w, file=sys.stderr)
+            for err in errors:
+                print("error: tools/e2e-expectations.txt " + err, file=sys.stderr)
+            return 65 if errors else 0
+        entries, errors = parse_expectations()
+        if errors:
+            for err in errors:
+                print("error: tools/e2e-expectations.txt " + err, file=sys.stderr)
+            return 65
+        bad = [s for s in args.sections if s not in SECTIONS]
+        if bad:
+            print("error: unknown section(s) {}".format(", ".join(bad)), file=sys.stderr)
+            return 64
+        seen = set()
+        for section, test_id, *_ in entries:
+            if section in args.sections and test_id not in seen:
+                seen.add(test_id)
+                print(test_id)
+        return 0
+    if args.cmd == "failures":
+        return cmd_failures(args)
+    if args.cmd == "verdict":
+        return cmd_verdict(args)
+    if args.cmd == "flake-report":
+        return cmd_flake_report(args)
+    if args.cmd == "name-attachments":
+        return cmd_name_attachments(args)
+    if args.cmd == "changed-tests":
+        return cmd_changed_tests(args)
+    return 64
+
+
+if __name__ == "__main__":
+    sys.exit(main())

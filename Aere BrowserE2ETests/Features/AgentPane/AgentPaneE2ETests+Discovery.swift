@@ -61,8 +61,9 @@ extension AgentPaneE2ETests {
 
         turnOn.performClick(nil)
         XCTAssertTrue(AereSettings.shared.agentsEnabled)
-        _ = await waitUntil(timeout: 3) { pane.mode == .chooser && !pane.chooserButtons.isEmpty }
-        XCTAssertEqual(pane.mode, .chooser)
+        // (Agents redesign PR 2) A new chat starts with the first ready agent.
+        _ = await waitUntil(timeout: 3) { pane.mode == .chat && controller.agentPaneController.chat != nil }
+        XCTAssertEqual(pane.mode, .chat)
         pane.layoutSubtreeIfNeeded()
         XCTAssertTrue(turnOn.isHidden, "gone once Agents are on")
     }

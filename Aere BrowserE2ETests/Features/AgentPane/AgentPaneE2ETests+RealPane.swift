@@ -123,9 +123,7 @@ extension AgentPaneE2ETests {
     /// Opens the pane by ⇧⌘A and starts Codex by a click. Skips when Codex isn't signed in.
     private func realOpenCodex(_ controller: BrowserWindowController, window: NSWindow) async throws {
         if !controller.isAgentPaneOpen { XCTAssertTrue(panePressShortcut(in: window)) }
-        let pane = try paneView(controller)
-        _ = await waitUntil(timeout: 5) { pane.chooserButtons.contains { $0.choice.kind == .codex } }
-        paneClick(try paneFind("aere.agentPane.agent.codex", in: window), in: window)
+        try await panePickAgent(.codex, window: window)
         _ = await waitUntil(timeout: 60) {
             switch controller.agentPaneController.chat?.phase {
             case .ready?, .failed?: return true

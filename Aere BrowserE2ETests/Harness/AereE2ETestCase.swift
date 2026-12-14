@@ -16,6 +16,7 @@ class AereE2ETestCase: XCTestCase {
     override func setUpWithError() throws {
         try super.setUpWithError()
         continueAfterFailure = false
+        attachedFailureEvidence = false
 
         // Consolidated feature classes run many more tests than the old ones did, so the class-level restart of
         // the Networking process (#242) alone could let one class exhaust its sandbox extensions (#780). Between
@@ -235,10 +236,25 @@ class AereE2ETestCase: XCTestCase {
         try body()
     }
 
+    /// Set once the running test has attached its failure evidence, so it is captured once per test (at the first
+    /// issue, while the windows still show what went wrong). Reset in `setUpWithError`.
+    nonisolated(unsafe) private var attachedFailureEvidence = false
+
     nonisolated override func record(_ issue: XCTIssue) {
-        guard let name = currentScenario else { return super.record(issue) }
         var named = issue
-        named.compactDescription = "[\(name)] \(issue.compactDescription)"
+        if let name = currentScenario {
+            named.compactDescription = "[\(name)] \(issue.compactDescription)"
+        }
+        // Failure evidence (tools/e2e.sh exports it): a picture and view tree of each app window. Only on the main
+        // thread, where every test here runs; an issue recorded elsewhere goes through untouched.
+        if !attachedFailureEvidence, Thread.isMainThread {
+            attachedFailureEvidence = true
+            let testName = name
+            let evidence = MainActor.assumeIsolated { FailureEvidence.capture(testName: testName) }
+            for item in evidence {
+                named.add(item.attachment)
+            }
+        }
         super.record(named)
     }
 

@@ -90,7 +90,8 @@ enum ProjectSpaces {
 
     /// The project's threads (its Lead left out), oldest first. Ended ones are gone (their chat closed).
     static func threads(in spaceID: UUID) -> [AgentPaneChat] {
-        allChats.filter { $0.projectSpaceID == spaceID && !$0.isLead && $0.phase != .closed }
+        // (PR 2 review) A new chat box nobody has written in yet isn't a thread (no row, no number, not in list_threads).
+        allChats.filter { $0.projectSpaceID == spaceID && !$0.isLead && $0.phase != .closed && !$0.isNewChat }
     }
 
     /// The project's Lead, if it has one.
@@ -105,6 +106,12 @@ enum ProjectSpaces {
         let next = (threadCounters[spaceID] ?? 0) + 1
         threadCounters[spaceID] = next
         return next
+    }
+
+    /// (PR 2 review) A project's thread gets its number when its first message goes (an empty box burns none).
+    static func numberIfNeeded(_ chat: AgentPaneChat) {
+        guard let spaceID = chat.projectSpaceID, !chat.isLead, chat.projectThreadNumber == nil else { return }
+        chat.projectThreadNumber = nextThreadNumber(in: spaceID)
     }
 
     /// "t3": how the Lead's tools name a thread.

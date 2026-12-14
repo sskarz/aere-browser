@@ -212,13 +212,13 @@ extension AgentPaneE2ETests {
         let firstSession = try XCTUnwrap(controller.agentPaneController.chat?.openSessionID)
         XCTAssertTrue(first.isAlive)
 
-        // New Chat: the old process, key and session end; the chooser comes back.
+        // New Chat: the old (empty) chat's process, key and session end; a new chat starts.
         paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
         _ = await waitUntil(timeout: 3) { first.closed }
         XCTAssertTrue(first.closed)
         XCTAssertTrue(rig.keys.revoked.contains(firstSession))
         XCTAssertNil(AgentSessionManager.shared.sessions[firstSession])
-        XCTAssertEqual(try paneView(controller).mode, .chooser)
+        XCTAssertEqual(try paneView(controller).mode, .chat)
 
         // The pane's ×.
         let second = try await paneOpenChat(rig, in: controller, window: window)

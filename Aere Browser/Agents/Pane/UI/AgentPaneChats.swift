@@ -8,15 +8,16 @@
 //    • `AgentPaneChatStrip` under the header: one chip per chat in this window (agent logo, the chat's name, a status
 //      mark), the chat on screen drawn as a card with its own ×, and "+N more" when they don't fit (it opens
 //      "Chats in this window"). Shown whenever the window has a chat.
-//    • `AgentPaneWorkplacePicker` at the top of the agent picker: "Work in" a folder (recent ones, Choose a folder…,
-//      No folder) and, for a git project, "Its own copy" or "In this folder".
+//    • (Agents redesign PR 2) Where a new chat works is picked in the composer, with its folder chip
+//      (`aere.agentPane.folderChip`: recent folders, Choose a folder…, No folder) and, for a git project, its copy chip
+//      (`aere.agentPane.copyChip`: "Its own copy" or "In this folder"). The "Work in" card of the old picker is gone.
 //    • `AgentPaneChatStatus`: the one vocabulary for a chat's state (the chip's mark, the menu's line, the tests'
 //      word): Working, Needs you, Waiting for a free slot, Resting, Ready, Starting, Failed.
 //
 //  Identifiers (tests): chips `aere.agentPane.chat.<n>` (value = the status word), the chat on screen's ×
-//  `aere.agentPane.chatClose`, `aere.agentPane.chats.more`, the folder line `aere.agentPane.workplace`; the picker's
-//  folder button `aere.agentPane.workIn.folder`, modes `aere.agentPane.workIn.ownCopy` / `.sameFolder`, its note
-//  `aere.agentPane.workIn.note`, `aere.agentPane.workIn.installTools`.
+//  `aere.agentPane.chatClose`, `aere.agentPane.chats.more`, the folder line `aere.agentPane.workplace`; the folder
+//  chip's menu rows `aere.agentPane.workIn.recent.<n>` / `.choose` / `.none`, the copy chip's `aere.agentPane.workIn.ownCopy`
+//  / `.sameFolder` / `.installTools`.
 //
 
 import AereAgentKit
@@ -297,111 +298,6 @@ final class AgentPaneChatStrip: FlippedView {
         } else {
             closeButton.isHidden = true
         }
-    }
-}
-
-// MARK: - "Work in"
-
-/// The top of the agent picker: where the next chat works.
-final class AgentPaneWorkplacePicker: FlippedView {
-    let caption = AgentPaneRowView.label("WORK IN", font: AereTheme.nsBodyFont(size: 10.5, weight: .heavy),
-                                         swatch: .inkSecondary, selectable: false)
-    let folderButton = ScribbleNSButton(frame: .zero)
-    let ownCopyButton = ScribbleNSButton(frame: .zero)
-    let sameFolderButton = ScribbleNSButton(frame: .zero)
-    let note = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 11.5), swatch: .inkSecondary, selectable: false)
-    let installToolsButton = ScribbleNSButton(frame: .zero)
-
-    /// What it shows now.
-    struct State: Equatable {
-        /// The folder's name, nil for "No folder".
-        var folderName: String?
-        /// Both modes are offered (a git project); otherwise the chat works in the folder itself.
-        var offersCopy = false
-        var ownCopy = false
-        var note: String = ""
-        var offersInstallTools = false
-        var checking = false
-    }
-    private(set) var state = State()
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        ScribbleLabels.identify(self, "aere.agentPane.workIn", label: "Work in")
-        caption.setAccessibilityElement(false)
-        for (button, id, title) in [(folderButton, "aere.agentPane.workIn.folder", "No folder"),
-                                    (ownCopyButton, "aere.agentPane.workIn.ownCopy", "Its own copy"),
-                                    (sameFolderButton, "aere.agentPane.workIn.sameFolder", "In this folder"),
-                                    (installToolsButton, "aere.agentPane.workIn.installTools", "Install developer tools")] {
-            button.title = title
-            button.style = .secondary
-            button.refusesFirstResponder = true
-            button.seed = AereTheme.seed(for: id)
-            ScribbleLabels.identify(button, id, label: title)
-            addSubview(button)
-        }
-        ScribbleLabels.identify(note, "aere.agentPane.workIn.note", label: "")
-        [caption, note].forEach(addSubview)
-        show(State())
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    func show(_ state: State) {
-        self.state = state
-        folderButton.title = (state.folderName ?? "No folder") + "  ▾"
-        folderButton.setAccessibilityLabel("Work in \(state.folderName ?? "no folder")")
-        folderButton.setAccessibilityValue(state.folderName ?? "none")
-        ownCopyButton.isHidden = !state.offersCopy
-        sameFolderButton.isHidden = !state.offersCopy
-        ownCopyButton.style = state.ownCopy ? .primary : .secondary
-        sameFolderButton.style = state.ownCopy ? .secondary : .primary
-        ownCopyButton.setAccessibilityValue(state.ownCopy ? "on" : "off")
-        sameFolderButton.setAccessibilityValue(state.ownCopy ? "off" : "on")
-        note.stringValue = state.checking ? "Looking at the folder…" : state.note
-        note.setAccessibilityLabel(note.stringValue)
-        installToolsButton.isHidden = !state.offersInstallTools
-        needsLayout = true
-        superview?.needsLayout = true
-    }
-
-    func height(for width: CGFloat) -> CGFloat { plan(width: width, apply: false) }
-
-    override func layout() {
-        super.layout()
-        _ = plan(width: bounds.width, apply: true)
-    }
-
-    private func plan(width: CGFloat, apply: Bool) -> CGFloat {
-        var y: CGFloat = 0
-        if apply { caption.frame = NSRect(x: 0, y: y, width: width, height: 14) }
-        y += 14 + 6
-        let folderSize = folderButton.intrinsicContentSize
-        if apply { folderButton.frame = NSRect(x: 0, y: y, width: min(width, max(120, folderSize.width)), height: folderSize.height) }
-        y += folderSize.height + 6
-        if state.offersCopy {
-            var x: CGFloat = 0
-            for button in [ownCopyButton, sameFolderButton] {
-                let size = button.intrinsicContentSize
-                let w = min(size.width, max(60, (width - 8) / 2))
-                if apply { button.frame = NSRect(x: x, y: y, width: w, height: size.height) }
-                x += w + 8
-            }
-            y += ownCopyButton.intrinsicContentSize.height + 4
-        }
-        let noteHeight = AgentPaneRowView.textHeight(note, width: width)
-        if noteHeight > 0 {
-            if apply { note.frame = NSRect(x: 0, y: y, width: width, height: noteHeight) }
-            y += noteHeight + 4
-        } else if apply {
-            note.frame = .zero
-        }
-        if state.offersInstallTools {
-            let size = installToolsButton.intrinsicContentSize
-            if apply { installToolsButton.frame = NSRect(x: 0, y: y, width: min(width, size.width), height: size.height) }
-            y += size.height + 4
-        }
-        return y
     }
 }
 

@@ -39,6 +39,8 @@ nonisolated struct AgentChatWorkplace: Codable, Equatable, Sendable {
     /// (Playtest) `.ownCopy` of a reopened chat whose copy was removed: the copy is made again at this path (the agent
     /// keeps the session under the folder it ran in, so it reopens only there).
     var remakeCopyAt: URL?
+    /// (PR 2 review) `.ownCopy` not made yet: the branch its copy starts from (nil: the project's HEAD).
+    var copyStartPoint: String?
 
     static let none = AgentChatWorkplace(mode: .none)
 

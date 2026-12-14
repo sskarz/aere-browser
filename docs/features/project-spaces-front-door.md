@@ -20,7 +20,9 @@ harness runs; it only organizes chats.
   project Space. Dropping a folder on a Space's dot makes **that** Space a project (undo with Stop Being a Project).
   Packages (.app etc.) and several items are refused.
 - **First-run card** on the Agents side of an empty project: "Start a thread" buttons, one per installed agent
-  (`ProjectSpaces.availableKinds`, read live, no hard-coded agents), or "Set up an agent" when none is installed.
+  (`ProjectSpaces.availableKinds`, read live, no hard-coded agents). *(Agents redesign PR 2: with none ready it shows
+  one quiet line, "No agent is ready yet. Add one in Settings ▸ AI Agents." (`aere.project.noAgent`), which opens
+  Settings; the "Set Up an Agent…" button is gone.)*
 - **Quieter section**: the Needs you pill shows only when something waits; LEAD and THREADS headings only when
   non-empty; the Lead is a plain "Add a Lead" link ("Want one agent to split the work?").
 - A git project with no commits yet (a fresh `git init`) has nothing to copy, so its threads work in the folder

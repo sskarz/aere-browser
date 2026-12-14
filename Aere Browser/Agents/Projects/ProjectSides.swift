@@ -226,7 +226,8 @@ final class ProjectFirstRunCard: FlippedDrawnView {
                                            size: 11.5)
     private let hint = ScribbleLabels.body("Or type @claude and a task in the Command Bar.", size: 11)
     private(set) var startButtons: [ScribbleNSButton] = []
-    private let setUpButton = ScribbleNSButton(frame: .zero)
+    /// (Agents redesign PR 2) With no agent ready: one quiet line to Settings ▸ AI Agents (setup never happens here).
+    private let setUpButton = AgentPaneLinkButton(frame: .zero)
     private(set) var kinds: [AgentPaneAgentKind]?
     private let seed = AereTheme.seed(for: "aere.project.empty")
 
@@ -240,11 +241,11 @@ final class ProjectFirstRunCard: FlippedDrawnView {
             label.maximumNumberOfLines = 0
             label.cell?.wraps = true
         }
-        setUpButton.title = "Set Up an Agent…"
-        setUpButton.titleSize = 12
+        setUpButton.title = AgentPaneAgentPicking.noAgentLine
+        setUpButton.toolTip = "Open Settings ▸ AI Agents"
         setUpButton.target = self
         setUpButton.action = #selector(setUpPressed)
-        ScribbleLabels.identify(setUpButton, "aere.project.setUpAgent", label: "Set Up an Agent")
+        ScribbleLabels.identify(setUpButton, "aere.project.noAgent", label: AgentPaneAgentPicking.noAgentLine)
         [title, note, hint, setUpButton].forEach(addSubview)
         apply(kinds: nil)
     }
@@ -299,7 +300,11 @@ final class ProjectFirstRunCard: FlippedDrawnView {
         y += noteHeight + 8
         var x: CGFloat = 12
         let buttonHeight: CGFloat = 26 + AereTheme.shadowOffset
-        let visible = setUpButton.isHidden ? startButtons : [setUpButton]
+        if !setUpButton.isHidden {
+            setUpButton.frame = NSRect(x: 12, y: y, width: min(inner, setUpButton.textWidth + 4), height: 18)
+            y += 24
+        }
+        let visible = setUpButton.isHidden ? startButtons : []
         for button in visible {
             let w = min(inner, ceil(button.intrinsicContentSize.width) - 6)
             if x > 12, x + w > 12 + inner {
@@ -309,7 +314,7 @@ final class ProjectFirstRunCard: FlippedDrawnView {
             button.frame = NSRect(x: x, y: y, width: w, height: buttonHeight)
             x += w + 6
         }
-        y += buttonHeight + 6
+        if !visible.isEmpty { y += buttonHeight + 6 }
         let hintHeight = ceil(hint.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: inner, height: 200)).height ?? 15)
         hint.frame = NSRect(x: 12, y: y, width: inner, height: hintHeight)
         y += hintHeight + 12

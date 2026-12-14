@@ -42,8 +42,7 @@ extension AgentPaneE2ETests {
         if controller.agentPaneController.chat != nil {
             paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
         }
-        _ = await waitUntil(timeout: 3) { pane.chooserButtons.contains { $0.choice.kind == kind } }
-        paneClick(try paneFind("aere.agentPane.agent.\(kind.rawValue)", in: window), in: window)
+        try await panePickAgent(kind, window: window)
         let ready = await waitUntil(timeout: 5) { controller.agentPaneController.chat?.phase == .ready }
         XCTAssertTrue(ready, "\(kind.rawValue) started")
         return try XCTUnwrap(rig.launcher.clients.last)
@@ -220,7 +219,7 @@ extension AgentPaneE2ETests {
 
     // MARK: Empty state, working mark, tool trail
 
-    func testPaneEmptyChatSuggestsAndWorkingMarkFollowsTheTurn() async throws {
+    func testPaneNewChatBoxAndWorkingMarkFollowsTheTurn() async throws {
         let rig = paneRig()
         let (controller, window) = try paneWindow()
         // A web page in this tab, so "with this tab" has a page to send (a blank tab is skipped as "not a web page").
@@ -232,11 +231,11 @@ extension AgentPaneE2ETests {
         window.layoutIfNeeded()
         XCTAssertFalse(pane.empty.isHidden, "a new chat shows its empty state")
         XCTAssertTrue(pane.transcript.isHidden)
-        XCTAssertEqual(pane.empty.title.stringValue, "What should Claude Code do?")
+        XCTAssertEqual(pane.empty.title.stringValue, "What should we work on?")
         await paneSnapshot(window, "agent-pane-empty-light")
 
         client.chunkDelay = 0.05
-        paneClick(try paneFind("aere.agentPane.suggestion.0", in: window), in: window)
+        try await paneSend("Summarize this page", controller: controller, window: window)
         _ = await waitUntil(timeout: 3) { client.prompts.count == 1 }
         guard case .text(let first)? = client.prompts.first?.first else { return XCTFail("no prompt") }
         XCTAssertEqual(first, "Summarize this page")

@@ -35,6 +35,39 @@ final class AppIdentityE2ETests: AereE2ETestCase {
         }
     }
 
+    /// The test harness's failure evidence (tools/e2e.sh exports it after a failed run): a PNG of each visible app
+    /// window and a view tree that names the main window, its frame and the web view's address.
+    func testFailureEvidenceHasAWindowPictureAndViewTree() async throws {
+        fixtureServer.registerRoute("/evidence") { _ in
+            .html("<title>Evidence page</title><p>hello</p>")
+        }
+        let url = fixtureURL("/evidence")
+        try await openTabAndWait(url)
+        let window = try XCTUnwrap(browser.window, "Expected the browser window")
+        let named = await waitUntil(timeout: 5) {
+            FailureEvidence.viewTree(of: window, testName: "t").contains("title=\"Evidence page\"")
+        }
+        XCTAssertTrue(named, "The view tree names the web view's page title")
+
+        let items = FailureEvidence.capture(testName: "AppIdentityE2ETests/evidence")
+        let pictures = items.filter { $0.typeIdentifier == "public.png" }
+        let trees = items.filter { $0.name.hasSuffix("-views.txt") }
+        XCTAssertFalse(pictures.isEmpty, "At least the main window is pictured")
+        XCTAssertEqual(pictures.count, trees.count, "Each pictured window has its view tree")
+        let png = try XCTUnwrap(pictures.first?.data)
+        XCTAssertEqual(Array(png.prefix(4)), [0x89, 0x50, 0x4E, 0x47], "A real PNG")
+        let image = try XCTUnwrap(NSImage(data: png))
+        XCTAssertGreaterThanOrEqual(image.size.width, window.frame.width - 1, "The whole window, title bar included")
+
+        let tree = trees.map { String(decoding: $0.data, as: UTF8.self) }.joined()
+        XCTAssertTrue(tree.contains("test: AppIdentityE2ETests/evidence"))
+        XCTAssertTrue(tree.contains("id=aere.mainWindow"), "The main window is named by its identifier")
+        XCTAssertTrue(tree.contains("(WKWebView)") || tree.contains("WKWebView {"), "Web views are listed as web views")
+        XCTAssertTrue(tree.contains("id=aere.webView"), "With their identifier")
+        XCTAssertTrue(tree.contains(url.absoluteString), "With their address")
+        XCTAssertTrue(items.allSatisfy { !$0.name.contains("/") && !$0.name.contains(" ") }, "File names stay plain")
+    }
+
     /// Test host is the Dev app, storage names per identity, Settings shows the Dev build, ledger skips stores of running hosts.
     ///
     /// Merged from: BuildIdentitySmokeE2ETests.testTestHostIsTheDevApp, BuildIdentitySmokeE2ETests.testStorageNamesPerIdentity, BuildIdentitySmokeE2ETests.testSettingsShowsTheDevBuild, BuildIdentitySmokeE2ETests.testLedgerSkipsStoresOfRunningHosts.
