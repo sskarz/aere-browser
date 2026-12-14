@@ -2250,7 +2250,8 @@ final class AgentPaneController {
             case .failed(let reason): state = "failed: \(reason)"
             }
             let ownerName = owner.map { ProjectSpaces.threadID(of: $0) ?? ProjectSpaces.title(of: $0) }
-            let name = AgentAttentionCaption.singleLine(entry.agentName, limit: 30)
+            let name = AgentAttentionCaption.singleLine(entry.agentName, limit: 60)
+            // The line cuts its own tail to the pane's width; the name keeps its words ("…(aere command line)").
             row.show(summary: "\(ownerName.map { "\(AgentAttentionCaption.singleLine($0, limit: 30)) · " } ?? "")\(name) · \(state)", history: history,
                      canWatch: entry.tabID != nil)
             rows.append(row)

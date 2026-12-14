@@ -88,13 +88,19 @@ extension AgentPaneE2ETests {
         AgentSessionCallers.note(own.id, caller: AgentBridgeCaller(parentPID: getpid(), name: "zsh", signature: "test"))
         XCTAssertTrue(AgentBridgeCLI.shared.session(own.id, wasStartedUnder: getpid()))
         XCTAssertFalse(AgentBridgeCLI.shared.session(other.id, wasStartedUnder: getpid()))
-        // Ancestors are followed: a child of this process has this process in its chain.
-        let child = Process()
-        child.executableURL = URL(fileURLWithPath: "/bin/sleep")
-        child.arguments = ["5"]
-        try child.run()
-        defer { child.terminate() }
-        XCTAssertTrue(AgentSessionCallers.chain(from: child.processIdentifier).contains(getpid()), "ancestors are followed")
+        // Ancestors are followed: a program started by a shell this process started leads back here. (The test host's
+        // own parent is launchd, where the walk stops on purpose.)
+        let shell = Process()
+        shell.executableURL = URL(fileURLWithPath: "/bin/sh")
+        shell.arguments = ["-c", "/bin/sleep 5 & echo $!; wait"]
+        let out = Pipe()
+        shell.standardOutput = out
+        try shell.run()
+        defer { shell.terminate() }
+        let line = String(data: out.fileHandleForReading.availableData, encoding: .utf8) ?? ""
+        let grandchild = try XCTUnwrap(pid_t(line.trimmingCharacters(in: .whitespacesAndNewlines)))
+        let chain = AgentSessionCallers.chain(from: grandchild)
+        XCTAssertTrue(chain.contains(shell.processIdentifier) && chain.contains(getpid()), "ancestors are followed: \(chain)")
 
         AgentMonitorCenter.shared.upsert(monitorEntry(own, name: "Antigravity (aere command line)", tab: nil))
         AgentMonitorCenter.shared.upsert(monitorEntry(other, name: "Claude Code", tab: nil))
