@@ -1760,7 +1760,11 @@ final class AgentPaneController {
             // (PR 2 review) From an own copy: a copy of its own, started from the earlier chat's branch, so the two
             // never edit the same files. Changes not committed yet can't be carried over: then the two share the copy
             // and the earlier chat rests (the last of them to end cleans the copy up).
-            if source.mode == .workbench, source.workbench != nil { place = source }
+            // (Nightly review B6) A workbench is shared as it is, so the earlier chat rests (as with a shared copy).
+            if source.mode == .workbench, source.workbench != nil {
+                place = source
+                chat.rest()
+            }
             if source.mode == .ownCopy, let project = source.folder, let branch = source.branch, source.copy != nil {
                 let state = await AgentWorktrees.state(of: source)
                 if state.exists, !state.hasUncommittedChanges {

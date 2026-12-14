@@ -363,6 +363,34 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(FileManager.default.fileExists(atPath: bench.deletingLastPathComponent().path), "the project's folder goes too")
     }
 
+    /// (Nightly review B6) Switch agent on a workbench thread shares the workbench, so the earlier chat rests: two
+    /// agents never edit the same copies at once.
+    func testSwitchingAgentOnAWorkbenchThreadRestsTheEarlierChat() async throws {
+        let rig = paneRig()
+        rig.launcher.historyByKind[.claude] = []  // its sessions reopen, so it can rest
+        _ = useTemporaryCopiesFolder()
+        let git = try makeGitProject("switch-app")
+        let plain = try makePlainFolder("switch-notes")
+        let (controller, window) = try paneWindow()
+        let remember = projectsCleanup(controller)
+        let project = controller.createProject(ProjectSheetResult(name: "Switch bench", icon: .stamp(.leaf, .moss),
+                                                                  folders: [paneFolder(git), paneFolder(plain)], coordinator: nil))
+        remember(project.id)
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let panes = controller.agentPaneController
+        let old = try XCTUnwrap(panes.chat)
+        let bench = try XCTUnwrap(old.workplace.workbench)
+        try await paneSend("Tidy the notes", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        XCTAssertEqual(old.phase, .ready)
+
+        panes.switchAgent(of: old, to: rig.launcher.choiceList[0])
+        let switched = await waitUntil(timeout: 8) { panes.chats.count == 2 && panes.chats.last?.workplace.workbench != nil }
+        XCTAssertTrue(switched)
+        XCTAssertEqual(panes.chats.last?.workplace.workbench, bench, "the new chat works in the same workbench")
+        XCTAssertEqual(old.phase, .resting, "the earlier chat rests while the other works in its workbench")
+    }
+
     /// (Nightly review B5) The Lead's `workplace` overrides each folder's own mode both ways: `own_copy` on a folder set
     /// to work in place gives a copy, `project_folder` on the one folder of several still there gives the folder itself.
     func testTheLeadsWorkplaceOverridesEachFoldersMode() async throws {
