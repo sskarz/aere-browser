@@ -768,7 +768,6 @@ final class AgentPaneChat {
             }
             appendEntry(.notice(text: why, isProblem: true))
             fail(why)
-            if wasInTurn { ProjectInbox.turnEnded(self, outcome: .failed(why)) }
             shutDownAgent()
         }
     }
