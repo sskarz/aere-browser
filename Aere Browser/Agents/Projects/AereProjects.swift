@@ -150,7 +150,7 @@ struct AereProject: Equatable, Identifiable, Sendable {
     var name: String
     var icon: ProjectIcon
     var folders: [Folder]
-    /// The agent that coordinates (today: the Lead's agent). Threads can use any agent.
+    /// The agent that coordinates (today: the coordinator's agent). Threads can use any agent.
     var coordinator: AgentPaneAgentKind?
     var isArchived = false
     /// The sidebar lists threads that finished (ended) too.
@@ -263,6 +263,12 @@ enum AereProjects {
     static func delete(_ id: UUID) {
         all[id] = nil
         store?.deleteProject(id: id)
+        // (PR 97 review) Its chats end; its saved chats, its "without asking" rules and its coordinator mode go with it.
+        ProjectChatStore.removeAll(in: id)
+        for chat in ProjectSpaces.allChats where chat.projectSpaceID == id && chat.phase != .closed {
+            ProjectSpaces.controller(of: chat)?.closeChat(chat, ask: false, reselect: false)
+        }
+        ProjectCoordinator.forget(id)
         ProjectSpaces.changed()
     }
 
@@ -346,7 +352,7 @@ enum AereProjects {
                 let theme = space.theme
                 create(name: space.name, icon: .stamp(.star, ProjectStampColor(space: theme)),
                        folders: [AereProject.Folder(path: folder.path, mode: isGit ? .ownCopy : .inPlace, isGit: isGit)],
-                       coordinator: ProjectSpaces.lead(in: spaceID)?.choice.kind ?? AgentPaneLastAgent.load(),
+                       coordinator: ProjectSpaces.coordinator(in: spaceID)?.choice.kind ?? AgentPaneLastAgent.load(),
                        profileID: space.profileID, id: spaceID)
                 if openProject(in: spaceID) == nil { setOpenProject(spaceID, in: spaceID) }
                 AgentPaneLog.notice("Moved a project Space over to projects")

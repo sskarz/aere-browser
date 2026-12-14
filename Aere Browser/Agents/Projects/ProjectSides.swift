@@ -4,7 +4,7 @@
 //
 //  (Project Spaces "Flip side", 2026-12-13) A project Space's sidebar has two faces, picked with a switch at its top
 //  (or ⌘J): **Tabs** (the person's own tabs, with every agent's tabs tucked into one "Agent tabs" folder) and
-//  **Agents** (the Lead and the threads only; picking a thread fills the window with its chat, and the pages it opened
+//  **Agents** (the coordinator and the threads only; picking a thread fills the window with its chat, and the pages it opened
 //  sit in a column beside it). Each Space remembers its side; a new project opens on Agents.
 //
 //  Also the small pieces the Front door adds to an empty project: the first-run card ("Agents can work here now") and
@@ -431,6 +431,9 @@ final class ProjectDeskView: FlippedDrawnView {
     private let heading = ProjectSectionView.smallCaps("PAGES IT OPENED")
     private let note = ScribbleLabels.body("Click one to see it. They also sit in Agent tabs on the Tabs side.", size: 11)
     private(set) var tabRows: [ProjectTabRowView] = []
+    /// (Agents redesign PR 4) The open project's threads, beside its coordinator chat (and its threads).
+    let threadsPanel = ProjectThreadsPanel(frame: .zero)
+    var showsThreads = false { didSet { if showsThreads != oldValue { threadsPanel.isHidden = !showsThreads; needsLayout = true } } }
 
     static let columnWidth: CGFloat = 220
 
@@ -444,6 +447,8 @@ final class ProjectDeskView: FlippedDrawnView {
         ScribbleLabels.identify(column, "aere.project.deskTabs", label: "Pages it opened")
         [heading, note].forEach(column.addSubview)
         addSubview(column)
+        threadsPanel.isHidden = true
+        addSubview(threadsPanel)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -481,13 +486,16 @@ final class ProjectDeskView: FlippedDrawnView {
 
     override func layout() {
         super.layout()
-        let columnWidth = showsColumn ? min(Self.columnWidth, bounds.width * 0.35) : 0
+        let panelWidth = showsThreads ? min(ProjectThreadsPanel.width, bounds.width * 0.3) : 0
+        if showsThreads { threadsPanel.frame = NSRect(x: bounds.width - panelWidth, y: 0, width: panelWidth, height: bounds.height) }
+        let room = bounds.width - panelWidth
+        let columnWidth = showsColumn ? min(Self.columnWidth, room * 0.35) : 0
         column.isHidden = !showsColumn
         if let chatView, chatView.superview === self {
-            chatView.frame = NSRect(x: 0, y: 0, width: bounds.width - columnWidth, height: bounds.height)
+            chatView.frame = NSRect(x: 0, y: 0, width: room - columnWidth, height: bounds.height)
         }
         guard showsColumn else { return }
-        column.frame = NSRect(x: bounds.width - columnWidth, y: 0, width: columnWidth, height: bounds.height)
+        column.frame = NSRect(x: room - columnWidth, y: 0, width: columnWidth, height: bounds.height)
         var y: CGFloat = 16
         heading.frame = NSRect(x: 12, y: y, width: columnWidth - 24, height: 14)
         y += 20

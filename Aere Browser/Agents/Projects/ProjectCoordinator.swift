@@ -1,0 +1,699 @@
+//
+//  ProjectCoordinator.swift
+//  Aere Browser
+//
+//  (Agents redesign PR 4, 2026-12-14) A project's coordinator: one continuous agent chat per project (it replaces the
+//  Lead), started on the first message with the project's coordinator agent and the same chat from then on. This file
+//  holds what isn't a view:
+//
+//  - the cards Aere puts in the coordinator chat (`AgentPaneCard`): a thread started, a report, a permission question
+//    of a thread ("Needs you · <thread>"), and a plan of threads to start. Cards are Aere's own rows: never sent to
+//    the agent;
+//  - `ProjectChatStore`: the coordinator's and every thread's transcript and session, kept on disk, so both survive a
+//    quit (reopened with the agent's own session/load or Codex resume; otherwise the history shows and the agent
+//    starts again with a summary as its first message);
+//  - `ProjectCoordinator`: how the coordinator works ("Starts threads" / "Plans first"), the things threads may do
+//    without asking (per project and tool kind), permission cards kept in step with the threads' questions, and the
+//    summaries;
+//  - `ProjectMessageGuard`: limits on agents messaging each other.
+//
+//  Rules (owner): the coordinator never answers a permission question and a thread's message never counts as the
+//  person's OK. Nothing here changes how a harness runs: Aere adds MCP tools and a skill only.
+//
+
+import AereAgentKit
+import Foundation
+
+// MARK: - Cards
+
+/// One of Aere's cards in the coordinator chat.
+nonisolated struct AgentPaneCard: Equatable, Codable, Sendable {
+    struct PlanItem: Equatable, Codable, Sendable {
+        var agent: AgentPaneAgentKind
+        var title: String
+        var task: String
+        /// The thread it became ("t3"), once started.
+        var started: String?
+    }
+
+    enum Kind: Equatable, Codable, Sendable {
+        /// A thread started (by the coordinator, the person or a plan): a chip that opens it.
+        case threadStarted(thread: UUID, label: String, agent: AgentPaneAgentKind, title: String)
+        /// A thread's report.
+        case report(thread: UUID?, from: String, text: String)
+        /// A thread waits for the person: Allow once / Always allow in this project / Deny / View thread. `answer`
+        /// says how it ended (nil: it still waits).
+        case permission(thread: UUID, threadTitle: String, requestID: String, tool: String, toolKind: String,
+                        offersAlways: Bool, answer: String?)
+        /// The coordinator's plan (`propose_threads`): Start per thread, Start all.
+        case plan(items: [PlanItem])
+    }
+
+    var id = UUID()
+    var kind: Kind
+
+    var isWaiting: Bool {
+        if case .permission(_, _, _, _, _, _, nil) = kind { return true }
+        return false
+    }
+}
+
+// MARK: - Saved chats
+
+/// A project chat kept on disk: the coordinator or a thread, its session and its transcript.
+nonisolated struct ProjectChatRecord: Codable, Equatable, Sendable {
+    enum Role: String, Codable, Sendable { case coordinator, thread }
+
+    struct Entry: Codable, Equatable, Sendable {
+        /// user, agent, notice, activity, card
+        var type: String
+        var text: String
+        var from: String?
+        var problem: Bool?
+        var card: AgentPaneCard?
+    }
+
+    /// The chat's `projectKey`.
+    var key: UUID
+    var projectID: UUID
+    var role: Role
+    var kind: AgentPaneAgentKind
+    var sessionID: String?
+    var cwd: String?
+    var title: String?
+    var number: Int?
+    var startedByCoordinator = false
+    /// The person ended it (a thread): listed under Resolved.
+    var resolved = false
+    var updatedAt: Date
+    var entries: [Entry] = []
+
+    static let maxEntries = 200
+    static let maxEntryCharacters = 20_000
+}
+
+/// Project chats on disk: one JSON file each in `<storage>/Project Chats/`. Read once (off the main thread at launch);
+/// written off the main thread.
+@MainActor
+enum ProjectChatStore {
+    private(set) static var records: [UUID: ProjectChatRecord] = [:]
+    private(set) static var isLoaded = false
+    /// (Tests) Where the files go instead of the app's storage folder.
+    static var folderOverride: URL?
+    private static let queue = DispatchQueue(label: "aere.projectChats", qos: .utility)
+
+    static var folder: URL {
+        folderOverride ?? AereLaunchOptions.current.isolatedStorageRoot.appendingPathComponent("Project Chats", isDirectory: true)
+    }
+
+    /// Reads every file (off the main thread), then redraws.
+    static func load() {
+        guard !isLoaded, loading == nil else { return }
+        let folder = folder
+        loading = Task { @MainActor in
+            let found = await Task.detached(priority: .userInitiated) { readAll(in: folder) }.value
+            loading = nil
+            guard !isLoaded else { return }
+            for record in found where records[record.key] == nil && !removedProjects.contains(record.projectID) {
+                records[record.key] = record
+            }
+            isLoaded = true
+            ProjectSpaces.changed()
+        }
+    }
+
+    private static var loading: Task<Void, Never>?
+
+    /// (PR 97 review) Waits for the launch-time read (off the main thread): a project opened right away must find its
+    /// coordinator chat, not start a second one.
+    static func waitUntilLoaded() async {
+        guard !isLoaded else { return }
+        load()
+        await loading?.value
+    }
+
+    /// (Tests) Reads every file now.
+    static func loadNow() {
+        loading?.cancel()
+        loading = nil
+        records = [:]
+        for record in readAll(in: folder) { records[record.key] = record }
+        isLoaded = true
+    }
+
+    nonisolated private static func readAll(in folder: URL) -> [ProjectChatRecord] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return files.filter { $0.pathExtension == "json" }.compactMap { file in
+            (try? Data(contentsOf: file)).flatMap { try? decoder.decode(ProjectChatRecord.self, from: $0) }
+        }
+    }
+
+    static func record(_ key: UUID) -> ProjectChatRecord? { records[key] }
+
+    static func records(in projectID: UUID) -> [ProjectChatRecord] {
+        records.values.filter { $0.projectID == projectID }.sorted { ($0.number ?? 0, $0.updatedAt) < ($1.number ?? 0, $1.updatedAt) }
+    }
+
+    static func coordinatorRecord(in projectID: UUID) -> ProjectChatRecord? {
+        records.values.filter { $0.projectID == projectID && $0.role == .coordinator }.max { $0.updatedAt < $1.updatedAt }
+    }
+
+    /// The highest thread number a saved thread of the project has (numbers are never reused).
+    static func maxNumber(in projectID: UUID) -> Int {
+        records.values.filter { $0.projectID == projectID }.compactMap(\.number).max() ?? 0
+    }
+
+    static func save(_ record: ProjectChatRecord) {
+        guard !removedProjects.contains(record.projectID) else { return }  // (a deleted project's chat closing)
+        records[record.key] = record
+        let file = folder.appendingPathComponent("\(record.key.uuidString).json")
+        let folder = folder
+        queue.async {
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            guard let data = try? encoder.encode(record) else { return }
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try? data.write(to: file, options: .atomic)
+        }
+    }
+
+    static func remove(_ key: UUID) {
+        records[key] = nil
+        let file = folder.appendingPathComponent("\(key.uuidString).json")
+        queue.async { try? FileManager.default.removeItem(at: file) }
+    }
+
+    /// Every saved chat of a project (the project was deleted).
+    /// (PR 97 review) Also the files not read yet (a delete during the launch read), and nothing of it is saved again.
+    static func removeAll(in projectID: UUID) {
+        removedProjects.insert(projectID)
+        for record in records.values where record.projectID == projectID { remove(record.key) }
+        let folder = folder
+        queue.async {
+            for record in readAll(in: folder) where record.projectID == projectID {
+                try? FileManager.default.removeItem(at: folder.appendingPathComponent("\(record.key.uuidString).json"))
+            }
+        }
+    }
+
+    /// Projects deleted while Aere runs.
+    private static var removedProjects: Set<UUID> = []
+
+    /// (Tests) Waits for the writes so far.
+    nonisolated static func flush() async {
+        await withCheckedContinuation { continuation in queue.async { continuation.resume() } }
+    }
+
+    /// (Tests) Waits, blocking, for the writes queued so far (for synchronous teardown).
+    nonisolated static func flushNow() {
+        queue.sync {}
+    }
+
+    static func resetForTests() {
+        records = [:]
+        isLoaded = true
+    }
+
+    // MARK: Entries
+
+    static let trimmedNotice = "Earlier messages aren't kept: Aere keeps the last \(ProjectChatRecord.maxEntries) of a project chat."
+
+    static func stored(_ entries: [AgentPaneEntry]) -> [ProjectChatRecord.Entry] {
+        // (PR 97 review) Past the cap, the oldest go, and the chat says so where they were.
+        let isTrimmed = entries.count > ProjectChatRecord.maxEntries
+        let head: [ProjectChatRecord.Entry] = isTrimmed ? [.init(type: "notice", text: trimmedNotice, problem: false)] : []
+        let kept = entries.suffix(ProjectChatRecord.maxEntries - head.count).filter { entry in
+            if case .notice(let text, _) = entry.kind { text != trimmedNotice } else { true }
+        }
+        return head + kept.map { entry in
+            func clip(_ text: String) -> String { String(text.prefix(ProjectChatRecord.maxEntryCharacters)) }
+            switch entry.kind {
+            case .user(let text, _): return .init(type: "user", text: clip(text), from: entry.from)
+            case .agent(let text): return .init(type: "agent", text: clip(text))
+            case .notice(let text, let problem): return .init(type: "notice", text: clip(text), problem: problem)
+            case .activity(let activity): return .init(type: "activity", text: activity.summary)
+            case .card(let card): return .init(type: "card", text: "", card: card)
+            }
+        }
+    }
+
+    /// Saved entries as transcript rows (a tool trail comes back as its one-line summary).
+    static func kinds(_ stored: [ProjectChatRecord.Entry]) -> [(kind: AgentPaneEntry.Kind, from: String?)] {
+        stored.compactMap { entry in
+            switch entry.type {
+            case "user": return (.user(text: entry.text, context: nil), entry.from)
+            case "agent": return (.agent(text: entry.text), nil)
+            case "notice": return (.notice(text: entry.text, isProblem: entry.problem ?? false), nil)
+            case "activity": return entry.text.isEmpty ? nil : (.notice(text: "Earlier: \(entry.text)", isProblem: false), nil)
+            case "card": return entry.card.map { (.card($0), nil) }
+            default: return nil
+            }
+        }
+    }
+}
+
+// MARK: - The coordinator
+
+@MainActor
+enum ProjectCoordinator {
+    static let modeKey = "aere.projects.coordinatorMode"
+    static let allowedKey = "aere.projects.allowedWithoutAsking"
+
+    // MARK: How the coordinator works
+
+    /// "Plans first": the coordinator proposes threads (a plan card) and the person starts them; it has no start_thread.
+    static func plansFirst(_ projectID: UUID) -> Bool {
+        (AereSettings.shared.defaults.dictionary(forKey: modeKey)?[projectID.uuidString] as? String) == "plans"
+    }
+
+    static func setPlansFirst(_ projectID: UUID, _ on: Bool) {
+        var all = AereSettings.shared.defaults.dictionary(forKey: modeKey) ?? [:]
+        all[projectID.uuidString] = on ? "plans" : nil
+        AereSettings.shared.defaults.set(all, forKey: modeKey)
+        ProjectSpaces.changed()
+    }
+
+    static func modeName(plansFirst: Bool) -> String { plansFirst ? "Plans first" : "Starts threads" }
+
+    /// A deleted project's settings: its mode and its "without asking" rules.
+    static func forget(_ projectID: UUID) {
+        for key in [modeKey, allowedKey] {
+            guard var all = AereSettings.shared.defaults.dictionary(forKey: key), all[projectID.uuidString] != nil else { continue }
+            all[projectID.uuidString] = nil
+            AereSettings.shared.defaults.set(all, forKey: key)
+        }
+    }
+
+    // MARK: Things threads may do without asking
+
+    /// What threads of `projectID` may do without asking (the person picked "Always allow in this project"): rules,
+    /// each a low-risk tool kind (`read`, `search`, `edit`) or one exact command (`execute:<command>`). Kept by Aere
+    /// only: the agent is always answered "allow once", so taking a rule back works at once.
+    static func allowedKinds(in projectID: UUID) -> [String] {
+        (AereSettings.shared.defaults.dictionary(forKey: allowedKey)?[projectID.uuidString] as? [String]) ?? []
+    }
+
+    /// (PR 97 review) The kinds a project-wide rule may name. Never `fetch`, `delete`, `move`, `switch_mode`, `think`,
+    /// `other` or MCP tools; `execute` only as one exact command.
+    static let lowRiskKinds: Set<String> = ["read", "search", "edit"]
+
+    /// Separates a command rule's command from the folder it runs in ("execute:<command><sep><cwd>").
+    static let folderSeparator = "\u{1F}"
+
+    static func isValidRule(_ rule: String) -> Bool {
+        if lowRiskKinds.contains(rule) { return true }
+        guard rule.hasPrefix("execute:") else { return false }
+        let command = rule.dropFirst("execute:".count)
+        return !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && command.count <= 1000
+    }
+
+    /// The input fields a command rule may be made from: anything else (sandbox switches, escalation, background runs)
+    /// means no rule, so the person is asked each time.
+    private static let plainCommandFields: Set<String> = ["command", "cmd", "cwd", "description", "timeout"]
+
+    /// (PR 97 review) The exact command an `execute` call runs, with the folder it runs in when the harness says, as
+    /// one rule key; nil when the harness's input doesn't give it as a structured field (a free-text reason is never
+    /// taken for the command).
+    static func command(of call: AgentChatToolCall) -> String? {
+        guard let detail = call.detail?.trimmingCharacters(in: .whitespacesAndNewlines), !detail.isEmpty,
+              let data = detail.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              Set(object.keys).isSubset(of: plainCommandFields) else { return nil }
+        let command: String
+        if let text = (object["command"] ?? object["cmd"]) as? String {
+            command = text
+        } else if let parts = (object["command"] ?? object["cmd"]) as? [String],
+                  let json = try? JSONSerialization.data(withJSONObject: parts), let text = String(data: json, encoding: .utf8) {
+            command = text  // an argument list stays a list: ["ls","a b"] isn't ["ls","a","b"]
+        } else {
+            return nil
+        }
+        guard !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !command.contains(folderSeparator) else { return nil }
+        if let cwd = object["cwd"] as? String, !cwd.isEmpty { return command + folderSeparator + cwd }
+        return command
+    }
+
+    /// The rule "Always allow in this project" would add for `request`, or nil when none may be added for it.
+    static func rule(for request: AgentChatPermissionRequest) -> String? {
+        let kind = request.toolCall.kind
+        if lowRiskKinds.contains(kind) { return kind }
+        if kind == "execute", let command = command(of: request.toolCall) {
+            let rule = "execute:" + command
+            return isValidRule(rule) ? rule : nil
+        }
+        return nil
+    }
+
+    static func allow(_ kind: String, in projectID: UUID) {
+        guard isValidRule(kind) else { return }
+        var list = allowedKinds(in: projectID)
+        guard !list.contains(kind) else { return }
+        list.append(kind)
+        setAllowed(list, in: projectID)
+    }
+
+    static func revoke(_ kind: String, in projectID: UUID) {
+        setAllowed(allowedKinds(in: projectID).filter { $0 != kind }, in: projectID)
+    }
+
+    private static func setAllowed(_ list: [String], in projectID: UUID) {
+        var all = AereSettings.shared.defaults.dictionary(forKey: allowedKey) ?? [:]
+        all[projectID.uuidString] = list.isEmpty ? nil : list
+        AereSettings.shared.defaults.set(all, forKey: allowedKey)
+        ProjectSpaces.changed()
+    }
+
+    /// "Edit files", "Run commands"… (a tool kind in plain words).
+    static func kindName(_ kind: String) -> String {
+        if kind.hasPrefix("execute:") {
+            let parts = kind.dropFirst(8).components(separatedBy: folderSeparator)
+            let run = "Run `\(AgentAttentionCaption.singleLine(parts[0], limit: 80))`"
+            return parts.count > 1 ? run + " in \(AgentAttentionCaption.singleLine(parts[1], limit: 60))" : run
+        }
+        return switch kind {
+        case "edit": "Edit files"
+        case "delete": "Delete files"
+        case "move": "Move files"
+        case "execute": "Run commands"
+        case "read": "Read files"
+        case "search": "Search files"
+        case "fetch": "Fetch from the web"
+        case "mcp": "Use tools"
+        case "", "other": "Other actions"
+        default: kind.prefix(1).uppercased() + kind.dropFirst()
+        }
+    }
+
+    /// The option a thread's question is answered with on its own, when the person said threads may do that without
+    /// asking. (Review) Always the agent's allow-once option, so Aere stays the one gate and taking it back (in
+    /// "Things threads may do without asking…") works at once. Nil: the person is asked. Never for the coordinator's
+    /// own questions (those are always asked).
+    static func standingAnswer(for request: AgentChatPermissionRequest, in chat: AgentPaneChat) -> String? {
+        guard let project = chat.projectSpaceID, !chat.isCoordinator, let rule = rule(for: request),
+              allowedKinds(in: project).contains(rule) else { return nil }
+        if !rule.hasPrefix("execute:") {
+            // (PR 97 review) A kind rule holds only while the thread works on the person's own words (its latest
+            // message is theirs, not an agent's), and only for files inside the project's folders or the thread's own.
+            guard chat.latestMessageIsThePersons, touchesOnlyProjectFiles(request.toolCall, chat: chat, project: project) else { return nil }
+        }
+        return request.options.first { $0.kind == "allow_once" }?.id
+    }
+
+    /// (PR 97 review) Whether "Always allow in this project" would hold for `request` once its rule is saved: the
+    /// card offers it only then.
+    static func wouldHold(_ request: AgentChatPermissionRequest, in chat: AgentPaneChat) -> Bool {
+        guard let project = chat.projectSpaceID, !chat.isCoordinator, let rule = rule(for: request),
+              request.options.contains(where: { $0.kind == "allow_once" }) else { return false }
+        if rule.hasPrefix("execute:") { return true }
+        return chat.latestMessageIsThePersons && touchesOnlyProjectFiles(request.toolCall, chat: chat, project: project)
+    }
+
+    /// The input fields that name the files a read, search or edit works on.
+    private static let pathFields = ["path", "file_path", "filePath", "notebook_path", "directory", "dir"]
+
+    /// Whether every file the call works on is inside the thread's working folder or one of the project's folders,
+    /// links followed. A call that names no file (the harness gives no locations and its input no path) is asked.
+    static func touchesOnlyProjectFiles(_ call: AgentChatToolCall, chat: AgentPaneChat, project: UUID) -> Bool {
+        var folders = (AereProjects.project(project)?.folders ?? []).map(\.path)
+        if let own = chat.sessionWorkingFolder ?? chat.workplace.workingFolder?.path { folders.append(own) }
+        // Only real, absolute folders other than / count (an empty or relative one would match anything).
+        let roots = folders.filter { $0.hasPrefix("/") }.map(resolved).filter { $0 != "/" && !$0.isEmpty }
+        guard !roots.isEmpty else { return false }
+        var paths = call.paths + call.diffs.map(\.path)
+        if paths.isEmpty, let detail = call.detail, let data = detail.data(using: .utf8),
+           let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            paths = pathFields.compactMap { object[$0] as? String } + ((object["paths"] as? [String]) ?? [])
+        }
+        guard !paths.isEmpty else { return false }
+        return paths.allSatisfy { path in
+            guard path.hasPrefix("/"), !path.split(separator: "/").contains("..") else { return false }
+            let full = resolved(path)
+            return roots.contains { full == $0 || full.hasPrefix($0 + "/") }
+        }
+    }
+
+    /// The path with every link followed; for a file that doesn't exist yet, its deepest existing folder's real path
+    /// plus the rest (`..` in the rest makes it unresolvable: nothing then matches).
+    static func resolved(_ path: String) -> String {
+        var url = URL(fileURLWithPath: path)
+        var rest: [String] = []
+        while !FileManager.default.fileExists(atPath: url.path), url.path != "/" {
+            rest.insert(url.lastPathComponent, at: 0)
+            url.deleteLastPathComponent()
+        }
+        if rest.contains("..") { return "" }
+        var real = url.resolvingSymlinksInPath().path
+        if real.hasSuffix("/"), real != "/" { real.removeLast() }
+        return rest.isEmpty ? real : (real == "/" ? "" : real) + "/" + rest.joined(separator: "/")
+    }
+
+    // MARK: Permission cards
+
+    /// "<thread key>|<request id>" → the card showing it in the coordinator chat.
+    private static var permissionCards: [String: (coordinator: UUID, card: UUID)] = [:]
+    /// How a question ended, as the card says it ("Allowed once"…), by the same key.
+    private static var answers: [String: String] = [:]
+
+    private static func cardKey(_ chat: AgentPaneChat, _ requestID: String) -> String { "\(chat.projectKey.uuidString)|\(requestID)" }
+
+    /// A thread's questions changed: the coordinator chat gets a card for each new one; cards of questions that were
+    /// answered (anywhere: the thread, the card, the Tabs side) or dropped say how they ended.
+    static func permissionsChanged(_ thread: AgentPaneChat) {
+        guard let project = thread.projectSpaceID, !thread.isCoordinator else { return }
+        let waiting = Set(thread.permissionQueue.map { cardKey(thread, $0.id) })
+        let prefix = thread.projectKey.uuidString + "|"
+        for (key, ref) in permissionCards where key.hasPrefix(prefix) && !waiting.contains(key) {
+            permissionCards[key] = nil
+            let answer = answers.removeValue(forKey: key) ?? "Answered"
+            // (Review) After a coordinator agent switch the card lives on in the new coordinator chat.
+            guard let coordinator = ProjectSpaces.allChats.first(where: { $0.projectKey == ref.coordinator && $0.phase != .closed })
+                    ?? ProjectSpaces.coordinator(in: project).flatMap({ $0.card(ref.card) == nil ? nil : $0 }) else { continue }
+            coordinator.updateCard(ref.card) { card in
+                if case .permission(let t, let title, let request, let tool, let kind, let always, nil) = card.kind {
+                    card.kind = .permission(thread: t, threadTitle: title, requestID: request, tool: tool, toolKind: kind,
+                                            offersAlways: always, answer: answer)
+                }
+            }
+        }
+        guard let coordinator = ProjectSpaces.coordinator(in: project), !coordinator.isNewCoordinatorBox else { return }
+        for request in thread.permissionQueue where permissionCards[cardKey(thread, request.id)] == nil {
+            let card = AgentPaneCard(kind: .permission(
+                thread: thread.projectKey, threadTitle: threadLabel(thread), requestID: request.id,
+                tool: AgentAttentionCaption.singleLine(request.toolCall.title, limit: 200), toolKind: request.toolCall.kind,
+                offersAlways: wouldHold(request, in: thread), answer: nil))
+            permissionCards[cardKey(thread, request.id)] = (coordinator.projectKey, card.id)
+            coordinator.appendCard(card)
+        }
+    }
+
+    /// The person answered a thread's question somewhere: remembered for its card.
+    static func noteAnswer(_ thread: AgentPaneChat, requestID: String, optionKind: String?) {
+        let key = cardKey(thread, requestID)
+        // (Review) Only questions with a card, and a card's own wording ("Always allowed in this project") stays.
+        guard permissionCards[key] != nil, answers[key] == nil else { return }
+        answers[key] = switch optionKind {
+        case "allow_once": "Allowed once"
+        case "allow_always": "Allowed"
+        case "reject_once", "reject_always": "Denied"
+        case "cancelled": "No longer asked (its turn ended)"
+        case "ended": "No longer asked (the thread ended)"
+        default: "Answered"
+        }
+    }
+
+    /// Whether a permission card still stands for a question that waits (one restored from disk never does).
+    static func isLive(card: UUID) -> Bool { permissionCards.values.contains { $0.card == card } }
+
+    enum Answer { case allowOnce, alwaysInProject, deny }
+
+    /// A permission card's button: answers the thread's question (only while it still waits).
+    @discardableResult
+    static func answer(_ answer: Answer, thread key: UUID, requestID: String) -> Bool {
+        guard let thread = ProjectSpaces.allChats.first(where: { $0.projectKey == key }),
+              let request = thread.permissionQueue.first(where: { $0.id == requestID }),
+              thread.pendingPermission?.id == requestID else { return false }
+        // (Review) Exactly what was pressed: Allow once never picks the agent's allow-always. (PR 97 review) Always
+        // allow in this project answers allow once too: the project-wide rule is Aere's alone, so it can be taken back.
+        let wanted: [String] = switch answer {
+        case .allowOnce, .alwaysInProject: ["allow_once"]
+        case .deny: ["reject_once", "reject_always"]
+        }
+        guard let option = wanted.lazy.compactMap({ kind in request.options.first { $0.kind == kind } }).first else { return false }
+        if answer == .alwaysInProject {
+            guard let rule = rule(for: request), let project = thread.projectSpaceID else { return false }
+            allow(rule, in: project)
+            answers[cardKey(thread, requestID)] = "Always allowed in this project"
+        }
+        thread.answerPermission(requestID: requestID, optionID: option.id)
+        return true
+    }
+
+    // MARK: Other cards
+
+    /// "t3 · Fix the export button".
+    static func threadLabel(_ chat: AgentPaneChat) -> String {
+        let title = ProjectSpaces.title(of: chat)
+        return ProjectSpaces.threadID(of: chat).map { "\($0) · \(title)" } ?? title
+    }
+
+    /// A thread got its number (its first message went): a chip in the coordinator chat.
+    static func threadStarted(_ thread: AgentPaneChat) {
+        guard let project = thread.projectSpaceID, !thread.isCoordinator,
+              let coordinator = ProjectSpaces.coordinator(in: project), !coordinator.isNewCoordinatorBox else { return }
+        // Its title comes after its first turn: until then, its first message names it.
+        let firstMessage = thread.entries.lazy.compactMap { if case .user(let text, _) = $0.kind { text } else { nil } }.first
+        let first = firstMessage ?? thread.queuedMessages.first?.text
+        let title = thread.title ?? first.map { String(AgentAttentionCaption.singleLine($0, limit: 80)) } ?? ProjectSpaces.title(of: thread)
+        coordinator.appendCard(AgentPaneCard(kind: .threadStarted(thread: thread.projectKey, label: ProjectSpaces.threadID(of: thread) ?? "",
+                                                                  agent: thread.choice.kind, title: title)))
+    }
+
+    /// A thread reported: a report card in the coordinator chat.
+    static func reported(_ thread: AgentPaneChat, text: String) {
+        guard let project = thread.projectSpaceID, !thread.isCoordinator,
+              let coordinator = ProjectSpaces.coordinator(in: project), !coordinator.isNewCoordinatorBox else { return }
+        coordinator.appendCard(AgentPaneCard(kind: .report(thread: thread.projectKey, from: threadLabel(thread), text: text)))
+    }
+
+    // MARK: Saving
+
+    private static var pendingSaves: Set<ObjectIdentifier> = []
+
+    /// Saves `chat`'s session and transcript (soon, once per burst). Only a project's coordinator or thread that was
+    /// talked in (a new chat box isn't kept).
+    static func persist(_ chat: AgentPaneChat) {
+        guard chat.projectSpaceID != nil, chat.hasBeenTalkedIn, chat.phase != .closed else { return }
+        let id = ObjectIdentifier(chat)
+        guard !pendingSaves.contains(id) else { return }
+        pendingSaves.insert(id)
+        Task { @MainActor [weak chat] in
+            try? await Task.sleep(for: .milliseconds(300))
+            pendingSaves.remove(id)
+            // (Review) A chat closed meanwhile (its record may have been removed) isn't written back.
+            if let chat, chat.phase != .closed { saveNow(chat) }
+        }
+    }
+
+    static func saveNow(_ chat: AgentPaneChat) {
+        guard let project = chat.projectSpaceID, chat.hasBeenTalkedIn else { return }
+        let old = ProjectChatStore.record(chat.projectKey)
+        var record = ProjectChatRecord(key: chat.projectKey, projectID: project, role: chat.isCoordinator ? .coordinator : .thread,
+                                       kind: chat.choice.kind, sessionID: chat.agentSessionID ?? old?.sessionID,
+                                       cwd: chat.sessionWorkingFolder ?? old?.cwd, title: ProjectSpaces.title(of: chat),
+                                       number: chat.projectThreadNumber, startedByCoordinator: chat.startedByCoordinator,
+                                       resolved: old?.resolved ?? false, updatedAt: Date())
+        record.entries = ProjectChatStore.stored(chat.entries)
+        ProjectChatStore.save(record)
+    }
+
+    /// The person ended a thread: it is listed under Resolved (its history stays).
+    static func resolve(_ chat: AgentPaneChat) {
+        saveNow(chat)
+        guard var record = ProjectChatStore.record(chat.projectKey) else { return }
+        record.resolved = true
+        ProjectChatStore.save(record)
+        ProjectSpaces.changed()
+    }
+
+    // MARK: Summaries
+
+    /// The first message of an agent that couldn't pick the chat up where it left off: what was said, shortened.
+    static func summary(of entries: [ProjectChatRecord.Entry], project: String, role: ProjectChatRecord.Role) -> String {
+        var lines: [String] = []
+        var used = 0
+        for entry in entries.reversed() {
+            var line: String
+            switch entry.type {
+            case "user": line = (entry.from.map { "\($0): " } ?? "The person: ") + entry.text
+            case "agent": line = "You: " + entry.text
+            case "card":
+                switch entry.card?.kind {
+                case .threadStarted(_, let label, let agent, let title)?: line = "(Thread \(label) started with \(AereAgent(kind: agent).displayName): \(title))"
+                case .report(_, let from, let text)?: line = "(Report from \(from): \(text))"
+                default: continue
+                }
+            default: continue
+            }
+            line = AgentAttentionCaption.singleLine(line, limit: 600)
+            guard used + line.count < 5_000 else { break }
+            used += line.count
+            lines.insert(line, at: 0)
+        }
+        let who = role == .coordinator ? "the coordinator of the Aere project \"\(project)\"" : "a thread of the Aere project \"\(project)\""
+        return "This continues an earlier chat (you are \(who)) that couldn't be reopened after Aere restarted. "
+            + "What was said so far, shortened, oldest first:\n\n" + lines.joined(separator: "\n")
+            + "\n\nCarry on from there; ask the person if anything is unclear."
+    }
+
+    // MARK: Where the coordinator works
+
+    /// The project's first folder that is there (the coordinator reads and plans; threads do the work), or its scratch
+    /// folder when it has none. Nil: its folders are gone.
+    static func workplace(for project: AereProject) -> AgentChatWorkplace? {
+        if project.folders.isEmpty { return AereProjects.scratchFolder(for: project).map { .sameFolder($0) } }
+        return project.folders.first { AgentWorkplaceMemory.isFolder($0.path) }.map { .sameFolder($0.url) }
+    }
+
+    static func resetForTests() {
+        permissionCards = [:]
+        answers = [:]
+        pendingSaves = []
+        for key in [modeKey, allowedKey] { AereSettings.shared.defaults.removeObject(forKey: key) }
+        ProjectMessageGuard.resetForTests()
+    }
+}
+
+// MARK: - Agents messaging each other
+
+/// Limits on messages between agents of a project (message_thread, ask_coordinator): at most `perMinute` from one
+/// sender and into one chat per minute; an exact repeat of the last message to the same chat is dropped; after
+/// `maxExchanges` messages from threads with nothing from the person, further ones are refused until the person writes.
+@MainActor
+enum ProjectMessageGuard {
+    static var perMinute = 3
+    static var maxExchanges = 6
+    private static var sent: [UUID: [Date]] = [:]
+    private static var received: [UUID: [Date]] = [:]
+    private static var last: [String: String] = [:]
+    private static var exchanges: [UUID: Int] = [:]
+
+    enum Verdict: Equatable { case ok, duplicate, tooMany(String), stopped }
+
+    static func check(from sender: AgentPaneChat, to target: UUID, text: String, project: UUID, now: Date = Date()) -> Verdict {
+        if last["\(sender.projectKey)>\(target)"] == text { return .duplicate }
+        if !sender.isCoordinator, (exchanges[project] ?? 0) >= maxExchanges { return .stopped }
+        let recent = { (list: [Date]?) in (list ?? []).filter { now.timeIntervalSince($0) < 60 }.count }
+        if recent(sent[sender.projectKey]) >= perMinute { return .tooMany("you've sent \(perMinute) messages in the last minute") }
+        if recent(received[target]) >= perMinute { return .tooMany("it has had \(perMinute) messages in the last minute") }
+        return .ok
+    }
+
+    static func record(from sender: AgentPaneChat, to target: UUID, text: String, project: UUID, now: Date = Date()) {
+        last["\(sender.projectKey)>\(target)"] = text
+        sent[sender.projectKey, default: []].append(now)
+        received[target, default: []].append(now)
+        sent[sender.projectKey] = sent[sender.projectKey]?.filter { now.timeIntervalSince($0) < 60 }
+        received[target] = received[target]?.filter { now.timeIntervalSince($0) < 60 }
+        if !sender.isCoordinator { exchanges[project, default: 0] += 1 }
+    }
+
+    static func exchanges(in project: UUID) -> Int { exchanges[project] ?? 0 }
+
+    /// A message that didn't get through may be sent again (it still counted against the limits).
+    static func forgetLast(from sender: AgentPaneChat, to target: UUID) { last["\(sender.projectKey)>\(target)"] = nil }
+
+    /// The person wrote in one of the project's chats: threads may talk again.
+    static func personWrote(in project: UUID) { exchanges[project] = 0 }
+
+    static func resetForTests() {
+        sent = [:]
+        received = [:]
+        last = [:]
+        exchanges = [:]
+        perMinute = 3
+        maxExchanges = 6
+    }
+}

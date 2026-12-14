@@ -172,7 +172,7 @@ extension AgentPaneE2ETests {
 
         let menu = try XCTUnwrap(controller.projectMenu(project.id))
         XCTAssertEqual(menu.items.filter { !$0.isSeparatorItem }.map(\.title),
-                       ["Rename and change icon…", "Folders…", "Change coordinator agent…", "Show threads that finished",
+                       ["Rename and change icon…", "Folders…", "Change coordinator agent…", "Things threads may do without asking…",
                         "Mute this project (no notifications)", "Archive project"])
         await paneSnapshot(window, "agents-redesign-pr3-project-page-light")
         await paneSnapshot(window, "agents-redesign-pr3-project-page-dark")
@@ -199,11 +199,9 @@ extension AgentPaneE2ETests {
         let picked = try XCTUnwrap(AereProjects.project(project.id)?.coordinator)
         XCTAssertEqual(first.identifier?.rawValue, "aere.menu.project.coordinator.\(picked.rawValue)")
 
-        // Show threads that finished (a tick that stays).
-        menu.performActionForItem(at: menu.index(of: try XCTUnwrap(menu.item(withIdentifier: "aere.menu.project.showFinished"))))
+        // (PR 4) Things threads may do without asking…: off until the person says "Always allow in this project".
+        XCTAssertEqual(menu.item(withIdentifier: "aere.menu.project.allowed")?.isEnabled, false)
         edited = try XCTUnwrap(AereProjects.project(project.id))
-        XCTAssertTrue(edited.showsFinished)
-        XCTAssertEqual(controller.projectMenu(project.id)?.item(withIdentifier: "aere.menu.project.showFinished")?.state, .on)
 
         // Archive project: it leaves the list; Archived brings it back.
         let again = try XCTUnwrap(controller.projectMenu(project.id))
@@ -271,6 +269,7 @@ extension AgentPaneE2ETests {
         let project = controller.createProject(ProjectSheetResult(name: "Bench", icon: .stamp(.pencil, .ochre),
                                                                   folders: [paneFolder(git), paneFolder(plain)], coordinator: nil))
         remember(project.id)
+        controller.agentPaneController.threadBoxRequested = true  // (PR 4) the page is the coordinator; + asks for a thread
         _ = try await paneOpenChat(rig, in: controller, window: window)
         let chat = try XCTUnwrap(controller.agentPaneController.chat)
         XCTAssertEqual(chat.workplace.mode, .workbench)
@@ -289,8 +288,8 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(Set(chat.workplace.realFolders.map(\.path)), [copy.path, plain.path])
         try await paneSend("Tidy the export notes", controller: controller, window: window)
         _ = await paneWaitTurn(controller)
-        _ = await waitUntil(timeout: 2) { controller.rootView.sidebar.projectSection.threadRows.count == 1 }
-        XCTAssertEqual(controller.rootView.sidebar.projectSection.threadRows.first?.thread.line, "2 folders")
+        _ = await waitUntil(timeout: 2) { controller.rootView.sidebar.projectSection.model?.threads.count == 1 }
+        XCTAssertEqual(controller.rootView.sidebar.projectSection.model?.threads.first?.line, "2 folders")
         await paneSnapshot(window, "agents-redesign-pr3-agents-side-light")
         await paneSnapshot(window, "agents-redesign-pr3-agents-side-dark")
 

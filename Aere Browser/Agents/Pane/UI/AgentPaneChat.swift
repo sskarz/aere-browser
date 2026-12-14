@@ -41,12 +41,15 @@ struct AgentPaneEntry: Equatable {
         case activity(AgentPaneActivity)
         /// A line from Aere (stopped, failed, the agent exited).
         case notice(text: String, isProblem: Bool)
+        /// (Agents redesign PR 4) One of Aere's cards in a coordinator chat (a thread started, a report, a thread's
+        /// question, a plan). Never sent to the agent.
+        case card(AgentPaneCard)
     }
     let id: Int
     var kind: Kind
     /// (Chat redesign) Files that went with a `.user` message.
     var attachments: [AgentPaneAttachment] = []
-    /// (Project Spaces, step 3) Who sent a `.user` message when it wasn't the person ("From the Lead").
+    /// (Project Spaces, step 3) Who sent a `.user` message when it wasn't the person ("From the coordinator").
     var from: String? = nil
 }
 
@@ -348,15 +351,24 @@ final class AgentPaneChat {
     var projectSpaceID: UUID?
     /// (PR 3 review) The profile of the window that started it (saved with it, so recent chats stay in their profile).
     var profileID: UUID?
-    /// (Project Spaces, step 3) This chat is its project's Lead: it gets Aere's project tools (list, start, message and
-    /// read threads). A thread gets only `report`. Set before it starts (the agent reads its tools once).
-    var isLead = false
-    /// (Project Spaces, step 3) The thread was started by the Lead (shown in the sidebar and the inbox).
-    var startedByLead = false
-    /// (Review) A stable id for the project's records (reports) that outlive the chat object.
-    let projectKey = UUID()
-    /// (Project Spaces, step 3) The thread's number in its project ("t3" to the Lead's tools); nil for the Lead and
-    /// chats outside a project.
+    /// (Agents redesign PR 4) This chat is its project's coordinator (one per project, the same chat from its first
+    /// message on): it gets the coordinator's project tools. Set before it starts (the agent reads its tools once).
+    var isCoordinator = false
+    /// The thread was started by the coordinator (shown in the threads panel and the inbox).
+    var startedByCoordinator = false
+    /// (Review) A stable id for the project's records (reports, the saved transcript) that outlive the chat object. A
+    /// thread reopened after a quit takes its saved key back.
+    var projectKey = UUID()
+    /// (PR 4) Rows to show instead of the agent's own replay (a saved project chat: its cards are Aere's, the agent
+    /// doesn't know them); shown first in a chat that starts again.
+    var restoredEntries: [(kind: AgentPaneEntry.Kind, from: String?)]?
+    /// (PR 4) Sent as the first message when the saved session can't be reopened (what was said, shortened).
+    var summaryIfFresh: String?
+    /// (PR 97 review) Reopened from its record only to take a message (`message_thread`): if its agent can't start,
+    /// it goes back to sleep. Cleared once it starts.
+    var wokenForMessage = false
+    /// (Project Spaces, step 3) The thread's number in its project ("t3" to the project tools); nil for the coordinator
+    /// and chats outside a project.
     var projectThreadNumber: Int?
     /// (Project Spaces, step 2) A turn ended while the person wasn't looking at this chat ("Ready to review" in the
     /// inbox) until they open it.
@@ -365,7 +377,7 @@ final class AgentPaneChat {
     private(set) var lastTurnEndedAt: Date?
     /// (Project Spaces, step 2) Says whether the person is looking at this chat now (set by the pane).
     var isOnScreen: () -> Bool = { false }
-    /// (Project Spaces, step 3) Messages from the Lead (or a hand-off) waiting until the chat can take them, oldest first.
+    /// (Project Spaces, step 3) Messages from the coordinator (or a hand-off) waiting until the chat can take them, oldest first.
     private(set) var queuedMessages: [(text: String, from: String?)] = []
     static let maxQueuedMessages = 5
 
@@ -377,7 +389,7 @@ final class AgentPaneChat {
     }
 
     /// (Project Spaces, step 3) Sends `text` now when the chat can take a message, else keeps it (at most
-    /// `maxQueuedMessages`) until the chat is ready. `from` labels the message in the transcript ("From the Lead").
+    /// `maxQueuedMessages`) until the chat is ready. `from` labels the message in the transcript ("From the coordinator").
     /// Returns false when the chat can't take it at all (ended, failed, or too many waiting).
     @discardableResult
     func deliver(_ text: String, from: String?) -> Bool {
@@ -432,9 +444,9 @@ final class AgentPaneChat {
     var isBusy: Bool { phase == .running || phase == .waiting }
 
     /// (Nightly review) An empty chat the pane may end by itself (×, New Chat): nothing said, nothing running, nothing
-    /// waiting to be sent, not a Lead and not a thread the Lead started (it is still starting, its task queued).
+    /// waiting to be sent, not a coordinator and not a thread the coordinator started (it is still starting, its task queued).
     var isDisposableWhenEmpty: Bool {
-        entries.isEmpty && !isBusy && queuedMessages.isEmpty && !isLead && !startedByLead
+        entries.isEmpty && !isBusy && queuedMessages.isEmpty && !isCoordinator && !startedByCoordinator
     }
 
     /// (Agents redesign PR 2) Nothing was said yet (no message from the person or anyone, no answer): the pane shows the
@@ -443,11 +455,76 @@ final class AgentPaneChat {
     /// The start failed (or the agent stopped for good).
     var hasFailed: Bool { if case .failed = phase { true } else { false } }
 
-    var isNewChat: Bool {
-        // (Review) A reopened chat (its replay may still be on its way) is never the new chat box.
-        resume == nil && !isBusy && queuedMessages.isEmpty && !isLead && !startedByLead && !entries.contains { entry in
+    /// (PR 4) Something was said in it (a message, an answer or tool use; notices don't count).
+    var hasBeenTalkedIn: Bool {
+        !queuedMessages.isEmpty || entries.contains { entry in
             switch entry.kind {
             case .user, .agent, .activity: true
+            case .notice, .card: false
+            }
+        }
+    }
+
+    /// (PR 4) A project's coordinator before its first message (the box on the project's page).
+    var isNewCoordinatorBox: Bool { isCoordinator && !hasBeenTalkedIn && !isBusy }
+
+    /// (PR 4) The session's folder as last sent to the agent.
+    var sessionWorkingFolder: String? { sessionCwd }
+
+    /// (PR 97 review) Whether the newest message in the chat is the person's own (not one from another agent).
+    var latestMessageIsThePersons: Bool {
+        guard let last = entries.last(where: { if case .user = $0.kind { true } else { false } }) else { return false }
+        return last.from == nil
+    }
+
+    /// (PR 4) Adds one of Aere's cards (never sent to the agent).
+    func appendCard(_ card: AgentPaneCard) {
+        appendEntry(.card(card))
+        scheduleFlush()
+        ProjectCoordinator.persist(self)
+    }
+
+    /// (PR 4) Changes the card `id` in place.
+    func updateCard(_ id: UUID, _ change: (inout AgentPaneCard) -> Void) {
+        guard let index = entries.firstIndex(where: { if case .card(let card) = $0.kind { card.id == id } else { false } }),
+              case .card(var card) = entries[index].kind else { return }
+        change(&card)
+        entries[index].kind = .card(card)
+        markDirty(index)
+        scheduleFlush()
+        ProjectCoordinator.persist(self)
+    }
+
+    /// (PR 4) The card `id` as it stands.
+    func card(_ id: UUID) -> AgentPaneCard? {
+        for entry in entries { if case .card(let card) = entry.kind, card.id == id { return card } }
+        return nil
+    }
+
+    /// (PR 4) Puts the saved rows in (once).
+    private func installRestoredEntries() {
+        guard let restored = restoredEntries else { return }
+        restoredEntries = nil
+        for item in restored {
+            var kind = item.kind
+            // (Review) A question card restored from disk stands for nothing that still waits.
+            if case .card(var card) = kind, case .permission(let t, let title, let request, let tool, let toolKind, let always, nil) = card.kind,
+               !ProjectCoordinator.isLive(card: card.id) {
+                card.kind = .permission(thread: t, threadTitle: title, requestID: request, tool: tool, toolKind: toolKind,
+                                        offersAlways: always, answer: "No longer asked (Aere restarted)")
+                kind = .card(card)
+            }
+            appendEntry(kind)
+            entries[entries.count - 1].from = item.from
+        }
+        scheduleFlush()
+    }
+
+    var isNewChat: Bool {
+        // (Review) A reopened chat (its replay may still be on its way) is never the new chat box.
+        resume == nil && !isBusy && queuedMessages.isEmpty && !isCoordinator && !startedByCoordinator && !entries.contains { entry in
+            switch entry.kind {
+            case .user, .agent, .activity, .card: true
             case .notice: false
             }
         }
@@ -490,6 +567,15 @@ final class AgentPaneChat {
     func start() async {
         guard phase == .idle else { return }
         setPhase(.starting)
+        // (PR 4) A project chat continued with another agent shows what was said first.
+        if resume == nil {
+            let hadHistory = restoredEntries?.isEmpty == false
+            installRestoredEntries()
+            // (PR 97 review) A saved chat with no session to reopen carries on from its summary too.
+            if hadHistory, summaryIfFresh != nil {
+                appendEntry(.notice(text: "This chat carries on in a new session, starting from a summary.", isProblem: false))
+            }
+        }
         guard AereSettings.shared.agentsEnabled else {
             return fail("Agents are switched off. Turn them on in Settings ▸ Agents.")
         }
@@ -569,13 +655,24 @@ final class AgentPaneChat {
                     guard phase == .starting else { return }
                     await waitForHistory()
                     reopened = true
+                    // (PR 4) A saved project chat shows its own transcript (with Aere's cards) rather than the replay.
+                    if restoredEntries != nil {
+                        dropReplayedEntries()
+                        installRestoredEntries()
+                    }
                 } catch {
                     guard phase == .starting else { return }
                     // The process is gone: no new session either (the outer catch says why).
                     if case .closed = error as? AgentChatError { throw error }
                     await waitForQuietEvents()
                     endReplay()
-                    if resumeIsLastChat, Self.isMissingSession(error) {
+                    if restoredEntries != nil || summaryIfFresh != nil {
+                        // (PR 4) A saved project chat: its history shows, and the agent carries on from a summary.
+                        dropReplayedEntries()
+                        installRestoredEntries()
+                        appendEntry(.notice(text: "\(choice.displayName) couldn't pick this chat up where it left off (\(Self.reopenReason(error, agent: choice.displayName))), so it carries on in a new session, starting from a summary.",
+                                            isProblem: false))
+                    } else if resumeIsLastChat, Self.isMissingSession(error) {
                         // The saved last chat is gone (e.g. the agent never wrote it, or it was deleted): forget it and
                         // start fresh without a word, like opening the pane for the first time.
                         forgetLastChat(resume.id)
@@ -592,7 +689,11 @@ final class AgentPaneChat {
                     if droppedStaleReplay { dropReplayedEntries() }
                 }
             } else {
-                if let resume {
+                if resume != nil, restoredEntries != nil || summaryIfFresh != nil {
+                    installRestoredEntries()
+                    appendEntry(.notice(text: "\(choice.displayName) can't reopen its earlier chats, so it carries on in a new session, starting from a summary.",
+                                        isProblem: false))
+                } else if let resume {
                     if resumeIsLastChat {
                         forgetLastChat(resume.id)
                     } else {
@@ -625,7 +726,14 @@ final class AgentPaneChat {
             // (2026-12-13) The chooser's big card and its "Signed out" line (only for a chat that really started).
             AgentPaneLastAgent.save(choice.kind)
             AgentPaneSignInMemory.set(choice.kind, needsSignIn: false)
+            wokenForMessage = false
             setPhase(.ready)
+            // (PR 4) Couldn't be reopened: the summary is its first message (shown as Aere's).
+            if let summary = summaryIfFresh {
+                summaryIfFresh = nil
+                if !reopened { send(summary, context: [], contextNames: nil, from: "Aere · a summary of this chat so far") }
+            }
+            ProjectCoordinator.persist(self)
         } catch {
             guard phase == .starting else { return }
             if let why = exitedWhileStarting, error as? AgentChatError == .closed || error as? AgentChatError == .launchFailed(why) {
@@ -776,6 +884,20 @@ final class AgentPaneChat {
     /// (Project Spaces, step 1) The turn takes a slot first (`AgentRunSlots`): with every slot taken the message waits
     /// (`.waiting`) and starts on its own. A resting chat wakes first.
     @discardableResult
+    /// (PR 97 review) Whether a message's sender is another agent (the coordinator, its plan, a thread).
+    static func isAgentSource(_ from: String?) -> Bool {
+        guard let from else { return false }
+        return from == "the coordinator" || from == "the coordinator's plan" || from.hasPrefix("thread ")
+    }
+
+    /// (PR 97 review) The text of a message as the agent gets it and as its bubble shows it (one function, so they
+    /// can't differ). A message from another agent starts with a line Aere writes, saying who sent it and that it
+    /// isn't the person: provenance doesn't depend on the sending agent.
+    static func sentText(_ text: String, from: String?) -> String {
+        guard isAgentSource(from), let from else { return text }
+        return "From \(from) (an agent, not the person):\n\(text)"
+    }
+
     func send(_ text: String, context: [AgentChatContent], contextNames: String?, from: String? = nil) -> Bool {
         ProjectSpaces.numberIfNeeded(self)
         guard phase == .ready && client != nil || phase == .resting else { return false }
@@ -790,14 +912,17 @@ final class AgentPaneChat {
         }
         rememberTitle(text)
         if title == nil {
-            // Code marks (`cart.py`) read as noise in a title: agents, the Lead above all, write them a lot.
+            // Code marks (`cart.py`) read as noise in a title: agents, the coordinator above all, write them a lot.
             let line = AgentAttentionCaption.singleLine(text.replacingOccurrences(of: "`", with: ""), limit: 80)
             if !line.isEmpty { title = line }
         }
         appendEntry(.user(text: text, context: contextNames))
         entries[entries.count - 1].attachments = files
         entries[entries.count - 1].from = from
-        let content: [AgentChatContent] = [.text(text)] + files.map { $0.content() } + context
+        // (PR 97 review) What the agent gets is exactly what the bubble shows (`sentText`): no hidden text.
+        let content: [AgentChatContent] = [.text(Self.sentText(text, from: from))] + files.map { $0.content() } + context
+        if from == nil, let project = projectSpaceID { ProjectMessageGuard.personWrote(in: project) }
+        ProjectCoordinator.persist(self)
         if phase == .resting {
             contentAfterWake = content
             wake()
@@ -897,6 +1022,8 @@ final class AgentPaneChat {
         if let ticket { AgentRunSlots.shared.setWaitingForPerson(ticket, false) }
         onChange?(.permission)
         if let client { Task { for request in waiting { await client.respond(to: request.id, with: .cancelled) } } }
+        for request in waiting { ProjectCoordinator.noteAnswer(self, requestID: request.id, optionKind: "cancelled") }
+        ProjectCoordinator.permissionsChanged(self)
     }
 
     /// The person's answer on the permission card: answers `requestID` only if it is still the question on screen (a
@@ -905,7 +1032,9 @@ final class AgentPaneChat {
         guard let request = permissionQueue.first, request.id == requestID, let client else { return }
         permissionQueue.removeFirst()
         if permissionQueue.isEmpty, let ticket { AgentRunSlots.shared.setWaitingForPerson(ticket, false) }
+        ProjectCoordinator.noteAnswer(self, requestID: request.id, optionKind: request.options.first { $0.id == optionID }?.kind)
         onChange?(.permission)
+        ProjectCoordinator.permissionsChanged(self)
         Task { await client.respond(to: request.id, with: .selected(optionID: optionID)) }
     }
 
@@ -944,6 +1073,7 @@ final class AgentPaneChat {
         // (2026-12-13) The chooser's "2 h ago" counts from the last turn, not the chat's start.
         if let agentSessionID, let last = AgentPaneLastChat.load(), last.sessionID == agentSessionID { AgentPaneLastChat.save(last) }
         if phase == .running { setPhase(.ready) }
+        ProjectCoordinator.persist(self)
     }
 
     // MARK: Settings (model, mode, thinking)
@@ -1161,6 +1291,13 @@ final class AgentPaneChat {
             // (#1739) Queued behind the one on screen; one too many is refused at once.
             // The same id again is ignored (answering it would answer the queued one).
             guard !permissionQueue.contains(where: { $0.id == request.id }) else { return }
+            // (PR 4) Something the person said this project's threads may do without asking: answered at once, said once.
+            if let option = ProjectCoordinator.standingAnswer(for: request, in: self), let client {
+                appendEntry(.notice(text: "Allowed without asking (you said this project's threads may: \(ProjectCoordinator.kindName(ProjectCoordinator.rule(for: request) ?? request.toolCall.kind))): \(AgentAttentionCaption.singleLine(request.toolCall.title, limit: 120))",
+                                    isProblem: false))
+                Task { await client.respond(to: request.id, with: .selected(optionID: option)) }
+                return
+            }
             guard permissionQueue.count < Self.maxQueuedPermissions else {
                 if let client { Task { await client.respond(to: request.id, with: .cancelled) } }
                 return
@@ -1171,6 +1308,7 @@ final class AgentPaneChat {
                 if let ticket { AgentRunSlots.shared.setWaitingForPerson(ticket, true) }
                 onChange?(.permission)
             }
+            ProjectCoordinator.permissionsChanged(self)
         case .configOptions(let list):
             configOptions = list
             onChange?(.options)
@@ -1196,8 +1334,11 @@ final class AgentPaneChat {
             appendEntry(.notice(text: why, isProblem: true))
             turnStartedAt = nil
             if !permissionQueue.isEmpty {
+                let waiting = permissionQueue
                 permissionQueue = []
                 onChange?(.permission)
+                for request in waiting { ProjectCoordinator.noteAnswer(self, requestID: request.id, optionKind: "ended") }
+                ProjectCoordinator.permissionsChanged(self)
             }
             fail(why)
             shutDownAgent()
@@ -1666,10 +1807,19 @@ final class AgentPaneChat {
         turnStartedAt = nil
         dropQueuedMessages()
         setPhase(.failed(reason))
+        // (PR 97 review) A thread woken only to take a message, whose agent then couldn't start, goes back to sleep
+        // (it doesn't hold one of the project's running places with nothing to show for it).
+        if wokenForMessage {
+            wokenForMessage = false
+            Task { @MainActor [weak self] in
+                guard let self, self.phase != .closed else { return }
+                ProjectSpaces.controller(of: self)?.closeChat(self, ask: false, reselect: false)
+            }
+        }
     }
 
-    /// (Playtest) A chat that can't go on drops the messages waiting for it (from the Lead or a hand-off) and says so,
-    /// so nothing (the Lead's tools included) counts them as still on their way.
+    /// (Playtest) A chat that can't go on drops the messages waiting for it (from the coordinator or a hand-off) and says so,
+    /// so nothing (the coordinator's tools included) counts them as still on their way.
     private func dropQueuedMessages() {
         guard !queuedMessages.isEmpty else { return }
         let count = queuedMessages.count
@@ -1685,7 +1835,12 @@ final class AgentPaneChat {
         guard phase != .closed else { return }
         closeCount += 1
         // The client's close answers every question it still holds `cancelled`.
+        let waiting = permissionQueue
         permissionQueue = []
+        if !waiting.isEmpty {
+            for request in waiting { ProjectCoordinator.noteAnswer(self, requestID: request.id, optionKind: "ended") }
+            ProjectCoordinator.permissionsChanged(self)
+        }
         contentAfterWake = nil
         queuedMessages = []
         releaseSlot()
