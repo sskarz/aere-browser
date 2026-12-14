@@ -111,7 +111,10 @@ wait_for_e2e() {   # wait_for_e2e <minutes>: real input can flake an E2E run's p
   done
 }
 
-set_lock_pid() { [[ -d "$LOCK" ]] && print -r -- "$KEY $1 $ROOT" > "$LOCK/owner"; }
+set_lock_pid() {   # only a lock this checkout holds
+  [[ "$(cut -d' ' -f1 <<<"$(lock_owner)")" == "$KEY" ]] && print -r -- "$KEY $1 $ROOT" > "$LOCK/owner"
+  return 0
+}
 
 free_lock() { [[ "$(cut -d' ' -f1 <<<"$(lock_owner)")" == "$KEY" ]] && rm -rf "$LOCK"; return 0; }
 
@@ -280,6 +283,7 @@ case "$cmd" in
   restart)
     m="$(session_mode)"
     # The input lock stays held across the relaunch, so an E2E run can't start in between.
+    alive "$(session_pid)" || die "nothing to restart; run: pt start"
     export PT_KEEP_LOCK=1
     set_lock_pid $$   # alive while the app is down between quit and relaunch
     cmd_stop --keep && if [[ "$m" == test ]]; then cmd_start --keep --test "$@"; else cmd_start --keep "$@"; fi ;;
