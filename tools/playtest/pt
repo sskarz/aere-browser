@@ -113,7 +113,6 @@ live_e2e_runs() {   # live tools/e2e.sh runs (a slot lock whose owner is still r
 wait_for_e2e() {   # wait_for_e2e <minutes>: real input can flake an E2E run's pointer/focus tests, so never overlap
   local waited=0 limit=$(( ${1:-0} * 60 )) n
   while n="$(live_e2e_runs)"; (( n > 0 )); do
-    [[ -z "$owner" ]] && { sleep 1; continue; }   # being taken right now
     (( waited < limit )) || die "$n E2E run(s) going (tools/e2e.sh); real input would disturb them. Use --wait, or --with-e2e if you accept that"
     (( waited == 0 )) && print "pt: waiting for $n E2E run(s) to finish…"
     sleep 15; (( waited += 15 ))
