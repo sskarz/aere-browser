@@ -1266,14 +1266,24 @@ final class AgentPaneChat {
     /// (2026-12-14) A shell step that runs Aere's own command line (`aere read`, `~/bin/aere click 3`): the agent is
     /// using the browser, not "running a command".
     static func isAereCommand(_ title: String) -> Bool {
-        let words = title.lowercased().split(whereSeparator: { $0 == " " || $0 == "`" || $0 == "\"" || $0 == "'" || $0 == "(" || $0 == ";" || $0 == "&" || $0 == "|" })
-        guard let index = words.firstIndex(where: { $0 == "aere" || $0.hasSuffix("/aere") }), index + 1 < words.count else { return false }
-        return !["mcp", "--help", "-h", "help", "--version"].contains(String(words[index + 1]))
+        // Each command of the line (split at ;, &&, ||, |), its first word (after `env` / assignments): `aere` or a path
+        // ending in /aere, then a command (not mcp or help).
+        let commands = title.lowercased().replacingOccurrences(of: "`", with: " ")
+            .components(separatedBy: CharacterSet(charactersIn: ";&|\n"))
+        for command in commands {
+            var words = command.split(separator: " ").map(String.init)
+            while let first = words.first, first == "env" || first.contains("=") || first == "$" || first.hasSuffix(":")
+                    || ["run", "running", "ran", "command"].contains(first) { words.removeFirst() }
+            guard let first = words.first, first == "aere" || first.hasSuffix("/aere"), words.count > 1 else { continue }
+            if !["mcp", "--help", "-h", "help", "--version"].contains(words[1]) { return true }
+        }
+        return false
     }
 
     static func workingPhrase(for call: AgentChatToolCall) -> String {
         let title = call.title.lowercased()
-        if title.hasPrefix("aere.") || title.contains("mcp__aere") || isAereCommand(title) { return "using the browser" }
+        if title.hasPrefix("aere.") || title.contains("mcp__aere") { return "using the browser" }
+        if call.kind == "execute" || call.kind.isEmpty || call.kind == "other", isAereCommand(title) { return "using the browser" }
         switch call.kind {
         case "read": return title.contains("page") ? "reading the page" : "reading files"
         case "edit": return "editing files"
@@ -1362,6 +1372,8 @@ final class AgentPaneChat {
             }
         case .toolCall(let raw):
             let call = Self.bounded(raw)
+            // (2026-12-14) The same step sent again after the agent wrote more: updated where it is, not copied.
+            if updateEarlierTool(call) { return }
             updateActivity { activity in
                 activity.thoughtEnded = activity.thoughtEnded ?? (activity.thoughtStarted == nil ? nil : Date())
                 if let index = activity.tools.lastIndex(where: { $0.id == call.id }) {

@@ -551,7 +551,9 @@ enum ProjectCoordinator {
             }
             let card = AgentPaneCard(kind: .permission(
                 thread: thread.projectKey, threadTitle: threadLabel(thread), requestID: request.id,
-                tool: AgentAttentionCaption.singleLine(request.toolCall.title, limit: 200), toolKind: request.toolCall.kind,
+                // (2026-12-14) Aere's own tools (a thread's Antigravity asks before ask_person) in words, not raw JSON.
+                tool: AgentAttentionCaption.singleLine(AgentPanePermissionText.aereSummary(request.toolCall) ?? request.toolCall.title, limit: 200),
+                toolKind: request.toolCall.kind,
                 offersAlways: wouldHold(request, in: thread), answer: nil))
             permissionCards[cardKey(thread, request.id)] = (coordinator.projectKey, card.id)
             coordinator.appendCard(card)

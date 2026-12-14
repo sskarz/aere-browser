@@ -151,7 +151,6 @@ extension AgentPaneController {
 
     // MARK: Cards
 
-    /// A button of one of Aere's cards in the coordinator chat.
     /// (2026-12-14) A thread's question answered in the person's own words on its card.
     func cardWords(_ card: AgentPaneCard, _ words: [String]) {
         guard case .question(let thread, _, let request, _, nil) = card.kind else { return }
@@ -165,6 +164,7 @@ extension AgentPaneController {
         }
     }
 
+    /// A button of one of Aere's cards in the coordinator chat.
     func cardAction(_ card: AgentPaneCard, _ action: String) {
         cardActions += 1
         func openThread(_ key: UUID?) {

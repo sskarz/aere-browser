@@ -107,7 +107,8 @@ final class AgentPaneCardRow: AgentPaneRowView {
         case .permission(_, let thread, _, let tool, let kind, let always, let answer):
             isNeedsYou = answer == nil
             heading.stringValue = answer == nil ? "NEEDS YOU · \(thread)" : "\(answer!.uppercased()) · \(thread)"
-            body.stringValue = "\(ProjectCoordinator.kindName(kind)): \(tool)"
+            // (2026-12-14) An Aere tool already reads as a sentence ("Wants to ask you something: …").
+            body.stringValue = tool.hasPrefix("Wants to ") ? tool : "\(ProjectCoordinator.kindName(kind)): \(tool)"
             if answer == nil {
                 add("Allow once", "allowOnce", primary: true)
                 if always { add("Always allow in this project", "allowAlways") }

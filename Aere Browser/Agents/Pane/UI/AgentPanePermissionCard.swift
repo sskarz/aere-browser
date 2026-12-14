@@ -277,49 +277,70 @@ enum AgentPanePermissionText {
         var isProse: Bool
     }
 
-    /// Aere's own project tools, longest first (so "read_thread" isn't taken for "read_threads"-like names).
-    static let aereTools: [String] = Array(Set(ProjectMCPTools.coordinatorTools + ProjectMCPTools.threadTools + [ProjectMCPTools.askTool]))
-        .sorted { $0.count > $1.count }
+    /// Aere's own project tools and the arguments each takes (`ProjectMCPTools.definition`).
+    static let aereToolArguments: [String: Set<String>] = [
+        ProjectMCPTools.askTool: ["question", "options", "header", "multi_select"],
+        "start_thread": ["agent", "task", "workplace"],
+        "propose_threads": ["threads"],
+        "message_thread": ["thread", "text"],
+        "read_thread": ["thread", "last"],
+        "list_threads": [],
+        "read_reports": ["last"],
+        "ask_coordinator": ["question"],
+        "report": ["text"],
+    ]
 
-    /// The Aere tool `call` is, from its title ("ask_person", "mcp_aere_ask_person", "aere.ask_person", "aere/ask_person").
+    /// Kinds a call to an Aere tool can have (an agent marks an MCP call "other", "mcp" or nothing). (Review) A shell
+    /// command, edit, delete, move or fetch is never shown as an Aere tool, whatever its title says.
+    private static let aereKinds: Set<String> = ["", "other", "mcp", "think"]
+
+    /// The Aere tool `call` is: its whole title is the tool's name, maybe with Aere's prefix ("mcp_aere_ask_person",
+    /// "mcp__aere__ask_person", "aere.ask_person", "aere/ask_person") and its arguments in brackets or braces after it,
+    /// its kind is an MCP call's, and its arguments are only ones that tool takes. Anything else: nil (the card shows
+    /// the title and input as they are).
     static func aereTool(_ call: AgentChatToolCall) -> String? {
-        let title = call.title.lowercased()
-        guard !title.isEmpty else { return nil }
-        let joins: (Character) -> Bool = { $0.isLetter || $0.isNumber || $0 == "_" }
-        for name in aereTools {
-            var from = title.startIndex
-            while let range = title.range(of: name, range: from..<title.endIndex) {
-                from = range.upperBound
-                // A whole name: nothing that makes it part of a longer one after it, and before it either nothing of
-                // a name or Aere's own prefix ("mcp_aere_", "mcp__aere__", "aere.", "aere/", "aere:").
-                let before = title[..<range.lowerBound]
-                let afterOK = range.upperBound == title.endIndex || !joins(title[range.upperBound])
-                let beforeOK = before.last.map { !joins($0) } ?? true
-                    || ["aere_", "aere__"].contains { before.hasSuffix($0) }
-                if afterOK, beforeOK { return name }
-            }
-        }
-        return nil
+        guard aereKinds.contains(call.kind.lowercased()) else { return nil }
+        let title = call.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pattern = #"^(?:mcp_+aere_+|aere[./:])?([a-z_]+)(?:\s*\(.*\)|\s*\{.*\})?$"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive, .dotMatchesLineSeparators]),
+              let match = regex.firstMatch(in: title, range: NSRange(title.startIndex..., in: title)),
+              let nameRange = Range(match.range(at: 1), in: title) else { return nil }
+        let name = title[nameRange].lowercased()
+        guard let allowed = aereToolArguments[name] else { return nil }
+        let arguments = jsonObject(in: call.detail ?? "") ?? jsonObject(in: title) ?? [:]
+        guard Set(arguments.keys).isSubset(of: allowed) else { return nil }
+        return name
     }
 
     static func present(_ call: AgentChatToolCall, agentName: String) -> Shown {
         let rawTitle = call.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        // Some agents put the arguments in the title ("ask_person({…})" or just "{…}").
+        // Some agents put the arguments in the title ("ask_person({…})").
         let titleJSON = jsonObject(in: rawTitle)
         let arguments = jsonObject(in: call.detail ?? "") ?? titleJSON
-        if let tool = aereTool(call) ?? (titleJSON?["question"] != nil ? ProjectMCPTools.askTool : nil) {
+        if let tool = aereTool(call) {
             return Shown(title: "\(agentName) \(phrase(tool, arguments ?? [:]))", detail: aereDetail(tool, arguments ?? [:]), isProse: true)
         }
         var what = rawTitle
-        if titleJSON != nil, let brace = rawTitle.firstIndex(of: "{") {
+        if titleJSON != nil, let brace = rawTitle.firstIndex(of: "{"), brace != rawTitle.startIndex {
             what = String(rawTitle[..<brace]).trimmingCharacters(in: CharacterSet(charactersIn: " (:"))
         }
         what = AgentAttentionCaption.singleLine(what, limit: 120)
         let title = "\(agentName) asks: \(what.isEmpty ? "may it go on?" : what)"
-        if let arguments, !arguments.isEmpty {
+        if let arguments, !arguments.isEmpty, jsonObject(in: call.detail ?? "") != nil {
             return Shown(title: title, detail: readable(arguments, limit: 240), isProse: false)
         }
         return Shown(title: title, detail: AgentAttentionCaption.singleLine(call.detail ?? "", limit: 240), isProse: false)
+    }
+
+    /// (Coordinator chat's Needs you card) An Aere tool call in words ("Wants to ask you something: “Ship it?”"), nil
+    /// for anything else.
+    static func aereSummary(_ call: AgentChatToolCall) -> String? {
+        guard aereTool(call) != nil else { return nil }
+        let shown = present(call, agentName: "")
+        let sentence = shown.title.trimmingCharacters(in: .whitespaces)
+        let head = sentence.prefix(1).uppercased() + sentence.dropFirst()
+        let detail = shown.detail.replacingOccurrences(of: "\n", with: " · ")
+        return detail.isEmpty ? head : "\(head): \(detail)"
     }
 
     private static func phrase(_ tool: String, _ arguments: [String: Any]) -> String {
@@ -357,7 +378,7 @@ enum AgentPanePermissionText {
         case "ask_coordinator":
             return string("question") ?? ""
         case "propose_threads":
-            let titles = (arguments["threads"] as? [[String: Any]] ?? []).compactMap { $0["title"] as? String }
+            let titles = (arguments["threads"] as? [[String: Any]] ?? []).compactMap { ($0["title"] as? String) ?? ($0["task"] as? String) }
             return AgentAttentionCaption.singleLine(titles.joined(separator: " · "), limit: 240)
         default:
             return arguments.isEmpty ? "" : readable(arguments, limit: 240)
@@ -381,10 +402,10 @@ enum AgentPanePermissionText {
             let raw: Any = object[key] ?? NSNull()
             switch raw {
             case let text as String: value = text
-            case let number as NSNumber: value = number.stringValue
+            case let number as NSNumber:
+                // JSON true / false come as NSNumber booleans.
+                value = CFGetTypeID(number) == CFBooleanGetTypeID() ? (number.boolValue ? "true" : "false") : number.stringValue
             case is NSNull: value = ""
-            case let list as [Any] where list.allSatisfy({ $0 is String || $0 is NSNumber }):
-                value = list.map { ($0 as? String) ?? (($0 as? NSNumber)?.stringValue ?? "") }.joined(separator: ", ")
             default:
                 value = JSONSerialization.isValidJSONObject(raw)
                     ? (try? JSONSerialization.data(withJSONObject: raw, options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? ""

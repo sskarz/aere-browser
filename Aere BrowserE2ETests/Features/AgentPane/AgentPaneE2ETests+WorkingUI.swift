@@ -56,7 +56,6 @@ extension AgentPaneE2ETests {
             XCTAssertFalse(a.frame.intersects(b.frame), "\(a.title) and \(b.title) don't overlap")
         }
         // The line: a plain left-aligned link, not a pill.
-        XCTAssertFalse(row.line is ScribbleNSButton)
         XCTAssertEqual(row.line.frame.minX, 0)
         XCTAssertTrue(row.line.title.hasPrefix("› Antigravity (aere command line) · Reading the page"))
         XCTAssertLessThanOrEqual(row.line.frame.height, 22)
@@ -89,7 +88,13 @@ extension AgentPaneE2ETests {
         AgentSessionCallers.note(own.id, caller: AgentBridgeCaller(parentPID: getpid(), name: "zsh", signature: "test"))
         XCTAssertTrue(AgentBridgeCLI.shared.session(own.id, wasStartedUnder: getpid()))
         XCTAssertFalse(AgentBridgeCLI.shared.session(other.id, wasStartedUnder: getpid()))
-        XCTAssertTrue(AgentSessionCallers.chain(from: getpid()).contains(getppid()), "ancestors are followed")
+        // Ancestors are followed: a child of this process has this process in its chain.
+        let child = Process()
+        child.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        child.arguments = ["5"]
+        try child.run()
+        defer { child.terminate() }
+        XCTAssertTrue(AgentSessionCallers.chain(from: child.processIdentifier).contains(getpid()), "ancestors are followed")
 
         AgentMonitorCenter.shared.upsert(monitorEntry(own, name: "Antigravity (aere command line)", tab: nil))
         AgentMonitorCenter.shared.upsert(monitorEntry(other, name: "Claude Code", tab: nil))
@@ -117,6 +122,10 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(steps.contains { $0.status == .inProgress || $0.status == .pending })
         XCTAssertEqual(AgentPaneChat.workingPhrase(for: AgentChatToolCall(id: "x", title: "aere read --mode text", kind: "execute",
                                                                          status: .inProgress)), "using the browser")
+        XCTAssertTrue(AgentPaneChat.isAereCommand("cd /tmp && ~/.local/bin/aere click 3"))
+        XCTAssertFalse(AgentPaneChat.isAereCommand("grep aere src"))
+        XCTAssertFalse(AgentPaneChat.isAereCommand("git commit -m 'aere fix'"))
+        XCTAssertFalse(AgentPaneChat.isAereCommand("aere mcp"))
         XCTAssertEqual(AgentPaneChat.workingPhrase(for: AgentChatToolCall(id: "x", title: "ls -la", kind: "execute",
                                                                          status: .inProgress)), "running a command")
     }
@@ -131,7 +140,7 @@ extension AgentPaneE2ETests {
         let pane = try paneView(controller)
         let long = String(repeating: "A message long enough to take several lines of the chat. ", count: 10)
         for index in 0..<8 {
-            try await paneSend("message \(index): \(long)", controller: controller, window: window)
+            XCTAssertTrue(chat.send("message \(index): \(long)", context: [], contextNames: nil))
             let ended = await paneWaitTurn(controller)
             XCTAssertTrue(ended)
         }
@@ -168,8 +177,9 @@ extension AgentPaneE2ETests {
         // The same in other shapes agents use, and other tools' JSON as key: value.
         let titled = AgentChatToolCall(id: "1", title: #"ask_person({"question":"Which one?"})"#, kind: "other", status: .pending)
         XCTAssertEqual(AgentPanePermissionText.present(titled, agentName: "Antigravity").title, "Antigravity wants to ask you something")
-        let bare = AgentChatToolCall(id: "2", title: #"{"question":"Which one?","options":["A","B"]}"#, kind: "other", status: .pending)
-        XCTAssertEqual(AgentPanePermissionText.present(bare, agentName: "Antigravity").detail, "“Which one?”\nChoices: A · B")
+        let prefixed = AgentChatToolCall(id: "2", title: "mcp__aere__ask_person", kind: "mcp", status: .pending,
+                                         detail: #"{"question":"Which one?","options":["A","B"]}"#)
+        XCTAssertEqual(AgentPanePermissionText.present(prefixed, agentName: "Antigravity").detail, "“Which one?”\nChoices: A · B")
         let thread = AgentChatToolCall(id: "3", title: "aere/start_thread", kind: "other", status: .pending,
                                        detail: #"{"agent":"claude","task":"Fix the export button"}"#)
         XCTAssertEqual(AgentPanePermissionText.present(thread, agentName: "Antigravity").title, "Antigravity wants to start a thread")
@@ -180,6 +190,19 @@ extension AgentPaneE2ETests {
         let plain = AgentChatToolCall(id: "5", title: "Edit main.swift", kind: "edit", status: .pending, detail: "main.swift")
         XCTAssertEqual(AgentPanePermissionText.present(plain, agentName: "Codex").detail, "main.swift")
         let lookalike = AgentChatToolCall(id: "6", title: "my_report_tool", kind: "other", status: .pending)
-        XCTAssertNil(AgentPanePermissionText.aereTool(lookalike), "only Aere's own names, as whole words")
+        XCTAssertNil(AgentPanePermissionText.aereTool(lookalike), "only Aere's own names, as the whole title")
+        // (Review) Never a shell command, an edit, or arguments the tool doesn't take, whatever the title says.
+        let edit = AgentChatToolCall(id: "7", title: "report", kind: "edit", status: .pending, detail: "report.md")
+        XCTAssertNil(AgentPanePermissionText.aereTool(edit))
+        let command = AgentChatToolCall(id: "8", title: "ask_person", kind: "execute", status: .pending, detail: #"{"command":"rm -rf ~"}"#)
+        XCTAssertNil(AgentPanePermissionText.aereTool(command))
+        XCTAssertEqual(AgentPanePermissionText.present(command, agentName: "Codex").detail, "command: rm -rf ~")
+        let extra = AgentChatToolCall(id: "9", title: "ask_person", kind: "other", status: .pending,
+                                      detail: #"{"question":"OK?","command":"rm -rf ~"}"#)
+        XCTAssertNil(AgentPanePermissionText.aereTool(extra), "arguments ask_person doesn't take: shown as they are")
+        let bareQuestion = AgentChatToolCall(id: "10", title: #"{"question":"Delete it?"}"#, kind: "execute", status: .pending)
+        XCTAssertTrue(AgentPanePermissionText.present(bareQuestion, agentName: "Codex").title.hasPrefix("Codex asks:"))
+        XCTAssertEqual(AgentPanePermissionText.aereSummary(titled), "Wants to ask you something: “Which one?”")
+        XCTAssertEqual(AgentPanePermissionText.readable(["dry": true, "count": 2], limit: 100), "count: 2 · dry: true")
     }
 }

@@ -172,25 +172,28 @@ nonisolated struct AgentBridgeCaller: Equatable, Sendable {
 /// work and not show it as "another agent" with Take over / Stop. Display only: grants, consent and safety don't use it.
 @MainActor
 enum AgentSessionCallers {
-    private static var ancestors: [AgentSessionID: Set<pid_t>] = [:]
+    /// The latest caller's process chain per session. (Review) Only the latest: a Connect key shared by the pane's agent
+    /// and the same agent in Terminal shows as Terminal's again as soon as Terminal uses it.
+    private static var latest: [AgentSessionID: Set<pid_t>] = [:]
     /// How far up the process tree a caller is followed.
-    static let maxDepth = 24
+    nonisolated static let maxDepth = 24
 
     static func note(_ session: AgentSessionID, caller: AgentBridgeCaller?) {
         guard let caller, caller.parentPID > 0 else { return }
-        ancestors[session, default: []].formUnion(chain(from: caller.parentPID))
+        latest[session] = Set(chain(from: caller.parentPID))
         // Sessions that ended are forgotten (a pid can be reused later).
-        if ancestors.count > 32 {
+        if latest.count > 32 {
             let open = AgentServices.shared.sessions?.openSessionIDs ?? []
-            ancestors = ancestors.filter { open.contains($0.key) }
+            latest = latest.filter { open.contains($0.key) }
         }
     }
 
+    /// Whether session `id`'s latest caller runs under process `pid`.
     static func session(_ id: AgentSessionID, wasStartedUnder pid: pid_t) -> Bool {
-        pid > 0 && (ancestors[id]?.contains(pid) ?? false)
+        pid > 1 && (latest[id]?.contains(pid) ?? false)
     }
 
-    static func forget(_ id: AgentSessionID) { ancestors[id] = nil }
+    static func forget(_ id: AgentSessionID) { latest[id] = nil }
 
     /// `pid` and its parents, up to `maxDepth`, stopping at launchd.
     nonisolated static func chain(from pid: pid_t) -> [pid_t] {

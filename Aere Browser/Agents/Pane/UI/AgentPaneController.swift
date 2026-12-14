@@ -2211,10 +2211,12 @@ final class AgentPaneController {
         var seen = Set<AgentSessionID>()
         // (2026-12-14) This chat's own agent driving the browser through the `aere` command line (its skill) is this
         // chat's work, not "another agent": no row with Take over / Stop for it (its steps show in the transcript).
-        let ownProcess = chat?.agentProcessIdentifier
+        // Another pane chat's agent doing the same (a project's thread) keeps its row, named for that chat ("t2 · …").
+        let paneChats = ProjectSpaces.allChats.compactMap { chat in chat.agentProcessIdentifier.map { (chat, $0) } }
         for entry in entries where entry.sessionID != mine {
             guard let session = AgentSessionManager.shared.sessions[entry.sessionID], session.agent.kind != .pane else { continue }
-            if let ownProcess, AgentBridgeCLI.shared.session(entry.sessionID, wasStartedUnder: ownProcess) { continue }
+            let owner = paneChats.first { AgentBridgeCLI.shared.session(entry.sessionID, wasStartedUnder: $0.1) }?.0
+            if let owner, owner === chat { continue }
             seen.insert(entry.sessionID)
             let row: AgentPaneExternalRow
             if let existing = externalRows[entry.sessionID] {
@@ -2247,7 +2249,9 @@ final class AgentPaneController {
             case .done: state = "done"
             case .failed(let reason): state = "failed: \(reason)"
             }
-            row.show(summary: "\(AgentAttentionCaption.singleLine(entry.agentName, limit: 30)) · \(state)", history: history,
+            let ownerName = owner.map { ProjectSpaces.threadID(of: $0) ?? ProjectSpaces.title(of: $0) }
+            let name = AgentAttentionCaption.singleLine(entry.agentName, limit: 30)
+            row.show(summary: "\(ownerName.map { "\(AgentAttentionCaption.singleLine($0, limit: 30)) · " } ?? "")\(name) · \(state)", history: history,
                      canWatch: entry.tabID != nil)
             rows.append(row)
         }

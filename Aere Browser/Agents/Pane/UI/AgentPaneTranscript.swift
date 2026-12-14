@@ -1157,8 +1157,10 @@ final class AgentPaneTranscriptView: NSScrollView {
     private var laidOutHeight: CGFloat = 0
 
     override func setFrameSize(_ newSize: NSSize) {
-        if newSize.height != frame.height, followAfterResize == nil { followAfterResize = isAtBottom || rows.isEmpty }
+        let heightChanges = newSize.height != frame.height
+        if heightChanges, followAfterResize == nil { followAfterResize = isAtBottom || rows.isEmpty }
         super.setFrameSize(newSize)
+        if heightChanges { needsLayout = true }
     }
 
     override func layout() {
