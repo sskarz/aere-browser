@@ -81,3 +81,77 @@ extension MediaE2ETests {
         }
     }
 }
+
+@MainActor
+extension MediaE2ETests {
+    /// (2026-12-14, owner's report) ⌘W on a video in fullscreen glitched the whole window: the tab's web view was pulled
+    /// out of WebKit's full-screen window (by the teardown and by the tab-switch fade) and its page closed mid-exit.
+    /// The page now leaves fullscreen first, then goes. WebKit's move is simulated: the web view goes into a stand-in
+    /// window (never ordered on screen) and a placeholder takes its place in the card, as WebKit's controller does.
+    func testClosingATabInVideoFullscreenLetsItLeaveFullscreenFirst() async throws {
+        try await scenario("Closing a tab whose video is in fullscreen: the page leaves fullscreen first, then goes") {
+            let env = try await self.firstContactStart()
+            let savedTimeouts = (WebKitTab.fullscreenExitTimeout, WebKitTab.fullscreenSpaceReturnTimeout)
+            let standIn = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 450), styleMask: [.borderless],
+                                   backing: .buffered, defer: false)
+            standIn.isReleasedWhenClosed = false
+            let placeholder = NSView()
+            defer {
+                placeholder.removeFromSuperview()
+                standIn.close()
+                (WebKitTab.fullscreenExitTimeout, WebKitTab.fullscreenSpaceReturnTimeout) = savedTimeouts
+                BrowserWindowController.awayFromScreenOverride = [:]
+                WebKitTab.elementFullscreenOverride = [:]
+                self.firstContactFinish()
+            }
+            let browser = env.browser
+            let miniplayer = env.auto.miniplayer
+            let videoTab = try XCTUnwrap(env.video as? WebKitTab)
+            browser.jumpToTab(id: env.video.id)
+            let back = await self.waitUntil(timeout: 8) { !miniplayer.isPresented && env.videoWV.window === env.window }
+            XCTAssertTrue(back, "Selecting the video's tab puts the video back in the page")
+            let webView = env.videoWV
+            let pane = try XCTUnwrap(webView.superview)
+            let playing = try await self.spikePlayback(webView)
+            XCTAssertFalse(playing.paused, "Playing before fullscreen: \(playing)")
+
+            // In fullscreen, on the full-screen window's Space: WebKit's window holds the web view, a placeholder the card.
+            placeholder.frame = webView.frame
+            pane.replaceSubview(webView, with: placeholder)
+            standIn.contentView?.addSubview(webView)
+            WebKitTab.elementFullscreenOverride[env.video.id] = true
+            NotificationCenter.default.post(name: WebKitTab.elementFullscreenDidChange, object: videoTab)
+            BrowserWindowController.awayFromScreenOverride[ObjectIdentifier(browser)] = true
+            browser.screenPresenceMayHaveChanged()
+            XCTAssertFalse(browser.isAwayFromScreen)
+
+            // ⌘W: the tab goes at once; nothing takes its web view out of WebKit's window until the exit ends.
+            WebKitTab.fullscreenExitTimeout = 1.5
+            WebKitTab.fullscreenSpaceReturnTimeout = 0.5
+            browser.closeTab(id: env.video.id)  // what ⌘W does once the page allows it
+            XCTAssertTrue(videoTab.isClosed)
+            XCTAssertNil(browser.workspace.items[env.video.id], "The tab is gone at once")
+            XCTAssertNotEqual(browser.selectedItemID, env.video.id)
+            XCTAssertTrue(webView.superview === standIn.contentView,
+                          "The web view stays in the full-screen window (no fade ghost, no teardown pulls it out)")
+            XCTAssertNil(browser.rootView.container.blendGhostWebView, "No tab-switch fade takes the gone page")
+            XCTAssertTrue(WebKitTab.isClosedPageLeavingFullscreen, "Its page is still leaving fullscreen")
+            XCTAssertFalse(browser.windowIsAwayFromScreen, "Still on the full-screen Space: the window isn't away")
+            let stopped = try await self.spikePlayback(webView)
+            XCTAssertTrue(stopped.paused, "The gone tab's video stops at once: \(stopped)")
+            let nextShown = await self.waitUntil(timeout: 4) {
+                (browser.selectedTab as? WebKitTab)?.contentView?.superview === pane
+            }
+            XCTAssertTrue(nextShown, "The next tab is in the card")
+
+            // Fullscreen over: the page goes; once macOS is back on the browser's Space the window re-reads its place.
+            let gone = await self.waitUntil(timeout: 6) { webView.superview == nil }
+            XCTAssertTrue(gone, "After the exit the web view goes")
+            let settled = await self.waitUntil(timeout: 4) { !WebKitTab.isClosedPageLeavingFullscreen }
+            XCTAssertTrue(settled)
+            let reread = await self.waitUntil(timeout: 4) { browser.isAwayFromScreen }
+            XCTAssertTrue(reread, "The window re-reads its place once the page has gone")
+            XCTAssertFalse(miniplayer.isPresented, "Nothing popped into the miniplayer")
+        }
+    }
+}

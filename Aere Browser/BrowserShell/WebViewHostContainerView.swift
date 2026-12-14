@@ -368,6 +368,9 @@ final class WebViewHostContainerView: NSView {
     private func outgoingPageForBlend(to tab: BrowserTabHandle?) -> WKWebView? {
         guard tab != nil, !isShowingSplit, hostedEasel == nil, !isTransitioning,
               let old = primaryPane.hostedWebView, old.window != nil, old.bounds.width > 1,
+              // (2026-12-14) Not a page WebKit holds in its full-screen window (a tab closed in video fullscreen):
+              // the ghost would pull it out of that window mid-exit.
+              old.superview === primaryPane, old.fullscreenState == .notInFullscreen,
               AereMotion.plan(.tabSwitch, window: window) != nil else { return nil }
         return old
     }
