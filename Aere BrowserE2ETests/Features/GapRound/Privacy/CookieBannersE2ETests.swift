@@ -16,10 +16,11 @@ import XCTest
 final class CookieBannersE2ETests: AereE2ETestCase {
     private var banners: CookieBannerManager { get throws { try XCTUnwrap(AereAppController.shared.contentServices).cookieBanners } }
 
-    /// The cookie-banner script's schedule runs at a tenth of its real speed in the tests that wait it out (the
+    /// The cookie-banner script's schedule runs at a fifth of its real speed in the tests that wait it out (the
     /// hide fallback and the "nothing happened" checks); `waitForCookieSchedule` then waits for the script's own
-    /// end-of-schedule message. Tests that check the real timing (the late banner) leave it unset.
-    private static let timeScale = 0.1
+    /// end-of-schedule message. A fifth, not less: the scaled hide grace (0.52 s) and slots must stay well above an
+    /// unscaled page load on a loaded machine. Tests that check the real timing (the late banner) leave it unset.
+    private static let timeScale = 0.2
 
     override func tearDownWithError() throws {
         AereSettings.shared.cookieBannerRejectionEnabled = true
@@ -160,7 +161,7 @@ final class CookieBannersE2ETests: AereE2ETestCase {
     /// Traps: nothing is accepted; an identified platform with no reject path gets only its container hidden (and the
     /// scroll lock lifted); anything unknown or fake is left alone.
     func testTrapsNothingIsAcceptedAndOnlyKnownContainersAreHidden() async throws {
-        CookieBannerManager.setTestTimeScale(Self.timeScale)
+        useCookieTestSchedule(Self.timeScale)
         registerPages()
         try await scenario("The reject slot says Accept: not pressed, container hidden") {
             let (tab, web) = try await open("/cb/trap-reject-says-accept")
@@ -229,11 +230,14 @@ final class CookieBannersE2ETests: AereE2ETestCase {
             XCTAssertEqual(log.count, 1, "\(log)")
         }
         try await scenario("Sourcepoint frame without a reject path: container hidden, accept not pressed") {
-            // Only the wait before the main frame hides the container is shortened (6 s → 0.6 s).
-            CookieBannerManager.setTestTimeScale(Self.timeScale)
+            // Only the wait before the main frame hides the container is shortened (6 s → 1.2 s).
+            useCookieTestSchedule(Self.timeScale)
             let (tab, web) = try await open("/cb/sourcepoint-noreject")
             let outcome = try await handled(tab)
             XCTAssertEqual(outcome, CookieBannerManager.Result(cmp: "Sourcepoint", outcome: .hidden))
+            // The frame's own run loop can still press after the main frame hid the container: wait until it ended
+            // too, so "nothing pressed" is final.
+            try await waitForCookieSchedule(of: tab)
             let log = try await clicks(web)
             XCTAssertEqual(log, [])
             let hidden = try await gone(web, selector: "#sp_message_container_9")
@@ -243,7 +247,7 @@ final class CookieBannersE2ETests: AereE2ETestCase {
 
     /// Site Settings switch (real clicks on the card), global switch, second site unaffected, incognito, relaunch.
     func testSwitchesPerSiteGlobalIncognitoAndRelaunch() async throws {
-        CookieBannerManager.setTestTimeScale(Self.timeScale)
+        useCookieTestSchedule(Self.timeScale)
         let storage = UUID()
         var window = relaunchSession(storageID: storage, arguments: ["-AppleInterfaceStyle", "Light"])
         registerPages()

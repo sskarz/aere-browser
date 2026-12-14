@@ -9,9 +9,12 @@ condition, or wait out an app timer to prove that nothing happens, for longer th
 
 - **No new fixed sleeps.** Wait for the condition the next assertion checks: `waitUntil(timeout:) { … }`
   (`TestDriver.waitForCondition`), `waitUntilAsync` for DOM reads, or an awaiter from `Harness/Awaiters.swift`.
-- **A negative wait** ("make sure nothing happens") is **the app's own constant + at most 0.2 s**, named in the code
-  (`BackgroundTabBudget.shared.configuration.delay + 0.2`, `AskAutoSubmitter.timing.interval + 0.2`), or a test hook
-  that shortens the app's timer, or a signal that the app is done (the cookie-banner script's end message).
+- **A negative wait** ("make sure nothing happens") is, best, a signal that the app is done (the cookie-banner
+  script's end message, a counter or record the app keeps), or a test hook that shortens the app's timer; else **the
+  app's own constant + at most 0.5 s**, named in the code (`BackgroundTabBudget.shared.configuration.delay + 0.5`,
+  `AskAutoSubmitter.timing.interval + 0.2`). Use the 0.5 s when the wait also covers a page's answer with no record of
+  its own (a tab the budget asked and kept): on a loaded machine that answer takes longer than 0.2 s, and a regression
+  that lands late would pass unseen. A test about stalls on a loaded machine keeps about 1 s of slack.
 - **No vacuous waits.** Before replacing a sleep, ask whether the condition can already hold before the action took
   effect (a hibernated tab is "not loading" before its wake starts; a playing video "plays" before the close that
   might pause it). If so, wait for a change (an event started before the action, a counter that must move) or keep the
@@ -42,16 +45,33 @@ waited 3.5–7.5 s for it.
   loop starts and when it stops (a banner handled, or the schedule ran out; "ended" waits for a scan in flight, so
   nothing of that frame's loop can follow it). User scripts are rebuilt on every navigation, so it applies to the next
   page load. With the hook unset `userScript()` returns `CookieBannerScript.source` itself: production is byte for
-  byte unchanged. `testSource` returns nil (and the waiters then fail loudly) if `source` no longer contains the
-  exact text it edits; the constants it edits are listed next to it.
+  byte unchanged. The constants it edits are listed next to it.
+- **Not scaled** (they are not part of the schedule): a scan's `waitFor(…, 1800)` for a settings panel to open, its
+  `sleep(120)` pauses (two per settings path), the MutationObserver's 150 ms debounce, and the 20 ms poll with which
+  the test-only end message waits for a scan still in flight. So a scaled run is not uniformly faster: a settings
+  path still takes up to ~2 s, and the waiters allow for it.
+- **Drift:** `testSource` edits exact text of `source`; if a target no longer matches it returns nil and the pages
+  would silently get the production script, without end messages (every wait would then time out with a misleading
+  message). `setTestTimeScale` logs `AERE TEST HOOK ERROR: cookie-banner test schedule replacements no longer match
+  the script` in that case, and `useCookieTestSchedule(_:)` (set the scale from a test with this),
+  `cookieScheduleMark()` and `waitForCookieSchedule` fail the test with that text
+  (`CookieBannerManager.testScheduleMismatch`).
 - `CookieBannerManager.testScheduleEvents` records those messages (only while the hook is set) per tab.
-- `waitForCookieSchedule(of:since:)` (Awaiters) waits until the tab's main frame ended its run loop and every frame
-  that started one ended it too, and asserts that it did (15 s timeout, longer than the unscaled schedule). After it,
-  a "nothing happened" check is final. `cookieScheduleMark()` gives the `since` for a second load in the same tab.
-- The cookie-banner classes use scale 0.1 where they wait the schedule out, scale 1 (message only) where the test
-  counts scans over the real schedule (`testBannerReinsertedForeverIsHandledOnceAndWorkStops`) or a page is timed
-  against the real slots (the swap trap), and no hook where the real timing is the point (late banners, a Sourcepoint
-  frame that must reject before the main frame's 6 s wait). Both classes reset it in `tearDownWithError`.
+- `waitForCookieSchedule(of:since:)` (Awaiters) waits until the tab's main frame started AND ended its run loop since
+  `since` (an end of the previous page's loop, recorded after the mark, doesn't count) and asserts that it did (15 s
+  timeout, longer than the unscaled schedule). Then it gives every other frame that started a run loop since `since`
+  up to the sub-frame limit (scaled) + 3 s more to end it too; a frame that never ends (removed or navigated mid-run,
+  or a sandboxed frame whose timers never run) is printed and does not fail the wait: the test's own assertions
+  decide. After it, a "nothing happened" check is final. `cookieScheduleMark()` gives the `since` for a second load in
+  the same tab.
+- The cookie-banner classes use scale 0.2 where they wait the schedule out (not lower: the scaled hide grace, 0.52 s,
+  and the first slots must stay well above an unscaled page load on a loaded machine), scale 1 (message only) where a
+  page is timed against the real slots (the swap trap), and no hook where the real timing is the point (late banners,
+  a Sourcepoint frame that must reject before the main frame's 6 s wait). The re-insert test uses 0.2 and, after the
+  end message, waits out the rest of the scaled schedule + debounce + the page's re-insert + 0.5 s, so every slot a
+  failed stop would still run falls inside the wait. Both classes reset it in `tearDownWithError`.
+- A late-banner denial waits for the script's `permit` answer by `CookieBannerManager.permitSequence` (monotonic;
+  each `permitAnswers` entry carries its `seq` and tab), not by the trimmed list's count.
 
 ### Already there
 
@@ -70,26 +90,27 @@ An extension on `AereE2ETestCase` (the base class is untouched):
   still get frames.)
 - `scrollPosition(in:selector:)` + `scrollEnded(in:selector:from:timeout:)`: the position moved away from the one taken
   before the action and then held still for 150 ms.
-- `waitForCookieSchedule(of:since:)`, `cookieScheduleMark()`, `cookieScheduleSeconds(scale:)` (above).
+- `useCookieTestSchedule(_:)`, `waitForCookieSchedule(of:since:)`, `cookieScheduleMark()`, `cookieScheduleProgress` /
+  `cookieScheduleEnded`, `cookieScheduleSeconds(scale:)` (above).
 
 ## Before / after
 
 Counted by `tools/check-test-sleeps.sh` (literal seconds); "after, est." adds the computed waits that replaced sleeps
-(constant + 0.2 s) and the bounded signal waits.
+(constant + 0.2–0.5 s) and the bounded signal waits.
 
 | File | Sleeps before | Literal s before | Sleeps after | Literal s after | After, est. | What changed |
 |---|---:|---:|---:|---:|---:|---|
-| GapRound/Privacy/CookieBannersQAE2ETests | 10 | 42.4 | 3 | 6.0 | ~13 | scaled schedule + end message; the 6 s storm window kept (cost measured over the real storm); a late-banner denial waits for the script's `permit` answer |
-| GapRound/Privacy/CookieBannersE2ETests | 7 | 25.5 | 0 | 0 | ~7 | scaled schedule + end message |
-| PerformanceE2ETests+IdleTabsQA | 18 | 37.0 | 17 | 27.4 | ~30 | glance / budget constants + 0.2 s; typed-keys test ends on the next tab sleeping; late answers, in-flight pacing and the 8 s idle window kept |
-| PerformanceE2ETests+IdleTabs | 16 | 27.8 | 16 | 14.0 | ~19 | glance quiet time (hidden + tolerance + 0.2 s), check delay + 0.2 s, rapid switching ends on the debounced check; idle windows kept |
+| GapRound/Privacy/CookieBannersQAE2ETests | 10 | 42.4 | 3 | 6.0 | ~20 | scaled schedule (0.2) + end message; re-insert: the rest of the scaled schedule + 0.75–0.8 s after the end message; the 6 s storm window kept (cost measured over the real storm); a late-banner denial waits for the script's `permit` answer (by sequence number) |
+| GapRound/Privacy/CookieBannersE2ETests | 7 | 25.5 | 0 | 0 | ~12 | scaled schedule (0.2) + end message |
+| PerformanceE2ETests+IdleTabsQA | 18 | 37.0 | 17 | 27.7 | ~31 | glance / budget constants + 0.5 s; typed-keys test ends on the next tab sleeping; late answers, in-flight pacing and the 8 s idle window kept |
+| PerformanceE2ETests+IdleTabs | 16 | 27.8 | 16 | 14.6 | ~21 | glance quiet time (hidden + tolerance + 0.5 s), check delay + 0.5 s, rapid switching ends on the debounced check (+ 0.5 s); idle windows kept |
 | AskAutoSubmitE2ETests | 20 | 22.8 | 7 | 9.5 | ~15 | after an outcome: the sends arrived + one poll interval + 0.2 s (`settleSends`); waits with no end (cancelled, other host, custom site) kept |
-| Media/MediaE2ETests+MiniplayerLensQA | 27 | 16.7 | 26 | 16.0 | 16.0 | HUD actions: wait for the last volume step (script calls answer in order) |
-| Media/MediaE2ETests+MiniplayerVideoOnlyQA | 18 | 15.7 | 18 | 14.9 | 14.9 | the old 1.5 s grace + 0.2 s instead of 2.5 s |
-| **All files** | **965** | **677** | **936** | **576** | **~603** | |
+| Media/MediaE2ETests+MiniplayerLensQA | 27 | 16.7 | 26 | 16.0 | 16.0 | HUD actions: wait for the last volume step and the element unmuted again after both mute presses (script calls run in order) |
+| Media/MediaE2ETests+MiniplayerVideoOnlyQA | 18 | 15.7 | 18 | 15.7 | 15.7 | unchanged in time: the 2.5 s past the old 1.5 s grace stays (a loaded-machine stall test keeps ~1 s of slack), with a comment |
+| **All files** | **965** | **677** | **936** | **578** | **~617** | |
 
 Not in the sleeps but shortened by the same hook: the cookie-banner hide fallback and Sourcepoint's frame wait that
-tests waited for with `waitUntil` (about 80 s per run across `testConsentWordsInTheRejectSlotAreNeverPressed`,
+tests waited for with `waitUntil` (about 70 s per run across `testConsentWordsInTheRejectSlotAreNeverPressed`,
 `testSwappedHiddenCoveredAndNavigatingRejectButtonsAreNeverPressed`, the traps and the frame without a reject path).
 
 Kept as they were, with a comment: `Suite/RealSitesE2ETests`, `HistorySwipeRealSitesE2ETests`,

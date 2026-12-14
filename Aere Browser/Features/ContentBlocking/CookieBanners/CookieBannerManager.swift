@@ -49,12 +49,16 @@ final class CookieBannerManager {
     /// Banners handled since launch (a test / diagnostics number, never reset).
     private(set) var totalRejected = 0
     private(set) var totalHidden = 0
-    /// Answers given to the page's "may I act" question (tests).
     /// Every button the script pressed (platform, its visible text), for tests.
     private(set) var pressLog: [(cmp: String, label: String)] = []
     /// Candidates the script refused to press and why (diagnostics, tests).
     private(set) var skipLog: [(cmp: String, label: String, why: String)] = []
-    private(set) var permitAnswers: [(cmp: String, allowed: Bool)] = []
+    /// Answers given to the page's "may I act" question (tests), the latest 100–200. `seq` counts every answer since
+    /// launch (it never resets and the trimming never changes it): a test takes `permitSequence` before its action and
+    /// looks for an answer with a higher `seq`, which the trimming can't shift.
+    private(set) var permitAnswers: [(seq: Int, tabID: UUID, cmp: String, allowed: Bool)] = []
+    /// The `seq` of the latest permit answer (0 before the first).
+    private(set) var permitSequence = 0
 
     init() { router.manager = self }
 
@@ -88,6 +92,20 @@ final class CookieBannerManager {
     static func setTestTimeScale(_ scale: Double?) {
         guard allowsTestHooks else { return }
         testTimeScale = scale.map { min(max($0, 0.01), 1) }
+        // A target of `testSource`'s exact-text edits no longer in `source` would make `userScript()` fall back to the
+        // production script without the end messages: every schedule wait would then time out with a misleading
+        // message. Say so loudly here (the waiters also fail with this text: `testScheduleMismatch`).
+        if let message = testScheduleMismatch {
+            NSLog("%@", "AERE TEST HOOK ERROR: \(message)")
+        }
+    }
+
+    /// Non-nil (the failure text) when a scale is set but `CookieBannerScript.testSource(timeScale:)` can't build the
+    /// test script, so pages get the production script and no "testSchedule" messages.
+    static var testScheduleMismatch: String? {
+        guard let scale = testTimeScale, CookieBannerScript.testSource(timeScale: scale) == nil else { return nil }
+        return "cookie-banner test schedule replacements no longer match the script "
+            + "(CookieBannerScript.testSource(timeScale: \(scale)) is nil; update its targets and constants)"
     }
 
     /// One frame's run loop started (`ended` false) or stopped (`ended` true), in tab `tabID`. Only recorded while
@@ -132,7 +150,8 @@ final class CookieBannerManager {
         switch kind {
         case "permit":
             let allowed = isAllowed(in: tab, url: webView.url ?? tab.state.url)
-            permitAnswers.append((cmp, allowed))
+            permitSequence += 1
+            permitAnswers.append((permitSequence, tab.id, cmp, allowed))
             if permitAnswers.count > 200 { permitAnswers.removeFirst(100) }
             return ["allow": allowed]
         case "status":

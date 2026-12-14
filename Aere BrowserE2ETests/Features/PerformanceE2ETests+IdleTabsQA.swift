@@ -404,9 +404,10 @@ extension PerformanceE2ETests {
         XCTAssertTrue(gone, "Plain and reset pages sleep: plain \(plain.isLoaded) reset \(reset.isLoaded)")
         _ = await waitUntil(timeout: 12) { !xframe.isLoaded }
         // The last subject became due 1 s after `allHidden`: wait out the glance rule's hidden time, its timer's
-        // tolerance and 0.2 s from then (`BackgroundTabBudget.scheduleGlanceTimer`).
+        // tolerance and 0.5 s from then (`BackgroundTabBudget.scheduleGlanceTimer`). 0.5 s for the pages'
+        // `checkCanSleep` answers: a kept tab leaves no record to wait for, and on a loaded machine they are slow.
         let hidden = BackgroundTabBudget.shared.configuration.glanceHiddenSeconds
-        let quietUntil = allHidden.addingTimeInterval(hidden + min(2, max(0.05, hidden * 0.1)) + 0.2)
+        let quietUntil = allHidden.addingTimeInterval(hidden + min(2, max(0.05, hidden * 0.1)) + 0.5)
         try await Task.sleep(for: .seconds(max(0, quietUntil.timeIntervalSinceNow)))
         XCTAssertTrue(script.isLoaded, "A value the page set by script differs from its default: kept (documented: safe over lean)")
         XCTAssertTrue(iframe.isLoaded, "A same-origin iframe's typed field keeps the page")
@@ -457,8 +458,9 @@ extension PerformanceE2ETests {
             self.qaBackgroundLoaded(workspace).count == 5 && tabs.allSatisfy { !$0.state.isLoading }
         }
         XCTAssertTrue(settled, "Exactly the budget stays loaded: \(qaBackgroundLoaded(workspace).count)")
-        // The budget's check delay (`--background-tab-delay-seconds=0.5`) + 0.2 s.
-        try await Task.sleep(for: .seconds(BackgroundTabBudget.shared.configuration.delay + 0.2))
+        // The budget's check delay (`--background-tab-delay-seconds=0.5`) + 0.5 s (no record when nothing sleeps;
+        // covers a slow answer on a loaded machine).
+        try await Task.sleep(for: .seconds(BackgroundTabBudget.shared.configuration.delay + 0.5))
         XCTAssertEqual(qaBackgroundLoaded(workspace).count, 5)
         XCTAssertTrue(last.isLoaded)
         let kept = Set(tabs[24..<29].map(\.id))
@@ -494,8 +496,8 @@ extension PerformanceE2ETests {
         let others = try await qaOpenPages(["Win1", "Win2", "Win3", "Win4"])
         let settled = await waitUntil(timeout: 15) { others.filter(\.isLoaded).count == 2 }
         XCTAssertTrue(settled, "Shown in window 1 (Win4), the budget keeps one more background tab (Win3): \(others.map(\.isLoaded))")
-        // The budget's check delay (`--background-tab-delay-seconds=0.3`) + 0.2 s.
-        try await Task.sleep(for: .seconds(BackgroundTabBudget.shared.configuration.delay + 0.2))
+        // The budget's check delay (`--background-tab-delay-seconds=0.3`) + 0.5 s (as above).
+        try await Task.sleep(for: .seconds(BackgroundTabBudget.shared.configuration.delay + 0.5))
         XCTAssertTrue(shownElsewhere.isLoaded, "Shown in the other window")
     }
 
@@ -521,8 +523,9 @@ extension PerformanceE2ETests {
         XCTAssertTrue(quiet, "After the window is gone the timer is not re-armed for it")
         XCTAssertLessThanOrEqual(BackgroundTabBudget.shared.glanceFires - fires, 1)
         XCTAssertTrue(BackgroundTabBudget.shared.sleeps.isEmpty, "Nothing of the closed window was slept")
-        // The glance rule's hidden time (2 s), its timer's tolerance (0.2 s) and 0.2 s: a re-armed timer would show.
-        try await Task.sleep(for: .seconds(2.4))
+        // The glance rule's hidden time (2 s), its timer's tolerance (0.2 s) and 0.5 s for a loaded machine: a
+        // re-armed timer would show.
+        try await Task.sleep(for: .seconds(2.7))
         XCTAssertFalse(BackgroundTabBudget.shared.isGlanceTimerArmed)
     }
 

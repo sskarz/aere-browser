@@ -123,11 +123,17 @@ extension MediaE2ETests {
             auto.miniplayer.adjustVolume(delta: 0.1)
             XCTAssertTrue(self.driver.pressElement(identifier: "aere.miniplayerMuteButton", in: panel))
             XCTAssertTrue(self.driver.pressElement(identifier: "aere.miniplayerMuteButton", in: panel))
-            // The HUD acts through script calls on this web view, answered in order: once the volume reads the last
-            // step (it starts at 1), every action before it has run.
+            // The HUD acts through script calls on this web view (`callInAereWorld`), sent in the order of the actions
+            // above and run in that order. Wait for the end state of all of them: the volume at its last step (it
+            // starts at 1) and the element unmuted again after the two mute presses (each press is a script call that
+            // sets `muted`). Unmuted is also the start state, so alone it proves nothing: what covers the presses is
+            // that this read is sent after them on the same web view, so it runs after them; the muted check only
+            // keeps a read between the two presses from passing.
             _ = await self.waitUntilAsync(timeout: 3) {
-                let volume = (try? await self.evaluateJavaScript("document.getElementById('mp-video').volume", in: wv)) as? Double
-                return abs((volume ?? -1) - 0.8) < 0.05
+                let state = (try? await self.evaluateJavaScript(
+                    "(() => { const v = document.getElementById('mp-video'); return [v.volume, v.muted ? 1 : 0]; })()", in: wv)) as? [NSNumber]
+                guard let state, state.count == 2 else { return false }
+                return abs(state[0].doubleValue - 0.8) < 0.05 && state[1].intValue == 0
             }
             XCTAssertEqual(wv.frame.size, paneSize, "No HUD action resizes the web view")
             let vol = try await self.evaluateJavaScript("document.getElementById('mp-video').volume", in: wv) as? Double ?? -1

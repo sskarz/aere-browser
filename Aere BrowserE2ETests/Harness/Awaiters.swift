@@ -88,36 +88,87 @@ extension AereE2ETestCase {
         Double(CookieBannerScript.topLimit) * scale / 1000
     }
 
+    /// Sets `CookieBannerManager.setTestTimeScale` and fails the test at once when the scaled test script can't be
+    /// built (`testSource`'s exact-text targets no longer match `CookieBannerScript.source`): the pages would get the
+    /// production script, with no end messages to wait for. Tests reset it with `setTestTimeScale(nil)` in tearDown.
+    func useCookieTestSchedule(_ scale: Double?, file: StaticString = #filePath, line: UInt = #line) {
+        CookieBannerManager.setTestTimeScale(scale)
+        assertCookieTestSchedule(file: file, line: line)
+    }
+
+    /// Fails loudly when a scale is set but the test script can't be built (see `useCookieTestSchedule`).
+    func assertCookieTestSchedule(file: StaticString = #filePath, line: UInt = #line) {
+        if let message = CookieBannerManager.testScheduleMismatch {
+            XCTFail(message, file: file, line: line)
+        }
+    }
+
     /// A mark to pass to `waitForCookieSchedule(of:since:)`: take it before the action (a navigation in a tab that
     /// already ran the script). A new tab needs none.
-    func cookieScheduleMark() throws -> Int { try cookieBannerManager.testScheduleEvents.count }
+    func cookieScheduleMark(file: StaticString = #filePath, line: UInt = #line) throws -> Int {
+        assertCookieTestSchedule(file: file, line: line)
+        return try cookieBannerManager.testScheduleEvents.count
+    }
 
-    /// Waits until, since `mark`, `tab`'s main frame ended its cookie-banner run loop (handled a banner, or its
-    /// schedule ran out) and every frame of the tab that started one ended it too. After that the script does
-    /// nothing more on the page, so a "nothing happened" check is final. Needs `setTestTimeScale` (the messages
-    /// exist only then); the default timeout outlasts even the unscaled schedule.
+    /// Waits until, since `mark`, `tab`'s main frame started and then ended its cookie-banner run loop (handled a
+    /// banner, or its schedule ran out), then gives every other frame of the tab that started a run loop since `mark`
+    /// up to `frameGrace` more to end it too. After that the script does nothing more on the page, so a "nothing
+    /// happened" check is final. A frame that started but never ended within the grace (a frame removed or navigated
+    /// away mid-run, or one whose timers never run, like a sandboxed frame without allow-scripts) does not fail the
+    /// wait: it is printed, and the test's own assertions decide. Needs `setTestTimeScale` (the messages exist only
+    /// then); the default timeout outlasts even the unscaled schedule.
     @discardableResult
     func waitForCookieSchedule(of tab: BrowserTabHandle, since mark: Int = 0, timeout: TimeInterval = 15,
                                file: StaticString = #filePath, line: UInt = #line) async throws -> Bool {
         let manager = try cookieBannerManager
         XCTAssertNotNil(CookieBannerManager.testTimeScale, "Set CookieBannerManager.setTestTimeScale first",
                         file: file, line: line)
+        assertCookieTestSchedule(file: file, line: line)
         let id = tab.id
-        let ended = await waitUntil(timeout: timeout) { Self.cookieScheduleEnded(manager, tabID: id, since: mark) }
-        XCTAssertTrue(ended, "The cookie-banner script's run loop never ended on \(tab.state.url?.absoluteString ?? "?")",
-                      file: file, line: line)
-        return ended
+        let topEnded = await waitUntil(timeout: timeout) {
+            Self.cookieScheduleProgress(manager, tabID: id, since: mark).topEnded
+        }
+        let page = tab.state.url?.absoluteString ?? "?"
+        guard topEnded else {
+            let why: String = CookieBannerManager.testScheduleMismatch.map { " (\($0))" } ?? ""
+            XCTFail("The cookie-banner script's main-frame run loop never ended on \(page)\(why)", file: file, line: line)
+            return false
+        }
+        // Other frames: their own schedule (sub-frame limit, scaled) can outlast the main frame's when the main frame
+        // stopped early (a banner handled), plus a scan's unscaled waits (waitFor 1.8 s, 2 × 120 ms) and slack.
+        let scale = CookieBannerManager.testTimeScale ?? 1
+        let frameGrace = Double(CookieBannerScript.frameLimit) * scale / 1000 + 1.8 + 0.24 + 1
+        let framesEnded = await waitUntil(timeout: frameGrace) {
+            Self.cookieScheduleProgress(manager, tabID: id, since: mark).unendedFrames.isEmpty
+        }
+        if !framesEnded {
+            let left = Self.cookieScheduleProgress(manager, tabID: id, since: mark).unendedFrames.sorted()
+            print("waitForCookieSchedule: \(left.count) sub-frame(s) of \(page) started a "
+                  + "run loop and never ended it within \(String(format: "%.1f", frameGrace)) s after the main frame "
+                  + "(removed, navigated, or no timers): \(left)")
+        }
+        return true
     }
 }
 
 extension AereE2ETestCase {
-    /// The check behind `waitForCookieSchedule` (no waiting): the main frame's run loop ended since `mark` and
-    /// every frame that started one since then ended it too.
-    static func cookieScheduleEnded(_ manager: CookieBannerManager, tabID: UUID, since mark: Int) -> Bool {
+    /// What `waitForCookieSchedule` reads (no waiting), over the events since `mark` for one tab: `topEnded` when a
+    /// main frame that STARTED its run loop since `mark` also ended it (an end from the previous page, recorded after
+    /// the mark, doesn't count); `unendedFrames`, the frames that started one since `mark` and haven't ended it.
+    static func cookieScheduleProgress(_ manager: CookieBannerManager, tabID: UUID,
+                                       since mark: Int) -> (topEnded: Bool, unendedFrames: Set<String>) {
         let events = manager.testScheduleEvents.dropFirst(mark).filter { $0.tabID == tabID }
         let started = Set(events.filter { !$0.ended }.map(\.frame))
         let stopped = Set(events.filter(\.ended).map(\.frame))
-        return events.contains { $0.isTop && $0.ended } && started.isSubset(of: stopped)
+        let topEnded = events.contains { $0.isTop && $0.ended && started.contains($0.frame) }
+        return (topEnded, started.subtracting(stopped))
+    }
+
+    /// The main frame's run loop (started since `mark`) ended and every frame that started one since then ended it
+    /// too: the strict form, with no grace for frames that never end.
+    static func cookieScheduleEnded(_ manager: CookieBannerManager, tabID: UUID, since mark: Int) -> Bool {
+        let progress = cookieScheduleProgress(manager, tabID: tabID, since: mark)
+        return progress.topEnded && progress.unendedFrames.isEmpty
     }
 }
 

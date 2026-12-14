@@ -7,11 +7,16 @@
 # (Test speed, step D 2026-12-14) The app-hosted E2E target spent ~11 minutes of every full run in fixed
 # `Task.sleep`s. Most "let it settle" sleeps wait for something a test can name and wait for (`waitUntil { … }`,
 # the awaiters in Harness/Awaiters.swift), and a "make sure nothing happens" sleep needs only the app's own
-# constant + at most 0.2 s. This ratchet keeps the count from growing again: remove sleeps, then run --update.
+# constant + at most 0.5 s. This ratchet keeps the count from growing again: remove sleeps, then run --update.
 # Counted: `Task.sleep`, `usleep(` and `Thread.sleep` in "Aere BrowserE2ETests" (and "Aere BrowserUnitTests"
 # when it exists). Seconds are summed from literal durations only (.milliseconds(N), .seconds(N),
 # nanoseconds: N, usleep(N), Thread.sleep(forTimeInterval: N)); a computed duration counts as one sleep of 0 s.
 # See docs/features/test-sleeps.md.
+# Written for zsh (${0:A:h:h}, print -r): re-run under zsh when started as `bash tools/check-test-sleeps.sh` or `sh …`.
+if [ -z "${ZSH_VERSION:-}" ]; then
+  command -v zsh >/dev/null 2>&1 || { echo "error: check-test-sleeps.sh needs zsh" >&2; exit 1; }
+  exec zsh "$0" "$@"
+fi
 set -euo pipefail
 
 ROOT="${0:A:h:h}"
@@ -80,7 +85,7 @@ fi
 if (( count > budget )); then
   echo "error: $count fixed sleeps, budget $budget (tools/test-sleep-budget.txt). Don't add fixed sleeps: wait for the" >&2
   echo "       condition the next assertion checks (waitUntil { … }, Harness/Awaiters.swift); a negative wait is the" >&2
-  echo "       app's own constant + at most 0.2 s. See docs/development.md." >&2
+  echo "       app's own constant + at most 0.5 s. See docs/development.md." >&2
   exit 1
 fi
 echo "==> Within the budget ($count of $budget)"
