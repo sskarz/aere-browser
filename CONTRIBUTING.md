@@ -14,9 +14,14 @@ Thanks for helping. Aere is a native macOS browser written in Swift on system We
 xcodebuild build-for-testing -project "Aere Browser.xcodeproj" -scheme "Aere Browser" \
   -destination "platform=macOS" -derivedDataPath /tmp/aere-dd -skipPackagePluginValidation
 
+# Run the unit tests (plain XCTestCase, no window; seconds)
+tools/unit.sh
+
 # Run the app-hosted E2E tests (they run behind your windows)
 tools/e2e.sh -only-testing:"Aere BrowserE2ETests/<FeatureClass>"
 ```
+
+**Before every merge, run `tools/unit.sh` together with the full `tools/e2e.sh`.** `tools/e2e.sh --changed` picks E2E classes only; it never covers the unit tests.
 
 **Never run the `Aere BrowserUITests` target.** XCUITest puts macOS in Automation Mode and takes over your mouse and keyboard; `tools/e2e.sh` refuses it.
 

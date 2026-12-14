@@ -6,14 +6,7 @@ import XCTest
 /// (M18 Phase 5, acp-client QA) A hostile agent as a REAL child process (`AgentPaneHostileAgent.py`): floods, strays,
 /// unsupported requests, hostile file paths, permission storms, a closed stdout, endless and binary lines, children that
 /// outlive their agent, and every cancel / close ordering. Lessons #1714–#1722 (docs/features/m18-agent-pane.md).
-extension AgentPaneE2ETests {
-    var hostileScript: URL {
-        get throws {
-            try XCTUnwrap(Bundle(for: AgentPaneE2ETests.self).url(forResource: "AgentPaneHostileAgent", withExtension: "py"),
-                          "the hostile agent script is bundled into the E2E target")
-        }
-    }
-
+extension AgentPaneUnitTests {
     func hostileLaunch(codex: Bool = false, _ extra: [String] = [], scratch: AgentPaneScratch,
                        environment: [String: String] = [:]) throws -> AgentChatLaunch {
         var env = ["PATH": "/usr/bin:/bin", "HOME": scratch.folder.path, "LANG": "en_US.UTF-8"]

@@ -1,5 +1,6 @@
 @testable import Aere_Browser
 import AereAgentKit
+import AppKit
 import Darwin
 import Foundation
 import XCTest
@@ -124,6 +125,43 @@ extension AgentPaneE2ETests {
 
     func processIsGone(_ pid: pid_t, timeout: TimeInterval = 4) async -> Bool {
         await waitUntil(timeout: timeout) { kill(pid, 0) != 0 && errno == ESRCH }
+    }
+}
+
+// MARK: - Helpers of the protocol tests that moved to the unit tier and that pane tests here still use
+
+extension AgentPaneE2ETests {
+    /// The hostile agent (`AgentPaneHostileAgent.py`), bundled into this target (+PaneQA, +Playtest, +ProtocolQAKeys).
+    var hostileScript: URL {
+        get throws {
+            try XCTUnwrap(Bundle(for: AgentPaneE2ETests.self).url(forResource: "AgentPaneHostileAgent", withExtension: "py"),
+                          "the hostile agent script is bundled into the E2E target")
+        }
+    }
+
+    func hostileLaunch(codex: Bool = false, _ extra: [String] = [], scratch: AgentPaneScratch,
+                       environment: [String: String] = [:]) throws -> AgentChatLaunch {
+        var env = ["PATH": "/usr/bin:/bin", "HOME": scratch.folder.path, "LANG": "en_US.UTF-8"]
+        env.merge(environment) { $1 }
+        return AgentChatLaunch(protocolKind: codex ? .codexAppServer : .acp, executable: URL(fileURLWithPath: "/usr/bin/python3"),
+                               arguments: [try hostileScript.path, codex ? "--codex" : "--acp"] + extra, environment: env,
+                               workingDirectory: scratch.folder)
+    }
+
+    /// A small red PNG (+ChatRedesign's attachments).
+    static func tinyPNG(side: Int = 8) -> Data {
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8, samplesPerPixel: 4,
+                                   hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        // Red pixels written as bytes: setColor(_:atX:y:) with an sRGB colour on this device-RGB rep leaves every pixel
+        // transparent ("Unrecognized colorspace"), which made the thumbnails look blank.
+        let bytes = rep.bitmapData!
+        for row in 0..<side {
+            for x in 0..<side {
+                let i = row * rep.bytesPerRow + x * 4
+                bytes[i] = 201; bytes[i + 1] = 41; bytes[i + 2] = 41; bytes[i + 3] = 255
+            }
+        }
+        return rep.representation(using: .png, properties: [:])!
     }
 }
 

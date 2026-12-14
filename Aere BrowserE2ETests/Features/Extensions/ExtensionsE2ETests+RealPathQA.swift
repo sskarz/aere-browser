@@ -591,23 +591,4 @@ extension ExtensionsE2ETests {
             XCTAssertEqual(manager.context(for: record.id)?.baseURL, ExtensionManager.baseURL(for: record.id))
         }
     }
-
-    // MARK: - 5. Notification routing
-
-    /// A clicked notification that belongs to an extension is consumed by the router even when the extension or
-    /// notification is gone or the id is malformed; a website notification's `userInfo` is left for the website path.
-    func testRealPathQA_NotificationRoutingConsumesExtensionClicksAndLeavesWebsiteOnes() throws {
-        let extKey = SystemExtensionNotificationSink.extensionKey
-        let idKey = SystemExtensionNotificationSink.notificationKey
-        XCTAssertTrue(ExtensionNotificationRouting.activate(userInfo: [extKey: UUID().uuidString, idKey: "n1"]),
-                      "An extension that no longer exists")
-        XCTAssertTrue(ExtensionNotificationRouting.activate(userInfo: [extKey: "not-a-uuid", idKey: "n1"]),
-                      "A malformed id is still an extension's notification: consumed, not handed to the website path")
-        XCTAssertTrue(ExtensionNotificationRouting.activate(userInfo: [extKey: UUID().uuidString]),
-                      "No notification id")
-        XCTAssertFalse(ExtensionNotificationRouting.activate(userInfo: [:]))
-        XCTAssertFalse(ExtensionNotificationRouting.activate(userInfo: ["origin": "https://example.com", "tab": UUID().uuidString]),
-                       "A website notification's userInfo is the website path's")
-        XCTAssertFalse(ExtensionNotificationRouting.activate(userInfo: [idKey: "n1"]), "Only the extension key marks one")
-    }
 }

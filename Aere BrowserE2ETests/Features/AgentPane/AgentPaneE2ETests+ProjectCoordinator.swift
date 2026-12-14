@@ -694,41 +694,4 @@ extension AgentPaneE2ETests {
         XCTAssertNil(BrowserWindowController.lastHandOffPrivacyLine)
         XCTAssertEqual(panes.chats.count, 3, "the coordinator, the thread and its hand-off")
     }
-
-    // MARK: The skill
-
-    /// (PR 97 review) Past 200 saved entries the oldest go and the chat says so (once, at the top).
-    func testASavedProjectChatSaysWhenEarlierMessagesArentKept() {
-        let many = (0..<230).map { AgentPaneEntry(id: $0, kind: .agent(text: "line \($0)")) }
-        let stored = ProjectChatStore.stored(many)
-        XCTAssertEqual(stored.count, ProjectChatRecord.maxEntries)
-        XCTAssertEqual(stored.first?.text, ProjectChatStore.trimmedNotice)
-        XCTAssertEqual(stored.last?.text, "line 229")
-        // Saved again after a restore: still one notice.
-        let again = ProjectChatStore.kinds(stored).enumerated().map { AgentPaneEntry(id: $0.offset, kind: $0.element.kind) }
-            + [AgentPaneEntry(id: 999, kind: .agent(text: "new"))]
-        let restored = ProjectChatStore.stored(again)
-        XCTAssertEqual(restored.filter { $0.text == ProjectChatStore.trimmedNotice }.count, 1)
-        XCTAssertEqual(restored.last?.text, "new")
-        XCTAssertEqual(ProjectChatStore.stored(Array(many.prefix(10))).first?.text, "line 0", "nothing trimmed: no notice")
-    }
-
-    func testTheProjectSkillIsWrittenOnceAndHoldsNoKey() throws {
-        let home = FileManager.default.temporaryDirectory.appendingPathComponent("aere-skill-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
-        addTeardownBlock { try? FileManager.default.removeItem(at: home) }
-        let path = try XCTUnwrap(ProjectSkill.install(for: .codex, home: home))
-        XCTAssertEqual(path, home.appendingPathComponent(".agents/skills/aere-projects/SKILL.md").path)
-        // An old date on the file: rewriting it would change it (no waiting for the clock).
-        let written = Date(timeIntervalSince1970: 1_000_000_000)
-        try FileManager.default.setAttributes([.modificationDate: written], ofItemAtPath: path)
-        XCTAssertEqual(ProjectSkill.install(for: .codex, home: home), path)
-        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: path)[.modificationDate] as? Date, written, "unchanged: not rewritten")
-        XCTAssertTrue(ProjectSkill.text.hasPrefix("---\nname: aere-projects\n"))
-        XCTAssertFalse(ProjectSkill.text.contains("AERE_CLIENT_TOKEN"))
-        // (PR 4) Copilot CLI reads ~/.copilot/skills.
-        XCTAssertEqual(ProjectSkill.install(for: .copilot, home: home), home.appendingPathComponent(".copilot/skills/aere-projects/SKILL.md").path)
-        XCTAssertNotNil(ProjectSkill.install(for: .antigravity, home: home))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: home.appendingPathComponent(".gemini/skills/aere-projects/SKILL.md").path))
-    }
 }

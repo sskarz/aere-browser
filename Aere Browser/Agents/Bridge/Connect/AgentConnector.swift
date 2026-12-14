@@ -121,6 +121,10 @@ final class AgentConnector: AgentConnecting {
     let environment: AgentConnectEnvironment
     /// What each target's file looked like at its last preview (a fingerprint), so `apply` can refuse a changed file.
     private var previewFingerprints: [AgentConnectTarget: String] = [:]
+    /// The apply running for each target. Two presses of Connect for one target must not interleave: each makes its
+    /// own key, and the key store keeps one per target, so the file could end up with the key that was replaced
+    /// (the agent then shows as not connected and meets the consent card). Found by the parallel unit tier.
+    private var applying: [AgentConnectTarget: Task<Void, Error>] = [:]
 
     init(home: URL, helperPath: String, environment: AgentConnectEnvironment) {
         self.homeProvider = { home }
@@ -195,6 +199,21 @@ final class AgentConnector: AgentConnecting {
     }
 
     func apply(_ preview: AgentConnectPreview) async throws {
+        let target = preview.target
+        // A press while this target's apply runs waits for it, then is the "second press" below (a quiet no-op
+        // when the file already says so); a first press that failed doesn't stop the next one.
+        // Chained, not polled: awaiting a task that already finished doesn't suspend, so a loop could spin forever.
+        let previous = applying[target]
+        let task = Task {
+            _ = try? await previous?.value
+            try await self.applyNow(preview)
+        }
+        applying[target] = task
+        defer { if applying[target] == task { applying[target] = nil } }
+        try await task.value
+    }
+
+    private func applyNow(_ preview: AgentConnectPreview) async throws {
         let home = self.home
         let target = preview.target
         if target == .claudeCode {

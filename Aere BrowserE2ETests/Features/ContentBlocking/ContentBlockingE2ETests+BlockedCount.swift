@@ -136,18 +136,6 @@ extension ContentBlockingE2ETests {
         browser.dismissOverlay()
     }
 
-    /// The card's per-list rows and runtime line carry rule counts, skipped counts, dates and shards.
-    func testListDetailTextCarriesCountsDatesAndShards() {
-        let state = FilterListManager.ListState(url: "https://example.test/list.txt",
-                                                fetchedAt: Date(timeIntervalSince1970: 1_800_000_000),
-                                                filters: 81_792, skipped: 38)
-        let source = FilterListManager.Source(name: "EasyList", url: URL(string: state.url)!)
-        let text = ContentBlockingCard.detailText(for: source, state: state)
-        XCTAssertTrue(text.contains("81,792 filters"), text)
-        XCTAssertTrue(text.contains("38 skipped"), text)
-        XCTAssertTrue(text.contains(state.fetchedAt!.formatted(.dateTime.month(.abbreviated).day())), text)
-    }
-
     private func fixtureFetchCount(_ path: String) -> Int {
         fixtureServer.requestCount(matchingPath: path, origin: .primary)
     }

@@ -23,6 +23,10 @@
 //    {kind: "permit", cmp} → {allow}   {kind: "status", cmp} → {handled}   {kind: "handled", cmp, outcome}
 //    {kind: "pressed", cmp, label}: every click it makes, so tests can prove no accept button was ever pressed
 //
+//  Tests (XCTest host only): `CookieBannerManager.setTestTimeScale` swaps in `testSource(timeScale:)`, the same
+//  script with the schedule's times scaled and a {kind: "testSchedule"} message when a frame's run loop starts and
+//  ends. `source` itself never changes (docs/features/test-sleeps.md).
+//
 
 import Foundation
 
@@ -338,4 +342,44 @@ nonisolated enum CookieBannerScript {
       if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', begin, { once: true }); } else { begin(); }
     })();
     """#)
+
+    // MARK: Tests (XCTest host only: `CookieBannerManager.setTestTimeScale`)
+
+    /// The run loop's times as `source` spells them (ms). Only the test variant below reads these; if `source`
+    /// changes, change them too (`testSource` then fails to find its targets and returns nil).
+    static let scheduleSlots = [0, 500, 1200, 2200, 3500, 5200, 7500, 10500]
+    static let topLimit = 10500
+    static let frameLimit = 6500
+    static let grace = 2600
+    static let frameWait = 6000
+
+    /// `source` with every schedule time (slots, the top and frame limits, the hide grace and Sourcepoint's frame
+    /// wait) multiplied by `timeScale`, plus a test-only message (`{kind: "testSchedule", frame, top, ended}`) when a
+    /// frame's run loop starts and when it stops (handled, or the schedule ran out). Nil when a target is missing.
+    /// Never used outside the XCTest host: the production script is `source`, byte for byte.
+    static func testSource(timeScale: Double) -> String? {
+        func ms(_ value: Int) -> Int { max(0, Int((Double(value) * timeScale).rounded())) }
+        func list(_ values: [Int]) -> String { values.map(String.init).joined(separator: ", ") }
+        let sendLine = "const send = (m) => { try { return bridge.postMessage(m); } catch (e) { return Promise.resolve(null); } };"
+        let stopLine = "const stop = () => { finished = true; clearTimeout(slotTimer); clearTimeout(debounce); if (observer) { observer.disconnect(); } };"
+        let edits: [(String, String)] = [
+            ("const slots = [\(list(scheduleSlots))];", "const slots = [\(list(scheduleSlots.map(ms)))];"),
+            ("const limit = isTop ? \(topLimit) : \(frameLimit);", "const limit = isTop ? \(ms(topLimit)) : \(ms(frameLimit));"),
+            ("const GRACE = \(grace);", "const GRACE = \(ms(grace));"),
+            ("(c.waitFrame ? \(frameWait) : GRACE)", "(c.waitFrame ? \(ms(frameWait)) : GRACE)"),
+            (sendLine, sendLine + " const __aereTestFrame = Math.random().toString(36).slice(2);"
+                + " send({ kind: 'testSchedule', frame: __aereTestFrame, top: isTop, ended: false });"),
+            // "ended" waits for a scan still in flight, so nothing of this frame's run loop can follow it.
+            (stopLine, "let __aereTestEnded = false; const __aereTestEnd = () => { if (__aereTestEnded) { return; }"
+                + " if (busy) { setTimeout(__aereTestEnd, 20); return; } __aereTestEnded = true;"
+                + " send({ kind: 'testSchedule', frame: __aereTestFrame, top: isTop, ended: true }); }; "
+                + stopLine.replacingOccurrences(of: "observer.disconnect(); } };", with: "observer.disconnect(); } __aereTestEnd(); };")),
+        ]
+        var out = source
+        for (target, replacement) in edits {
+            guard out.components(separatedBy: target).count == 2 else { return nil }
+            out = out.replacingOccurrences(of: target, with: replacement)
+        }
+        return out
+    }
 }

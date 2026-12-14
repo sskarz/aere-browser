@@ -13,6 +13,7 @@ import XCTest
 /// Without `AERE_REAL_SITES=1` every test skips, so the default suite never touches the internet.
 @MainActor
 final class HistorySwipeRealSitesE2ETests: AereE2ETestCase {
+    // (Test speed) Fixed sleeps kept: opt-in real-site runs wait for real pages' late loads (docs/features/test-sleeps.md).
     override func setUpWithError() throws {
         try super.setUpWithError()
         try XCTSkipUnless(ProcessInfo.processInfo.environment["AERE_REAL_SITES"] == "1",

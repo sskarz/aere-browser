@@ -538,25 +538,6 @@ extension AIExtrasE2ETests {
         XCTAssertNil(tidier.outcomes[later.id])
     }
 
-    func testTidyNamesKeepTheTrueExtensionAndFitTheFilesystem() async throws {
-        // Hostile and very long names, unit level.
-        XCTAssertEqual(DownloadNaming.filename(base: "Invoice PDF", originalName: "f8a1c3e9b2d4.exe"), "Invoice PDF.exe")
-        XCTAssertEqual(DownloadNaming.filename(base: "Invoice", originalName: "f8a1c3e9b2d4.pdf.exe"), "Invoice.exe")
-        let wide = String(repeating: "\u{20000}", count: 80)  // 4 bytes each
-        let ext = "abcdefghijklmnopqrstuvwxyz"
-        let long = DownloadNaming.filename(base: wide, originalName: "a1b2c3d4e5f6.\(ext)")
-        XCTAssertLessThanOrEqual(long.utf8.count, DownloadNaming.maxFilenameBytes)
-        XCTAssertTrue(long.hasSuffix(".\(ext)"), "the extension is never cut")
-        let sanitized = DownloadCenter.sanitizedFilename(long)
-        XCTAssertTrue(sanitized.hasSuffix(".\(ext)"))
-        // An extension that leaves no room: refused by the tidier's own length check, never truncated.
-        let hugeExt = String(repeating: "e", count: 250)
-        XCTAssertGreaterThan(DownloadNaming.filename(base: "Invoice", originalName: "a1b2c3d4e5f6.\(hugeExt)").utf8.count, DownloadNaming.maxFilenameBytes)
-        // Bidi and path characters never survive the cleaning.
-        XCTAssertEqual(DownloadNaming.cleaned("invoice\u{202E}fdp/..\\x\u{0}"), "invoicefdpx")
-        XCTAssertNil(DownloadNaming.validate(".pdf", inputs: DownloadNaming.inputs(originalName: "f8a1c3e9.exe", sourceURL: nil, pageTitle: nil)))
-    }
-
     func testTidyDownloadsNFDTitleCollidesWithNFCFileAndGetsANumber() async throws {
         startTidySession()
         try? FileManager.default.createDirectory(at: downloadsFolder, withIntermediateDirectories: true)

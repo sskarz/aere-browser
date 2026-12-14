@@ -5,7 +5,7 @@ import XCTest
 
 /// (M18 Phase 5, acp-client) `ACPClient` against the fake agent script as a REAL child process: JSON-RPC lines over
 /// pipes, its own process group, real timing. Nothing here replaces the client or the transport with an in-process fake.
-extension AgentPaneE2ETests {
+extension AgentPaneUnitTests {
     // MARK: Streaming
 
     func testACPStreamsMessageChunksInOrder() async throws {
@@ -370,6 +370,7 @@ extension AgentPaneE2ETests {
             }
             group.addTask {
                 // The watchdog: anything still waiting after 20 s lost its timeout; failing it ends the wait.
+                // (Test speed) Not a wait: cancelled as soon as every request timed out, so a passing run never sleeps here.
                 try? await Task.sleep(for: .seconds(20))
                 channel.failAll(AgentChatError.closed)
                 return false

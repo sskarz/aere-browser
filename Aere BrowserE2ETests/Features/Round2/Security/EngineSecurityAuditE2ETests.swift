@@ -119,19 +119,4 @@ final class EngineSecurityAuditE2ETests: AereE2ETestCase {
         XCTAssertNil(privateMark[kLSQuarantineDataURLKey as String], "A private download names no address")
         XCTAssertNil(privateMark[kLSQuarantineOriginURLKey as String])
     }
-
-    /// EX-3 / EN-6: a web page may only open an extension page the manifest lists as web-accessible for its site.
-    func testExtensionPageWebAccessibleMatching() {
-        XCTAssertTrue(ExtensionManager.resourceGlob("images/*", matches: "images/logo.png"))
-        XCTAssertTrue(ExtensionManager.resourceGlob("/blocked.html", matches: "blocked.html"))
-        XCTAssertFalse(ExtensionManager.resourceGlob("images/*", matches: "options.html"))
-        XCTAssertFalse(ExtensionManager.resourceGlob("a.html", matches: "aXhtml"), "a dot is literal")
-        let page = URL(string: "https://news.example.com/story")
-        XCTAssertTrue(ExtensionManager.matchPattern("<all_urls>", matches: page))
-        XCTAssertTrue(ExtensionManager.matchPattern("*://*.example.com/*", matches: page))
-        XCTAssertTrue(ExtensionManager.matchPattern("https://news.example.com/*", matches: page))
-        XCTAssertFalse(ExtensionManager.matchPattern("https://other.test/*", matches: page))
-        XCTAssertFalse(ExtensionManager.matchPattern("*://*.example.com/*", matches: URL(string: "https://evilexample.com/")))
-        XCTAssertFalse(ExtensionManager.matchPattern("*://*/*", matches: nil))
-    }
 }

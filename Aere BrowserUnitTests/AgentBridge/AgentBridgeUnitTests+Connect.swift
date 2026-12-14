@@ -5,7 +5,7 @@ import XCTest
 
 /// (M18 Phase 3, connect-setup) One-click setup: config writers round-tripped on fixture files in a temp HOME. Every
 /// test uses its own folder under the temp directory; nothing here opens the real home or runs a real agent CLI.
-extension AgentBridgeE2ETests {
+extension AgentBridgeUnitTests {
     // MARK: Helpers
 
     private static let connectHelper = "/tmp/Aere Browser Dev.app/Contents/Helpers/aere"
@@ -530,24 +530,5 @@ extension AgentBridgeE2ETests {
         try connectWrite(home, ".claude/skills/other/SKILL.md", "mine")
         _ = try await connector.installSkill(for: .claudeCode)
         XCTAssertEqual(try connectRead(home, ".claude/skills/other/SKILL.md"), "mine")
-    }
-
-    /// Under the test host the default connector lives in the session's storage, with no Claude CLI.
-    func testConnectDefaultNeverPointsAtTheRealHome() async throws {
-        let connector = AgentConnector.makeDefault()
-        let storage = AereAppController.shared.launchOptions.isolatedStorageRoot.standardizedFileURL.path
-        XCTAssertTrue(connector.home.standardizedFileURL.path.hasPrefix(storage + "/"), connector.home.path)
-        XCTAssertTrue(connector.helperPath.hasSuffix("/Contents/Helpers/aere"))
-        XCTAssertNil(connector.environment.claudeRunner)
-        XCTAssertNil(connector.environment.claudeExecutable(connector.home))
-        let real = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path
-        XCTAssertNotEqual(connector.home.standardizedFileURL.path, real)
-        XCTAssertFalse(connector.home.standardizedFileURL.path.hasPrefix(real + "/.claude"))
-        // It works end to end inside that folder, then removes it.
-        addTeardownBlock { try? FileManager.default.removeItem(at: connector.home) }
-        let preview = try await connectApply(connector, .geminiCLI)
-        XCTAssertTrue(preview.filePath?.hasPrefix(storage) ?? false)
-        let after = try await connector.preview(.geminiCLI)
-        XCTAssertTrue(after.isAlreadyConnected)
     }
 }

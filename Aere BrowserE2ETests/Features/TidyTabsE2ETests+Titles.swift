@@ -135,42 +135,6 @@ extension TidyTabsE2ETests {
         XCTAssertTrue(TabTitleTidier.needsModel(String(repeating: "x", count: 41)))
     }
 
-    func testModelAnswerChecks() throws {
-        let original = "How to bake the perfect sourdough bread at home - Localhost"
-        let rules = TabTitleTidier.rules(title: original, host: "localhost")
-        XCTAssertEqual(rules, "How to bake the perfect sourdough bread at home")
-        func accepts(_ answer: String) -> String? { TabTitleTidier.accepts(answer, original: original, afterRules: rules, host: "localhost") }
-        XCTAssertEqual(accepts("Bake perfect sourdough bread"), "Bake perfect sourdough bread")
-        XCTAssertEqual(accepts("  Bake   perfect\nsourdough bread  "), "Bake perfect sourdough bread", "Collapsed")
-        XCTAssertEqual(accepts("BAKE, perfect: sourdough!"), "BAKE, perfect: sourdough!", "Case and punctuation don't matter")
-        XCTAssertNil(accepts("Baking perfect sourdough"), "An invented word")
-        XCTAssertNil(accepts("Bread sourdough bake"), "Reordered")
-        XCTAssertNil(accepts(""), "Empty")
-        XCTAssertNil(accepts("   \n "), "Blank")
-        XCTAssertNil(accepts("🎉"), "No words")
-        XCTAssertNil(accepts("Localhost"), "Only the site's name")
-        XCTAssertNil(accepts(rules), "Not shorter")
-        XCTAssertNil(accepts("How to bake the perfect sourdough bread at home today now"), "Longer than the rules' result")
-        XCTAssertNil(TabTitleTidier.accepts(String(repeating: "bake ", count: 9), original: String(repeating: "bake ", count: 20),
-                                            afterRules: String(repeating: "bake ", count: 20), host: nil), "Over 40 characters")
-        XCTAssertNil(TabTitleTidier.accepts("Party 🎉", original: "Party planning ideas for everyone at the office", afterRules: "Party planning ideas for everyone at the office", host: nil),
-                     "An emoji that isn't in the title")
-        XCTAssertEqual(TabTitleTidier.accepts("🎉 Party", original: "🎉 Party planning ideas for everyone at the office",
-                                              afterRules: "🎉 Party planning ideas for everyone at the office", host: nil), "🎉 Party")
-        XCTAssertEqual(TabTitleTidier.accepts("Café menu", original: "The Cafe menu for the whole family this winter",
-                                              afterRules: "The Cafe menu for the whole family this winter", host: nil), "Café menu", "Diacritics fold")
-        // The prompt line is one line with the title cut and no pipes.
-        let line = TabTitlePrompt.line(id: "t0", title: "A | B\nC " + String(repeating: "x", count: 300), host: "WWW.Example.com")
-        XCTAssertFalse(line.contains("\n"))
-        XCTAssertEqual(line.components(separatedBy: " | ").count, 3, "id | title | host")
-        XCTAssertTrue(line.hasSuffix(" | example.com"))
-        XCTAssertLessThanOrEqual(line.count, 200)
-        // Decoding: unknown ids and a repeated id are ignored, wrong shapes are nil.
-        XCTAssertEqual(TabTitlePrompt.decode(json: #"{"titles":[{"id":"t0","title":"A"},{"id":"t0","title":"B"},{"id":"t9","title":"C"}]}"#, ids: ["t0", "t1"]), ["t0": "A"])
-        XCTAssertNil(TabTitlePrompt.decode(json: #"{"titles":"no"}"#, ids: ["t0"]))
-        XCTAssertNil(TabTitlePrompt.decode(json: "not json", ids: ["t0"]))
-    }
-
     // MARK: The command on real pages
 
     func testTidyTitlesOnRealPagesWithUndoMenuAndFreshTitles() async throws {
