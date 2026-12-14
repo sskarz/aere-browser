@@ -48,6 +48,8 @@ final class AgentPaneController {
     private var pickerProjectSpaceID: UUID?
     /// The project folder the picker was set to for `pickerProjectSpaceID` (a changed folder shows again).
     private var pickerProjectFolder: URL?
+    /// (Nightly review B1) And that folder's copy mode (a mode changed in Folders… shows again too).
+    private var pickerProjectMode: AereProject.Folder.Mode?
     private(set) var chipsOn: Set<AgentPaneChipKind> = []
     /// Text picked on a page with the selection popup's agent button, sent with the next message.
     private(set) var pickedSelection: AgentPanePickedSelection?
@@ -709,7 +711,9 @@ final class AgentPaneController {
         if project == nil, resume == nil, workplace == nil, let current = browser?.openProject {
             // The copy chip's "In this folder" counts once it knows the folder (while it still looks, the folder's own
             // mode). Only a one-folder project has the chip.
-            let picked = workplacePickerIsChecking || pickerProjectSpaceID != current.id || current.singleFolder == nil ? nil : nextWorkplace
+            // (Nightly review B1) A picker set before Folders… changed the folder's mode doesn't count either.
+            let stale = pickerProjectSpaceID != current.id || pickerProjectMode != current.singleFolder?.mode
+            let picked = workplacePickerIsChecking || stale || current.singleFolder == nil ? nil : nextWorkplace
             let start = AgentProjectStart(spaceID: current.id, firstMessage: firstMessage)
             pendingStarts += 1
             Task { [weak self] in
@@ -1118,9 +1122,12 @@ final class AgentPaneController {
         // last comes back.
         if let project = browser?.openProject {
             if let folder = project.singleFolder, AgentWorkplaceMemory.isFolder(folder.path) {
-                if pickerProjectSpaceID != project.id || pickerProjectFolder != folder.url {
+                if pickerProjectSpaceID != project.id || pickerProjectFolder != folder.url || pickerProjectMode != folder.mode {
+                    // The same project's folder or mode changed: a new chat box already started there starts again.
+                    if pickerProjectSpaceID == project.id, chat?.isNewChat == true { restartsNewChatForWorkplace = true }
                     pickerProjectSpaceID = project.id
                     pickerProjectFolder = folder.url
+                    pickerProjectMode = folder.mode
                     setNextFolder(folder.url, mode: folder.mode == .ownCopy ? .ownCopy : .sameFolder, remember: false)
                     return
                 }
@@ -1129,6 +1136,7 @@ final class AgentPaneController {
                 folderCheckGeneration += 1
                 pickerProjectSpaceID = project.id
                 pickerProjectFolder = nil
+                pickerProjectMode = nil
                 nextWorkplace = .none
                 nextFolderKind = nil
                 refreshChips()
@@ -1141,6 +1149,7 @@ final class AgentPaneController {
         } else if pickerProjectSpaceID != nil {
             pickerProjectSpaceID = nil
             pickerProjectFolder = nil
+            pickerProjectMode = nil
             setNextFolder(AgentWorkplaceMemory.folder, mode: AgentWorkplaceMemory.mode, remember: false)
             return
         }
@@ -1227,6 +1236,7 @@ final class AgentPaneController {
         guard pickerProjectSpaceID != nil, browser?.openProject == nil else { return }
         pickerProjectSpaceID = nil
         pickerProjectFolder = nil
+        pickerProjectMode = nil
         setNextFolder(AgentWorkplaceMemory.folder, mode: AgentWorkplaceMemory.mode, remember: false)
     }
 

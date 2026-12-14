@@ -383,6 +383,35 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(FileManager.default.fileExists(atPath: bench.deletingLastPathComponent().path), "the project's folder goes too")
     }
 
+    /// (Nightly review B1) Folders… changing a one-folder project's copy mode reaches the page already open: the new
+    /// chat box starts again in the new mode, both ways.
+    func testChangingAFoldersModeReachesTheOpenComposer() async throws {
+        let rig = paneRig()
+        _ = useTemporaryCopiesFolder()
+        let git = try makeGitProject("mode-app")
+        let (controller, window) = try paneWindow()
+        let remember = projectsCleanup(controller)
+        let project = controller.createProject(ProjectSheetResult(name: "Mode app", icon: .stamp(.bolt, .ochre),
+                                                                  folders: [paneFolder(git, ownCopy: false)], coordinator: nil))
+        remember(project.id)
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let panes = controller.agentPaneController
+        XCTAssertEqual(panes.chat?.workplace.mode, .sameFolder)
+
+        AereProjects.edit(project.id) { $0.folders[0].mode = .ownCopy }
+        let copied = await waitUntil(timeout: 10) { panes.chat?.workplace.mode == .ownCopy && panes.chat?.phase == .ready }
+        XCTAssertTrue(copied, "now each thread gets its own copy: \(String(describing: panes.chat?.workplace.mode))")
+        try await paneSend("Check the copy", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        XCTAssertEqual(panes.chat?.workplace.mode, .ownCopy)
+
+        // And back: a new chat box works right in the folder again.
+        AereProjects.edit(project.id) { $0.folders[0].mode = .inPlace }
+        paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
+        let inPlace = await waitUntil(timeout: 10) { panes.chat?.isNewChat == true && panes.chat?.workplace.mode == .sameFolder }
+        XCTAssertTrue(inPlace, "\(String(describing: panes.chat?.workplace.mode))")
+    }
+
     /// (Nightly review B2) Hand to from a workbench thread that ended while the note sheet was open: the new thread
     /// gets a workbench of its own, never the one being taken apart.
     func testHandToFromAnEndedWorkbenchThreadGetsItsOwnWorkbench() async throws {
