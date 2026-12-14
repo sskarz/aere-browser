@@ -212,10 +212,11 @@ final class FakePaneChatClient: AgentChatClient {
         }
         if message.contains("[lines]") {
             for (number, line) in Self.sampleLines.enumerated() where !closed && !cancelled {
-                if number == 3 {
+                emit(.messageChunk(line))
+                if number == 2 {
+                    // Right behind the line, while it still types out: the line must show before the tool's row.
                     emit(.toolCall(AgentChatToolCall(id: "l1", title: "read the page", kind: "read", status: .completed)))
                 }
-                emit(.messageChunk(line))
                 try? await Task.sleep(nanoseconds: UInt64(lineDelay * 1_000_000_000))
             }
             return .endTurn
