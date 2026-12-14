@@ -89,6 +89,8 @@ final class CaptureOverlayView: ScribbleDrawnView {
     /// Where the page was (this view's coordinates) when `snapChain` was measured: the window's parts are kept
     /// relative to it, so a page that moves (the sidebar collapsing, the window resizing) makes them stale.
     private var chainOrigin: CGPoint?
+    /// The window's size when `snapChain` was measured (a picker over the window alone).
+    private var chainSize: CGSize?
     /// A click is waiting for the parts under it before it captures.
     private(set) var isResolvingClick = false
     /// Queries asked of the page (tests).
@@ -160,7 +162,10 @@ final class CaptureOverlayView: ScribbleDrawnView {
             }
             walk(root)
         } else {
-            for view in quietedToolTips.keyEnumerator().allObjects.compactMap({ $0 as? NSView }) where view.isDescendant(of: root) {
+            // Every view of this window, also one taken out of it meanwhile (a Sketchbook or the chat left the front
+            // and the picker went with it): it may come back.
+            for view in quietedToolTips.keyEnumerator().allObjects.compactMap({ $0 as? NSView })
+            where view.window == nil || view.window === root.window {
                 // A view that set a new tooltip of its own meanwhile keeps it.
                 if view.toolTip == nil, let tip = quietedToolTips.object(forKey: view) { view.toolTip = tip as String }
                 quietedToolTips.removeObject(forKey: view)
@@ -331,8 +336,9 @@ final class CaptureOverlayView: ScribbleDrawnView {
             levelChosen = false
         }
         snapPoint = snapped == nil || scrolled ? nil : point
-        let moved = chainOrigin != targetRect.origin
+        let moved = chainOrigin != targetRect.origin || (pageless && chainSize != bounds.size)
         chainOrigin = targetRect.origin
+        chainSize = bounds.size
         outlineChanged()
         if moved {
             needsLayout = true
@@ -620,8 +626,12 @@ final class CaptureOverlayView: ScribbleDrawnView {
             DispatchQueue.main.async { [weak self] in self?.cancel() }
         }
         // The page moved under the window's parts: they are measured again where the pointer is.
-        if let chainOrigin, chainOrigin != targetRect.origin, snapChain.parts.contains(where: \.isWindow), !isDragging {
+        // Over the window alone the "page" is the whole window: a relayout (the sidebar collapsing, a resize) shows as
+        // a new size instead.
+        let relaid = chainOrigin.map { $0 != targetRect.origin } == true || (pageless && chainSize != nil && chainSize != bounds.size)
+        if relaid, snapChain.parts.contains(where: \.isWindow), !isDragging {
             self.chainOrigin = nil
+            chainSize = nil
             snapChain = .empty
             snapLevel = 0
             levelChosen = false

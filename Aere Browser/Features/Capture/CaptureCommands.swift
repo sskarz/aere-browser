@@ -53,6 +53,8 @@ struct CapturedPicture {
 
 /// What a window shows in front (a picker over the window alone goes when it changes).
 struct CaptureFront: Equatable {
+    var space: UUID
+    var projectSide: String?
     var item: UUID?
     var agentChat: Bool
     var peek: ObjectIdentifier?
@@ -293,7 +295,7 @@ extension BrowserWindowController {
 
     /// What the window shows in front: the selected item, the agent chat over it, a Peek.
     private var whatIsInFront: CaptureFront {
-        CaptureFront(item: selectedItemID, agentChat: isShowingAgentChat, peek: peek.map { ObjectIdentifier($0) })
+        CaptureFront(space: currentSpaceID, projectSide: projectSide?.rawValue, item: selectedItemID, agentChat: isShowingAgentChat, peek: peek.map { ObjectIdentifier($0) })
     }
 
     /// The page a region capture picks from: the page in front when it is shown and can be captured, else nil (the
@@ -415,6 +417,8 @@ extension BrowserWindowController {
     /// The picker is done (picked or cancelled): it stops taking events at once and fades away.
     private func endCapturePicker(_ overlay: CaptureOverlayView) {
         capture.overlay = nil
+        capture.isPageless = false
+        capture.pagelessFront = nil
         overlay.markFinished()
         CaptureOverlayView.refreshHover(in: rootView)
         CaptureOverlayView.quietToolTips(in: rootView, false)
