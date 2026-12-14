@@ -500,13 +500,13 @@ extension AgentPaneE2ETests {
                 AgentWatchMode.resetForTests()
                 AereSettings.shared.defaults.removeObject(forKey: AereSettings.agentPaneWidthKey)
                 AereSettings.shared.defaults.removeObject(forKey: AgentPaneLastAgent.defaultsKey)
-                AereSettings.shared.defaults.removeObject(forKey: AgentPaneSignInMemory.defaultsKey)
+                AgentPaneSignInMemory.clear()
                 AgentPaneRecentChats.clear()
             }
         }
         // (2026-12-13) The agent used last, "Signed out" and (PR 2) Recent start from nothing in every test.
         AereSettings.shared.defaults.removeObject(forKey: AgentPaneLastAgent.defaultsKey)
-        AereSettings.shared.defaults.removeObject(forKey: AgentPaneSignInMemory.defaultsKey)
+        AgentPaneSignInMemory.clear()
         AgentPaneRecentChats.clear()
         AereSettings.shared.setAgentsEnabled(agentsOn)
         return PaneRig(launcher: launcher, keys: keys, agentRig: agentRig)

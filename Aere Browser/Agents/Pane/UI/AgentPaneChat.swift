@@ -377,6 +377,10 @@ final class AgentPaneChat {
     @discardableResult
     func deliver(_ text: String, from: String?) -> Bool {
         switch phase {
+        case .failed, .closed: break
+        default: ProjectSpaces.numberIfNeeded(self)
+        }
+        switch phase {
         case .failed, .closed: return false
         case .ready, .resting:
             if queuedMessages.isEmpty { return send(text, context: [], contextNames: nil, from: from) }
@@ -431,6 +435,9 @@ final class AgentPaneChat {
     /// (Agents redesign PR 2) Nothing was said yet (no message from the person or anyone, no answer): the pane shows the
     /// new chat box, and the agent chip swaps this chat's agent instead of starting another chat. A start that failed
     /// (its notice is the only row) counts as nothing said.
+    /// The start failed (or the agent stopped for good).
+    var hasFailed: Bool { if case .failed = phase { true } else { false } }
+
     var isNewChat: Bool {
         // (Review) A reopened chat (its replay may still be on its way) is never the new chat box.
         resume == nil && !isBusy && queuedMessages.isEmpty && !isLead && !startedByLead && !entries.contains { entry in
@@ -499,7 +506,8 @@ final class AgentPaneChat {
                 setStartingNote("making its own copy…")
                 var made: AgentChatWorkplace?
                 do {
-                    made = try await AgentWorktrees.makeCopy(of: project, agent: choice.displayName, at: workplace.remakeCopyAt)
+                    made = try await AgentWorktrees.makeCopy(of: project, agent: choice.displayName, at: workplace.remakeCopyAt,
+                                                            startPoint: workplace.copyStartPoint)
                 } catch where workplace.remakeCopyAt != nil {
                     // (Playtest) A reopened chat's copy that can't be made again: as before, no folder, and it says why.
                     made = nil
@@ -744,6 +752,7 @@ final class AgentPaneChat {
     /// (`.waiting`) and starts on its own. A resting chat wakes first.
     @discardableResult
     func send(_ text: String, context: [AgentChatContent], contextNames: String?, from: String? = nil) -> Bool {
+        ProjectSpaces.numberIfNeeded(self)
         guard phase == .ready && client != nil || phase == .resting else { return false }
         hasUnseenFinish = false
         let files = attachments.takePending()

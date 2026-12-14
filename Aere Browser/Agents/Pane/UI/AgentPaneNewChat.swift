@@ -24,30 +24,20 @@ import AppKit
 import Foundation
 import SwiftUI
 
-/// Agents that last failed to start because they weren't signed in, until one of their chats starts or Settings ▸ AI
-/// Agents is opened (kept across launches). The agent menu leaves them out: signing in happens in Settings.
+/// Agents that just failed to start because they weren't signed in. The failed chat's agent menu leaves them out
+/// (signing in happens in Settings). (PR 2 review) Kept in memory only, and forgotten whenever the agents are looked
+/// for again (the pane opens, New Chat) or Settings ▸ AI Agents opens, so an agent is never hidden for good.
+@MainActor
 enum AgentPaneSignInMemory {
-    static let defaultsKey = "aere.agentPane.needsSignIn"
+    private static var kinds: Set<AgentPaneAgentKind> = []
 
-    @MainActor
-    static func load() -> Set<AgentPaneAgentKind> {
-        let raw = AereSettings.shared.defaults.stringArray(forKey: defaultsKey) ?? []
-        return Set(raw.prefix(16).compactMap(AgentPaneAgentKind.init(rawValue:)))
-    }
+    static func load() -> Set<AgentPaneAgentKind> { kinds }
 
-    @MainActor
     static func set(_ kind: AgentPaneAgentKind, needsSignIn: Bool) {
-        var kinds = load()
-        guard kinds.contains(kind) != needsSignIn else { return }
         if needsSignIn { kinds.insert(kind) } else { kinds.remove(kind) }
-        AereSettings.shared.defaults.set(kinds.map(\.rawValue).sorted(), forKey: defaultsKey)
     }
 
-    /// (Agents redesign PR 2) Settings ▸ AI Agents was opened (where people sign in): every agent is offered again.
-    @MainActor
-    static func clear() {
-        AereSettings.shared.defaults.removeObject(forKey: defaultsKey)
-    }
+    static func clear() { kinds = [] }
 }
 
 /// The agent whose chat started last (any agent; the last chat itself is only kept for agents that can reopen it).

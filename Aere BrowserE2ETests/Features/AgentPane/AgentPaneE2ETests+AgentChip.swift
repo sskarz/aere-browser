@@ -63,12 +63,12 @@ extension AgentPaneE2ETests {
     func testAgentMenuListsOnlyReadyAgents() async throws {
         let rig = paneRig()
         rig.launcher.choiceList = chipChoices()
-        AgentPaneSignInMemory.set(.copilot, needsSignIn: true)
         AgentPaneLastAgent.save(.claude)
         let (controller, window) = try paneWindow()
         let panes = controller.agentPaneController
         XCTAssertTrue(panePressShortcut(in: window))
         try await panePickAgent(.claude, window: window)
+        AgentPaneSignInMemory.set(.copilot, needsSignIn: true)  // (as after Copilot said it isn't signed in)
         let menu = try paneOpenMenu("agent", in: window)
         XCTAssertEqual(menu.rows.first?.item.title, "Pick an agent")
         let ids = menu.rows.map(\.item.id).filter { $0.hasPrefix("aere.agentPane.agent.") }
@@ -143,6 +143,7 @@ extension AgentPaneE2ETests {
         }
         XCTAssertTrue(switched, "\(panes.chats.map(\.choice.kind))")
         XCTAssertEqual(panes.agentSwitches, 1)
+        XCTAssertNotNil(AgentPaneController.lastSwitchPrivacyLine, "the first switch says the note goes to the provider")
         XCTAssertTrue(first.isAlive, "the old chat stays")
         XCTAssertTrue(panes.chats.contains { $0 === old })
         let codex = try XCTUnwrap(rig.launcher.clients.last)
@@ -171,5 +172,67 @@ extension AgentPaneE2ETests {
         // While an agent starts, the chip says "Default model" (it never guesses a name).
         rig.launcher.optionsByKind[.claude] = FakePaneChatClient.sampleOptions
         XCTAssertNil(driver.findView(identifier: "aere.agentPane.modelChip.name", in: window))
+    }
+
+    /// (PR 2 review) In a project Space the new chat box is not a thread: no number, not listed, and a thread that
+    /// starts (here "@claude …") takes its place instead of sitting beside it.
+    func testProjectNewChatBoxIsNotAThreadAndGivesWayToOne() async throws {
+        let rig = paneRig()
+        addTeardownBlock { MainActor.assumeIsolated { ProjectSpaces.resetForTests() } }
+        let folder = try makePlainFolder("box-tool")
+        let (controller, window) = try paneWindow()
+        let space = controller.currentSpace
+        controller.makeProject(space.id, folder: folder)
+        ProjectSides.set(.agents, for: space.id)
+        addTeardownBlock { MainActor.assumeIsolated { controller.workspace.setProjectFolder(space.id, folder: nil) } }
+        let panes = controller.agentPaneController
+        if !controller.isAgentPaneOpen { XCTAssertTrue(panePressShortcut(in: window)) }
+        let boxed = await waitUntil(timeout: 8) { panes.chat?.projectSpaceID == space.id && panes.chat?.phase == .ready }
+        XCTAssertTrue(boxed, "the box is the project's: \(String(describing: panes.chat?.projectSpaceID))")
+        let box = try XCTUnwrap(panes.chat)
+        XCTAssertNil(box.projectThreadNumber, "no number before a message")
+        XCTAssertTrue(ProjectSpaces.threads(in: space.id).isEmpty, "not a thread yet")
+
+        controller.startAgentThread(.claude, task: "add a --version flag")
+        let started = await waitUntil(timeout: 8) { rig.launcher.clients.last?.prompts.count == 1 }
+        XCTAssertTrue(started)
+        let closed = await waitUntil(timeout: 3) { !panes.chats.contains { $0 === box } }
+        XCTAssertTrue(closed, "the empty box gave way")
+        XCTAssertEqual(ProjectSpaces.threads(in: space.id).count, 1)
+        XCTAssertEqual(ProjectSpaces.threads(in: space.id).first?.projectThreadNumber, 1, "the first thread is t1")
+    }
+
+    /// (PR 2 review) Switching agent from a chat in its own copy gives the new chat a copy of its own, from the earlier
+    /// chat's branch: the two never edit the same files.
+    func testSwitchingFromAnOwnCopyGivesTheNewChatItsOwnCopy() async throws {
+        let rig = paneRig()
+        rig.launcher.choiceList = chipChoices()
+        let project = try makeGitProject("switchy")
+        let copies = FileManager.default.temporaryDirectory.appendingPathComponent("aere-test-copies-\(UUID().uuidString)", isDirectory: true)
+        AgentWorktrees.rootOverride = copies
+        addTeardownBlock {
+            AgentWorktrees.rootOverride = nil
+            try? FileManager.default.removeItem(at: copies)
+        }
+        AgentPaneController.testFolderPanelResult = project
+        let (controller, window) = try paneWindow()
+        let panes = controller.agentPaneController
+        XCTAssertTrue(panePressShortcut(in: window))
+        try await panePickAgent(.claude, window: window)
+        panes.chooseFolder()
+        let inCopy = await waitUntil(timeout: 20) { panes.chat?.phase == .ready && panes.chat?.workplace.copy != nil }
+        XCTAssertTrue(inCopy)
+        let old = try XCTUnwrap(panes.chat)
+        try await paneSend("rename the export button", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        panes.agentPicked(.codex)
+        let switched = await waitUntil(timeout: 20) { panes.chat !== old && panes.chat?.phase == .ready && panes.chat?.workplace.copy != nil }
+        XCTAssertTrue(switched, "\(String(describing: panes.chat?.workplace))")
+        let new = try XCTUnwrap(panes.chat)
+        XCTAssertNotEqual(new.workplace.copy, old.workplace.copy, "a copy of its own")
+        let oldHead = try git(["rev-parse", old.workplace.branch ?? "-"], in: project)
+        let newBase = try git(["rev-parse", new.workplace.branch ?? "-"], in: project)
+        XCTAssertEqual(newBase, oldHead, "started from the earlier chat's branch")
+        paneClick(try paneFind("aere.agentPane.chatClose", in: window), in: window)
     }
 }

@@ -300,6 +300,24 @@ The agent is a chip in the composer, not a first step. There is no chooser scree
 - A full window (8 chats) says so in the box instead of showing a box that does nothing.
 - Leaving the Agents side ends the empty box instead of leaving it running off screen.
 
+### Second review (PR 93)
+
+- A new chat box (no message yet, a failed start too) is never a thread: no row, no number, not in `list_threads`
+  or the Inbox. A thread is numbered when its first message goes (`ProjectSpaces.numberIfNeeded`). Any chat that
+  starts on screen replaces the box, whatever its Space; a chat started out of sight at the 8-chat limit closes an
+  empty box to make room.
+- Signed-out agents are remembered in memory only and forgotten whenever the agents are looked for again or
+  Settings ▸ AI Agents opens.
+- Failed empty boxes close wherever empty chats close (the pane's ×, New Chat, leaving the Agents side).
+- Switch agent shows Hand to's editable note sheet ("Continue in a new chat with …"), with the one-time provider
+  line. From an own copy the new chat gets its own copy, started from the earlier chat's branch
+  (`AgentChatWorkplace.copyStartPoint`); with uncommitted changes the two share the copy and the earlier chat rests.
+- Files added to the box survive it starting again (agent, folder or copy change).
+- Test state (Recent, agent used last, signed-out agents, the switch line) is reset in
+  `AgentPaneServices.resetForTests()`.
+- Not done: making the own copy only at the first message. The agent's working folder is fixed when its session
+  starts, so the box would have to start again on send; left for later.
+
 ### Open
 
 - Opening the pane starts an agent process (and, in own-copy mode, a git worktree) before anything is typed. Both go

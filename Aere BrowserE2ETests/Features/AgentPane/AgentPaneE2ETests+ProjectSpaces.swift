@@ -140,6 +140,10 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(chat.workplace.mode, .ownCopy)
         let copy = try XCTUnwrap(chat.workplace.copy)
         XCTAssertTrue(copy.path.hasPrefix(copies.path))
+        // (PR 2 review) A thread once its first message goes.
+        XCTAssertTrue(controller.rootView.sidebar.projectSection.threadRows.isEmpty, "the empty box isn't a thread")
+        try await paneSend("hello", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
         _ = await waitUntil(timeout: 2) { controller.rootView.sidebar.projectSection.threadRows.count == 1 }
         let line = controller.rootView.sidebar.projectSection.threadRows.first?.thread.line ?? ""
         XCTAssertTrue(line.hasPrefix("own copy · aere/"), line)

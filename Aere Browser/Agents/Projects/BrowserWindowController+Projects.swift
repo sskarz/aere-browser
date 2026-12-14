@@ -541,13 +541,16 @@ extension BrowserWindowController {
         }
     }
 
-    private func askForHandOffNote(_ note: String, to choice: AgentPaneAgentChoice, privacy: String?) async -> String? {
+    /// The editable note sheet of Hand to, and (PR 2 review) of the agent chip's "Switch agent" (`switching`).
+    func askForHandOffNote(_ note: String, to choice: AgentPaneAgentChoice, privacy: String?, switching: Bool = false) async -> String? {
         if let answer = Self.testHandOffAnswer { return answer(note) }
         if isTesting { return note }
         guard let window else { return nil }
         let alert = NSAlert()
-        alert.messageText = "Hand to \(choice.displayName)"
-        var info = "\(choice.displayName) starts with this note as its first message, in the same folder. Edit it as you like."
+        alert.messageText = switching ? "Continue in a new chat with \(choice.displayName)" : "Hand to \(choice.displayName)"
+        var info = switching
+            ? "\(choice.displayName) starts a new chat with this short summary as its first message, in the same folder. Edit it as you like. This chat stays."
+            : "\(choice.displayName) starts with this note as its first message, in the same folder. Edit it as you like."
         if let privacy { info += "\n\n" + privacy }
         alert.informativeText = info
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 440, height: 200))
@@ -563,7 +566,7 @@ extension BrowserWindowController {
         text.setAccessibilityIdentifier("aere.handOff.note")
         scroll.documentView = text
         alert.accessoryView = scroll
-        alert.addButton(withTitle: "Hand Off")
+        alert.addButton(withTitle: switching ? "Start New Chat" : "Hand Off")
         alert.addButton(withTitle: "Cancel")
         let response: NSApplication.ModalResponse = await withCheckedContinuation { continuation in
             alert.beginSheetModal(for: window) { continuation.resume(returning: $0) }

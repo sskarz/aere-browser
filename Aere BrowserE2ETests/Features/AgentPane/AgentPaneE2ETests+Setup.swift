@@ -247,20 +247,24 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(paneTranscriptText(controller).contains("GitHub Copilot isn't signed in. Sign in from Settings ▸ AI Agents"),
                       paneTranscriptText(controller))
         let entry = try XCTUnwrap(panes.chat?.entries.last)
+        XCTAssertTrue(AgentPaneSignInMemory.load().contains(.copilot))
+
+        // Meanwhile it isn't offered as another agent to pick (the failed chat's own row stays, as "this chat").
+        XCTAssertFalse(panes.readyChoices.contains { $0.kind == .copilot }, "a signed-out agent isn't offered")
+        XCTAssertTrue(panes.readyChoices.contains { $0.kind == .claude })
+
         window.layoutIfNeeded()
         let link = try paneFind("aere.agentPane.notice.\(entry.id).settings", in: window)
         XCTAssertFalse(link.isHiddenOrHasHiddenAncestor)
         paneClick(link, in: window)
         XCTAssertEqual(opened, 1, "the link opens Settings ▸ AI Agents")
-        XCTAssertTrue(AgentPaneSignInMemory.load().contains(.copilot))
+        XCTAssertTrue(AgentPaneSignInMemory.load().isEmpty, "(PR 2 review) never hidden for good: Settings clears it")
 
-        // The next new chat's agent menu leaves Copilot out.
+        // New Chat: the failed box goes; the agent used last that did start (Claude Code) is the default.
         paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
         _ = await waitUntil(timeout: 5) { panes.chat?.isNewChat == true && panes.chat?.choice.kind == .claude }
         XCTAssertEqual(panes.chat?.choice.kind, .claude)
-        let menu = try paneOpenMenu("agent", in: window)
-        XCTAssertNil(menu.row("aere.agentPane.agent.copilot"), "a signed-out agent isn't offered")
-        XCTAssertNotNil(menu.row("aere.agentPane.agent.claude"))
+        XCTAssertEqual(panes.chats.count, 1, "the failed empty chat closed")
     }
 
     /// Finishing onboarding with agents on finishes the setup of agents already on the Mac, never installs new ones.

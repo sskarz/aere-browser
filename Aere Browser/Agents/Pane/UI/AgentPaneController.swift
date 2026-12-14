@@ -257,7 +257,7 @@ final class AgentPaneController {
     /// (Project Spaces, step 1) The pane's × and ⇧⌘A: chats that were talked in stay (they keep working, and rest when
     /// idle); empty ones end. With none left this is `close`.
     func putAway(animated: Bool) {
-        for chat in chats where chat.isDisposableWhenEmpty { closeChat(chat, ask: false, reselect: false) }
+        for chat in chats where chat.isDisposableWhenEmpty || chat.isNewChat { closeChat(chat, ask: false, reselect: false) }
         guard !chats.isEmpty else { return close(animated: animated) }
         if chat == nil || !chats.contains(where: { $0 === chat }) { chat = chats.last }
         dismissView(animated: animated)
@@ -268,8 +268,8 @@ final class AgentPaneController {
     func openForNewChat(animated: Bool) {
         if !isOpen { open(animated: animated) }
         // (Agents redesign PR 2) A new chat box already on screen for this Space is the new chat.
-        if let chat, chat.isDisposableWhenEmpty, chat.projectSpaceID == currentProjectSpaceID { return focusComposer() }
-        if let chat, chat.isDisposableWhenEmpty { closeChat(chat, ask: false, reselect: false) }
+        if let chat, chat.isNewChat, !chat.hasFailed, chat.projectSpaceID == currentProjectSpaceID { return focusComposer() }
+        if let chat, chat.isDisposableWhenEmpty || chat.isNewChat { closeChat(chat, ask: false, reselect: false) }
         select(nil)
     }
 
@@ -306,7 +306,7 @@ final class AgentPaneController {
     private func dismissView(animated: Bool) {
         guard let browser, view != nil else { return }
         // (Review) The new chat box doesn't stay running off screen (leaving the Agents side, say).
-        if let box = chat, box.isDisposableWhenEmpty, box.isNewChat { closeChat(box, ask: false, reselect: false) }
+        if let box = chat, box.isNewChat { closeChat(box, ask: false, reselect: false) }
         stopObserving()
         if let pane = view, browser.window?.firstResponder.map({ ($0 as? NSView)?.isDescendant(of: pane) ?? false }) == true {
             browser.window?.makeFirstResponder(nil)
@@ -422,7 +422,8 @@ final class AgentPaneController {
     /// (Project Spaces, step 1) New Chat: another chat (the new chat box). The chat on screen goes on in the strip (an
     /// empty one that isn't doing anything ends, as before).
     @objc private func newChatPressed() {
-        if let chat, chat.isDisposableWhenEmpty { closeChat(chat, ask: false, reselect: false) }
+        // (PR 2 review) An empty box (a failed one too) goes; a new one starts.
+        if let chat, chat.isDisposableWhenEmpty || chat.isNewChat { closeChat(chat, ask: false, reselect: false) }
         select(nil)
     }
 
@@ -526,6 +527,8 @@ final class AgentPaneController {
     }
 
     private func loadChoices() {
+        // (PR 2 review) A fresh look offers every agent again (a signed-out one may have been signed in meanwhile).
+        AgentPaneSignInMemory.clear()
         choicesGeneration += 1
         let generation = choicesGeneration
         if let override = AgentPaneServices.testChoicesOverride {
@@ -692,9 +695,14 @@ final class AgentPaneController {
                    resumeIsLastChat: Bool = false, workplace: AgentChatWorkplace? = nil,
                    project: AgentProjectStart? = nil, firstMessage: (text: String, from: String?)? = nil,
                    shows: Bool = true, isNewChatBox: Bool = false) -> AgentPaneChat? {
-        // (Review) Never a Lead or a project's thread, or a chat with messages waiting to go.
-        if shows, let current = chat, current.isDisposableWhenEmpty, current.projectSpaceID == nil {
+        // (Review) Never a Lead or a project's thread, or a chat with messages waiting to go. (PR 2 review) A new chat
+        // box nothing was written in gives way whatever its Space.
+        if shows, let current = chat, (current.isDisposableWhenEmpty && current.projectSpaceID == nil) || current.isNewChat {
             closeChat(current, ask: false, reselect: false)
+        }
+        // A chat started out of sight (the Lead's start_thread) at the limit: an empty new chat box makes room.
+        if !shows, chats.count >= Self.maxChats, let box = chats.last(where: { $0.isNewChat }) {
+            closeChat(box, ask: false, reselect: box === chat)
         }
         guard chats.count < Self.maxChats else {
             browser?.rootView.pageNotice.show("A window holds \(Self.maxChats) chats at most. Close one to start another.", kind: .problem)
@@ -744,12 +752,17 @@ final class AgentPaneController {
         let place = workplace ?? (resume != nil ? Self.workplace(forResumedFolder: resume?.cwd) : nextWorkplace)
         let chat = AgentPaneChat(choice: choice, model: model ?? choice.models.first, resume: resume,
                                  resumeIsLastChat: resumeIsLastChat, workplace: place)
+        if isNewChatBox, !carriedAttachments.isEmpty {
+            // (PR 2 review) Files added to the box before it started again come along.
+            for file in carriedAttachments { _ = try? chat.attachments.add(data: file.data, name: file.name, mimeType: file.mimeType) }
+            carriedAttachments = []
+        }
         chat.homeWindow = browser
         if let project {
             chat.projectSpaceID = project.spaceID
             chat.isLead = project.isLead
             chat.startedByLead = project.startedByLead
-            if !project.isLead { chat.projectThreadNumber = ProjectSpaces.nextThreadNumber(in: project.spaceID) }
+            // (PR 2 review) A thread is numbered when its first message goes (`ProjectSpaces.numberIfNeeded`).
             if let first = project.firstMessage { chat.deliver(first.text, from: first.from) }
         } else if let firstMessage {
             chat.deliver(firstMessage.text, from: firstMessage.from)
@@ -1136,7 +1149,7 @@ final class AgentPaneController {
     func setNextFolder(_ folder: URL?, mode: AgentChatWorkplace.Mode? = nil, remember: Bool = true) {
         folderCheckGeneration += 1
         // (Agents redesign PR 2) Picked by the person: the new chat box on screen starts again there once it is known.
-        if remember { restartsNewChatForWorkplace = true }
+        if remember, chat?.isNewChat == true { restartsNewChatForWorkplace = true }
         guard let folder else {
             nextWorkplace = .none
             nextFolderKind = nil
@@ -1188,7 +1201,7 @@ final class AgentPaneController {
         guard case .project(let root)? = nextFolderKind, let folder = nextWorkplace.folder else { return }
         nextWorkplace = mode == .ownCopy ? .ownCopy(of: root) : .sameFolder(folder)
         AgentWorkplaceMemory.remember(folder: folder, mode: mode)
-        restartsNewChatForWorkplace = true
+        if chat?.isNewChat == true { restartsNewChatForWorkplace = true }
         refreshWorkplace()
     }
 
@@ -1631,6 +1644,9 @@ final class AgentPaneController {
     func restartNewChat(with choice: AgentPaneAgentChoice? = nil) {
         guard let current = chat, current.isNewChat, !current.isLead, !current.startedByLead else { return }
         let choice = choice ?? current.choice
+        carriedAttachments = current.attachments.pending.compactMap { file in
+            (try? Data(contentsOf: file.fileURL)).map { (data: $0, name: file.name, mimeType: file.mimeType) }
+        }
         closeChat(current, ask: false, reselect: false)
         startChat(choice, isNewChatBox: true)
     }
@@ -1646,10 +1662,13 @@ final class AgentPaneController {
 
     /// The new chat box on screen gives way to a chat that starts now, unless something is typed in it.
     func replaceEmptyNewChat() {
-        guard let current = chat, current.isDisposableWhenEmpty, current.isNewChat, !current.isLead, !current.startedByLead,
+        guard let current = chat, current.isNewChat,
               view?.composer.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true else { return }
         closeChat(current, ask: false, reselect: false)
     }
+
+    /// Files of a new chat box that is starting again, for the box that replaces it.
+    private var carriedAttachments: [(data: Data, name: String, mimeType: String)] = []
 
     /// Chats continued with another agent (tests).
     private(set) var agentSwitches = 0
@@ -1658,22 +1677,53 @@ final class AgentPaneController {
     /// short summary of `chat` (Hand to's note: what it was asked, where it works, where it got to), shown in the
     /// transcript as Aere's message. Nothing is added to how the agent runs. The old chat stays in the strip.
     func switchAgent(of chat: AgentPaneChat, to choice: AgentPaneAgentChoice) {
-        let note = BrowserWindowController.handOffNote(for: chat)
+        guard let browser else { return }
         let from = "From your chat with \(chat.choice.displayName)"
-        var place: AgentChatWorkplace = .none
-        if let folder = chat.workplace.workingFolder, AgentWorkplaceMemory.isFolder(folder.path),
-           !AgentChatResumeFolder.isAereChatFolder(folder.standardizedFileURL) {
-            place = .sameFolder(folder)
-            // (Review) An own copy is shared: the last of the two chats to end cleans it up (or keeps it if changed).
-            if chat.workplace.mode == .ownCopy, chat.workplace.copy != nil { place = chat.workplace }
-        }
-        agentSwitches += 1
-        if let spaceID = chat.projectSpaceID {
-            startChat(choice, workplace: place, project: AgentProjectStart(spaceID: spaceID, firstMessage: (note, from)))
-        } else {
-            startChat(choice, workplace: place, firstMessage: (note, from))
+        // (PR 2 review) As Hand to: the note can be edited first, and the first time it says where the note goes.
+        let told = chat.projectSpaceID.map { ProjectSpaces.hasToldAboutHandOff($0) }
+            ?? AereSettings.shared.defaults.bool(forKey: Self.toldAboutSwitchKey)
+        let privacy = told ? nil : "The note goes to \(choice.displayName), and so to its provider, like anything you send it."
+        Self.lastSwitchPrivacyLine = privacy
+        Task { [weak self] in
+            guard let note = await browser.askForHandOffNote(BrowserWindowController.handOffNote(for: chat), to: choice,
+                                                             privacy: privacy, switching: true),
+                  let self, !browser.isClosingWindow else { return }
+            if let spaceID = chat.projectSpaceID {
+                ProjectSpaces.noteToldAboutHandOff(spaceID)
+            } else {
+                AereSettings.shared.defaults.set(true, forKey: Self.toldAboutSwitchKey)
+            }
+            let source = chat.workplace
+            var place: AgentChatWorkplace = .none
+            if let folder = source.workingFolder, AgentWorkplaceMemory.isFolder(folder.path),
+               !AgentChatResumeFolder.isAereChatFolder(folder.standardizedFileURL) {
+                place = .sameFolder(folder)
+            }
+            // (PR 2 review) From an own copy: a copy of its own, started from the earlier chat's branch, so the two
+            // never edit the same files. Changes not committed yet can't be carried over: then the two share the copy
+            // and the earlier chat rests (the last of them to end cleans the copy up).
+            if source.mode == .ownCopy, let project = source.folder, let branch = source.branch, source.copy != nil {
+                let state = await AgentWorktrees.state(of: source)
+                if state.exists, !state.hasUncommittedChanges {
+                    place = .ownCopy(of: project)
+                    place.copyStartPoint = branch
+                } else {
+                    place = source
+                    chat.rest()
+                }
+            }
+            self.agentSwitches += 1
+            if let spaceID = chat.projectSpaceID {
+                self.startChat(choice, workplace: place, project: AgentProjectStart(spaceID: spaceID, firstMessage: (note, from)))
+            } else {
+                self.startChat(choice, workplace: place, firstMessage: (note, from))
+            }
         }
     }
+
+    static let toldAboutSwitchKey = "aere.agentPane.toldAboutSwitch"
+    /// The provider line the last switch sheet showed (tests).
+    private(set) static var lastSwitchPrivacyLine: String?
 
     private func copyMenuItems() -> [AgentPaneMenuItem] {
         var items: [AgentPaneMenuItem] = [.heading("Where it works")]
@@ -1760,6 +1810,7 @@ final class AgentPaneController {
     /// Opens Settings ▸ AI Agents (the no-agent line, a signed-out agent's notice, a project's first-run card).
     static func openAgentSettings() {
         settingsOpens += 1
+        AgentPaneSignInMemory.clear()
         if let testOpensSettings { return testOpensSettings() }
         AereAppController.shared.showSettings().tabsView.select("agents", animated: false)
     }
