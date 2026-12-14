@@ -61,7 +61,9 @@
 # One run per slot at a time (a lock in /tmp/aere-e2e-slot-<name>.lock); keep to 2–3 slots at once.
 #
 # Prints the result (total / passed / failed / skipped, from the .xcresult) and how many WebKit data stores are
-# left in the slot's folder (0 after a clean run). Exit status is xcodebuild's.
+# left in the slot's folder (0 after a clean run). Exit status: 0 when nothing FAILED (flaky tests that passed alone
+# don't count), non-zero when a test failed again alone, a class or host failed outside a test, or xcodebuild failed
+# without a failed test; --verify: non-zero on any failure or when it hits its 20-minute cap.
 set -uo pipefail
 
 ROOT="${0:A:h:h}"
@@ -106,6 +108,7 @@ while (( $# )); do
     --timings) timings=1; shift ;;
     --strict) strict=1; shift ;;
     --verify) verify=10; shift ;;
+    --verify=) verify=bad; shift ;;
     --verify=*) verify="${1#--verify=}"; shift ;;
     --flake-report) flake_report=7; shift ;;
     --flake-report=*) flake_report="${1#--flake-report=}"; shift ;;
@@ -158,8 +161,10 @@ for a in "${args[@]}"; do
 done
 
 (( build_only && no_build )) && { echo "error: --build-only and --no-build don't go together" >&2; exit 64; }
-if (( verify )); then
-  [[ "$verify" =~ '^[0-9]+$' ]] && (( verify >= 2 && verify <= 100 )) || { echo "error: --verify takes a repeat count from 2 to 100 (got '$verify')" >&2; exit 64; }
+if [[ "$verify" != 0 ]]; then
+  if [[ ! "$verify" =~ '^[0-9]+$' ]] || (( verify < 2 || verify > 100 )); then
+    echo "error: --verify takes a repeat count from 2 to 100 (got '$verify')" >&2; exit 64
+  fi
   (( build_only )) && { echo "error: --verify runs tests; drop --build-only" >&2; exit 64; }
   [[ -n "$changed" ]] && { echo "error: --verify picks the changed test methods itself; drop --changed" >&2; exit 64; }
   (( strict )) && echo "note: --verify never retries; --strict changes nothing" >&2
@@ -255,12 +260,17 @@ trap 'rm -rf "$lock"' EXIT     # replaced below once the run's helpers exist
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-busy=0
-for other in /tmp/aere-e2e-slot-*.lock(N); do
-  p="$(cat "$other/pid" 2>/dev/null || true)"
-  [[ -n "$p" ]] && kill -0 "$p" 2>/dev/null && (( busy++ ))
-done
-others=$(( busy > 0 ? busy - 1 : 0 ))     # busy counts this run's own lock too
+count_other_runs() {   # live E2E runs in other slots (a slot lock whose owner is still running)
+  local n=0 other p
+  for other in /tmp/aere-e2e-slot-*.lock(N); do
+    [[ "$other" == "$lock" ]] && continue
+    p="$(cat "$other/pid" 2>/dev/null || true)"
+    [[ -n "$p" ]] && kill -0 "$p" 2>/dev/null && (( n++ ))
+  done
+  echo $n
+}
+others="$(count_other_runs)"
+busy=$(( others + 1 ))
 (( busy > 3 )) && echo "warning: $busy E2E runs at once; more than 2–3 slows every run and invites timeouts" >&2
 
 # AI is on-device only: refuse to test a tree that names Apple's server-side model, `fm` or a model provider.
@@ -339,9 +349,11 @@ covered() {   # covered <full test id> <selector values...>: is the test inside 
   for v in "$@"; do [[ "$full" == "$v" || "$full" == "$v/"* ]] && return 0; done
   return 1
 }
-named_exactly() {   # named_exactly <id>: did the caller pick exactly this test (or class) by name?
+named_exactly() {   # named_exactly <id>: did the caller pick this test or class by name, or a test inside it?
   local v
-  for v in "${only_values[@]}"; do [[ "$v" == "Aere BrowserE2ETests/$1" ]] && return 0; done
+  for v in "${only_values[@]}"; do
+    [[ "$v" == "Aere BrowserE2ETests/$1" || "$v" == "Aere BrowserE2ETests/$1/"* ]] && return 0
+  done
   return 1
 }
 expectation_ids() { "${support[@]}" expectations list "$@" || { echo "error: tools/e2e-expectations.txt" >&2; exit 65; }; }
@@ -460,6 +472,7 @@ ObjC.import("AppKit");
 var screens = $.NSScreen.screens, main = $.NSScreen.mainScreen, f = main.frame;
 Math.round(f.size.width) + "x" + Math.round(f.size.height) + " @" + main.backingScaleFactor + "x, " + screens.count + " display(s)"' 2>/dev/null)" || display="?"
   echo "    display: ${display:-?}"
+  others="$(count_other_runs)"     # again: a build may have taken minutes, and another run may have started
   if (( others == 0 )); then
     # CGWarpMouseCursorPosition moves the pointer without posting an event (no Accessibility needed).
     if /usr/bin/osascript -l JavaScript -e 'ObjC.import("CoreGraphics"); $.CGWarpMouseCursorPosition({x: 120, y: 120}); "ok"' >/dev/null 2>&1; then
@@ -479,7 +492,7 @@ Math.round(f.size.width) + "x" + Math.round(f.size.height) + " @" + main.backing
   booted="$(xcrun simctl list devices booted 2>/dev/null | grep -c '(Booted)')"
   (( sims > 0 || booted > 0 )) && echo "    warning: Simulator is open ($sims app, $booted booted devices); it costs memory the test hosts need" >&2
   # Test hosts from runs that are not going any more (another slot's hosts are fine). Reported, never killed.
-  hosts=(${(f)"$(pgrep -f 'Build/Products/Debug/Aere Browser.app/Contents/MacOS/Aere Browser' 2>/dev/null)"})
+  hosts=(${(f)"$(pgrep -f 'Build/Products/Debug/Aere Browser Dev\.app/Contents/MacOS/' 2>/dev/null)"})
   if (( ${#hosts} > 0 && others == 0 )); then
     echo "    warning: ${#hosts} Aere test host(s) still running with no other run going (pids ${(j:, :)hosts}): left by a dead run?" >&2
   elif (( ${#hosts} > 0 )); then
@@ -491,16 +504,23 @@ fi
 # ends its test hosts) when time is up, and leaves a flag file behind.
 capped_flag="$dd/Logs/e2e/e2e-$stamp.capped"
 watchdog_pid=""
+host_path="$dd/Build/Products/Debug/Aere Browser Dev.app/"     # this slot's test host (unique to its derived data)
 start_watchdog() {
+  # Its own stdin / stdout / stderr, so nothing reading this script's output waits on the watchdog's sleep.
   ( sleep "$1"
     if pkill -INT -f -- "$2"; then
       : > "$capped_flag"
       sleep 30
-      pkill -KILL -f -- "$2"
-    fi ) &!
+      pkill -KILL -f -- "$2" && pkill -KILL -f -- "$host_path"
+    fi ) </dev/null >/dev/null 2>&1 &!
   watchdog_pid=$!
 }
-stop_watchdog() { [[ -n "$watchdog_pid" ]] && kill "$watchdog_pid" 2>/dev/null; watchdog_pid=""; }
+stop_watchdog() {
+  [[ -n "$watchdog_pid" ]] || return 0
+  pkill -P "$watchdog_pid" 2>/dev/null     # its sleep, which would otherwise live on
+  kill "$watchdog_pid" 2>/dev/null
+  watchdog_pid=""
+}
 
 load_pids=()
 stop_load() { (( ${#load_pids} )) && kill "${load_pids[@]}" 2>/dev/null; load_pids=(); }
@@ -525,8 +545,15 @@ if (( verify )); then
     load_log="$dd/Logs/e2e/e2e-$stamp-load.log"
     cores="$(sysctl -n hw.ncpu 2>/dev/null || echo 8)"
     n=$(( cores / 2 )); (( n < 1 )) && n=1
-    echo "==> --verify: 3 more runs while $n busy loops load the CPU"
-    for i in {1..$n}; do nice -n 10 /usr/bin/yes >/dev/null & load_pids+=($!); done
+    others="$(count_other_runs)"
+    if (( others > 0 )); then
+      # Never slow another slot's run down on purpose (its timeouts would land in the flake log); that run is
+      # load enough.
+      echo "==> --verify: 3 more runs, without extra CPU load ($others other run(s) going already load the machine)"
+    else
+      echo "==> --verify: 3 more runs while $n busy loops load the CPU"
+      for i in {1..$n}; do nice -n 10 /usr/bin/yes </dev/null >/dev/null 2>&1 & load_pids+=($!); done
+    fi
     left=$(( cap - (SECONDS - started) )); (( left < 60 )) && left=60
     start_watchdog "$left" "$load_result"
     run_xcodebuild "$load_log" xcodebuild test-without-building "${base[@]}" -resultBundlePath "$load_result" "${args[@]}" \
@@ -536,14 +563,14 @@ if (( verify )); then
     results+=("$load_result")
   fi
   if [[ -e "$capped_flag" ]]; then
-    echo "==> --verify stopped at the 20-minute cap"
-    failures="$("${support[@]}" failures "${results[@]}")"
-    if [[ -z "$failures" ]]; then
-      echo "    no failure before the cap: counted as passed (run fewer tests or a lower count for a full gate)"
-      rc=0
-    else
-      rc=1
-    fi
+    # A test that hangs or crawls is what this gate is for, and an interrupted run may not record it as failed.
+    echo "==> --verify FAILED: it did not finish within the 20-minute cap (a hanging or very slow test, or too many"
+    echo "    tests for $verify runs: name fewer with -only-testing or lower the count)"
+    rc=124
+  elif (( rc == 0 )); then
+    for r in "${results[@]}"; do
+      [[ -d "$r" ]] || { echo "==> --verify FAILED: no result bundle at $r" >&2; rc=1; }
+    done
   fi
 else
   cmd=(xcodebuild test-without-building "${base[@]}" -resultBundlePath "$result" "${args[@]}")
@@ -587,7 +614,7 @@ else
       retry_results=("$retry_result")
     fi
   fi
-  if (( ${#failed_ids} )) || (( rc == 0 )); then
+  if (( 1 )); then     # always: it also reports failures outside a test and a clean run's totals
     commit="$(git rev-parse --short HEAD 2>/dev/null)"
     branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null)"
     verdict_args=(verdict --main "${results[@]}" --log "$flake_log" --commit "${commit:-?}" --branch "${branch:-?}"
@@ -599,7 +626,15 @@ else
   fi
   # A run whose failures all passed alone is green: flaky, not broken. Anything the verdict couldn't read
   # (no result, a build or launch error with no failed test) keeps xcodebuild's status.
-  if (( rc != 0 && ${#failed_ids} > 0 && verdict_rc == 0 )); then
+  # A pass that died outside a test (host crash, a worker that never started) can leave a readable bundle with
+  # only the tests that did run; its log says so.
+  broken_pass=0
+  for l in "$log" "${solo_log:-}"; do
+    [[ -n "$l" && -f "$l" ]] || continue
+    grep -qE 'Early unexpected exit|never began executing tests|Test runner exited|Testing cancelled|Restarting after unexpected exit' "$l" && broken_pass=1
+  done
+  (( broken_pass && rc != 0 )) && echo "    note: a test host exited unexpectedly or never started; the run stays failed" >&2
+  if (( rc != 0 && ${#failed_ids} > 0 && verdict_rc == 0 && ! broken_pass )); then
     rc=0
   elif (( rc == 0 && verdict_rc == 1 )); then
     rc=1

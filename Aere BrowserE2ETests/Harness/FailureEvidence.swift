@@ -16,7 +16,7 @@ enum FailureEvidence {
     static let maxTreeLines = 3000
 
     /// One file of evidence. Plain data, so it can leave the main actor (XCTAttachment is not Sendable).
-    struct Item: Sendable {
+    nonisolated struct Item: Sendable {
         let name: String
         let data: Data
         let typeIdentifier: String

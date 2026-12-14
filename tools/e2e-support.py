@@ -34,8 +34,10 @@ LOG_FIELDS = ("time", "commit", "branch", "slot", "workers", "test", "outcome", 
 
 # MARK: Test sources
 
-TYPE_RE = re.compile(r"^(?:@\w+(?:\([^)]*\))?\s+)*(?:public\s+|internal\s+)?(?:final\s+)?(class|extension)\s+(\w+)\s*(?::\s*(\w+))?")
-FUNC_RE = re.compile(r"^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:override\s+|nonisolated\s+|final\s+|public\s+|internal\s+)*func\s+(\w+)\s*\(")
+MODIFIERS = r"(?:(?:public|internal|private|fileprivate|open|final|nonisolated|override|static|class|mutating)\s+)*"
+TYPE_RE = re.compile(r"^(?:@\w+(?:\([^)]*\))?\s+)*" + MODIFIERS + r"(class|extension|struct|enum|actor)\s+(\w+)\s*(?::\s*(\w+))?")
+FUNC_RE = re.compile(r"^\s*(?:@\w+(?:\([^)]*\))?\s+)*" + MODIFIERS + r"func\s+(\w+)\s*[(<]")
+LEAD_RE = re.compile(r"^\s*(?:///|//|@\w+)")       # doc comments and attributes belong to the method below
 
 
 def swift_files(folder=TESTS_DIR):
@@ -67,30 +69,75 @@ def test_classes(files):
     return found
 
 
+def body_end(lines, start):
+    """1-based last line of the declaration starting on line `start`: where its braces balance again. Skips
+    comments and string literals (single-line and \"\"\"multi-line\"\"\"); interpolations hold no braces here."""
+    depth, opened = 0, False
+    in_block, in_multi = 0, False
+    for i in range(start - 1, len(lines)):
+        line = lines[i]
+        j, in_str = 0, False
+        while j < len(line):
+            two, ch = line[j:j + 2], line[j]
+            if in_block:
+                if two == "*/":
+                    in_block -= 1; j += 2; continue
+                if two == "/*":
+                    in_block += 1; j += 2; continue
+                j += 1; continue
+            if in_multi:
+                if line.startswith('"""', j):
+                    in_multi = False; j += 3; continue
+                j += 2 if ch == "\\" else 1; continue
+            if in_str:
+                if ch == "\\":
+                    j += 2; continue
+                if ch == '"':
+                    in_str = False
+                j += 1; continue
+            if two == "//":
+                break
+            if two == "/*":
+                in_block += 1; j += 2; continue
+            if line.startswith('"""', j):
+                in_multi = True; j += 3; continue
+            if ch == '"':
+                in_str = True
+            elif ch == "{":
+                depth += 1; opened = True
+            elif ch == "}":
+                depth -= 1
+                if opened and depth <= 0:
+                    return i + 1
+            j += 1
+    return len(lines)
+
+
 def test_methods(path, classes):
-    """[(class, method, first line, last line)] for the test methods in one file. Lines are 1-based."""
+    """[(class, method, first line, last line)] for the test methods in one file, first line including the doc
+    comment and attributes above the method, last line its closing brace. Lines are 1-based."""
     with open(path, encoding="utf-8", errors="replace") as f:
         lines = f.read().split("\n")
     out = []
     current_type = None
-    open_test = None   # [class, method, start]
-    for i, line in enumerate(lines, 1):
+    i = 0
+    while i < len(lines):
+        line = lines[i]
         t = TYPE_RE.match(line)
-        if t:
-            if open_test:
-                out.append((open_test[0], open_test[1], open_test[2], i - 1))
-                open_test = None
+        if t and not line.startswith((" ", "\t")):
             current_type = t.group(2) if t.group(2) in classes else None
+            i += 1
             continue
         m = FUNC_RE.match(line)
-        if m:
-            if open_test:
-                out.append((open_test[0], open_test[1], open_test[2], i - 1))
-                open_test = None
-            if current_type and m.group(1).startswith("test"):
-                open_test = [current_type, m.group(1), i]
-    if open_test:
-        out.append((open_test[0], open_test[1], open_test[2], len(lines)))
+        if m and current_type and m.group(1).startswith("test"):
+            first = i + 1
+            while first > 1 and LEAD_RE.match(lines[first - 2]):
+                first -= 1
+            last = body_end(lines, i + 1)
+            out.append((current_type, m.group(1), first, last))
+            i = last
+            continue
+        i += 1
     return out
 
 
@@ -205,6 +252,27 @@ def secs(node):
     return total
 
 
+def failures_outside_tests(root):
+    """Failure messages that belong to no test case: a class's setUp / tearDown, a crashed or never-started host.
+    [(where, message)]."""
+    found = []
+
+    def walk(node, where):
+        kind = node.get("nodeType", "")
+        if kind == "Test Case":
+            return
+        if kind == "Failure Message":
+            found.append((where, (node.get("name") or "").splitlines()[0] if node.get("name") else ""))
+            return
+        name = node.get("name") or where
+        for child in node.get("children", []) or []:
+            walk(child, name)
+
+    for node in (root or {}).get("testNodes", []) or []:
+        walk(node, "?")
+    return found
+
+
 def test_cases(root):
     """{id: (result, seconds, first failure message)} for every test case in a `tests` JSON."""
     cases = {}
@@ -250,7 +318,7 @@ def cmd_failures(args):
 
 # MARK: Verdict and flake log
 
-def load_cases(paths):
+def load_cases(paths, outside=None):
     merged, readable = {}, True
     for path in paths:
         root = xcresult_tests(path) if os.path.isdir(path) else None
@@ -260,6 +328,8 @@ def load_cases(paths):
         for ident, case in test_cases(root).items():
             if ident not in merged or case[0] == "Failed":
                 merged[ident] = case
+        if outside is not None:
+            outside.extend(failures_outside_tests(root))
     return merged, readable
 
 
@@ -276,7 +346,8 @@ def append_log(path, rows):
 
 
 def cmd_verdict(args):
-    main, main_ok = load_cases(args.main)
+    outside = []
+    main, main_ok = load_cases(args.main, outside)
     if not main_ok or not main:
         print("    (could not read the test results; the exit status is xcodebuild's)")
         return 2
@@ -316,7 +387,8 @@ def cmd_verdict(args):
         except OSError as e:
             print("    (could not write the flake log {}: {})".format(args.log, e))
 
-    print("==> Verdict: {} passed, {} flaky, {} failed, {} skipped".format(passed, len(flaky), len(failed), skipped))
+    print("==> Verdict: {} passed, {} flaky, {} failed, {} skipped{}".format(
+        passed, len(flaky), len(failed), skipped, ", {} failure(s) outside a test".format(len(outside)) if outside else ""))
     for ident in flaky:
         tag = "known flaky (tools/e2e-expectations.txt)" if is_known(ident) else "NEW flaky: failed, then passed alone"
         print("    FLAKY {}  [{}]".format(ident, tag))
@@ -325,11 +397,14 @@ def cmd_verdict(args):
         why = "failed again alone" if ident in retry else ("not retried" if args.no_retry or not args.retry else "failed; no retry result")
         print("    FAILED {}  [{}]".format(ident, why))
         print("          {}".format(failed_first[ident][2][:200]))
+    for where, message in outside:
+        print("    FAILED outside a test, in {}  [a class's setUp/tearDown or the test host; never retried]".format(where))
+        print("          {}".format(message[:200]))
     if args.retry and not retry_ok:
         print("    (the retry pass left no readable result; its failures count as failed)")
     if rows and args.log:
         print("    flake log: {} (tools/e2e.sh --flake-report)".format(args.log))
-    return 1 if failed else 0
+    return 1 if failed or outside else 0
 
 
 def read_log(path):
@@ -415,8 +490,12 @@ def changed_tests(base):
             if lines is None or span & lines:
                 picked.append("{}/{}".format(cls, method))
                 covered |= span
-        if lines and lines - covered:
-            helpers.add(os.path.relpath(path, ROOT))
+        if lines:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                text = f.read().split("\n")
+            outside = {n for n in lines - covered if 0 < n <= len(text) and text[n - 1].strip()}
+            if outside:
+                helpers.add(os.path.relpath(path, ROOT))
     return sorted(set(picked)), sorted(helpers)
 
 
