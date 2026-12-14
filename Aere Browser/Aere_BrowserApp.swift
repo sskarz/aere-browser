@@ -16,7 +16,7 @@ struct AereLaunchOptions: Sendable {
     static var current = AereLaunchOptions.parse(
         arguments: ProcessInfo.processInfo.arguments,
         environment: ProcessInfo.processInfo.environment,
-        createDirectories: ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
+        createDirectories: !AereBuildIdentity.isXCTestHostProcess
     )
 
     let isXCTestHost: Bool
@@ -102,6 +102,21 @@ struct AereLaunchOptions: Sendable {
         userDefaultsSuiteName.flatMap(UserDefaults.init(suiteName:)) ?? .standard
     }
 
+    private static func testStorageRoot(_ storageID: String) -> URL {
+        URL(fileURLWithPath: "/tmp", isDirectory: true).appendingPathComponent("aere-uitest-\(storageID)", isDirectory: true)
+    }
+
+    /// (SEC-S1) Makes `/tmp/aere-uitest-<id>` with mode 0700 and says whether it can be used: a real folder (not a
+    /// link) owned by this user. A folder of ours left with wider permissions is narrowed to 0700.
+    static func claimTestStorageRoot(_ url: URL) -> Bool {
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true,
+                                                 attributes: [.posixPermissions: 0o700])
+        var info = stat()
+        guard lstat(url.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR, info.st_uid == getuid() else { return false }
+        if info.st_mode & 0o077 != 0 { return chmod(url.path, 0o700) == 0 }
+        return true
+    }
+
     static func isValidStorageID(_ candidate: String) -> Bool {
         guard !candidate.isEmpty, !candidate.contains(".."), !candidate.contains("/"), !candidate.contains("\\") else {
             return false
@@ -112,21 +127,31 @@ struct AereLaunchOptions: Sendable {
         }
     }
 
-    static func parse(arguments: [String], environment: [String: String], createDirectories: Bool = true) -> AereLaunchOptions {
-        let isXCTestHost = (environment["XCTestConfigurationFilePath"]
-            ?? ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"]) != nil
-        let isUITesting = arguments.contains("--ui-testing") || isXCTestHost
+    static func parse(arguments: [String], environment: [String: String], createDirectories: Bool = true,
+                      identity: AereBuildIdentity = .current) -> AereLaunchOptions {
         // Switches that point the app's data or traffic somewhere else (downloads folder, search engine, filter lists,
         // import source) exist for tests and benchmarks. The shipped Release app ignores them, so another program
         // that launches it (`open --args`, `launchctl setenv`) can't redirect a real session (supply-chain audit SC-5).
-        let allowsTestHooks = AereBuildIdentity.current.isDev
-        let explicitID = value(forPrefix: "--ui-testing-storage-id=", in: arguments).flatMap { isValidStorageID($0) ? $0 : nil }
-        let storageID = explicitID ?? UUID().uuidString
+        // (SEC-S1) The same goes for test mode itself: `--ui-testing`, the XCTest host variable and the storage id
+        // only count in the Dev build, so a Release launch never loses updates, the Keychain or its data folder.
+        let allowsTestHooks = identity.isDev
+        let isXCTestHost = allowsTestHooks && (environment["XCTestConfigurationFilePath"]
+            ?? ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"]) != nil
+        let isUITesting = allowsTestHooks && (arguments.contains("--ui-testing") || isXCTestHost)
+        let explicitID = allowsTestHooks
+            ? value(forPrefix: "--ui-testing-storage-id=", in: arguments).flatMap { isValidStorageID($0) ? $0 : nil }
+            : nil
+        var storageID = explicitID ?? UUID().uuidString
 
-        let isolatedStorageRoot: URL
+        var isolatedStorageRoot: URL
         if isUITesting {
-            isolatedStorageRoot = URL(fileURLWithPath: "/tmp", isDirectory: true)
-                .appendingPathComponent("aere-uitest-\(storageID)", isDirectory: true)
+            isolatedStorageRoot = testStorageRoot(storageID)
+            // (SEC-S1) Created 0700 and used only if this user owns it: another account may have made it first.
+            if createDirectories, !claimTestStorageRoot(isolatedStorageRoot) {
+                storageID = UUID().uuidString
+                isolatedStorageRoot = testStorageRoot(storageID)
+                _ = claimTestStorageRoot(isolatedStorageRoot)
+            }
         } else {
             let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
                 ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
@@ -172,7 +197,7 @@ struct AereLaunchOptions: Sendable {
             isNonIntrusiveTesting: arguments.contains("--non-intrusive-testing") || isUITesting,
             reduceMotion: arguments.contains("--reduce-motion"),
             storageID: storageID,
-            explicitStorageID: explicitID != nil,
+            explicitStorageID: explicitID != nil && explicitID == storageID,
             isolatedStorageRoot: isolatedStorageRoot,
             downloadsDirectory: downloadsDirectory,
             seedFixture: value(forPrefix: "--seed-fixture=", in: arguments) ?? "empty",

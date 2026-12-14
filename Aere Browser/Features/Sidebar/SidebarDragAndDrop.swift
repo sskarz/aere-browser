@@ -173,7 +173,7 @@ final class SidebarDropIndicatorView: NSView {
 
 extension SidebarView: NSDraggingSource {
     /// In-process drag tracking (the XCTest host) instead of an AppKit dragging session. Lesson #77.
-    static let tracksDragsInProcess = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    static let tracksDragsInProcess = AereBuildIdentity.isXCTestHostProcess
 
     /// Movement (points) before a press becomes a drag.
     static let dragThreshold: CGFloat = 4

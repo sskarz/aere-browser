@@ -126,7 +126,7 @@ enum HTTPSUpgradePolicy {
 
     private static var testOverrides: [String: (host: String, port: Int)] = [:]
 
-    private static var allowsTestHooks: Bool { AereLaunchOptions.current.isXCTestHost }
+    private static var allowsTestHooks: Bool { AereBuildIdentity.current.isDev && AereLaunchOptions.current.isXCTestHost }
 
     /// Makes `http://<host>:<port>` eligible and upgrades it to `https://<httpsHost>:<httpsPort>`. Nil removes it.
     static func setTestOverride(host: String, port: Int, to target: (host: String, port: Int)?) {

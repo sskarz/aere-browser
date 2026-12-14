@@ -12,8 +12,7 @@ import Foundation
 enum AereSound {
     /// True when sounds are suppressed (the XCTest host or a UI-testing launch).
     static let isSilenced: Bool = {
-        let info = ProcessInfo.processInfo
-        return info.environment["XCTestConfigurationFilePath"] != nil || info.arguments.contains("--ui-testing")
+        AereBuildIdentity.isTestProcess
     }()
 
     /// Beeps that were suppressed (tests may read it).

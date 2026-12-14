@@ -87,7 +87,7 @@ final class CookieBannerManager {
     /// `HTTPSUpgradePolicy.setTestFallbackTimeout`); tests reset it in their tearDown.
     private(set) static var testTimeScale: Double?
 
-    private static var allowsTestHooks: Bool { AereLaunchOptions.current.isXCTestHost }
+    private static var allowsTestHooks: Bool { AereBuildIdentity.current.isDev && AereLaunchOptions.current.isXCTestHost }
 
     static func setTestTimeScale(_ scale: Double?) {
         guard allowsTestHooks else { return }

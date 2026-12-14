@@ -224,7 +224,7 @@ final class AgentPaneChat {
 
     // (Smooth reveal) See the header.
     /// Off: every chunk shows at once. Off under tests (most read an answer right after its chunks) unless one turns it on.
-    static var smoothReveal = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
+    static var smoothReveal = !AereBuildIdentity.isXCTestHostProcess
     /// A chunk up to this many characters shows at once when nothing waits (Claude Code's token-sized chunks).
     static let revealBurstCharacters = 24
     /// Text that arrived is shown within about this long (the reveal speeds up to keep to it).

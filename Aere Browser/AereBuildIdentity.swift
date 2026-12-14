@@ -54,6 +54,18 @@ nonisolated struct AereBuildIdentity: Sendable, Equatable {
 
     var isDev: Bool { flavor == .dev }
 
+    /// (SEC-S1) True only in the Dev build, under the XCTest host (`XCTestConfigurationFilePath`). The Release app
+    /// ignores the variable, so `launchctl setenv` can't put it into test mode. Use this instead of reading the
+    /// environment directly.
+    static var isXCTestHostProcess: Bool {
+        current.isDev && ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    }
+
+    /// (SEC-S1) True only in the Dev build, under the XCTest host or `--ui-testing`.
+    static var isTestProcess: Bool {
+        isXCTestHostProcess || (current.isDev && ProcessInfo.processInfo.arguments.contains("--ui-testing"))
+    }
+
     /// The app's name: "Aere Browser" or "Aere Browser Dev" (also CFBundleName / CFBundleDisplayName).
     var appName: String { isDev ? "Aere Browser Dev" : "Aere Browser" }
 

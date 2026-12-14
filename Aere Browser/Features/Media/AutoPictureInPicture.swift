@@ -61,7 +61,7 @@ final class AutoPictureInPicture {
     /// dry runs unless the run opts in with `TEST_RUNNER_AERE_REAL_PIP=1` (#241).
     static let defaultRecordsInsteadOfPresenting: Bool = {
         let environment = ProcessInfo.processInfo.environment
-        return environment["XCTestConfigurationFilePath"] != nil && environment["AERE_REAL_PIP"] != "1"
+        return AereBuildIdentity.isXCTestHostProcess && environment["AERE_REAL_PIP"] != "1"
     }()
 
     /// Tabs shown again before their enter request was answered.

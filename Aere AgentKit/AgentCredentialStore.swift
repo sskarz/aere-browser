@@ -145,10 +145,23 @@ nonisolated public final class KeychainAgentCredentialStore: AgentCredentialStor
         self.authorizer = authorizer
     }
 
-    /// False under the XCTest host or `--ui-testing` (tests must never touch the real Keychain).
+    /// False under the XCTest host or `--ui-testing` (tests must never touch the real Keychain). (SEC-S1) Test mode
+    /// exists only in the Dev build: the Release app keeps its Keychain whatever it is launched with.
     public static var isAllowed: Bool {
-        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
-            && !ProcessInfo.processInfo.arguments.contains("--ui-testing")
+        let info = ProcessInfo.processInfo
+        let underTest = info.environment["XCTestConfigurationFilePath"] != nil || info.arguments.contains("--ui-testing")
+        return !(underTest && isDevBuild)
+    }
+
+    /// Mirrors `AereBuildIdentity.isDev` (AgentKit can't see it): the Info.plist's `AereBuildFlavor`, else anything
+    /// but the Release bundle id counts as Dev.
+    private static var isDevBuild: Bool {
+        let bundle = Bundle.main
+        switch (bundle.infoDictionary?["AereBuildFlavor"] as? String)?.lowercased() {
+        case "dev": return true
+        case "release": return false
+        default: return bundle.bundleIdentifier != "com.sanskarthapa.Aere-Browser"
+        }
     }
 
     public func service(for profileID: UUID) -> String { servicePrefix + profileID.uuidString.lowercased() }

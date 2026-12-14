@@ -35,6 +35,47 @@ final class AppIdentityE2ETests: AereE2ETestCase {
         }
     }
 
+    /// (SEC-S1, SEC-W7) Test mode only exists in the Dev build: a Release identity ignores `--ui-testing`, the XCTest
+    /// host variable and the storage id, so its data stays in Application Support. The Dev build's
+    /// `/tmp/aere-uitest-<id>` folder is 0700, a wider one of ours is narrowed, and a link is refused.
+    func testTestModeSwitchesOnlyCountInTheDevBuild() throws {
+        let release = AereBuildIdentity(flavor: .release, bundleIdentifier: AereBuildIdentity.releaseBundleIdentifier)
+        let shipped = AereLaunchOptions.parse(arguments: ["--ui-testing", "--ui-testing-storage-id=sec-s1-release"],
+                                              environment: ["XCTestConfigurationFilePath": "/x"],
+                                              createDirectories: false, identity: release)
+        XCTAssertFalse(shipped.isXCTestHost)
+        XCTAssertFalse(shipped.isUITesting)
+        XCTAssertFalse(shipped.explicitStorageID)
+        XCTAssertNotEqual(shipped.storageID, "sec-s1-release")
+        XCTAssertFalse(shipped.isolatedStorageRoot.path.hasPrefix("/tmp/"), shipped.isolatedStorageRoot.path)
+
+        XCTAssertTrue(AereBuildIdentity.current.isDev)
+        XCTAssertTrue(AereBuildIdentity.isXCTestHostProcess, "The E2E host is the Dev build under XCTest")
+        XCTAssertTrue(AereBuildIdentity.isTestProcess)
+
+        let id = "sec-s1-\(UUID().uuidString.prefix(8))"
+        let dev = AereLaunchOptions.parse(arguments: ["--ui-testing", "--ui-testing-storage-id=\(id)"], environment: [:],
+                                          createDirectories: true, identity: AereBuildIdentity.current)
+        defer { try? FileManager.default.removeItem(at: dev.isolatedStorageRoot) }
+        XCTAssertTrue(dev.isUITesting)
+        XCTAssertTrue(dev.explicitStorageID)
+        XCTAssertEqual(dev.isolatedStorageRoot.path, "/tmp/aere-uitest-\(id)")
+        func mode(_ url: URL) throws -> Int {
+            try XCTUnwrap(FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? NSNumber).intValue
+        }
+        XCTAssertEqual(try mode(dev.isolatedStorageRoot), 0o700)
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dev.isolatedStorageRoot.path)
+        XCTAssertTrue(AereLaunchOptions.claimTestStorageRoot(dev.isolatedStorageRoot))
+        XCTAssertEqual(try mode(dev.isolatedStorageRoot), 0o700, "A wider folder of ours is narrowed")
+
+        let link = URL(fileURLWithPath: "/tmp/aere-uitest-\(id)-link", isDirectory: true)
+        try? FileManager.default.removeItem(at: link)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: dev.isolatedStorageRoot)
+        defer { try? FileManager.default.removeItem(at: link) }
+        XCTAssertFalse(AereLaunchOptions.claimTestStorageRoot(link), "A link is never used as the test folder")
+    }
+
     /// The test harness's failure evidence (tools/e2e.sh exports it after a failed run): a PNG of each visible app
     /// window and a view tree that names the main window, its frame and the web view's address.
     func testFailureEvidenceHasAWindowPictureAndViewTree() async throws {

@@ -109,7 +109,7 @@ final class MiniplayerPanel: NSPanel {
     var scrubBar: MiniplayerScrubBarView { cardView.hudContainer.scrubBar }
 
     init(isTesting: Bool = AereLaunchOptions.current.isXCTestHost
-        || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil)
+        || AereBuildIdentity.isXCTestHostProcess)
     {
         self.isTesting = isTesting
         let initialViewport = Self.viewportSize(forWidth: Self.defaultViewportWidth, aspectRatio: 16.0 / 9.0)

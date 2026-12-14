@@ -200,7 +200,7 @@ final class AgentsActiveSessionsSection: AgentsSectionView {
     /// a panel without one.
     private func chooseFolder(for session: AgentSessionID, completion: @escaping @MainActor (URL?) -> Void) {
         if let hook = AgentSettingsHooks.chooseUploadFolder { return completion(hook(session)) }
-        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        if AereBuildIdentity.isXCTestHostProcess
             || AereLaunchOptions.current.isNonIntrusiveTesting { return completion(nil) }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true

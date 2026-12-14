@@ -138,8 +138,7 @@ final class AgentConnector: AgentConnecting {
     /// session's storage, and no Claude CLI.
     static func makeDefault() -> AgentConnector {
         let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/aere").path
-        let underTest = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-            || CommandLine.arguments.contains("--ui-testing")
+        let underTest = AereBuildIdentity.isTestProcess
         if underTest {
             return AgentConnector(homeProvider: {
                 AereAppController.shared.launchOptions.isolatedStorageRoot.appendingPathComponent("agent-home", isDirectory: true)

@@ -86,7 +86,7 @@ nonisolated enum AgentAdapterInstaller {
     /// Aere's own adapter folder (per build identity: Dev never shares Release's).
     static var root: URL {
         if let rootOverride { return rootOverride }
-        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+        if AereBuildIdentity.isXCTestHostProcess {
             return FileManager.default.temporaryDirectory.appendingPathComponent("aere-test-agent-adapters", isDirectory: true)
         }
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
