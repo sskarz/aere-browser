@@ -74,7 +74,7 @@ enum ProjectMCPTools {
     /// (2026-12-14, coordinator delegation) What the MCP server's `instructions` add for a project chat: its role and
     /// when to hand work to threads. Without it the tools were the only sign of being a coordinator, so an Antigravity
     /// coordinator asked to find events across many stores searched them all itself. It names no tool the session
-    /// isn't offered on its own: "Plans first" can change while connected, so it says what to do either way.
+    /// isn't offered, and doesn't depend on any setting: the coordinator starts threads itself.
     /// Fixed text, nothing the person or a page wrote; nil outside a project.
     static func roleInstructions(for id: AgentSessionID?) -> String? {
         guard let id, let chat = ProjectSpaces.chat(withSession: id), chat.projectSpaceID != nil else { return nil }
@@ -88,8 +88,8 @@ enum ProjectMCPTools {
         + "start_thread, all in the same turn, tell the person what you started, and combine the threads' reports for "
         + "them. Do it yourself when it is one short step or its steps depend on each other in order. At most "
         + "\(ProjectSpaces.maxThreadsForCoordinator) threads at once, finished ones included: with more parts, group "
-        + "them, and give a finished thread its next part with message_thread. Without start_thread (Plans first), "
-        + "propose the same threads with propose_threads. The aere-projects skill has the details."
+        + "them, and give a finished thread its next part with message_thread. Only when the person asks to decide "
+        + "first, propose the same threads with propose_threads instead. The aere-projects skill has the details."
     }
 
     static let threadRole = "You are a thread of an Aere project: another agent (the coordinator) or the person gave "
@@ -150,8 +150,8 @@ enum ProjectMCPTools {
              [], true)
         case "propose_threads":
             ("Propose threads for the person to start: Aere shows a plan card in your chat with Start for each and Start "
-                + "all. Nothing starts until the person presses it. Use it instead of start_thread when the person wants "
-                + "to decide or start_thread isn't offered (Plans first): one thread per independent part of the "
+                + "all. Nothing starts until the person presses it. Use it instead of start_thread only when the person "
+                + "asks to see the plan or decide before anything starts: one thread per independent part of the "
                 + "request; at most \(maxProposals) at once. " + routing,
              ["threads": ["type": "array", "maxItems": maxProposals, "items": [
                  "type": "object",
