@@ -2247,7 +2247,8 @@ final class AgentPaneController {
             case .done: state = "done"
             case .failed(let reason): state = "failed: \(reason)"
             }
-            row.show(summary: "\(AgentAttentionCaption.singleLine(entry.agentName, limit: 30)) · \(state)", history: history,
+            // The line cuts its own tail to the pane's width; the name keeps its words ("…(aere command line)").
+            row.show(summary: "\(AgentAttentionCaption.singleLine(entry.agentName, limit: 60)) · \(state)", history: history,
                      canWatch: entry.tabID != nil)
             rows.append(row)
         }
