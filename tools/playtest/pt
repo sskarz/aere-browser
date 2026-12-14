@@ -180,9 +180,10 @@ cmd_start() {
 
   # Lock, then look again: tools/e2e.sh takes its slot lock and then looks for ours, so whichever of the two comes
   # second always sees the other (no overlap when both start in the same second).
-  while :; do
+  # (pt restart already holds the lock: an E2E run that came meanwhile waits for us.)
+  while [[ -z "${PT_KEEP_LOCK:-}" ]]; do
     (( with_e2e )) || wait_for_e2e "$wait"
-    [[ -n "${PT_KEEP_LOCK:-}" ]] || take_lock "$wait"
+    take_lock "$wait"
     (( with_e2e )) || (( $(live_e2e_runs) == 0 )) && break
     free_lock
   done
@@ -280,6 +281,7 @@ case "$cmd" in
     m="$(session_mode)"
     # The input lock stays held across the relaunch, so an E2E run can't start in between.
     export PT_KEEP_LOCK=1
+    set_lock_pid $$   # alive while the app is down between quit and relaunch
     cmd_stop --keep && if [[ "$m" == test ]]; then cmd_start --keep --test "$@"; else cmd_start --keep "$@"; fi ;;
   status) cmd_status ;;
   shot) cmd_shot "$@" ;;
