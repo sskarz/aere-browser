@@ -1,0 +1,19 @@
+---
+name: playtest
+description: Play-test Aere like a real user on the Mac mini with real clicks, keys, drags and screenshots (tools/playtest/pt), no screen-access prompt. Use before merging any user-facing change.
+---
+
+# Play-test Aere with real input
+
+Full guide: `docs/playtest/real-input.md`. Mac mini only (it moves the real pointer); never on the MacBook Pro.
+
+1. Work in your own /tmp worktree. `tools/playtest/pt perm` must show accessibility, postEvents and screenCapture true.
+2. `tools/playtest/pt build`, then `tools/playtest/pt start` (add `--wait` if another thread is play-testing).
+3. Drive the feature end to end the way a person would: `pt click "<name>"`, `pt key cmd+t`, `pt type "…"`,
+   `pt drag x1 y1 x2 y2`, `pt scroll 0 -600 --at x y`, `pt wait "<name>"`. Use `pt tree --depth 8` and
+   `pt find <query>` to see what is on screen and where.
+4. `pt shot <name>` after each meaningful step and READ every PNG: judge it as a person would (layout, clipping,
+   wrong state). Try the edge cases too (empty, long text, quick repeats, Escape, undo, relaunch with `pt restart`).
+5. Report what you did and saw, with the screenshots that show it. Anything that needs a trackpad gesture, camera,
+   mic, Touch ID or a system permission dialog goes on the owner's daily hand-test list instead.
+6. `tools/playtest/pt stop` when done; `tools/playtest/pt clean --dd` when the thread is finished.
