@@ -263,7 +263,9 @@ extension AgentPaneE2ETests {
         let mcp = try projectMCP(coordinator)
         let started = await projectCall(mcp, "start_thread", ["agent": "claude", "task": "Tidy the CSS"])
         XCTAssertFalse(started.isError, started.text)
-        _ = await waitUntil(timeout: 8) { (ProjectSpaces.threads(in: space.id).first?.phase == .ready) && self.cards(coordinator).count == 1 }
+        _ = await waitUntil(timeout: 8) { (ProjectSpaces.threads(in: space.id).first?.phase == .ready) && self.cards(coordinator).count == 2 }
+        // (Coordinator inbox) Started chip, then the ended-without-report card (its turn ended with no report).
+        XCTAssertEqual(cards(coordinator).count, 2)
         let thread = try XCTUnwrap(ProjectSpaces.threads(in: space.id).first)
         let coordinatorKey = coordinator.projectKey
         let threadKey = thread.projectKey
@@ -287,7 +289,7 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(back.agentSessionID, coordinator.agentSessionID, "reopened, not a new session")
         XCTAssertTrue(rig.launcher.clients.last?.loaded.contains(try XCTUnwrap(coordinator.agentSessionID)) ?? false)
         XCTAssertEqual(back.entries.map(\.kind), shownBefore, "the same transcript, cards included")
-        XCTAssertEqual(cards(back).count, 1)
+        XCTAssertEqual(cards(back).count, 2)
 
         // The thread sleeps in the panel (Idle); its row reopens it with its number.
         controller.refreshProjectDesk()

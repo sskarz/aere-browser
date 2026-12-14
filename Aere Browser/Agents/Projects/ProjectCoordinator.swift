@@ -631,7 +631,7 @@ enum ProjectCoordinator {
         // (Coordinator inbox) Never dropped: kept until the coordinator chat is there.
         ProjectInbox.post(AgentPaneCard(kind: .threadStarted(thread: thread.projectKey, label: ProjectSpaces.threadID(of: thread) ?? "",
                                                              agent: thread.choice.kind, title: title)), in: project)
-        ProjectInbox.noteAway(project, "\(threadLabel(thread)) started")
+        ProjectInbox.noteAway(project, "\(ProjectSpaces.threadID(of: thread).map { "\($0) · " } ?? "")\(title) started")
     }
 
     /// A thread reported: a report card in the coordinator chat, and a short note for the coordinator agent.
