@@ -19,6 +19,7 @@ import XCTest
 /// no purchases or downloads, two loads per site, network trouble or bot checks skip that site with a reason.
 @MainActor
 final class RealAdblockE2ETests: AereE2ETestCase {
+    // (Test speed) Fixed sleeps kept: opt-in real-site runs wait for real pages' late loads (docs/features/test-sleeps.md).
     override func setUpWithError() throws {
         try super.setUpWithError()
         try XCTSkipUnless(ProcessInfo.processInfo.environment["AERE_REAL_ADBLOCK"] == "1",

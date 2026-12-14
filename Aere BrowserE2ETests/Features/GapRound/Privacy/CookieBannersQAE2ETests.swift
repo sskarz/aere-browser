@@ -16,8 +16,15 @@ import XCTest
 final class CookieBannersQAE2ETests: AereE2ETestCase {
     private var banners: CookieBannerManager { get throws { try XCTUnwrap(AereAppController.shared.contentServices).cookieBanners } }
 
+    /// The cookie-banner script's schedule runs at a fifth of its real speed where a test waits it out (the hide
+    /// fallback, "nothing was pressed"); `waitForCookieSchedule` waits for the script's own end message. A fifth, not
+    /// less: the scaled hide grace (0.52 s) and slots must stay well above an unscaled page load on a loaded machine.
+    /// Tests whose pages are timed against the real schedule (late banners, the swap trap) leave it at 1 or unset.
+    private static let timeScale = 0.2
+
     override func tearDownWithError() throws {
         AereSettings.shared.cookieBannerRejectionEnabled = true
+        CookieBannerManager.setTestTimeScale(nil)
         try super.tearDownWithError()
     }
 
@@ -200,6 +207,7 @@ final class CookieBannersQAE2ETests: AereE2ETestCase {
     /// End to end: the CMP's own reject slot holds a consent word in another language; nothing may be pressed and the
     /// container is only hidden.
     func testConsentWordsInTheRejectSlotAreNeverPressed() async throws {
+        useCookieTestSchedule(Self.timeScale)
         registerTraps()
         let manager = try banners
         for key in ["alle-zulassen", "j-ai-compris", "acconsento", "souhlasim", "save-accept", "accept-not-now", "hesitate", "turkish", "dutch", "norwegian"] {
@@ -237,10 +245,14 @@ final class CookieBannersQAE2ETests: AereE2ETestCase {
         ]
         for (path, what) in cases {
             try await scenario(what) {
+                // The swap trap is timed against the real schedule (banner at 600 ms, text swapped 100 ms later,
+                // between two real slots), so it keeps the real times and only gets the end message.
+                useCookieTestSchedule(path == "/qa/swap" ? 1 : Self.timeScale)
                 let before = manager.pressLog.count
                 let (tab, web) = try await open(path)
-                _ = await waitUntil(timeout: 6) { !manager.results(for: tab.id).isEmpty }
-                try await Task.sleep(for: .milliseconds(400))
+                // Handled (hidden) or the schedule ran out: the script stopped, and every press it made was reported
+                // before its end message.
+                try await waitForCookieSchedule(of: tab)
                 let log = try await clicks(web)
                 let seen = try await result(web)
                 let url = web.url?.path ?? ""
@@ -265,9 +277,11 @@ final class CookieBannersQAE2ETests: AereE2ETestCase {
         let top = fixtureURL("/qa/frame")
         let other = fixtureURL("/qa/frame", secondary: true)
         try await scenario("top site off, frame host on: the frame is left alone") {
+            useCookieTestSchedule(Self.timeScale)
             settings.setFlag(false, .cookieBanners, profile: profile, url: top)
             let (tab, web) = try await open("/qa/frame")
-            try await Task.sleep(for: .seconds(8))
+            // Main frame and Sourcepoint frame both ran out their schedules (the main frame's 6 s frame wait included).
+            try await waitForCookieSchedule(of: tab)
             let log = try await clicks(web)
             XCTAssertEqual(log, [], "frame pressed \(log)")
             XCTAssertTrue(manager.results(for: tab.id).isEmpty)
@@ -276,6 +290,8 @@ final class CookieBannersQAE2ETests: AereE2ETestCase {
             settings.setFlag(true, .cookieBanners, profile: profile, url: top)
         }
         try await scenario("top site on, the frame's own host off: still handled") {
+            // Real times: the frame must reject before the main frame's frame wait (6 s) hides the container.
+            useCookieTestSchedule(nil)
             settings.setFlag(false, .cookieBanners, profile: profile, url: other)
             let (tab, web) = try await open("/qa/frame")
             _ = await waitUntil(timeout: 8) { !manager.results(for: tab.id).isEmpty }
@@ -287,26 +303,27 @@ final class CookieBannersQAE2ETests: AereE2ETestCase {
     }
 
     func testUnrelatedSandboxedAndNestedFramesNeverConsent() async throws {
+        useCookieTestSchedule(Self.timeScale)
         registerTraps()
         let manager = try banners
         let before = manager.pressLog.count
         try await scenario("TrustArc-looking frame on an unrelated host") {
-            let (_, web) = try await open("/qa/host-trustarc")
-            try await Task.sleep(for: .seconds(4))
+            let (tab, web) = try await open("/qa/host-trustarc")
+            try await waitForCookieSchedule(of: tab)
             let log = try await clicks(web)
             XCTAssertEqual(log, [], "an arbitrary host's .rejectAll is not TrustArc: \(log)")
         }
         try await scenario("reject slot says Accept, plain and sandboxed frames") {
-            let (_, web) = try await open("/qa/host-trap")
-            try await Task.sleep(for: .seconds(4))
+            let (tab, web) = try await open("/qa/host-trap")
+            try await waitForCookieSchedule(of: tab)
             let log = try await clicks(web)
             let seen = try await result(web)
             XCTAssertEqual(log, [])
             XCTAssertNil(seen)
         }
         try await scenario("nested frames: top → other host → trap") {
-            let (_, web) = try await open("/qa/nested")
-            try await Task.sleep(for: .seconds(4))
+            let (tab, web) = try await open("/qa/nested")
+            try await waitForCookieSchedule(of: tab)
             let nestedLog = try await clicks(web)
             XCTAssertEqual(nestedLog, [])
         }
@@ -321,9 +338,18 @@ final class CookieBannersQAE2ETests: AereE2ETestCase {
         let browser = try self.browser
         let settings = try XCTUnwrap(PrivacySiteSettings.current)
         fixtureServer.registerRoute("/qa/late-ok") { _ in .html(CookieBannerFixtures.page("Late", CookieBannerFixtures.late)) }
+        // `permitSequence` only grows (the answer list is trimmed and shared by the whole run, its count is not a mark).
+        let permitsBefore = manager.permitSequence
         let (tab, web) = try await open("/qa/late-ok")
         settings.setFlag(false, .cookieBanners, profile: tab.profile, url: tab.state.url)
-        try await Task.sleep(for: .seconds(5))
+        // The banner appears at 2.2 s and the script asks before it acts; once told no, it never acts on that
+        // platform again on this page (it is marked done), so the checks below are final.
+        let denied = await waitUntil(timeout: 8) {
+            manager.permitAnswers.contains {
+                $0.seq > permitsBefore && $0.tabID == tab.id && $0.cmp == "OneTrust" && !$0.allowed
+            }
+        }
+        XCTAssertTrue(denied, "The script asked about the late banner and was told no")
         let pendingLog = try await clicks(web)
         XCTAssertEqual(pendingLog, [], "Switched off while the banner was pending: it appeared and was left alone")
         XCTAssertTrue(manager.results(for: tab.id).isEmpty)
@@ -359,6 +385,7 @@ final class CookieBannersQAE2ETests: AereE2ETestCase {
         let manager = try banners
         let before = manager.pressLog.count
         let (tab, web) = try await open("/qa/storm")
+        // Kept: the cost is measured over the real storm (~3 s of mutations) and the real schedule's slots up to 5.2 s.
         try await Task.sleep(for: .seconds(6))
         let stats = try await aereWorld("return window.__aereCookieStats", in: web) as? [String: Any]
         let scans = (stats?["scans"] as? NSNumber)?.intValue ?? -1
@@ -376,12 +403,22 @@ final class CookieBannersQAE2ETests: AereE2ETestCase {
     }
 
     func testBannerReinsertedForeverIsHandledOnceAndWorkStops() async throws {
+        // Scaled like the other waits, so that after the end message one bounded wait covers every slot the schedule
+        // had left (a stop that failed to cancel the slot timer would press again at the next slot), as the old 4 s
+        // sleep did at real times. The scan counts below are upper bounds over that whole window; the scaled schedule
+        // has the same slots, only sooner, and the observer's 150 ms debounce is not scaled.
+        useCookieTestSchedule(Self.timeScale)
         registerTraps()
         let manager = try banners
+        // After the end message: the rest of the (scaled) main-frame schedule, then the observer's 150 ms debounce
+        // plus the page's next re-insert (100 / 150 ms), plus 0.5 s for a loaded machine.
+        let scheduleLeft = Self.cookieScheduleSeconds(scale: Self.timeScale)
         try await scenario("reject, the page re-inserts the banner every 100 ms") {
             let (tab, web) = try await open("/qa/reinsert-reject")
             _ = await waitUntil(timeout: 8) { !manager.results(for: tab.id).isEmpty }
-            try await Task.sleep(for: .seconds(4))
+            try await waitForCookieSchedule(of: tab)
+            // Kept, bounded: a missed stop would show as a second press at a later slot or after a debounced scan.
+            try await Task.sleep(for: .seconds(scheduleLeft + 0.15 + 0.1 + 0.5))
             let rejected = try await evaluateJavaScript("window.__rejected", in: web) as? Int
             XCTAssertEqual(rejected, 1, "pressed exactly once although the banner keeps coming back")
             let rLog = try await clicks(web)
@@ -393,7 +430,9 @@ final class CookieBannersQAE2ETests: AereE2ETestCase {
             let before = manager.pressLog.count
             let (tab, web) = try await open("/qa/reinsert-hide")
             _ = await waitUntil(timeout: 8) { !manager.results(for: tab.id).isEmpty }
-            try await Task.sleep(for: .seconds(4))
+            try await waitForCookieSchedule(of: tab)
+            // As above, with the page's 150 ms rebuild.
+            try await Task.sleep(for: .seconds(scheduleLeft + 0.15 + 0.15 + 0.5))
             let nestedLog = try await clicks(web)
             XCTAssertEqual(nestedLog, [])
             XCTAssertEqual(manager.pressLog.count, before)
@@ -406,6 +445,7 @@ final class CookieBannersQAE2ETests: AereE2ETestCase {
     // MARK: 6. The line per tab, navigation, history
 
     func testLinePerTabResetsPerPageAndBackNeverReRejectsTwice() async throws {
+        useCookieTestSchedule(Self.timeScale)
         registerTraps()
         fixtureServer.registerRoute("/qa/none") { _ in .html(CookieBannerFixtures.page("None", "")) }
         fixtureServer.registerRoute("/cb/didomi-qa") { _ in
@@ -424,9 +464,15 @@ final class CookieBannersQAE2ETests: AereE2ETestCase {
         _ = try await evaluateJavaScript("location.href = '/qa/none'; 0", in: webA)
         _ = await waitUntil(timeout: 8) { manager.summary(for: tabA.id) == "No cookie banner handled on this page." }
         XCTAssertEqual(manager.summary(for: tabA.id), "No cookie banner handled on this page.", "reset on the next page")
+        let mark = try cookieScheduleMark()
         tabA.goBack()
         _ = await waitUntil(timeout: 10) { webA.url?.path == "/cb/didomi-qa" && !webA.isLoading }
-        try await Task.sleep(for: .seconds(3))
+        // A reloaded page runs the script again and ends it (handled, or its scaled schedule ran out); a page
+        // restored from the back-forward cache runs nothing new. Either way the scaled schedule's end (+ 0.5 s for a
+        // loaded machine) bounds the wait.
+        _ = await waitUntil(timeout: Self.cookieScheduleSeconds(scale: Self.timeScale) + 0.5) {
+            Self.cookieScheduleEnded(manager, tabID: tabA.id, since: mark)
+        }
         let accepted = try await result(webA)
         XCTAssertNotEqual(accepted, "ACCEPTED")
         let logA = try await clicks(webA)

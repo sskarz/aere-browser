@@ -16,6 +16,7 @@ import XCTest
 /// network trouble or bot checks skip that site with a reason. Pop-up blocking needs no real site (fixture tests).
 @MainActor
 final class RealPrivacyReportE2ETests: AereE2ETestCase {
+    // (Test speed) Fixed sleeps kept: opt-in real-site runs wait for real pages' late loads (docs/features/test-sleeps.md).
     override func setUpWithError() throws {
         try super.setUpWithError()
         let environment = ProcessInfo.processInfo.environment

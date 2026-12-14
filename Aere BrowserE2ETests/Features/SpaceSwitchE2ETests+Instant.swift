@@ -108,7 +108,7 @@ extension SpaceSwitchE2ETests {
         let colorA = tabs[0][0]
         _ = colorA
 
-        // (a) Loaded, hidden ~1 s.
+        // (a) Loaded, hidden ~1 s. (Kept, like the waits below: how long the page was hidden is the state measured.)
         try await Task.sleep(for: .seconds(1))
         report("loaded-hidden-1s", try await timeSwitch(tab: target) { browser.switchToSpace(spaces[1].id) })
 

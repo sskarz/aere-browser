@@ -15,6 +15,7 @@ import XCTest
 /// (`ReadmeClipRecorder`), so nothing appears on the desktop.
 @MainActor
 final class ReadmeMediaE2ETests: AereE2ETestCase {
+    // (Test speed) Fixed sleeps kept: opt-in recording, the pauses are the clips' pacing.
     private var window: NSWindow!
     private var bwc: BrowserWindowController!
     private var rec: ReadmeClipRecorder!

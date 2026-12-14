@@ -23,6 +23,15 @@ extension PerformanceE2ETests {
         SpaceWarming.enabledUnderTests = false
     }
 
+    /// How long a "nothing more sleeps" check waits after the moment a glanced tab could first be due: the glance
+    /// rule's hidden time, its timer's tolerance (`BackgroundTabBudget.scheduleGlanceTimer`: 10 %, 0.05…2 s) and 0.5 s
+    /// for the page's `checkCanSleep` answer. 0.5 s, not less: a kept tab leaves no record (only a slept one does), so
+    /// there is no signal that the answer came, and on a loaded machine it takes longer than 0.2 s.
+    private var glanceQuietSeconds: TimeInterval {
+        let hidden = BackgroundTabBudget.shared.configuration.glanceHiddenSeconds
+        return hidden + min(2, max(0.05, hidden * 0.1)) + 0.5
+    }
+
     private func loadedBackgroundTabs(_ workspace: Workspace) -> [SidebarItem] {
         let shown = workspace.selectedItemIDs
         return workspace.items.values.filter { $0.kind == .tab && $0.tab?.isLoaded == true && !shown.contains($0.id) }
@@ -67,6 +76,7 @@ extension PerformanceE2ETests {
         XCTAssertTrue(sleeps.allSatisfy { $0.reason == .budget })
         // Idle: no further checks, no sleeps, nothing woken.
         let checks = BackgroundTabBudget.shared.budgetChecks
+        // Kept: "nothing polls while idle" is the behaviour under test, over a real interval.
         try await Task.sleep(for: .seconds(2))
         XCTAssertEqual(BackgroundTabBudget.shared.budgetChecks, checks, "No polling timer")
         XCTAssertEqual(BackgroundTabBudget.shared.sleeps.count, 4)
@@ -79,12 +89,14 @@ extension PerformanceE2ETests {
         idleSession([])
         XCTAssertEqual(AereLaunchOptions.current.backgroundTabs, .off)
         var tabs = try await openPages((0..<6).map { "D\($0)" })
+        // Kept: the budget's own check delay (`Configuration.off.delay`, 1.5 s) is the wait.
         try await Task.sleep(for: .seconds(1.5))
         XCTAssertTrue(tabs.allSatisfy(\.isLoaded), "Nothing sleeps unasked")
         XCTAssertEqual(BackgroundTabBudget.shared.budgetChecks, 0)
         idleSession(["--background-tab-budget=0", "--glance-hibernate-seconds=0"])
         XCTAssertFalse(BackgroundTabBudget.shared.configuration.isActive)
         tabs = try await openPages((0..<6).map { "Z\($0)" })
+        // Kept: as above.
         try await Task.sleep(for: .seconds(1.5))
         XCTAssertTrue(tabs.allSatisfy(\.isLoaded))
         XCTAssertEqual(BackgroundTabBudget.shared.budgetChecks, 0)
@@ -137,6 +149,7 @@ extension PerformanceE2ETests {
         var tabs: [WebKitTab] = []
         for n in 0..<6 {
             tabs.append(try XCTUnwrap(browser.openTab(url: fixtureURL("/page-a?title=Back\(n)"), inBackground: true) as? WebKitTab))
+            // Kept: staggered openings are the scenario.
             try await Task.sleep(for: .milliseconds(20))
         }
         let settled = await waitUntil(timeout: 20) { tabs.filter(\.isLoaded).count == 2 && tabs.allSatisfy { !$0.state.isLoading } }
@@ -156,11 +169,13 @@ extension PerformanceE2ETests {
         let typed = try await openWK(fixtureURL("/form"))
         try await setInputValue("#name-input", "typed by the user", in: typed)
         let watched = try await openWK(fixtureURL("/page-a?title=Watched"))
-        try await Task.sleep(for: .seconds(2.2))
+        // Kept, as the scenario: shown longer than the visible threshold (`--glance-visible-seconds=1.5`) + 0.5 s.
+        try await Task.sleep(for: .seconds(2))
         let front = try await openWK(fixtureURL("/page-a?title=Front"))
         let slept = await waitUntil(timeout: 10) { !glanced.isLoaded }
         XCTAssertTrue(slept, "Shown briefly, then hidden 1.5 s: asleep")
-        try await Task.sleep(for: .seconds(4))
+        // Watched was hidden when Front opened, before `slept`: had the glance rule taken it, it would be asleep by now.
+        try await Task.sleep(for: .seconds(glanceQuietSeconds))
         XCTAssertTrue(watched.isLoaded, "Watched for 2 s (more than 1.5 s): not a glance")
         XCTAssertTrue(typed.isLoaded, "Typed text keeps the page loaded")
         XCTAssertTrue(front.isLoaded)
@@ -168,6 +183,7 @@ extension PerformanceE2ETests {
         XCTAssertEqual(BackgroundTabBudget.shared.sleeps.map(\.reason), [.glance])
         // The busy tab was asked once and is not asked again at once; nothing else is scheduled.
         let fires = BackgroundTabBudget.shared.glanceFires
+        // Kept: "no idle wakeups" is the behaviour under test, over a real interval.
         try await Task.sleep(for: .seconds(2))
         XCTAssertEqual(BackgroundTabBudget.shared.glanceFires, fires, "No idle wakeups")
         // A glanced tab wakes like any other.
@@ -214,6 +230,7 @@ extension PerformanceE2ETests {
         let front = try await openWK(fixtureURL("/page-a?title=Front"))
         let plainGone = await waitUntil(timeout: 15) { plain.allSatisfy { !$0.isLoaded } }
         XCTAssertTrue(plainGone, "Plain tabs sleep")
+        // Kept: the budget asks the remaining candidates one after another (no signal for "done asking").
         try await Task.sleep(for: .seconds(1))
         for tab in [dialog, password, audio, form, download, front] {
             XCTAssertTrue(tab.isLoaded, "\(tab.state.title) stays loaded")
@@ -222,6 +239,7 @@ extension PerformanceE2ETests {
         // The idle sweep keeps typed text and a running download as well.
         for tab in [form, download] { try XCTUnwrap(workspace.items[tab.id]).lastActiveAt = Date(timeIntervalSinceNow: -86_400) }
         workspace.hibernationSweep(now: Date())
+        // Kept: the sweep asks the pages asynchronously and reports nothing when they refuse.
         try await Task.sleep(for: .seconds(1))
         XCTAssertTrue(form.isLoaded, "Typed text survives the 30-minute sweep")
         XCTAssertTrue(download.isLoaded, "A running download survives the 30-minute sweep")
@@ -261,7 +279,9 @@ extension PerformanceE2ETests {
         XCTAssertTrue(settled, "The budget of 1 leaves the newest other tab: \(others.map(\.isLoaded))")
         XCTAssertTrue(panes.allSatisfy(\.isLoaded), "Both panes stay loaded")
         XCTAssertTrue(others[2].isLoaded)
-        try await Task.sleep(for: .seconds(1))
+        // The budget's check delay (`--background-tab-delay-seconds=0.3`) + 0.5 s: a later check would have run and
+        // had its answer (a kept tab leaves no record to wait for; 0.5 s covers a slow answer on a loaded machine).
+        try await Task.sleep(for: .seconds(BackgroundTabBudget.shared.configuration.delay + 0.5))
         XCTAssertTrue(panes.allSatisfy(\.isLoaded))
     }
 
@@ -290,7 +310,8 @@ extension PerformanceE2ETests {
         // Space 3 (two away) is the only evictable background tab; the glance rule (1 s) would take the warm ones too.
         let evicted = await waitUntil(timeout: 10) { !tabs[3].isLoaded }
         XCTAssertTrue(evicted, "Two Spaces away: evictable")
-        try await Task.sleep(for: .seconds(3.5))
+        // The neighbours were hidden by the switch above, before `evicted`: the glance rule (1 s) would have taken them.
+        try await Task.sleep(for: .seconds(glanceQuietSeconds))
         XCTAssertTrue(tabs[0].isLoaded && tabs[2].isLoaded, "Warm neighbours are never evicted")
         let tokenBefore = try await loadToken(of: tabs[2])
         let start = DispatchTime.now().uptimeNanoseconds
@@ -356,7 +377,11 @@ extension PerformanceE2ETests {
             try await Task.sleep(for: .milliseconds(100))
         }
         let checksDuring = BackgroundTabBudget.shared.budgetChecks
-        try await Task.sleep(for: .seconds(1.5))
+        // The one debounced check after the switching (0.4 s after the last), then 0.5 s for anything it would sleep
+        // (no record when nothing sleeps; 0.5 s covers a slow answer on a loaded machine).
+        let checked = await waitUntil(timeout: 5) { BackgroundTabBudget.shared.budgetChecks > checksDuring }
+        XCTAssertTrue(checked, "The budget is checked once the switching stops")
+        try await Task.sleep(for: .milliseconds(500))
         XCTAssertEqual(BackgroundTabBudget.shared.sleeps.count, sleeps, "Nothing sleeps while the tabs fit the budget")
         XCTAssertTrue(kept.allSatisfy(\.isLoaded))
         XCTAssertLessThanOrEqual(BackgroundTabBudget.shared.budgetChecks - checksDuring, 1, "One debounced check after the switching, not one per switch")
@@ -384,7 +409,8 @@ extension PerformanceE2ETests {
         _ = try await openWK(fixtureURL("/page-a?title=Front"))
         let glanced = await waitUntil(timeout: 10) { !shownOnce.isLoaded }
         XCTAssertTrue(glanced, "Shown once, then hidden: the glance rule applies")
-        try await Task.sleep(for: .seconds(3.5))
+        // The never-shown tab was hidden (loaded in the background) before ShownOnce: it would have been due first.
+        try await Task.sleep(for: .seconds(glanceQuietSeconds))
         XCTAssertTrue(background.isLoaded, "Never shown: the preload is kept")
         XCTAssertEqual(BackgroundTabBudget.shared.sleeps.map(\.itemID), [shownOnce.id])
 
@@ -430,10 +456,12 @@ extension PerformanceE2ETests {
         let second = try await openWK(fixtureURL("/page-a?title=Second"))
         _ = try await openWK(fixtureURL("/page-a?title=Front2"))
         // Budget 1, background tabs Hung (stopped) and Second: the oldest (Hung) is asked and does not answer.
+        // Kept: no signal says the question is in flight.
         try await Task.sleep(for: .seconds(1))
         BackgroundTabBudget.shared.configuration = .off
         kill(pid, SIGCONT)
         stopped.removeAll()
+        // Kept: the resumed process's late answer has no signal of its own.
         try await Task.sleep(for: .seconds(2))
         XCTAssertTrue(hung.isLoaded, "A late answer after the rules went off does not sleep the tab")
         XCTAssertTrue(second.isLoaded)
