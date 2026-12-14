@@ -90,7 +90,9 @@ final class FolderNamingE2ETests: AereE2ETestCase {
         // The field loses focus (a click on the page, the toolbar, another row): what was typed is kept.
         window.makeFirstResponder(nil)
         XCTAssertEqual(folder.title, "Reading")
-        XCTAssertNil(renameField(in: window))
+        // The box goes a turn later (it isn't torn down inside its own end-of-editing callback).
+        let gone = await waitUntil { self.renameField(in: window) == nil }
+        XCTAssertTrue(gone)
     }
 
     func testNewFolderInsideACollapsedFolderShowsTheRowToName() async throws {
