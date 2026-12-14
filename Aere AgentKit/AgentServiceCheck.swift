@@ -238,7 +238,7 @@ nonisolated public enum AgentServiceCheck {
                 return .problem("Aere sends a key only over https or to this Mac. Use an https address, or leave the key out.")
             }
             guard !key.contains("\0"), key.unicodeScalars.allSatisfy({ $0.isASCII && $0.value > 32 && $0.value < 127 }) else {
-                return .problem("A key uses only plain letters and digits.")
+                return .problem("That key has spaces or characters a key can't have. Paste it again.")
             }
         }
         var base = url.absoluteString

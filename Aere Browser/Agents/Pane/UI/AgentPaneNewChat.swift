@@ -25,19 +25,38 @@ import Foundation
 import SwiftUI
 
 /// Agents that just failed to start because they weren't signed in. The failed chat's agent menu leaves them out
-/// (signing in happens in Settings). (PR 2 review) Kept in memory only, and forgotten whenever the agents are looked
-/// for again (the pane opens, New Chat) or Settings ▸ AI Agents opens, so an agent is never hidden for good.
+/// (signing in happens in Settings). (PR 2 review) Kept in memory only, and forgotten when Settings ▸ AI Agents opens
+/// (`offerAgain`), so an agent is never hidden for good. (Nightly review) Not when the pane looks for agents again (New
+/// Chat, the pane opening): a signed-out agent used last would start, and fail, again every time.
+/// Settings ▸ AI Agents shows each of them as signed out, with "Sign in…" (`signedOutInSettings`), until a chat with it
+/// starts or the person presses Sign in.
 @MainActor
 enum AgentPaneSignInMemory {
     private static var kinds: Set<AgentPaneAgentKind> = []
+    private static var settingsKinds: Set<AgentPaneAgentKind> = []
 
     static func load() -> Set<AgentPaneAgentKind> { kinds }
 
+    /// (Nightly review) The agents whose Settings row says "Signed out" with a Sign in button.
+    static var signedOutInSettings: Set<AgentPaneAgentKind> { settingsKinds }
+
     static func set(_ kind: AgentPaneAgentKind, needsSignIn: Bool) {
-        if needsSignIn { kinds.insert(kind) } else { kinds.remove(kind) }
+        if needsSignIn {
+            kinds.insert(kind)
+            settingsKinds.insert(kind)
+        } else {
+            kinds.remove(kind)
+            settingsKinds.remove(kind)
+        }
     }
 
-    static func clear() { kinds = [] }
+    /// Settings ▸ AI Agents opened: the agent menu offers every agent again (Settings still shows who is signed out).
+    static func offerAgain() { kinds = [] }
+
+    static func clear() {
+        kinds = []
+        settingsKinds = []
+    }
 }
 
 /// The agent whose chat started last (any agent; the last chat itself is only kept for agents that can reopen it).

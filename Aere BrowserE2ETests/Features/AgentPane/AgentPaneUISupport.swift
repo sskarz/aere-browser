@@ -398,9 +398,12 @@ final class FakePaneLauncher: AgentPaneLaunching {
 
     /// (Project Spaces, step 1) The working folder each client was made with (nil: none).
     private(set) var folders: [URL?] = []
+    /// (Nightly security review) The profile each client was made for (its saved keys come only from there).
+    private(set) var profiles: [UUID?] = []
 
-    func makeClient(for kind: AgentPaneAgentKind, model: String?, projectFolder: URL?) throws -> any AgentChatClient {
+    func makeClient(for kind: AgentPaneAgentKind, model: String?, projectFolder: URL?, profileID: UUID?) throws -> any AgentChatClient {
         folders.append(projectFolder)
+        profiles.append(profileID)
         let client = FakePaneChatClient(kind: kind)
         client.chunkDelay = chunkDelay
         if signedOut.contains(kind) { client.startError = .notSignedIn("Not logged in. Run /login.") }

@@ -545,7 +545,8 @@ final class AgentPaneChat {
                 setStartingNote(nil)
                 if let note = AgentWorkbench.notes(for: made) { appendEntry(.notice(text: note, isProblem: false)) }
             }
-            let client = try launcher.makeClient(for: choice.kind, model: model, projectFolder: workplace.workingFolder)
+            let client = try launcher.makeClient(for: choice.kind, model: model, projectFolder: workplace.workingFolder,
+                                                 profileID: profileID)
             attach(client)
             let info = try await client.start()
             guard phase == .starting else { return }
@@ -1609,7 +1610,8 @@ final class AgentPaneChat {
                     throw AgentChatError.launchFailed("Agents are switched off. Turn them on in Settings ▸ Agents.")
                 }
                 let client = try launcher.makeClient(for: self.choice.kind, model: self.model,
-                                                     projectFolder: self.workplace.workingFolder ?? self.keptFolder)
+                                                     projectFolder: self.workplace.workingFolder ?? self.keptFolder,
+                                                     profileID: self.profileID)
                 self.attach(client)
                 let info = try await client.start()
                 guard self.phase == .starting else { return }

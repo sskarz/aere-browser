@@ -253,7 +253,9 @@ The agent is a chip in the composer, not a first step. There is no chooser scree
   agents that are ready show here. Models and modes come from the agent you pick." Items keep
   `aere.agentPane.agent.<kind>`.
 - Not installed, can't chat, or just said it isn't signed in (`AgentPaneSignInMemory`, cleared when Settings ▸ AI
-  Agents loads or a chat with it starts): not listed. Setup lives only in Settings and onboarding.
+  Agents loads or a chat with it starts; not when the pane looks again, so New Chat doesn't retry it): not listed.
+  Setup lives only in Settings and onboarding. (Nightly review) Its Settings row says "Signed out · sign in to use it"
+  with "Sign in…", which opens the agent's own sign-in in Terminal (or says how, for the person's own copy).
 - **No agent ready:** one quiet line, "No agent is ready yet. Add one in Settings ▸ AI Agents."
   (`aere.agentPane.noAgent`), opening Settings ▸ AI Agents (`AgentPaneController.openAgentSettings()`). A project's
   first-run card says the same (`aere.project.noAgent`).

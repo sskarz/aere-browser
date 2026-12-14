@@ -557,7 +557,7 @@ extension AgentSettingsE2ETests {
 
         try await scenario("OpenCode gets the address and its key in its own variable") {
             credentials.targetOverride = harness.target
-            let added = await AgentPaneLauncher.openCodeAdditions(inherited: [:])
+            let added = await AgentPaneLauncher.openCodeAdditions(inherited: [:], profileID: harness.target.id)
             XCTAssertEqual(added[AgentOpenCodeEnvironment.localKeyVariable], AgentServiceCheckFixture.serverKey)
             let config = try XCTUnwrap(added[AgentOpenCodeEnvironment.inlineConfigVariable])
             XCTAssertTrue(config.contains("\"env\":[\"\(AgentOpenCodeEnvironment.localKeyVariable)\"]"), config)
@@ -566,6 +566,33 @@ extension AgentSettingsE2ETests {
             let url = try XCTUnwrap(URL(string: "http://192.0.2.10:8000"))
             XCTAssertEqual(AgentOpenCodeEnvironment.additions(inherited: [:], keys: [:], localModel: url),
                            [AgentOpenCodeEnvironment.inlineConfigVariable: "{\"providers\":{\"ollama\":{\"settings\":{\"baseURL\":\"http://192.0.2.10:8000/v1\"}}}}"])
+        }
+
+        try await scenario("(nightly review) Change address with the key left empty keeps the saved key") {
+            try choose("aere.settings.agents.keys.change.local", inPicker: "aere.settings.agents.keys.menu.local", in: window)
+            let keyField = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.keys.addressKey", in: window) as? NSSecureTextField)
+            XCTAssertEqual(keyField.stringValue, "")
+            XCTAssertEqual(keyField.placeholderString, "Saved key kept (type to replace)")
+            await keysSubmit(window)
+            let kept = await waitUntil(timeout: 5) { !self.keysShown("card", window) }
+            XCTAssertTrue(kept, keysText("cardProblem", window) ?? "")
+            XCTAssertEqual(checks.serverAuthorizations.last, "Bearer \(AgentServiceCheckFixture.serverKey)", "the saved key was sent")
+            let saved = await credentials.store.credential(provider: .localModel, account: "default", profileID: harness.target.id)
+            XCTAssertEqual(saved?.secret, AgentServiceCheckFixture.serverKey)
+            XCTAssertEqual(saved?.metadata["hasKey"], "1")
+            XCTAssertEqual(saved?.metadata["hint"], String(AgentServiceCheckFixture.serverKey.suffix(4)))
+        }
+
+        try await scenario("(nightly security review) a very short key is refused; a short key's hint is never stored") {
+            let outcome = await credentials.addAddressOutcome(checks.keyedServerAddress, label: "other", profileID: harness.target.id,
+                                                              key: "sk-1234")
+            guard case .notSaved(let text) = outcome else { return XCTFail("\(outcome)") }
+            XCTAssertTrue(text.contains("too short"), text)
+            XCTAssertEqual(AgentAccountCatalog.hint(forKey: "sk-1234"), "")
+            XCTAssertEqual(AgentAccountCatalog.hint(forKey: "abcdefghijklmno"), "", "15 characters: no hint")
+            XCTAssertEqual(AgentAccountCatalog.hint(forKey: String(repeating: "a", count: 20) + "wxyz"), "wxyz")
+            let saved = await credentials.store.credential(provider: .localModel, account: "default", profileID: harness.target.id)
+            XCTAssertEqual(saved?.secret, AgentServiceCheckFixture.serverKey, "the refused key replaced nothing")
         }
 
         try await scenario("a key is never sent in the clear to another machine") {

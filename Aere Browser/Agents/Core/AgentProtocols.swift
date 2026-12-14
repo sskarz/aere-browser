@@ -173,8 +173,9 @@ protocol AgentAuditReading: AnyObject {
 nonisolated enum AgentConnectTarget: String, Codable, Sendable, CaseIterable {
     /// `geminiCLI` stays for decoding and for files written before Antigravity replaced it; it is no longer listed.
     /// (Agents redesign PR 1) Cursor is gone. Nothing decodes a target from storage (a Connect key keeps its target as a
-    /// plain string), so a key Aere once wrote into `~/.cursor/mcp.json` stays a harmless, known client: Aere never
-    /// writes, reads or lists Cursor's files again, and that client still meets the consent card like any other.
+    /// plain string). The Connect key Aere once wrote into `~/.cursor/mcp.json` is revoked at every launch
+    /// (`AgentClientTokens.revokeRetiredTargets`), so it no longer works; Aere never writes, reads or lists Cursor's
+    /// files again.
     case claudeCode, codex, geminiCLI, antigravity
 
     /// (Antigravity, beta 21) The agents Settings lists. Gemini CLI is deprecated (Google moved it to Antigravity), so it

@@ -77,7 +77,9 @@ protocol AgentPaneLaunching: AnyObject {
     /// (Agent setup) Opens Terminal with the sign-in of an agent Aere installed. False when there's nothing to open.
     func openSignIn(_ kind: AgentPaneAgentKind) -> Bool
     /// A new, not yet started client for `kind`. Throws `AgentChatError.launchFailed` with a one-line reason.
-    func makeClient(for kind: AgentPaneAgentKind, model: String?, projectFolder: URL?) throws -> any AgentChatClient
+    /// `profileID` is the chat's own profile: saved keys are read from it only (none when it's nil), never from the
+    /// front window's.
+    func makeClient(for kind: AgentPaneAgentKind, model: String?, projectFolder: URL?, profileID: UUID?) throws -> any AgentChatClient
     /// Aere's MCP server entry for a chat whose session is `sessionID`: the embedded `aere` helper with that chat's
     /// key (`AgentPaneSessionKeying.issueKey`) in `AERE_CLIENT_TOKEN`.
     func mcpServer(for sessionID: AgentSessionID) throws -> AgentChatMCPServer

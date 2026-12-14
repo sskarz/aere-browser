@@ -285,7 +285,7 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         }
     }
 
-    func makeClient(for kind: AgentPaneAgentKind, model: String?, projectFolder: URL?) throws -> any AgentChatClient {
+    func makeClient(for kind: AgentPaneAgentKind, model: String?, projectFolder: URL?, profileID: UUID?) throws -> any AgentChatClient {
         if var launch = AgentPaneServices.testLaunchOverride?(kind) {
             if let projectFolder { launch.workingDirectory = projectFolder }
             return track(Self.client(for: launch, projectFolder: nil))
@@ -299,15 +299,16 @@ final class AgentPaneLauncher: AgentPaneLaunching {
             if plan.kind == .opencode {
                 // (OpenCode) The keys and local model saved in Settings, in the variables OpenCode reads itself.
                 let inherited = plan.environment ?? Self.baseEnvironment(loginPath: plan.loginPath)
-                let added = await Self.openCodeAdditions(inherited: inherited)
+                let added = await Self.openCodeAdditions(inherited: inherited, profileID: profileID)
                 if !added.isEmpty { plan.environment = inherited.merging(added) { own, _ in own } }
             }
             var credential: String?
             if let variable = plan.keyVariable {
                 // (No agent takes a key from Aere today: each signs in on its own. Kept for a plan that names one.)
                 let provider = AgentProvider.allCases.first { $0.apiKeyEnvironmentVariable == variable }
-                let (store, profile) = await MainActor.run { (AgentCredentials.shared.store, AgentCredentials.shared.target()?.id) }
-                if let provider, let profile {
+                // (Nightly security review) The chat's own profile, never the front window's.
+                let store = await MainActor.run { AgentCredentials.shared.store }
+                if let provider, let profile = profileID {
                     credential = await store.credential(provider: provider, account: AgentAccountCatalog.defaultAccount, profileID: profile)?.secret
                 }
                 guard let credential, !credential.isEmpty else {
@@ -325,13 +326,14 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         })
     }
 
-    /// (OpenCode) What `AgentOpenCodeEnvironment` adds from the front profile's "Other AI services": a saved key only for
+    /// (OpenCode) What `AgentOpenCodeEnvironment` adds from the chat's profile's "Other AI services" (`profileID`; nothing
+    /// when it's nil: never the front window's profile, which may be another one): a saved key only for
     /// a variable `inherited` (the person's own environment) doesn't set, read from the Keychain only then (reading one
     /// asks the person to confirm; one cancel stops the other reads, so a chat asks at most once), skipping a key that
     /// has expired, and the local model's address when OpenCode wouldn't find it by itself.
-    nonisolated static func openCodeAdditions(inherited: [String: String]) async -> [String: String] {
-        let (store, profile) = await MainActor.run { (AgentCredentials.shared.store, AgentCredentials.shared.target()?.id) }
-        guard let profile else { return [:] }
+    nonisolated static func openCodeAdditions(inherited: [String: String], profileID: UUID?) async -> [String: String] {
+        guard let profile = profileID else { return [:] }
+        let store = await MainActor.run { AgentCredentials.shared.store }
         let accounts = await store.accounts(profileID: profile)
         var keys: [AgentProvider: String] = [:]
         let now = Date()

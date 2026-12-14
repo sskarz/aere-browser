@@ -184,11 +184,6 @@ enum AereAgentRoster {
     /// Tests: take the real launcher's detection as true (it was given a fake PATH).
     @MainActor static var trustsRealLauncherInTests = false
 
-    /// `list` merged with the connector's statuses as last read (no new read).
-    @MainActor static func mergeWithLastStatuses(_ list: [AgentPaneAgentChoice]) -> [AereAgentListing] {
-        merge(choices: list, statuses: AgentServices.shared.connectors == nil ? nil : lastStatuses)
-    }
-
     /// Reads both detections (the chat one only when `choices` isn't given) and merges them. Runs nothing while Agents
     /// are off.
     @MainActor static func load(choices given: [AgentPaneAgentChoice]? = nil) async -> [AereAgentListing] {
