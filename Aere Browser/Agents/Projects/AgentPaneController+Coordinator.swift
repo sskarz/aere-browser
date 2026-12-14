@@ -8,6 +8,7 @@
 //  cards in it. See ProjectCoordinator.swift.
 //
 
+import AereAgentKit
 import AppKit
 import Foundation
 
@@ -130,6 +131,14 @@ extension AgentPaneController {
         let first = menu.addAction("Plans first", "aere.coordinator.mode.plans") { [weak self] in self?.setCoordinatorMode(plansFirst: true) }
         first.state = plans ? .on : .off
         first.toolTip = "The coordinator proposes threads in a plan card; you start them."
+        menu.addItem(.separator())
+        // (Coordinator inbox) Whether the coordinator gets a short note when a thread reports or finishes.
+        let hears = ProjectInbox.coordinatorHears(space)
+        let tell = menu.addAction("Tell it when threads finish", "aere.coordinator.hears") {
+            ProjectInbox.setCoordinatorHears(space, !hears)
+        }
+        tell.state = hears ? .on : .off
+        tell.toolTip = "The coordinator gets a one-line note when a thread reports or finishes (never the whole chat), so it can plan the next step."
         browser.popUpProjectMenu(menu, from: view)
     }
 
@@ -155,8 +164,18 @@ extension AgentPaneController {
         switch card.kind {
         case .threadStarted(let thread, _, _, _):
             openThread(thread)
-        case .report(let thread, _, _):
+        case .report(let thread, _, _), .ended(let thread, _, _, _):
             openThread(thread)
+        case .catchUp:
+            break
+        case .question(let thread, _, let request, _, _):
+            // (Decision cards) A choice or Skip answers it; anything else opens the thread.
+            guard action.hasPrefix("choice.") || action == AgentChatQuestion.skipID else { return openThread(thread) }
+            if !ProjectCoordinator.answerQuestion(thread: thread, requestID: request, optionID: action) {
+                browser?.rootView.pageNotice.show("That question can't be answered from here right now. Its thread is open: answer it there.",
+                                                  kind: .info)
+                openThread(thread)
+            }
         case .permission(let thread, _, let request, _, _, _, _):
             let answer: ProjectCoordinator.Answer? = switch action {
             case "allowOnce": .allowOnce

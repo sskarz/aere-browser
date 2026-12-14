@@ -272,6 +272,7 @@ enum AereProjects {
             ProjectSpaces.controller(of: chat)?.closeChat(chat, ask: false, reselect: false)
         }
         ProjectCoordinator.forget(id)
+        ProjectInbox.forget(id)
         ProjectSpaces.changed()
     }
 

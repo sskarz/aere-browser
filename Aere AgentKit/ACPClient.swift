@@ -59,6 +59,9 @@ public actor ACPClient: AgentChatClient {
     private var nextPermission = 1
     /// Permission requests waiting for the person: our id → (the agent's request id, valid option ids).
     private var permissions: [String: (id: AgentJSON, options: Set<String>)] = [:]
+    /// (Decision cards) A form the agent asked (`elicitation/create`), one question on screen at a time: by the waiting
+    /// question's id, the agent's request id, the form's questions and the answers so far.
+    private var questionRuns: [String: (id: AgentJSON, fields: [AgentChatQuestionForms.Field], answers: [[String]?])] = [:]
     private var toolCalls: [String: AgentChatToolCall] = [:]
     /// (Chat redesign) The session's settings as last reported (ACP config options, or the older models / modes).
     private var configOptions: [AgentChatConfigOption] = []
@@ -104,7 +107,9 @@ public actor ACPClient: AgentChatClient {
                 await self.handle(message)
             }
         }
-        var capabilities: [String: Any] = ["terminal": false]
+        // (Decision cards) Aere shows form elicitations (an agent's own questions, e.g. Claude Code's AskUserQuestion) as
+        // cards; URL elicitations aren't offered.
+        var capabilities: [String: Any] = ["terminal": false, "elicitation": ["form": [String: Any]()]]
         if sandbox != nil { capabilities["fs"] = ["readTextFile": true, "writeTextFile": true] }
         let params: [String: Any] = [
             "protocolVersion": Self.protocolVersion,
@@ -343,6 +348,19 @@ public actor ACPClient: AgentChatClient {
     }
 
     public func respond(to requestID: String, with answer: AgentChatPermissionAnswer) async {
+        if var run = questionRuns.removeValue(forKey: requestID) {
+            guard answer != .cancelled, run.answers.count < run.fields.count else {
+                channel.reply(to: run.id, result: AgentChatQuestionForms.elicitationResult(run.fields, answers: run.answers, cancelled: true))
+                return
+            }
+            run.answers.append(run.fields[run.answers.count].question.labels(for: answer))
+            if run.answers.count < run.fields.count {
+                askNext(run)
+            } else {
+                channel.reply(to: run.id, result: AgentChatQuestionForms.elicitationResult(run.fields, answers: run.answers, cancelled: false))
+            }
+            return
+        }
         guard let waiting = permissions.removeValue(forKey: requestID) else { return }
         let outcome: [String: Any]
         switch answer {
@@ -359,6 +377,7 @@ public actor ACPClient: AgentChatClient {
             channel.reply(to: waiting.id, result: ["outcome": ["outcome": "cancelled"]])
             permissions[key] = nil
         }
+        cancelQuestions()
         if let sessionID { channel.notify("session/cancel", ["sessionId": sessionID]) }
     }
 
@@ -366,6 +385,7 @@ public actor ACPClient: AgentChatClient {
         closed = true
         for (_, waiting) in permissions { channel.reply(to: waiting.id, result: ["outcome": ["outcome": "cancelled"]]) }
         permissions.removeAll()
+        cancelQuestions()
         await channel.close()
         // The consumer sees `.exited` and finishes the events; wait for it so `close()` returns with the stream ended.
         await consumer?.value
@@ -449,6 +469,7 @@ public actor ACPClient: AgentChatClient {
                 continuation.yield(.failed("Not signed in: " + AgentChatText.line(tail.split(separator: "\n").last.map(String.init) ?? "")))
             }
             permissions.removeAll()
+            questionRuns.removeAll()
             finishEvents(status: status)
         }
     }
@@ -464,6 +485,15 @@ public actor ACPClient: AgentChatClient {
         switch method {
         case "session/request_permission":
             permissionRequest(id: id, params)
+        case "elicitation/create":
+            // (Decision cards) A form: its questions, one card each; anything Aere can't show (a URL, no fields) is declined.
+            guard let fields = AgentChatQuestionForms.fields(fromElicitation: params) else {
+                return channel.reply(to: id, result: ["action": "decline"])
+            }
+            guard permissions.count + questionRuns.count < Self.maxPendingPermissions else {
+                return channel.reply(to: id, result: ["action": "cancel"])
+            }
+            askNext((id, fields, []))
         case "fs/read_text_file":
             guard let sandbox else { return channel.replyError(to: id, code: -32601, message: "File access isn't enabled for this chat.") }
             guard let path = params["path"] as? String else { return channel.replyError(to: id, code: -32602, message: "path is required.") }
@@ -491,6 +521,21 @@ public actor ACPClient: AgentChatClient {
         default:
             channel.replyError(to: id, code: -32601, message: "Method not found: \(method).")
         }
+    }
+
+    /// (Decision cards) The form's next question as a card.
+    private func askNext(_ run: (id: AgentJSON, fields: [AgentChatQuestionForms.Field], answers: [[String]?])) {
+        let key = "q-\(nextPermission)"
+        nextPermission += 1
+        questionRuns[key] = run
+        continuation.yield(.permissionRequest(.asking(run.fields[run.answers.count].question, id: key)))
+    }
+
+    private func cancelQuestions() {
+        for (_, run) in questionRuns {
+            channel.reply(to: run.id, result: AgentChatQuestionForms.elicitationResult(run.fields, answers: run.answers, cancelled: true))
+        }
+        questionRuns.removeAll()
     }
 
     private func permissionRequest(id: AgentJSON, _ params: [String: Any]) {

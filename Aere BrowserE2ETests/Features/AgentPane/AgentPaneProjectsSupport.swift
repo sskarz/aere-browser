@@ -77,11 +77,20 @@ extension AgentPaneE2ETests {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("aere-project-chats-\(UUID().uuidString)", isDirectory: true)
         ProjectChatStore.folderOverride = folder
         ProjectChatStore.resetForTests()
+        // (Coordinator inbox) Its file goes to the same temporary folder; notes for the coordinator wait an hour unless a
+        // test says otherwise (so they don't add turns to tests about other things).
+        ProjectInbox.folderOverride = folder.appendingPathComponent("Inbox", isDirectory: true)
+        ProjectInbox.resetForTests()
+        ProjectInbox.batchDelay = .seconds(3600)
+        ProjectInbox.isAppActive = { true }
         // Synchronous: an async teardown block deadlocks when a failure interrupts the test on the main thread.
         addTeardownBlock {
             MainActor.assumeIsolated {
                 ProjectChatStore.flushNow()
+                ProjectInbox.flushNow()
                 ProjectChatStore.folderOverride = nil
+                ProjectInbox.folderOverride = nil
+                ProjectInbox.resetForTests()
                 ProjectChatStore.resetForTests()
                 ProjectCoordinator.resetForTests()
                 try? FileManager.default.removeItem(at: folder)

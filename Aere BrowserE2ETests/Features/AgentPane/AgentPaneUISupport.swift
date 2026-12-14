@@ -263,6 +263,20 @@ final class FakePaneChatClient: AgentChatClient {
             }
             return .endTurn
         }
+        if message.contains("[question]") {
+            // (Decision cards) The agent's own question (as Claude Code's AskUserQuestion arrives).
+            emit(.permissionRequest(.asking(AgentChatQuestion(header: "Library", text: "Which date library?",
+                                                              options: [.init(label: "date-fns", detail: "Small"), .init(label: "Luxon")],
+                                                              allowsOther: true), id: "q\(prompts.count)")))
+            let answer = await withCheckedContinuation { self.permissionWaiter = $0 }
+            answers.append(answer)
+            switch answer {
+            case .cancelled: return .cancelled
+            case .selected(let option): emit(.messageChunk("Answer: \(option)"))
+            case .answered(let words): emit(.messageChunk("Answer: \(words.joined(separator: ", "))"))
+            }
+            return .endTurn
+        }
         if message.contains("[ask]") {
             emit(.permissionRequest(AgentChatPermissionRequest(
                 id: "p1", toolCall: AgentChatToolCall(id: "t9", title: "Run `ls` in the project", kind: "execute",
@@ -275,6 +289,9 @@ final class FakePaneChatClient: AgentChatClient {
             case .cancelled: return .cancelled
             case .selected(let option):
                 emit(.messageChunk("Answer: \(option)"))
+                return .endTurn
+            case .answered(let words):
+                emit(.messageChunk("Answer: \(words.joined(separator: ", "))"))
                 return .endTurn
             }
         }

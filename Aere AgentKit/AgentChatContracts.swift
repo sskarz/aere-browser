@@ -351,16 +351,98 @@ nonisolated public struct AgentChatPermissionRequest: Sendable, Equatable {
     public var id: String
     public var toolCall: AgentChatToolCall
     public var options: [Option]
+    /// (Decision cards) Not a permission but the agent's own question to the person (Claude Code's AskUserQuestion as
+    /// an ACP form elicitation, Codex's request_user_input, Aere's `ask_person`). Its `options` are the choices
+    /// (`choice.<n>`, kind `answer`) and Skip (`skip`, kind `reject_once`); it is answered with `.selected` (one choice
+    /// or Skip) or `.answered` (several choices, or the person's own words).
+    public var question: AgentChatQuestion?
 
-    public init(id: String, toolCall: AgentChatToolCall, options: [Option]) {
+    public init(id: String, toolCall: AgentChatToolCall, options: [Option], question: AgentChatQuestion? = nil) {
         self.id = id
         self.toolCall = toolCall
         self.options = options
+        self.question = question
+    }
+
+    /// A question as a request: a choice per option, then Skip.
+    public static func asking(_ question: AgentChatQuestion, id: String) -> AgentChatPermissionRequest {
+        var options = question.options.enumerated().map { index, option in
+            Option(id: "choice.\(index)", name: option.label, kind: "answer")
+        }
+        options.append(Option(id: AgentChatQuestion.skipID, name: "Skip", kind: "reject_once"))
+        let call = AgentChatToolCall(id: id, title: question.text, kind: "question", status: .pending, detail: question.header)
+        return AgentChatPermissionRequest(id: id, toolCall: call, options: options, question: question)
+    }
+}
+
+/// (Decision cards) One question an agent asks the person, with its choices.
+nonisolated public struct AgentChatQuestion: Sendable, Equatable, Codable {
+    public struct Choice: Sendable, Equatable, Codable {
+        public var label: String
+        public var detail: String?
+        public init(label: String, detail: String? = nil) {
+            self.label = label
+            self.detail = detail
+        }
+    }
+
+    public static let skipID = "skip"
+    /// At most this many choices are shown (the agent's own tools allow 2-4; forms may have more).
+    public static let maxChoices = 8
+
+    /// A short title ("Library", "Auth method"), if the agent gave one.
+    public var header: String?
+    public var text: String
+    public var options: [Choice]
+    /// Several choices may be picked.
+    public var multiSelect: Bool
+    /// The person may write their own answer (always so when there are no choices).
+    public var allowsOther: Bool
+    /// The answer is a secret (typed into a field that hides it, and never shown in a card).
+    public var isSecret: Bool
+    /// Which of `n` questions this is ("2 of 3"), when the agent asked several at once.
+    public var position: (index: Int, count: Int)? {
+        get { positionCount > 1 ? (positionIndex, positionCount) : nil }
+        set { positionIndex = newValue?.index ?? 0; positionCount = newValue?.count ?? 1 }
+    }
+    private var positionIndex = 0
+    private var positionCount = 1
+
+    public init(header: String? = nil, text: String, options: [Choice], multiSelect: Bool = false, allowsOther: Bool = false,
+                isSecret: Bool = false) {
+        self.header = header.flatMap { $0.isEmpty ? nil : $0 }
+        self.text = text
+        self.options = Array(options.prefix(Self.maxChoices))
+        self.multiSelect = multiSelect && !options.isEmpty
+        self.allowsOther = allowsOther || options.isEmpty
+        self.isSecret = isSecret
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.header == rhs.header && lhs.text == rhs.text && lhs.options == rhs.options && lhs.multiSelect == rhs.multiSelect
+            && lhs.allowsOther == rhs.allowsOther && lhs.isSecret == rhs.isSecret && lhs.positionIndex == rhs.positionIndex
+            && lhs.positionCount == rhs.positionCount
+    }
+
+    /// The labels an answer stands for: a choice's label, or the words given (nil: skipped or cancelled).
+    public func labels(for answer: AgentChatPermissionAnswer) -> [String]? {
+        switch answer {
+        case .selected(let optionID):
+            guard optionID.hasPrefix("choice."), let index = Int(optionID.dropFirst(7)), options.indices.contains(index) else { return nil }
+            return [options[index].label]
+        case .answered(let words):
+            let clean = words.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            return clean.isEmpty ? nil : clean
+        case .cancelled:
+            return nil
+        }
     }
 }
 
 nonisolated public enum AgentChatPermissionAnswer: Sendable, Equatable {
     case selected(optionID: String)
+    /// (Decision cards) A question answered with several choices or the person's own words (labels, or typed text).
+    case answered([String])
     /// The card was dismissed, the turn cancelled or the chat closed.
     case cancelled
 }
