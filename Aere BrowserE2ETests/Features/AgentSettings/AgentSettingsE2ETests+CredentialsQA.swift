@@ -315,26 +315,4 @@ extension AgentSettingsE2ETests {
             receiver.cancel()
         }
     }
-
-    // MARK: - PKCE
-
-    func testPKCEMeetsRFC7636() async throws {
-        scenario("the RFC's own test vector") {
-            XCTAssertEqual(AgentPKCE.challenge(forVerifier: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
-                           "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM")
-        }
-        scenario("verifiers: 43–128 unreserved characters, never repeated; challenges have no padding") {
-            var seen = Set<String>()
-            let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
-            for _ in 0..<2000 {
-                let pkce = AgentPKCE()
-                XCTAssertTrue((43...128).contains(pkce.verifier.count))
-                XCTAssertTrue(pkce.verifier.unicodeScalars.allSatisfy(allowed.contains))
-                XCTAssertEqual(pkce.challenge.count, 43)
-                XCTAssertFalse(pkce.challenge.contains("="))
-                XCTAssertFalse(pkce.challenge.contains("+") || pkce.challenge.contains("/"))
-                XCTAssertTrue(seen.insert(pkce.verifier).inserted)
-            }
-        }
-    }
 }

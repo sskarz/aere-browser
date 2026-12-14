@@ -9,22 +9,6 @@ import XCTest
 final class ShortcutsE2ETests: AereE2ETestCase {
     // MARK: Tests
 
-    /// (Beta 26) No two shortcuts share a default key, and no default is a key macOS keeps for itself: a new
-    /// shortcut (⌘J "Show Tabs or Agents", #75) can't quietly take another's key.
-    func testDefaultShortcutsNeverShareAKeyOrUseAReservedOne() {
-        var owners: [KeyCombo: [String]] = [:]
-        for shortcut in BrowserShortcut.all {
-            for combo in shortcut.defaultCombos {
-                owners[combo, default: []].append(shortcut.title)
-                XCTAssertNil(ShortcutBindings.reserved[combo], "\(shortcut.title): \(combo.display) is kept by macOS")
-                XCTAssertTrue(combo.hasRequiredModifier, "\(shortcut.title): \(combo.display) needs ⌘ or ⌃")
-            }
-        }
-        for (combo, titles) in owners where titles.count > 1 {
-            XCTFail("\(combo.display) is the default for \(titles.joined(separator: " and "))")
-        }
-    }
-
     /// Copy URL (shift-command-C): focused field, Peek, Command Bar, menu, incognito, Little Arc, odd pages, splits, rapid presses.
     ///
     /// Merged from: ShortcutsSearchPiPSmokeE2ETests.testCopyURLFromAFocusedFieldPeekCommandBarMenuIncognitoAndLittleArc, AdversarialShortcutsSearchPiPE2ETests.testCopyURLFromOddPagesSplitsAndRapidPresses.

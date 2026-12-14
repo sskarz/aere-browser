@@ -35,7 +35,9 @@ ALL_PREFIXES = (
     "tools/e2e.sh",
     "tools/ai-guard.sh",
 )
-IGNORED_PREFIXES = ("docs/", "brand/", "tools/bench/", "tools/logo-concepts/", "Aere BrowserUITests/")
+# The unit tier (tools/unit.sh) is no E2E class's business: its tests run in their own target.
+IGNORED_PREFIXES = ("docs/", "brand/", "tools/bench/", "tools/logo-concepts/", "Aere BrowserUITests/",
+                    "Aere BrowserUnitTests/")
 IGNORED_SUFFIXES = (".md", ".png", ".jpg", ".gif", ".mp4", ".txt")
 IGNORED_FILES = {"appcast.xml", "VERSION", "LICENSE", ".gitignore"}
 

@@ -87,21 +87,6 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(AereProjects.list(profileID: controller.currentSpace.profileID).filter { $0.name == "aere-site" }.count, 2)
     }
 
-    func testTheCommandBarOffersProjectRows() {
-        let rows = CommandBarSuggestion.suggestions(for: "project", entries: [], spaces: [], history: [],
-                                                    searchTemplate: "https://duckduckgo.com/?q=%s",
-                                                    commands: [.newProject])
-        XCTAssertEqual(rows.first?.action, .command(.newProject), "New project comes first")
-        XCTAssertEqual(AppCommand.newProject.title, "New Project")
-
-        // "@claude …" outside a project also offers to start a project for the task.
-        let agent = AgentThreadCommand.rows(for: "@claude fix the hero on mobile", inProject: false) ?? []
-        XCTAssertEqual(agent.map(\.action), [.startThread(.claude, task: "fix the hero on mobile"),
-                                             .startThreadInNewProject(.claude, task: "fix the hero on mobile")])
-        XCTAssertEqual(agent.last?.title, "Start a project for this task…")
-        XCTAssertEqual(AgentThreadCommand.rows(for: "@claude fix it", inProject: true)?.count, 1, "not inside a project")
-    }
-
     func testAFolderDroppedOnTheSidebarMakesAProject() async throws {
         _ = paneRig()
         let folder = try makePlainFolder("dropped-site")

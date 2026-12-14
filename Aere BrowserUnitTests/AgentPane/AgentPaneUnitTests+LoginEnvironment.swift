@@ -7,7 +7,7 @@ import XCTest
 /// parity".) Agents used to start with a trimmed environment (HOME, PATH, USER, LOGNAME, LANG, TMPDIR, SHELL, TERM), so a
 /// proxy, a tool setting or a key kept in ~/.zshrc never reached them. Now they get the person's whole login environment,
 /// read once from `$SHELL -l -i -c` (login + interactive, like a Terminal tab).
-extension AgentPaneE2ETests {
+extension AgentPaneUnitTests {
     private func fakeEnvShell(_ cli: AgentFakeCLIs, failInteractive: Bool = false, entries: [String]) throws -> URL {
         let args = cli.root.appendingPathComponent("env-shell-args.txt").path
         let body = entries.map { $0.replacingOccurrences(of: "'", with: "'\\''") + "\\0" }.joined()

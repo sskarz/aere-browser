@@ -1555,28 +1555,6 @@ extension ExtensionsE2ETests {
         XCTAssertTrue(manager.lastError?.contains("larger than") == true, manager.lastError ?? "nil")
         XCTAssertEqual(manager.pendingOperations, 0)
     }
-
-    /// Tests `ExtensionUpdater.isNewerVersion` comparator edge cases.
-    func testVersionComparatorEdgeCases() throws {
-        XCTAssertTrue(ExtensionUpdater.isNewerVersion("1.2.10", than: "1.2.2"))
-        XCTAssertFalse(ExtensionUpdater.isNewerVersion("1.2.2", than: "1.2.10"))
-        XCTAssertFalse(ExtensionUpdater.isNewerVersion("1.0.0", than: "1.0"))
-        XCTAssertFalse(ExtensionUpdater.isNewerVersion("1.0", than: "1.0.0"))
-        XCTAssertTrue(ExtensionUpdater.isNewerVersion("1.0", than: "1.0-beta"))
-        XCTAssertFalse(ExtensionUpdater.isNewerVersion("1.0-beta", than: "1.0"))
-        XCTAssertTrue(ExtensionUpdater.isNewerVersion("1.0", than: "1.0.0-beta"))
-        XCTAssertTrue(ExtensionUpdater.isNewerVersion("1.0-rc1", than: "1.0-beta2"))
-        XCTAssertFalse(ExtensionUpdater.isNewerVersion("", than: "1.0"))
-        XCTAssertFalse(ExtensionUpdater.isNewerVersion("", than: ""))
-        XCTAssertTrue(ExtensionUpdater.isNewerVersion("1.0", than: ""))
-        XCTAssertFalse(ExtensionUpdater.isNewerVersion("abc", than: "1.0"))
-        XCTAssertTrue(ExtensionUpdater.isNewerVersion("1.0", than: "1.abc"))
-        XCTAssertFalse(ExtensionUpdater.isNewerVersion("1.abc", than: "1.0"))
-        XCTAssertFalse(ExtensionUpdater.isNewerVersion("1.½", than: "1.0"))
-        XCTAssertTrue(ExtensionUpdater.isNewerVersion(" 1.2 ", than: " 1.1\n"))
-        XCTAssertFalse(ExtensionUpdater.isNewerVersion(" 1.0 ", than: "1.0"))
-        XCTAssertTrue(ExtensionUpdater.isNewerVersion("99999999999999999999999999", than: "1.0"))
-    }
 }
 
 // MARK: - (2026-12-09) The store button in Scribble style, with the install's live state

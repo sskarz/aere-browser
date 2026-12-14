@@ -202,16 +202,4 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(message.contains("chat has ended"), message)
         await client.close()
     }
-
-    func testQAClosedClientsAreNotKeptAliveByTheLauncher() async throws {
-        let scratch = try makeScratch()
-        let launch = try fakeLaunch(scratch: scratch)
-        AgentPaneServices.testLaunchOverride = { _ in launch }
-        AgentPaneLauncher.shared.closeAllClients()
-        var client: (any AgentChatClient)? = try AgentPaneLauncher.shared.makeClient(for: .claude, model: nil, projectFolder: nil)
-        XCTAssertEqual(AgentPaneLauncher.shared.trackedClientCount, 1)
-        client = nil
-        XCTAssertEqual(AgentPaneLauncher.shared.trackedClientCount, 0, "the launcher holds clients weakly: the pane owns them")
-        _ = client
-    }
 }

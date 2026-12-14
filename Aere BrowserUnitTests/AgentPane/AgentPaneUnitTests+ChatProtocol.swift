@@ -6,7 +6,7 @@ import XCTest
 
 /// (Chat redesign) Settings, pictures and files, diffs and commands against the fake agent as a REAL child process, for
 /// both protocols the pane speaks: ACP (Claude Code's adapter, Antigravity, Copilot) and Codex's app-server.
-extension AgentPaneE2ETests {
+extension AgentPaneUnitTests {
     // MARK: ACP settings
 
     private func waitOptions(_ log: AgentChatLog) async -> [AgentChatConfigOption] {
