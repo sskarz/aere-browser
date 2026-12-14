@@ -200,6 +200,14 @@ final class AskAutoSubmitE2ETests: AereE2ETestCase {
         }
     }
 
+    /// After an auto-submit ended: its sends have reached the server (`count`, the expected number), then one more
+    /// poll interval of the submitter (`AskAutoSubmitter.timing.interval`) + 0.2 s for a second send to show. The
+    /// submitter acts only before it logs its outcome, so a double send would already be on its way.
+    private func settleSends(expecting count: Int) async {
+        if count > 0 { _ = await waitUntil(timeout: 3) { self.sentQuestions().count >= count } }
+        try? await Task.sleep(for: .seconds(AskAutoSubmitter.timing.interval + 0.2))
+    }
+
     private func destination(_ path: String, mode: AskSubmitPlan.Mode, question: String = "how do I start a garden?",
                              composer: [String] = [], send: [String] = []) -> AskAIDestination {
         AskAIDestination(providerName: "Fixture AI", url: fixtureURL(path), question: question, needsPaste: mode == .fill,
@@ -247,7 +255,7 @@ final class AskAutoSubmitE2ETests: AereE2ETestCase {
             let outcome = try await ask(destination(path, mode: .fill, question: question))
             XCTAssertEqual(outcome, .sent, "\(path) (\(what))")
             _ = await fixtureServer.waitForRequest(matchingPath: "/askfx/sent", timeout: 2)
-            try? await Task.sleep(for: .milliseconds(600))
+            await settleSends(expecting: 1)
             XCTAssertEqual(sentQuestions(), [question], "\(path) (\(what)): sent exactly once, exactly as typed")
             XCTAssertNil(try browser.askCopyCard, "\(path): no copy card when it was sent")
         }
@@ -262,14 +270,14 @@ final class AskAutoSubmitE2ETests: AereE2ETestCase {
         let encoded = question.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
         var outcome = try await ask(destination("/askfx/prefill?q=\(encoded)", mode: .prefill, question: question))
         XCTAssertEqual(outcome, .sent)
-        try? await Task.sleep(for: .milliseconds(800))
+        await settleSends(expecting: 1)
         XCTAssertEqual(sentQuestions(), [question], "The prefilled question is sent once")
 
         for mode in [AskSubmitPlan.Mode.watch, .prefill] {
             fixtureServer.clearRequests()
             outcome = try await ask(destination("/askfx/autosend?q=\(encoded)", mode: mode, question: question))
             XCTAssertEqual(outcome, .sent, "\(mode): the page sent it and Aere saw that")
-            try? await Task.sleep(for: .milliseconds(1500))
+            await settleSends(expecting: 1)
             XCTAssertEqual(sentQuestions(), [question], "\(mode): never sent twice")
         }
 
@@ -277,7 +285,7 @@ final class AskAutoSubmitE2ETests: AereE2ETestCase {
         fixtureServer.clearRequests()
         outcome = try await ask(destination("/askfx/textarea?q=\(encoded)", mode: .prefill, question: question))
         XCTAssertEqual(outcome, .sent)
-        try? await Task.sleep(for: .milliseconds(600))
+        await settleSends(expecting: 1)
         XCTAssertEqual(sentQuestions(), [question])
 
         // Watch mode never types: an empty box stays empty and nothing is sent; no card (the address was the action).
@@ -317,7 +325,7 @@ final class AskAutoSubmitE2ETests: AereE2ETestCase {
         fixtureServer.clearRequests()
         outcome = try await ask(destination("/askfx/lost", mode: .fill))
         XCTAssertEqual(outcome, .sent)
-        try? await Task.sleep(for: .milliseconds(600))
+        await settleSends(expecting: 1)
         XCTAssertEqual(sentQuestions(), ["how do I start a garden?"])
         XCTAssertNil(try browser.askCopyCard, "Sending closes an earlier card")
     }
@@ -339,7 +347,7 @@ final class AskAutoSubmitE2ETests: AereE2ETestCase {
         _ = try await js("document.getElementById('go').click(); 0", in: tab)
         var outcome = try await pending.value
         XCTAssertEqual(outcome, .sent)
-        try? await Task.sleep(for: .milliseconds(500))
+        await settleSends(expecting: 1)
         XCTAssertEqual(sentQuestions(), ["how do I start a garden?"])
         XCTAssertNil(try browser.askCopyCard, "The card goes once it is sent")
 
@@ -351,7 +359,7 @@ final class AskAutoSubmitE2ETests: AereE2ETestCase {
         try XCTUnwrap(try browser.selectedTab).load(fixtureURL("/askfx/pm"))
         outcome = try await second.value
         XCTAssertEqual(outcome, .sent)
-        try? await Task.sleep(for: .milliseconds(500))
+        await settleSends(expecting: 1)
         XCTAssertEqual(sentQuestions(), ["how do I start a garden?"])
 
         // A human check that clears: the card says to finish it, then it is sent.
@@ -372,6 +380,7 @@ final class AskAutoSubmitE2ETests: AereE2ETestCase {
         outcome = try await fourth.value
         XCTAssertEqual(outcome, .cancelled)
         try XCTUnwrap(try browser.selectedTab).load(fixtureURL("/askfx/textarea"))
+        // Kept: a cancelled auto-submit that wrongly went on would act on the new page at no set time.
         try? await Task.sleep(for: .seconds(2))
         XCTAssertEqual(sentQuestions(), [], "Closed: nothing is sent afterwards")
     }
@@ -388,6 +397,7 @@ final class AskAutoSubmitE2ETests: AereE2ETestCase {
         let waiting = await waitUntil(timeout: 8) { (try? self.browser.askCopyCard) != nil }
         XCTAssertTrue(waiting, "The card shows while the dialog is open")
         XCTAssertEqual(hint(in: window)?.contains("what's open on the page"), true, hint(in: window) ?? "nil")
+        // Kept: the dialog must stay up for a while for "still waiting" to mean something.
         try? await Task.sleep(for: .seconds(1))
         XCTAssertEqual(AskAutoSubmitter.log.count, before, "Still waiting: it didn't end as sent behind the dialog")
         XCTAssertEqual(sentQuestions(), [], "Nothing is sent, or read as sent, behind the dialog")
@@ -395,7 +405,7 @@ final class AskAutoSubmitE2ETests: AereE2ETestCase {
         _ = try await js("document.getElementById('accept').click(); 0", in: tab)
         let outcome = try await pending.value
         XCTAssertEqual(outcome, .sent)
-        try? await Task.sleep(for: .milliseconds(600))
+        await settleSends(expecting: 1)
         XCTAssertEqual(sentQuestions(), [question], "Sent once, after the dialog closed")
         XCTAssertNil(try browser.askCopyCard, "The card goes once it is sent")
     }
@@ -414,7 +424,7 @@ final class AskAutoSubmitE2ETests: AereE2ETestCase {
         let question = "'); alert(1); ('\\u0000 ${x} </script>"
         var outcome = try await ask(destination("/askfx/hostile", mode: .fill, question: question))
         XCTAssertEqual(outcome, .sent)
-        try? await Task.sleep(for: .milliseconds(500))
+        await settleSends(expecting: 1)
         XCTAssertEqual(sentQuestions(), [question], "Exactly the question, never the page's globals")
 
         // A plan for another host never touches the page.
@@ -423,6 +433,7 @@ final class AskAutoSubmitE2ETests: AereE2ETestCase {
                                      submit: AskSubmitPlan(mode: .fill, hosts: ["chat.example"]))
         let browser = try browser
         browser.askAI(other)
+        // Kept: a plan for another host never acts, so there is no end to wait for.
         try? await Task.sleep(for: .seconds(2))
         XCTAssertEqual(sentQuestions(), [])
         browser.askSubmitter?.cancel()
@@ -431,6 +442,7 @@ final class AskAutoSubmitE2ETests: AereE2ETestCase {
         fixtureServer.registerRoute("/askfx/never") { _ in .html("<title>Never</title><p>no box</p>") }
         let before = AskAutoSubmitter.log.count
         browser.askAI(destination("/askfx/never", mode: .fill))
+        // Kept: the auto-submit must be running when the tab closes.
         try? await Task.sleep(for: .milliseconds(500))
         try XCTUnwrap(browser.selectedTab).close()
         _ = await waitUntil(timeout: 5) { AskAutoSubmitter.log.count > before }
@@ -453,7 +465,7 @@ final class AskAutoSubmitE2ETests: AereE2ETestCase {
         try commandBarCommand(#selector(NSResponder.insertNewline(_:)))
         _ = await waitUntil(timeout: 15) { AskAutoSubmitter.log.count > before }
         XCTAssertEqual(AskAutoSubmitter.log.last?.outcome, .sent)
-        try? await Task.sleep(for: .milliseconds(500))
+        await settleSends(expecting: 1)
         XCTAssertEqual(sentQuestions(), ["best soil for tomatoes"])
 
         for provider in AskProvider.allCases where provider != .none && provider != .custom {
@@ -485,7 +497,7 @@ final class AskAutoSubmitE2ETests: AereE2ETestCase {
         start()
         var outcome = try await ask(destination("/askfx/slowsend", mode: .fill))
         XCTAssertEqual(outcome, .sent)
-        try? await Task.sleep(for: .seconds(2))
+        await settleSends(expecting: 1)
         XCTAssertEqual(sentQuestions(), ["how do I start a garden?"], "The slow bubble is not read as a dropped send")
 
         let question = "what is a cold frame?"
@@ -493,20 +505,20 @@ final class AskAutoSubmitE2ETests: AereE2ETestCase {
         fixtureServer.clearRequests()
         outcome = try await ask(destination("/askfx/lateautosend?q=\(encoded)", mode: .watch, question: question))
         XCTAssertEqual(outcome, .sent)
-        try? await Task.sleep(for: .seconds(2))
+        await settleSends(expecting: 1)
         XCTAssertEqual(sentQuestions(), [question], "An address that sends after 1.5 s is not sent again")
 
         fixtureServer.clearRequests()
         outcome = try await ask(destination("/askfx/keepsquery?q=\(encoded)", mode: .watch, question: question))
         XCTAssertEqual(outcome, .sent, "The results show the question: the address did it")
-        try? await Task.sleep(for: .seconds(2))
+        await settleSends(expecting: 0)
         XCTAssertEqual(sentQuestions(), [], "A box that keeps the query is never resubmitted")
 
         fixtureServer.clearRequests()
         let quoted = "what's a cold frame's best spot?"
         outcome = try await ask(destination("/askfx/smart", mode: .fill, question: quoted))
         XCTAssertEqual(outcome, .sent, "Text the editor rewrote is still Aere's own, not someone's draft")
-        try? await Task.sleep(for: .milliseconds(600))
+        await settleSends(expecting: 1)
         XCTAssertEqual(sentQuestions(), [quoted.replacingOccurrences(of: "'", with: "\u{2019}")], "One copy, sent once")
     }
 
@@ -520,6 +532,7 @@ final class AskAutoSubmitE2ETests: AereE2ETestCase {
         _ = await waitUntil(timeout: 8) { (try? self.browser.askCopyCard) != nil }
         XCTAssertEqual(hint(in: window)?.contains("Sign in"), true, hint(in: window) ?? "nil")
         let tab = try XCTUnwrap(try browser.selectedTab)
+        // Kept: the sign-in field must stay untouched for a while for the check to mean something.
         try? await Task.sleep(for: .seconds(1))
         let email = try await jsString("document.querySelector('#modal input').value", in: tab)
         XCTAssertEqual(email, "", "The sign-in field is never typed into")
@@ -541,6 +554,7 @@ final class AskAutoSubmitE2ETests: AereE2ETestCase {
         browser.askAI(custom)
         _ = await waitUntil(timeout: 8) { browser.askSubmitter?.isWaitingForUser == true }
         try XCTUnwrap(browser.selectedTab).load(fixtureURL("/askfx/textarea"))
+        // Kept: Aere never types into a custom site, so there is no end to wait for.
         try? await Task.sleep(for: .seconds(3))
         let typed = try await jsString("document.querySelector('textarea').value", in: try XCTUnwrap(browser.selectedTab))
         XCTAssertEqual(typed, "", "Aere never types into a custom site")

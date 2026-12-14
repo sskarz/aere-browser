@@ -123,7 +123,12 @@ extension MediaE2ETests {
             auto.miniplayer.adjustVolume(delta: 0.1)
             XCTAssertTrue(self.driver.pressElement(identifier: "aere.miniplayerMuteButton", in: panel))
             XCTAssertTrue(self.driver.pressElement(identifier: "aere.miniplayerMuteButton", in: panel))
-            try await Task.sleep(for: .milliseconds(700))
+            // The HUD acts through script calls on this web view, answered in order: once the volume reads the last
+            // step (it starts at 1), every action before it has run.
+            _ = await self.waitUntilAsync(timeout: 3) {
+                let volume = (try? await self.evaluateJavaScript("document.getElementById('mp-video').volume", in: wv)) as? Double
+                return abs((volume ?? -1) - 0.8) < 0.05
+            }
             XCTAssertEqual(wv.frame.size, paneSize, "No HUD action resizes the web view")
             let vol = try await self.evaluateJavaScript("document.getElementById('mp-video').volume", in: wv) as? Double ?? -1
             XCTAssertEqual(vol, 0.8, accuracy: 0.05, "Wheel volume steps apply to the element")
@@ -537,6 +542,7 @@ extension MediaE2ETests {
             // From here the page's gate pauses the video again whenever it plays (an ad gate): count the plays.
             _ = try await self.evaluateJavaScript("window.__gate.on = true; window.__gate.plays = 0; 0", in: wv)
             auto.miniplayer.togglePlayPause()
+            // Kept: the attempts are counted over a real interval.
             try await Task.sleep(for: .milliseconds(1500))
             let plays = try await self.evaluateJavaScript("window.__gate.plays", in: wv) as? Int ?? -1
             XCTAssertLessThanOrEqual(plays, 3, "One HUD press makes a handful of play attempts at most, never a loop (\(plays))")

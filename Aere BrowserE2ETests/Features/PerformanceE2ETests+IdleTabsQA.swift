@@ -60,6 +60,7 @@ extension PerformanceE2ETests {
         XCTAssertTrue(hung.isLoaded, "The hung tab itself is not slept without an answer")
         kill(pid, SIGCONT)
         stopped.removeAll()
+        // Kept: the resumed page's late answer (three round trips) has no signal of its own.
         try await Task.sleep(for: .seconds(2))
         XCTAssertTrue(hung.isLoaded, "Its late answer arrives after the budget moved on: it sleeps nothing")
         XCTAssertFalse(BackgroundTabBudget.shared.sleeps.contains { $0.itemID == hung.id })
@@ -87,10 +88,12 @@ extension PerformanceE2ETests {
         let front = try await qaOpen(fixtureURL("/page-a?title=Front"))
         let asked = await waitUntil(timeout: 10) { BackgroundTabBudget.shared.budgetChecks > checksBefore }
         XCTAssertTrue(asked)
+        // Kept: the stopped page's question must be in flight (no signal says it was sent).
         try await Task.sleep(for: .milliseconds(300))
         browser.selectTab(id: victim.id)
         kill(pid, SIGCONT)
         stopped.removeAll()
+        // Kept: the resumed page's late answer (three round trips) has no signal of its own.
         try await Task.sleep(for: .seconds(2))
         XCTAssertTrue(victim.isLoaded, "A shown tab is never slept by a late answer")
         XCTAssertFalse(BackgroundTabBudget.shared.sleeps.contains { $0.itemID == victim.id })
@@ -119,11 +122,13 @@ extension PerformanceE2ETests {
         let front = try await qaOpen(fixtureURL("/page-a?title=SplitFront"))
         let asked = await waitUntil(timeout: 10) { BackgroundTabBudget.shared.budgetChecks > checksBefore }
         XCTAssertTrue(asked)
+        // Kept: the stopped page's question must be in flight (no signal says it was sent).
         try await Task.sleep(for: .milliseconds(300))
         try chooseMenuItem("aere.menu.addToSplit", for: .item(victim.id), in: browser)
         XCTAssertTrue(workspace.selectedItemIDs.contains(victim.id))
         kill(pid, SIGCONT)
         stopped.removeAll()
+        // Kept: the resumed page's late answer (three round trips) has no signal of its own.
         try await Task.sleep(for: .seconds(2))
         XCTAssertTrue(victim.isLoaded, "A pane of a shown Split View is never slept")
         XCTAssertTrue(front.isLoaded)
@@ -154,6 +159,7 @@ extension PerformanceE2ETests {
         browser.closeTab(id: victimID)
         kill(pid, SIGCONT)
         stopped.removeAll()
+        // Kept: the resumed page's late answer has no signal of its own.
         try await Task.sleep(for: .seconds(1.5))
         XCTAssertNil(workspace.items[victimID])
         XCTAssertFalse(BackgroundTabBudget.shared.sleeps.contains { $0.itemID == victimID })
@@ -197,6 +203,7 @@ extension PerformanceE2ETests {
         BackgroundTabBudget.shared.configuration = .init(budget: 1, glanceHiddenSeconds: 0, glanceVisibleSeconds: 15, delay: 0.3)
         let asked = await waitUntil(timeout: 10) { BackgroundTabBudget.shared.budgetChecks > before }
         XCTAssertTrue(asked)
+        // Kept: the stopped page's question must be in flight (no signal says it was sent).
         try await Task.sleep(for: .milliseconds(300))
         // Now it becomes a neighbour (the window moves to Space 0: its neighbours are Spaces 3 and 1).
         browser.switchToSpace(spaces[0].id)
@@ -204,6 +211,7 @@ extension PerformanceE2ETests {
         XCTAssertTrue(browser.neighbourWarmIDs.contains(tabs[3].id))
         kill(pid, SIGCONT)
         stopped.removeAll()
+        // Kept: the resumed page's late answer (three round trips) has no signal of its own.
         try await Task.sleep(for: .seconds(2))
         XCTAssertTrue(tabs[3].isLoaded, "A warm neighbour is not slept by an answer that was asked before it was one")
         XCTAssertFalse(BackgroundTabBudget.shared.sleeps.contains { $0.itemID == tabs[3].id })
@@ -235,6 +243,7 @@ extension PerformanceE2ETests {
         let slept = await waitUntil(timeout: 12) { !tab.isLoaded }
         XCTAssertTrue(slept)
         browser.selectTab(id: tab.id)
+        // Kept: a silent re-POST would only show in the server's count; nothing signals "no request came".
         try await Task.sleep(for: .seconds(3))
         XCTAssertEqual(posts.withLock { $0 }, 1, "Waking restores the page without sending the form again (prompts: \(tab.formResubmitPromptCount))")
         XCTAssertTrue(tab.isLoaded)
@@ -243,6 +252,7 @@ extension PerformanceE2ETests {
             tab.goBack()
             _ = await waitForLoad(of: tab, title: "PostForm")
             tab.goForward()
+            // Kept: as above.
             try await Task.sleep(for: .seconds(2))
             XCTAssertEqual(posts.withLock { $0 }, 1, "Forward onto the POST result asks (or shows the page), it does not post silently")
         }
@@ -388,9 +398,16 @@ extension PerformanceE2ETests {
         let editable = try await subject("editable")
         _ = try await evaluateJavaScript("const e = document.getElementById('ed'); e.focus(); e.textContent = 'a draft'; 0", in: webView(of: editable))
         let front = try await qaOpen(fixtureURL("/page-a?title=Front"))
+        // Every subject was hidden by now (the editor, the last one, when Front was shown).
+        let allHidden = Date()
         let gone = await waitUntil(timeout: 12) { !plain.isLoaded && !reset.isLoaded }
         XCTAssertTrue(gone, "Plain and reset pages sleep: plain \(plain.isLoaded) reset \(reset.isLoaded)")
-        try await Task.sleep(for: .seconds(4))
+        _ = await waitUntil(timeout: 12) { !xframe.isLoaded }
+        // The last subject became due 1 s after `allHidden`: wait out the glance rule's hidden time, its timer's
+        // tolerance and 0.2 s from then (`BackgroundTabBudget.scheduleGlanceTimer`).
+        let hidden = BackgroundTabBudget.shared.configuration.glanceHiddenSeconds
+        let quietUntil = allHidden.addingTimeInterval(hidden + min(2, max(0.05, hidden * 0.1)) + 0.2)
+        try await Task.sleep(for: .seconds(max(0, quietUntil.timeIntervalSinceNow)))
         XCTAssertTrue(script.isLoaded, "A value the page set by script differs from its default: kept (documented: safe over lean)")
         XCTAssertTrue(iframe.isLoaded, "A same-origin iframe's typed field keeps the page")
         XCTAssertTrue(editable.isLoaded, "A focused editor holding text keeps the page")
@@ -412,8 +429,10 @@ extension PerformanceE2ETests {
         driver.typeKeys("hello", in: window)
         let typed = await waitUntilAsync(timeout: 5) { (try? await self.inputValue("#area", in: tab)) == "hello" }
         XCTAssertTrue(typed, "The keys reached the field")
-        _ = try await qaOpenPages(["KeysOther1", "KeysOther2"])
-        try await Task.sleep(for: .seconds(3))
+        let others = try await qaOpenPages(["KeysOther1", "KeysOther2"])
+        // Budget 1 with two background tabs: the oldest (this one) is asked first and refuses, then KeysOther1 is asked
+        // and goes. (Had this one gone, KeysOther1 would stay: the wait then ends on this tab instead.)
+        _ = await waitUntil(timeout: 10) { !others[0].isLoaded || !tab.isLoaded }
         XCTAssertTrue(tab.isLoaded, "Typed text keeps the page")
         XCTAssertFalse(BackgroundTabBudget.shared.sleeps.contains { $0.itemID == tab.id }, "It was asked and refused")
     }
@@ -430,6 +449,7 @@ extension PerformanceE2ETests {
         let tabs = try await qaOpenPages((0..<30).map { "C\($0)" })
         for tab in tabs {
             browser.selectTab(id: tab.id)
+            // Kept: the quick cycle is the scenario.
             try await Task.sleep(for: .milliseconds(80))
         }
         let last = tabs[29]
@@ -437,14 +457,16 @@ extension PerformanceE2ETests {
             self.qaBackgroundLoaded(workspace).count == 5 && tabs.allSatisfy { !$0.state.isLoading }
         }
         XCTAssertTrue(settled, "Exactly the budget stays loaded: \(qaBackgroundLoaded(workspace).count)")
-        try await Task.sleep(for: .seconds(1))
+        // The budget's check delay (`--background-tab-delay-seconds=0.5`) + 0.2 s.
+        try await Task.sleep(for: .seconds(BackgroundTabBudget.shared.configuration.delay + 0.2))
         XCTAssertEqual(qaBackgroundLoaded(workspace).count, 5)
         XCTAssertTrue(last.isLoaded)
         let kept = Set(tabs[24..<29].map(\.id))
         XCTAssertEqual(Set(qaBackgroundLoaded(workspace).map(\.id)), kept, "The five most recently used ones")
         var tokens: [UUID: String?] = [:]
         for tab in tabs[24..<29] { tokens[tab.id] = try await loadToken(of: tab) }
-        // Idle for 8 s: no checks, no glance wakeups, no sleeps, nothing woken.
+        // Idle for 8 s: no checks, no glance wakeups, no sleeps, nothing woken. (Kept: idle over a real interval is the
+        // behaviour under test.)
         let checks = BackgroundTabBudget.shared.budgetChecks, fires = BackgroundTabBudget.shared.glanceFires
         let sleeps = BackgroundTabBudget.shared.sleeps.count
         try await Task.sleep(for: .seconds(8))
@@ -472,7 +494,8 @@ extension PerformanceE2ETests {
         let others = try await qaOpenPages(["Win1", "Win2", "Win3", "Win4"])
         let settled = await waitUntil(timeout: 15) { others.filter(\.isLoaded).count == 2 }
         XCTAssertTrue(settled, "Shown in window 1 (Win4), the budget keeps one more background tab (Win3): \(others.map(\.isLoaded))")
-        try await Task.sleep(for: .seconds(1))
+        // The budget's check delay (`--background-tab-delay-seconds=0.3`) + 0.2 s.
+        try await Task.sleep(for: .seconds(BackgroundTabBudget.shared.configuration.delay + 0.2))
         XCTAssertTrue(shownElsewhere.isLoaded, "Shown in the other window")
     }
 
@@ -498,7 +521,8 @@ extension PerformanceE2ETests {
         XCTAssertTrue(quiet, "After the window is gone the timer is not re-armed for it")
         XCTAssertLessThanOrEqual(BackgroundTabBudget.shared.glanceFires - fires, 1)
         XCTAssertTrue(BackgroundTabBudget.shared.sleeps.isEmpty, "Nothing of the closed window was slept")
-        try await Task.sleep(for: .seconds(3))
+        // The glance rule's hidden time (2 s), its timer's tolerance (0.2 s) and 0.2 s: a re-armed timer would show.
+        try await Task.sleep(for: .seconds(2.4))
         XCTAssertFalse(BackgroundTabBudget.shared.isGlanceTimerArmed)
     }
 
@@ -519,6 +543,7 @@ extension PerformanceE2ETests {
         source.simulate(.critical)
         let dropped = await waitUntil(timeout: 10) { self.qaBackgroundLoaded(workspace).count < 4 }
         XCTAssertTrue(dropped, "Pressure unloads some of the remaining background tabs")
+        // Kept: the pressure unloader and the budget both keep going; no signal says both are done.
         try await Task.sleep(for: .seconds(1.5))
         XCTAssertTrue(tabs[7].isLoaded, "The shown tab stays")
         let ids = BackgroundTabBudget.shared.sleeps.map(\.itemID)

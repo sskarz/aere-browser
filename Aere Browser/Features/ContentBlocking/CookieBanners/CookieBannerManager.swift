@@ -69,8 +69,43 @@ final class CookieBannerManager {
 
     /// The user script, for every web view's rebuild.
     static func userScript() -> WKUserScript {
-        WKUserScript(source: CookieBannerScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: false,
-                     in: AerePageScript.world)
+        // `testTimeScale` is only ever set under the XCTest host; unset, this is the fixed script byte for byte.
+        let source = testTimeScale.flatMap { CookieBannerScript.testSource(timeScale: $0) } ?? CookieBannerScript.source
+        return WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: false,
+                            in: AerePageScript.world)
+    }
+
+    // MARK: Tests (XCTest host only)
+
+    /// (Test speed 2026-12-14) Scales the script's schedule (slots, limits, the hide grace, Sourcepoint's frame wait)
+    /// and adds the "testSchedule" start / end messages, for pages loaded after it is set (user scripts are rebuilt
+    /// on every navigation). Nil: the fixed script. Ignored anywhere but the XCTest host (same rule as
+    /// `HTTPSUpgradePolicy.setTestFallbackTimeout`); tests reset it in their tearDown.
+    private(set) static var testTimeScale: Double?
+
+    private static var allowsTestHooks: Bool { AereLaunchOptions.current.isXCTestHost }
+
+    static func setTestTimeScale(_ scale: Double?) {
+        guard allowsTestHooks else { return }
+        testTimeScale = scale.map { min(max($0, 0.01), 1) }
+    }
+
+    /// One frame's run loop started (`ended` false) or stopped (`ended` true), in tab `tabID`. Only recorded while
+    /// `testTimeScale` is set.
+    struct TestScheduleEvent: Equatable {
+        var tabID: UUID
+        var frame: String
+        var isTop: Bool
+        var ended: Bool
+    }
+
+    private(set) var testScheduleEvents: [TestScheduleEvent] = []
+
+    private func noteTestSchedule(_ body: [String: Any], from webView: AereWebView) {
+        guard Self.testTimeScale != nil, let tab = webView.tab, let frame = body["frame"] as? String,
+              let isTop = body["top"] as? Bool, let ended = body["ended"] as? Bool,
+              testScheduleEvents.count < 20_000 else { return }
+        testScheduleEvents.append(TestScheduleEvent(tabID: tab.id, frame: String(frame.prefix(32)), isTop: isTop, ended: ended))
     }
 
     // MARK: Observers
@@ -88,6 +123,10 @@ final class CookieBannerManager {
 
     /// Answers one message of the page script. `webView` is the one that sent it (the page the site key comes from).
     func handle(_ body: [String: Any], from webView: AereWebView) -> [String: Any]? {
+        if Self.testTimeScale != nil, body["kind"] as? String == "testSchedule" {
+            noteTestSchedule(body, from: webView)
+            return nil
+        }
         guard let tab = webView.tab, let kind = body["kind"] as? String,
               let cmp = body["cmp"] as? String, Self.known.contains(cmp) else { return nil }
         switch kind {
