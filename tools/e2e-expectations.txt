@@ -35,6 +35,7 @@ AgentPaneE2ETests/testQAHostileFloodsKeepTheTranscriptBoundedAndResponsive | 202
 BrowserShellE2ETests/testBackSwipeCoversTheSwapWithADraggedSidebarWidthAndInSplitPanes | 2026-12-13 | 2027-01-15 | back-swipe snapshot timing
 SpaceSwipeE2ETests/testGesturesThatMustNotStartASwipe | 2026-12-14 | 2027-01-15 | fails in long runs only
 MediaE2ETests/testMiniplayerQAGesturesAcrossPanelCloseMomentumAndWheel | 2026-12-14 | 2027-01-15 | Miniplayer wheel test, long runs only
+LinkCleaningE2ETests/testLinksRedirectsNewTabsAndTypedAddressesLoseTrackingParameters | 2026-12-14 | 2027-01-15 | kept gclid on a target=_blank tab once in a long run; passes alone and under --verify; also seen 12-14 in the Mac mini notes
 MediaE2ETests/testMiniplayerRealEventTrackpadPanWheelDragAndDoubleClick | 2026-12-14 | 2027-01-15 | Miniplayer wheel test, long runs only
 # From the first full run with retries (PR 92, 2026-12-14, --workers 2):
 HTTPSAndLinksQAE2ETests/testRapidRepeatsCloseAndStopDuringAnUpgrade | 2026-12-14 | 2027-01-15 | failed in the parallel pass (the stopped tab's host was remembered), passed alone
