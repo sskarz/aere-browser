@@ -363,6 +363,47 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(FileManager.default.fileExists(atPath: bench.deletingLastPathComponent().path), "the project's folder goes too")
     }
 
+    /// (Nightly review B2) Hand to from a workbench thread that ended while the note sheet was open: the new thread
+    /// gets a workbench of its own, never the one being taken apart.
+    func testHandToFromAnEndedWorkbenchThreadGetsItsOwnWorkbench() async throws {
+        let rig = paneRig()
+        _ = useTemporaryCopiesFolder()
+        let git = try makeGitProject("handed-app")
+        let plain = try makePlainFolder("handed-notes")
+        let (controller, window) = try paneWindow()
+        let remember = projectsCleanup(controller)
+        let project = controller.createProject(ProjectSheetResult(name: "Handed bench", icon: .stamp(.flag, .red),
+                                                                  folders: [paneFolder(git), paneFolder(plain)], coordinator: nil))
+        remember(project.id)
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let panes = controller.agentPaneController
+        let source = try XCTUnwrap(panes.chat)
+        let oldBench = try XCTUnwrap(source.workplace.workbench)
+        try await paneSend("Tidy the notes", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+
+        AgentPaneController.testCopyAnswer = true
+        BrowserWindowController.testHandOffAnswer = { note in
+            // The thread ends while the person reads the note.
+            MainActor.assumeIsolated { panes.closeChat(source, ask: false) }
+            return note
+        }
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                BrowserWindowController.testHandOffAnswer = nil
+                AgentPaneController.testCopyAnswer = nil
+            }
+        }
+        controller.handOff(source, to: .claude)
+        let started = await waitUntil(timeout: 10) {
+            panes.chats.contains { $0 !== source && $0.projectSpaceID == project.id && $0.workplace.workbench != nil }
+        }
+        XCTAssertTrue(started)
+        let next = try XCTUnwrap(panes.chats.first { $0 !== source && $0.projectSpaceID == project.id })
+        XCTAssertEqual(next.workplace.mode, .workbench, "a workbench, not the old one as a plain folder")
+        XCTAssertNotEqual(next.workplace.workbench, oldBench, "a workbench of its own")
+    }
+
     /// (Nightly review B6) Switch agent on a workbench thread shares the workbench, so the earlier chat rests: two
     /// agents never edit the same copies at once.
     func testSwitchingAgentOnAWorkbenchThreadRestsTheEarlierChat() async throws {
