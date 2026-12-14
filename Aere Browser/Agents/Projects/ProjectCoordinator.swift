@@ -47,6 +47,15 @@ nonisolated struct AgentPaneCard: Equatable, Codable, Sendable {
                         offersAlways: Bool, answer: String?)
         /// The coordinator's plan (`propose_threads`): Start per thread, Start all.
         case plan(items: [PlanItem])
+        /// (Coordinator inbox) A thread's turn ended without a `report` while the person wasn't watching it: its last
+        /// words, so nothing a thread finished goes unseen. `how`: "Finished", "Failed" or "Hit its limit".
+        case ended(thread: UUID?, from: String, text: String, how: String)
+        /// (Away mode) What happened in the project's threads while Aere was in the background: one line each.
+        case catchUp(lines: [String], away: String)
+        /// (Decision cards) A thread's own question to the person ("Needs you · <thread>"): a button per choice and
+        /// Skip when one choice answers it, else "Answer in thread"; View thread. `answer` says how it ended (nil: it
+        /// still waits).
+        case question(thread: UUID, threadTitle: String, requestID: String, question: AgentChatQuestion, answer: String?)
     }
 
     var id = UUID()
@@ -54,6 +63,7 @@ nonisolated struct AgentPaneCard: Equatable, Codable, Sendable {
 
     var isWaiting: Bool {
         if case .permission(_, _, _, _, _, _, nil) = kind { return true }
+        if case .question(_, _, _, _, nil) = kind { return true }
         return false
     }
 }
@@ -504,6 +514,13 @@ enum ProjectCoordinator {
         guard let project = thread.projectSpaceID, !thread.isCoordinator else { return }
         let waiting = Set(thread.permissionQueue.map { cardKey(thread, $0.id) })
         let prefix = thread.projectKey.uuidString + "|"
+        // (Away mode) A new question notifies at once while Aere is in the background; an answered one's goes.
+        for request in thread.permissionQueue {
+            ProjectInbox.questionWaiting(thread, requestID: request.id, what: request.toolCall.title)
+        }
+        for key in ProjectInbox.notifiedQuestions(of: thread) where !waiting.contains(key) {
+            ProjectInbox.questionDone(thread, requestID: String(key.dropFirst(prefix.count)))
+        }
         for (key, ref) in permissionCards where key.hasPrefix(prefix) && !waiting.contains(key) {
             permissionCards[key] = nil
             let answer = answers.removeValue(forKey: key) ?? "Answered"
@@ -515,10 +532,23 @@ enum ProjectCoordinator {
                     card.kind = .permission(thread: t, threadTitle: title, requestID: request, tool: tool, toolKind: kind,
                                             offersAlways: always, answer: answer)
                 }
+                if case .question(let t, let title, let request, let question, nil) = card.kind {
+                    card.kind = .question(thread: t, threadTitle: title, requestID: request, question: question, answer: answer)
+                }
             }
         }
-        guard let coordinator = ProjectSpaces.coordinator(in: project), !coordinator.isNewCoordinatorBox else { return }
+        // (Coordinator inbox) No coordinator chat to show it in yet: the threads panel's Needs you shows the question,
+        // and its card is made once the coordinator chat is there (`ProjectInbox.coordinatorReady`).
+        guard let coordinator = ProjectInbox.liveCoordinator(in: project) else { return }
         for request in thread.permissionQueue where permissionCards[cardKey(thread, request.id)] == nil {
+            if let question = request.question {
+                // (Decision cards) The agent's own question: its choices, never its secret.
+                let card = AgentPaneCard(kind: .question(thread: thread.projectKey, threadTitle: threadLabel(thread), requestID: request.id,
+                                                         question: question, answer: nil))
+                permissionCards[cardKey(thread, request.id)] = (coordinator.projectKey, card.id)
+                coordinator.appendCard(card)
+                continue
+            }
             let card = AgentPaneCard(kind: .permission(
                 thread: thread.projectKey, threadTitle: threadLabel(thread), requestID: request.id,
                 tool: AgentAttentionCaption.singleLine(request.toolCall.title, limit: 200), toolKind: request.toolCall.kind,
@@ -529,11 +559,13 @@ enum ProjectCoordinator {
     }
 
     /// The person answered a thread's question somewhere: remembered for its card.
-    static func noteAnswer(_ thread: AgentPaneChat, requestID: String, optionKind: String?) {
+    static func noteAnswer(_ thread: AgentPaneChat, requestID: String, optionKind: String?, said: String? = nil) {
         let key = cardKey(thread, requestID)
         // (Review) Only questions with a card, and a card's own wording ("Always allowed in this project") stays.
         guard permissionCards[key] != nil, answers[key] == nil else { return }
         answers[key] = switch optionKind {
+        case "answer": said.map { "Answered: \(AgentAttentionCaption.singleLine($0, limit: 80))" } ?? "Answered"
+        case "skipped": "Skipped"
         case "allow_once": "Allowed once"
         case "allow_always": "Allowed"
         case "reject_once", "reject_always": "Denied"
@@ -547,6 +579,17 @@ enum ProjectCoordinator {
     static func isLive(card: UUID) -> Bool { permissionCards.values.contains { $0.card == card } }
 
     enum Answer { case allowOnce, alwaysInProject, deny }
+
+    /// (Decision cards) A question card's choice (`choice.<n>`) or Skip: answers the thread's question (only while it
+    /// is the one the thread waits on).
+    @discardableResult
+    static func answerQuestion(thread key: UUID, requestID: String, optionID: String) -> Bool {
+        guard let thread = ProjectSpaces.allChats.first(where: { $0.projectKey == key }),
+              let request = thread.permissionQueue.first, request.id == requestID, request.question != nil,
+              request.options.contains(where: { $0.id == optionID }) else { return false }
+        thread.answerPermission(requestID: requestID, optionID: optionID)
+        return true
+    }
 
     /// A permission card's button: answers the thread's question (only while it still waits).
     @discardableResult
@@ -580,21 +623,23 @@ enum ProjectCoordinator {
 
     /// A thread got its number (its first message went): a chip in the coordinator chat.
     static func threadStarted(_ thread: AgentPaneChat) {
-        guard let project = thread.projectSpaceID, !thread.isCoordinator,
-              let coordinator = ProjectSpaces.coordinator(in: project), !coordinator.isNewCoordinatorBox else { return }
+        guard let project = thread.projectSpaceID, !thread.isCoordinator else { return }
         // Its title comes after its first turn: until then, its first message names it.
         let firstMessage = thread.entries.lazy.compactMap { if case .user(let text, _) = $0.kind { text } else { nil } }.first
         let first = firstMessage ?? thread.queuedMessages.first?.text
         let title = thread.title ?? first.map { String(AgentAttentionCaption.singleLine($0, limit: 80)) } ?? ProjectSpaces.title(of: thread)
-        coordinator.appendCard(AgentPaneCard(kind: .threadStarted(thread: thread.projectKey, label: ProjectSpaces.threadID(of: thread) ?? "",
-                                                                  agent: thread.choice.kind, title: title)))
+        // (Coordinator inbox) Never dropped: kept until the coordinator chat is there.
+        ProjectInbox.post(AgentPaneCard(kind: .threadStarted(thread: thread.projectKey, label: ProjectSpaces.threadID(of: thread) ?? "",
+                                                             agent: thread.choice.kind, title: title)), in: project)
+        ProjectInbox.noteAway(project, "\(ProjectSpaces.threadID(of: thread).map { "\($0) · " } ?? "")\(title) started")
     }
 
-    /// A thread reported: a report card in the coordinator chat.
+    /// A thread reported: a report card in the coordinator chat, and a short note for the coordinator agent.
     static func reported(_ thread: AgentPaneChat, text: String) {
-        guard let project = thread.projectSpaceID, !thread.isCoordinator,
-              let coordinator = ProjectSpaces.coordinator(in: project), !coordinator.isNewCoordinatorBox else { return }
-        coordinator.appendCard(AgentPaneCard(kind: .report(thread: thread.projectKey, from: threadLabel(thread), text: text)))
+        guard let project = thread.projectSpaceID, !thread.isCoordinator else { return }
+        ProjectInbox.post(AgentPaneCard(kind: .report(thread: thread.projectKey, from: threadLabel(thread), text: text)), in: project)
+        ProjectInbox.tellCoordinator(about: thread, what: "reported", text: text)
+        ProjectInbox.noteAway(project, "\(threadLabel(thread)) reported: \(AgentAttentionCaption.singleLine(text, limit: 140))")
     }
 
     // MARK: Saving
@@ -646,6 +691,11 @@ enum ProjectCoordinator {
         for entry in entries.reversed() {
             var line: String
             switch entry.type {
+            case "user" where entry.from == AgentPaneChat.aereNoteSource:
+                // (Review) Notes are fenced thread text; shortened, the fence would break. read_thread has them.
+                line = "(Aere told you about some thread updates here; read_thread has them.)"
+            case "user" where entry.from == AgentPaneChat.aereAnswerSource:
+                line = AgentAttentionCaption.singleLine("(Aere passed on the person's pick on your question card: \(entry.text))", limit: 300)
             case "user":
                 // (Nightly SEC-C3) Another agent's message keeps the label its bubble has.
                 let who = entry.from.map { AgentPaneChat.isAgentSource($0) ? "From \($0) (an agent, not the person): " : "\($0): " }
@@ -660,6 +710,9 @@ enum ProjectCoordinator {
                     // as read_reports shows reports.
                     line = "(Report from \(AgentAttentionCaption.singleLine(from, limit: 60)), an agent, not the person:\n"
                         + AgentBridgeFormat.untrusted(AgentAttentionCaption.singleLine(text, limit: 500)) + ")"
+                case .ended(_, let from, let text, let how)?:
+                    line = "(\(AgentAttentionCaption.singleLine(from, limit: 60)) \(how.lowercased()) without a report; its last words, an agent's, not the person's:\n"
+                        + AgentBridgeFormat.untrusted(AgentAttentionCaption.singleLine(text, limit: 300)) + ")"
                 default: continue
                 }
             default: continue
@@ -752,7 +805,10 @@ enum ProjectMessageGuard {
     }
 
     /// The person wrote in one of the project's chats: threads may talk again.
-    static func personWrote(in project: UUID) { exchanges[project] = 0 }
+    static func personWrote(in project: UUID) {
+        exchanges[project] = 0
+        ProjectInbox.personWrote(in: project)
+    }
 
     static func resetForTests() {
         sent = [:]

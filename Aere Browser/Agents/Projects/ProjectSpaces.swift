@@ -48,6 +48,7 @@ enum ProjectSpaces {
         guard observers.isEmpty else { return }
         // (PR 4) Saved coordinator chats and threads; the project skill as agents last got it, brought up to date.
         ProjectChatStore.load()
+        ProjectInbox.install()
         // (2026-12-14) Only the Release app updates skills in the real home by itself (never a Dev, /tmp or test build).
         if ProjectSkill.homeOverride != nil || AgentConnectPolicy.current.mayRepairAtLaunch {
             Task.detached(priority: .utility) { ProjectSkill.migrateInstalled() }
@@ -298,7 +299,8 @@ enum ProjectSpaces {
 
     // MARK: Reports (step 3)
 
-    struct Report: Equatable {
+    /// (Review) Nonisolated: the inbox saves reports off the main actor.
+    nonisolated struct Report: Equatable, Codable, Sendable {
         var id = UUID()
         /// (Review) The sending chat's `projectKey` (an ObjectIdentifier could name a later chat at the same address).
         var chatKey: UUID?
@@ -321,7 +323,16 @@ enum ProjectSpaces {
         list.append(Report(chatKey: chat.projectKey, from: "\(title(of: chat)) · \(chat.choice.displayName)", text: clean, at: Date()))
         if list.count > maxReports { list.removeFirst(list.count - maxReports) }
         reports[space] = list
+        chat.reportedThisTurn = true
         ProjectCoordinator.reported(chat, text: clean)
+        ProjectInbox.saveSoon(space)
+        changed()
+    }
+
+    /// (Coordinator inbox) Reports kept on disk from before Aere restarted (newest last).
+    static func restoreReports(_ list: [Report], in spaceID: UUID) {
+        guard reports[spaceID] == nil, !list.isEmpty else { return }
+        reports[spaceID] = Array(list.suffix(maxReports))
         changed()
     }
 
@@ -333,6 +344,7 @@ enum ProjectSpaces {
             list[index].isRead = true
         }
         reports[spaceID] = list
+        ProjectInbox.saveSoon(spaceID)
         changed()
     }
 
@@ -518,6 +530,7 @@ enum ProjectSpaces {
         maxThreadsForCoordinator = 6
         ProjectSides.resetForTests()
         ProjectCoordinator.resetForTests()
+        ProjectInbox.resetForTests()
         for key in [mutedKey, handOffToldKey] { AereSettings.shared.defaults.removeObject(forKey: key) }
     }
 }

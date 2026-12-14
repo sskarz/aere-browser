@@ -44,6 +44,8 @@ MediaE2ETests/testMiniplayerRealEventTrackpadPanWheelDragAndDoubleClick | 2026-1
 HTTPSAndLinksQAE2ETests/testRapidRepeatsCloseAndStopDuringAnUpgrade | 2026-12-14 | 2027-01-15 | failed in the parallel pass (the stopped tab's host was remembered), passed alone
 PerfAndDeadCodeE2ETests/testShellQAParkedRowsWithDeletionsAndASecondWindow | 2026-12-14 | 2027-01-15 | failed in the suite and its retry, then passed 14 times in a row alone and under load
 ListenToPageE2ETests/testQAReaderCardOnAnotherTabReopenAndPlayerFollowsTheCard | 2026-12-14 | 2027-01-15 | [solo] test whose click hit a GlyphView over the reader button once in the solo pass
+AgentSettingsE2ETests/testDeletingProfileRemovesItsAgentAccounts | 2026-12-14 | 2027-01-15 | profileWasDeleted hook was nil in a 2-worker full run (another test on the worker cleared it?); passes alone
+ContentBlockingE2ETests/testRealScaleStalePlanCacheFallsBackToFullConversion | 2026-12-14 | 2027-01-15 | cached plan counters 0 vs 1 in a 2-worker full run; passes alone
 
 [slow]
 

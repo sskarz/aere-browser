@@ -1438,6 +1438,11 @@ final class AgentPaneController {
             guard let self, let chat, chat === self.chat else { return }
             chat.answerPermission(requestID: requestID, optionID: option)
         }
+        // (Decision cards) Several choices, or the person's own words.
+        card.onWords = { [weak self, weak chat] words in
+            guard let self, let chat, chat === self.chat else { return }
+            chat.answerQuestion(requestID: requestID, words: words)
+        }
         pane.setPermissionCard(card)
     }
 

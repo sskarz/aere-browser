@@ -22,6 +22,13 @@ final class AgentPanePermissionCard: ScribbleDrawnView {
 
     let request: AgentChatPermissionRequest
     var onAnswer: ((String) -> Void)?
+    /// (Decision cards) A question answered with several choices or the person's own words.
+    var onWords: (([String]) -> Void)?
+    /// (Decision cards) The person's own answer, when the question takes one.
+    private(set) var otherField: NSTextField?
+    /// (Decision cards) The choices picked so far (several may be).
+    private(set) var picked: Set<Int> = []
+    private var sendButton: ScribbleNSButton?
     private(set) var ignoredEarlyPresses = 0
     private var shownAt = ProcessInfo.processInfo.systemUptime
     private var lastWindowOrigin: NSPoint?
@@ -33,6 +40,10 @@ final class AgentPanePermissionCard: ScribbleDrawnView {
     init(request: AgentChatPermissionRequest, agentName: String) {
         self.request = request
         super.init(frame: .zero)
+        if let question = request.question {
+            setUpQuestion(question, agentName: agentName)
+            return
+        }
         let what = AgentAttentionCaption.singleLine(request.toolCall.title, limit: 120)
         let title = "\(agentName) asks: \(what.isEmpty ? "may it go on?" : what)"
         ScribbleLabels.identify(self, "aere.agentPane.permissionCard", label: title)
@@ -71,6 +82,84 @@ final class AgentPanePermissionCard: ScribbleDrawnView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    // MARK: Questions (Decision cards)
+
+    /// The agent's own question: its choices as buttons (one press answers; several are toggled, then Send), Skip, and
+    /// a field for the person's own words when the question takes them. Ids `aere.agentPane.question.choice.<n>`,
+    /// `.skip`, `.send`, `.other`.
+    private func setUpQuestion(_ question: AgentChatQuestion, agentName: String) {
+        var title = "\(agentName) asks: \(AgentAttentionCaption.singleLine(question.text, limit: 300))"
+        if let position = question.position { title += " (\(position.index + 1) of \(position.count))" }
+        ScribbleLabels.identify(self, "aere.agentPane.permissionCard", label: title)
+        setAccessibilityValue(title)
+        titleLabel.stringValue = title
+        titleLabel.font = AereTheme.nsTitleFont(size: 14, weight: .bold)
+        titleLabel.textColor = AereTheme.Swatch.ink.nsColor
+        titleLabel.maximumNumberOfLines = 5
+        var detail = question.header ?? ""
+        if question.multiSelect { detail += detail.isEmpty ? "Pick any." : " · Pick any." }
+        detailLabel.stringValue = detail
+        detailLabel.font = AereTheme.nsBodyFont(size: 11.5)
+        detailLabel.textColor = AereTheme.Swatch.inkSecondary.nsColor
+        detailLabel.maximumNumberOfLines = 2
+        detailLabel.isHidden = detail.isEmpty
+        [titleLabel, detailLabel].forEach(addSubview)
+        for (index, option) in request.options.enumerated() {
+            let isSkip = option.id == AgentChatQuestion.skipID
+            let id = isSkip ? "aere.agentPane.question.skip" : "aere.agentPane.question.choice.\(index)"
+            let button = ScribbleNSButton(frame: .zero)
+            button.title = AgentAttentionCaption.singleLine(option.name, limit: 40)
+            button.style = .secondary
+            button.seed = AereTheme.seed(for: id)
+            button.toolTip = isSkip ? "Don't answer; the agent goes on without it." : (question.options.indices.contains(index) ? question.options[index].detail : nil)
+            ScribbleLabels.identify(button, id, label: button.title)
+            button.target = self
+            button.action = #selector(pressed(_:))
+            button.refusesFirstResponder = true
+            addSubview(button)
+            buttons.append((option, button))
+        }
+        if question.allowsOther {
+            let field = question.isSecret ? NSSecureTextField(frame: .zero) : NSTextField(frame: .zero)
+            field.placeholderString = question.options.isEmpty ? "Your answer…" : "Or your own answer…"
+            field.font = AereTheme.nsBodyFont(size: 12.5)
+            field.identifier = NSUserInterfaceItemIdentifier("aere.agentPane.question.other")
+            field.setAccessibilityLabel(field.placeholderString)
+            addSubview(field)
+            otherField = field
+        }
+        if question.multiSelect || question.allowsOther {
+            let send = ScribbleNSButton(frame: .zero)
+            send.title = "Send"
+            send.style = .primary
+            send.seed = AereTheme.seed(for: "aere.agentPane.question.send")
+            ScribbleLabels.identify(send, "aere.agentPane.question.send", label: "Send")
+            send.target = self
+            send.action = #selector(sendPressed(_:))
+            send.refusesFirstResponder = true
+            addSubview(send)
+            sendButton = send
+        }
+    }
+
+    /// (Tests) Presses choice `index` as the person would.
+    func pressChoice(_ index: Int) {
+        guard let match = buttons.first(where: { $0.option.id == "choice.\(index)" }) else { return }
+        pressed(match.button)
+    }
+
+    /// (Tests) Presses Send.
+    func pressSend() { if let sendButton { sendPressed(sendButton) } }
+
+    @objc private func sendPressed(_ sender: ScribbleNSButton) {
+        guard let question = request.question, acceptsAnswer else { return }
+        var words = picked.sorted().filter { question.options.indices.contains($0) }.map { question.options[$0].label }
+        let own = otherField?.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !own.isEmpty { words.append(own) }
+        guard !words.isEmpty else { return NSSound.beep() }
+        onWords?(words)
+    }
+
     static func slug(_ text: String) -> String {
         let allowed = Set("abcdefghijklmnopqrstuvwxyz0123456789_-")
         let lowered = text.lowercased().map { allowed.contains($0) ? $0 : "_" }
@@ -96,6 +185,13 @@ final class AgentPanePermissionCard: ScribbleDrawnView {
 
     @objc private func pressed(_ sender: ScribbleNSButton) {
         guard let match = buttons.first(where: { $0.button === sender }), acceptsAnswer else { return }
+        // (Decision cards) Several may be picked: a choice toggles, Send answers.
+        if request.question?.multiSelect == true, match.option.id.hasPrefix("choice."), let index = Int(match.option.id.dropFirst(7)) {
+            if picked.contains(index) { picked.remove(index) } else { picked.insert(index) }
+            sender.style = picked.contains(index) ? .primary : .secondary
+            sender.setAccessibilityValue(picked.contains(index) ? "picked" : nil)
+            return
+        }
         onAnswer?(match.option.id)
     }
 
@@ -104,13 +200,16 @@ final class AgentPanePermissionCard: ScribbleDrawnView {
         let inner = max(40, width - 32)
         let titleHeight = titleLabel.sizeThatFits(NSSize(width: inner, height: 200)).height
         let detailHeight = detailLabel.isHidden ? 0 : detailLabel.sizeThatFits(NSSize(width: inner, height: 200)).height + 6
-        return 14 + titleHeight + detailHeight + 12 + buttonRowsHeight(inner: inner) + 14 + AereTheme.shadowOffset
+        let fieldHeight: CGFloat = otherField == nil ? 0 : 24 + 8
+        return 14 + titleHeight + detailHeight + 12 + fieldHeight + buttonRowsHeight(inner: inner) + 14 + AereTheme.shadowOffset
     }
+
+    private var allButtons: [ScribbleNSButton] { buttons.map(\.button) + (sendButton.map { [$0] } ?? []) }
 
     private func buttonRowsHeight(inner: CGFloat) -> CGFloat {
         var rows: CGFloat = 1, x: CGFloat = 0
         let height = buttons.first?.button.intrinsicContentSize.height ?? 28
-        for (_, button) in buttons {
+        for button in allButtons {
             let w = button.intrinsicContentSize.width
             if x > 0, x + w > inner { rows += 1; x = 0 }
             x += w + 6
@@ -140,8 +239,12 @@ final class AgentPanePermissionCard: ScribbleDrawnView {
             y += h
         }
         y += 12
+        if let otherField {
+            otherField.frame = NSRect(x: 16, y: y, width: inner, height: 24)
+            y += 24 + 8
+        }
         var x: CGFloat = 16
-        for (_, button) in buttons {
+        for button in allButtons {
             let size = button.intrinsicContentSize
             if x > 16, x + size.width > 16 + inner { x = 16; y += size.height + 6 }
             button.frame = NSRect(x: x, y: y, width: size.width, height: size.height)

@@ -20,6 +20,9 @@ protocol AgentAttentionSystem: AnyObject {
     func setBadge(_ count: Int)
     func postNeedsYou(session: AgentSessionID, title: String, body: String)
     func removeNeedsYou(session: AgentSessionID)
+    /// (Coordinator inbox) A project's note ("t3 needs you", "5 updates while you were away"), by its own identifier.
+    func postNote(identifier: String, title: String, body: String)
+    func removeNote(identifier: String)
 }
 
 @MainActor
@@ -52,6 +55,25 @@ final class SystemAgentAttentionSystem: AgentAttentionSystem {
     }
 
     static func identifier(_ session: AgentSessionID) -> String { "aere.agentAttention.\(session.rawValue)" }
+
+    func postNote(identifier: String, title: String, body: String) {
+        if !requestedAuthorization {
+            requestedAuthorization = true
+            SystemNotificationSink.shared.requestAuthorizationIfNeeded()
+        }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.threadIdentifier = "aere.projects"
+        let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(request) { _ in }
+    }
+
+    func removeNote(identifier: String) {
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: [identifier])
+        center.removeDeliveredNotifications(withIdentifiers: [identifier])
+    }
 }
 
 @MainActor
@@ -70,6 +92,9 @@ final class RecordingAgentAttentionSystem: AgentAttentionSystem {
     /// What Notification Center would show now.
     private(set) var current: [Posted] = []
     private(set) var removals: [Posted] = []
+    /// (Coordinator inbox) Project notes posted, in order, and those showing now (by identifier).
+    private(set) var notes: [(identifier: String, title: String, body: String)] = []
+    private(set) var currentNotes: [String] = []
 
     func setBadge(_ count: Int) {
         badge = count > 0 ? String(count) : nil
@@ -88,7 +113,19 @@ final class RecordingAgentAttentionSystem: AgentAttentionSystem {
         current.removeAll { $0.session == session }
     }
 
+    func postNote(identifier: String, title: String, body: String) {
+        notes.append((identifier, title, body))
+        currentNotes.removeAll { $0 == identifier }
+        currentNotes.append(identifier)
+    }
+
+    func removeNote(identifier: String) {
+        currentNotes.removeAll { $0 == identifier }
+    }
+
     func reset() {
+        notes = []
+        currentNotes = []
         badgeHistory = []
         badge = nil
         posted = []

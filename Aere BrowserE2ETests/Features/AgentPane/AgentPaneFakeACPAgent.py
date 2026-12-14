@@ -39,6 +39,7 @@
 #   echo    reports every prompt block    caps  reports the client's capabilities / thread config
 #   bigline writes a 9 MiB line, then a message   malformed  writes a non-JSON line, then a message
 #   exit    exits with status 3 mid-turn  anything else: "ok: <text>"
+#   askuser (ACP) an AskUserQuestion-style form elicitation; userinput (codex) request_user_input; each reports the answer
 import json
 import os
 import subprocess
@@ -455,6 +456,20 @@ def acp_answer(msg, text, blocks):
             {"content": "Click the button", "priority": "medium", "status": "in_progress"},
             {"content": "Report", "priority": "low", "status": "pending"}]})
         acp_message("planned")
+    elif "askuser" in text:
+        # (Decision cards) Claude Code's AskUserQuestion as its adapter sends it: a form elicitation.
+        reply = ask("elicitation/create", {
+            "sessionId": state["session"], "toolCallId": "q1", "mode": "form", "message": "Please answer the following questions.",
+            "requestedSchema": {"type": "object", "properties": {
+                "question_0": {"type": "string", "title": "Library", "description": "Which date library?",
+                               "oneOf": [{"const": "date-fns", "title": "date-fns", "description": "Small"},
+                                         {"const": "luxon", "title": "Luxon", "description": "Time zones"}]},
+                "question_0_custom": {"type": "string", "title": "Other"},
+                "question_1": {"type": "array", "title": "Targets", "description": "Which platforms?",
+                               "items": {"anyOf": [{"const": "mac", "title": "macOS"}, {"const": "ios", "title": "iOS"},
+                                                   {"const": "web", "title": "Web"}]}},
+                "question_1_custom": {"type": "string", "title": "Other"}}}}, timeout=60)
+        acp_message("elicitation: " + json.dumps(reply.get("result", {}), sort_keys=True))
     elif "permission" in text:
         reply = ask("session/request_permission", {
             "sessionId": state["session"],
@@ -701,6 +716,15 @@ def cx_prompt(msg):
     elif "permission" in text:
         answer = ask("item/commandExecution/requestApproval", {"threadId": thread, "turnId": turn_id, "itemId": "c2", "command": "rm x", "cwd": "/tmp", "startedAtMs": 3}, timeout=30)
         delta("permission: " + str(answer.get("result", {}).get("decision", "none")))
+    elif "userinput" in text:
+        # (Decision cards) request_user_input.
+        answer = ask("item/tool/requestUserInput", {"threadId": thread, "turnId": turn_id, "itemId": "u1", "isBlocking": True,
+                                                    "autoResolutionMs": None, "questions": [
+            {"id": "db", "header": "Database", "question": "Which database?", "isOther": True, "isSecret": False,
+             "options": [{"label": "Postgres", "description": "Recommended"}, {"label": "SQLite", "description": "Simple"}]},
+            {"id": "name", "header": "Name", "question": "What's the app called?", "isOther": True, "isSecret": False, "options": None}]},
+            timeout=60)
+        delta("userinput: " + json.dumps(answer.get("result", {}), sort_keys=True))
     elif "elicit" in text:
         answer = ask("mcpServer/elicitation/request", {"threadId": thread, "turnId": turn_id, "serverName": "aere", "mode": "form",
                                                          "message": "Allow aere to run tabs?", "requestedSchema": {"type": "object", "properties": {}}}, timeout=30)

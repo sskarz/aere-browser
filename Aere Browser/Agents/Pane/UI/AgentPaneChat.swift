@@ -367,6 +367,10 @@ final class AgentPaneChat {
     /// (PR 97 review) Reopened from its record only to take a message (`message_thread`): if its agent can't start,
     /// it goes back to sleep. Cleared once it starts.
     var wokenForMessage = false
+    /// (Coordinator inbox) The thread called `report` during the turn that runs (or ran last): its end needs no card.
+    var reportedThisTurn = false
+    /// (Review) The person pressed Stop this turn (a cancel the agent reports on its own isn't theirs).
+    private var stopAskedThisTurn = false
     /// (Project Spaces, step 3) The thread's number in its project ("t3" to the project tools); nil for the coordinator
     /// and chats outside a project.
     var projectThreadNumber: Int?
@@ -514,10 +518,18 @@ final class AgentPaneChat {
                                         offersAlways: always, answer: "No longer asked (Aere restarted)")
                 kind = .card(card)
             }
+            if case .card(var card) = kind, case .question(let t, let title, let request, let question, nil) = card.kind,
+               !ProjectCoordinator.isLive(card: card.id) {
+                card.kind = .question(thread: t, threadTitle: title, requestID: request, question: question,
+                                      answer: "No longer asked (Aere restarted)")
+                kind = .card(card)
+            }
             appendEntry(kind)
             entries[entries.count - 1].from = item.from
         }
         scheduleFlush()
+        // (Coordinator inbox) A reopened coordinator gets what was kept for it.
+        if isCoordinator { ProjectInbox.coordinatorReady(self) }
     }
 
     var isNewChat: Bool {
@@ -891,10 +903,18 @@ final class AgentPaneChat {
         return from == "the coordinator" || from == "the coordinator's plan" || from.hasPrefix("thread ")
     }
 
+    /// (Coordinator inbox) Who Aere's own short notes to the coordinator come from ("t3 finished…").
+    static let aereNoteSource = "Aere · thread updates"
+    /// (Review) Who an ask_person answer comes from: Aere relays what the person picked on the card (the labels are the
+    /// agent's own words, so it isn't written as the person's message, and it doesn't count as the person writing).
+    static let aereAnswerSource = "Aere · your question"
+
     /// (PR 97 review) The text of a message as the agent gets it and as its bubble shows it (one function, so they
     /// can't differ). A message from another agent starts with a line Aere writes, saying who sent it and that it
     /// isn't the person: provenance doesn't depend on the sending agent.
     static func sentText(_ text: String, from: String?) -> String {
+        if from == aereNoteSource { return "From Aere (an update about this project's threads, not the person):\n\(text)" }
+        if from == aereAnswerSource { return "From Aere (what the person picked on your ask_person card):\n\(text)" }
         guard isAgentSource(from), let from else { return text }
         return "From \(from) (an agent, not the person):\n\(text)"
     }
@@ -917,6 +937,8 @@ final class AgentPaneChat {
             let line = AgentAttentionCaption.singleLine(text.replacingOccurrences(of: "`", with: ""), limit: 80)
             if !line.isEmpty { title = line }
         }
+        // (Coordinator inbox) Cards kept while the coordinator chat wasn't there come first.
+        if isCoordinator { ProjectInbox.coordinatorReady(self) }
         appendEntry(.user(text: text, context: contextNames))
         entries[entries.count - 1].attachments = files
         entries[entries.count - 1].from = from
@@ -956,6 +978,8 @@ final class AgentPaneChat {
             return
         }
         sessionOnDisk = true
+        reportedThisTurn = false
+        stopAskedThisTurn = false
         setPhase(.running)
         turnStartedAt = Date()
         lastChunkAt = nil
@@ -1011,15 +1035,17 @@ final class AgentPaneChat {
         }
         guard phase == .running, let client else { return }
         cancelCount += 1
+        stopAskedThisTurn = true
         cancelAllPermissions(client)
         Task { await client.cancel() }
     }
 
     /// Answers every waiting question `.cancelled` (Esc, a turn's end) and takes the card away.
     private func cancelAllPermissions(_ client: (any AgentChatClient)?) {
-        guard !permissionQueue.isEmpty else { return }
-        let waiting = permissionQueue
-        permissionQueue = []
+        // (Decision cards) Questions Aere asked for the agent stay: they don't belong to a turn.
+        let waiting = permissionQueue.filter { !localQuestions.contains($0.id) }
+        guard !waiting.isEmpty else { return }
+        permissionQueue.removeAll { !localQuestions.contains($0.id) }
         if let ticket { AgentRunSlots.shared.setWaitingForPerson(ticket, false) }
         onChange?(.permission)
         if let client { Task { for request in waiting { await client.respond(to: request.id, with: .cancelled) } } }
@@ -1030,13 +1056,69 @@ final class AgentPaneChat {
     /// The person's answer on the permission card: answers `requestID` only if it is still the question on screen (a
     /// card answering a question that was replaced or already answered does nothing; the next one, if any, shows next).
     func answerPermission(requestID: String?, optionID: String) {
-        guard let request = permissionQueue.first, request.id == requestID, let client else { return }
+        answer(requestID: requestID, with: .selected(optionID: optionID))
+    }
+
+    /// (Decision cards) The person's answer to an agent's question: several choices, or their own words.
+    func answerQuestion(requestID: String?, words: [String]) {
+        answer(requestID: requestID, with: .answered(words))
+    }
+
+    private func answer(requestID: String?, with answer: AgentChatPermissionAnswer) {
+        guard let request = permissionQueue.first, request.id == requestID else { return }
+        let local = localQuestions.contains(request.id)
+        guard local || client != nil else { return }
         permissionQueue.removeFirst()
-        if permissionQueue.isEmpty, let ticket { AgentRunSlots.shared.setWaitingForPerson(ticket, false) }
-        ProjectCoordinator.noteAnswer(self, requestID: request.id, optionKind: request.options.first { $0.id == optionID }?.kind)
+        if permissionQueue.allSatisfy({ localQuestions.contains($0.id) }), let ticket { AgentRunSlots.shared.setWaitingForPerson(ticket, false) }
+        var kind: String? = nil
+        var said: String? = nil
+        if case .selected(let optionID) = answer { kind = request.options.first { $0.id == optionID }?.kind }
+        if let question = request.question {
+            let labels = question.labels(for: answer)
+            kind = labels == nil ? "skipped" : "answer"
+            said = question.isSecret ? nil : labels?.joined(separator: ", ")
+        }
+        ProjectCoordinator.noteAnswer(self, requestID: request.id, optionKind: kind, said: said)
         onChange?(.permission)
         ProjectCoordinator.permissionsChanged(self)
-        Task { await client.respond(to: request.id, with: .selected(optionID: optionID)) }
+        if local {
+            localQuestions.remove(request.id)
+            if let question = request.question { deliverLocalAnswer(question, answer) }
+            return
+        }
+        if let client { Task { await client.respond(to: request.id, with: answer) } }
+    }
+
+    // MARK: Questions Aere asks for the agent (Decision cards)
+
+    /// Questions asked with `ask_person` (their request ids): they wait without holding a turn, and the answer goes to
+    /// the agent as the person's next message.
+    private(set) var localQuestions: Set<String> = []
+    static let maxLocalQuestions = 3
+
+    /// Puts `question` in front of the person for the agent (`ask_person`). False: too many wait already.
+    func askPerson(_ question: AgentChatQuestion) -> Bool {
+        guard localQuestions.count < Self.maxLocalQuestions, permissionQueue.count < Self.maxQueuedPermissions,
+              phase != .closed, !hasFailed else { return false }
+        let id = "ask-\(UUID().uuidString.prefix(8).lowercased())"
+        localQuestions.insert(id)
+        permissionQueue.append(.asking(question, id: id))
+        if permissionQueue.count == 1 { onChange?(.permission) }
+        ProjectCoordinator.permissionsChanged(self)
+        ProjectSpaces.changed()
+        return true
+    }
+
+    /// The person's answer, in their voice, as the agent's next message (it waits if the agent is busy).
+    private func deliverLocalAnswer(_ question: AgentChatQuestion, _ answer: AgentChatPermissionAnswer) {
+        // (Review) Not the question's text (an agent's words read back as the person's), and a skip grants nothing.
+        let text: String
+        if let labels = question.labels(for: answer) {
+            text = "They picked: \(labels.joined(separator: ", "))"
+        } else {
+            text = "They skipped the question without answering."
+        }
+        if !deliver(text, from: Self.aereAnswerSource) { appendEntry(.notice(text: "Your answer couldn't be sent: this chat stopped.", isProblem: true)) }
     }
 
     private func turnEnded(_ reason: AgentChatStopReason) {
@@ -1048,8 +1130,17 @@ final class AgentPaneChat {
         case .refusal: appendEntry(.notice(text: "The agent declined.", isProblem: true))
         case .maxTokens, .maxTurnRequests: appendEntry(.notice(text: "The agent hit its limit for one turn.", isProblem: true))
         }
-        endTurn()
+        let outcome: TurnOutcome = switch reason {
+        case .endTurn: .finished
+        case .cancelled: stopAskedThisTurn ? .stopped : .finished
+        case .refusal: .failed("The agent declined.")
+        case .maxTokens, .maxTurnRequests: .failed("The agent hit its limit for one turn.")
+        }
+        endTurn(outcome: outcome)
     }
+
+    /// (Coordinator inbox) How a turn ended, for the coordinator's card and note.
+    enum TurnOutcome: Equatable { case finished, stopped, failed(String) }
 
     private func turnFailed(_ error: Error) {
         guard phase == .running else { return }
@@ -1061,10 +1152,10 @@ final class AgentPaneChat {
             repeated = last == text || last == AgentAttentionCaption.singleLine(text, limit: 300)
         }
         if !repeated { appendEntry(.notice(text: text, isProblem: true)) }
-        endTurn()
+        endTurn(outcome: .failed(AgentAttentionCaption.singleLine(text, limit: 300)))
     }
 
-    private func endTurn() {
+    private func endTurn(outcome: TurnOutcome) {
         revealAll()
         turnStartedAt = nil
         lastTurnEndedAt = Date()
@@ -1075,6 +1166,7 @@ final class AgentPaneChat {
         if let agentSessionID, let last = AgentPaneLastChat.load(), last.sessionID == agentSessionID { AgentPaneLastChat.save(last) }
         if phase == .running { setPhase(.ready) }
         ProjectCoordinator.persist(self)
+        ProjectInbox.turnEnded(self, outcome: outcome)
     }
 
     // MARK: Settings (model, mode, thinking)
@@ -1303,8 +1395,12 @@ final class AgentPaneChat {
                 if let client { Task { await client.respond(to: request.id, with: .cancelled) } }
                 return
             }
-            permissionQueue.append(request)
-            if permissionQueue.count == 1 {
+            // (Decision cards) The agent waits on it now: ahead of questions Aere asked for it (`ask_person`), which
+            // wait without holding the turn.
+            let before = permissionQueue.first?.id
+            let at = permissionQueue.firstIndex { localQuestions.contains($0.id) } ?? permissionQueue.endIndex
+            permissionQueue.insert(request, at: at)
+            if permissionQueue.first?.id != before {
                 // (Project Spaces, step 1 follow-up) While it waits for the person, its slot is free for another chat.
                 if let ticket { AgentRunSlots.shared.setWaitingForPerson(ticket, true) }
                 onChange?(.permission)
@@ -1333,15 +1429,20 @@ final class AgentPaneChat {
             }
             finishActivity()
             appendEntry(.notice(text: why, isProblem: true))
+            // (Review) A crash mid-turn is the safety net's most important case: `fail` below ends the phase, so the
+            // prompt's own failure path returns early and never reaches `endTurn`.
+            let wasInTurn = turnStartedAt != nil || phase == .running
             turnStartedAt = nil
             if !permissionQueue.isEmpty {
                 let waiting = permissionQueue
                 permissionQueue = []
+                localQuestions = []
                 onChange?(.permission)
                 for request in waiting { ProjectCoordinator.noteAnswer(self, requestID: request.id, optionKind: "ended") }
                 ProjectCoordinator.permissionsChanged(self)
             }
             fail(why)
+            if wasInTurn { ProjectInbox.turnEnded(self, outcome: .failed(why)) }
             shutDownAgent()
         }
     }
@@ -1690,9 +1791,12 @@ final class AgentPaneChat {
         (agentInfo?.canLoadSessions ?? false) && agentSessionID != nil && sessionOnDisk && client != nil
     }
 
+    /// (Review) Nothing but Aere's own ask_person questions waits: they need no agent process, so the chat may rest.
+    private var onlyLocalQuestionsWait: Bool { permissionQueue.allSatisfy { localQuestions.contains($0.id) } }
+
     private func scheduleRest() {
         cancelRest()
-        guard canRest, permissionQueue.isEmpty, Self.restAfter > 0 else { return }
+        guard canRest, onlyLocalQuestionsWait, Self.restAfter > 0 else { return }
         restTimer = Timer.scheduledTimer(withTimeInterval: Self.restAfter, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { _ = self?.rest() }
         }
@@ -1707,7 +1811,7 @@ final class AgentPaneChat {
     /// tabs stay. Returns false when the chat can't rest now.
     @discardableResult
     func rest() -> Bool {
-        guard phase == .ready, canRest, permissionQueue.isEmpty, let client else { return false }
+        guard phase == .ready, canRest, onlyLocalQuestionsWait, let client else { return false }
         cancelRest()
         restCount += 1
         eventsTask?.cancel()
@@ -1839,6 +1943,7 @@ final class AgentPaneChat {
         // The client's close answers every question it still holds `cancelled`.
         let waiting = permissionQueue
         permissionQueue = []
+        localQuestions = []
         if !waiting.isEmpty {
             for request in waiting { ProjectCoordinator.noteAnswer(self, requestID: request.id, optionKind: "ended") }
             ProjectCoordinator.permissionsChanged(self)
