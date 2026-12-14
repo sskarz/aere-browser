@@ -209,10 +209,10 @@ enum ProjectSpaces {
             let notice = missing == 0 ? nil : missing == 1 ? "One of the project's folders isn't there any more, so this thread works without it."
                 : "\(missing) of the project's folders aren't there any more, so this thread works without them."
             if present.count == 1 {
-                return (await workplaceSaying(for: present[0].url, ownCopy: present[0].mode == .ownCopy).place, notice)
+                return (await workplaceSaying(for: present[0].url, ownCopy: ownCopy ?? (present[0].mode == .ownCopy)).place, notice)
             }
             if present.isEmpty { return (.none, notice) }
-            let parts = present.map { AgentChatWorkplace.Part(folder: $0.url.standardizedFileURL, ownCopy: ownCopy != false && $0.mode == .ownCopy && $0.isGit) }
+            let parts = present.map { AgentChatWorkplace.Part(folder: $0.url.standardizedFileURL, ownCopy: (ownCopy ?? ($0.mode == .ownCopy)) && $0.isGit) }
             return (.workbench(parts, project: project.name), notice)
         }
     }
