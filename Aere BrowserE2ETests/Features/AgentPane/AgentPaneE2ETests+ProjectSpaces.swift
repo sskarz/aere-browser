@@ -375,28 +375,6 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(strip.moreButton.isHidden)
     }
 
-    func testAtAgentRowsInTheCommandBar() {
-        XCTAssertNil(AgentThreadCommand.rows(for: "github.com", inProject: true))
-        XCTAssertNil(AgentThreadCommand.rows(for: "@media queries", inProject: true), "no agent is called that")
-        let all = AgentThreadCommand.rows(for: "@", inProject: true) ?? []
-        XCTAssertEqual(all.count, 5, "the five agents Aere chats with (Cursor is gone)")
-        XCTAssertEqual(all.last?.title, "New thread with OpenCode")
-        XCTAssertEqual(all.first?.title, "New thread with Claude Code")
-        let codex = AgentThreadCommand.rows(for: "@codex fix the flaky test", inProject: true) ?? []
-        XCTAssertEqual(codex.count, 1)
-        XCTAssertEqual(codex.first?.title, "fix the flaky test")
-        XCTAssertEqual(codex.first?.subtitle, "New thread · Codex")
-        XCTAssertEqual(codex.first?.action, .startThread(.codex, task: "fix the flaky test"))
-        let chat = AgentThreadCommand.rows(for: "@cl tidy up", inProject: false) ?? []
-        XCTAssertEqual(chat.first?.subtitle, "New chat · Claude Code")
-        // The Command Bar's own list returns only these rows for "@…".
-        let rows = CommandBarSuggestion.suggestions(for: "@agy research ACP", entries: [], spaces: [], history: [],
-                                                    searchTemplate: "https://duckduckgo.com/?q=%s")
-        // (Front door) Outside a project, the second row starts a project for the task.
-        XCTAssertEqual(rows.map(\.kind), [.agentThread, .agentThread])
-        XCTAssertEqual(rows.last?.action, .startThreadInNewProject(.antigravity, task: "research ACP"))
-    }
-
     func testAtAgentStartsAThreadWithItsTask() async throws {
         let rig = paneRig()
         addTeardownBlock { MainActor.assumeIsolated { ProjectSpaces.resetForTests() } }

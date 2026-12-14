@@ -1,20 +1,23 @@
-//
-//  ContentBlockingE2ETests+SiteHidingShards.swift
-//  Aere BrowserE2ETests
-//
-//  (Page speed) Site-specific hiding rules (`example.com##.ad`) get shards of their own, attached only to pages whose
-//  address can match one of their sites. WebKit tests every such rule (`.*` + `if-domain`) on every resource load of
-//  every page they are attached to; Speedometer 3.1 lost ~2.7 points to them on a site none of them names. The page-level
-//  proof (scoped `##` still hides on its site, not elsewhere) is `testFilterListUpdatesAndAHugeListIsSharded`'s
-//  `abp-scoped-ad` checks; this test pins the plan split and the address matching, which must never leave out a shard
-//  WebKit would have applied.
-//
-
 @testable import Aere_Browser
 import Foundation
 import XCTest
 
-extension ContentBlockingE2ETests {
+/// (Unit tier) Filter-list rules without WebKit: the list detail text and site-hiding shards. From
+/// `ContentBlockingE2ETests+BlockedCount` and `+SiteHidingShards`, whose tests on real pages stay in the E2E tier.
+@MainActor
+final class ContentBlockingUnitTests: AereUnitTestCase {
+    /// The card's per-list rows and runtime line carry rule counts, skipped counts, dates and shards.
+    func testListDetailTextCarriesCountsDatesAndShards() {
+        let state = FilterListManager.ListState(url: "https://example.test/list.txt",
+                                                fetchedAt: Date(timeIntervalSince1970: 1_800_000_000),
+                                                filters: 81_792, skipped: 38)
+        let source = FilterListManager.Source(name: "EasyList", url: URL(string: state.url)!)
+        let text = ContentBlockingCard.detailText(for: source, state: state)
+        XCTAssertTrue(text.contains("81,792 filters"), text)
+        XCTAssertTrue(text.contains("38 skipped"), text)
+        XCTAssertTrue(text.contains(state.fetchedAt!.formatted(.dateTime.month(.abbreviated).day())), text)
+    }
+
     func testSiteHidingRulesGetTheirOwnShardsAndStayOffOtherSites() {
         let list = """
         [Adblock Plus 2.0]

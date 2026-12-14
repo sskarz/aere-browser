@@ -5,7 +5,7 @@ import XCTest
 
 /// (M18 Phase 3, connect-setup QA) Adversarial tests of the one-click setup: tricky JSON / TOML, hostile files and
 /// links, the real `Process` runner against fake scripts. Temp HOMEs only; nothing opens the real home or a real CLI.
-extension AgentBridgeE2ETests {
+extension AgentBridgeUnitTests {
     // MARK: Helpers
 
     private static let qaHelper = "/tmp/Aere Browser Dev.app/Contents/Helpers/aere"

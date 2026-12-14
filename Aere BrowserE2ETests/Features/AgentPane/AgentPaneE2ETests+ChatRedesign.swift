@@ -578,27 +578,6 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(try paneView(controller).composerCard.permissionButton.title, "Ask first")
     }
 
-    func testPermissionDefaultMatchesEachAgentsOwnModes() {
-        func option(_ pairs: [(String, String)]) -> AgentChatConfigOption {
-            AgentChatConfigOption(id: "mode", name: "Mode", category: "mode", currentValue: pairs[0].0,
-                                  choices: pairs.map { .init(value: $0.0, name: $0.1) })
-        }
-        // Mode lists as agents send them (Antigravity, Claude Code's adapter, Codex's presets).
-        let agy = option([("default", "Default"), ("accept-edits", "Accept edits"), ("auto", "Auto"), ("plan", "Plan")])
-        XCTAssertEqual(AgentPanePermissionDefault.auto.match(agy), "auto")
-        XCTAssertEqual(AgentPanePermissionDefault.acceptEdits.match(agy), "accept-edits")
-        XCTAssertEqual(AgentPanePermissionDefault.ask.match(agy), "default")
-        XCTAssertEqual(AgentPanePermissionDefault.plan.match(agy), "plan")
-        XCTAssertNil(AgentPanePermissionDefault.agentDefault.match(agy))
-        let claude = option([("default", "Default"), ("acceptEdits", "Accept Edits"), ("plan", "Plan Mode"),
-                             ("bypassPermissions", "Bypass Permissions")])
-        XCTAssertEqual(AgentPanePermissionDefault.auto.match(claude), "acceptEdits", "no Auto: the closest, never bypass")
-        let codex = option([("read-only", "Read only"), ("auto", "Auto"), ("full-access", "Full access")])
-        XCTAssertEqual(AgentPanePermissionDefault.auto.match(codex), "auto")
-        XCTAssertEqual(AgentPanePermissionDefault.ask.match(codex), "read-only")
-        XCTAssertNil(AgentPanePermissionDefault.plan.match(codex), "nothing fits: the agent's default stays")
-    }
-
     // MARK: Slash commands
 
     func testPaneSlashListsTheAgentsOwnCommands() async throws {

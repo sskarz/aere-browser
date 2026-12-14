@@ -76,15 +76,6 @@ extension AIExtrasE2ETests {
         XCTAssertEqual(y.end, midnight)
     }
 
-    /// Row titles are one safe line.
-    func testQARowTitleIsOneSafeLine() {
-        XCTAssertEqual(TabsHistoryAnswerEngine.rowTitle("a\nb\tc\u{0}d"), "a b c d")
-        XCTAssertEqual(TabsHistoryAnswerEngine.rowTitle("abc\u{202E}def\u{2066}"), "abcdef")
-        XCTAssertEqual(TabsHistoryAnswerEngine.rowTitle(String(repeating: "x", count: 5_000)).count, 200)
-        XCTAssertEqual(TabsHistoryAnswerEngine.rowTitle("\n\n"), "")
-        XCTAssertEqual(TabsHistoryAnswerEngine.rowTitle("<script>alert(1)</script> 🍝"), "<script>alert(1)</script> 🍝")
-    }
-
     // MARK: Zero work
 
     /// AI off (the default): opening the bar and typing questions starts no answer task, builds no History index, no AI

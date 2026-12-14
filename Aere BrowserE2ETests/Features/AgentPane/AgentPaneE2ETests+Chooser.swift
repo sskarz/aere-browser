@@ -95,17 +95,4 @@ extension AgentPaneE2ETests {
         let started = await waitUntil(timeout: 3) { rig.launcher.clients.count == 1 }
         XCTAssertTrue(started)
     }
-
-    func testLastChatLineSaysTitleAndWhen() {
-        var last = AgentPaneLastChat(kind: .claude, sessionID: "s", cwd: nil, title: "Compare three laptops")
-        XCTAssertEqual(AgentPaneController.lastChatLine(last), "Last chat: \u{201C}Compare three laptops\u{201D}")
-        let now = Date()
-        last.savedAt = now.addingTimeInterval(-5)
-        XCTAssertEqual(AgentPaneController.lastChatLine(last, now: now), "Last chat: \u{201C}Compare three laptops\u{201D} · just now")
-        last.title = nil
-        last.savedAt = now.addingTimeInterval(-7200)
-        let line = AgentPaneController.lastChatLine(last, now: now)
-        XCTAssertTrue(line.hasPrefix("Your last chat · "), line)
-        XCTAssertTrue(line.contains("2"), line)
-    }
 }

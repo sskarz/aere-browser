@@ -1,0 +1,259 @@
+# Unit tier (2026-12-14)
+
+**Rule: a unit test unless the behaviour needs a real window, WebKit or real input** (Firefox's and Chromium's rule; `docs/development.md`, "Rules for every change" 2).
+
+Every `Aere BrowserE2ETests` test subclasses `AereE2ETestCase`, whose `setUp` starts a fixture server and a whole app session with a browser window: about 1.5 s per test before the test's own first line. A parser, a ranking or a config writer pays that for nothing. The unit tier runs those tests as plain `XCTestCase`s in the same test host with no session at all.
+
+## Layout
+
+```
+Aere BrowserUnitTests/                     # folder-synchronized, bundle.unit-test, TEST_HOST = the Dev app, parallelizable
+├── Support/
+│   ├── AereUnitTestCase.swift             # continueAfterFailure = false; scenario(...) (sync / async) and waitUntil, as in AereE2ETestCase
+│   ├── UnitTestDefaults.swift             # removes keys from AereSettings.shared.defaults; removes the host's .uitest.<uuid> suite at class end
+│   ├── AgentPaneProtocolSupport.swift     # copies of the pane protocol helpers (scratch folder, event log, fake agent launch)
+│   └── AgentFakeCLIs.swift                # copy of Harness/AgentSettingsFixtures.swift's AgentFakeCLIs (fake login shell and CLIs)
+└── <Feature>/<Feature>UnitTests.swift (+ `+Topic` files)
+```
+
+Classes: `AgentBridgeUnitTests`, `AgentDriverUnitTests`, `AgentMonitorUnitTests`, `AgentPaneUnitTests`, `AgentSafetyUnitTests`, `AgentSettingsUnitTests`, `AIUnitTests`, `CommandBarCommandsUnitTests`, `CommandBarHistoryUnitTests`, `ContentBlockingUnitTests`, `ExtensionsUnitTests`, `FavoritesPreviewBadgesUnitTests`, `HistorySwipeUnitTests`, `PasswordsUnitTests`, `ShortcutsUnitTests`, `SpaceSuggestUnitTests`.
+
+A unit test:
+- subclasses `AereUnitTestCase` (never `AereE2ETestCase`) and uses `@testable import Aere_Browser` (`import AereAgentKit` where needed; the framework is reached through the host, as in E2E);
+- never starts a session, opens a window or a `WKWebView`, uses the fixture server, or sends real key / mouse events. Real child processes (the fake ACP / Codex agents, fake CLIs) and files in its own temp folder are fine;
+- resets any static hook it sets in `tearDown`, and removes what it keeps in `AereSettings.shared.defaults` (`UnitTestDefaults.remove`). Under XCTest, with no session, that is the host's own ephemeral `<bundle id>.uitest.<uuid>` suite (`AereLaunchOptions.isolatedUserDefaults`), never the app's real defaults.
+
+**Helpers are copies.** `Aere BrowserE2ETests/Harness/` is shared plumbing for the E2E target and stays unchanged; the few helpers the moved tests need are copied into `Support/` (or next to the tests that use them). E2E files that still use a helper keep their own copy.
+
+**The fake agent scripts stay in one place.** `AgentPaneFakeACPAgent.py` and `AgentPaneHostileAgent.py` are bundled into the E2E target, whose pane tests run them too. The unit tier runs the same files from the source tree (`AgentChatScripts.url`, through `#filePath`, as the README recorders find the repository), so there is no second copy to drift.
+
+## Running
+
+```bash
+tools/unit.sh                                                        # the whole unit target
+tools/unit.sh -only-testing:"Aere BrowserUnitTests/AgentPaneUnitTests"
+tools/unit.sh --verbose ...                                          # the whole xcodebuild log
+AERE_UNIT_DD=/tmp/aere-dd-unit-2 tools/unit.sh                       # own derived data (default /tmp/aere-dd-unit)
+```
+
+`tools/unit.sh` runs `xcodebuild test -only-testing:"Aere BrowserUnitTests…" -parallel-testing-enabled YES AERE_BUNDLE_SUFFIX=.unit`. The `.unit` suffix gives the host its own bundle id (`com.sanskarthapa.Aere-Browser.dev.unit`), apart from `tools/e2e.sh`'s slots. It refuses `Aere BrowserUITests`, `Aere BrowserE2ETests`, other targets, test plans and `.xctestrun` files, and prints the result from the `.xcresult`, like `tools/e2e.sh`. `tools/e2e-affected.py` ignores `Aere BrowserUnitTests/` (no E2E class depends on it).
+
+## What moved (2026-12-14)
+
+196 tests moved from 19 E2E classes (45 files). Whole methods were moved, never rewritten: names, bodies and `scenario(...)` names are unchanged; only the class changed. Every candidate was read, together with everything it calls; when a test touched a session, `AgentServices.shared`, the socket, Agents on/off, a window, a view or the fixture server, or when that was unclear, it stayed in E2E.
+
+Proof, from a script that parses both targets at the base commit and in the new tree:
+
+| | Before | After |
+|---|---|---|
+| `func test` in `Aere BrowserE2ETests` + `Aere BrowserUnitTests` | 1,992 + 0 = 1,992 | 1,796 + 196 = 1,992 |
+| Moved tests matched to exactly one old test (same method name) | | 196 of 196; no E2E test gone without a unit twin |
+| Assertion lines (`XCTAssert*` / `XCTFail` / `XCTUnwrap` / `#expect`) in the moved tests | 1,348 | 1,348; no test's multiset of assertion lines differs |
+| Moved tests whose whole body is byte-identical to the old one | | 196 of 196 |
+
+Notable tests that stayed in E2E, and why:
+- `AgentBridgeE2ETests.testConnectDefaultNeverPointsAtTheRealHome` (now in `+ConnectDefault.swift`): it reads the running session's storage folder.
+- The pane's chat tests in `+SessionHistory`, `+ProtocolKeys` and `+ProtocolQAKeys` (all but one): they switch Agents on, use `AgentServices.shared` or the socket.
+- `AgentPaneE2ETests.testTheLaunchersClientsPromiseTheTurnEndMarker`: it needs the pane UI support's 300-line in-process fake client.
+- `CommandBarHistoryE2ETests.testTheCursorStaysOnTheFirstRowWhenTheTopSiteArrives`: it builds a `CommandBarController` with its text field.
+- View tests (cursor nib, Command Bar rows, monitor cards, the pane's Markdown and chat strip) and every consolidated `scenario*` wrapper that drives windows (Capture, Easels, Importers, Space swipe / switch, Motion, Sidebar, Translation, Onboarding, Media and others).
+- Everything in the opt-in `Real*` classes.
+
+| Old (E2E) | New (unit) | File |
+|---|---|---|
+| `AIFoundationE2ETests.testChunkingAndPacking` | `AIUnitTests.testChunkingAndPacking` | AIFoundationE2ETests.swift → AIUnitTests.swift |
+| `TidyTabsE2ETests.testModelAnswerChecks` | `AIUnitTests.testModelAnswerChecks` | TidyTabsE2ETests+Titles.swift → AIUnitTests.swift |
+| `AIExtrasE2ETests.testQARowTitleIsOneSafeLine` | `AIUnitTests.testQARowTitleIsOneSafeLine` | AIExtrasE2ETests+QA.swift → AIUnitTests.swift |
+| `AIExtrasE2ETests.testTidyNamesKeepTheTrueExtensionAndFitTheFilesystem` | `AIUnitTests.testTidyNamesKeepTheTrueExtensionAndFitTheFilesystem` | AIExtrasE2ETests+Downloads.swift → AIUnitTests.swift |
+| `AgentBridgeE2ETests.testConnectAlreadyConnectedIsANoOp` | `AgentBridgeUnitTests.testConnectAlreadyConnectedIsANoOp` | AgentBridgeE2ETests+Connect.swift → AgentBridgeUnitTests+Connect.swift |
+| `AgentBridgeE2ETests.testConnectBackupIsWrittenOnce` | `AgentBridgeUnitTests.testConnectBackupIsWrittenOnce` | AgentBridgeE2ETests+Connect.swift → AgentBridgeUnitTests+Connect.swift |
+| `AgentBridgeE2ETests.testConnectClaudeCodeRunsItsOwnCommand` | `AgentBridgeUnitTests.testConnectClaudeCodeRunsItsOwnCommand` | AgentBridgeE2ETests+Connect.swift → AgentBridgeUnitTests+Connect.swift |
+| `AgentBridgeE2ETests.testConnectClaudeCodeWithoutClaudeFails` | `AgentBridgeUnitTests.testConnectClaudeCodeWithoutClaudeFails` | AgentBridgeE2ETests+Connect.swift → AgentBridgeUnitTests+Connect.swift |
+| `AgentBridgeE2ETests.testConnectConcurrentApplies` | `AgentBridgeUnitTests.testConnectConcurrentApplies` | AgentBridgeE2ETests+Connect.swift → AgentBridgeUnitTests+Connect.swift |
+| `AgentBridgeE2ETests.testConnectCreatesMissingFileAndFolders` | `AgentBridgeUnitTests.testConnectCreatesMissingFileAndFolders` | AgentBridgeE2ETests+Connect.swift → AgentBridgeUnitTests+Connect.swift |
+| `AgentBridgeE2ETests.testConnectFillsAnEmptyAntigravityConfig` | `AgentBridgeUnitTests.testConnectFillsAnEmptyAntigravityConfig` | AgentBridgeE2ETests+Connect.swift → AgentBridgeUnitTests+Connect.swift |
+| `AgentBridgeE2ETests.testConnectHelperPathWithSpacesAndQuotesRoundTrips` | `AgentBridgeUnitTests.testConnectHelperPathWithSpacesAndQuotesRoundTrips` | AgentBridgeE2ETests+Connect.swift → AgentBridgeUnitTests+Connect.swift |
+| `AgentBridgeE2ETests.testConnectInstallSkill` | `AgentBridgeUnitTests.testConnectInstallSkill` | AgentBridgeE2ETests+Connect.swift → AgentBridgeUnitTests+Connect.swift |
+| `AgentBridgeE2ETests.testConnectJSONAddsCommaAfterLastMemberWithComment` | `AgentBridgeUnitTests.testConnectJSONAddsCommaAfterLastMemberWithComment` | AgentBridgeE2ETests+Connect.swift → AgentBridgeUnitTests+Connect.swift |
+| `AgentBridgeE2ETests.testConnectJSONKeepsCRLFBOMAndUnicode` | `AgentBridgeUnitTests.testConnectJSONKeepsCRLFBOMAndUnicode` | AgentBridgeE2ETests+Connect.swift → AgentBridgeUnitTests+Connect.swift |
+| `AgentBridgeE2ETests.testConnectJSONKeepsCommentsTabsAndOtherServers` | `AgentBridgeUnitTests.testConnectJSONKeepsCommentsTabsAndOtherServers` | AgentBridgeE2ETests+Connect.swift → AgentBridgeUnitTests+Connect.swift |
+| `AgentBridgeE2ETests.testConnectJSONReplacesExistingEntryAndLastDuplicate` | `AgentBridgeUnitTests.testConnectJSONReplacesExistingEntryAndLastDuplicate` | AgentBridgeE2ETests+Connect.swift → AgentBridgeUnitTests+Connect.swift |
+| `AgentBridgeE2ETests.testConnectKeepsPermissionsAndWritesThroughSymlink` | `AgentBridgeUnitTests.testConnectKeepsPermissionsAndWritesThroughSymlink` | AgentBridgeE2ETests+Connect.swift → AgentBridgeUnitTests+Connect.swift |
+| `AgentBridgeE2ETests.testConnectRefusesAFileChangedSincePreview` | `AgentBridgeUnitTests.testConnectRefusesAFileChangedSincePreview` | AgentBridgeE2ETests+Connect.swift → AgentBridgeUnitTests+Connect.swift |
+| `AgentBridgeE2ETests.testConnectRefusesFilesItCannotEditSafely` | `AgentBridgeUnitTests.testConnectRefusesFilesItCannotEditSafely` | AgentBridgeE2ETests+Connect.swift → AgentBridgeUnitTests+Connect.swift |
+| `AgentBridgeE2ETests.testConnectTOMLAddsMissingKeysAndKeepsCRLF` | `AgentBridgeUnitTests.testConnectTOMLAddsMissingKeysAndKeepsCRLF` | AgentBridgeE2ETests+Connect.swift → AgentBridgeUnitTests+Connect.swift |
+| `AgentBridgeE2ETests.testConnectTOMLAppendsTableKeepingEverythingElse` | `AgentBridgeUnitTests.testConnectTOMLAppendsTableKeepingEverythingElse` | AgentBridgeE2ETests+Connect.swift → AgentBridgeUnitTests+Connect.swift |
+| `AgentBridgeE2ETests.testConnectTOMLRefusesInlineTableForms` | `AgentBridgeUnitTests.testConnectTOMLRefusesInlineTableForms` | AgentBridgeE2ETests+Connect.swift → AgentBridgeUnitTests+Connect.swift |
+| `AgentBridgeE2ETests.testConnectTOMLReplacesCommandAndArgsKeepingEnvSubTable` | `AgentBridgeUnitTests.testConnectTOMLReplacesCommandAndArgsKeepingEnvSubTable` | AgentBridgeE2ETests+Connect.swift → AgentBridgeUnitTests+Connect.swift |
+| `AgentBridgeE2ETests.testConnectTargetsReportInstalledAndConnected` | `AgentBridgeUnitTests.testConnectTargetsReportInstalledAndConnected` | AgentBridgeE2ETests+Connect.swift → AgentBridgeUnitTests+Connect.swift |
+| `AgentBridgeE2ETests.testQABackupIsNeverOverwrittenOrFollowed` | `AgentBridgeUnitTests.testQABackupIsNeverOverwrittenOrFollowed` | AgentBridgeE2ETests+ConnectQA.swift → AgentBridgeUnitTests+ConnectQA.swift |
+| `AgentBridgeE2ETests.testQAClaudeStateFromTrickyClaudeJSON` | `AgentBridgeUnitTests.testQAClaudeStateFromTrickyClaudeJSON` | AgentBridgeE2ETests+ConnectQA.swift → AgentBridgeUnitTests+ConnectQA.swift |
+| `AgentBridgeE2ETests.testQAClaudeThroughRealRunnerFailureAndHugeOutput` | `AgentBridgeUnitTests.testQAClaudeThroughRealRunnerFailureAndHugeOutput` | AgentBridgeE2ETests+ConnectQA.swift → AgentBridgeUnitTests+ConnectQA.swift |
+| `AgentBridgeE2ETests.testQACommentsBetweenKeyAndColonAndAfterValues` | `AgentBridgeUnitTests.testQACommentsBetweenKeyAndColonAndAfterValues` | AgentBridgeE2ETests+ConnectQA.swift → AgentBridgeUnitTests+ConnectQA.swift |
+| `AgentBridgeE2ETests.testQAConcurrentSetupsOfDifferentTargetsAndTheSameTarget` | `AgentBridgeUnitTests.testQAConcurrentSetupsOfDifferentTargetsAndTheSameTarget` | AgentBridgeE2ETests+ConnectQA.swift → AgentBridgeUnitTests+ConnectQA.swift |
+| `AgentBridgeE2ETests.testQAConfigThatIsADirectoryOrUnreadable` | `AgentBridgeUnitTests.testQAConfigThatIsADirectoryOrUnreadable` | AgentBridgeE2ETests+ConnectQA.swift → AgentBridgeUnitTests+ConnectQA.swift |
+| `AgentBridgeE2ETests.testQADanglingSymlinkCreatesItsTarget` | `AgentBridgeUnitTests.testQADanglingSymlinkCreatesItsTarget` | AgentBridgeE2ETests+ConnectQA.swift → AgentBridgeUnitTests+ConnectQA.swift |
+| `AgentBridgeE2ETests.testQADuplicateRootMcpServersEditsTheLast` | `AgentBridgeUnitTests.testQADuplicateRootMcpServersEditsTheLast` | AgentBridgeE2ETests+ConnectQA.swift → AgentBridgeUnitTests+ConnectQA.swift |
+| `AgentBridgeE2ETests.testQAEmptyFileAndWhitespaceFileAreRefusedUntouched` | `AgentBridgeUnitTests.testQAEmptyFileAndWhitespaceFileAreRefusedUntouched` | AgentBridgeE2ETests+ConnectQA.swift → AgentBridgeUnitTests+ConnectQA.swift |
+| `AgentBridgeE2ETests.testQAEmptyShapes` | `AgentBridgeUnitTests.testQAEmptyShapes` | AgentBridgeE2ETests+ConnectQA.swift → AgentBridgeUnitTests+ConnectQA.swift |
+| `AgentBridgeE2ETests.testQAFIFOConfigDoesNotHang` | `AgentBridgeUnitTests.testQAFIFOConfigDoesNotHang` | AgentBridgeE2ETests+ConnectQA.swift → AgentBridgeUnitTests+ConnectQA.swift |
+| `AgentBridgeE2ETests.testQAFileOverTheCapIsRefusedWithoutReadingIt` | `AgentBridgeUnitTests.testQAFileOverTheCapIsRefusedWithoutReadingIt` | AgentBridgeE2ETests+ConnectQA.swift → AgentBridgeUnitTests+ConnectQA.swift |
+| `AgentBridgeE2ETests.testQAFileWithoutFinalNewlineKeepsItsEnding` | `AgentBridgeUnitTests.testQAFileWithoutFinalNewlineKeepsItsEnding` | AgentBridgeE2ETests+ConnectQA.swift → AgentBridgeUnitTests+ConnectQA.swift |
+| `AgentBridgeE2ETests.testQAHostileHelperPathRoundTrips` | `AgentBridgeUnitTests.testQAHostileHelperPathRoundTrips` | AgentBridgeE2ETests+ConnectQA.swift → AgentBridgeUnitTests+ConnectQA.swift |
+| `AgentBridgeE2ETests.testQAHugeJSONAndTOML` | `AgentBridgeUnitTests.testQAHugeJSONAndTOML` | AgentBridgeE2ETests+ConnectQA.swift → AgentBridgeUnitTests+ConnectQA.swift |
+| `AgentBridgeE2ETests.testQAJSONStringsThatLookLikeStructure` | `AgentBridgeUnitTests.testQAJSONStringsThatLookLikeStructure` | AgentBridgeE2ETests+ConnectQA.swift → AgentBridgeUnitTests+ConnectQA.swift |
+| `AgentBridgeE2ETests.testQANestedMcpServersIsNotTheRoots` | `AgentBridgeUnitTests.testQANestedMcpServersIsNotTheRoots` | AgentBridgeE2ETests+ConnectQA.swift → AgentBridgeUnitTests+ConnectQA.swift |
+| `AgentBridgeE2ETests.testQANulAndInvalidUTF8AreRefusedUntouched` | `AgentBridgeUnitTests.testQANulAndInvalidUTF8AreRefusedUntouched` | AgentBridgeE2ETests+ConnectQA.swift → AgentBridgeUnitTests+ConnectQA.swift |
+| `AgentBridgeE2ETests.testQAPreviewEditPreviewApplyAndRapidRepeats` | `AgentBridgeUnitTests.testQAPreviewEditPreviewApplyAndRapidRepeats` | AgentBridgeE2ETests+ConnectQA.swift → AgentBridgeUnitTests+ConnectQA.swift |
+| `AgentBridgeE2ETests.testQAPrivateFileStaysPrivateAndBackupMatches` | `AgentBridgeUnitTests.testQAPrivateFileStaysPrivateAndBackupMatches` | AgentBridgeE2ETests+ConnectQA.swift → AgentBridgeUnitTests+ConnectQA.swift |
+| `AgentBridgeE2ETests.testQARunnerDrainsHugeOutput` | `AgentBridgeUnitTests.testQARunnerDrainsHugeOutput` | AgentBridgeE2ETests+ConnectQA.swift → AgentBridgeUnitTests+ConnectQA.swift |
+| `AgentBridgeE2ETests.testQARunnerEnvironmentIsMinimalAndArgvIsNotShellInterpreted` | `AgentBridgeUnitTests.testQARunnerEnvironmentIsMinimalAndArgvIsNotShellInterpreted` | AgentBridgeE2ETests+ConnectQA.swift → AgentBridgeUnitTests+ConnectQA.swift |
+| `AgentBridgeE2ETests.testQARunnerMissingOrNonExecutableProgramIsACleanError` | `AgentBridgeUnitTests.testQARunnerMissingOrNonExecutableProgramIsACleanError` | AgentBridgeE2ETests+ConnectQA.swift → AgentBridgeUnitTests+ConnectQA.swift |
+| `AgentBridgeE2ETests.testQARunnerTimeoutTerminatesAndKillsStubbornPrograms` | `AgentBridgeUnitTests.testQARunnerTimeoutTerminatesAndKillsStubbornPrograms` | AgentBridgeE2ETests+ConnectQA.swift → AgentBridgeUnitTests+ConnectQA.swift |
+| `AgentBridgeE2ETests.testQASkillOverwritesOnlyItsOwnFileAndKeepsMode` | `AgentBridgeUnitTests.testQASkillOverwritesOnlyItsOwnFileAndKeepsMode` | AgentBridgeE2ETests+ConnectQA.swift → AgentBridgeUnitTests+ConnectQA.swift |
+| `AgentBridgeE2ETests.testQASkillThroughSymlinkedFolders` | `AgentBridgeUnitTests.testQASkillThroughSymlinkedFolders` | AgentBridgeE2ETests+ConnectQA.swift → AgentBridgeUnitTests+ConnectQA.swift |
+| `AgentBridgeE2ETests.testQASymlinkLoopIsRefusedAndTheLinkStays` | `AgentBridgeUnitTests.testQASymlinkLoopIsRefusedAndTheLinkStays` | AgentBridgeE2ETests+ConnectQA.swift → AgentBridgeUnitTests+ConnectQA.swift |
+| `AgentBridgeE2ETests.testQASymlinkToOutsideHomeWritesThroughKeepingModeAndLink` | `AgentBridgeUnitTests.testQASymlinkToOutsideHomeWritesThroughKeepingModeAndLink` | AgentBridgeE2ETests+ConnectQA.swift → AgentBridgeUnitTests+ConnectQA.swift |
+| `AgentBridgeE2ETests.testQATOMLArrayTablesDottedKeysAndInlineFormsAreRefusedUntouched` | `AgentBridgeUnitTests.testQATOMLArrayTablesDottedKeysAndInlineFormsAreRefusedUntouched` | AgentBridgeE2ETests+ConnectQA.swift → AgentBridgeUnitTests+ConnectQA.swift |
+| `AgentBridgeE2ETests.testQATOMLHeaderCommentsCRLFQuotedHeaderAndNoFinalNewline` | `AgentBridgeUnitTests.testQATOMLHeaderCommentsCRLFQuotedHeaderAndNoFinalNewline` | AgentBridgeE2ETests+ConnectQA.swift → AgentBridgeUnitTests+ConnectQA.swift |
+| `AgentBridgeE2ETests.testQATOMLHeaderInsideMultilineStringIsNotATable` | `AgentBridgeUnitTests.testQATOMLHeaderInsideMultilineStringIsNotATable` | AgentBridgeE2ETests+ConnectQA.swift → AgentBridgeUnitTests+ConnectQA.swift |
+| `AgentBridgeE2ETests.testQATOMLMultilineArgsAreReplacedWhole` | `AgentBridgeUnitTests.testQATOMLMultilineArgsAreReplacedWhole` | AgentBridgeE2ETests+ConnectQA.swift → AgentBridgeUnitTests+ConnectQA.swift |
+| `AgentBridgeE2ETests.testQATOMLNoFinalNewlineAndTableLastWithoutNewline` | `AgentBridgeUnitTests.testQATOMLNoFinalNewlineAndTableLastWithoutNewline` | AgentBridgeE2ETests+ConnectQA.swift → AgentBridgeUnitTests+ConnectQA.swift |
+| `AgentBridgeE2ETests.testQATOMLOtherArrayTablesAreFine` | `AgentBridgeUnitTests.testQATOMLOtherArrayTablesAreFine` | AgentBridgeE2ETests+ConnectQA.swift → AgentBridgeUnitTests+ConnectQA.swift |
+| `AgentBridgeE2ETests.testQAUnwritableFolderLeavesNothingBehind` | `AgentBridgeUnitTests.testQAUnwritableFolderLeavesNothingBehind` | AgentBridgeE2ETests+ConnectQA.swift → AgentBridgeUnitTests+ConnectQA.swift |
+| `AgentBridgeE2ETests.testQAWrongShapesAreRefusedUntouched` | `AgentBridgeUnitTests.testQAWrongShapesAreRefusedUntouched` | AgentBridgeE2ETests+ConnectQA.swift → AgentBridgeUnitTests+ConnectQA.swift |
+| `AgentBridgeE2ETests.testQAUntrustedNonces` | `AgentBridgeUnitTests.testQAUntrustedNonces` | AgentBridgeE2ETests+QAFraming.swift → AgentBridgeUnitTests+Framing.swift |
+| `AgentDriverE2ETests.testQANativeRelayShapesAreValidated` | `AgentDriverUnitTests.testQANativeRelayShapesAreValidated` | AgentDriverE2ETests+QA.swift → AgentDriverUnitTests.swift |
+| `AgentMonitorE2ETests.testHostileHostsAndNamesAreSanitised` | `AgentMonitorUnitTests.testHostileHostsAndNamesAreSanitised` | AgentMonitorE2ETests+AttentionQA.swift → AgentMonitorUnitTests.swift |
+| `AgentMonitorE2ETests.testSingleLineOfALongTextEqualsFoldingTheWholeText` | `AgentMonitorUnitTests.testSingleLineOfALongTextEqualsFoldingTheWholeText` | AgentMonitorE2ETests+AttentionQA.swift → AgentMonitorUnitTests.swift |
+| `AgentPaneE2ETests.testACPAgentExitingMidTurnEndsTheChatCleanly` | `AgentPaneUnitTests.testACPAgentExitingMidTurnEndsTheChatCleanly` | AgentPaneE2ETests+ProtocolACP.swift → AgentPaneUnitTests+ACP.swift |
+| `AgentPaneE2ETests.testACPCancelEndsTheTurnAndAnswersWaitingPermissions` | `AgentPaneUnitTests.testACPCancelEndsTheTurnAndAnswersWaitingPermissions` | AgentPaneE2ETests+ProtocolACP.swift → AgentPaneUnitTests+ACP.swift |
+| `AgentPaneE2ETests.testACPCloseKillsAnAgentThatIgnoresSIGTERM` | `AgentPaneUnitTests.testACPCloseKillsAnAgentThatIgnoresSIGTERM` | AgentPaneE2ETests+ProtocolACP.swift → AgentPaneUnitTests+ACP.swift |
+| `AgentPaneE2ETests.testACPEmbeddedContextAndTextFallback` | `AgentPaneUnitTests.testACPEmbeddedContextAndTextFallback` | AgentPaneE2ETests+ProtocolACP.swift → AgentPaneUnitTests+ACP.swift |
+| `AgentPaneE2ETests.testACPFileAccessIsConfinedToTheProjectFolder` | `AgentPaneUnitTests.testACPFileAccessIsConfinedToTheProjectFolder` | AgentPaneE2ETests+ProtocolACP.swift → AgentPaneUnitTests+ACP.swift |
+| `AgentPaneE2ETests.testACPFileCapabilitiesAreOffWithoutAProjectFolder` | `AgentPaneUnitTests.testACPFileCapabilitiesAreOffWithoutAProjectFolder` | AgentPaneE2ETests+ProtocolACP.swift → AgentPaneUnitTests+ACP.swift |
+| `AgentPaneE2ETests.testACPLaunchFailureIsAnErrorNotACrash` | `AgentPaneUnitTests.testACPLaunchFailureIsAnErrorNotACrash` | AgentPaneE2ETests+ProtocolACP.swift → AgentPaneUnitTests+ACP.swift |
+| `AgentPaneE2ETests.testACPMalformedAndOversizeLinesAreFailuresNotCrashes` | `AgentPaneUnitTests.testACPMalformedAndOversizeLinesAreFailuresNotCrashes` | AgentPaneE2ETests+ProtocolACP.swift → AgentPaneUnitTests+ACP.swift |
+| `AgentPaneE2ETests.testACPNotSignedInIsMapped` | `AgentPaneUnitTests.testACPNotSignedInIsMapped` | AgentPaneE2ETests+ProtocolACP.swift → AgentPaneUnitTests+ACP.swift |
+| `AgentPaneE2ETests.testACPPermissionAllowRejectAndCancelledAnswers` | `AgentPaneUnitTests.testACPPermissionAllowRejectAndCancelledAnswers` | AgentPaneE2ETests+ProtocolACP.swift → AgentPaneUnitTests+ACP.swift |
+| `AgentPaneE2ETests.testACPProcessIsGoneAfterCloseAndAfterDeinit` | `AgentPaneUnitTests.testACPProcessIsGoneAfterCloseAndAfterDeinit` | AgentPaneE2ETests+ProtocolACP.swift → AgentPaneUnitTests+ACP.swift |
+| `AgentPaneE2ETests.testACPStreamsMessageChunksInOrder` | `AgentPaneUnitTests.testACPStreamsMessageChunksInOrder` | AgentPaneE2ETests+ProtocolACP.swift → AgentPaneUnitTests+ACP.swift |
+| `AgentPaneE2ETests.testACPThoughtsToolCallsAndPlan` | `AgentPaneUnitTests.testACPThoughtsToolCallsAndPlan` | AgentPaneE2ETests+ProtocolACP.swift → AgentPaneUnitTests+ACP.swift |
+| `AgentPaneE2ETests.testFileSandboxCapsSizesAndKindsDirectly` | `AgentPaneUnitTests.testFileSandboxCapsSizesAndKindsDirectly` | AgentPaneE2ETests+ProtocolACP.swift → AgentPaneUnitTests+ACP.swift |
+| `AgentPaneE2ETests.testRPCZeroTimeoutsAlwaysFireAgainstASilentAgent` | `AgentPaneUnitTests.testRPCZeroTimeoutsAlwaysFireAgainstASilentAgent` | AgentPaneE2ETests+ProtocolACP.swift → AgentPaneUnitTests+ACP.swift |
+| `AgentPaneE2ETests.testAntigravityDownloadWithTheWrongHashIsRefused` | `AgentPaneUnitTests.testAntigravityDownloadWithTheWrongHashIsRefused` | AgentPaneE2ETests+Antigravity.swift → AgentPaneUnitTests+Antigravity.swift |
+| `AgentPaneE2ETests.testAntigravityInstallsGooglesVerifiedBuildIntoAereFolder` | `AgentPaneUnitTests.testAntigravityInstallsGooglesVerifiedBuildIntoAereFolder` | AgentPaneE2ETests+Antigravity.swift → AgentPaneUnitTests+Antigravity.swift |
+| `AgentPaneE2ETests.testAntigravityIsFoundInItsInstallerFolderOutsideTheLoginPath` | `AgentPaneUnitTests.testAntigravityIsFoundInItsInstallerFolderOutsideTheLoginPath` | AgentPaneE2ETests+Antigravity.swift → AgentPaneUnitTests+Antigravity.swift |
+| `AgentPaneE2ETests.testAntigravitySourceIsGooglesPinnedBuild` | `AgentPaneUnitTests.testAntigravitySourceIsGooglesPinnedBuild` | AgentPaneE2ETests+Antigravity.swift → AgentPaneUnitTests+Antigravity.swift |
+| `AgentPaneE2ETests.testGeminiBecomesAntigravityEverywhere` | `AgentPaneUnitTests.testGeminiBecomesAntigravityEverywhere` | AgentPaneE2ETests+Antigravity.swift → AgentPaneUnitTests+Antigravity.swift |
+| `AgentPaneE2ETests.testACPAgentWithoutSettingsShowsNone` | `AgentPaneUnitTests.testACPAgentWithoutSettingsShowsNone` | AgentPaneE2ETests+ChatProtocol.swift → AgentPaneUnitTests+ChatProtocol.swift |
+| `AgentPaneE2ETests.testACPConfigOptionsListChangeAndRefuse` | `AgentPaneUnitTests.testACPConfigOptionsListChangeAndRefuse` | AgentPaneE2ETests+ChatProtocol.swift → AgentPaneUnitTests+ChatProtocol.swift |
+| `AgentPaneE2ETests.testACPDiffsLocationsAndCommands` | `AgentPaneUnitTests.testACPDiffsLocationsAndCommands` | AgentPaneE2ETests+ChatProtocol.swift → AgentPaneUnitTests+ChatProtocol.swift |
+| `AgentPaneE2ETests.testACPImagesFallBackToLinksWhenTheAgentCantSeeThem` | `AgentPaneUnitTests.testACPImagesFallBackToLinksWhenTheAgentCantSeeThem` | AgentPaneE2ETests+ChatProtocol.swift → AgentPaneUnitTests+ChatProtocol.swift |
+| `AgentPaneE2ETests.testACPImagesGoAsPicturesWhenTheAgentTakesThem` | `AgentPaneUnitTests.testACPImagesGoAsPicturesWhenTheAgentTakesThem` | AgentPaneE2ETests+ChatProtocol.swift → AgentPaneUnitTests+ChatProtocol.swift |
+| `AgentPaneE2ETests.testACPLegacyModelsAndModesBecomeSettings` | `AgentPaneUnitTests.testACPLegacyModelsAndModesBecomeSettings` | AgentPaneE2ETests+ChatProtocol.swift → AgentPaneUnitTests+ChatProtocol.swift |
+| `AgentPaneE2ETests.testCodexImagesGoAsLocalFilesAndDiffsArrive` | `AgentPaneUnitTests.testCodexImagesGoAsLocalFilesAndDiffsArrive` | AgentPaneE2ETests+ChatProtocol.swift → AgentPaneUnitTests+ChatProtocol.swift |
+| `AgentPaneE2ETests.testCodexKeepsTheModelItsOwnConfigPicks` | `AgentPaneUnitTests.testCodexKeepsTheModelItsOwnConfigPicks` | AgentPaneE2ETests+ChatProtocol.swift → AgentPaneUnitTests+ChatProtocol.swift |
+| `AgentPaneE2ETests.testCodexModelListEffortAndTurnParameters` | `AgentPaneUnitTests.testCodexModelListEffortAndTurnParameters` | AgentPaneE2ETests+ChatProtocol.swift → AgentPaneUnitTests+ChatProtocol.swift |
+| `AgentPaneE2ETests.testCodexPermissionsFollowItsConfigUntilPicked` | `AgentPaneUnitTests.testCodexPermissionsFollowItsConfigUntilPicked` | AgentPaneE2ETests+ChatProtocol.swift → AgentPaneUnitTests+ChatProtocol.swift |
+| `AgentPaneE2ETests.testCodexWithoutModelListOffersNoPicker` | `AgentPaneUnitTests.testCodexWithoutModelListOffersNoPicker` | AgentPaneE2ETests+ChatProtocol.swift → AgentPaneUnitTests+ChatProtocol.swift |
+| `AgentPaneE2ETests.testCodexApprovalsBecomePermissionRequests` | `AgentPaneUnitTests.testCodexApprovalsBecomePermissionRequests` | AgentPaneE2ETests+ProtocolCodex.swift → AgentPaneUnitTests+Codex.swift |
+| `AgentPaneE2ETests.testCodexCancelInterruptsTheTurn` | `AgentPaneUnitTests.testCodexCancelInterruptsTheTurn` | AgentPaneE2ETests+ProtocolCodex.swift → AgentPaneUnitTests+Codex.swift |
+| `AgentPaneE2ETests.testCodexFailedTurnThrowsAndSignedOutIsMapped` | `AgentPaneUnitTests.testCodexFailedTurnThrowsAndSignedOutIsMapped` | AgentPaneE2ETests+ProtocolCodex.swift → AgentPaneUnitTests+Codex.swift |
+| `AgentPaneE2ETests.testCodexProcessIsGoneAfterClose` | `AgentPaneUnitTests.testCodexProcessIsGoneAfterClose` | AgentPaneE2ETests+ProtocolCodex.swift → AgentPaneUnitTests+Codex.swift |
+| `AgentPaneE2ETests.testCodexStreamsThoughtsToolsAndPlan` | `AgentPaneUnitTests.testCodexStreamsThoughtsToolsAndPlan` | AgentPaneE2ETests+ProtocolCodex.swift → AgentPaneUnitTests+Codex.swift |
+| `AgentPaneE2ETests.testCodexThreadConfigCarriesTheMCPServerAndLimits` | `AgentPaneUnitTests.testCodexThreadConfigCarriesTheMCPServerAndLimits` | AgentPaneE2ETests+ProtocolCodex.swift → AgentPaneUnitTests+Codex.swift |
+| `AgentPaneE2ETests.testCommandsPerAgentAndTheKeyOnlyInTheEnvironment` | `AgentPaneUnitTests.testCommandsPerAgentAndTheKeyOnlyInTheEnvironment` | AgentPaneE2ETests+ProtocolLauncher.swift → AgentPaneUnitTests+Launcher.swift |
+| `AgentPaneE2ETests.testMakeClientThrowsWhenNotInstalledAndTheTestLaunchWins` | `AgentPaneUnitTests.testMakeClientThrowsWhenNotInstalledAndTheTestLaunchWins` | AgentPaneE2ETests+ProtocolLauncher.swift → AgentPaneUnitTests+Launcher.swift |
+| `AgentPaneE2ETests.testNothingIsDetectedBeforeTheChoicesAreAsked` | `AgentPaneUnitTests.testNothingIsDetectedBeforeTheChoicesAreAsked` | AgentPaneE2ETests+ProtocolLauncher.swift → AgentPaneUnitTests+Launcher.swift |
+| `AgentPaneE2ETests.testQAClosedClientsAreNotKeptAliveByTheLauncher` | `AgentPaneUnitTests.testQAClosedClientsAreNotKeptAliveByTheLauncher` | AgentPaneE2ETests+ProtocolQAKeys.swift → AgentPaneUnitTests+Launcher.swift |
+| `AgentPaneE2ETests.testTemporaryWorkingFolderIsPrivateAndRemovedOnClose` | `AgentPaneUnitTests.testTemporaryWorkingFolderIsPrivateAndRemovedOnClose` | AgentPaneE2ETests+ProtocolLauncher.swift → AgentPaneUnitTests+Launcher.swift |
+| `AgentPaneE2ETests.testAgentsGetThePersonsWholeEnvironment` | `AgentPaneUnitTests.testAgentsGetThePersonsWholeEnvironment` | AgentPaneE2ETests+LoginEnvironment.swift → AgentPaneUnitTests+LoginEnvironment.swift |
+| `AgentPaneE2ETests.testLauncherPlansCarryTheLoginEnvironment` | `AgentPaneUnitTests.testLauncherPlansCarryTheLoginEnvironment` | AgentPaneE2ETests+LoginEnvironment.swift → AgentPaneUnitTests+LoginEnvironment.swift |
+| `AgentPaneE2ETests.testLoginEnvironmentIsReadLikeATerminalTabWithAFallback` | `AgentPaneUnitTests.testLoginEnvironmentIsReadLikeATerminalTabWithAFallback` | AgentPaneE2ETests+LoginEnvironment.swift → AgentPaneUnitTests+LoginEnvironment.swift |
+| `AgentPaneE2ETests.testLoginEnvironmentParsesAfterTheMarkerAndDropsShellBookkeeping` | `AgentPaneUnitTests.testLoginEnvironmentParsesAfterTheMarkerAndDropsShellBookkeeping` | AgentPaneE2ETests+LoginEnvironment.swift → AgentPaneUnitTests+LoginEnvironment.swift |
+| `AgentPaneE2ETests.testOpenCodeDownloadWithTheWrongHashIsRefused` | `AgentPaneUnitTests.testOpenCodeDownloadWithTheWrongHashIsRefused` | AgentPaneE2ETests+OpenCode.swift → AgentPaneUnitTests+OpenCode.swift |
+| `AgentPaneE2ETests.testOpenCodeEnvironmentAddsOnlyWhatsMissing` | `AgentPaneUnitTests.testOpenCodeEnvironmentAddsOnlyWhatsMissing` | AgentPaneE2ETests+OpenCode.swift → AgentPaneUnitTests+OpenCode.swift |
+| `AgentPaneE2ETests.testOpenCodeInstallsItsVerifiedReleaseIntoAereFolder` | `AgentPaneUnitTests.testOpenCodeInstallsItsVerifiedReleaseIntoAereFolder` | AgentPaneE2ETests+OpenCode.swift → AgentPaneUnitTests+OpenCode.swift |
+| `AgentPaneE2ETests.testOpenCodeIsInEveryAgentList` | `AgentPaneUnitTests.testOpenCodeIsInEveryAgentList` | AgentPaneE2ETests+OpenCode.swift → AgentPaneUnitTests+OpenCode.swift |
+| `AgentPaneE2ETests.testOpenCodeSourceIsThePinnedRelease` | `AgentPaneUnitTests.testOpenCodeSourceIsThePinnedRelease` | AgentPaneE2ETests+OpenCode.swift → AgentPaneUnitTests+OpenCode.swift |
+| `AgentPaneE2ETests.testQAAgentThatClosesStdoutButStaysAliveEndsTheChat` | `AgentPaneUnitTests.testQAAgentThatClosesStdoutButStaysAliveEndsTheChat` | AgentPaneE2ETests+ProtocolQA.swift → AgentPaneUnitTests+QA.swift |
+| `AgentPaneE2ETests.testQABinaryGarbageAndDeepJSONAreFailuresNotCrashes` | `AgentPaneUnitTests.testQABinaryGarbageAndDeepJSONAreFailuresNotCrashes` | AgentPaneE2ETests+ProtocolQA.swift → AgentPaneUnitTests+QA.swift |
+| `AgentPaneE2ETests.testQACloseDuringInitializeAndUseAfterClose` | `AgentPaneUnitTests.testQACloseDuringInitializeAndUseAfterClose` | AgentPaneE2ETests+ProtocolQA.swift → AgentPaneUnitTests+QA.swift |
+| `AgentPaneE2ETests.testQACodexCancelBeforeTheTurnHasAnIdStillInterrupts` | `AgentPaneUnitTests.testQACodexCancelBeforeTheTurnHasAnIdStillInterrupts` | AgentPaneE2ETests+ProtocolQA.swift → AgentPaneUnitTests+QA.swift |
+| `AgentPaneE2ETests.testQACodexOddItemsAreQuietAndNeverCrash` | `AgentPaneUnitTests.testQACodexOddItemsAreQuietAndNeverCrash` | AgentPaneE2ETests+ProtocolQA.swift → AgentPaneUnitTests+QA.swift |
+| `AgentPaneE2ETests.testQACodexPermissionStormIsCapped` | `AgentPaneUnitTests.testQACodexPermissionStormIsCapped` | AgentPaneE2ETests+ProtocolQA.swift → AgentPaneUnitTests+QA.swift |
+| `AgentPaneE2ETests.testQAEndlessLineThenNewlineThenNormalTrafficRecovers` | `AgentPaneUnitTests.testQAEndlessLineThenNewlineThenNormalTrafficRecovers` | AgentPaneE2ETests+ProtocolQA.swift → AgentPaneUnitTests+QA.swift |
+| `AgentPaneE2ETests.testQAFailedStartLeavesNoProgramBehind` | `AgentPaneUnitTests.testQAFailedStartLeavesNoProgramBehind` | AgentPaneE2ETests+ProtocolQA.swift → AgentPaneUnitTests+QA.swift |
+| `AgentPaneE2ETests.testQAFilePathMatrixAndHugeNumbers` | `AgentPaneUnitTests.testQAFilePathMatrixAndHugeNumbers` | AgentPaneE2ETests+ProtocolQA.swift → AgentPaneUnitTests+QA.swift |
+| `AgentPaneE2ETests.testQAFloodOfUpdatesKeepsOrderAndStrayTrafficIsIgnored` | `AgentPaneUnitTests.testQAFloodOfUpdatesKeepsOrderAndStrayTrafficIsIgnored` | AgentPaneE2ETests+ProtocolQA.swift → AgentPaneUnitTests+QA.swift |
+| `AgentPaneE2ETests.testQAForeignSessionUpdatesAndAnswersTwiceAreIgnored` | `AgentPaneUnitTests.testQAForeignSessionUpdatesAndAnswersTwiceAreIgnored` | AgentPaneE2ETests+ProtocolQA.swift → AgentPaneUnitTests+QA.swift |
+| `AgentPaneE2ETests.testQAGrandchildDiesWithTheGroupOnCloseAndWhenTheAgentExits` | `AgentPaneUnitTests.testQAGrandchildDiesWithTheGroupOnCloseAndWhenTheAgentExits` | AgentPaneE2ETests+ProtocolQA.swift → AgentPaneUnitTests+QA.swift |
+| `AgentPaneE2ETests.testQAPermissionStormIsCappedAndEveryRequestIsAnswered` | `AgentPaneUnitTests.testQAPermissionStormIsCappedAndEveryRequestIsAnswered` | AgentPaneE2ETests+ProtocolQA.swift → AgentPaneUnitTests+QA.swift |
+| `AgentPaneE2ETests.testQAPromptInFlightWhenTheClientClosesThrowsClosed` | `AgentPaneUnitTests.testQAPromptInFlightWhenTheClientClosesThrowsClosed` | AgentPaneE2ETests+ProtocolQA.swift → AgentPaneUnitTests+QA.swift |
+| `AgentPaneE2ETests.testQARapidCancelsOverlappingPromptsAndBlindAnswersAreSafe` | `AgentPaneUnitTests.testQARapidCancelsOverlappingPromptsAndBlindAnswersAreSafe` | AgentPaneE2ETests+ProtocolQA.swift → AgentPaneUnitTests+QA.swift |
+| `AgentPaneE2ETests.testQASandboxLineAndLimitNeverTrap` | `AgentPaneUnitTests.testQASandboxLineAndLimitNeverTrap` | AgentPaneE2ETests+ProtocolQA.swift → AgentPaneUnitTests+QA.swift |
+| `AgentPaneE2ETests.testQAStartAfterCloseStartsNoProcess` | `AgentPaneUnitTests.testQAStartAfterCloseStartsNoProcess` | AgentPaneE2ETests+ProtocolQA.swift → AgentPaneUnitTests+QA.swift |
+| `AgentPaneE2ETests.testQAUnsupportedAndOddRequestsAreAnsweredNeverCrash` | `AgentPaneUnitTests.testQAUnsupportedAndOddRequestsAreAnsweredNeverCrash` | AgentPaneE2ETests+ProtocolQA.swift → AgentPaneUnitTests+QA.swift |
+| `AgentPaneE2ETests.testAtAgentRowsInTheCommandBar` | `AgentPaneUnitTests.testAtAgentRowsInTheCommandBar` | AgentPaneE2ETests+ProjectSpaces.swift → AgentPaneUnitTests+Rules.swift |
+| `AgentPaneE2ETests.testLastChatLineSaysTitleAndWhen` | `AgentPaneUnitTests.testLastChatLineSaysTitleAndWhen` | AgentPaneE2ETests+Chooser.swift → AgentPaneUnitTests+Rules.swift |
+| `AgentPaneE2ETests.testPermissionDefaultMatchesEachAgentsOwnModes` | `AgentPaneUnitTests.testPermissionDefaultMatchesEachAgentsOwnModes` | AgentPaneE2ETests+ChatRedesign.swift → AgentPaneUnitTests+Rules.swift |
+| `AgentPaneE2ETests.testTheCommandBarOffersProjectRows` | `AgentPaneUnitTests.testTheCommandBarOffersProjectRows` | AgentPaneE2ETests+ProjectFlipSide.swift → AgentPaneUnitTests+Rules.swift |
+| `AgentPaneE2ETests.testTheProjectSkillIsWrittenOnceAndHoldsNoKey` | `AgentPaneUnitTests.testTheProjectSkillIsWrittenOnceAndHoldsNoKey` | AgentPaneE2ETests+ProjectLead.swift → AgentPaneUnitTests+Rules.swift |
+| `AgentPaneE2ETests.testOnlyAMissingSessionCountsAsAStaleLastChat` | `AgentPaneUnitTests.testOnlyAMissingSessionCountsAsAStaleLastChat` | AgentPaneE2ETests+SessionHistory.swift → AgentPaneUnitTests+SessionHistory.swift |
+| `AgentPaneE2ETests.testSessionSummariesAreCleanedAndBounded` | `AgentPaneUnitTests.testSessionSummariesAreCleanedAndBounded` | AgentPaneE2ETests+SessionHistory.swift → AgentPaneUnitTests+SessionHistory.swift |
+| `AgentPaneE2ETests.testAdapterInstallerReadsNodeVersionsAndNpmErrors` | `AgentPaneUnitTests.testAdapterInstallerReadsNodeVersionsAndNpmErrors` | AgentPaneE2ETests+Setup.swift → AgentPaneUnitTests+Setup.swift |
+| `AgentPaneE2ETests.testClaudeChoiceOffersSetupAndFindsAereInstalledAdapter` | `AgentPaneUnitTests.testClaudeChoiceOffersSetupAndFindsAereInstalledAdapter` | AgentPaneE2ETests+Setup.swift → AgentPaneUnitTests+Setup.swift |
+| `AgentPaneE2ETests.testInstallWithoutNodeGetsAereOwnVerifiedNodeThenTheAgent` | `AgentPaneUnitTests.testInstallWithoutNodeGetsAereOwnVerifiedNodeThenTheAgent` | AgentPaneE2ETests+Setup.swift → AgentPaneUnitTests+Setup.swift |
+| `AgentPaneE2ETests.testNodeDownloadWithTheWrongHashIsRefused` | `AgentPaneUnitTests.testNodeDownloadWithTheWrongHashIsRefused` | AgentPaneE2ETests+Setup.swift → AgentPaneUnitTests+Setup.swift |
+| `AgentPaneE2ETests.testOwnNewEnoughNodeIsUsedAndNothingIsDownloaded` | `AgentPaneUnitTests.testOwnNewEnoughNodeIsUsedAndNothingIsDownloaded` | AgentPaneE2ETests+Setup.swift → AgentPaneUnitTests+Setup.swift |
+| `AgentPaneE2ETests.testSignInCommandsPointAtAereOwnPrograms` | `AgentPaneUnitTests.testSignInCommandsPointAtAereOwnPrograms` | AgentPaneE2ETests+Setup.swift → AgentPaneUnitTests+Setup.swift |
+| `AgentSafetyE2ETests.testAuditTextNeverHoldsWhatWasTyped` | `AgentSafetyUnitTests.testAuditTextNeverHoldsWhatWasTyped` | AgentSafetyE2ETests+HardBlocks.swift → AgentSafetyUnitTests+HardBlocks.swift |
+| `AgentSafetyE2ETests.testHardBlockedAddresses` | `AgentSafetyUnitTests.testHardBlockedAddresses` | AgentSafetyE2ETests+HardBlocks.swift → AgentSafetyUnitTests+HardBlocks.swift |
+| `AgentSafetyE2ETests.testKeyClassification` | `AgentSafetyUnitTests.testKeyClassification` | AgentSafetyE2ETests+HardBlocks.swift → AgentSafetyUnitTests+HardBlocks.swift |
+| `AgentSafetyE2ETests.testOriginSpelling` | `AgentSafetyUnitTests.testOriginSpelling` | AgentSafetyE2ETests+HardBlocks.swift → AgentSafetyUnitTests+HardBlocks.swift |
+| `AgentSafetyE2ETests.testStrictModeRuleList` | `AgentSafetyUnitTests.testStrictModeRuleList` | AgentSafetyE2ETests+HardBlocks.swift → AgentSafetyUnitTests+HardBlocks.swift |
+| `AgentSafetyE2ETests.testWatchModeHosts` | `AgentSafetyUnitTests.testWatchModeHosts` | AgentSafetyE2ETests+HardBlocks.swift → AgentSafetyUnitTests+HardBlocks.swift |
+| `AgentSafetyE2ETests.testHardBlocksSeeThroughATrailingDot` | `AgentSafetyUnitTests.testHardBlocksSeeThroughATrailingDot` | AgentSafetyE2ETests+Fields.swift → AgentSafetyUnitTests+Rules.swift |
+| `AgentSafetyE2ETests.testHardBlocksSeeThroughMatrixParameters` | `AgentSafetyUnitTests.testHardBlocksSeeThroughMatrixParameters` | AgentSafetyE2ETests+Fields.swift → AgentSafetyUnitTests+Rules.swift |
+| `AgentSafetyE2ETests.testPrintableKeyRule` | `AgentSafetyUnitTests.testPrintableKeyRule` | AgentSafetyE2ETests+Fields.swift → AgentSafetyUnitTests+Rules.swift |
+| `AgentSafetyE2ETests.testQAOneLineCapHoldsAgainstCombiningMarks` | `AgentSafetyUnitTests.testQAOneLineCapHoldsAgainstCombiningMarks` | AgentSafetyE2ETests+QAReviewSecurity.swift → AgentSafetyUnitTests+Rules.swift |
+| `AgentSettingsE2ETests.testPKCEMeetsRFC7636` | `AgentSettingsUnitTests.testPKCEMeetsRFC7636` | AgentSettingsE2ETests+CredentialsQA.swift → AgentSettingsUnitTests.swift |
+| `AgentSettingsE2ETests.testQAOriginNormalizerRefusesHostileInput` | `AgentSettingsUnitTests.testQAOriginNormalizerRefusesHostileInput` | AgentSettingsE2ETests+UIQA.swift → AgentSettingsUnitTests.swift |
+| `CommandBarCommandsE2ETests.testAtWordSearchesFirstWhileAgentsAreOff` | `CommandBarCommandsUnitTests.testAtWordSearchesFirstWhileAgentsAreOff` | CommandBarCommandsE2ETests+Agents.swift → CommandBarCommandsUnitTests.swift |
+| `CommandBarCommandsE2ETests.testCommandsNeverPushMatchingTabsOffWithTheAskRow` | `CommandBarCommandsUnitTests.testCommandsNeverPushMatchingTabsOffWithTheAskRow` | CommandBarCommandsE2ETests.swift → CommandBarCommandsUnitTests.swift |
+| `CommandBarCommandsE2ETests.testCommandsNeverPushTheSearchRowOff` | `CommandBarCommandsUnitTests.testCommandsNeverPushTheSearchRowOff` | CommandBarCommandsE2ETests.swift → CommandBarCommandsUnitTests.swift |
+| `CommandBarCommandsE2ETests.testEveryTitleAndKeywordRunsItsOwnCommand` | `CommandBarCommandsUnitTests.testEveryTitleAndKeywordRunsItsOwnCommand` | CommandBarCommandsE2ETests.swift → CommandBarCommandsUnitTests.swift |
+| `CommandBarCommandsE2ETests.testIncognitoStillFindsNewPrivateWindow` | `CommandBarCommandsUnitTests.testIncognitoStillFindsNewPrivateWindow` | CommandBarCommandsE2ETests+OpenedNames.swift → CommandBarCommandsUnitTests.swift |
+| `CommandBarCommandsE2ETests.testIntranetNamesSearchFirstUntilOpenedThenOpenFirst` | `CommandBarCommandsUnitTests.testIntranetNamesSearchFirstUntilOpenedThenOpenFirst` | CommandBarCommandsE2ETests+OpenedNames.swift → CommandBarCommandsUnitTests.swift |
+| `CommandBarCommandsE2ETests.testKeywordPlusWordsKeepsTheSearchRowSecond` | `CommandBarCommandsUnitTests.testKeywordPlusWordsKeepsTheSearchRowSecond` | CommandBarCommandsE2ETests.swift → CommandBarCommandsUnitTests.swift |
+| `CommandBarCommandsE2ETests.testSearchFirstThenTheAddressUnlessTheSiteWasVisited` | `CommandBarCommandsUnitTests.testSearchFirstThenTheAddressUnlessTheSiteWasVisited` | CommandBarCommandsE2ETests+AddressBar.swift → CommandBarCommandsUnitTests.swift |
+| `CommandBarCommandsE2ETests.testSiteSearchKeywordWithWordsSearchesThatSiteFirst` | `CommandBarCommandsUnitTests.testSiteSearchKeywordWithWordsSearchesThatSiteFirst` | CommandBarCommandsE2ETests+AddressBar.swift → CommandBarCommandsUnitTests.swift |
+| `CommandBarCommandsE2ETests.testWordsThatAreNotRealAddressesSearchAndEverythingElseStays` | `CommandBarCommandsUnitTests.testWordsThatAreNotRealAddressesSearchAndEverythingElseStays` | CommandBarCommandsE2ETests+AddressBar.swift → CommandBarCommandsUnitTests.swift |
+| `CommandBarHistoryE2ETests.testAnOpenTabHidesTheSamePageInHistoryWhateverItsScheme` | `CommandBarHistoryUnitTests.testAnOpenTabHidesTheSamePageInHistoryWhateverItsScheme` | CommandBarHistoryE2ETests.swift → CommandBarHistoryUnitTests.swift |
+| `CommandBarHistoryE2ETests.testDuplicatesCollapseAcrossSchemeWwwSlashFragmentAndTitle` | `CommandBarHistoryUnitTests.testDuplicatesCollapseAcrossSchemeWwwSlashFragmentAndTitle` | CommandBarHistoryE2ETests.swift → CommandBarHistoryUnitTests.swift |
+| `CommandBarHistoryE2ETests.testLookAlikeHostsNeverBecomeTheTopSite` | `CommandBarHistoryUnitTests.testLookAlikeHostsNeverBecomeTheTopSite` | CommandBarHistoryE2ETests.swift → CommandBarHistoryUnitTests.swift |
+| `CommandBarHistoryE2ETests.testPassThroughPagesAreNeverOffered` | `CommandBarHistoryUnitTests.testPassThroughPagesAreNeverOffered` | CommandBarHistoryE2ETests.swift → CommandBarHistoryUnitTests.swift |
+| `CommandBarHistoryE2ETests.testPathsAndQueriesKeepTheirCase` | `CommandBarHistoryUnitTests.testPathsAndQueriesKeepTheirCase` | CommandBarHistoryE2ETests.swift → CommandBarHistoryUnitTests.swift |
+| `CommandBarHistoryE2ETests.testSearchSuggestionsComeBeforeHistoryAndShareTheCard` | `CommandBarHistoryUnitTests.testSearchSuggestionsComeBeforeHistoryAndShareTheCard` | CommandBarHistoryE2ETests.swift → CommandBarHistoryUnitTests.swift |
+| `CommandBarHistoryE2ETests.testTextThatStartsAVisitedSiteOpensThatSiteFirst` | `CommandBarHistoryUnitTests.testTextThatStartsAVisitedSiteOpensThatSiteFirst` | CommandBarHistoryE2ETests.swift → CommandBarHistoryUnitTests.swift |
+| `CommandBarHistoryE2ETests.testTheMessengerListIsOneSiteRowThenSearchThenTheConversation` | `CommandBarHistoryUnitTests.testTheMessengerListIsOneSiteRowThenSearchThenTheConversation` | CommandBarHistoryE2ETests.swift → CommandBarHistoryUnitTests.swift |
+| `ContentBlockingE2ETests.testListDetailTextCarriesCountsDatesAndShards` | `ContentBlockingUnitTests.testListDetailTextCarriesCountsDatesAndShards` | ContentBlockingE2ETests+BlockedCount.swift → ContentBlockingUnitTests.swift |
+| `ContentBlockingE2ETests.testSiteHidingRulesGetTheirOwnShardsAndStayOffOtherSites` | `ContentBlockingUnitTests.testSiteHidingRulesGetTheirOwnShardsAndStayOffOtherSites` | ContentBlockingE2ETests+SiteHidingShards.swift → ContentBlockingUnitTests.swift |
+| `EngineSecurityAuditE2ETests.testExtensionPageWebAccessibleMatching` | `ExtensionsUnitTests.testExtensionPageWebAccessibleMatching` | EngineSecurityAuditE2ETests.swift → ExtensionsUnitTests.swift |
+| `ExtensionsE2ETests.testRealPathQA_NotificationRoutingConsumesExtensionClicksAndLeavesWebsiteOnes` | `ExtensionsUnitTests.testRealPathQA_NotificationRoutingConsumesExtensionClicksAndLeavesWebsiteOnes` | ExtensionsE2ETests+RealPathQA.swift → ExtensionsUnitTests.swift |
+| `ExtensionsE2ETests.testVersionComparatorEdgeCases` | `ExtensionsUnitTests.testVersionComparatorEdgeCases` | ExtensionsE2ETests+StoresUpdates.swift → ExtensionsUnitTests.swift |
+| `FavoritesPreviewBadgesE2ETests.testTitleRuleAcceptsCountsAndRefusesLookalikes` | `FavoritesPreviewBadgesUnitTests.testTitleRuleAcceptsCountsAndRefusesLookalikes` | FavoritesPreviewBadgesE2ETests.swift → FavoritesPreviewBadgesUnitTests.swift |
+| `HistorySwipeE2ETests.testModelAbandonAndALostEnd` | `HistorySwipeUnitTests.testModelAbandonAndALostEnd` | HistorySwipeE2ETests.swift → HistorySwipeUnitTests.swift |
+| `HistorySwipeE2ETests.testModelClaimsAHorizontalStartWithHistoryAndAFreeEdge` | `HistorySwipeUnitTests.testModelClaimsAHorizontalStartWithHistoryAndAFreeEdge` | HistorySwipeE2ETests.swift → HistorySwipeUnitTests.swift |
+| `HistorySwipeE2ETests.testModelCommitByFlickSpeed` | `HistorySwipeUnitTests.testModelCommitByFlickSpeed` | HistorySwipeE2ETests.swift → HistorySwipeUnitTests.swift |
+| `HistorySwipeE2ETests.testModelGivesBackWhatIsNotASwipe` | `HistorySwipeUnitTests.testModelGivesBackWhatIsNotASwipe` | HistorySwipeE2ETests.swift → HistorySwipeUnitTests.swift |
+| `HistorySwipeE2ETests.testModelMomentumIsSwallowedOnlyAfterAClaimedGesture` | `HistorySwipeUnitTests.testModelMomentumIsSwallowedOnlyAfterAClaimedGesture` | HistorySwipeE2ETests.swift → HistorySwipeUnitTests.swift |
+| `HistorySwipeE2ETests.testModelNaturalAndNonNaturalScrolling` | `HistorySwipeUnitTests.testModelNaturalAndNonNaturalScrolling` | HistorySwipeE2ETests.swift → HistorySwipeUnitTests.swift |
+| `HistorySwipeE2ETests.testModelNudgeProgressAndCommitByDistance` | `HistorySwipeUnitTests.testModelNudgeProgressAndCommitByDistance` | HistorySwipeE2ETests.swift → HistorySwipeUnitTests.swift |
+| `HistorySwipeE2ETests.testModelWaitsForThePageAtMostFiftyMilliseconds` | `HistorySwipeUnitTests.testModelWaitsForThePageAtMostFiftyMilliseconds` | HistorySwipeE2ETests.swift → HistorySwipeUnitTests.swift |
+| `PasswordsE2ETests.testStrongPasswordGeneratorShapeAlphabetAndRules` | `PasswordsUnitTests.testStrongPasswordGeneratorShapeAlphabetAndRules` | PasswordsE2ETests+StrongPassword.swift → PasswordsUnitTests.swift |
+| `ShortcutsE2ETests.testDefaultShortcutsNeverShareAKeyOrUseAReservedOne` | `ShortcutsUnitTests.testDefaultShortcutsNeverShareAKeyOrUseAReservedOne` | ShortcutsE2ETests.swift → ShortcutsUnitTests.swift |
+| `SpaceSuggestE2ETests.testMemoryIsBoundedAndSafe` | `SpaceSuggestUnitTests.testMemoryIsBoundedAndSafe` | SpaceSuggestE2ETests.swift → SpaceSuggestUnitTests.swift |
+| `SpaceSuggestE2ETests.testScoringRules` | `SpaceSuggestUnitTests.testScoringRules` | SpaceSuggestE2ETests.swift → SpaceSuggestUnitTests.swift |
+| `SpaceSuggestE2ETests.testTextNeverCarriesMoreThanTitleAndHostWords` | `SpaceSuggestUnitTests.testTextNeverCarriesMoreThanTitleAndHostWords` | SpaceSuggestE2ETests.swift → SpaceSuggestUnitTests.swift |

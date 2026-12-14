@@ -8,45 +8,6 @@ import XCTest
 /// window; Clear Browsing Data and Forget This Site forget it. Also the rename: "incognito" finds New Private Window.
 /// (Features/CommandBar/OpenedNameAddresses.swift)
 extension CommandBarCommandsE2ETests {
-    // MARK: Pure rules
-
-    func testIntranetNamesSearchFirstUntilOpenedThenOpenFirst() {
-        for name in ["jira.acme", "grafana.k8s"] {
-            let list = rows(name)
-            XCTAssertEqual(list.prefix(2).map(\.kind), [.search, .address], "\(name): \(describe(list))")
-            XCTAssertEqual(list.dropFirst().first?.action, .open(URL(string: "https://\(name)")!))
-        }
-        // A last word with digits is searched with an Open row only when bare; with more, or starting with a digit, it
-        // stays a plain search (as before).
-        for typed in ["grafana.k8s/d/abc", "1.5x", "v1.2b"] {
-            XCTAssertNil(AddressResolver.url(from: typed), typed)
-            XCTAssertNil(AddressResolver.searchFirstAddress(from: typed, remember: false), typed)
-        }
-        let opened = URL(string: "http://jira.acme")!
-        let known = CommandBarSuggestion.suggestions(for: "jira.acme", entries: [], spaces: [], history: [],
-                                                     searchTemplate: Self.template, commands: AppCommand.allCases,
-                                                     openedName: opened)
-        XCTAssertEqual(known.prefix(2).map(\.kind), [.address, .search], describe(known))
-        XCTAssertEqual(known.first?.action, .open(opened))
-        XCTAssertEqual(known.filter { $0.kind == .address }.count, 1, "No second Open row: \(describe(known))")
-
-        // What is remembered: http(s) origins of names searched first, no port.
-        XCTAssertEqual(OpenedNameAddresses.origin(of: URL(string: "https://jira.acme/browse/X-1")!), "https://jira.acme")
-        XCTAssertEqual(OpenedNameAddresses.origin(of: URL(string: "http://Grafana.K8S/")!), "http://grafana.k8s")
-        XCTAssertNil(OpenedNameAddresses.origin(of: URL(string: "https://jira.acme:8443/")!))
-        XCTAssertNil(OpenedNameAddresses.origin(of: URL(string: "https://example.com/")!), "Real addresses open anyway")
-        XCTAssertNil(OpenedNameAddresses.origin(of: URL(string: "http://127.0.0.1/")!))
-        XCTAssertNil(OpenedNameAddresses.origin(of: URL(string: "file:///tmp/jira.acme")!))
-    }
-
-    func testIncognitoStillFindsNewPrivateWindow() {
-        for typed in ["incognito", "new incognito window", "private window", "new private"] {
-            XCTAssertEqual(commandIn(rows(typed).first), .newPrivateWindow, "\(typed): \(describe(rows(typed)))")
-        }
-        XCTAssertEqual(AppCommand.newPrivateWindow.title, "New Private Window")
-        XCTAssertFalse(AppCommand.toolsMenuCommands.contains(.newPrivateWindow), "It is in the File menu already")
-    }
-
     // MARK: Real keys
 
     func testOpenedIntranetNameOpensFirstPerProfileAndIsForgotten() async throws {

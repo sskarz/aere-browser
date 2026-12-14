@@ -42,6 +42,17 @@
             </BuildableReference>
          </TestableReference>
          <TestableReference
+            skipped = "NO"
+            parallelizable = "YES">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "68ADEC6A30C0D83A0077D8F3"
+               BuildableName = "Aere BrowserUnitTests.xctest"
+               BlueprintName = "Aere BrowserUnitTests"
+               ReferencedContainer = "container:Aere Browser.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
             skipped = "YES"
             parallelizable = "NO">
             <BuildableReference

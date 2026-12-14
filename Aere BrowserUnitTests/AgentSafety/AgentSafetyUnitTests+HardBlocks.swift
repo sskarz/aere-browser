@@ -4,7 +4,7 @@ import XCTest
 
 /// (M18 Phase 2, grants-enforcement) The pure rules: origins, hard-blocked addresses, watch-mode hosts, the words the
 /// audit log may hold, strict mode's rule list.
-extension AgentSafetyE2ETests {
+extension AgentSafetyUnitTests {
     func testOriginSpelling() {
         func origin(_ text: String) -> String? { URL(string: text).flatMap { AgentOrigin.string(of: $0) } }
         XCTAssertEqual(origin("HTTP://Example.COM:80/x?y#z"), "http://example.com")
