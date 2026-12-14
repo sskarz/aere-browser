@@ -1,0 +1,739 @@
+// Real-input helper for tools/playtest/pt (compiled by it on first use). It moves the real pointer and types on the
+// real keyboard through CGEvent (the HID event tap), reads windows through the Accessibility API and takes
+// screenshots, so an agent can play-test Aere the way a person does, with no computer-use screen prompt.
+// It needs Accessibility (and Screen Recording for `shot`) for the app that runs it; `ptool perm` says what it has.
+//
+// Every command prints one JSON object. Input commands only ever reach the target app:
+//   - the target is --pid P (or $AERE_PLAYTEST_PID); it must be a Dev Aere (bundle id com.sanskarthapa.Aere-Browser.dev…)
+//     unless --any-app is given;
+//   - before input the target is brought to the front, and the command refuses if it isn't frontmost;
+//   - a pointer command also refuses if the point is covered by another app's window (--force skips this check only).
+//
+//   ptool perm                                  → {"accessibility", "postEvents", "screenCapture"}
+//   ptool launch <app> [args…]                  → starts a NEW instance of <app> with args; {"pid", "bundleId"}
+//   ptool quit [--kill]                         → asks the target to quit like ⌘Q (forced after 15 s); --kill forces
+//   ptool alive                                 → {"alive": bool}
+//   ptool front                                 → brings the target to the front; {"frontmost": bool}
+//   ptool windows                               → the target's on-screen windows, front to back (id, title, x, y, w, h)
+//   ptool tree [--depth N] [--window I]         → the target's accessibility tree as indented text (default depth 12)
+//   ptool find <query> [--all]                  → elements matching <query> (see QUERIES); frames and centres
+//   ptool wait <query> [--timeout S] [--gone]   → waits until an element matches (or, --gone, until none does)
+//   ptool text [--window I]                     → the visible text of a window (static texts, in order)
+//   ptool click <x> <y> | <query> [--index N] [--right] [--double] [--mods cmd,shift,opt,ctrl] [--force]
+//   ptool move <x> <y> | <query>                → moves the pointer (hover)
+//   ptool drag <x1> <y1> <x2> <y2> [--steps N] [--hold MS] [--mods …] [--force]
+//   ptool scroll <dx> <dy> [--at x y] [--gesture] [--steps N]
+//                                               → scroll wheel (pixels; dy < 0 scrolls content down). --gesture sends
+//                                                 a trackpad-style phased scroll (began / changed… / ended)
+//   ptool key <combo> [<combo>…]                → e.g. cmd+t, cmd+shift+], return, esc, down, f5, cmd+1
+//   ptool type <text>                           → types text as keystrokes (Unicode, layout independent)
+//   ptool press <query> [--index N]             → AXPress on an element (not real input; fallback only)
+//   ptool shot <path.png> [--window I | --screen] → screenshot of the target's front window (or whole screen)
+//   ptool pointer                               → {"x", "y"} of the real pointer
+//   ptool park                                  → moves the pointer to the top-left corner (out of tests' way)
+//
+// QUERIES: free text matches title, description, value, help, placeholder or identifier (case-insensitive,
+// substring). Narrow with prefixes joined by spaces: role:AXButton, title:=Exact, id:foo, desc:bar, value:baz.
+// Coordinates are global screen points, top-left origin (the same as accessibility frames and `windows`).
+import AppKit
+import ApplicationServices
+import CoreGraphics
+import Foundation
+
+// MARK: - Output
+
+func emit(_ object: Any) {
+    let data = try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+    FileHandle.standardOutput.write(data)
+    FileHandle.standardOutput.write("\n".data(using: .utf8)!)
+}
+
+func fail(_ message: String, code: Int32 = 1) -> Never {
+    emit(["error": message])
+    exit(code)
+}
+
+// MARK: - Arguments
+
+var argv = Array(CommandLine.arguments.dropFirst())
+guard !argv.isEmpty else { fail("usage: ptool <command> … (see the header of tools/playtest/ptool.swift)", code: 64) }
+let command = argv.removeFirst()
+
+/// Removes `--name` (and its value when `takesValue`) from argv; returns the value, "" for a bare flag, nil if absent.
+func option(_ name: String, takesValue: Bool = true) -> String? {
+    guard let i = argv.firstIndex(of: name) else { return nil }
+    if takesValue {
+        guard argv.indices.contains(i + 1) else { fail("\(name) needs a value", code: 64) }
+        let v = argv[i + 1]
+        argv.removeSubrange(i...(i + 1))
+        return v
+    }
+    argv.remove(at: i)
+    return ""
+}
+
+func flag(_ name: String) -> Bool { option(name, takesValue: false) != nil }
+
+let anyApp = flag("--any-app")
+let pidOption = option("--pid")
+
+func targetPID() -> pid_t {
+    let raw = pidOption ?? ProcessInfo.processInfo.environment["AERE_PLAYTEST_PID"]
+    guard let raw, let pid = pid_t(raw), pid > 0 else { fail("no target: pass --pid or set AERE_PLAYTEST_PID (tools/playtest/pt does)", code: 64) }
+    guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else { fail("pid \(pid) is not running", code: 3) }
+    let bundle = app.bundleIdentifier ?? ""
+    if !anyApp && !bundle.hasPrefix("com.sanskarthapa.Aere-Browser.dev") {
+        fail("pid \(pid) is \(bundle.isEmpty ? "not an app" : bundle), not a Dev Aere; refusing to send input (use --any-app on purpose)", code: 3)
+    }
+    return pid
+}
+
+// MARK: - Accessibility
+
+func attribute(_ element: AXUIElement, _ name: String) -> AnyObject? {
+    var value: AnyObject?
+    guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
+    return value
+}
+
+func string(_ element: AXUIElement, _ name: String) -> String? {
+    guard let v = attribute(element, name) else { return nil }
+    if let s = v as? String { return s.isEmpty ? nil : s }
+    if let n = v as? NSNumber { return n.stringValue }
+    return nil
+}
+
+func children(_ e: AXUIElement) -> [AXUIElement] { attribute(e, kAXChildrenAttribute) as? [AXUIElement] ?? [] }
+
+func frame(of element: AXUIElement) -> CGRect? {
+    guard let p = attribute(element, kAXPositionAttribute), let s = attribute(element, kAXSizeAttribute),
+          CFGetTypeID(p) == AXValueGetTypeID(), CFGetTypeID(s) == AXValueGetTypeID() else { return nil }
+    var point = CGPoint.zero
+    var size = CGSize.zero
+    AXValueGetValue(p as! AXValue, .cgPoint, &point)
+    AXValueGetValue(s as! AXValue, .cgSize, &size)
+    return CGRect(origin: point, size: size)
+}
+
+func appElement(_ pid: pid_t) -> AXUIElement {
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 5)
+    return app
+}
+
+/// The app's windows in accessibility order (front first), plus open menus and sheets that AX lists as windows.
+func axWindows(_ pid: pid_t) -> [AXUIElement] { attribute(appElement(pid), kAXWindowsAttribute) as? [AXUIElement] ?? [] }
+
+func window(_ pid: pid_t, index: Int?) -> AXUIElement {
+    let windows = axWindows(pid)
+    guard !windows.isEmpty else { fail("the app has no accessible windows yet", code: 4) }
+    let i = index ?? 0
+    guard windows.indices.contains(i) else { fail("no window \(i) (the app has \(windows.count))", code: 4) }
+    return windows[i]
+}
+
+struct Node {
+    let element: AXUIElement
+    let role: String
+    let subrole: String?
+    let title: String?
+    let desc: String?
+    let value: String?
+    let help: String?
+    let placeholder: String?
+    let identifier: String?
+    let frame: CGRect?
+    let enabled: Bool
+    let depth: Int
+
+    init(_ e: AXUIElement, depth: Int) {
+        element = e
+        role = string(e, kAXRoleAttribute) ?? "?"
+        subrole = string(e, kAXSubroleAttribute)
+        title = string(e, kAXTitleAttribute)
+        desc = string(e, kAXDescriptionAttribute)
+        // Values of big text areas and web areas are pages of text: keep a short head only.
+        value = string(e, kAXValueAttribute).map { $0.count > 160 ? String($0.prefix(157)) + "…" : $0 }
+        help = string(e, kAXHelpAttribute)
+        placeholder = string(e, kAXPlaceholderValueAttribute)
+        identifier = string(e, kAXIdentifierAttribute)
+        frame = ptoolFrame(e)   // (the global frame(of:) is shadowed by this property here)
+        enabled = (attribute(e, kAXEnabledAttribute) as? Bool) ?? true
+        self.depth = depth
+    }
+
+    var texts: [String] { [title, desc, value, help, placeholder, identifier].compactMap { $0 } }
+
+    var json: [String: Any] {
+        var o: [String: Any] = ["role": role, "enabled": enabled]
+        if let subrole { o["subrole"] = subrole }
+        if let title { o["title"] = title }
+        if let desc { o["desc"] = desc }
+        if let value { o["value"] = value }
+        if let help { o["help"] = help }
+        if let placeholder { o["placeholder"] = placeholder }
+        if let identifier { o["id"] = identifier }
+        if let f = frame {
+            o["x"] = Int(f.minX.rounded()); o["y"] = Int(f.minY.rounded())
+            o["w"] = Int(f.width.rounded()); o["h"] = Int(f.height.rounded())
+            o["cx"] = Int(f.midX.rounded()); o["cy"] = Int(f.midY.rounded())
+        }
+        return o
+    }
+
+    var line: String {
+        var parts = [role + (subrole.map { "/\($0)" } ?? "")]
+        if let title { parts.append("\"\(title)\"") }
+        if let desc { parts.append("desc=\"\(desc)\"") }
+        if let value { parts.append("value=\"\(value.replacingOccurrences(of: "\n", with: "⏎"))\"") }
+        if let placeholder { parts.append("placeholder=\"\(placeholder)\"") }
+        if let help { parts.append("help=\"\(help)\"") }
+        if let identifier { parts.append("id=\(identifier)") }
+        if !enabled { parts.append("(disabled)") }
+        if let f = frame { parts.append("[\(Int(f.minX)),\(Int(f.minY)) \(Int(f.width))x\(Int(f.height))]") }
+        return String(repeating: "  ", count: depth) + parts.joined(separator: " ")
+    }
+}
+
+func ptoolFrame(_ e: AXUIElement) -> CGRect? { frame(of: e) }
+
+/// Depth-first walk, bounded so a huge page can't hang the tool. Web content (AXWebArea) is entered: pages are part of
+/// what a person sees and clicks.
+func walk(_ root: AXUIElement, maxDepth: Int, visit: (Node) -> Bool) {
+    var visited = 0
+    func go(_ e: AXUIElement, _ depth: Int) -> Bool {
+        visited += 1
+        if visited > 40000 { return false }
+        let node = Node(e, depth: depth)
+        guard visit(node) else { return false }
+        guard depth < maxDepth else { return true }
+        for c in children(e) where !go(c, depth + 1) { return false }
+        return true
+    }
+    _ = go(root, 0)
+}
+
+struct Query {
+    var free: [String] = []
+    var role: String?
+    var exactTitle: String?
+    var id: String?
+    var desc: String?
+    var value: String?
+    var title: String?
+
+    init(_ raw: String) {
+        for token in raw.split(separator: " ", omittingEmptySubsequences: true).map(String.init) {
+            if token.hasPrefix("role:") { role = String(token.dropFirst(5)) }
+            else if token.hasPrefix("title:=") { exactTitle = String(token.dropFirst(7)) }
+            else if token.hasPrefix("title:") { title = String(token.dropFirst(6)) }
+            else if token.hasPrefix("id:") { id = String(token.dropFirst(3)) }
+            else if token.hasPrefix("desc:") { desc = String(token.dropFirst(5)) }
+            else if token.hasPrefix("value:") { value = String(token.dropFirst(6)) }
+            else { free.append(token) }
+        }
+        // Free words are one phrase ("New Tab" matches "New Tab", not "New" anywhere and "Tab" anywhere).
+        if !free.isEmpty { free = [free.joined(separator: " ")] }
+        // `_` stands for a space inside prefixed values: title:=New_Tab.
+        exactTitle = exactTitle?.replacingOccurrences(of: "_", with: " ")
+        title = title?.replacingOccurrences(of: "_", with: " ")
+        desc = desc?.replacingOccurrences(of: "_", with: " ")
+        value = value?.replacingOccurrences(of: "_", with: " ")
+    }
+
+    func contains(_ hay: String?, _ needle: String) -> Bool {
+        guard let hay else { return false }
+        return hay.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+    }
+
+    func matches(_ n: Node) -> Bool {
+        if let role, n.role.caseInsensitiveCompare(role) != .orderedSame,
+           n.subrole?.caseInsensitiveCompare(role) != .orderedSame { return false }
+        if let exactTitle, n.title != exactTitle, n.desc != exactTitle { return false }
+        if let title, !contains(n.title, title) { return false }
+        if let id, !contains(n.identifier, id) { return false }
+        if let desc, !contains(n.desc, desc) { return false }
+        if let value, !contains(n.value, value) { return false }
+        for f in free where !n.texts.contains(where: { contains($0, f) }) { return false }
+        return true
+    }
+}
+
+/// Elements matching `raw` in every window of the app (front window first), with a non-empty on-screen frame.
+func search(_ pid: pid_t, _ raw: String, limit: Int = 200) -> [Node] {
+    let query = Query(raw)
+    var found: [Node] = []
+    var roots = axWindows(pid)
+    // The menu bar too, so `click "Settings…"` works once a menu is open.
+    if let bar = attribute(appElement(pid), kAXMenuBarAttribute) { roots.append(bar as! AXUIElement) }
+    for root in roots {
+        walk(root, maxDepth: 60) { node in
+            if query.matches(node), let f = node.frame, f.width > 0, f.height > 0 { found.append(node) }
+            return found.count < limit
+        }
+        if found.count >= limit { break }
+    }
+    return found
+}
+
+func resolvePoint(_ pid: pid_t, _ args: [String], index: Int?) -> (CGPoint, [String: Any]?) {
+    if args.count == 2, let x = Double(args[0]), let y = Double(args[1]) { return (CGPoint(x: x, y: y), nil) }
+    let raw = args.joined(separator: " ")
+    guard !raw.isEmpty else { fail("give x y or a query", code: 64) }
+    let found = search(pid, raw)
+    guard !found.isEmpty else { fail("nothing matches \"\(raw)\" (try `pt find` or `pt tree`)", code: 2) }
+    let i = index ?? 0
+    if index == nil, found.count > 1 {
+        // Several matches without --index: prefer an exact title or description, else the first (front window first).
+        if let exact = found.firstIndex(where: { $0.title?.caseInsensitiveCompare(raw) == .orderedSame
+            || $0.desc?.caseInsensitiveCompare(raw) == .orderedSame }) {
+            return (CGPoint(x: found[exact].frame!.midX, y: found[exact].frame!.midY), found[exact].json)
+        }
+    }
+    guard found.indices.contains(i) else { fail("only \(found.count) match(es) for \"\(raw)\"", code: 2) }
+    let f = found[i].frame!
+    return (CGPoint(x: f.midX, y: f.midY), found[i].json)
+}
+
+// MARK: - Windows and focus
+
+func cgWindows() -> [[String: Any]] {
+    CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+}
+
+func bounds(_ w: [String: Any]) -> CGRect {
+    let b = w[kCGWindowBounds as String] as? [String: Any] ?? [:]
+    return CGRect(x: b["X"] as? Double ?? 0, y: b["Y"] as? Double ?? 0, width: b["Width"] as? Double ?? 0,
+                  height: b["Height"] as? Double ?? 0)
+}
+
+func windowsOf(_ pid: pid_t) -> [[String: Any]] {
+    cgWindows().filter { ($0[kCGWindowOwnerPID as String] as? Int).map(pid_t.init) == pid
+        && ($0[kCGWindowLayer as String] as? Int ?? 0) < 1000 && ($0[kCGWindowAlpha as String] as? Double ?? 1) > 0 }
+}
+
+/// The owner of the front-most visible window under `point`, ignoring the window server's own overlays (cursor,
+/// menu bar backdrop) and fully transparent windows.
+func ownerAt(_ point: CGPoint) -> (pid: pid_t, name: String)? {
+    for w in cgWindows() {
+        let owner = w[kCGWindowOwnerName as String] as? String ?? ""
+        if owner == "Window Server" { continue }
+        if (w[kCGWindowAlpha as String] as? Double ?? 1) <= 0.01 { continue }
+        if bounds(w).contains(point) { return (pid_t(w[kCGWindowOwnerPID as String] as? Int ?? 0), owner) }
+    }
+    return nil
+}
+
+func frontmostPID() -> pid_t { NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0 }
+
+@discardableResult
+func bringToFront(_ pid: pid_t, timeout: TimeInterval = 3) -> Bool {
+    if frontmostPID() == pid { return true }
+    let app = appElement(pid)
+    // Accessibility can make an app frontmost even when the caller is a background process (NSRunningApplication
+    // activation may be refused by cooperative activation).
+    AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+    if let w = axWindows(pid).first {
+        AXUIElementPerformAction(w, kAXRaiseAction as CFString)
+        AXUIElementSetAttributeValue(w, kAXMainAttribute as CFString, kCFBooleanTrue)
+    }
+    NSRunningApplication(processIdentifier: pid)?.activate(options: [.activateAllWindows])
+    let deadline = Date().addingTimeInterval(timeout)
+    while Date() < deadline {
+        if frontmostPID() == pid { return true }
+        Thread.sleep(forTimeInterval: 0.05)
+    }
+    return frontmostPID() == pid
+}
+
+func requireFront(_ pid: pid_t) {
+    guard bringToFront(pid) else {
+        let other = NSWorkspace.shared.frontmostApplication
+        fail("could not bring the play-test app to the front (frontmost: \(other?.localizedName ?? "?") pid \(other?.processIdentifier ?? 0)); no input sent", code: 5)
+    }
+}
+
+/// Refuses a pointer action at `point` unless the target owns the window there (or the point is in the menu bar
+/// while the target is frontmost: its menus live there).
+func requireOwns(_ pid: pid_t, _ point: CGPoint, force: Bool) {
+    if force { return }
+    let menuBarHeight = NSScreen.screens.first.map { $0.frame.height - $0.visibleFrame.height - $0.visibleFrame.minY + $0.frame.minY } ?? 24
+    if point.y >= 0, point.y < max(menuBarHeight, 24), frontmostPID() == pid { return }
+    guard let owner = ownerAt(point) else { fail("nothing of the play-test app at (\(Int(point.x)), \(Int(point.y))); no input sent (--force to send anyway)", code: 6) }
+    guard owner.pid == pid else {
+        fail("(\(Int(point.x)), \(Int(point.y))) is covered by \(owner.name) (pid \(owner.pid)); no input sent (--force to send anyway)", code: 6)
+    }
+}
+
+// MARK: - Real input (CGEvent, HID tap)
+
+let source = CGEventSource(stateID: .hidSystemState)
+
+func post(_ e: CGEvent?) {
+    e?.post(tap: .cghidEventTap)
+}
+
+func modifierFlags(_ raw: String?) -> CGEventFlags {
+    var flags: CGEventFlags = []
+    for m in (raw ?? "").lowercased().split(whereSeparator: { $0 == "," || $0 == "+" }) {
+        switch m {
+        case "cmd", "command", "⌘": flags.insert(.maskCommand)
+        case "shift", "⇧": flags.insert(.maskShift)
+        case "opt", "option", "alt", "⌥": flags.insert(.maskAlternate)
+        case "ctrl", "control", "⌃": flags.insert(.maskControl)
+        case "fn": flags.insert(.maskSecondaryFn)
+        default: fail("unknown modifier '\(m)'", code: 64)
+        }
+    }
+    return flags
+}
+
+func currentPointer() -> CGPoint { CGEvent(source: nil)?.location ?? .zero }
+
+func moveMouse(to target: CGPoint, steps: Int = 12, button: CGMouseButton? = nil, flags: CGEventFlags = []) {
+    let start = currentPointer()
+    let n = max(1, steps)
+    for i in 1...n {
+        let t = Double(i) / Double(n)
+        // Ease in-out, like a hand.
+        let k = t < 0.5 ? 2 * t * t : 1 - pow(-2 * t + 2, 2) / 2
+        let p = CGPoint(x: start.x + (target.x - start.x) * k, y: start.y + (target.y - start.y) * k)
+        let type: CGEventType = button == nil ? .mouseMoved : (button == .right ? .rightMouseDragged : .leftMouseDragged)
+        let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: button ?? .left)
+        e?.flags = flags
+        post(e)
+        usleep(8000)
+    }
+}
+
+func click(at p: CGPoint, right: Bool, count: Int, flags: CGEventFlags) {
+    moveMouse(to: p)
+    usleep(60000)
+    let button: CGMouseButton = right ? .right : .left
+    let down: CGEventType = right ? .rightMouseDown : .leftMouseDown
+    let up: CGEventType = right ? .rightMouseUp : .leftMouseUp
+    for n in 1...count {
+        for type in [down, up] {
+            let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: button)
+            e?.setIntegerValueField(.mouseEventClickState, value: Int64(n))
+            e?.flags = flags
+            post(e)
+            usleep(type == down ? 70000 : 0)
+        }
+        if n < count { usleep(90000) }
+    }
+}
+
+/// US virtual key codes (kVK_*) for named keys and the characters of a US keyboard.
+let keyCodes: [String: CGKeyCode] = [
+    "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12, "w": 13, "e": 14,
+    "r": 15, "y": 16, "t": 17, "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "=": 24, "9": 25, "7": 26, "-": 27,
+    "8": 28, "0": 29, "]": 30, "o": 31, "u": 32, "[": 33, "i": 34, "p": 35, "l": 37, "j": 38, "'": 39, "k": 40, ";": 41,
+    "\\": 42, ",": 43, "/": 44, "n": 45, "m": 46, ".": 47, "`": 50,
+    "return": 36, "enter": 36, "tab": 48, "space": 49, "delete": 51, "backspace": 51, "esc": 53, "escape": 53,
+    "forwarddelete": 117, "home": 115, "end": 119, "pageup": 116, "pagedown": 121,
+    "left": 123, "right": 124, "down": 125, "up": 126,
+    "f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97, "f7": 98, "f8": 100, "f9": 101, "f10": 109,
+    "f11": 103, "f12": 111, "plus": 24, "minus": 27,
+]
+
+func pressKey(_ combo: String) {
+    // "cmd+shift+]" → modifiers + key; a lone "+" or "-" is the key itself.
+    var parts = combo.lowercased().split(separator: "+", omittingEmptySubsequences: false).map(String.init)
+    var keyName = parts.removeLast()
+    if keyName.isEmpty, combo.hasSuffix("+") { keyName = "="; parts = parts.filter { !$0.isEmpty }; parts.append("shift") }
+    let flags = modifierFlags(parts.joined(separator: ","))
+    guard let code = keyCodes[keyName] else { fail("unknown key '\(keyName)' in '\(combo)'", code: 64) }
+    for down in [true, false] {
+        let e = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down)
+        e?.flags = flags
+        post(e)
+        usleep(down ? 40000 : 30000)
+    }
+}
+
+func typeText(_ text: String) {
+    for ch in text {
+        if ch == "\n" { pressKey("return"); continue }
+        if ch == "\t" { pressKey("tab"); continue }
+        let units = Array(String(ch).utf16)
+        for down in [true, false] {
+            let e = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down)
+            e?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+            post(e)
+            usleep(down ? 12000 : 18000)
+        }
+    }
+}
+
+func scroll(dx: Int32, dy: Int32, at point: CGPoint?, gesture: Bool, steps: Int) {
+    if let point { moveMouse(to: point) }
+    let n = max(1, steps)
+    if gesture {
+        // Trackpad-style: scroll phase began → changed … → ended (kCGScrollWheelEventScrollPhase: 1 began,
+        // 2 changed, 4 ended), continuous (pixel) deltas.
+        for i in 0...(n + 1) {
+            let phase: Int64 = i == 0 ? 1 : (i == n + 1 ? 4 : 2)
+            let sx = (phase == 2) ? dx / Int32(n) : 0
+            let sy = (phase == 2) ? dy / Int32(n) : 0
+            let e = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: sy, wheel2: sx, wheel3: 0)
+            e?.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+            e?.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+            post(e)
+            usleep(16000)
+        }
+    } else {
+        for _ in 0..<n {
+            post(CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: dy / Int32(n),
+                         wheel2: dx / Int32(n), wheel3: 0))
+            usleep(16000)
+        }
+    }
+}
+
+// MARK: - Commands
+
+func waitSettled() { usleep(150000) }
+
+switch command {
+case "perm":
+    emit(["accessibility": AXIsProcessTrusted(), "postEvents": CGPreflightPostEventAccess(),
+          "screenCapture": CGPreflightScreenCaptureAccess()])
+
+case "launch":
+    guard !argv.isEmpty else { fail("usage: ptool launch <app> [args…]", code: 64) }
+    let url = URL(fileURLWithPath: argv.removeFirst())
+    guard let bundle = Bundle(url: url), let id = bundle.bundleIdentifier else { fail("\(url.path) is not an app", code: 64) }
+    if !anyApp && !id.hasPrefix("com.sanskarthapa.Aere-Browser.dev") { fail("\(id) is not a Dev Aere; refusing to launch it", code: 3) }
+    let config = NSWorkspace.OpenConfiguration()
+    config.arguments = argv
+    config.createsNewApplicationInstance = true
+    config.activates = true
+    config.addsToRecentItems = false
+    let done = DispatchSemaphore(value: 0)
+    var launched: NSRunningApplication?
+    var launchError: Error?
+    NSWorkspace.shared.openApplication(at: url, configuration: config) { app, error in
+        launched = app; launchError = error; done.signal()
+    }
+    _ = done.wait(timeout: .now() + 60)
+    guard let app = launched else { fail("launch failed: \(launchError?.localizedDescription ?? "timed out")", code: 1) }
+    emit(["pid": Int(app.processIdentifier), "bundleId": id])
+
+case "alive":
+    let raw = pidOption ?? ProcessInfo.processInfo.environment["AERE_PLAYTEST_PID"] ?? ""
+    let app = pid_t(raw).flatMap { NSRunningApplication(processIdentifier: $0) }
+    emit(["alive": app.map { !$0.isTerminated } ?? false])
+
+case "quit":
+    let pid = targetPID()
+    let force = flag("--kill")
+    guard let app = NSRunningApplication(processIdentifier: pid) else { emit(["quit": true]); exit(0) }
+    if !force {
+        // A normal quit (the same Apple Event as ⌘Q, so the app saves its session), forced only if it hangs.
+        if !app.terminate() { _ = app.forceTerminate() }
+        let deadline = Date().addingTimeInterval(15)
+        while !app.isTerminated && Date() < deadline { Thread.sleep(forTimeInterval: 0.1) }
+    }
+    if !app.isTerminated { _ = app.forceTerminate(); Thread.sleep(forTimeInterval: 1) }
+    emit(["quit": app.isTerminated, "forced": force])
+
+case "front":
+    let pid = targetPID()
+    emit(["frontmost": bringToFront(pid)])
+
+case "windows":
+    let pid = targetPID()
+    emit(["windows": windowsOf(pid).map { w -> [String: Any] in
+        let b = bounds(w)
+        return ["id": w[kCGWindowNumber as String] as? Int ?? 0, "title": w[kCGWindowName as String] as? String ?? "",
+                "layer": w[kCGWindowLayer as String] as? Int ?? 0,
+                "x": Int(b.minX), "y": Int(b.minY), "w": Int(b.width), "h": Int(b.height)]
+    }])
+
+case "tree":
+    let pid = targetPID()
+    let depth = option("--depth").flatMap(Int.init) ?? 12
+    let w = window(pid, index: option("--window").flatMap(Int.init))
+    var lines: [String] = []
+    walk(w, maxDepth: depth) { node in
+        lines.append(node.line)
+        return lines.count < 4000
+    }
+    print(lines.joined(separator: "\n"))
+
+case "find":
+    let pid = targetPID()
+    let all = flag("--all")
+    let raw = argv.joined(separator: " ")
+    guard !raw.isEmpty else { fail("usage: ptool find <query> [--all]", code: 64) }
+    let found = search(pid, raw, limit: all ? 500 : 30)
+    emit(["count": found.count, "matches": found.map(\.json)])
+
+case "wait":
+    let pid = targetPID()
+    let timeout = option("--timeout").flatMap(Double.init) ?? 10
+    let gone = flag("--gone")
+    let raw = argv.joined(separator: " ")
+    guard !raw.isEmpty else { fail("usage: ptool wait <query> [--timeout S] [--gone]", code: 64) }
+    let start = Date()
+    while true {
+        let found = search(pid, raw, limit: 1)
+        if gone ? found.isEmpty : !found.isEmpty {
+            emit(["ok": true, "seconds": Date().timeIntervalSince(start), "match": found.first?.json ?? [:]])
+            exit(0)
+        }
+        if Date().timeIntervalSince(start) > timeout {
+            fail("timed out after \(Int(timeout)) s waiting for \(gone ? "no " : "")\"\(raw)\"", code: 2)
+        }
+        Thread.sleep(forTimeInterval: 0.2)
+    }
+
+case "text":
+    let pid = targetPID()
+    let w = window(pid, index: option("--window").flatMap(Int.init))
+    var out: [String] = []
+    walk(w, maxDepth: 80) { node in
+        if node.role == kAXStaticTextRole as String, let v = node.value?.trimmingCharacters(in: .whitespacesAndNewlines), !v.isEmpty {
+            out.append(v)
+        } else if ["AXButton", "AXLink", "AXHeading", "AXMenuItem", "AXCheckBox", "AXRadioButton"].contains(node.role),
+                  let t = node.title ?? node.desc {
+            out.append("[\(t)]")
+        } else if ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"].contains(node.role) {
+            out.append("{\(node.value ?? node.placeholder ?? "")}")
+        }
+        return out.count < 5000
+    }
+    emit(["text": out])
+
+case "click", "move":
+    let pid = targetPID()
+    let index = option("--index").flatMap(Int.init)
+    let right = flag("--right")
+    let double = flag("--double")
+    let mods = modifierFlags(option("--mods"))
+    let force = flag("--force")
+    requireFront(pid)
+    let (point, element) = resolvePoint(pid, argv, index: index)
+    requireOwns(pid, point, force: force)
+    if command == "move" {
+        moveMouse(to: point)
+    } else {
+        click(at: point, right: right, count: double ? 2 : 1, flags: mods)
+    }
+    waitSettled()
+    var out: [String: Any] = ["x": Int(point.x), "y": Int(point.y)]
+    if let element { out["element"] = element }
+    emit(out)
+
+case "drag":
+    let pid = targetPID()
+    let steps = option("--steps").flatMap(Int.init) ?? 24
+    let hold = option("--hold").flatMap(UInt32.init) ?? 150
+    let mods = modifierFlags(option("--mods"))
+    let force = flag("--force")
+    let n = argv.compactMap(Double.init)
+    guard n.count == 4 else { fail("usage: ptool drag x1 y1 x2 y2 [--steps N] [--hold MS] [--mods …]", code: 64) }
+    let from = CGPoint(x: n[0], y: n[1]), to = CGPoint(x: n[2], y: n[3])
+    requireFront(pid)
+    requireOwns(pid, from, force: force)
+    moveMouse(to: from)
+    usleep(60000)
+    let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: from, mouseButton: .left)
+    down?.flags = mods
+    post(down)
+    usleep(hold * 1000)   // a press-and-hold, so drag sources start their drag
+    moveMouse(to: to, steps: steps, button: .left, flags: mods)
+    usleep(120000)
+    let up = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: to, mouseButton: .left)
+    up?.flags = mods
+    post(up)
+    waitSettled()
+    emit(["from": [Int(from.x), Int(from.y)], "to": [Int(to.x), Int(to.y)]])
+
+case "scroll":
+    let pid = targetPID()
+    var at: CGPoint?
+    if let i = argv.firstIndex(of: "--at") {
+        guard argv.indices.contains(i + 2), let x = Double(argv[i + 1]), let y = Double(argv[i + 2]) else { fail("--at needs x y", code: 64) }
+        at = CGPoint(x: x, y: y)
+        argv.removeSubrange(i...(i + 2))
+    }
+    let gesture = flag("--gesture")
+    let steps = option("--steps").flatMap(Int.init) ?? 10
+    let force = flag("--force")
+    let n = argv.compactMap(Int32.init)
+    guard n.count == 2 else { fail("usage: ptool scroll dx dy [--at x y] [--gesture] [--steps N]", code: 64) }
+    requireFront(pid)
+    requireOwns(pid, at ?? currentPointer(), force: force)
+    scroll(dx: n[0], dy: n[1], at: at, gesture: gesture, steps: steps)
+    waitSettled()
+    emit(["scrolled": [n[0], n[1]], "gesture": gesture])
+
+case "key":
+    let pid = targetPID()
+    guard !argv.isEmpty else { fail("usage: ptool key <combo> [<combo>…]", code: 64) }
+    requireFront(pid)
+    for combo in argv {
+        guard frontmostPID() == pid else { fail("the play-test app lost focus before '\(combo)'; stopped", code: 5) }
+        pressKey(combo)
+        usleep(60000)
+    }
+    waitSettled()
+    emit(["keys": argv])
+
+case "type":
+    let pid = targetPID()
+    let text = argv.joined(separator: " ")
+    guard !text.isEmpty else { fail("usage: ptool type <text>", code: 64) }
+    requireFront(pid)
+    typeText(text)
+    waitSettled()
+    emit(["typed": text.count])
+
+case "press":
+    let pid = targetPID()
+    let index = option("--index").flatMap(Int.init) ?? 0
+    let raw = argv.joined(separator: " ")
+    let found = search(pid, raw)
+    guard found.indices.contains(index) else { fail("nothing matches \"\(raw)\" at index \(index)", code: 2) }
+    let ok = AXUIElementPerformAction(found[index].element, kAXPressAction as CFString) == .success
+    emit(["pressed": ok, "element": found[index].json])
+
+case "shot":
+    let pid = targetPID()
+    let screen = flag("--screen")
+    let windowIndex = option("--window").flatMap(Int.init) ?? 0
+    guard let path = argv.first else { fail("usage: ptool shot <path.png> [--window I | --screen]", code: 64) }
+    var args = ["-x", "-o", "-t", "png"]
+    if !screen {
+        // Normal windows (layer 0) of the target, front to back; menus and popovers are separate windows, so use
+        // --screen to catch an open menu.
+        let wins = windowsOf(pid).filter { ($0[kCGWindowLayer as String] as? Int ?? 0) == 0 }
+        guard wins.indices.contains(windowIndex) else { fail("the app has \(wins.count) normal window(s) on screen", code: 4) }
+        args.append("-l\(wins[windowIndex][kCGWindowNumber as String] as? Int ?? 0)")
+    }
+    args.append(path)
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+    p.arguments = args
+    try? p.run()
+    p.waitUntilExit()
+    guard p.terminationStatus == 0, FileManager.default.fileExists(atPath: path) else { fail("screencapture failed (status \(p.terminationStatus))") }
+    var out: [String: Any] = ["path": path]
+    if let image = NSImage(contentsOfFile: path), let rep = image.representations.first {
+        out["pixels"] = [rep.pixelsWide, rep.pixelsHigh]
+    }
+    emit(out)
+
+case "pointer":
+    let p = currentPointer()
+    emit(["x": Int(p.x), "y": Int(p.y)])
+
+case "park":
+    moveMouse(to: CGPoint(x: 4, y: 40), steps: 6)
+    emit(["parked": true])
+
+default:
+    fail("unknown command '\(command)' (see the header of tools/playtest/ptool.swift)", code: 64)
+}
