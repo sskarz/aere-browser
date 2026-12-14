@@ -115,6 +115,10 @@ nonisolated enum CaptureImage {
     static let thumbnailMaxShortSide: CGFloat = 1_600
     /// …and at most this many pixels, so a page capture 20 screens tall stays a light picture to draw.
     static let thumbnailMaxPixels: CGFloat = 4_000_000
+    /// …except that the shorter side is kept at least this (or its own size): about 2x the card's width.
+    static let thumbnailMinShortSide: CGFloat = 900
+    /// Never more pixels than this, whatever the shape (about 48 MB decoded).
+    static let thumbnailHardMaxPixels: CGFloat = 12_000_000
 
     /// PNG bytes + thumbnail of `image` (nil if encoding failed).
     static func encode(_ image: CGImage) -> RenderedCapture? {
@@ -165,8 +169,13 @@ nonisolated enum CaptureImage {
     /// stay inside `thumbnailMaxShortSide` and `thumbnailMaxPixels`.
     static func thumbnailSize(width: Int, height: Int) -> (width: Int, height: Int) {
         let w = CGFloat(max(1, width)), h = CGFloat(max(1, height))
-        let scale = min(1, thumbnailMaxShortSide / min(w, h), (thumbnailMaxPixels / (w * h)).squareRoot())
-        return (max(1, Int((w * scale).rounded())), max(1, Int((h * scale).rounded())))
+        // The short side never drops under `thumbnailMinShortSide` for the pixel cap: a long page's scrolling preview is
+        // drawn at the card's width and must stay sharp there.
+        let budget = max((thumbnailMaxPixels / (w * h)).squareRoot(), thumbnailMinShortSide / min(w, h))
+        let scale = min(1, thumbnailMaxShortSide / min(w, h), budget, (thumbnailHardMaxPixels / (w * h)).squareRoot())
+        // The height follows the rounded width exactly as `reduced` works it out, so the bitmap has this size.
+        let width = max(1, Int((w * scale).rounded()))
+        return (width, max(1, Int((h * CGFloat(width) / w).rounded())))
     }
 
     /// The whole picture reduced for the result card, or nil when it is small enough to be its own thumbnail (or

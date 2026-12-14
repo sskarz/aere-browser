@@ -89,7 +89,10 @@ final class CapturePreviewFitUnitTests: AereUnitTestCase {
     func testTheThumbnailKeepsTheWholePictureReduced() {
         XCTAssertTrue(CaptureImage.thumbnailSize(width: 560, height: 2_144) == (560, 2_144), "Small enough: kept as is")
         let page = CaptureImage.thumbnailSize(width: 2_560, height: 16_384)
-        XCTAssertLessThanOrEqual(CGFloat(page.width * page.height), CaptureImage.thumbnailMaxPixels * 1.01)
+        XCTAssertEqual(page.width, Int(CaptureImage.thumbnailMinShortSide), "A long page stays sharp at the card's width")
+        XCTAssertLessThanOrEqual(CGFloat(page.width * page.height), CaptureImage.thumbnailHardMaxPixels)
+        let strip = CaptureImage.thumbnailSize(width: 16_384, height: 900)
+        XCTAssertLessThanOrEqual(CGFloat(strip.width * strip.height), CaptureImage.thumbnailHardMaxPixels * 1.01)
         XCTAssertEqual(Double(page.height) / Double(page.width), 16_384 / 2_560, accuracy: 0.05, "Same shape, not cut")
         let wide = CaptureImage.thumbnailSize(width: 5_000, height: 3_000)
         XCTAssertLessThanOrEqual(min(wide.width, wide.height), Int(CaptureImage.thumbnailMaxShortSide))

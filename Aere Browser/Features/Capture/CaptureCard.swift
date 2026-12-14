@@ -194,16 +194,26 @@ final class CaptureCard: OverlayCardView {
     /// The preview fills what the card has left above the caption; the picture is fitted again to that (the overlay
     /// may have given the card less height than it asked for).
     private func layoutPreview(in rect: NSRect) {
-        let fit = CapturePreviewFit.fit(natural: naturalSize, maxWidth: rect.width, maxHeight: rect.height, minWidth: rect.width)
+        var fit = CapturePreviewFit.fit(natural: naturalSize, maxWidth: rect.width, maxHeight: rect.height, minWidth: rect.width)
         let scrollChanged = fit.scroll != previewFit?.scroll
-        previewFit = fit
         previewScroll.hasVerticalScroller = fit.scroll == .vertical
         previewScroll.hasHorizontalScroller = fit.scroll == .horizontal
         previewScroll.frame = rect
-        let viewport = previewScroll.contentSize
+        var viewport = previewScroll.contentSize
+        if viewport.width <= 0 || viewport.height <= 0 { viewport = rect.size }
+        if fit.scroll != .none, viewport != rect.size {
+            // Always-shown scroll bars take room from the box: fit to what is left, so nothing hides under the scroller
+            // and the preview doesn't also scroll the other way.
+            let scroll = fit.scroll
+            fit = CapturePreviewFit.fit(natural: naturalSize, maxWidth: viewport.width,
+                                        maxHeight: scroll == .horizontal ? viewport.height : rect.height, minWidth: viewport.width)
+            fit.scroll = scroll
+        }
+        previewFit = fit
         thumbnail.pictureSize = fit.picture
-        thumbnail.frame = NSRect(x: 0, y: 0, width: max(viewport.width, fit.picture.width),
-                                 height: max(viewport.height, fit.picture.height))
+        thumbnail.frame = NSRect(x: 0, y: 0,
+                                 width: fit.scroll == .vertical ? viewport.width : max(viewport.width, fit.picture.width),
+                                 height: fit.scroll == .horizontal ? viewport.height : max(viewport.height, fit.picture.height))
         previewScroll.setAccessibilityValue(fit.scroll.rawValue)
         if scrollChanged {
             // A new shape starts at the top / left edge, and the scroller shows for a moment so it reads as scrollable.
