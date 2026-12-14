@@ -240,7 +240,9 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
             let saved = change ? keyRows?.first { $0.service == .local }?.info.metadata["baseURL"] : nil
             address = saved ?? server.map { AgentCredentials.shared.address(of: $0) }
         }
-        card.show(kind, change: change, address: address)
+        // (Nightly review) Changing a keyed address: an empty key field keeps the saved key.
+        let hasSavedKey = change && kind == .address(nil) && keyRows?.first { $0.service == .local }?.info.metadata["hasKey"] == "1"
+        card.show(kind, change: change, address: address, hasSavedKey: hasSavedKey)
         relayout()
         window?.makeFirstResponder(card.activeField)
         reveal(card)
@@ -258,6 +260,7 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
         card.setProblem("")
         let typed = card.activeField.stringValue
         let typedKey = card.addressKeyField.stringValue
+        let keepsSavedKey = card.hasSavedKey
         card.setBusy(kind == .connectOpenRouter ? .waiting : .checking)
         relayout()
         card.task = Task { [weak self] in
@@ -271,7 +274,8 @@ final class AgentKeysSectionView: AgentsSectionView, NSTextFieldDelegate {
             case .address(let server):
                 service = .local
                 outcome = await credentials.addAddressOutcome(typed, label: server?.rawValue ?? "other", profileID: target.id,
-                                                              key: server == nil ? typedKey : nil, saveAnyway: saveAnyway)
+                                                              key: server == nil ? typedKey : nil, saveAnyway: saveAnyway,
+                                                              keepsSavedKey: server == nil && keepsSavedKey)
             case .connectOpenRouter:
                 service = .openrouter
                 let answer = await credentials.connect(service.option, profileID: target.id)
@@ -670,11 +674,16 @@ final class AgentKeyAddCard: ScribbleDrawnView {
         return field
     }
 
-    func show(_ kind: Kind, change: Bool, address: String?) {
+    /// (Nightly review) The address being changed has a saved key: leaving the key field empty keeps it.
+    private(set) var hasSavedKey = false
+
+    func show(_ kind: Kind, change: Bool, address: String?, hasSavedKey: Bool = false) {
         self.kind = kind
+        self.hasSavedKey = hasSavedKey
         field.stringValue = ""
         addressField.stringValue = address ?? ""
         addressKeyField.stringValue = ""
+        addressKeyField.placeholderString = hasSavedKey ? "Saved key kept (type to replace)" : "Key, if the server wants one (optional)"
         setProblem("")
         setBusy(.idle)
         switch kind {
@@ -688,7 +697,9 @@ final class AgentKeyAddCard: ScribbleDrawnView {
                 bodyLabel.stringValue = "Aere found \(server.title) on this Mac at this address. Aere asks it for its models before adding it."
             } else {
                 titleLabel.stringValue = change ? "Change the address" : "Add an OpenAI-style address"
-                bodyLabel.stringValue = "The address of a server that speaks the OpenAI API, on this Mac or your network. Aere asks it for its models before adding it. A key is sent only over https or to this Mac."
+                // (Nightly review) Only the card with a key field speaks of a key (Ollama / LM Studio have none).
+                bodyLabel.stringValue = "The address of a server that speaks the OpenAI API, on this Mac or your network. Aere asks it for its models before adding it."
+                    + (server == nil ? " A key is sent only over https or to this Mac." : "")
             }
         case .connectOpenRouter:
             titleLabel.stringValue = "Connect OpenRouter"

@@ -361,14 +361,28 @@ final class AgentCredentials {
         await addAddressOutcome(raw, label: label, profileID: profileID, key: rawKey, saveAnyway: saveAnyway).problem
     }
 
+    /// `keepsSavedKey`: (Nightly review) "Change address…" with the key left empty keeps the key saved with the old
+    /// address (read from the Keychain, which may ask to confirm), instead of silently dropping it.
     func addAddressOutcome(_ raw: String, label: String, profileID: UUID, key rawKey: String? = nil,
-                           saveAnyway: Bool = false) async -> AddOutcome {
+                           saveAnyway: Bool = false, keepsSavedKey: Bool = false) async -> AddOutcome {
         guard let url = AgentAccountCatalog.normalizedLocalURL(raw) else {
             return .notSaved("Use an address that starts with http:// or https://, like http://127.0.0.1:11434.")
         }
-        let key = rawKey.map(AgentAccountCatalog.cleanedKey) ?? ""
+        var key = rawKey.map(AgentAccountCatalog.cleanedKey) ?? ""
+        // (Nightly security review) A very short key is refused: it would be too easy to guess.
+        if !key.isEmpty, key.count < AgentAccountCatalog.minimumServerKeyLength {
+            return .notSaved("That is too short to be a key. Paste the whole key, or leave it out.")
+        }
+        var keptKey = false
+        if key.isEmpty, keepsSavedKey,
+           let saved = await store.credential(provider: .localModel, account: AgentAccountCatalog.defaultAccount, profileID: profileID),
+           saved.metadata["hasKey"] == "1", !saved.secret.isEmpty {
+            key = saved.secret
+            keptKey = true
+        }
         if !key.isEmpty, !AgentServiceCheck.maySendKey(to: url) {
-            return .notSaved("Aere sends a key only over https or to this Mac. Use an https address, or leave the key out.")
+            return .notSaved(keptKey ? "This server's saved key goes only over https or to this Mac. Use an https address."
+                                     : "Aere sends a key only over https or to this Mac. Use an https address, or leave the key out.")
         }
         let result = await check(address: url, key: key)
         if let refusal = Self.refusal(result, service: .local, saveAnyway: saveAnyway) { return refusal }
