@@ -19,6 +19,7 @@ import XCTest
 /// Snapshots go to /tmp/aere-e2e-snapshots/m10-*.png; timings are printed as `M10-METRIC` lines.
 @MainActor
 final class RealSitesE2ETests: AereE2ETestCase {
+    // (Test speed) Fixed sleeps kept: opt-in real-site runs wait for real pages' late loads (docs/features/test-sleeps.md).
     override func setUpWithError() throws {
         try super.setUpWithError()
         try XCTSkipUnless(ProcessInfo.processInfo.environment["AERE_REAL_SITES"] == "1",

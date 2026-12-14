@@ -81,6 +81,8 @@ LOAD_ERROR = arg_value("--load-error")
 # (Playtest) --strict-cwd: like Claude Code, which keeps a session under the folder it ran in, session/load of a stored
 # session in any other folder fails -32002 "Resource not found".
 STRICT_CWD = "--strict-cwd" in args
+# (Agents redesign PR 3) Advertise ACP sessionCapabilities.additionalDirectories; "roots" answers what session/new got.
+ADDITIONAL_DIRS = "--additional-dirs" in args
 # (Playtest) --slow-exit-write NAME: like an agent finishing a tool as it closes, it ignores SIGTERM and, when its input
 # closes, waits 0.4 s, writes NAME into its session folder, then exits.
 SLOW_EXIT_WRITE = arg_value("--slow-exit-write")
@@ -370,6 +372,8 @@ def acp_answer(msg, text, blocks):
         else:
             tool, arguments = mcp_request(text)
             acp_message("mcp result: " + run_mcp(spec, tool, arguments))
+    elif text.strip() == "roots":
+        acp_message("roots: " + json.dumps({"cwd": state.get("cwd"), "additional": state.get("roots")}, sort_keys=True))
     elif "fsread:" in text:
         path = text.split("fsread:", 1)[1].strip()
         reply = ask("fs/read_text_file", {"sessionId": state["session"], "path": path})
@@ -549,6 +553,8 @@ def acp_main():
             if HISTORY:
                 capabilities["loadSession"] = True
                 capabilities["sessionCapabilities"] = {"list": {}}
+            if ADDITIONAL_DIRS:
+                capabilities.setdefault("sessionCapabilities", {})["additionalDirectories"] = {}
             result = {"protocolVersion": 1,
                       "agentCapabilities": capabilities,
                       "agentInfo": {"name": "fake-acp", "title": "Fake ACP Agent", "version": "0.1"},
@@ -564,6 +570,7 @@ def acp_main():
                 state["mcp"] = {"command": s["command"], "args": s.get("args", []),
                                 "env": {e["name"]: e["value"] for e in s.get("env", [])}}
             state["cwd"] = msg["params"].get("cwd")
+            state["roots"] = msg["params"].get("additionalDirectories")
             if SESSIONS_FILE:
                 state["session"] = new_session_id("sess")
             result = {"sessionId": state["session"]}

@@ -700,7 +700,7 @@ final class NewMenuCard: OverlayCardView {
     private(set) var spaceButton: ScribbleNSButton!
     private(set) var profileButton: ScribbleNSButton!
     private(set) var sharedButton: ScribbleNSButton!
-    /// (Project Spaces, Front door) "New Project from a Folder…".
+    /// (Project Spaces, Front door; Agents redesign PR 3) "New Project…".
     private(set) var projectButton: ScribbleNSButton!
     var onNewProject: (() -> Void)?
     /// (2026-12-13 footer redesign) What left the footer: Archived Tabs, Downloads (shown in the footer only while
@@ -725,9 +725,9 @@ final class NewMenuCard: OverlayCardView {
                               action: #selector(profileClicked))
         sharedButton = .make("Open Shared Space…", identifier: "aere.menu.openSharedSpace", target: self,
                              action: #selector(sharedClicked))
-        projectButton = .make("New Project from a Folder…", identifier: "aere.menu.newProject", target: self,
+        projectButton = .make("New Project…", identifier: "aere.menu.newProject", target: self,
                               action: #selector(projectClicked))
-        projectButton.toolTip = "Pick a folder: a new Space where agents work on it, side by side"
+        projectButton.toolTip = "A name, an icon, and the folders agents may work in"
         archiveButton = .make("Archived Tabs", identifier: "aere.menu.archivedTabs", target: self,
                               action: #selector(archiveClicked))
         downloadsButton = .make("Downloads", identifier: "aere.menu.downloads", target: self,

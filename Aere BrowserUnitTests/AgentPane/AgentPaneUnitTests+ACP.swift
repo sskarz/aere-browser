@@ -370,6 +370,7 @@ extension AgentPaneUnitTests {
             }
             group.addTask {
                 // The watchdog: anything still waiting after 20 s lost its timeout; failing it ends the wait.
+                // (Test speed) Not a wait: cancelled as soon as every request timed out, so a passing run never sleeps here.
                 try? await Task.sleep(for: .seconds(20))
                 channel.failAll(AgentChatError.closed)
                 return false

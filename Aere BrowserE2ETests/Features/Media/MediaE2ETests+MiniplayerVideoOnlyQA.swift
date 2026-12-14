@@ -613,7 +613,9 @@ extension MediaE2ETests {
             XCTAssertEqual(video.state.media?.isInPictureInPicture, true)
             env.browser.selectTab(id: env.page.id)
             XCTAssertTrue(auto.watchedPagePictureInPictureIDs.contains(video.id), "The tab is followed for the page's report")
-            try await Task.sleep(for: .milliseconds(2500)) // past the old fixed 1.5 s grace
+            // Past the old fixed grace (1.5 s, the bug this guards against) with 1 s of slack: the scenario is a
+            // loaded machine (main-thread stalls of 0.5 s and more), so a regressed timer may fire late.
+            try await Task.sleep(for: .milliseconds(2500))
             XCTAssertFalse(miniplayer.isPresented, "Nothing pops out while the page reads picture in picture (#232)")
             XCTAssertTrue(auto.watchedPagePictureInPictureIDs.contains(video.id), "Still followed: no timer ends the watch")
             _ = await video.evaluateInAereWorld("return window.__aereMedia.report();")

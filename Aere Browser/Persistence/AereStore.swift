@@ -778,6 +778,27 @@ nonisolated final class AereStore: @unchecked Sendable {
             }
             if !existing.contains("project_folder") { try db.execute("ALTER TABLE spaces ADD COLUMN project_folder TEXT;") }
         },
+        // v31 (Agents redesign PR 3): projects are labels of a profile, not Spaces. A project has a name, an icon (a
+        // stamp, or a picture of the person's own in `picture`), the folders agents may work in (JSON: path, mode, git)
+        // and its coordinator agent. `spaces.project_folder` is read once to move project Spaces over, then cleared.
+        { db in
+            try db.execute("""
+            CREATE TABLE IF NOT EXISTS projects (
+                id TEXT PRIMARY KEY,
+                profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+                name TEXT NOT NULL,
+                icon TEXT NOT NULL,
+                picture BLOB,
+                folders TEXT NOT NULL DEFAULT '[]',
+                coordinator TEXT,
+                archived INTEGER NOT NULL DEFAULT 0,
+                shows_finished INTEGER NOT NULL DEFAULT 0,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                created_at REAL NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS projects_profile ON projects(profile_id);
+            """)
+        },
     ]
 
     private static func migrate(_ db: SQLiteConnection) throws {

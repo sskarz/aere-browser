@@ -28,17 +28,11 @@ extension AgentPaneUnitTests {
     }
 
     func testTheCommandBarOffersProjectRows() {
-        let one = UUID(), two = UUID()
-        CommandBarSuggestion.projectSpaceIDs = [two]
-        addTeardownBlock { MainActor.assumeIsolated { CommandBarSuggestion.projectSpaceIDs = [] } }
-        let rows = CommandBarSuggestion.suggestions(for: "project", entries: [], spaces: [(one, "Work"), (two, "aere-site")], history: [],
+        let rows = CommandBarSuggestion.suggestions(for: "project", entries: [], spaces: [], history: [],
                                                     searchTemplate: "https://duckduckgo.com/?q=%s",
-                                                    commands: [.newProject, .makeProject])
-        XCTAssertEqual(rows.first?.action, .command(.newProject), "a new project from a folder comes first")
-        XCTAssertTrue(rows.contains { $0.action == .command(.makeProject) })
-        let go = try? XCTUnwrap(rows.first { $0.action == .switchSpace(two) })
-        XCTAssertEqual(go?.subtitle, "Go to project")
-        XCTAssertFalse(rows.contains { $0.action == .switchSpace(one) }, "only projects for \"project\"")
+                                                    commands: [.newProject])
+        XCTAssertEqual(rows.first?.action, .command(.newProject), "New project comes first")
+        XCTAssertEqual(AppCommand.newProject.title, "New Project")
 
         // "@claude …" outside a project also offers to start a project for the task.
         let agent = AgentThreadCommand.rows(for: "@claude fix the hero on mobile", inProject: false) ?? []

@@ -268,9 +268,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             guard let self else { return [] }
             return self.workspace.visibleSpaces.filter { $0.id != self.currentSpaceID }.map { ($0.id, $0.name) }
         }
-        commandBar.projectSpacesProvider = { [weak self] in
-            guard let self, !self.isIncognito else { return [] }
-            return Set(self.workspace.spaces.filter { $0.projectFolder != nil }.map(\.id))
+        commandBar.projectsProvider = { [weak self] in
+            guard let self, !self.isIncognito, AereSettings.shared.agentsEnabled else { return [] }
+            return AereProjects.list(profileID: self.currentSpace.profileID).map { ($0.id, $0.name, $0.icon) }
         }
         if let store = workspace.store, !workspace.isIncognito {
             commandBar.historyProvider = { [weak self] text in
@@ -396,7 +396,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         sidebar.projectSpaceName = { [weak self] folder, dotSpaceID in
             guard let self else { return nil }
             let profile = dotSpaceID.flatMap { self.workspace.space($0)?.profileID } ?? self.currentSpace.profileID
-            return self.existingProject(for: folder, profileID: profile)?.name
+            return AereProjects.project(with: folder, profileID: profile)?.name
         }
         setUpSplitDragAndDrop()
         findSession.bar.onClose = { [weak self] in self?.closeFind() }
@@ -495,7 +495,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
         selectedItemID = id
         // (Flip side) An agent's tab selected on the Tabs side opens the "Agent tabs" folder it sits in.
-        if currentSpace.projectFolder != nil, projectSide == .tabs, ProjectSpaces.chat(owningTab: id, in: currentSpaceID) != nil {
+        if projectSide == .tabs, ProjectSpaces.chat(owningTab: id) != nil {
             agentTabsFolderExpanded = true
         }
         workspace.noteActivity(id)
@@ -1672,7 +1672,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
         content.spaces = workspace.visibleSpaces.map { space in
             // (Front door) A project Space's dot carries a small folder mark.
-            let project = space.projectFolder != nil && !isIncognito
+            let project = false  // (Agents redesign PR 3) Projects aren't Spaces any more.
             if let preview = spaceColorPreview, preview.spaceID == space.id {
                 return .init(id: space.id, name: space.name, theme: preview.theme, color: preview.color, icon: space.icon,
                              isProject: project, profileInitial: initial(space))
@@ -1844,7 +1844,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         return current + others
     }
 
-    private func commit(_ suggestion: CommandBarSuggestion, mode: CommandBarController.Mode) {
+    func commit(_ suggestion: CommandBarSuggestion, mode: CommandBarController.Mode) {
         // (Decisions 2026-12-13) Choosing "Open jira.acme" remembers the name for this profile (never in a private window).
         if suggestion.kind == .address, case .open(let url) = suggestion.action, !isIncognito {
             OpenedNameAddresses.noteOpened(url, profileID: currentSpace.profileID)
@@ -1860,6 +1860,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             jumpToTab(id: id)
         case .switchSpace(let id):
             switchToSpace(id, animated: true)
+        case .openProject(let id):
+            openProjectPage(id)
         case .command(let command):
             run(command)
         case .siteSearch:
@@ -1869,7 +1871,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         case .startThread(let kind, let task):
             startAgentThread(kind, task: task)  // (Project Spaces, step 2) "@codex fix the tests"
         case .startThreadInNewProject(let kind, let task):
-            newProjectFromFolder { [weak self] _ in self?.startAgentThread(kind, task: task) }  // (Front door)
+            newProject { [weak self] _ in self?.startAgentThread(kind, task: task) }  // (Front door)
         case .open(let url):
             if mode == .currentTab, let selectedTab {
                 // (M18) The user chose this address for an agent-controlled tab: Agents/Sessions grants read on it.
@@ -1894,8 +1896,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         // (Easel canvas round) An Easel or a Note has no page: the commands about the page in front aren't offered.
         let offered = (hasNoPageSelected ? all.filter { !AppCommand.selectedPageCommands.contains($0) } : all)
             .filter { $0 != .lockPrivateWindows && ($0 != .previewUpdateCard || AereBuildIdentity.current.isDev) }
-            // (Front door) "Make This Space a Project" only for a Space that isn't one yet.
-            .filter { $0 != .makeProject || currentSpace.projectFolder == nil }
             .filter { !AppCommand.pageToolCommands.contains($0) || pageToolIsAvailable($0) }
         // (Apps 2026-12-10) "Lock Private Windows" only while a private window is open and unlocked.
         return PrivateLockController.shared.hasUnlockedPrivateWindows ? offered + [.lockPrivateWindows] : offered
@@ -1957,12 +1957,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         case .agentPane:  // (M18 Phase 5)
             commandBar.dismiss()
             _ = toggleAgentPane()
-        case .newProject:  // (Project Spaces, Front door)
+        case .newProject:  // (Project Spaces, Front door; Agents redesign PR 3: the New project sheet)
             commandBar.dismiss()
-            newProjectFromFolder()
-        case .makeProject:
-            commandBar.dismiss()
-            chooseProjectFolder(for: currentSpace.id)
+            newProject()
         case .lockPrivateWindows:  // (Apps 2026-12-10)
             commandBar.dismiss()
             PrivateLockController.shared.lockAll(trigger: .command)
@@ -2461,7 +2458,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                 self?.showSpaceColorPicker(for: space.id)
             }
             menu.addAction("Share Space…", "aere.menu.shareSpace") { [weak self] in self?.showShareSpace(spaceID: space.id) }
-            addProjectMenuItems(to: menu, space: space)  // (Project Spaces, step 2)
             if workspace.visibleSpaces.count > 1 {
                 menu.addAction("Delete Space", "aere.menu.deleteSpace") { [weak self] in
                     self?.confirmDeleteSpace(space.id)
@@ -2763,7 +2759,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         card.onOpenShared = { [weak self] in self?.openSharedSpace() }
         card.onNewProject = { [weak self] in
             self?.dismissOverlay()
-            self?.newProjectFromFolder()
+            self?.newProject()
         }
         card.onShowArchive = { [weak self] in self?.showArchiveDrawer() }
         card.onShowDownloads = { [weak self] in self?.showDownloads() }
@@ -3377,8 +3373,11 @@ final class ClosureMenuItem: NSMenuItem {
 }
 
 extension NSMenu {
-    func addAction(_ title: String, _ identifier: String, _ handler: @escaping () -> Void) {
-        addItem(ClosureMenuItem(title: title, identifier: identifier, handler: handler))
+    @discardableResult
+    func addAction(_ title: String, _ identifier: String, _ handler: @escaping () -> Void) -> NSMenuItem {
+        let item = ClosureMenuItem(title: title, identifier: identifier, handler: handler)
+        addItem(item)
+        return item
     }
 
     func addSubmenu(_ title: String, _ identifier: String, _ submenu: NSMenu) {

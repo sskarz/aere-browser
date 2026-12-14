@@ -1526,7 +1526,7 @@ struct BrowserCommands: Commands {
             Button("Open Location…") { perform(.openLocation) }
                 .keyboardShortcut(key(.openLocation))
             // (Project Spaces, Front door) Pick a folder: a new Space where agents work on it. Not in private windows.
-            Button("New Project from a Folder…") { AereAppController.shared.currentBrowser?.run(.newProject) }
+            Button("New Project…") { AereAppController.shared.currentBrowser?.run(.newProject) }
                 .disabled(NotesMenuModel.shared.isIncognito)
             Divider()
             Button("Reopen Closed Item") { perform(.reopenClosedTab) }

@@ -145,6 +145,8 @@ final class PerfAndDeadCodeE2ETests: AereE2ETestCase {
     private func idleProbe(tabs count: Int, frontIsDashboard: Bool, settle: TimeInterval = 20,
                            matchRefreshRate: Bool = true, visitEach: Bool = true,
                            laterWindows: [TimeInterval] = [], line label: String) async throws -> Window {
+        // (Test speed) The sleeps in the probes are kept: opening pace, settle time and the measuring windows are the
+        // measurement itself (opt-in, AERE_PERF_LONG).
         registerPerfRoutes()
         AereSettings.shared.setMatchDisplayRefreshRate(matchRefreshRate)
         defer { AereSettings.shared.setMatchDisplayRefreshRate(true) }
@@ -358,6 +360,7 @@ final class PerfAndDeadCodeE2ETests: AereE2ETestCase {
     /// shown once and then hidden by the next one (the bench's way) and, as a control, for ones never shown.
     func testHiddenDashboardTimerRate() async throws {
         try XCTSkipUnless(isLong, "Set TEST_RUNNER_AERE_PERF_LONG=1")
+        // (Test speed) Kept: the opening pace and the 20 / 40 s windows are the measurement (opt-in).
         registerPerfRoutes()
         let browser = try browser
         var dashboards: [(tab: WebKitTab, visited: Bool)] = []
