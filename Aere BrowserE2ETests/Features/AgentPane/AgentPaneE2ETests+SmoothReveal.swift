@@ -65,8 +65,10 @@ extension AgentPaneE2ETests {
         let chat = try XCTUnwrap(controller.agentPaneController.chat)
 
         try await paneSend("[lines]", controller: controller, window: window)
-        let arrived = await waitUntil(timeout: 5, pollIntervalMilliseconds: 5) { chat.chunkCount >= 1 }
-        XCTAssertTrue(arrived)
+        let arrived = await waitUntil(timeout: 5, pollIntervalMilliseconds: 2) {
+            chat.chunkCount >= 1 && chat.pendingRevealCharacters > 0
+        }
+        XCTAssertTrue(arrived, "the first line is still typing out when the chat closes")
         // Closing the chat mid-line shows the rest of what arrived (nothing is lost).
         chat.close()
         XCTAssertEqual(chat.pendingRevealCharacters, 0)

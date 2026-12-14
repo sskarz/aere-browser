@@ -211,7 +211,7 @@ final class FakePaneChatClient: AgentChatClient {
             return .endTurn
         }
         if message.contains("[lines]") {
-            for (number, line) in Self.sampleLines.enumerated() {
+            for (number, line) in Self.sampleLines.enumerated() where !closed && !cancelled {
                 if number == 3 {
                     emit(.toolCall(AgentChatToolCall(id: "l1", title: "read the page", kind: "read", status: .completed)))
                 }

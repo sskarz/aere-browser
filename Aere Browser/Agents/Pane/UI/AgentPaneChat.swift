@@ -177,8 +177,8 @@ final class AgentPaneChat {
     static var flushDelay: TimeInterval = 1.0 / 60
 
     // (Smooth reveal) See the header.
-    /// Off: every chunk shows at once (tests turn it off by default; `resetForTests`).
-    static var smoothReveal = true
+    /// Off: every chunk shows at once. Off under tests (most read an answer right after its chunks) unless one turns it on.
+    static var smoothReveal = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
     /// A chunk up to this many characters shows at once when nothing waits (Claude Code's token-sized chunks).
     static let revealBurstCharacters = 24
     /// Text that arrived is shown within about this long (the reveal speeds up to keep to it).
@@ -738,8 +738,9 @@ final class AgentPaneChat {
             do {
                 let reason = try await client.prompt(content)
                 await self?.drainEvents(expectTurnEnd: true, turnEndsBefore: turnEndsBefore)
-                // (Smooth reveal) The answer's last line types out before the turn ends (at most `revealMaxDelay`).
-                await self?.waitForReveal()
+                // (Smooth reveal) The answer's last line types out before the turn ends (at most `revealMaxDelay`);
+                // a stopped turn shows what's waiting at once (`endTurn`).
+                if reason != .cancelled { await self?.waitForReveal() }
                 self?.turnEnded(reason)
             } catch {
                 await self?.drainEvents(expectTurnEnd: false, turnEndsBefore: turnEndsBefore)
@@ -1297,7 +1298,8 @@ final class AgentPaneChat {
             return
         }
         revealBacklog += text
-        revealBacklogCount += text.count
+        // Recounted: a character can join across two chunks (an emoji sequence).
+        revealBacklogCount = revealBacklog.count
         guard revealBacklogCount <= Self.revealMaxBacklog else {
             revealAll()
             return
@@ -1323,7 +1325,7 @@ final class AgentPaneChat {
         let now = Date()
         let elapsed = min(0.1, max(Self.revealTick, now.timeIntervalSince(lastRevealAt ?? now)))
         lastRevealAt = now
-        var take = max(1, Int((revealRate * elapsed).rounded(.up)))
+        let take = max(1, Int((revealRate * elapsed).rounded(.up)))
         // Whole words: carry on to the next space (a few characters at most).
         var end = revealBacklog.index(revealBacklog.startIndex, offsetBy: take, limitedBy: revealBacklog.endIndex) ?? revealBacklog.endIndex
         var extra = 0
@@ -1331,10 +1333,9 @@ final class AgentPaneChat {
             end = revealBacklog.index(after: end)
             extra += 1
         }
-        take += extra
         let piece = String(revealBacklog[..<end])
         revealBacklog.removeSubrange(..<end)
-        revealBacklogCount = revealBacklog.isEmpty ? 0 : max(0, revealBacklogCount - take)
+        revealBacklogCount = revealBacklog.isEmpty ? 0 : max(0, revealBacklogCount - take - extra)
         revealStepCount += 1
         appendReply(piece)
         if revealBacklog.isEmpty {
