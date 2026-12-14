@@ -202,10 +202,12 @@ final class AgentConnector: AgentConnecting {
         let target = preview.target
         // A press while this target's apply runs waits for it, then is the "second press" below (a quiet no-op
         // when the file already says so); a first press that failed doesn't stop the next one.
-        while let running = applying[target] {
-            _ = try? await running.value
+        // Chained, not polled: awaiting a task that already finished doesn't suspend, so a loop could spin forever.
+        let previous = applying[target]
+        let task = Task {
+            _ = try? await previous?.value
+            try await self.applyNow(preview)
         }
-        let task = Task { try await self.applyNow(preview) }
         applying[target] = task
         defer { if applying[target] == task { applying[target] = nil } }
         try await task.value
