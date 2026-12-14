@@ -363,6 +363,31 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(FileManager.default.fileExists(atPath: bench.deletingLastPathComponent().path), "the project's folder goes too")
     }
 
+    /// (Nightly review B5) The Lead's `workplace` overrides each folder's own mode both ways: `own_copy` on a folder set
+    /// to work in place gives a copy, `project_folder` on the one folder of several still there gives the folder itself.
+    func testTheLeadsWorkplaceOverridesEachFoldersMode() async throws {
+        addTeardownBlock { MainActor.assumeIsolated { ProjectSpaces.resetForTests() } }
+        let git = try makeGitProject("override-app")
+        let inPlace = AereProject(profileID: UUID(), name: "Override", icon: .stamp(.star, .ink),
+                                  folders: [AereProject.Folder(path: git.path, mode: .inPlace, isGit: true)], coordinator: nil)
+        let asSet = await ProjectSpaces.workplaceSaying(for: inPlace)
+        XCTAssertEqual(asSet.place.mode, .sameFolder, "no argument: the folder's own mode")
+        let copied = await ProjectSpaces.workplaceSaying(for: inPlace, ownCopy: true)
+        XCTAssertEqual(copied.place.mode, .ownCopy, "own_copy gives a copy")
+
+        let gone = URL(fileURLWithPath: "/nonexistent-\(UUID().uuidString)", isDirectory: true)
+        let onePresent = AereProject(profileID: UUID(), name: "One left", icon: .stamp(.star, .ink),
+                                     folders: [AereProject.Folder(path: git.path, mode: .ownCopy, isGit: true),
+                                               AereProject.Folder(path: gone.path, mode: .inPlace, isGit: false)],
+                                     coordinator: nil)
+        let own = await ProjectSpaces.workplaceSaying(for: onePresent)
+        XCTAssertEqual(own.place.mode, .ownCopy)
+        XCTAssertNotNil(own.notice, "it says a folder is missing")
+        let inFolder = await ProjectSpaces.workplaceSaying(for: onePresent, ownCopy: false)
+        XCTAssertEqual(inFolder.place.mode, .sameFolder, "project_folder works right in the folder")
+        XCTAssertEqual(inFolder.place.folder?.standardizedFileURL, git.standardizedFileURL)
+    }
+
     func testOnlyAgentsThatTakeThemGetTheOtherFolders() async throws {
         let scratch = try makeScratch()
         let one = scratch.folder.appendingPathComponent("one", isDirectory: true)
