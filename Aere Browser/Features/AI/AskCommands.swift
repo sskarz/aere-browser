@@ -46,7 +46,6 @@ final class AskSession {
     private(set) var lastContextTurns = 0
     private(set) var lastUsedRetrieval = false
     private(set) var contextResets = 0
-    private(set) var questionsAsked = 0
     private(set) var lastResult: PageAnswerGrounding.Result?
     /// What the model returned before the quote check (tests, and the real-model timings).
     private(set) var lastRaw: PageAnswer?
@@ -85,7 +84,6 @@ final class AskSession {
         if model.phase == .working { state?.asksCancelled += 1 }
         task?.cancel()
         watchAddress(of: tab)
-        questionsAsked += 1
         model = AskCardView.Model(question: question, phase: .working, progress: "Reading the page…")
         publish()
         task = Task { [weak self] in await self?.run(question: question, tab: tab) }

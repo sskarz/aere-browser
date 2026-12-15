@@ -46,9 +46,6 @@ final class CookieBannerManager {
     /// The latest result per tab for the page it shows; one per platform.
     private var results: [UUID: [Result]] = [:]
     private var observers: [UUID: () -> Void] = [:]
-    /// Banners handled since launch (a test / diagnostics number, never reset).
-    private(set) var totalRejected = 0
-    private(set) var totalHidden = 0
     /// Every button the script pressed (platform, its visible text), for tests.
     private(set) var pressLog: [(cmp: String, label: String)] = []
     /// Candidates the script refused to press and why (diagnostics, tests).
@@ -192,10 +189,6 @@ final class CookieBannerManager {
         guard !list.contains(where: { $0.cmp == result.cmp }), list.count < 8 else { return }
         list.append(result)
         results[tab.id] = list
-        switch result.outcome {
-        case .rejected: totalRejected += 1
-        case .hidden: totalHidden += 1
-        }
         notify()
     }
 

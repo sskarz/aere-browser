@@ -490,8 +490,7 @@ final class DownloadTagView: FlippedDrawnView {
     /// The card face (with shadow) and the tail's tip, in this view's coordinates.
     private(set) var cardRect = NSRect.zero
     private(set) var tip = CGPoint.zero
-    /// Times it sprang out / was stamped done (tests).
-    private(set) var presentCount = 0
+    /// Times it was stamped done (tests).
     private(set) var stampCount = 0
     /// Pins the clock for every running motion (seconds since it started). Tests and recordings.
     var timeOverride: Double? { didSet { needsDisplay = true } }
@@ -590,7 +589,6 @@ final class DownloadTagView: FlippedDrawnView {
         isHidden = false
         alphaValue = 1
         if !wasShown {
-            presentCount += 1
             springStart = DownloadNoticeMotion.allowed && DownloadNoticeMotion.isOnScreen(self) ? CACurrentMediaTime() : nil
         }
         if content.phase == .done, turnsDone || !wasShown {

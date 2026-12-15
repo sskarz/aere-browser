@@ -277,9 +277,6 @@ final class HighlightsController: AerePageFeature {
         AereSettings.shared.agentsEnabled && !(window(for: tab)?.isIncognito ?? true)
     }
 
-    /// Selections sent to the Agent pane from the popup (tests).
-    private(set) var sentToAgent = 0
-
     /// Answers one message of the page script. `nil` replies are fine for every kind.
     func handle(_ body: [String: Any], webView: AereWebView, frame: WKFrameInfo) async -> Any? {
         guard frame.isMainFrame, let tab = webView.tab, !tab.isClosed, let kind = body["kind"] as? String,
@@ -338,7 +335,6 @@ final class HighlightsController: AerePageFeature {
                   let window = Self.window(for: tab) else { return nil }
             let title = (body["title"] as? String).map { AgentPaneContext.line($0) } ?? ""
             window.agentPaneController.attachSelection(text, url: address, title: title)
-            sentToAgent += 1
             return nil
         case "context":
             guard let has = body["has"] as? Bool else { return reject() }

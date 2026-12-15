@@ -45,9 +45,6 @@ final class BlockedContentCounter {
     var trackedTabCount: Int { entries.count }
     func removeObserver(_ token: UUID?) { if let token { observers[token] = nil } }
     private func notify() { for observer in observers.values { observer() } }
-    /// Total blocked loads recorded since launch (never reset; a test / diagnostics number).
-    private(set) var totalRecorded = 0
-
     /// True when this macOS still has the private action class and its `blockedLoad` property.
     nonisolated static var isSupported: Bool {
         guard let cls = NSClassFromString("_WKContentRuleListAction") else { return false }
@@ -67,7 +64,6 @@ final class BlockedContentCounter {
         let entry = entry(for: tab)
         guard entry.seen.count < 5000, entry.seen.insert(url).inserted else { return }
         entry.count += 1
-        totalRecorded += 1
         // (2026-12-10 round 2) The Privacy Report counts it too (batched; never incognito).
         PrivacyReportRecorder.shared.record(tab: tab, blockedURL: url)
         entry.recent.append(url)
