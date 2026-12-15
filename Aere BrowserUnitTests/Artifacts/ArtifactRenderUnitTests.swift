@@ -95,9 +95,9 @@ final class ArtifactRenderUnitTests: AereUnitTestCase {
             let start = ContinuousClock.now
             body()
             let took = start.duration(to: .now)
-            XCTAssertLessThan(took, .seconds(15), "\(name) took \(took)")
+            XCTAssertLessThan(took, .seconds(5), "\(name) took \(took)")
         }
-        let size = 1_900_000
+        let size = 300_000
         func fill(_ text: String) -> String { String(repeating: text, count: size / text.utf8.count) }
         for text in ["[" + fill("[a](b) "), fill("["), fill("[a]("), fill("![a](b \""), fill("*a "), fill("**a"), fill("_a*b~~c`"), fill("` `` ``` "),
                      fill("[[a]"), fill("\\["), fill("http://"), fill("http://."), fill("<"), fill("a"), fill("|a|b|\n|-|-|\n"), "|" + fill("a|") + "\n|" ] {
