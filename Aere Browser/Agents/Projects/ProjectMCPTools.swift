@@ -30,6 +30,8 @@ enum ProjectMCPTools {
     static let maxReadCharacters = 12_000
     static let maxMessageCharacters = 8_000
     static let maxProposals = 6
+    /// A thread's name as `start_thread` gives it.
+    static let maxTitleCharacters = 60
     /// (Nightly SEC-C4) A planned task's limit: its plan card shows it whole.
     static let maxPlanTaskCharacters = 1_000
 
@@ -127,6 +129,7 @@ enum ProjectMCPTools {
                 + "person sees it in the threads panel and answers its permission questions; you can't. At most "
                 + "\(ProjectSpaces.maxThreadsForCoordinator) threads at once. Returns the thread's id. " + routing,
              ["agent": ["type": "string", "enum": agents, "description": "Which agent: \(agents.joined(separator: ", "))."],
+              "title": ["type": "string", "maxLength": maxTitleCharacters, "description": "A short name for the thread (default: from the task)."],
               "task": ["type": "string", "description": "What the thread should do (its first message)."],
               "workplace": ["type": "string", "enum": ["own_copy", "project_folder"],
                             "description": "own_copy (a copy of each git folder) or project_folder (right in the folders). Default: each folder's own setting."]],
@@ -278,9 +281,11 @@ enum ProjectMCPTools {
             return error("start_thread needs agent: one of \(AgentPaneAgentKind.allCases.map(\.rawValue).joined(separator: ", ")).")
         }
         let task = (arguments["task"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = AgentAttentionCaption.singleLine(arguments["title"] as? String ?? "", limit: maxTitleCharacters)
+        guard !hidesText(title) else { return error("The title has characters that don't show. Write it in plain text.") }
         let workplace = arguments["workplace"] as? String
         let ownCopy: Bool? = workplace == "project_folder" ? false : workplace == "own_copy" ? true : nil
-        switch await startThread(kind, task: task, in: space, ownCopy: ownCopy, byCoordinator: coordinator) {
+        switch await startThread(kind, title: title, task: task, in: space, ownCopy: ownCopy, byCoordinator: coordinator) {
         case .failure(let why): return error(why.text)
         case .success(let started):
             return text("Started thread \(started.id) with \(started.agent). It works in \(started.place); its task is its first message. "
@@ -297,7 +302,7 @@ enum ProjectMCPTools {
 
     /// Starts a thread of project `space` with `kind` (out of sight, in the coordinator's window or the window that
     /// shows the project): `start_thread`, or the person's Start on a plan card (`byCoordinator` nil).
-    static func startThread(_ kind: AgentPaneAgentKind, task: String, in space: UUID, ownCopy: Bool? = nil,
+    static func startThread(_ kind: AgentPaneAgentKind, title: String? = nil, task: String, in space: UUID, ownCopy: Bool? = nil,
                             byCoordinator coordinator: AgentPaneChat?, fromPlan: Bool = false,
                             owner given: AgentPaneController? = nil) async -> Result<Started, Refusal> {
         guard !task.isEmpty else { return .failure(Refusal(text: "A thread needs a task (its first message).")) }
@@ -335,6 +340,8 @@ enum ProjectMCPTools {
               let id = ProjectSpaces.threadID(of: thread) else {
             return .failure(Refusal(text: "Aere couldn't start another chat in that window (it holds \(AgentPaneController.maxChats) at most)."))
         }
+        // Before its chip is made (that waits for this turn of the main actor); no title: its first message names it.
+        if let title { thread.rename(title) }
         AgentPaneLog.notice("thread \(id) started (\(kind.rawValue), by \(coordinator == nil ? "the person" : "the coordinator"))")
         let where_ = place.mode == .ownCopy ? "its own copy of the project"
             : place.mode == .workbench ? "its own workbench, with an entry for each of the project's folders"
@@ -536,7 +543,10 @@ enum ProjectMCPTools {
             case .agent(let message): line = "\(thread.choice.displayName): " + quoted(message)
             case .activity(let activity): line = "(\(quoted(activity.summary)))"
             case .notice(let message, _): line = "Aere: " + quoted(message)
-            case .card: continue
+            case .card(let card):
+                // (Agent experience PR C) Its artifacts are part of what it did.
+                guard case .artifact(let artifact) = card.kind, artifact.artifact != nil, artifact.state != .refused else { continue }
+                line = "(" + String(ArtifactCards.noteLine(artifact).dropFirst(2)) + ")"
             }
             if line.count > maxEntryCharacters { line = String(line.prefix(maxEntryCharacters)) + " …(shortened)" }
             guard used + line.count <= maxReadCharacters else { break }

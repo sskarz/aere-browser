@@ -34,6 +34,15 @@ nonisolated enum ArtifactSkill {
     - Don't for: short answers (say them in chat), code changes (they go in the repo and its branches), secrets (never put a key or token in an artifact).
     - One artifact per thing. To change it later use update_artifact or edit_artifact, never a second copy.
 
+    ## The tools
+
+    - create_artifact saves version 1. Give content (the text) or path (a file, or a folder with index.html or doc.md, inside your working folder), never both; an image needs path. summary is one sentence on what it is.
+    - update_artifact replaces the content with a new version and keeps the old one in its history. Use it after the person asks for changes or sends comments. Only a title or summary: no new version.
+    - edit_artifact makes small changes without sending it all again. Each old_text must appear in the latest version exactly once, so include enough around it; all edits become one new version, or none do.
+    - list_artifacts and read_artifact show what there is, its files, versions and notes, and the errors a page gave.
+    - Limits: content 2 MB; a version 25 MB and 200 files; a file 20 MB (SVG 2 MB); 10 versions a minute. A refusal says what to change.
+    - Only the person deletes artifacts.
+
     ## Kinds
 
     - page: one HTML document. Put everything in it, or pass path with a folder holding index.html and relative assets.

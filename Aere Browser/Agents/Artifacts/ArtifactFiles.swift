@@ -25,6 +25,7 @@ nonisolated enum ArtifactKind: String, CaseIterable, Sendable, Codable {
 
 /// (Agent experience PR C) The limits; each refusal names the one it hit.
 nonisolated enum ArtifactLimits {
+    /// UTF-8 bytes (the tools' schema gives it as a character count, which is never more).
     static let contentCharacters = 2_000_000
     static let versionBytes = 25 * 1_024 * 1_024
     static let filesPerVersion = 200
@@ -88,7 +89,7 @@ nonisolated enum ArtifactFiles {
 
     /// The payload for `content` text of `kind`.
     static func payload(content: String, kind: ArtifactKind) throws -> ArtifactPayload {
-        guard content.count <= ArtifactLimits.contentCharacters else {
+        guard content.utf8.count <= ArtifactLimits.contentCharacters else {  // bytes, as the limit says: "é" is 2
             throw ArtifactRefusal("content is longer than the 2 MB limit; save it to a file and pass path instead.")
         }
         let data = Data(content.utf8)

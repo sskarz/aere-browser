@@ -51,8 +51,13 @@ enum ProjectSpaces {
         ProjectInbox.install()
         // (2026-12-14) Only the Release app updates skills in the real home by itself (never a Dev, /tmp or test build).
         if ProjectSkill.homeOverride != nil || AgentConnectPolicy.current.mayRepairAtLaunch {
-            Task.detached(priority: .utility) { ProjectSkill.migrateInstalled() }
+            Task.detached(priority: .utility) {
+                ProjectSkill.migrateInstalled()
+                ArtifactSkill.migrateInstalled()
+            }
         }
+        // (Agent experience PR C) What a thread said with update_status is its status line.
+        ProjectThreadsModel.statusText = { ThreadStatusLines.text(for: $0) }
         observers.append(NotificationCenter.default.addObserver(forName: AgentRunSlots.didChangeNotification, object: nil,
                                                                 queue: .main) { _ in
             MainActor.assumeIsolated { changed() }

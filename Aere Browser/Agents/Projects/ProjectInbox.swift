@@ -98,6 +98,24 @@ enum ProjectInbox {
         ProjectSpaces.changed()
     }
 
+    /// (Agent experience PR C) A thread's artifact: as `post`, but several changes to one artifact in a row stay one card.
+    static func postArtifact(_ card: ArtifactCard, in project: UUID) {
+        func isSame(_ earlier: AgentPaneCard) -> Bool {
+            guard case .artifact(let shown) = earlier.kind else { return false }
+            return shown.isFromThread && shown.artifact == card.artifact && shown.state == .updated && card.state == .updated
+        }
+        if let coordinator = liveCoordinator(in: project) {
+            if case .card(let last)? = coordinator.entries.last?.kind, isSame(last) {
+                return coordinator.updateCard(last.id) { $0.kind = .artifact(card) }
+            }
+        } else if var list = kept[project], let last = list.last, isSame(last) {
+            list[list.count - 1].kind = .artifact(card)
+            kept[project] = list
+            return saveSoon(project)
+        }
+        post(AgentPaneCard(kind: .artifact(card)), in: project)
+    }
+
     /// Cards kept for the project (tests, and the panel's count).
     static func keptCards(in project: UUID) -> [AgentPaneCard] { kept[project] ?? [] }
 
@@ -173,6 +191,27 @@ enum ProjectInbox {
         notes[project] = list
         saveSoon(project)
         scheduleDelivery(project, after: batchDelay)
+    }
+
+    /// (Agent experience PR C) A line about a thread's artifact ("- t3 made a4 · …"). It goes with the thread's next
+    /// report or end rather than starting a turn of the coordinator's by itself; a later change replaces the line.
+    static func tellCoordinator(artifact line: String, in project: UUID) {
+        var line = line
+        var list = notes[project] ?? []
+        func words(_ line: String) -> [Substring] { line.split(separator: " ", maxSplits: 4) }  // "-" "t3" "made" "a4" …
+        let new = words(line)
+        if new.count > 4, let at = list.firstIndex(where: {
+            let old = words($0)
+            return old.count > 4 && old[0] == new[0] && old[1] == new[1] && ["made", "updated"].contains(old[2]) && old[3] == new[3]
+        }) {
+            // Made and changed before the coordinator heard of it: "made", at its newest version.
+            if words(list[at])[2] == "made", let verb = line.range(of: " updated ") { line.replaceSubrange(verb, with: " made ") }
+            list.remove(at: at)
+        }
+        list.append(line)
+        if list.count > maxNotes { list = ["- (older updates left out: list_threads shows every thread)"] + list.suffix(maxNotes - 1) }
+        notes[project] = list
+        saveSoon(project)
     }
 
     /// Notes waiting for the project's coordinator (tests).

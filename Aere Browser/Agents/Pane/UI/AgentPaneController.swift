@@ -802,9 +802,11 @@ final class AgentPaneController {
         }
         chat.homeWindow = browser
         chat.profileID = browser?.currentSpace.profileID
+        let kind = choice.kind
+        // (Agent experience PR C) Every chat has the artifact tools, in a project or not: so does its agent their skill.
+        Task.detached(priority: .utility) { ArtifactSkill.install(for: kind) }
         if let project {
             // (PR 4) Every project chat has the project tools: the skill that explains them goes in its agent's skills.
-            let kind = choice.kind
             Task.detached(priority: .utility) { ProjectSkill.install(for: kind) }
             chat.projectSpaceID = project.spaceID
             chat.isCoordinator = project.isCoordinator
