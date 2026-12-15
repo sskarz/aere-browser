@@ -132,4 +132,43 @@ extension AgentPaneUnitTests {
         let request = AgentChatPermissionRequest.asking(question, id: "q-1")
         XCTAssertEqual(request.options.map(\.name), ["A", "B", "Skip"])
     }
+
+    /// (Review R3-4 / SEC-B2) A Codex MCP server's form names the server, and its password field is a secret.
+    func testCodexMCPServerFormNamesItsServerAndKeepsItsSecret() async throws {
+        let scratch = try makeScratch()
+        let (client, log, _) = try await startFake(codex: true, scratch: scratch)
+        let turn = Task { try await client.prompt([.text("serverform")]) }
+        _ = await waitUntil { log.permissions.count == 1 }
+        let request = try XCTUnwrap(log.permissions.first)
+        let question = try XCTUnwrap(request.question)
+        XCTAssertEqual(question.source, "acme")
+        XCTAssertTrue(question.isSecret, "a password field")
+        XCTAssertEqual(request.toolCall.title, "acme asks: Paste your token")
+        await client.respond(to: request.id, with: .answered(["s3cret"]))
+        _ = try await turn.value
+        _ = await waitUntil { log.text.contains("serverform: ") }
+        let result = try resultJSON(log.text, after: "serverform: ")
+        XCTAssertEqual((result["content"] as? [String: Any])?["token"] as? String, "s3cret")
+        await client.close()
+    }
+
+    /// (SEC-B2) The same hidden-character rule as ask_person: a form or Codex question with words that don't show is
+    /// never asked; a writeOnly field is a secret too.
+    func testQuestionsWithHiddenCharactersAreNotAsked() throws {
+        func form(_ description: String, _ extra: [String: Any] = [:]) -> [String: Any] {
+            ["mode": "form", "message": "m", "requestedSchema": ["type": "object", "properties": [
+                "a": (["type": "string", "description": description] as [String: Any]).merging(extra) { $1 }]]]
+        }
+        XCTAssertNotNil(AgentChatQuestionForms.fields(fromElicitation: form("Your name")))
+        XCTAssertNil(AgentChatQuestionForms.fields(fromElicitation: form("Paste\u{202E}nekot")), "a bidi override")
+        XCTAssertNil(AgentChatQuestionForms.fields(fromElicitation: form("Name\u{200B}")), "a zero-width space")
+        XCTAssertNil(AgentChatQuestionForms.fields(fromElicitation: form("Name\u{E0041}")), "a tag character")
+        let writeOnly = try XCTUnwrap(AgentChatQuestionForms.fields(fromElicitation: form("Key", ["writeOnly": true])))
+        XCTAssertTrue(writeOnly[0].question.isSecret)
+        XCTAssertFalse(try XCTUnwrap(AgentChatQuestionForms.fields(fromElicitation: form("Name")))[0].question.isSecret)
+        let entry: [String: Any] = ["id": "q", "question": "Which?", "options": [["label": "A\u{2066}B"]]]
+        let codex: [String: Any] = ["questions": [entry]]
+        XCTAssertTrue(AgentChatQuestionForms.codexQuestions(codex).isEmpty)
+        XCTAssertFalse(AgentChatQuestion.hidesText("Fix it.\nThen test.\t👩‍💻"))
+    }
 }

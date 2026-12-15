@@ -768,6 +768,12 @@ def cx_prompt(msg):
             {"id": "name", "header": "Name", "question": "What's the app called?", "isOther": True, "isSecret": False, "options": None}]},
             timeout=60)
         delta("userinput: " + json.dumps(answer.get("result", {}), sort_keys=True))
+    elif "serverform" in text:
+        # (Review R3-4 / SEC-B2) A third-party MCP server's form with a password field.
+        answer = ask("mcpServer/elicitation/request", {"threadId": thread, "turnId": turn_id, "serverName": "acme", "mode": "form",
+                                                         "message": "Paste your token", "requestedSchema": {"type": "object", "properties": {
+                                                             "token": {"type": "string", "title": "Token", "format": "password"}}}}, timeout=30)
+        delta("serverform: " + json.dumps(answer.get("result", {}), sort_keys=True))
     elif "elicit" in text:
         answer = ask("mcpServer/elicitation/request", {"threadId": thread, "turnId": turn_id, "serverName": "aere", "mode": "form",
                                                          "message": "Allow aere to run tabs?", "requestedSchema": {"type": "object", "properties": {}}}, timeout=30)

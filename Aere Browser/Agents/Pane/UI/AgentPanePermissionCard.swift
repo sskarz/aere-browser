@@ -92,7 +92,9 @@ final class AgentPanePermissionCard: ScribbleDrawnView {
     /// a field for the person's own words when the question takes them. Ids `aere.agentPane.question.choice.<n>`,
     /// `.skip`, `.send`, `.other`.
     private func setUpQuestion(_ question: AgentChatQuestion, agentName: String) {
-        var title = "\(agentName) asks: \(AgentAttentionCaption.singleLine(question.text, limit: 300))"
+        // (Review R3-4 / SEC-B2) An MCP server's form says it is the server asking, not the agent.
+        let asker = question.source.map { "\(AgentAttentionCaption.singleLine($0, limit: 60)) (a tool \(agentName) uses)" } ?? agentName
+        var title = "\(asker) asks: \(AgentAttentionCaption.singleLine(question.text, limit: 300))"
         if let position = question.position { title += " (\(position.index + 1) of \(position.count))" }
         ScribbleLabels.identify(self, "aere.agentPane.permissionCard", label: title)
         setAccessibilityValue(title)

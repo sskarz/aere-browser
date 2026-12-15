@@ -1308,7 +1308,8 @@ final class AgentPaneChat {
         if let question = request.question {
             let labels = question.labels(for: answer)
             kind = labels == nil ? "skipped" : "answer"
-            said = question.isSecret ? nil : labels?.joined(separator: ", ")
+            // (SEC-B2) Nor what was typed for an MCP server's form: it may be a token the server asked for.
+            said = question.isSecret || question.source != nil ? nil : labels?.joined(separator: ", ")
         }
         ProjectCoordinator.noteAnswer(self, requestID: request.id, optionKind: kind, said: said)
         onChange?(.permission)

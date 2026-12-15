@@ -120,7 +120,9 @@ final class AgentPaneCardRow: AgentPaneRowView {
             // (Decision cards) The thread's own question: one press answers it when one choice does.
             isNeedsYou = answer == nil
             heading.stringValue = answer == nil ? "NEEDS YOU · \(thread)" : "\(answer!.uppercased()) · \(thread)"
-            var text = question.header.map { "\($0): " } ?? ""
+            // (Review R3-4 / SEC-B2) An MCP server's form says it is the server asking, not the thread's agent.
+            var text = question.source.map { "\(AgentAttentionCaption.singleLine($0, limit: 60)) (an MCP server) asks: " } ?? ""
+            text += question.header.map { "\($0): " } ?? ""
             text += question.text
             if let position = question.position { text += " (\(position.index + 1) of \(position.count))" }
             if question.multiSelect { text += "\nPick any of: " + question.options.map(\.label).joined(separator: ", ") }
