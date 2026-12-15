@@ -369,7 +369,8 @@ parent path · git / plain folder, the mode menu, ×), the note about scratch fo
 you used last. Threads can use any agent."), Cancel and Create project. Only the name is required.
 
 The ··· menu: Rename and change icon…, Folders… (both open the same sheet, editing), Change coordinator agent…,
-Show threads that finished, Mute this project, Archive project.
+Show threads that finished, Mute this project, Archive project. (Agent experience PR A replaced it with Rename…, Change
+Icon…, Folders…, Mute Notifications and Archive: see `agent-experience-page.md`.)
 
 ### Several folders
 
@@ -478,7 +479,8 @@ Supersedes `project-lead.md`.
   with the notice "…carries on in a new session, starting from a summary." The agent then gets a summary of the chat
   so far as its first message, sent from "Aere · a summary of this chat so far" and at most 5,000 characters. A saved
   chat with no session id at all carries on from the summary too.
-- **Changing the coordinator agent** (the project menu's "Change coordinator agent…"): a coordinator that has been
+- **Changing the coordinator agent** (the project menu's "Change coordinator agent…"; since Agent experience PR A, the
+  composer's agent chip): a coordinator that has been
   talked to carries on with the other agent from a summary, as Switch agent does. A chat that hasn't been talked to
   just restarts. When the coordinator isn't running, the change applies the next time the project opens.
 - **Lead → Coordinator migration.** No stored setting or database column ever held "Lead": the project's coordinator
@@ -536,7 +538,8 @@ Cards are entries that the person sees; none of them is sent to the agent.
     rule answered.
     The coordinator's own questions are always asked.
   - These standing answers are listed, and can be taken back, under the project menu's "Things threads may do
-    without asking…" (`aere.menu.project.allowed`).
+    without asking…" (`aere.menu.project.allowed`); since Agent experience PR A, in the page's Context tab
+    (`aere.context.allowed`).
 - **Plan**: from `propose_threads`. One row per proposed thread, each with Start, plus Start all. Nothing starts until
   the person presses one. A started row shows its thread label.
 
@@ -549,7 +552,8 @@ Cards are entries that the person sees; none of them is sent to the agent.
 
 - **How the coordinator works**: "Starts threads" (the default) or "Plans first". Under Plans first, `start_thread` is
   removed from the coordinator's tools, and a call to it is refused with a pointer to `propose_threads`. Nothing else
-  changes: Aere injects no prompt and sets no flag.
+  changes: Aere injects no prompt and sets no flag. (Removed in Agent experience PR A: the coordinator always has both
+  tools and proposes when the person asked to pick.)
 - **Guardrails on agents messaging each other:**
   - At most 3 messages a minute from one sender.
   - An exact repeat is dropped.
@@ -574,7 +578,7 @@ own skills folder (Copilot: `~/.copilot/skills/aere-projects`).
 - Surviving a simulated relaunch, both reopened and from a summary.
 - The panel's groups, search, and the ink ring (plays once; the Reduce Motion path).
 - Permission answers clearing everywhere, with only the person able to answer, and the standing answers.
-- The plan card's Start and Start all; Plans first removing `start_thread`.
+- The plan card's Start and Start all (Plans first was removed in Agent experience PR A).
 - The rate limit, the duplicate drop, the 6-exchange stop, and queued messages.
 - (PR 97 review) No hidden text (the prompt equals the bubble), allow-once with an Aere-only exact-command rule and
   its revoke, which kinds may be allowed, kind rules refused outside the project or after an agent's message, and the
