@@ -6,6 +6,17 @@
 	<string>$(AERE_FLAVOR)</string>
 	<key>AereBundleSuffix</key>
 	<string>$(AERE_BUNDLE_SUFFIX)</string>
+	<key>ASWebAuthenticationSessionWebBrowserSupportCapabilities</key>
+	<dict>
+		<key>IsSupported</key>
+		<true/>
+		<key>EphemeralBrowserSessionIsSupported</key>
+		<true/>
+		<key>AdditionalHeaderFieldsAreSupported</key>
+		<true/>
+		<key>CallbackURLMatchingIsSupported</key>
+		<true/>
+	</dict>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>

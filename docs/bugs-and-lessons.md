@@ -5387,3 +5387,52 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
   - Lesson: a test that starts a real `NSDraggingSession` in the test host waits for a mouse-up forever (it hung a run for 25 min), so test the dragging item instead.
 - **Verification:** `LibraryE2ETests/testRestoreIntoAnotherSpaceSelectsItAndHistoryFollowsTabsPutAwayWhileOpen`, `testARunningDownloadIsNotClickableAndWearsItsProgress` (a finished row is clicked while another download runs; it stays the same view), `testPlusCardArchivedTabsOpensHistoryOnTabsPutAwayAndIncognitoListsDownloadsOnly` (the private window's dot clears).
 
+## Sign-in Slip (2026-12-14)
+
+### 2200. An app's extra sign-in headers went on to the redirect target (2026-12-14)
+- **Area:** WebKit / networking
+- **Symptom:** `AppSignInE2ETests/testExtraHeadersOnTheFirstRequestOnly`: a header the app asked for on the first request (`additionalHeaderFields`) also reached the page the sign-in page redirected to. Apple's header says they "should _only_ apply to the initial page".
+- **Root Cause:** A `URLRequest`'s own headers are copied to its server redirect by the network layer. The redirect's `WKNavigationAction.request` doesn't show them (`value(forHTTPHeaderField:)` is nil there), so checking the action's request for them found nothing.
+- **Files / Symbols:** `Engine/WebKitTab.swift` (`firstLoadHeaderNames`, `decidePolicyFor`, `didReceiveServerRedirectForProvisionalNavigation`).
+- **Fix / Mitigation:** The first main-frame redirect of a load made with extra headers is cancelled and loaded again as a plain GET without them (in the policy callback, or in the redirect callback when WebKit didn't ask). The watch must survive the first policy decision, which is the headed request itself (the first version cleared it there, so it never fired; caught in review); a commit or a failure ends it. Lesson: don't judge what a redirect sends by its navigation action's request, and remember a load's own request gets a policy decision too.
+- **Verification:** `AppSignInE2ETests/testExtraHeadersOnTheFirstRequestOnly` (the fixture server's log of both requests, the redirect going to the other origin).
+
+### 2201. The system's https sign-in callback also matches http, any port and any case (2026-12-14, finding)
+- **Area:** AuthenticationServices
+- **Symptom / Root Cause:** Measured on macOS 27.2: `ASWebAuthenticationSession.Callback.https(host: "example.com", path: "/cb").matchesURL` is true for `http://example.com/cb`, `https://EXAMPLE.com/CB`, `/cb/`, `:8443`, a query or a fragment, and false for `/cb2`, a subdomain or `example.com.evil.com`. A custom-scheme callback matches its scheme without case.
+- **Files / Symbols:** `Features/AppSignIn/AppSignInRequest.swift` (`AppSignInCallback.system` asks the system's own matcher; Aere doesn't re-implement it).
+- **Fix / Mitigation:** None needed: taking an http navigation to the callback away from the page (instead of loading it) is the safe side. The E2E tests use the real `Callback.https` against the http fixture server because of this.
+- **Verification:** `AppSignInUnitTests/testHTTPSCallbackMatchesHostAndPath`.
+
+### 2202. `View()` on an NSView subclass with `init(isPopup: Bool = false)` crashed (2026-12-14)
+- **Area:** Swift / AppKit
+- **Symptom:** Every first `AppSignInE2ETests` run crashed in `AppSignInRootView.init(frame:)` (`fatalError`).
+- **Root Cause:** `AppSignInRootView()` doesn't pick the designated `init(isPopup:)` with its default argument: it resolves to `NSObject`'s inherited `init()`, which AppKit sends to `init(frame:)`.
+- **Files / Symbols:** `Features/AppSignIn/AppSignInWindowController.swift` (`AppSignInRootView`).
+- **Fix / Mitigation:** No default argument; both callers say `isPopup:`. Lesson: on an NSView subclass, a designated init with only defaulted parameters is shadowed by `init()`.
+- **Verification:** `AppSignInE2ETests` (all six).
+
+
+### 2203. The header filter let "\r\n" through (2026-12-14)
+- **Area:** Swift strings
+- **Symptom:** `AppSignInUnitTests/testExtraHeadersNeverOverwriteTheBrowsersOwn`: a header value `"a\r\nInjected: yes"` passed `AppSignInHeaders.allowed`.
+- **Root Cause:** `value.contains("\r")` compares Characters, and `"\r\n"` is a single Character (one grapheme cluster), so neither `"\r"` nor `"\n"` is found in it.
+- **Files / Symbols:** `Features/AppSignIn/AppSignInRequest.swift` (`AppSignInHeaders.allowed`).
+- **Fix / Mitigation:** The value is checked scalar by scalar for control characters (tab allowed). Lesson: test for line breaks on `unicodeScalars`, never with `String.contains`.
+- **Verification:** the same unit test.
+
+### 2204. Esc closed the sign-in window (2026-12-14, review)
+- **Area:** AppKit
+- **Symptom:** Esc in a Sign-in Slip (to close a site's menu or an autofill list) would end the sign-in with "cancelled". After the review removed the slip's own Esc handling, `testCancelCloseSystemCancelAndSeveralAtOnce` still saw Esc close it.
+- **Root Cause:** `NSPanel` itself answers `cancelOperation:` by closing the panel, so a page that doesn't handle Esc lets it reach the panel, which closes.
+- **Files / Symbols:** `Features/AppSignIn/AppSignInWindowController.swift` (`AppSignInPanel.cancelOperation`).
+- **Fix / Mitigation:** The panel's `cancelOperation` does nothing. Lesson: an `NSPanel` that must not close on Esc overrides `cancelOperation`.
+- **Verification:** the "closing the window, ⌘W; Esc is the page's" part of that test.
+
+### 2205. A sign-in that arrives during launch opened under the launch's windows (2026-12-14, play-test)
+- **Area:** AppKit / launch
+- **Symptom:** In the play-test, the Sign-in Slip opened under the restored browser window. Its page was blank in a window screenshot because WebKit doesn't paint a covered page. The E2E tests passed because they read the page, not the screen.
+- **Root Cause:** `launch()` presented waiting slips right after the store opened, then restored windows, opened launch links or showed onboarding on top. Only a sign-in launch with no links (windows held) was safe.
+- **Files / Symbols:** `Aere_BrowserApp.swift` (`launch()`), `Features/AppSignIn/AppSignInCenter.swift` (`workspaceDidOpen`).
+- **Fix / Mitigation:** Waiting slips open in a `defer` at the end of the launch, on top of whatever it opened. Lesson: check new windows in the play-test with screenshots, not only through the DOM.
+- **Verification:** play-test with `--app-sign-in-with-windows` (slip opens over the restored window).
