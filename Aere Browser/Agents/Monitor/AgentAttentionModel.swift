@@ -132,6 +132,16 @@ final class AgentAttentionModel {
         if inflight[id] == nil { scheduleIdleDone(id) }
     }
 
+    /// (2026-12-14) An Agent pane chat's turn ended: its session (and a command-line session its agent used) no longer
+    /// reads "Reading the page" in the monitor until the idle timer runs out; it is done now, when no call is in flight.
+    func turnEnded(_ session: AgentSessionID) {
+        guard (inflight[session] ?? 0) == 0, let entry = center.entry(for: session), case .working = entry.state else { return }
+        idles.removeValue(forKey: session)?.cancel()
+        set(session, .done)
+        scheduleRemoval(session, after: Self.doneRemovalDelay)
+        AgentSessionManager.shared.sessions[session]?.setIdle(true)
+    }
+
     // MARK: Needs the user
 
     /// Something waits for the user. Returns a token for `clear`.

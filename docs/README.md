@@ -49,7 +49,8 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [Capture](features/m14-capture.md) ·
 [Library](features/m14-library.md) ·
 [onboarding and import](features/onboarding.md) ·
-[importers on real data](features/importers-real-data.md)
+[importers on real data](features/importers-real-data.md) ·
+[Sign-in Slip: other apps' sign-ins](features/sign-in-slip-2026-12-14.md)
 
 **Ad blocking, media, extensions**
 [2026-12-08 round](features/adblock-miniplayer-extensions.md) ·

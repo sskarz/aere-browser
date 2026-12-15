@@ -550,6 +550,18 @@ Cards are entries that the person sees; none of them is sent to the agent.
 - **How the coordinator works**: "Starts threads" (the default) or "Plans first". Under Plans first, `start_thread` is
   removed from the coordinator's tools, and a call to it is refused with a pointer to `propose_threads`. Nothing else
   changes: Aere injects no prompt and sets no flag.
+- **The role, in the MCP server's `instructions`** (2026-12-14). Over a project chat's own connection, `initialize`
+  answers the browser instructions followed by one fixed paragraph for the chat's role
+  (`ProjectMCPTools.coordinatorRole` / `threadRole`, from `AgentMCPServer.instructions(for:)`). The coordinator's says
+  it coordinates the project, and that a request with independent parts (several sites, stores, places, sources, files
+  or questions) gets one thread per part, all started in the same turn, with the reports combined for the person; one
+  short step, or steps that depend on each other, it does itself; it proposes threads only when the person asks to decide first. The text names no coordinator mode. A thread's says to do its piece and
+  `report`. It is part of Aere's MCP answer, like the tool descriptions: no prompt is sent, and nothing the person or
+  a page wrote is in it. Outside a project the instructions are unchanged. `start_thread` and `propose_threads` say
+  when to use them in the same words, and the skill has a "Split the work" rule (it used to say "start few threads")
+  and a description that matches any request in a project chat. Why: an Antigravity coordinator asked to find game
+  nights across many stores searched them all itself; nothing it was given said it was a coordinator or when to
+  split, and the skill's description didn't match a search request, so it never loaded.
 - **Guardrails on agents messaging each other:**
   - At most 3 messages a minute from one sender.
   - An exact repeat is dropped.
