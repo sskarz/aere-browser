@@ -12,7 +12,7 @@
 //  - `ProjectChatStore`: the coordinator's and every thread's transcript and session, kept on disk, so both survive a
 //    quit (reopened with the agent's own session/load or Codex resume; otherwise the history shows and the agent
 //    starts again with a summary as its first message);
-//  - `ProjectCoordinator`: how the coordinator works ("Starts threads" / "Plans first"), the things threads may do
+//  - `ProjectCoordinator`: the things threads may do
 //    without asking (per project and tool kind), permission cards kept in step with the threads' questions, and the
 //    summaries;
 //  - `ProjectMessageGuard`: limits on agents messaging each other.
@@ -271,35 +271,18 @@ enum ProjectChatStore {
 
 @MainActor
 enum ProjectCoordinator {
-    static let modeKey = "aere.projects.coordinatorMode"
     static let allowedKey = "aere.projects.allowedWithoutAsking"
 
-    // MARK: How the coordinator works
-
-    /// "Plans first": the coordinator proposes threads (a plan card) and the person starts them; it has no start_thread.
-    static func plansFirst(_ projectID: UUID) -> Bool {
-        (AereSettings.shared.defaults.dictionary(forKey: modeKey)?[projectID.uuidString] as? String) == "plans"
-    }
-
-    static func setPlansFirst(_ projectID: UUID, _ on: Bool) {
-        var all = AereSettings.shared.defaults.dictionary(forKey: modeKey) ?? [:]
-        all[projectID.uuidString] = on ? "plans" : nil
-        AereSettings.shared.defaults.set(all, forKey: modeKey)
-        ProjectSpaces.changed()
-    }
-
-    static func modeName(plansFirst: Bool) -> String { plansFirst ? "Plans first" : "Starts threads" }
-
-    /// A deleted project's settings: its mode and its "without asking" rules.
+    /// A deleted project's settings: its "without asking" rules.
     static func forget(_ projectID: UUID) {
-        for key in [modeKey, allowedKey] {
+        for key in [allowedKey] {
             guard var all = AereSettings.shared.defaults.dictionary(forKey: key), all[projectID.uuidString] != nil else { continue }
             all[projectID.uuidString] = nil
             AereSettings.shared.defaults.set(all, forKey: key)
         }
     }
 
-    // MARK: Things threads may do without asking
+    // MARK: Allowed without asking (the Context tab)
 
     /// What threads of `projectID` may do without asking (the person picked "Always allow in this project"): rules,
     /// each a low-risk tool kind (`read`, `search`, `edit`) or one exact command (`execute:<command>`). Kept by Aere
@@ -402,7 +385,7 @@ enum ProjectCoordinator {
 
     /// The option a thread's question is answered with on its own, when the person said threads may do that without
     /// asking. (Review) Always the agent's allow-once option, so Aere stays the one gate and taking it back (in
-    /// "Things threads may do without asking…") works at once. Nil: the person is asked. Never for the coordinator's
+    /// the Context tab's "Allowed without asking") works at once. Nil: the person is asked. Never for the coordinator's
     /// own questions (those are always asked).
     static func standingAnswer(for request: AgentChatPermissionRequest, in chat: AgentPaneChat) -> String? {
         guard let project = chat.projectSpaceID, !chat.isCoordinator, let rule = rule(for: request),
@@ -740,7 +723,7 @@ enum ProjectCoordinator {
         permissionCards = [:]
         answers = [:]
         pendingSaves = []
-        for key in [modeKey, allowedKey] { AereSettings.shared.defaults.removeObject(forKey: key) }
+        AereSettings.shared.defaults.removeObject(forKey: allowedKey)
         ProjectMessageGuard.resetForTests()
     }
 }
