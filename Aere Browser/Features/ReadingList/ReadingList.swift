@@ -3,15 +3,14 @@
 //  Aere Browser
 //
 //  (2026-12-10 round 2) Safari's Reading List in Aere: "Add to Reading List" keeps a page to read later, with an
-//  excerpt and a saved copy for offline reading; the Library's "Reading List" section lists, searches, opens, marks
-//  read / unread and deletes them.
+//  excerpt and a saved copy for offline reading. (2026-12-14: the Library drawer no longer lists the Reading List.)
 //
 //  Entry points:
 //    • the page's right-click menu, "Add to Reading List" (`aere.menu.addToReadingList`), added by chaining
 //      `WebKitTab.pageMenuDecorator` (`ReadingListFeature.install()`);
 //    • `ReadingList.perform(in:)` for the Command Bar and menus (the Peek page when a Peek is open, else the focused
 //      tab), `ReadingList.add(tabID:in:)` for a sidebar row's menu;
-//    • the Library (`LibraryCommands.swift`): `open`, `setRead`, `delete`.
+//    • `open`, `setRead`, `delete` (once called by the Library's Reading List section; tests still use them).
 //
 //  What an add keeps (per profile, `reading_list`, schema v25): the page's address (http(s) only; user name and
 //  password removed; fragment and query kept as the page shows them), a one-line title, the first ~200 characters of

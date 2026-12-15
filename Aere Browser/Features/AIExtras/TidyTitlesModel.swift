@@ -53,10 +53,7 @@ final class TabTitleCenter {
     private(set) var filesWritten = 0
     private(set) var staleDiscards = 0
     private(set) var rejectedAnswers = 0
-    private(set) var acceptedAnswers = 0
-    private(set) var modelCalls = 0
     private(set) var automaticRuleApplications = 0
-    private(set) var automaticModelRuns = 0
     private(set) var automaticModelSkips = 0
     /// How long the automatic mode waits for titles to settle before asking the model.
     var automaticDebounce: TimeInterval = 1.0
@@ -259,7 +256,6 @@ final class TabTitleCenter {
                                     prompt: AIPrompt(TabTitlePrompt.trusted,
                                                      untrusted: [AIUntrustedBlock(label: "tabs", text: lines.joined(separator: "\n"))]),
                                     priority: priority, kind: kind, isIncognito: isIncognito, deadline: deadline)
-            modelCalls += 1
             let content: GeneratedContent
             do {
                 content = try await service.generate(request, schema: schema)
@@ -280,7 +276,6 @@ final class TabTitleCenter {
                     rejectedAnswers += 1
                     continue
                 }
-                acceptedAnswers += 1
                 apply(job, title)
             }
         }
@@ -382,7 +377,6 @@ final class TabTitleCenter {
             automaticModelSkips += 1
             return
         }
-        automaticModelRuns += 1
         _ = await runModel(jobs: jobs, feature: .tidyTitlesAutomatic, kind: .automatic, priority: .automatic,
                            deadline: Date().addingTimeInterval(60)) { job, title in
             self.applyModelAnswer(job, title: title)

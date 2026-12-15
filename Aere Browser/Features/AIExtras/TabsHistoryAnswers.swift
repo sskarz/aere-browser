@@ -138,7 +138,6 @@ final class TabsHistoryAnswerEngine {
 
     /// Counters for tests.
     private(set) var runCount = 0
-    private(set) var tabsConsidered = 0
 
     init(isIncognito: Bool, store: AereStore?, entries: @escaping () -> [CommandBarSuggestion.Entry],
          currentSpaceName: @escaping () -> String, profileID: @escaping () -> UUID,
@@ -181,7 +180,6 @@ final class TabsHistoryAnswerEngine {
         if !parsed.content.isEmpty, embedder.status == .ready {
             let all = entries()
             let space = currentSpaceName()
-            tabsConsidered = all.count
             let items = all.map { (id: $0.id, text: HistoryIndexText.titleText(title: $0.title, url: $0.url ?? URL(string: "about:blank")!)) }
             let query = parsed.content
             let cache = self.cache
