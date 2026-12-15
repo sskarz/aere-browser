@@ -34,10 +34,8 @@ final class WorkspaceRunner {
         var profilesRemoved: Set<UUID> = []
         var profilesAdded = 0
         var titlesMayFollow = false
-        /// The window in front may select something else (`anyWindow`: so may the others). Otherwise a window's selection
-        /// only moves when what it showed is gone.
-        var selectionMoves = false
-        var anyWindowMoves = false
+        /// The window that may select something else. The others' selection only moves when what they showed is gone.
+        var mover: FakeWindow?
         /// More that must hold, with the state after.
         var then: ((WorkspaceState) throws -> Void)?
     }
@@ -88,6 +86,8 @@ final class WorkspaceRunner {
     private var deletedFolders: [(folder: DeletedFolder, step: Int)] = []
     private var tidied: (record: TidyUndoRecord, order: [WorkspaceState.Container: [UUID]], step: Int)?
     private var stepCount = 0
+    /// What the windows selected in this step.
+    private var newlySelected: Set<UUID> = []
 
     private var names: [UUID: String] = [:]
     private var counts: [String: Int] = [:]
@@ -143,8 +143,13 @@ final class WorkspaceRunner {
         guard let expected = try await perform(action, before) else { return }
         engine.finishLoads()
         let after = WorkspaceState(workspace)
+        newlySelected = Set(windows.compactMap { window in
+            shown.contains { $0.window === window && $0.selected == window.selectedItemID } ? nil : window.selectedItemID
+        })
+        // (Selecting again what is selected counts too.)
+        if let again = expected.mover?.selectedItemID { newlySelected.insert(again) }
         try check(expected, before, after)
-        try checkWindows(expected, shown)
+        try checkWindows(expected, after, shown)
         for id in shownLoaded where shownIDs.contains(id) && !expected.aimed.contains(id) {
             try require(workspace.items[id]?.tab?.isLoaded == true, "a tab on screen is never put to sleep", name(id))
         }
@@ -152,17 +157,25 @@ final class WorkspaceRunner {
         try await checkArchive()
     }
 
+    /// The row can be selected and is in the sidebar of the window's Space (worked out here, not asked of `WindowTabs`).
+    private func isInSidebar(_ id: UUID, of window: FakeWindow, _ state: WorkspaceState) -> Bool {
+        guard let item = state.items[id], item.kind != .folder, let space = state.spaces.first(where: { $0.id == window.currentSpaceID }) else { return false }
+        return item.section == .favorite ? item.profileID == space.profileID : item.spaceID == space.id
+    }
+
     /// No window shows something else because of what happened in another, or of something it wasn't showing.
-    private func checkWindows(_ expected: Expected, _ before: [(window: FakeWindow, spaceID: UUID, selected: UUID?)]) throws {
+    private func checkWindows(_ expected: Expected, _ after: WorkspaceState, _ before: [(window: FakeWindow, spaceID: UUID, selected: UUID?)]) throws {
         for (window, spaceID, selected) in before where windows.contains(where: { $0 === window }) {
             if selected != nil, window.selectedItemID == nil, let space = workspace.space(window.currentSpaceID) {
                 try require(workspace.todayItems(in: space).isEmpty, "a window that loses its selection shows another tab of Today", space.name)
             }
-            let mayMove = expected.anyWindowMoves || (expected.selectionMoves && window === self.window)
-            guard !mayMove, workspace.space(spaceID) != nil else { continue }
+            guard window !== expected.mover, workspace.space(spaceID) != nil else { continue }
             try require(window.currentSpaceID == spaceID, "a window stays on its Space")
-            guard let selected else { continue }
-            if window.tabs.canShow(selected) {
+            guard let selected else {
+                try require(window.selectedItemID == nil, "an empty window stays empty until something is opened in it")
+                continue
+            }
+            if isInSidebar(selected, of: window, after) {
                 try require(window.selectedItemID == selected, "a window keeps its selection while it is there",
                             "\(name(selected)) became \(window.selectedItemID.map(name) ?? "nothing")")
             }
@@ -202,7 +215,7 @@ final class WorkspaceRunner {
                 // A tab's title follows its page: at a quit, or when a pane wakes with its neighbour.
                 if expected.titlesMayFollow || shownIDs.contains(id) { new.title = ""; old.title = "" }
                 // Selecting what is in a closed Today folder opens the folder.
-                if new.isExpanded, windows.contains(where: { $0.selectedItemID.flatMap { after.items[$0] }?.parentID == id }) { old.isExpanded = true }
+                if new.isExpanded, newlySelected.contains(where: { after.items[$0]?.parentID == id }) { old.isExpanded = true }
                 try require(new == old, "no action changes something it wasn't aimed at", "\(name(id)): \(old) became \(new)")
             }
         }
@@ -262,7 +275,7 @@ final class WorkspaceRunner {
                 throw BrokenRule(rule: "a window's Space exists", detail: "")
             }
             guard let id = window.selectedItemID else { continue }
-            try require(window.tabs.canShow(id), "what a window shows is in its sidebar", "\(name(id)) in \(space.name)")
+            try require(isInSidebar(id, of: window, state), "what a window shows is in its sidebar", "\(name(id)) in \(space.name)")
             for pane in window.displayedItemIDs where workspace.items[pane]?.kind == .tab {
                 try require(workspace.items[pane]?.tab?.isLoaded == true, "a tab on screen is loaded", name(pane))
             }
@@ -463,29 +476,37 @@ final class WorkspaceRunner {
 
         case .popup:
             guard !isFull, let item = pickRow(a, where: { $0.tab?.isLoaded == true }), let tab = item.tab as? FakeTab else { return nil }
+            // It comes to the front in the window that shows its opener, else the first whose sidebar has the opener.
+            let showing = windows.first(where: { $0.selectedItemID == item.id })
+                ?? windows.first(where: { isInSidebar(item.id, of: $0, before) })
             let popup = engine.makePopup(of: tab, url: newPage())
             workspace.tab(tab, didOpen: popup, inBackground: b % 2 == 0)
             note("\(place(item.id)) opens \(name(popup.id))\(b % 2 == 0 ? " behind" : "")")
             expected.added = 1...1
-            expected.anyWindowMoves = b % 2 != 0
+            if b % 2 != 0, let showing {
+                expected.mover = showing
+                expected.then = { [unowned self] after in
+                    try self.require(!self.isInSidebar(popup.id, of: showing, after) || showing.selectedItemID == popup.id,
+                                     "a page a tab opens comes to the front", self.name(popup.id))
+                }
+            }
 
         case .pageCloses:
             guard let item = pickRow(a, where: { $0.tab?.isLoaded == true }), let tab = item.tab else { return nil }
             note("the page of \(place(item.id)) closes itself")
             // The first window that shows it closes it, as ⌘W there would.
-            if let showing = windows.first(where: { $0.selectedItemID == item.id }) {
-                noteClosed(item, before, in: showing)
-            }
+            let showing = windows.first(where: { $0.selectedItemID == item.id })
+            if let showing { noteClosed(item, before, in: showing) }
             workspace.tabDidRequestClose(tab)
             expected = closing(item.id, before)
-            expected.anyWindowMoves = true
+            expected.mover = showing
 
         case .select:
             guard let item = pickRow(a, where: { $0.isSelectable }) else { return nil }
             note("select \(place(item.id))")
             window.select(item.id)
             let id = item.id, spaceID = space.id
-            expected.selectionMoves = true
+            expected.mover = window
             expected.then = { [unowned self] after in
                 try self.require(self.window.selectedItemID == id, "what is clicked is selected", self.name(id))
                 if item.section == .today, let folderID = item.parentID {
@@ -504,7 +525,7 @@ final class WorkspaceRunner {
             return close(item.id, before)
 
         case .reopen:
-            guard !isFull, !window.closed.isEmpty else { return nil }
+            guard !isFull else { return nil }
             return try await reopen(before)
 
         // MARK: The sidebar
@@ -656,7 +677,7 @@ final class WorkspaceRunner {
                 // What is added to the Split View on screen becomes the focused pane.
                 if wasShown {
                     window.select(item.id)
-                    expected.selectionMoves = true
+                    expected.mover = window
                 }
                 expected.splitAimed = [anchor.id, item.id]
                 let replacing = action.kind == .replacePane, anchorID = anchor.id, itemID = item.id
@@ -674,7 +695,7 @@ final class WorkspaceRunner {
             window.tabs.leaveSplitBeforeClosing(id)
             expected = close(item.id, before)
             expected.splitAimed = [id]
-            expected.selectionMoves = wasSelected
+            expected.mover = wasSelected ? window : nil
             let then = expected.then
             expected.then = { [unowned self] after in
                 try then?(after)
@@ -718,10 +739,10 @@ final class WorkspaceRunner {
             note("switch to \(target.name)")
             let remembered = target.selectedItemID
             window.switchToSpace(target.id)
-            expected.selectionMoves = true
-            expected.then = { [unowned self] _ in
+            expected.mover = window
+            expected.then = { [unowned self] after in
                 try self.require(self.window.currentSpaceID == target.id, "the Space that was clicked is in front")
-                if let remembered, self.window.tabs.canShow(remembered) {
+                if let remembered, self.isInSidebar(remembered, of: self.window, after) {
                     try self.require(self.window.selectedItemID == remembered, "a Space comes back with what was selected in it",
                                      self.name(remembered))
                 }
@@ -959,7 +980,7 @@ final class WorkspaceRunner {
             window.select(id)
             expected.aimed = [id]
             expected.sections = [id: section]
-            expected.selectionMoves = true
+            expected.mover = window
             let spaceID = space.id
             expected.then = { [unowned self] after in
                 try self.require(after.items[id]?.spaceID == spaceID && self.window.selectedItemID == id,
@@ -971,7 +992,6 @@ final class WorkspaceRunner {
         case .quitAndReopen, .forceQuitAndReopen:
             try await reopenApp(forced: action.kind == .forceQuitAndReopen, before)
             expected.titlesMayFollow = true
-            expected.anyWindowMoves = true
         }
         return expected
     }
@@ -1018,14 +1038,18 @@ final class WorkspaceRunner {
         if plantedBug == .closeSelectsTheLastTab, wasSelected, let last = workspace.todayItems(in: space).last { window.select(last.id) }
         var expected = closing(id, before)
         guard wasSelected else { return expected }
-        expected.selectionMoves = true
+        expected.mover = window
         let then = expected.then
         expected.then = { [unowned self] after in
             try then?(after)
-            guard let index = today.firstIndex(of: id), let now = self.window.selectedItemID else { return }
+            guard let now = self.window.selectedItemID else { return }
             var near = panes
             if let opener { near.insert(opener) }
-            for other in [index - 1, index + 1] where today.indices.contains(other) { near.insert(today[other]) }
+            if let index = today.firstIndex(of: id) {
+                for other in [index - 1, index + 1] where today.indices.contains(other) { near.insert(today[other]) }
+            } else if let first = today.first {
+                near.insert(first)  // a pinned tab or a favorite has no neighbours in Today
+            }
             try self.require(near.contains(now), "closing a tab selects its opener, a pane beside it or a neighbour",
                              "\(self.name(now)) after closing \(self.name(id))")
         }
@@ -1059,7 +1083,7 @@ final class WorkspaceRunner {
             case .tab: true
             case .folder(let deleted, _): canRestore(deleted, before)
             case .archived(let id): before.items[id] == nil && archive[id]?.profileID == space.profileID
-            case .pinned(let id, let kind): before.items[id]?.kind == kind && window.tabs.canShow(id)
+            case .pinned(let id, let kind): before.items[id]?.kind == kind && isInSidebar(id, of: window, before)
             }
             if comesBack { found = next }
         }
@@ -1074,7 +1098,7 @@ final class WorkspaceRunner {
         case .tab(let url, let spot, let history):
             note("reopen the closed tab of \(url.absoluteString)")
             expected.added = 1...2
-            expected.selectionMoves = true
+            expected.mover = window
             expected.then = { [unowned self] after in
                 let added = Set(after.items.keys).subtracting(before.items.keys)
                 guard let id = window.selectedItemID, added.contains(id) else {
@@ -1097,13 +1121,13 @@ final class WorkspaceRunner {
             note("reopen the closed \(name(id))")
             archive[id] = nil
             expected.added = 1...1
-            expected.selectionMoves = true
+            expected.mover = window
             expected.then = { [unowned self] after in
                 try self.require(after.items[id] != nil && window.selectedItemID == id, "a reopened note or sketchbook is back and selected", self.name(id))
             }
         case .pinned(let id, _):
             note("reopen the pinned \(place(id))")
-            expected.selectionMoves = true
+            expected.mover = window
             expected.then = { [unowned self] _ in
                 try self.require(window.selectedItemID == id, "a reopened pinned note or sketchbook is selected", self.name(id))
             }
@@ -1111,11 +1135,13 @@ final class WorkspaceRunner {
         return expected
     }
 
-    /// The profile a closed thing belongs to now: a folder goes with its Space, the rest stays where it was closed.
+    /// The profile a closed thing belongs to now: a folder goes with its Space, a pinned note or Sketchbook is wherever its row
+    /// is, the rest stays where it was closed.
     private func profile(of closed: Closed) -> UUID {
         if case .folder(let deleted, _) = closed.what, let spaceID = deleted.rows[0].record.spaceID, let space = workspace.space(spaceID) {
             return space.profileID
         }
+        if case .pinned(let id, _) = closed.what, let item = workspace.items[id] { return item.profileID }
         return closed.profileID
     }
 
@@ -1256,13 +1282,18 @@ final class WorkspaceRunner {
         try require(after.order == before.order, "a relaunch keeps the order")
         try require(after.splits == before.splits, "a relaunch keeps the Split Views", "\(before.splits) became \(after.splits)")
 
-        if !forced { try require(opened.1.windows == shown, "a quit keeps the windows") }
+        // Windows are only saved on a quit: after a force quit the ones of the last quit come back, where they still can
+        // (`AereAppController.restoreWindows`, `BrowserWindowController.applyRestored`).
+        let saved = opened.1.windows
+        if !forced { try require(saved == shown, "a quit keeps the windows") }
         front = 0
-        windows = shown.map { record in
+        windows = saved.filter { workspace.space($0.spaceID) != nil }.map { record in
             let window = FakeWindow(workspace: workspace, spaceID: record.spaceID)
             if let id = record.selectedItemID { window.select(id) }
             return window
         }
+        if windows.isEmpty { windows = [FakeWindow(workspace: workspace)] }
+        guard !forced else { return }
         for (window, record) in zip(windows, shown) {
             try require(window.currentSpaceID == record.spaceID && (record.selectedItemID == nil || window.selectedItemID == record.selectedItemID),
                         "a window comes back as it was", record.selectedItemID.map(name) ?? "")

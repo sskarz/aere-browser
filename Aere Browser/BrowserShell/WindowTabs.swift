@@ -31,6 +31,9 @@ final class WindowTabs {
     /// (Easel canvas round) What this window closed, newest last: ⇧⌘T reopens the latest of any kind.
     private(set) var closedItems = ClosedItemsStack()
 
+    /// (M17) The selection is shown without its page for now: the app opens links first, then calls `wakeSelection`.
+    private var waitsToWake = false
+
     var currentSpace: Space { workspace.space(currentSpaceID) ?? workspace.defaultSpace }
     var selectedTab: BrowserTabHandle? {
         selectedItemID.flatMap { workspace.items[$0] }.flatMap { workspace.tab(for: $0) }
@@ -44,7 +47,7 @@ final class WindowTabs {
         currentSpaceID = space.id
         if let saved = space.selectedItemID, canShow(saved) {
             selectedItemID = saved
-            if wakesSelection { selectedTab?.wake() }
+            if wakesSelection { selectedTab?.wake() } else { waitsToWake = true }
         }
         workspace.setLastSpace(currentSpaceID)
     }
@@ -68,6 +71,7 @@ final class WindowTabs {
             workspace.setFolderExpanded(parentID, true)
         }
         selectedItemID = id
+        waitsToWake = false
         workspace.noteActivity(id)
         workspace.setSelectedItem(id, in: currentSpace)
         workspace.tab(for: item)?.wake()
@@ -77,7 +81,14 @@ final class WindowTabs {
     /// Shows a restored selection without loading its page (the app is opening links into this window first).
     func selectWithoutWaking(_ id: UUID) {
         selectedItemID = id
+        waitsToWake = true
         workspace.setSelectedItem(id, in: currentSpace)
+    }
+
+    /// Loads the selected tab's page if it isn't loaded.
+    func wakeSelection() {
+        waitsToWake = false
+        selectedTab?.wake()
     }
 
     /// The window lets go of its tabs (they stay in the Workspace).
@@ -103,7 +114,13 @@ final class WindowTabs {
     private func wakeNewSelection() {
         guard let selectedItemID else { return }
         workspace.noteActivity(selectedItemID)
-        selectedTab?.wake()
+        wakeSelection()
+    }
+
+    /// What a Space shows when it remembers no selection: its first Today item, rather one in sight than one in a closed
+    /// folder.
+    private func firstSelection(in space: Space) -> UUID? {
+        workspace.todayTree(in: space).first { $0.item.isSelectable }?.item.id ?? workspace.todayItems(in: space).first?.id
     }
 
     /// What is selected once `item` is closed: the pane that takes its place, its opener, else its Today neighbour.
@@ -246,7 +263,7 @@ final class WindowTabs {
         if let saved = space.selectedItemID, canShow(saved) {
             selectedItemID = saved
         } else {
-            selectedItemID = workspace.todayItems(in: space).first?.id
+            moveSelection(to: firstSelection(in: space))
         }
         wakeNewSelection()
     }
@@ -254,18 +271,21 @@ final class WindowTabs {
     /// The window's Space was deleted.
     var spaceIsGone: Bool { workspace.space(currentSpaceID) == nil }
 
-    /// Follows a change of the workspace made anywhere: a deleted Space or selected item is left for one that exists.
+    /// Follows a change of the workspace made anywhere: a deleted Space or selected item is left for one that exists, and a
+    /// selected tab whose page is gone loads it again (the same pinned tab was closed in another window, or its Space changed
+    /// profile), so a window never shows an empty page.
     func workspaceDidChange() {
         if spaceIsGone, let fallback = workspace.visibleSpaces.first {
             currentSpaceID = fallback.id
-            // As `switchToSpace`: a Space that remembers no selection shows its first Today item, not an empty window.
-            selectedItemID = fallback.selectedItemID ?? workspace.todayItems(in: fallback).first?.id
-            selectedTab?.wake()
+            selectedItemID = fallback.selectedItemID
+            if selectedItemID == nil { moveSelection(to: firstSelection(in: fallback)) }
+            waitsToWake = false
         }
         if let id = selectedItemID, !canShow(id) {
-            selectedItemID = workspace.todayItems(in: currentSpace).first?.id
-            selectedTab?.wake()
+            moveSelection(to: firstSelection(in: currentSpace))
+            waitsToWake = false
         }
+        if !waitsToWake { selectedTab?.wake() }
     }
 
     // MARK: ⇧⌘T
@@ -292,7 +312,13 @@ final class WindowTabs {
     }
 
     private func popClosed(_ profileID: UUID) -> ClosedItem? {
-        closedItems.pop(profileID: profileID) { workspace.space($0)?.profileID }
+        closedItems.pop(profileID: profileID) { item in
+            switch item {
+            case .folder(let deleted): deleted.rows.first?.record.spaceID.flatMap { self.workspace.space($0)?.profileID }
+            case .pinnedEasel(let id), .pinnedNote(let id): self.workspace.items[id]?.profileID
+            case .tab, .archivedEasel, .archivedNote: nil
+            }
+        }
     }
 
     private var reopenChain: Task<Void, Never>?

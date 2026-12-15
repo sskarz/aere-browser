@@ -27,6 +27,7 @@ final class WindowTabsUnitTests: AereUnitTestCase {
         workspace?.shutdown()
         store?.close()
         AereArtifacts.resetForTests()
+        UnitTestDefaults.remove([OpenedNameAddresses.defaultsKey])
         try? FileManager.default.removeItem(at: folder)
         try super.tearDownWithError()
     }
@@ -38,13 +39,15 @@ final class WindowTabsUnitTests: AereUnitTestCase {
         return item.id
     }
 
-    // MARK: docs/bugs-and-lessons.md 2216, 2217
+    // MARK: docs/bugs-and-lessons.md 2216 to 2218
 
     func testDeletingTheSpaceInFrontShowsATabOfTheNextOne() throws {
         let tab = open(1)
         let space = try workspace.createSpace(name: "Second", theme: SpaceTheme.allCases[0], profileID: home.profileID)
         window.switchToSpace(space.id)
         window.select(open(2, in: space))
+        workspace.hibernationSweep(now: Date().addingTimeInterval(3600))
+        XCTAssertEqual(workspace.items[tab]?.tab?.isLoaded, false)
         try workspace.deleteSpace(space.id)
         XCTAssertEqual(window.currentSpaceID, home.id)
         XCTAssertEqual(window.selectedItemID, tab, "the window is empty")
@@ -63,7 +66,63 @@ final class WindowTabsUnitTests: AereUnitTestCase {
         XCTAssertEqual(workspace.items[tab]?.profileID, other.id)
     }
 
+    func testAPinnedNoteComesBackAfterItsSpaceMovedToAnotherProfile() async throws {
+        _ = open(1)
+        let note = try XCTUnwrap(workspace.newNote(in: home)).id
+        workspace.pin(note)
+        window.close(note)
+        let other = try workspace.createProfileWithSpace(name: "Work").profile
+        try workspace.updateSpace(home.id, name: home.name, theme: home.theme, profileID: other.id)
+        window.tabs.reopenClosed()
+        await window.tabs.waitForReopens()
+        XCTAssertEqual(window.selectedItemID, note)
+    }
+
+    func testAPinnedTabClosedInOneWindowLoadsAgainInTheOther() {
+        _ = open(2)
+        let tab = open(1)
+        workspace.pin(tab)
+        window.select(tab)
+        let other = FakeWindow(workspace: workspace)
+        other.select(tab)
+        window.close(tab)
+        XCTAssertEqual(other.selectedItemID, tab)
+        XCTAssertEqual(workspace.items[tab]?.tab?.isLoaded, true, "the other window shows an empty page")
+    }
+
+    func testTheTabOnScreenLoadsAgainWhenItsSpaceChangesProfile() throws {
+        let tab = open(1)
+        window.select(tab)
+        let other = try workspace.createProfileWithSpace(name: "Work").profile
+        try workspace.updateSpace(home.id, name: home.name, theme: home.theme, profileID: other.id)
+        XCTAssertEqual(window.selectedItemID, tab)
+        XCTAssertEqual(workspace.items[tab]?.tab?.isLoaded, true, "the window shows an empty page")
+    }
+
+    /// A tab shown on purpose without its page (Aere opens a link first) stays that way until it is told to load.
+    func testARestoredSelectionThatWaitsIsNotLoadedByAChange() {
+        let tab = open(1)
+        workspace.hibernationSweep(now: Date().addingTimeInterval(3600))
+        window.tabs.selectWithoutWaking(tab)
+        _ = open(2)
+        XCTAssertEqual(workspace.items[tab]?.tab?.isLoaded, false)
+    }
+
     // MARK: What a close or a delete selects
+
+    func testASpaceWithoutASelectionShowsATabThatIsInSight() throws {
+        let shown = open(1)
+        let hidden = open(2)
+        let folder = workspace.newTodayFolder(in: home, containing: hidden)
+        workspace.setFolderExpanded(folder.id, false)
+        XCTAssertEqual(workspace.todayItems(in: home).map(\.id), [hidden, shown])
+        let space = try workspace.createSpace(name: "Second", theme: SpaceTheme.allCases[0], profileID: home.profileID)
+        let first = home.id
+        window.switchToSpace(space.id)
+        window.switchToSpace(first)
+        XCTAssertEqual(window.selectedItemID, shown, "the selected tab is in a closed folder")
+        XCTAssertEqual(workspace.space(first)?.selectedItemID, shown, "the Space doesn't remember it")
+    }
 
     func testClosingSelectsTheTabBelowThenTheOneAbove() {
         let last = open(1), middle = open(2), first = open(3)

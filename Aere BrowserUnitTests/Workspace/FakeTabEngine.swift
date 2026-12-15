@@ -221,8 +221,10 @@ final class FakeWindow: WorkspaceObserver, WindowTabsHost {
         wakePanes()
     }
 
-    /// Every pane on screen is loaded (`BrowserWindowController.refreshSelection`).
+    /// The panes of a Split View are loaded by the window that shows them (`BrowserWindowController.refreshSelection`). A tab
+    /// shown alone isn't: loading it is `WindowTabs`' job.
     func wakePanes() {
+        guard displayedItemIDs.count > 1 else { return }
         for id in displayedItemIDs { tabs.workspace.items[id].flatMap { tabs.workspace.tab(for: $0) }?.wake() }
     }
 

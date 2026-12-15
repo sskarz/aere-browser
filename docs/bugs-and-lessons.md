@@ -5529,16 +5529,24 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 
 ### 2216. Deleting the Space in front could leave an empty window (2026-12-15)
 - **Area:** Spaces
-- **Symptom:** Delete the Space you are in. Aere goes to another Space, but shows no page although that Space has tabs, when none was selected there yet.
-- **Root Cause:** The window took the next Space's remembered selection and nothing else. Clicking a Space falls back to its first Today tab; this path didn't.
-- **Files / Symbols:** `BrowserShell/WindowTabs.swift` (`workspaceDidChange`).
-- **Fix / Mitigation:** The same fallback as `switchToSpace`. Found by the random test once it drove real windows.
-- **Verification:** `WindowTabsUnitTests.testDeletingTheSpaceInFrontShowsATabOfTheNextOne`.
+- **Symptom:** Delete the Space you are in. Aere goes to another Space, but shows an empty window although that Space has tabs: either nothing was selected there yet, or its tab was asleep and stayed so.
+- **Root Cause:** The window took the next Space's remembered selection and nothing else, without loading it. Clicking a Space falls back to its first Today tab and loads it; this path did neither.
+- **Files / Symbols:** `BrowserShell/WindowTabs.swift` (`workspaceDidChange`, `firstSelection(in:)`).
+- **Fix / Mitigation:** The same fallback as `switchToSpace`, saved as the Space's selection, and preferring a tab that isn't in a closed folder. Found by the random test once it drove real windows.
+- **Verification:** `WindowTabsUnitTests.testDeletingTheSpaceInFrontShowsATabOfTheNextOne`, `testASpaceWithoutASelectionShowsATabThatIsInSight`.
 
-### 2217. ⇧⌘T couldn't bring a deleted folder back after its Space changed profile (2026-12-15)
+### 2217. ⇧⌘T couldn't bring a deleted folder or a pinned note back after its Space changed profile (2026-12-15)
 - **Area:** ⇧⌘T
-- **Symptom:** Delete a folder, give its Space another profile, press ⇧⌘T: nothing happens, or something older comes back.
-- **Root Cause:** Each closed item is kept under the profile it was closed in. A folder goes back to its own Space, whose profile had changed.
-- **Files / Symbols:** `ClosedItemsStack.pop(profileID:spaceProfile:)`, `WindowTabs.popClosed`.
-- **Fix / Mitigation:** A folder is matched on the profile its Space has now.
-- **Verification:** `WindowTabsUnitTests.testADeletedFolderComesBackAfterItsSpaceMovedToAnotherProfile`.
+- **Symptom:** Delete a folder (or close a pinned note or Sketchbook), give its Space another profile, press ⇧⌘T: nothing happens, or something older comes back.
+- **Root Cause:** Each closed item is kept under the profile it was closed in, but these still have a place, and its profile had changed.
+- **Files / Symbols:** `ClosedItemsStack.pop(profileID:currentProfile:)`, `WindowTabs.popClosed`.
+- **Fix / Mitigation:** They are matched on the profile their place has now.
+- **Verification:** `WindowTabsUnitTests.testADeletedFolderComesBackAfterItsSpaceMovedToAnotherProfile`, `testAPinnedNoteComesBackAfterItsSpaceMovedToAnotherProfile`.
+
+### 2218. A window could show an empty page for the tab it has selected (2026-12-15)
+- **Area:** Windows
+- **Symptom:** The selected tab is blank until it is clicked again: after the same pinned tab is closed in another window, after the Space in front gets another profile, or after the selected Sketchbook is deleted and a sleeping tab takes its place.
+- **Root Cause:** Each took the tab's page away, or selected a sleeping tab, and nothing loaded it. Only selecting a tab did.
+- **Files / Symbols:** `WindowTabs.workspaceDidChange`, `waitsToWake`.
+- **Fix / Mitigation:** After any change, a window loads its selected tab if it isn't loaded, except while a launch opens links first. The random test's window first loaded every tab on screen itself, which hid this; a reviewer noticed. Lesson: a stand-in must not do more than the thing it stands in for.
+- **Verification:** `WindowTabsUnitTests.testAPinnedTabClosedInOneWindowLoadsAgainInTheOther`, `testTheTabOnScreenLoadsAgainWhenItsSpaceChangesProfile`, `WorkspaceRandomUnitTests`.

@@ -190,7 +190,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
     /// Loads the selected tab's page if it isn't loaded (after a restore that deferred it).
     func wakeSelection() {
-        selectedTab?.wake()
+        windowTabs.wakeSelection()
     }
 
     init(workspace: Workspace, options: AereLaunchOptions, spaceID: UUID? = nil,
@@ -460,7 +460,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         windowTabs.host = self
         // Session restore: only the selected tab loads; the rest stay unloaded until selected. (M17) Not even
         // that one while the app opens links first (`wakesSelection: false`).
-        if wakesSelection { selectedTab?.wake() }
+        if wakesSelection { windowTabs.wakeSelection() }
         reloadSidebar()
         refreshSelection()
     }
