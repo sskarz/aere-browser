@@ -388,21 +388,25 @@ enum ProjectSpaces {
         let shownChat = browser.isAgentPaneOpen ? browser.agentPaneController.chat : nil
         let selected = browser.isShowingAgentChat ? nil : browser.selectedItemID
         var waiting = 0
-        for project in AereProjects.list(profileID: space.profileID) {
-            let count = inboxCount(in: project.id)
+        // (Perf) Each project's inbox is gathered once here: the count and the Tabs side's answer card both read it.
+        let projects = AereProjects.list(profileID: space.profileID)
+        var inboxes: [UUID: [InboxItem]] = [:]
+        for project in projects {
+            let items = inbox(in: project.id)
+            inboxes[project.id] = items
+            let count = items.count
             waiting += count
             model.projects.append(.init(id: project.id, name: project.name, icon: project.icon, needsYou: count,
                                         isOpen: project.id == open?.id))
         }
         model.archivedCount = AereProjects.list(profileID: space.profileID, archived: true).count
         if let open {
-            let inbox = inbox(in: open.id)
-            model.inboxCount = inbox.count
+            model.inboxCount = (inboxes[open.id] ?? ProjectSpaces.inbox(in: open.id)).count
             model.isMuted = isMuted(open.id)
         }
         // (Flip side) The first thing waiting on the person in any project: the Tabs side's answer card.
-        for project in AereProjects.list(profileID: space.profileID) {
-            if let first = inbox(in: project.id).first(where: { $0.chat != nil }), let key = first.chat {
+        for project in projects {
+            if let first = (inboxes[project.id] ?? []).first(where: { $0.chat != nil }), let key = first.chat {
                 var detail = AgentAttentionCaption.singleLine(first.line, limit: 80)
                 if first.kind == .review { detail = "Ready to review" }
                 model.attention = .init(chat: key, title: first.title, line: detail, isQuestion: first.kind == .needsYou)
